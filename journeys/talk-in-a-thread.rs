@@ -1091,6 +1091,20 @@ async fn a_wish_makes_its_initiative_with_the_same_tap_or_nothing() -> Result<()
     let later = write(tap(), wish("And this", loud), at_work).await?;
     assert_eq!(done(later), None);
     assert_eq!(store.initiatives("home").await?.len(), 2);
+
+    // A tap without words starts the Lead for what waits, and an initiative needs some of its own.
+    store.end_run(&lead.worker, Ending::Lost, "", None).await?;
+    desk.is_gone(&lead.worker).await?;
+    let waits = TalkShown {
+        working: false,
+        newest: at_work.newest + 1,
+        ..at_work
+    };
+    let without = write(tap(), wish(" ", calm), waits).await?;
+    assert_eq!(without, Refusal::NoteNeeded.into());
+    assert_eq!(store.initiatives("home").await?.len(), 2);
+    let started = store.write_to_lead(tap(), project, None, waits, "base", order());
+    assert!(done(started.await?).is_some());
     Ok(())
 }
 
