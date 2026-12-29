@@ -136,14 +136,35 @@ function strictnessOf(pull) {
   const why = whyStrict(changesOf(root, git("merge-base", ORIGINS, pull.headRefOid), pull.headRefOid)), asked = saidStrict(pull.body, ...saidAt(pull).map(one => one.body));
   return { areas: AREAS.filter(one => why[one].length > 0 || asked.includes(one)), guarded: toGuard(why, asked) };
 }
+/** What GitHub says about something here, or nothing if it does not answer that. */
+function told(what) {
+  try {
+    return JSON.parse(gh("api", `repos/{owner}/{repo}/${what}`)) ?? {};
+  } catch {
+    return {};
+  }
+}
+/**
+ * The last commit of an open pull request that comes from this repository and from somebody who may write to it. `mac` runs that code on
+ * somebody's own computer, and of a public repository everybody can open one. Whatever GitHub does not say is a no. Ask before anything is fetched.
+ */
+function commitFromHere(number) {
+  const { state, user, head, base } = told(`pulls/${number}`), here = base?.repo?.id, by = user?.login;
+  if (state !== "open") refuse(`#${number} is ${state ? "not open" : "not known: GitHub does not say what it is"}.`);
+  if (!Number.isInteger(here) || head?.repo?.id !== here) refuse(`#${number} comes from ${head?.repo?.full_name ?? "a repository that GitHub does not name"}, so its code neither runs nor merges here. Somebody who may write here can read it and bring it on a branch of their own.`);
+  if (!by || !["admin", "write"].includes(told(`collaborators/${encodeURIComponent(by)}/permission`).permission)) refuse(`#${number} was opened by ${by ?? "somebody whom GitHub does not name"}, and GitHub does not say that they may write here, so its code neither runs nor merges here.`);
+  if (!/^[0-9a-f]{40}$/.test(head.sha ?? "")) refuse(`GitHub does not say which commit #${number} is at.`);
+  return head.sha;
+}
 const and = some => some.length < 2 ? some.join("") : `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`;
 
 function merge(number, flag, how) {
   if (!/^\d+$/.test(number ?? "") || flag !== undefined && !(flag === "--repairs" && how?.trim())) refuse(`Name the number of a pull request, and after it at most --repairs "<how this repairs ${TRUNK}>".`);
   const look = () => JSON.parse(gh("pr", "view", number, "--json", FIELDS)), pull = look(), { state, isDraft, baseRefName, headRefName, headRefOid: head } = pull;
   if (state !== "OPEN" || isDraft) refuse(`#${number} is ${state !== "OPEN" ? state.toLowerCase() : "a draft"}.`);
+  const from = commitFromHere(number);
   if (baseRefName !== TRUNK) refuse(`#${number} goes into ${baseRefName}, and this only merges into ${TRUNK}.`);
-  if (headOf(headRefName) !== head) refuse(`${headRefName} has moved on from ${short(head)}. If somebody just pushed, try again in a minute.`);
+  if (from !== head || headOf(headRefName) !== head) refuse(`${headRefName} has moved on from ${short(head)}. If somebody just pushed, try again in a minute.`);
   fetch(head);
   if (git("diff", "--name-only", ORIGINS, "--", "scripts")) refuse(`The scripts of this copy are not those of ${TRUNK}. Run this in a copy that stands at ${ORIGINS}.`);
   const others = JSON.parse(gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefOid")).filter(one => one.number !== Number(number) && isBefore(one.headRefOid, head) && !isBefore(one.headRefOid, ORIGINS));
@@ -197,13 +218,15 @@ function status() {
   }
 }
 
+/** No check needs to be anybody at GitHub. */
+const NO_TOKENS = Object.fromEntries(["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"].map(name => [name, undefined]));
 /** No step of a check ends with this. */
 const CHANGED = 78;
 /** The Mac's part of a commit, in a copy of its own that stays, so that Cargo need not build everything each time. */
 async function mac(given) {
   if (process.platform !== "darwin") refuse("Only a Mac can run the Mac's part.");
   if (given !== TRUNK && !/^\d+$/.test(given ?? "")) refuse(`Name the number of a pull request, or ${TRUNK}.`);
-  const commit = given === TRUNK ? headOf(TRUNK) : JSON.parse(gh("pr", "view", given, "--json", FIELDS)).headRefOid;
+  const commit = given === TRUNK ? headOf(TRUNK) : commitFromHere(given);
   fetch(commit);
   const folder = join(cache, "mac"), log = join(cache, `mac-${short(commit)}-${process.pid}.log`);
   mkdirSync(cache, { recursive: true });
@@ -215,7 +238,7 @@ async function mac(given) {
   const child = spawn("lockf", ["-k", join(cache, "heavy.lock"), "sh", "-c", `{ [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- node scripts/check.mjs --mac --verbose; } >> "$ORCHARD_MAC_LOG" 2>&1; code=$?
     [ "$(git rev-parse HEAD)" = ${commit} ] && [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; exit $code`], {
     cwd: folder, detached: true, stdio: ["ignore", "inherit", "inherit"],
-    env: { ...process.env, CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_MAC_LOG: log, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright") },
+    env: { ...process.env, ...NO_TOKENS, CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_MAC_LOG: log, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright") },
   });
   // The lock, the shell and the check are one group.
   let isStopped = false;

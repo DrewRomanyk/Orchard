@@ -134,6 +134,9 @@ export function whatToCheck(files, uses, testsWith = () => [], needsAMac = () =>
   return { ...need, kinds: [...need.kinds].sort(), rust: [...need.rust].sort(), browser: [...need.browser].sort() };
 }
 
+/** Whether nothing that has tests reads what changed. */
+export const needsNoTest = need => Object.values(need).every(one => Array.isArray(one) ? one.length === 0 : !one);
+
 /**
  * What a check after a repair goes by, see `check.mjs --after`. `--changed` may leave out what a change seldom breaks,
  * and this may not: it has all that a change can break. A step that stands in no row always runs.
