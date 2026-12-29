@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { EVERY_TIME, GUARDS, GUARDS_OF_PAGE, guardsOf as guardsAmong, OTHERS, SLOW, testsOfHost } from "./quick.mjs";
+import { EVERY_TIME, GUARDS, GUARDS_OF_PAGE, guardsOf as guardsAmong, hostTestsThatSay, OTHERS, SLOW, testsOfHost } from "./quick.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { packages } = JSON.parse(execFileSync("cargo", ["metadata", "--format-version=1", "--locked", "--no-deps"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }));
@@ -67,4 +67,21 @@ test("a change of the Host or the store asks a real Host what a stranger can do,
   assert.deepEqual(testsOfHost(["crates/store/src/home.rs"]), ["web/tests/host/stranger.spec.ts", "web/tests/host/thread.spec.ts"]);
   assert.deepEqual(testsOfHost(["crates/host/README.md"]), []);
   assert.deepEqual(testsOfHost(["crates/core/src/lib.rs"]), []);
+});
+
+test("a test against a real Host plays if it expects a text of a line that a change took away or altered", () => {
+  const tests = { ask: `await expect(lead.getByRole("group", { name: "You" }).last()).toContainText("About Task: Cache the export");`, menu: "const tap = () => page.getByRole('button', { name: /^Start fresh\\b/ }).click();", part: `getByText("Goes on by itself at the reset")`,
+    other: `getByText("Aboutness"); getByText("LeBout told us"); getByLabel("Name"); getByLabel("Ask"); const kind = "about", key = "ApiKey"; getByText("Which one (of two)?")` };
+  const said = (...lines) => hostTestsThatSay(["--- a/web/src/x.tsx", "+++ b/web/src/x.tsx", ...lines].join("\n"), tests);
+  // The change that turned main red on 2026-12-28, in the page and in its own test.
+  assert.deepEqual(said(`-        <p className="text-sm">About <a href={x}><Inert text={message.about.title} /></a></p>`), ["ask"]);
+  assert.deepEqual(said("-  await expect(last).toContainText(`About ${LATE}`);"), ["ask"]);
+  assert.deepEqual(said(`-  <p>About <a href={x}>{title}</a></p>`, `+  <p>About <Chip of={x} /></p>`), ["ask"], "the word stayed, and what follows did not");
+  // Wherever a text can stand in the page.
+  for (const line of [`<Button title="Start fresh">`, `<Button><Icon /> Start fresh</Button>`, `<X a={b} /> <b title="Start fresh" />`, "{count} Start fresh</p>", "Start fresh", `if (a > 1) say({ is: 1 }, "Start fresh");`, `const say = () => "Start fresh";`]) assert.deepEqual(said(`-  ${line}`), ["menu"], line);
+  assert.deepEqual(said("-  <p>Goes on by itself at the reset, with the same agent if that is possible.</p>"), ["part"], "a test may look for a part");
+  assert.deepEqual(said("-  <p>Which one (of two)?</p>"), ["other"], "no sign is an order");
+  // It only moved, is new, is no text of the page, is too short to say anything, or is a piece of a word.
+  for (const lines of [["-<p>About <a>", "+  <p>About <a>"], ["+<p>About <a>"], [`-import { About } from "About";`], ["-  const about = 1;"], [`-  <p>Bout</p>`], ["-  <p>Abou</p>"], ["-  <p>Ask</p>"], [`-  const key = "ApiKey";`], [`-  <p>Name of the thing</p>`]]) assert.deepEqual(said(...lines), [], lines.join());
+  assert.deepEqual(said(`-  <p>${"About (".repeat(20_000)}</p>`), [], "a text without an end");
 });

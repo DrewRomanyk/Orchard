@@ -71,6 +71,17 @@ function empty(): { dir: string; repo: string } {
   return { dir, repo };
 }
 
+/**
+ * Taps, and the page never hears the answer. It ends only once the page lost it. Before that the Host may not have answered
+ * yet, and then nothing gets lost at all.
+ */
+export async function loses(page: Page, orchard: Orchard, path: string, tap: () => Promise<unknown>): Promise<void> {
+  const lost = page.waitForEvent("requestfailed", (one) => one.method() === "POST" && new URL(one.url()).pathname === path);
+  orchard.loseAnswers = path;
+  await Promise.all([lost, tap()]);
+  orchard.loseAnswers = false;
+}
+
 /** The Host as it runs, without the proxy. `dir` is the folder of this test, and a demo makes its own in there. */
 export interface Real { url: string; dir: string; repo: string; link: () => Promise<string>; script: (name: string, text: string) => void }
 

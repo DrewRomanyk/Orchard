@@ -168,7 +168,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 
 1. the new and changed tests, each once, however long they take
 2. the others that stand nearest to the change, or in a changed file
-3. `right-repository`, `sign-in` and two files against a real Host with every change of the Host or the store, because these small ones found something again and again. The closed frame of a panel with every change that can reach it.
+3. `right-repository`, `sign-in` and two files against a real Host with every change of the Host or the store, because these small ones found something again and again. Tests against a real Host that expect words which the change altered on the page. The closed frame of a panel with every change that can reach it.
 4. the tests that guard what the change touches: rights, the closed room, accounts, saved data and whatever goes outside. Those programs come first that take the least.
 5. the new and changed tests [several times](#new-tests-run-several-times), if all else passed
 
