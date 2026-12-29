@@ -2948,6 +2948,63 @@ fn a_slow_repository_holds_up_only_what_waits_for_it() {
     until_it_starts(&orchard, "Doors starts", &doors);
 }
 
+/// The page keeps Start off until it is known which commit the work starts at. It loads everything again with each
+/// message, so one that says nothing new would have slow repositories read for ever.
+#[test]
+fn a_page_hears_of_a_commit_from_a_slow_repository_and_only_if_it_is_new() {
+    let place = Place::new();
+    place.before_git("");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    orchard.stop();
+    let (slow, asked) = (place.path("slow"), place.path("asked"));
+    before_fetch(
+        &place,
+        &project,
+        &format!(
+            "echo >> '{}'; while [ -e '{}' ]; do sleep 0.1; done",
+            asked.display(),
+            slow.display()
+        ),
+    );
+    std::fs::write(&slow, "").unwrap();
+    // This one has not read it yet.
+    let orchard = Orchard::start(&place);
+    let base = || phase(&orchard.task(&task), "Implement")["baseCommit"].clone();
+    assert_eq!(base(), Value::Null);
+    let news = orchard.events();
+    let its = format!("\"projects\":[\"{project}\"]");
+    let hears = || news.try_iter().any(|line| line.contains(&its));
+    std::fs::remove_file(&slow).unwrap();
+    until("the page is told to look again", hears);
+    let first = place.git(&["rev-parse", "main"]);
+    assert_eq!(base(), first);
+
+    // The next read takes as long. Until it ends, what was known is shown.
+    let read_again = || {
+        std::fs::write(&slow, "").unwrap();
+        let _ = std::fs::remove_file(&asked);
+        until("git is asked again", || {
+            assert_eq!(base(), first);
+            asked.exists()
+        });
+    };
+    read_again();
+    hears();
+    std::fs::remove_file(&slow).unwrap();
+    // The answer comes once that read has ended.
+    assert_eq!(base(), first);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!hears(), "nothing is new");
+
+    read_again();
+    place.add_to_main("bells.txt", "At night nothing rings.\n");
+    std::fs::remove_file(&slow).unwrap();
+    until("the page is told of the new commit", hears);
+    assert_eq!(base(), place.git(&["rev-parse", "main"]));
+}
+
 /// Bells waits until Alarms is merged, and it is. Each read of the repository of Alarms takes longer
 /// than a start waits for it.
 struct Slow {
@@ -3928,6 +3985,50 @@ fn a_stop_counts_until_the_agent_starts() {
     });
     let run = &phase(&shown, "Implement")["run"];
     assert_eq!(run["detail"], "You stopped it.", "{run:#}");
+}
+
+/// The owner started it although nobody can see the merge. That yes was for one start.
+#[test]
+fn after_a_limit_nothing_goes_on_without_a_merge_that_nobody_can_see() {
+    let place = Place::new();
+    scripts(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.allow_spending();
+    let [bells, doors] = ["Bells", "Doors"].map(|title| orchard.add_task(&project, title));
+    waits_for(&orchard, &doors, &bells);
+    orchard.accept_all(&bells);
+    let branch = branch_of(&orchard, &place, &bells);
+    place.git(&["merge", "--quiet", "--squash", &branch]);
+    place.git(&["commit", "--quiet", "-m", "Bells"]);
+    let say = json!({
+        "resultId": accepted(&orchard.task(&bells)), "newest": 0, "point": "merged", "reached": true,
+        "note": "I squashed it.",
+    });
+    orchard.tap(&format!("/api/tasks/{bells}/points"), &say);
+    let who = orchard.signed_in(STAND_IN);
+    let choice = json!({ "number": 0, "holds": false, "then": {
+        "step": "lighter", "accountId": STAND_IN, "asks": { "model": "gpt-6-luna" },
+        "signedIn": who, "theirs": who,
+    } });
+    orchard.tap("/api/accounts/stand-in/at-limit", &choice);
+    place.script("implement", "limit 3600\n");
+    until_it_starts(&orchard, "Bells is merged", &doors);
+    let shown = orchard.until(&doors, "Implement", |phase| {
+        phase["afterLimit"]["stuck"].is_string()
+    });
+    let build = phase(&shown, "Implement");
+    let stuck = text(&build["afterLimit"]["stuck"]);
+    assert!(
+        stuck.contains("cannot see whether “Bells” is in it."),
+        "{stuck}"
+    );
+    assert!(
+        stuck.ends_with("Start it yourself if that is fine."),
+        "{stuck}"
+    );
+    assert_eq!(build["run"]["generation"], 1);
+    orchard.stop();
 }
 
 /// Everybody who waits for a slow repository takes the same answer.

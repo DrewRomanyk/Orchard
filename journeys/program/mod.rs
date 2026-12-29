@@ -261,6 +261,20 @@ impl Place {
         lines.map(str::to_owned).collect()
     }
 
+    /// For [`Orchard::start_with`]. The second is the file with its standard error.
+    pub fn program_that_writes_down_what_it_says(&self) -> (PathBuf, PathBuf) {
+        let (real, says) = (own(env!("CARGO_BIN_EXE_orchard")), self.path("says"));
+        let program = self.path("orchard-that-writes-down-what-it-says");
+        let script = format!(
+            "#!/bin/sh\nexec '{}' \"$@\" 2>'{}'\n",
+            real.display(),
+            says.display()
+        );
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        (program, says)
+    }
+
     /// Changes Orchard's database while no Host runs, to make time pass.
     pub fn sql(&self, change: &str) {
         self.in_database(async |database| {
@@ -975,8 +989,9 @@ impl Orchard {
             .collect()
     }
 
+    /// As on the page, once it is known which commit it starts at.
     pub fn start_phase(&self, task: &str, name: &str) -> Value {
-        let task = self.task(task);
+        let task = self.until(task, name, |phase| phase["baseCommit"].is_string());
         let (path, body) = start(&task, name);
         self.tap(&path, &body)
     }

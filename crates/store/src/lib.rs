@@ -25,6 +25,7 @@ mod lead_accepts;
 mod lead_marks;
 mod leads;
 mod left_out;
+mod limits;
 mod overrides;
 mod own_words;
 mod pauses;
@@ -99,6 +100,10 @@ pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use lead_marks::{Mark, MarkKind, MarkedLead};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
+pub use limits::{
+    AfterLimitView, AgreedAtLimit, AtEnd, KnownAs, LimitChoiceView, NewLimitChoice, NextAfterLimit,
+    ReachedLimit, ToGoOn, WhyAsks,
+};
 pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords};
 pub use pauses::{PauseShown, PauseView, Paused, Running};
@@ -211,7 +216,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 68; // several-questions
+pub const VERSION: i64 = 69; // limit choice
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
