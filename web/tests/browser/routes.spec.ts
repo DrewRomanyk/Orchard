@@ -1,3 +1,4 @@
+// Guards rights: the code to sign in is gone from the address
 import { beside, expect, needsYou, part, sidebar, step, test } from "./orchard.ts";
 
 // An address is a promise. Each of these has to open the same page for ever. `place` is the marked row of the sidebar.

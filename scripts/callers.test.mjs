@@ -1,3 +1,4 @@
+// Guards nothing
 // node --test scripts/callers.test.mjs
 // What callers.mjs says, with a stand-in for rust-analyzer that answers too early, wrongly or never.
 import assert from "node:assert/strict";

@@ -1,3 +1,4 @@
+// Guards tap: the page shows what the Host really sent, and the Host reads what a tap says
 //! The types written for the page describe the JSON that the Host really sends and reads.
 //!
 //! `web/src/api/fixtures/host` has one file of samples for each type the Host sends, and the

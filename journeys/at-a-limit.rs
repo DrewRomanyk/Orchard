@@ -1,3 +1,4 @@
+// Guards rights, tap, data: after a limit it goes on once, and only as the owner chose
 //! What the owner chose for the limit of an account happens once, or they are asked. See the section
 //! about it in decision 003. The workers are stand-ins, and the tests move the time by hand.
 

@@ -1,3 +1,4 @@
+// Guards leaves: the Host's policy holds for every component
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "./orchard.ts";

@@ -1,3 +1,4 @@
+// Guards rights, tap, data: the Lead accepts only what the owner lets it, also in data of an older version
 //! The owner lets the project's Lead accept results. It gets one tool: yes, or leave it to the owner.
 //! Each way around the owner that decision 012 names is tried here in the store.
 

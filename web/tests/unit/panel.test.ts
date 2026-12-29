@@ -1,3 +1,4 @@
+// Guards leaves: a panel gets its artifact and nothing about Orchard
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Artifact } from "../../src/api/types.ts";

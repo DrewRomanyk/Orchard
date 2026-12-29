@@ -1,3 +1,4 @@
+// Guards rights, leaves: only the owner gets in, and only from Orchard's page
 //! Only the owner gets in, and only from Orchard's own page. Every case is a real request to a
 //! real Host. What is behind the Host is a stand-in.
 #![cfg(unix)]

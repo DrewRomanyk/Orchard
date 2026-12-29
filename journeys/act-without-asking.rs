@@ -1,3 +1,4 @@
+// Guards rights, tap, leaves, data: only what the owner allowed happens by itself, and once, and no token shows
 //! What the owner allowed beforehand happens without a tap, and nothing else does: exactly once, for
 //! exactly what Orchard saw right before, and only as long as the right is there. Through the real
 //! Host with the kind of a stranger.
