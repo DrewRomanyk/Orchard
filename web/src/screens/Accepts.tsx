@@ -13,7 +13,7 @@ import { Act, Missing, More, Place, Title, WaitPage, When } from "../ui/parts.ts
 import { go, href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead } from "../ui/use.ts";
-import { accountName, needWord, packFrom, suggestionWords } from "../ui/words.ts";
+import { accountName, list, needWord, packFrom, suggestionWords } from "../ui/words.ts";
 import { acceptWords, acceptsOf, choiceFor, draftOf, fits, isForLead, placeWords, reviewed, standing, stateOf, suggestedOf, withChoice, type Choice as Chosen, type Draft } from "./acceptDraft.ts";
 import { Compared } from "./DesignView.tsx";
 
@@ -255,8 +255,9 @@ function Editor({ project, accepts, accounts, flow, setting, close }: Facts & { 
         <h3 className="font-semibold">Who accepts the result of each phase?</h3>
         {flow.phases.some((phase) => phase.accept) && <Button variant="outline" onClick={() => write(suggestedOf(flow))}>Fill in what the workflow suggests</Button>}
       </div>
+      {flow.phases.some((phase) => phase.designs) && <p className={QUIET}>In <Inert text={list(flow.phases.filter((phase) => phase.designs).map(({ name }) => name))} /> an agent works out the design. Nobody accepts a result there: you approve the design, and the Lead never does.</p>}
       <ol className="grid list-none grid-cols-[minmax(0,1fr)] gap-5">
-        {flow.phases.map((phase, i) => (
+        {flow.phases.map((phase, i) => !phase.designs && (
           <li key={phase.name}>
             <PhaseChoice {...{ phase, hasChecks }} group={`${key} ${i}`} settings={toSettings(project.id, "work", "checks")} canReview={can[i]!}
               chosen={choiceFor(draft, phase.name)} choose={(next) => write(withChoice(draft, next))} />
@@ -296,6 +297,7 @@ function PhaseChoice({ phase, group, settings, canReview, hasChecks, chosen, cho
       <legend className="pb-1">
         <b className="font-semibold"><Inert text={phase.name} /></b>
         {phase.readOnly && <span className={`${QUIET} font-normal`}> {phase.review ? "independent review, changes no files" : "reads only, changes no files"}</span>}
+        {phase.optional && <span className={`${QUIET} font-normal`}>{phase.readOnly && ","} only if you switched it on for the task</span>}
       </legend>
       <p className={QUIET}><Inert text={phase.purpose} /></p>
       <Choices>
@@ -322,7 +324,7 @@ function Always() {
       <h2 id={ALWAYS} tabIndex={-1} className={HEAD}>What still always comes to you</h2>
       <h3 className="font-semibold">Never the Lead’s</h3>
       <ul className="grid list-disc gap-1 pl-5">
-        <li>Every design. No task begins without your yes to it.</li>
+        <li>Every brief and every design. No task begins without your yes to it.</li>
         <li>Going on without a phase, and reopening a result.</li>
         <li>Sending a pull request, merging and releasing. An accepted result is a branch here and nothing more.</li>
         <li>This page. No agent can change what it may accept.</li>
@@ -334,8 +336,8 @@ function Always() {
         <li>A review of it found something, or the worker names a gap.</li>
         <li>You made the independent review a condition, and it gave no clear word.</li>
         <li>The Lead answered a question of this phase itself. It would accept its own reading.</li>
-        <li>The design says something under Money, Permissions, Personal data or Release.</li>
-        <li>A heading of the design cannot be read for certain: it holds a hidden character, a letter that is not a plain one, such as an umlaut, or marks that hide one of these words.</li>
+        <li>The brief says something under Money, Permissions, Personal data or Release.</li>
+        <li>A heading of the brief cannot be read for certain: it holds a hidden character, a letter that is not a plain one, such as an umlaut, or marks that hide one of these words.</li>
         <li>The change touches a file that a check names in its command, or one that agents follow, such as AGENTS.md.</li>
         <li>The Lead cannot read all of the change, because it is too long or not a text. Or Orchard cannot tell what changed.</li>
         <li>You let its phase start by itself. So a phase has either a start by itself or a yes of the Lead, not both.</li>

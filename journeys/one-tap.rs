@@ -33,7 +33,7 @@ fn scripts(place: &Place) {
 fn new_task(orchard: &Orchard, project: &str) -> Value {
     let task = json!({
         "title": "Quiet hours", "outcome": "At night nothing rings.",
-        "workflow": BUILD_A_CHANGE, "fingerprint": orchard.fingerprint(BUILD_A_CHANGE),
+        "workflow": SMALL_CHANGE, "fingerprint": orchard.fingerprint(SMALL_CHANGE),
         "design": DESIGN,
     });
     orchard.tap(&format!("/api/projects/{project}/tasks"), &task)
@@ -163,7 +163,7 @@ fn a_list(orchard: &Orchard, place: &Place, lead: &Value, project: &str) -> Valu
     let line = |key: &str, waits: Value, accept: bool| {
         json!({
             "key": key, "title": key, "outcome": "At night nothing rings.",
-            "workflow": BUILD_A_CHANGE, "waits": waits,
+            "workflow": SMALL_CHANGE, "waits": waits,
             "design": { "text": DESIGN, "accept": accept },
         })
     };

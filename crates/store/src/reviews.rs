@@ -173,7 +173,7 @@ impl Store {
             .bind(json(&checks))
             .execute(&mut *tx)
             .await?;
-        publish(&mut tx, tap, &id, 1, 1).await?;
+        publish(&mut tx, tap, &id, 1, 1, &[]).await?;
         let plan: i64 = sqlx::query_scalar("SELECT version FROM plans WHERE space=? AND task=?")
             .bind(space)
             .bind(&id)

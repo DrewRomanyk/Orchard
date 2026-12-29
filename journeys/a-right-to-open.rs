@@ -1594,6 +1594,7 @@ async fn opening_the_work_again_ends_the_yes_after_a_draft() -> Result<()> {
                         left_out: left_out.as_ref().map(|one| &*one.id),
                         starts: None,
                         drafts: None,
+                        optional: &[],
                         rollouts: &[],
                     };
                     done(store.approve(tap(), &task, shown).await?);

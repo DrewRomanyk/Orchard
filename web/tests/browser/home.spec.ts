@@ -289,15 +289,15 @@ test("a question with more to read than fits is only opened, and a suggestion th
   await expect(page).toHaveURL(/panel=phase\.t-replay\.t-replay-build\.req-point$/);
 });
 
-test("an answer that lets the worker go on says once that a newer design waits", async ({ page, orchard }) => {
+test("an answer that lets the worker go on says once that a newer brief waits", async ({ page, orchard }) => {
   const { mock } = orchard;
-  const waits = "r4 of the design waits for you. The work goes on with r3 until then.";
+  const waits = "r4 of the brief waits for you. The work goes on with r3 until then.";
   const panel = phone() ? page.locator("#main") : page.getByRole("complementary", { name: "Your decision" });
   const places = async (times: number) => {
     await page.goto(`${orchard.url}#/home`);
     const question = row(page, REPLAY);
     await expect(question).toContainText(GOES_ON);
-    await expect(question.getByText("r4 of the design waits for you. This goes on with r3.")).toHaveCount(times);
+    await expect(question.getByText("r4 of the brief waits for you. This goes on with r3.")).toHaveCount(times);
     await expect(question.getByRole("button")).toHaveCount(2);
     await question.getByRole("link").click();
     await expect(panel.getByText(ON_PAGE)).toBeVisible();
@@ -314,9 +314,9 @@ test("an answer that lets the worker go on says once that a newer design waits",
   await places(0);
 });
 
-test("a phase that stopped says once beside Continue that a newer design waits", async ({ page, orchard }) => {
+test("a phase that stopped says once beside Continue that a newer brief waits", async ({ page, orchard }) => {
   const { mock } = orchard;
-  const waits = "r4 of the design waits for you. The work goes on with r3 until then.";
+  const waits = "r4 of the brief waits for you. The work goes on with r3 until then.";
   const [request, task] = mock.request("req-point");
   task.requests.splice(task.requests.indexOf(request), 1);
   mock.phase("t-replay-build")[0].status = "stopped";
@@ -534,7 +534,7 @@ test("a result that changes under the finger is read first, and takes the questi
   await expect(result).toContainText("Changed while you were here: the result and Repository checks (passed, now failed).");
   expect(orchard.sent()).toEqual([]);
   // Approved again, it cannot be accepted any more.
-  task.design.publication!.number++;
+  mock.approvedAgain(task);
   mock.changed();
   await expect(result.getByRole("button", { name: /^Accept/ })).toHaveCount(0);
   if (!phone()) await expect(result.getByText("Open", { exact: true })).toBeVisible();
@@ -654,7 +654,7 @@ test("the ticket that a task follows stands before its title, once the owner kno
   await expect(late.getByRole("link").and(page.locator(":not([data-chip] *)"))).toHaveText("Result: Refuse late saves from a stopped worker");
   const chip = late.getByRole("link", { name: "Ticket WEB-142: Members call" });
   await expect(chip).toContainText("WEB-142");
-  await expect(row(page, "Write the first-run guide").getByRole("link")).toHaveText("Design: Write the first-run guide");
+  await expect(row(page, "Write the first-run guide").getByRole("link")).toHaveText("Approval: Write the first-run guide");
   ticket(orchard.mock, "t-pays", "WEB-7");
   await page.reload();
   const work = page.getByRole("table", { name: "Working" });

@@ -343,6 +343,7 @@ impl Team {
             review: false,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &[],
         };
         let task = NewTask {
@@ -354,6 +355,8 @@ impl Team {
             snapshot: "{}",
             phases: &[phase("build"), phase("review"), phase("polish")],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         let task = done(self.one.create_task(tap(), task, None).await?);
         done(self.approve(tap(), &task, 1, 0, &[]).await?);
@@ -385,6 +388,7 @@ impl Team {
             left_out: None,
             starts: None,
             drafts: None,
+            optional: &[],
             rollouts: &[],
         };
         self.one.approve(tap, task, shown).await
@@ -862,6 +866,7 @@ async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
             left_out: None,
             starts: None,
             drafts: None,
+            optional: &[],
             rollouts: &[],
         };
         let yes = [choice(&question, Some(0), "")];
@@ -1066,6 +1071,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         left_out: None,
         starts: None,
         drafts: None,
+        optional: &[],
         rollouts: &[],
     };
     let published = team.one.approve(named("p"), &team.task, shown).await?;
@@ -1539,9 +1545,12 @@ async fn nothing_starts_before_an_approval_or_against_the_accounts_limits() -> R
             review: false,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &["review".into()],
         }],
         initiative: None,
+        optional: &[],
+        advice: &[],
     };
     let draft = done(team.one.create_task(named("draft"), new, None).await?);
     let repeated = team.two.create_task(named("draft"), new, None).await?;
@@ -2282,6 +2291,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 left_out: None,
                 starts: None,
                 drafts: None,
+                optional: &[],
                 rollouts: &[],
             };
             let request = format!("approve {task}");
@@ -5301,6 +5311,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
             left_out: None,
             starts: None,
             drafts: None,
+            optional: &[],
             rollouts: &[],
         };
         team.one.approve(tap(), &team.task, shown).await
@@ -5345,6 +5356,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
         left_out: None,
         starts: None,
         drafts: None,
+        optional: &[],
         rollouts: &[],
     };
     done(team.one.approve(tap(), &team.task, again).await?);

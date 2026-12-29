@@ -7,6 +7,7 @@ use crate::{
     Store, Worker,
     beforehand::{ByItself, Had, Seen, add, is_as_seen, is_as_shown, keep_agent, told},
     board::{New, settle},
+    briefs::{designs, is_a_design, is_design},
     commands::{Refusal, Tap, Tapped, Touches},
     draft_rights::{self, DraftRight},
     drafts::{End, end},
@@ -14,7 +15,8 @@ use crate::{
     identities,
     initiatives::takes_no_more,
     left_out::{ends, is_left_out},
-    rollouts::{MayMove, begin, moves},
+    optional::{self, Advice, Choice, Optional},
+    rollouts::{MayMove, begin, goes_on, moves},
     threads::became,
     values::{json, new_id},
 };
@@ -33,6 +35,10 @@ pub struct NewTask<'a> {
     pub phases: &'a [NewPhase<'a>],
     /// An open one of its project.
     pub initiative: Option<&'a str>,
+    /// What of that workflow is off until the owner switches it on.
+    pub optional: &'a [Optional],
+    /// What the design recommends for those.
+    pub advice: &'a [Advice],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -43,6 +49,8 @@ pub struct NewPhase<'a> {
     pub part_of: Option<&'a str>,
     /// The agent of `part_of` does it, together with all others there that share it.
     pub shares_agent: bool,
+    /// It makes the design, so it begins with the yes to the brief. See decision 022.
+    pub designs: bool,
     pub purpose: &'a str,
     /// What must be shown before it counts as finished.
     pub proof: &'a str,
@@ -59,6 +67,13 @@ pub enum Began<'a> {
     Draft(i64),
     /// A thread, which stays as it is and can go on.
     Thread(&'a str),
+}
+
+/// Which text of a task an edit is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Writes {
+    Brief,
+    Design,
 }
 
 /// The approval button, with everything that was on screen beside it.
@@ -84,6 +99,8 @@ pub struct Approve<'a> {
     pub starts: Option<ByItself<'a>>,
     /// The right to open a draft without another tap, if the owner gives it with this one.
     pub drafts: Option<DraftRight<'a>>,
+    /// One for each optional part of the workflow, in any order. This approval holds for exactly these.
+    pub optional: &'a [Choice],
     /// The flags that Orchard moves from now on, if the owner says so with the same tap. One for each
     /// schedule of the design in its order, or none.
     pub rollouts: &'a [MayMove<'a>],
@@ -176,8 +193,8 @@ impl Store {
         Ok(Tapped::Done(id))
     }
 
-    /// Save an edit of the design on top of revision `after`, and return its number. Approving
-    /// it is a separate step.
+    /// Save an edit of the brief on top of revision `after`, and return its number. Where no agent
+    /// designs, that is the only text. Approving it is a separate step.
     pub async fn revise(
         &self,
         tap: Tap<'_>,
@@ -185,7 +202,34 @@ impl Store {
         text: &str,
         after: i64,
     ) -> Result<Tapped<i64>> {
+        self.edit(tap, task, text, after, Writes::Brief).await
+    }
+
+    /// The same for the design of a task where an agent designs. The owner can also write the first one
+    /// by hand.
+    pub async fn revise_design(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        text: &str,
+        after: i64,
+    ) -> Result<Tapped<i64>> {
+        self.edit(tap, task, text, after, Writes::Design).await
+    }
+
+    async fn edit(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        text: &str,
+        after: i64,
+        writes: Writes,
+    ) -> Result<Tapped<i64>> {
         let what = json(&("revise", task, text, after));
+        let what = match writes {
+            Writes::Brief => what,
+            Writes::Design => json(&(what, "design")),
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -202,7 +246,25 @@ impl Store {
         if after != latest {
             return Ok(Refusal::Outdated.into());
         }
+        let is_approved: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM publications WHERE space=? AND task=?)",
+        )
+        .bind(tap.space)
+        .bind(task)
+        .fetch_one(&mut *tx)
+        .await?;
+        let has_two = designs(&mut tx, tap.space, task).await?;
+        match writes {
+            // Its only text, or one from which nobody designs any more.
+            Writes::Design if !has_two => return Ok(Refusal::Missing.into()),
+            Writes::Brief if has_two && is_approved => return Ok(Refusal::Outdated.into()),
+            _ => {}
+        }
         add_revision(&mut tx, tap.space, tap.owner, task, after + 1, text).await?;
+        if writes == Writes::Design {
+            is_design(&mut tx, tap.space, task, after + 1, None).await?;
+            optional::advise_nothing(&mut tx, tap.space, task).await?;
+        }
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(after + 1))
@@ -237,6 +299,7 @@ impl Store {
         )) + &told(shown.starts)
             + &ends(shown.left_out)
             + &draft_rights::told(shown.drafts)
+            + &optional::chosen(shown.optional)
             + &moves(shown.rollouts);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
@@ -256,23 +319,15 @@ impl Store {
         if !exists {
             return Ok(Refusal::Missing.into());
         }
-        let open: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT id,version FROM requests WHERE space=? AND task=? AND state='open'",
-        )
-        .bind(space)
-        .bind(task)
-        .fetch_all(&mut *tx)
-        .await?;
+        // The database would refuse it as well, but without a word for the owner.
+        if designs(&mut tx, space, task).await?
+            && !is_a_design(&mut tx, space, task, shown.revision).await?
+        {
+            return Ok(Refusal::NoDesign.into());
+        }
+        let open = open_questions(&mut tx, space, task).await?;
         let open: BTreeSet<_> = open.iter().map(|(id, v)| (&**id, *v)).collect();
-        let working: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT w.phase,w.generation FROM workers w JOIN phases p
-            ON p.space=w.space AND p.id=w.phase
-            WHERE w.space=? AND p.task=? AND w.state='active'",
-        )
-        .bind(space)
-        .bind(task)
-        .fetch_all(&mut *tx)
-        .await?;
+        let working = working(&mut tx, space, task).await?;
         let working: BTreeSet<_> = working.iter().map(|(id, g)| (&**id, *g)).collect();
         let undecided: Vec<String> = sqlx::query_scalar(
             "SELECT r.id FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
@@ -300,14 +355,29 @@ impl Store {
             };
         if !same
             || !is_left_out(&mut tx, space, task, shown.left_out).await?
+            || !optional::fits(&mut tx, space, task, shown.optional).await?
             || (open, working, undecided) != (closes, stops, outdates)
         {
             return Ok(Refusal::Outdated.into());
         }
         let number = shown.publication + 1;
-        publish(&mut tx, tap, task, number, shown.revision).await?;
-        let rights = begin(&mut tx, tap, task, (number, shown.revision), shown.rollouts);
-        if let Err(refusal) = rights.await? {
+        let counted: Option<i64> = sqlx::query_scalar(
+            "SELECT revision FROM publications WHERE space=? AND task=? AND number=?",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(shown.publication)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let was_off = optional::off_in(&mut tx, space, task).await?;
+        publish(&mut tx, tap, task, number, shown.revision, shown.optional).await?;
+        optional::came_in(&mut tx, space, task, &was_off).await?;
+        let approved = (number, shown.revision);
+        let flags = match counted == Some(shown.revision) {
+            true => goes_on(&mut tx, space, task, approved, shown.rollouts).await?,
+            false => begin(&mut tx, tap, task, approved, shown.rollouts).await?,
+        };
+        if let Err(refusal) = flags {
             return Ok(refusal.into());
         }
         sqlx::query(
@@ -319,15 +389,7 @@ impl Store {
         .bind(task)
         .execute(&mut *tx)
         .await?;
-        let fenced: Vec<(String, i64)> = sqlx::query_as(
-            "UPDATE workers SET state='fenced' WHERE space=?1 AND state='active'
-            AND phase IN (SELECT id FROM phases WHERE space=?1 AND task=?2)
-            RETURNING phase,generation",
-        )
-        .bind(space)
-        .bind(task)
-        .fetch_all(&mut *tx)
-        .await?;
+        let fenced = fence_all(&mut tx, space, task).await?;
         let unfinished: Vec<String> = sqlx::query_scalar(
             "SELECT phase FROM phase_facts
             WHERE space=? AND task=? AND generation>0 AND accepted=0 ORDER BY position",
@@ -353,16 +415,61 @@ impl Store {
         }
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
-        let fenced = fenced.into_iter().map(|(phase, generation)| Worker {
-            space: space.into(),
-            phase,
-            generation,
-        });
-        Ok(Tapped::Done(Published {
-            number,
-            fenced: fenced.collect(),
-        }))
+        Ok(Tapped::Done(Published { number, fenced }))
     }
+}
+
+/// Each with its version.
+pub(crate) async fn open_questions(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Vec<(String, i64)>> {
+    sqlx::query_as("SELECT id,version FROM requests WHERE space=? AND task=? AND state='open'")
+        .bind(space)
+        .bind(task)
+        .fetch_all(tx)
+        .await
+}
+
+/// The phases of a task that somebody works on, each with its generation.
+pub(crate) async fn working(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Vec<(String, i64)>> {
+    sqlx::query_as(
+        "SELECT w.phase,w.generation FROM workers w JOIN phases p
+        ON p.space=w.space AND p.id=w.phase
+        WHERE w.space=? AND p.task=? AND w.state='active'",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(tx)
+    .await
+}
+
+/// Nobody who works on this task can save any more. The Host must stop them.
+pub(crate) async fn fence_all(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Vec<Worker>> {
+    let fenced: Vec<(String, i64)> = sqlx::query_as(
+        "UPDATE workers SET state='fenced' WHERE space=?1 AND state='active'
+        AND phase IN (SELECT id FROM phases WHERE space=?1 AND task=?2)
+        RETURNING phase,generation",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(tx)
+    .await?;
+    let fenced = fenced.into_iter().map(|(phase, generation)| Worker {
+        space: space.into(),
+        phase,
+        generation,
+    });
+    Ok(fenced.collect())
 }
 
 /// What the client sent, by which a repeat is known. The pack may have changed since, so nothing else of it
@@ -430,7 +537,8 @@ pub(crate) async fn insert(
         let phase_id = new_id(tx, "p").await?;
         sqlx::query(
             "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,
-            read_only,review,skills,part_of,shares_agent) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            read_only,review,skills,part_of,shares_agent,designs)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&phase_id)
@@ -445,10 +553,12 @@ pub(crate) async fn insert(
         .bind(json(phase.skills))
         .bind(phase.part_of)
         .bind(phase.shares_agent)
+        .bind(phase.designs)
         .execute(&mut *tx)
         .await?;
         phases.push(phase_id);
     }
+    optional::insert(tx, space, &id, new.optional, new.advice).await?;
     add_revision(tx, space, author, &id, 1, new.design).await?;
     Ok((id, phases))
 }
@@ -479,7 +589,7 @@ pub(crate) async fn tell_design(
     change.send(tx, space, phase).await
 }
 
-async fn add_revision(
+pub(crate) async fn add_revision(
     tx: &mut SqliteConnection,
     space: &str,
     author: &str,
@@ -498,13 +608,15 @@ async fn add_revision(
     Ok(())
 }
 
-/// Save the approval of one revision. What it means for the rest of the task is up to the caller.
+/// Save the approval of one revision, with what of its workflow is on. What it means for the rest of
+/// the task is up to the caller.
 pub(crate) async fn publish(
     tx: &mut SqliteConnection,
     tap: Tap<'_>,
     task: &str,
     number: i64,
     revision: i64,
+    chosen: &[Choice],
 ) -> Result<()> {
     sqlx::query("INSERT INTO publications(space,task,number,revision,by) VALUES (?,?,?,?,?)")
         .bind(tap.space)
@@ -512,9 +624,9 @@ pub(crate) async fn publish(
         .bind(number)
         .bind(revision)
         .bind(tap.owner)
-        .execute(tx)
+        .execute(&mut *tx)
         .await?;
-    Ok(())
+    optional::choose(tx, tap.space, task, number, chosen).await
 }
 
 /// The project of a task, or `None` if there is no such task.

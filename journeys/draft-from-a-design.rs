@@ -36,7 +36,7 @@ fn approve(task: &str) -> String {
 
 /// A task whose design is approved together with that.
 fn drafts(orchard: &Orchard, project: &str, title: &str) -> String {
-    let task = orchard.draft_task(project, title, BUILD_A_CHANGE, DESIGN);
+    let task = orchard.draft_task(project, title, SMALL_CHANGE, DESIGN);
     let now = orchard.tap(&approve(&task), &yes(orchard, &task));
     assert!(now["drafts"]["says"].is_string(), "{now:#}");
     task
@@ -140,7 +140,7 @@ fn at_github(desk: &Desk, change: impl FnOnce(&mut Value)) {
 fn an_approved_design_opens_one_draft_and_every_repair_goes_onto_it() {
     let (desk, orchard, project) = begun(Orchard::start);
     merges_by_itself(&orchard, &project);
-    let task = orchard.draft_task(&project, "Alarms", BUILD_A_CHANGE, DESIGN);
+    let task = orchard.draft_task(&project, "Alarms", SMALL_CHANGE, DESIGN);
     let may = orchard.get(&may_draft(&task));
     let says = text(&may["says"]);
     for part in [
@@ -338,7 +338,7 @@ fn where_pushing_needs_a_person_nothing_of_it_leaves() {
     }
     keeps(&desk, &orchard, &open, &sent);
 
-    let late = orchard.draft_task(&project, "Clocks", BUILD_A_CHANGE, DESIGN);
+    let late = orchard.draft_task(&project, "Clocks", SMALL_CHANGE, DESIGN);
     let may = orchard.get(&may_draft(&late));
     assert!(text(&may["kept"]["says"]).contains(SAYS), "{may:#}");
     let read = yes(&orchard, &late);
@@ -458,7 +458,7 @@ fn an_approval_without_it_opens_nothing_and_an_old_page_gives_nothing() {
     assert_eq!(orchard.task(&task)["wish"], Value::Null);
 
     // Something is different than on screen, so the design is not approved either.
-    let next = orchard.draft_task(&project, "Bells", BUILD_A_CHANGE, DESIGN);
+    let next = orchard.draft_task(&project, "Bells", SMALL_CHANGE, DESIGN);
     let late = yes(&orchard, &next);
     desk.set("public", true);
     let (status, why) = orchard.refused(&approve(&next), &late);

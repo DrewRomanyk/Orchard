@@ -117,7 +117,7 @@ pub fn waits<'a>(task: &TaskLine, waits: &'a [NewWait]) -> Reply<Vec<Listed<'a>>
             (StepKind::Designing, None) => Step::Designing,
             (StepKind::Merging, None) => Step::Merging,
             (StepKind::Phase, Some(name)) => {
-                let place = task.phases.iter().position(|phase| phase.name == *name);
+                let place = task.steps().iter().position(|step| step == name);
                 let place = place.and_then(|place| u32::try_from(place + 1).ok());
                 Step::Phase(place.ok_or_else(|| {
                     invalid(format!("This task has no phase with the name {name}."))
@@ -159,7 +159,7 @@ pub fn says<'a, Id: PartialEq>(
 /// What of a task waits. `phase` gives the name of one of its phases, counted from 1.
 pub fn step_name<'a>(step: Step, phase: impl Fn(u32) -> &'a str) -> &'a str {
     match step {
-        Step::Designing => "Designing",
+        Step::Designing => "Writing the brief",
         Step::Merging => "Merging",
         Step::Phase(place) => phase(place),
     }
@@ -238,8 +238,8 @@ pub fn title_of<'a>(tasks: &'a [TaskLine], id: &str) -> &'a str {
 
 pub fn phase_of<'a>(tasks: &'a [TaskLine], id: &str, place: u32) -> &'a str {
     let task = tasks.iter().find(|task| task.id == id);
-    let phase = task.and_then(|task| task.phases.get(place as usize - 1));
-    phase.map_or("A phase", |phase| &phase.name)
+    let step = task.and_then(|task| task.steps().get(place as usize - 1).copied());
+    step.unwrap_or("A phase")
 }
 
 /// Why a plan cannot be set. `own` is the task that it is for, and `tasks` are all of them.
@@ -269,7 +269,7 @@ pub fn impossible(why: &Impossible, own: &TaskLine, tasks: &[TaskLine]) -> Refus
 pub fn not_theirs(why: NotTheirs) -> Refusal {
     let words = match why {
         NotTheirs::OrchardKnows => {
-            "Orchard knows this itself. Approve the design or accept the result instead."
+            "Orchard knows this itself. Approve the brief or accept the result instead."
         }
         NotTheirs::NotAccepted => "There is no accepted result yet that this could be about.",
         NotTheirs::NothingToMerge => {

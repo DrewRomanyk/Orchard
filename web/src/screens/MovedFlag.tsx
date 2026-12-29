@@ -5,6 +5,7 @@ import type { LetMove, MoveRollout, NumberIs, ReadPlan, Rollout, RolloutDoes, Ro
 import { Check } from "../components/icons.tsx";
 import { Sign } from "../frame/Glyph.tsx";
 import { Inert } from "../text/Text.tsx";
+import { textAt } from "../ui/design.ts";
 import { Act, More, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
@@ -180,7 +181,7 @@ export function LetMoves({ task, plans }: { task: Task; plans: RolloutPlan[] }) 
   const publication = approved(task);
   const read = readPlans(plans);
   const shown = useShown(publication && { publication: publication.number, revision: publication.revision, read }, {
-    publication: "the approval of the design", revision: "the approved revision", read: whatItDoes,
+    publication: `the approval of the ${textAt(task, "design").word}`, revision: "the approved revision", read: whatItDoes,
   });
   return (
     <>

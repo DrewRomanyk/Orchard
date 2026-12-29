@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Orchard write_design input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["text", "after"],
+  "properties": {
+    "text": { "type": "string", "pattern": "\\S", "maxLength": 20000, "description": "The whole design as Markdown, along `designTemplate` of get_brief. It has to make sense to someone who read nothing else." },
+    "after": { "type": "integer", "minimum": 1, "maximum": 9007199254740991, "description": "The newest revision that you know. If the owner wrote another one since, nothing is saved." },
+    "advice": {
+      "description": "Say yes or no for each entry of `optional` in get_brief, with a reason, and for no other. It switches nothing on: the owner does.",
+      "type": "array",
+      "maxItems": 24,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["part", "name", "on", "why"],
+        "properties": {
+          "part": { "enum": ["phase", "step"], "description": "As get_brief says." },
+          "name": { "type": "string", "pattern": "\\S", "maxLength": 80 },
+          "on": { "type": "boolean", "description": "Whether this task should have it." },
+          "why": { "type": "string", "pattern": "\\S", "maxLength": 300, "description": "Why, for this design, in one sentence the owner reads beside the switch." }
+        }
+      }
+    },
+    "answered": {
+      "description": "If `designSoFar` has a `review`: what became of each finding that you dealt with in this version. Leave out one that you did nothing about. It then stays open.",
+      "type": "array",
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["review", "finding", "became", "why"],
+        "properties": {
+          "review": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", "description": "The `id` of that review." },
+          "finding": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Its `number` there." },
+          "became": { "enum": ["repaired", "not_followed"], "description": "`not_followed` if you decided against it. The owner sees your reason first." },
+          "why": { "type": "string", "pattern": "\\S", "maxLength": 600, "description": "Which part of the design repairs it, or why you did not follow it." }
+        }
+      }
+    }
+  }
+}

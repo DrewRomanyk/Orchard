@@ -60,7 +60,7 @@ test("a project gets an emoji and another key, and the old name of its task stil
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.locator("h1")).toHaveText("Bells");
   const id = /projects\/([^/?]+)/.exec(page.url())![1]!;
-  await newTask(page, id, { title: "Quiet hours", outcome: "Nothing rings at night", workflow: "Build a change" });
+  await newTask(page, id, { title: "Quiet hours", outcome: "Nothing rings at night", workflow: "Small change" });
   await expect(page.locator("#main [data-task-name]").first()).toHaveText("BEL-1");
 
   await page.goto(`${orchard.url}#/projects/${id}/settings`);

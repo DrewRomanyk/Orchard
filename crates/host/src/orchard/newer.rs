@@ -83,7 +83,7 @@ fn blocked(why: impl Into<String>) -> Refusal {
 /// the result of the one before, and a phase that only reads cannot solve anything.
 pub(super) fn can_get(view: &TaskView, position: usize) -> bool {
     let (line, full) = (&view.summary.phases[position], &view.phases[position]);
-    position == 0
+    view.begins(position)
         && !full.read_only
         && full.base.is_some()
         && matches!(line.status, Status::Stopped | Status::Continue)
@@ -119,7 +119,10 @@ impl Sides {
             return Err(blocked(format!(
                 "The newest base branch can only come into the work where that begins, and only if \
                  the phase may change files and nobody works on it. Reopen {} and continue there.",
-                view.summary.phases[0].name
+                (0..view.phases.len())
+                    .rfind(|position| view.begins(*position))
+                    .map_or("the first phase", |position| &view.summary.phases[position]
+                        .name)
             )));
         }
         let full = &view.phases[position];

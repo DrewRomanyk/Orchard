@@ -1,5 +1,50 @@
 [
   {
+    "briefTemplate": "# What you want",
+    "description": "From design to review",
+    "designTemplate": "# Outcome",
+    "fingerprint": "f1",
+    "id": "engineering/build",
+    "name": "Build a change",
+    "optional": [
+      {
+        "advice": {
+          "on": true,
+          "why": "Members see it at once."
+        },
+        "fixed": "The task was sent without it. Make a new task for it.",
+        "may": "An agent only reads here and changes no files.",
+        "name": "Rollout",
+        "on": false,
+        "part": "phase",
+        "worth": "When members get the change behind a feature flag."
+      }
+    ],
+    "phases": [
+      {
+        "accept": {
+          "by": "lead_when_sure",
+          "needs": [
+            "checks_passed",
+            "independent_review"
+          ]
+        },
+        "designs": true,
+        "name": "Build",
+        "optional": true,
+        "partOf": "Check",
+        "proof": "The cases",
+        "purpose": "Make it work",
+        "readOnly": false,
+        "review": true,
+        "skills": [
+          "review"
+        ]
+      }
+    ],
+    "version": "0.1.0"
+  },
+  {
     "description": "From design to review",
     "designTemplate": "# Outcome",
     "fingerprint": "f1",
@@ -14,7 +59,9 @@
             "independent_review"
           ]
         },
+        "designs": true,
         "name": "Build",
+        "optional": true,
         "partOf": "Check",
         "proof": "The cases",
         "purpose": "Make it work",

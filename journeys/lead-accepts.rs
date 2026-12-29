@@ -22,7 +22,7 @@ use orchard_store::{
     Settings, Shown, StartsByItself, StartsShown, Store, Tapped, ToOffer, Verdict, Wording, Worker,
     Yes,
 };
-use sqlx::Result;
+use sqlx::{ConnectOptions, Result, sqlite::SqliteConnectOptions};
 
 const DESIGN: &str = "# Louder\n\n## Money\n\n## Release\n";
 const PAID: &str = "# Louder\n\n## Money\n\nIt costs more.\n";
@@ -92,6 +92,7 @@ impl Trial {
         let phase = |name: &str, is_review, needs: &[Need]| SetPhase {
             read_only: is_review,
             is_review,
+            designs: false,
             accepts: Accepts {
                 phase: name.into(),
                 who: Who::LeadWhenSure,
@@ -124,6 +125,7 @@ impl Trial {
             review,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &[],
         };
         let task = NewTask {
@@ -135,6 +137,8 @@ impl Trial {
             snapshot: "{}",
             phases: &[phase("Build", false), phase("Review", true)],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         let task = done(self.desk.store.create_task(tap(), task, None).await?);
         let shown = Approve {
@@ -148,6 +152,7 @@ impl Trial {
             left_out: None,
             starts: None,
             drafts: None,
+            optional: &[],
             rollouts: &[],
         };
         done(self.desk.store.approve(tap(), &task, shown).await?);
@@ -167,6 +172,7 @@ impl Trial {
             left_out: None,
             starts: None,
             drafts: None,
+            optional: &[],
             rollouts: &[],
         };
         done(self.desk.store.approve(tap(), task, shown).await?);
@@ -392,6 +398,7 @@ impl Trial {
         let phase = |name: &str, is_review| SetPhase {
             read_only: is_review,
             is_review,
+            designs: false,
             accepts: Accepts {
                 phase: name.into(),
                 who,
@@ -579,6 +586,34 @@ async fn the_lead_accepts_what_the_owner_lets_it() -> Result<()> {
     Ok(())
 }
 
+/// Its yes is one to a brief, so its number can be the same as the one of the approval by chance.
+#[tokio::test]
+async fn a_review_of_a_design_is_none_of_the_work() -> Result<()> {
+    let trial = Trial::open().await?;
+    let (task, result) = trial.built().await?;
+    let reviews = trial.phase(&task, 1).await?.0;
+    // Without the workers that such a review has.
+    let own = SqliteConnectOptions::new().filename(&trial.desk.file);
+    let mut own = own.foreign_keys(false).connect().await?;
+    let designs = "UPDATE phases SET designs=1, part_of='Design' WHERE id=?1 AND ?2<>''";
+    let found = "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,
+            review,decision,decided_by,decided_at)
+        SELECT space,'of-the-design',?1,1,1,files,publication,'','[]','findings','accepted','orchard',at
+        FROM results WHERE id=?2";
+    for change in [designs, found] {
+        let change = sqlx::query(change).bind(&reviews).bind(&result);
+        assert_eq!(change.execute(&mut own).await?.rows_affected(), 1);
+    }
+    let lead = trial.lead_with(&result).await?;
+    assert_eq!(trial.yes(&lead, &result).await?, LeadAnswer::Done);
+    let kept: String = sqlx::query_scalar("SELECT reviews FROM result_decisions WHERE result=?")
+        .bind(&result)
+        .fetch_one(&trial.desk.raw)
+        .await?;
+    assert_eq!(kept, "[]");
+    Ok(())
+}
+
 /// A result with a failed check goes to its agent first. The Lead has nothing to say about it as long as a
 /// try is left.
 #[tokio::test]
@@ -664,13 +699,13 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
             PAID,
             &[],
             CheckState::Pass,
-            "The design says something under Money.",
+            "The brief says something under Money.",
         ),
         (
             DISGUISED,
             &[],
             CheckState::Pass,
-            "A heading of the design cannot be read for certain. It holds a hidden character, a \
+            "A heading of the brief cannot be read for certain. It holds a hidden character, a \
              letter that is not a plain one, such as an umlaut, or marks that hide a word.",
         ),
     ] {

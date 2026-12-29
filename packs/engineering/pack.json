@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "engineering",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Methods and recipes for deciding, building, fixing and checking software.",
   "skills": [
     "benchmark",
@@ -19,5 +19,5 @@
     "triage",
     "verify"
   ],
-  "workflows": ["build-a-change", "fix-a-bug", "decide-a-design", "council-review"]
+  "workflows": ["build-a-change", "small-change", "fix-a-bug", "decide-a-design", "council-review"]
 }
