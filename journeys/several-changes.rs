@@ -17,7 +17,7 @@ use orchard_core::{
 };
 use orchard_store::{
     Approve, ByItself, ChangeShown, ChangesShown, Handed, LineView, NewSending, Order, Receiver,
-    Refusal, Says, SendingState, StartsShown, Stood, Store, Tapped, There, Undoes,
+    Refusal, Says, SendingState, Speaker, StartsShown, Stood, Store, Tapped, There, Undoes,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -332,7 +332,7 @@ async fn going_on_without_the_rest_of_one_change_leaves_the_task_open() -> Resul
 
 /// Opening a change again closes the questions of its own later steps, which the page named.
 #[tokio::test]
-async fn a_question_about_another_change_stays_open() -> Result<()> {
+async fn a_change_that_is_done_again_undoes_nothing_of_a_later_one() -> Result<()> {
     let desk = Desk::open().await?;
     let task = desk.ready("Alarms").await?;
     desk.another_change(&task).await?;
@@ -345,6 +345,27 @@ async fn a_question_about_another_change_stays_open() -> Result<()> {
     done(desk.store.reopen(tap(), &first, undoes, "Again").await?);
     let question = desk.store.request("home", &question).await?.unwrap();
     assert_eq!(question.state, State::Open);
+
+    // The same for a step that is off since. It counts again as it is, should somebody switch it on.
+    let task = desk.ready("Colors").await?;
+    desk.another_change(&task).await?;
+    let first = desk.accept(&task, 0).await?;
+    desk.accept(&task, 3).await?;
+    let checked = desk.accept(&task, 4).await?;
+    let off = "INSERT INTO optional_parts(space,task,part,name)
+        SELECT space,task,'step',name FROM phases WHERE task=? AND position=5";
+    let off = sqlx::query(off).bind(&task).execute(&desk.raw).await?;
+    assert_eq!(off.rows_affected(), 1);
+    let undoes = Undoes {
+        publication: 1,
+        ..Undoes::default()
+    };
+    done(desk.store.reopen(tap(), &first, undoes, "Again").await?);
+    let undone: bool = sqlx::query_scalar("SELECT superseded FROM results WHERE id=?")
+        .bind(&checked)
+        .fetch_one(&desk.raw)
+        .await?;
+    assert!(!undone);
     Ok(())
 }
 
@@ -949,7 +970,10 @@ async fn a_yes_to_the_flag_says_of_no_change_that_it_is_merged() -> Result<()> {
     // The page of any of them can say it.
     done(says(&results[0]).await?.expect("all of it is merged"));
     let plan = desk.plan(&task).await?;
-    let owner = plan.words.iter().filter(|word| word.by == Speaker::Owner);
+    let owner = plan
+        .words
+        .iter()
+        .filter(|word| matches!(word.by, Speaker::Owner(_)));
     let owner: Vec<_> = owner.map(|word| word.point).collect();
     assert_eq!(owner, [Point::FlagSome, Point::FlagEveryone]);
     assert_eq!(plan.stage, Stage::Done);
