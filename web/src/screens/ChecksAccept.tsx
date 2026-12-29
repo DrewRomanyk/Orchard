@@ -4,7 +4,8 @@ import { Tick } from "../components/choice.tsx";
 /** Whether the line is ticked before the owner touches it. This is the only place that says so. */
 export const CHECKS_ACCEPT = true;
 
-type Step = Pick<Phase | WorkflowPhase, "review" | "designs">;
+/** An optional step that is still off does not say what it is, so it counts as one that the checks can accept. The Host decides. */
+type Step = Pick<Phase | WorkflowPhase, "name" | "review" | "designs">;
 
 /** Whether the checks can accept any of these steps, which are all that start by themselves, in order. Never a review, a design or the last one. */
 export const canAccept = (steps: Step[], checks: CheckCommand[] | undefined): boolean =>
