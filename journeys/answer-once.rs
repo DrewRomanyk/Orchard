@@ -7,7 +7,7 @@ use std::{
     future::{Future, poll_fn},
     pin::{Pin, pin},
     sync::{
-        Arc, Condvar, Mutex, OnceLock,
+        Arc, Condvar, Mutex,
         atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     task::Poll,
@@ -32,7 +32,10 @@ use orchard_store::{
     Store, TalkShown, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker, Wrote, Yes,
 };
 use sqlx::Result;
-use tracing::{Dispatch, Event, Metadata, Subscriber, dispatcher, span};
+use tracing_core::{
+    Callsite, Dispatch, Event, Kind, Level, Metadata, Subscriber, dispatcher, span,
+    subscriber::Interest,
+};
 
 const DESIGN: &str = "# Goal\nQuiet hours\n\n# Acceptance\nNo alerts at night\n";
 
@@ -641,7 +644,25 @@ struct Gate {
     open: Mutex<bool>,
     opened: Condvar,
     sent: AtomicUsize,
-    span: OnceLock<&'static Metadata<'static>>,
+}
+
+struct Step;
+
+static STEP: Metadata<'static> = tracing_core::metadata! {
+    name: "step",
+    target: "answer-once",
+    level: Level::INFO,
+    fields: &[],
+    callsite: &Step,
+    kind: Kind::SPAN,
+};
+
+impl Callsite for Step {
+    fn set_interest(&self, _: Interest) {}
+
+    fn metadata(&self) -> &Metadata<'_> {
+        &STEP
+    }
 }
 
 impl Subscriber for Gate {
@@ -649,15 +670,14 @@ impl Subscriber for Gate {
         what.is_span()
     }
 
-    fn new_span(&self, new: &span::Attributes<'_>) -> span::Id {
-        self.span.get_or_init(|| new.metadata());
+    fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
         span::Id::from_u64(1)
     }
 
     /// SQLx asks once for each command that it sends.
     fn current_span(&self) -> span::Current {
         self.sent.fetch_add(1, Ordering::SeqCst);
-        span::Current::new(span::Id::from_u64(1), self.span.get().unwrap())
+        span::Current::new(span::Id::from_u64(1), &STEP)
     }
 
     fn enter(&self, _: &span::Id) {
@@ -675,7 +695,6 @@ impl Gate {
     fn new() -> (Arc<Self>, Dispatch) {
         let gate = Arc::new(Self::default());
         let dispatch = Dispatch::new(gate.clone());
-        dispatcher::with_default(&dispatch, || tracing::info_span!("step"));
         (gate, dispatch)
     }
 
@@ -4729,7 +4748,10 @@ async fn a_restart_finds_a_worker_whose_start_was_cut_short() -> Result<()> {
         let task = team.new_task(&team.project).await?;
         Ok::<_, sqlx::Error>(team.phases_of(&task).await?.remove(0))
     };
-    let start = |phase| (team.one).start(tap(), phase, "base", &[], &[], on("codex", 1));
+    let start = async |phase: &str| {
+        let order = on("codex", 1);
+        team.one.start(tap(), phase, "base", &[], &[], order).await
+    };
     let repair = async |phase: &str| {
         let loose = team.two.repair("home").await?.workers;
         Ok::<_, sqlx::Error>(loose.iter().any(|loose| loose.worker.phase == phase))
@@ -4744,8 +4766,8 @@ async fn a_restart_finds_a_worker_whose_start_was_cut_short() -> Result<()> {
     for round in 0..ROUNDS {
         // The commit is the last command of a start.
         let phase = new_phase().await?;
-        let whole = gate.until(&dispatch, usize::MAX, pin!(start(&phase)));
-        done(whole.await.unwrap()?);
+        let whole = gate.until(&dispatch, usize::MAX, pin!(start(&phase))).await;
+        done(whole.unwrap()?);
         let commands = gate.sent.load(Ordering::SeqCst);
         for cut in [Cut::Before, Cut::OnItsWay, Cut::Unanswered] {
             let phase = new_phase().await?;

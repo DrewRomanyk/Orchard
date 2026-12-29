@@ -20,7 +20,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"
 log = "0.4"
 tempfile = "3"
 tokio = { version = "1", features = ["sync", "time"] }
-tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-core = "0.1"
 
 [[test]]
 name = "recover-approval"
