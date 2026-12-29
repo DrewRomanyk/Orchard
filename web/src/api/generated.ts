@@ -4011,6 +4011,8 @@ export type Rollout = {
   was?: string,
   /** Since when `now` is so. */
   since?: string,
+  /** When Orchard does what `now` ends with. */
+  nextAt?: string,
   asks?: RolloutAsks,
   notEnough?: string,
   logs?: RolloutLogs,
