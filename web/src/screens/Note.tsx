@@ -56,7 +56,8 @@ export function useNote(phase: Phase, task: Task) {
   const anew = useEffectEvent(letGo);
   useEffect(() => { if (isOld && !arrived) anew(); }, [isOld, arrived]);
   const set: typeof write = (next) => {
-    if (next.text?.trim() === "" || sent && sent.publication !== design?.number) {
+    // What is on its way can still arrive, and only what the page remembers of it settles that.
+    if (!sending && (next.text?.trim() === "" || sent && sent.publication !== design?.number)) {
       letGo();
       host.forget(at);
       troubles.drop(at); // It promises that the same words again are no second note.

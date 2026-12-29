@@ -653,6 +653,39 @@ test("an interrupt whose answer was lost never ends the next run, also if its wo
   expect(phase.run!.interrupted).toBeUndefined();
 });
 
+test("words that the owner clears while their interrupt is on its way do not swallow the next one", async ({ page, orchard }) => {
+  const id = IDS["the agent of a task"], [phase] = orchard.mock.phase(id);
+  const box = await interrupts(page, orchard, "the agent of a task");
+  // The Host has it, and the page hears neither an answer nor the news.
+  orchard.mock.loseNews = true;
+  let lose = () => {};
+  const lost = new Promise<void>((resolve) => { lose = resolve; });
+  await page.route("**/notes", async (route) => { await route.fetch(); await lost; await route.abort(); }, { times: 1 });
+  await send(page).click();
+  await expect.poll(() => taps(orchard).length).toBe(1);
+  await page.goto(`${orchard.url}#/tasks/t-pays`);
+  await page.goto(`${orchard.url}#/${PLACES["the agent of a task"].at}`);
+  await expect(box).toHaveValue("Look at the flag first");
+  await box.fill("");
+  lose();
+  orchard.mock.loseNews = false;
+  orchard.mock.goesOnIn(id);
+  await expect(mine(page, "Look at the flag first")).toBeVisible();
+  await expect.poll(() => phase.run!.generation).toBe((taps(orchard)[0]!.body as { generation: number }).generation + 1);
+  await box.fill("Look at the flag first");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await expect(async () => {
+    const read = page.getByRole("button", { name: "I read what changed" });
+    while (await read.count()) await read.first().click({ timeout: 500 });
+    if (taps(orchard).length === 1) await send(page).click({ timeout: 500 });
+    expect(taps(orchard)).toHaveLength(2);
+  }).toPass();
+  const [first, second] = taps(orchard);
+  expect(second!.body.requestId).not.toBe(first!.body.requestId);
+  expect(second!.body).toMatchObject({ interrupt: true, generation: phase.run!.generation });
+  await expect(mine(page, "Look at the flag first")).toHaveCount(2);
+});
+
 /** The tap never comes to the Host, and the page cannot know that. */
 const goesNowhere = async (page: Page) => {
   const taps = /\/(messages|notes)$/;

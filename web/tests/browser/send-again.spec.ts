@@ -48,7 +48,7 @@ for (const [what, change] of Object.entries(FOLDERS)) {
 }
 
 // A note has no form that says so, but the page promises the same of every tap: it "will not happen twice".
-const NOTE = "Look at the flag first";
+const NOTE = "Look at the flag first", ELSEWHERE = "Look at the bell first";
 /** Another worker is there from now on. */
 const next = ({ mock }: Orchard) => { mock.phase("t-pays-review")[0].run!.generation += 1; mock.changed(["t-pays"]); };
 /** Sends the note where the page says nothing of it itself. Stop beside it also asks to read that this is another worker. */
@@ -76,18 +76,17 @@ for (const beside of [true, false]) {
     const [field, name] = beside ? ["Tell the worker something", "Send"] as const : ["Note", "Leave this note"] as const;
     const words = page.getByRole("textbox", { name: field, exact: true });
     await words.fill(NOTE);
-    // A page that hears of the note itself takes it as left and empties the field, as in the tests below.
+    // A page that sees these words among the messages takes them as left, as in the tests below. Changed elsewhere, it cannot know.
     mock.loseAnswers = mock.loseNews = true;
     const first = await sends(orchard, page, name);
     await expect(page.getByRole("alert")).toContainText("will not happen twice");
-    mock.loseAnswers = false;
+    phase.waiting.at(-1)!.text = ELSEWHERE;
+    mock.loseAnswers = mock.loseNews = false;
     next(orchard);
     expect(await sends(orchard, page, name)).toEqual(first);
     // Beside the task its form goes once the note is left.
     await (beside ? expect(words).toHaveValue("") : expect(words).toHaveCount(0));
-    expect(phase.waiting.map(({ text }) => text)).toEqual([NOTE]);
-    mock.loseNews = false;
-    mock.changed(["t-pays"]);
+    expect(phase.waiting.map(({ text }) => text)).toEqual([ELSEWHERE]);
     // Now it is known, so the same words are another note, for the worker that the owner knows of.
     await opens();
     await words.fill(NOTE);
