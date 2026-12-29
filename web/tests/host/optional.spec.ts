@@ -13,8 +13,9 @@ test("a phase of the owner’s own workflow is off until they switch it on, and 
   await expect(page).toHaveURL(/#\/projects\/(?!new)/);
   const project = /projects\/([^/?]+)/.exec(page.url())![1]!;
   await page.goto(`${orchard.url}#/packs`);
-  await page.getByRole("button", { name: "Ship it" }).click();
-  await expect(page.getByRole("list", { name: "Phases of Ship it" }).getByRole("listitem").filter({ hasText: /^Rollout/ })).toContainText("Off until you switch it on for a task.");
+  await page.getByRole("link", { name: /^Ship it/ }).click();
+  await page.getByRole("list", { name: "Phases of Ship it" }).getByRole("link", { name: /^“Rollout”/ }).click();
+  await expect(page.getByText("Off until you switch it on for a task.")).toBeVisible();
   await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Ship it" });
 
   const way = page.getByRole("list", { name: "The way of this task" });

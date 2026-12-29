@@ -1073,7 +1073,7 @@ const STILL: &[(&str, &str)] = &[
     ("hold_task", "only holds more back"),
     ("choose_lead", "about a project"),
     ("choose_agent", "about a project"),
-    ("lead_is_not_offered", "about the questions of other tasks"),
+    ("lead_does_not_start", "about the questions of other tasks"),
     ("set_budget", "about an account"),
     (
         "allow",
@@ -1083,6 +1083,7 @@ const STILL: &[(&str, &str)] = &[
     ("set_balanced", "about an account"),
     ("set_starts", "about an account"),
     ("choose_at_limit", "about an account"),
+    ("set_keeps", "about an account"),
     ("limit_choice_is_over", "about an account"),
     ("runs_known_as", "about an account"),
     ("ask_after_limit", "refused, see at-a-limit.rs"),
@@ -1197,7 +1198,7 @@ const STILL: &[(&str, &str)] = &[
         "only says that a conversation is removed",
     ),
     ("reach", "how the last worker ended"),
-    ("start_check", "a check that began before"),
+    ("start_check", "refused, see change-checks.rs"),
     ("end_check", "a check that began before"),
     ("record_given", "a branch that was on its way"),
     ("agree_to_kind", "about a kind of artifact"),
@@ -1664,6 +1665,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     .await?;
     let said = store.start_lead("home", &desk.project, "base", order.policy, order.reach);
     check("start_lead", said.await? == LeadStarted::NothingWaits).await?;
+    let said = store.start_no_lead("home", &desk.project).await?;
+    check("start_no_lead", said == LeadStarted::NothingWaits).await?;
     check(
         "next_check",
         store.next_check("home", &desk.project).await?.is_none(),
@@ -1917,7 +1920,10 @@ async fn a_question_of_a_dropped_task_stays_with_a_lead_that_cannot_start() -> R
     desk.drop(&dropped).await?;
     let before = store.request("home", &question).await?.unwrap();
     assert!(before.with_lead);
-    store.lead_is_not_offered("home", &desk.project).await?;
+    let why = orchard_core::lead::Skip::NotOffered;
+    store
+        .lead_does_not_start("home", &desk.project, why)
+        .await?;
     assert_eq!(store.request("home", &question).await?, Some(before));
     assert!(!store.request("home", &other).await?.unwrap().with_lead);
     Ok(())

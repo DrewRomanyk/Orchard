@@ -188,6 +188,8 @@ desk! {
         trials(project: &str) -> Vec<Trial>;
         /// How the owner prepares what its checks download, for the lock files on its base branch.
         downloads(project: &str) -> Downloads;
+        /// How many tasks use each workflow now.
+        workflow_uses() -> Vec<WorkflowUse>;
         /// Who accepts what, as the owner set it.
         who_accepts(project: &str) -> WhoAccepts;
         /// Who may trigger the actions of kinds, as the owner set it.
@@ -275,6 +277,8 @@ desk! {
         set_starts(owner: &str, account: &str, set: SetStarts) -> Account;
         /// What follows once a run on a task ended at the limit of this account.
         set_at_limit(owner: &str, account: &str, set: SetAtLimit) -> Account;
+        /// How much of its limit the owner keeps, so that nothing new starts by itself below it.
+        set_keeps(owner: &str, account: &str, set: SetKeeps) -> Account;
         /// Whether a run on it may give its place away without a proof that all of it has ended.
         accept_risk(owner: &str, account: &str, risk: AcceptRisk) -> Account;
         /// The owner looked for the agent of one run, whose end nobody can confirm. The next one may start.
