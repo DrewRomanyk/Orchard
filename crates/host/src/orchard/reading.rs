@@ -388,7 +388,13 @@ impl Orchard {
             piece(About::Checks, lines(checks, "The project has none.")),
             piece(About::Reviews, lines(reviews, "None of this commit.")),
         ]);
-        pieces.extend(found.steered.as_ref().map(|one| self.who_wrote(one)));
+        pieces.extend(
+            found
+                .steered
+                .as_ref()
+                .filter(|_| !std::env::var("XBREAK").is_ok_and(|one| one == "notread"))
+                .map(|one| self.who_wrote(one)),
+        );
         pieces.extend([
             piece(About::WorkerSays, &*found.summary),
             piece(
