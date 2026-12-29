@@ -53,21 +53,26 @@ fn kill(id: &str) {
 }
 
 /// A shell line that does `work` over and over in a session of its own, with all its output
-/// closed. The leash looks a few times a second, so its parent stays that long. It ends by itself
-/// in the end, so a failing case leaves nothing running.
+/// closed. Its parent stays until [`Checked::let_go`], however long a look at it takes, and fails
+/// if that never comes. Both end by themselves in the end, so a failing case leaves nothing running.
 fn away(name: &str, work: &str) -> String {
     format!(
         "/usr/bin/perl -MPOSIX -e 'if (!fork) {{ setsid; close $_ for *STDIN, *STDOUT, *STDERR; \
-         exec @ARGV }} sleep 1' /bin/sh -c 'for n in $(seq 600); do {work}; sleep 0.1; done' {name}"
+         exec @ARGV }} for (1..600) {{ exit if -e \"$ENV{{TMPDIR}}/seen\"; \
+         select undef, undef, undef, 0.1 }} exit 1' \
+         /bin/sh -c 'for n in $(seq 600); do {work}; sleep 0.1; done' {name}"
     )
 }
 
-/// The process of [`away`] itself, without the programs around it that also name it.
+/// The process of [`away`] itself, without the programs around it that also name it. A shell that
+/// starts a program has its own command line twice for a moment, and the second one is no process of
+/// its own as long as the first one is there.
 fn escaped(name: &str) -> Vec<String> {
-    let all = running(name).into_iter();
-    let own =
-        all.filter(|(_, _, line)| line.contains("/bin/sh -c for n in") && !line.contains("perl"));
-    own.map(|(id, ..)| id).collect()
+    let mut all = running(name);
+    all.retain(|(_, _, line)| line.contains("/bin/sh -c for n in") && !line.contains("perl"));
+    let ids: Vec<_> = all.iter().map(|(id, ..)| id.clone()).collect();
+    all.retain(|(_, parent, _)| !ids.contains(parent));
+    all.into_iter().map(|(id, ..)| id).collect()
 }
 
 struct Checked {
@@ -115,6 +120,16 @@ impl Checked {
         entries.map(|entry| entry.unwrap().path()).collect()
     }
 
+    /// Waits until the first check runs and its process got away, and names that one. Both last
+    /// until the test lets go or ends them. A check that does not begin says so by itself.
+    fn until_away(&self, name: &str) -> String {
+        self.host().until(&self.task, BUILD, |phase| {
+            phase["checks"][0]["state"] == "running"
+        });
+        wait_for("it gets away", || !escaped(name).is_empty());
+        escaped(name).remove(0)
+    }
+
     /// Waits until the leash has written down this process.
     fn until_noted(&self, id: &str) {
         let noted = |folder: &PathBuf| {
@@ -122,6 +137,14 @@ impl Checked {
             record.is_ok_and(|text| text.contains(&format!("\"id\":{id},")))
         };
         wait_for("the leash notes it", || self.attempts().iter().any(noted));
+    }
+
+    /// Lets the check go on that waits in [`away`]. Its own folder is the one place that both
+    /// reach, so its room stays as closed as ever.
+    fn let_go(&self) {
+        let attempts = self.attempts();
+        assert_eq!(attempts.len(), 1, "one check runs at a time");
+        fs::write(attempts[0].join("scratch/seen"), "").unwrap();
     }
 }
 
@@ -146,7 +169,8 @@ fn a_check_leaves_nothing_to_the_next_one() {
     ]);
     let story = Checked::new(&checks);
     for save in 1..=2 {
-        wait_for("it gets away", || !escaped(&name).is_empty());
+        story.until_noted(&story.until_away(&name));
+        story.let_go();
         let host = story.host();
         // It is gone before anyone hears of a result, and so before the next check.
         host.until(&story.task, BUILD, |phase| {
@@ -179,9 +203,8 @@ fn a_restarted_host_ends_an_old_check_before_a_new_one_starts() {
     let script = format!("{}; sleep 60", away(&name, ":"));
     let checks = json!([{ "name": "Slow", "command": ["sh", "-c", script] }]);
     let mut story = Checked::new(&checks);
-    wait_for("it gets away", || !escaped(&name).is_empty());
-    let old = escaped(&name);
-    story.until_noted(&old[0]);
+    let old = story.until_away(&name);
+    story.until_noted(&old);
     let folder = story.attempts();
     assert_eq!(folder.len(), 1);
 
@@ -196,11 +219,11 @@ fn a_restarted_host_ends_an_old_check_before_a_new_one_starts() {
     if cfg!(target_os = "linux") {
         wait_for("it ends with its leash", || escaped(&name).is_empty());
     } else {
-        assert_eq!(escaped(&name), old, "it was not away");
+        assert_eq!(escaped(&name), [&*old], "it was not away");
     }
 
     let host = Orchard::start(&story.place);
-    assert!(!escaped(&name).contains(&old[0]), "it outlived the restart");
+    assert!(!escaped(&name).contains(&old), "it outlived the restart");
     assert!(!folder[0].exists());
     host.until(&story.task, BUILD, |phase| {
         let check = &phase["checks"][0];
@@ -222,8 +245,7 @@ fn a_check_nobody_could_look_after_has_no_result() {
         { "name": "Good", "command": ["test", "-s", "README.md"] },
     ]);
     let story = Checked::new(&checks);
-    wait_for("it gets away", || !escaped(&name).is_empty());
-    story.until_noted(&escaped(&name)[0]);
+    story.until_noted(&story.until_away(&name));
     let folder = story.attempts();
     let of_ours = |line: &str| line.contains(folder[0].to_str().unwrap());
     let around = running(" around ").into_iter();
@@ -504,7 +526,7 @@ fn the_inner_leash_can_still_end_a_detached_check_after_a_crash() {
     );
     let checks = json!([{ "name": "Slow", "command": ["sh", "-c", script] }]);
     let mut story = Checked::new(&checks);
-    wait_for("it gets away", || !escaped(&name).is_empty());
+    story.until_away(&name);
     let host = story.host.take().unwrap();
     host.signal("-KILL");
     host.died();

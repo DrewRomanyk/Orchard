@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { AREAS, areasOf, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, isOrdinary, saidStrict, toGuard, whyStrict } from "./strict.mjs";
+import { AREAS, areasOf, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, isOrdinary, saidStrict, strictLines, toGuard, whyStrict } from "./strict.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const of = (file, { decides = true, testsGone = 0 } = {}) => areasOf([{ file, decides, testsGone }]).join(",");
@@ -305,6 +305,16 @@ test("a word in the text or in a review can only add an area", () => {
     ["Strict: everything", ALL], ["Strict: datta", ALL], ["Strict:", ""], ["Strict: no, only the page looks different", ""], ["Strict: no, but rights", "rights"],
   ]) assert.equal(saidStrict(said).join(","), is, String(said));
   assert.equal(saidStrict("Strict: data", "Strict: no", "Strict: start").join(","), "data,start");
+});
+
+test("a line with a reason behind its no counts as each area that it names, and is told apart from one that says only that", () => {
+  const TAKEN = "**Strict:** no. What may start, who may do what and how data is kept are unchanged";
+  for (const [line, areas, isPlain] of [
+    [TAKEN, "data,start", false], ["Strict: no, except rights", "rights", false], ["Strict: no, nothing else changes", "", false], ["Strict: rights, because it signs in", ALL, false], ["Strict: everything", ALL, false],
+    ["Strict: no", "", true], ["**Strict:** no.", "", true], ["Strict: data, rights and start.", ALL, true], ["Strict: rights", "rights", true],
+  ]) assert.deepEqual(strictLines(`Why\r\n${line}\r\nMore`), [{ line, areas: areas.split(",").filter(Boolean), isPlain }]);
+  assert.deepEqual(strictLines("Strict: no\n\nWhat may start and how data is kept are unchanged.").flatMap(one => one.areas), [], "reasons in a line of their own");
+  assert.deepEqual([strictLines(undefined), strictLines("It is strict: data")], [[], []]);
 });
 
 test("the guards of an area run for its files and for whoever asks, and not for a script, whose own tests run anyway", () => {
