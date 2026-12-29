@@ -558,6 +558,123 @@ test("two threads beside each other have a field of their own each, so no letter
   expect(new Set(ids).size, ids.join(" and ")).toBe(2);
 });
 
+for (const [where, address, name] of [
+  ["a thread", "threads/h1?panel=thread.h2", "Write back"],
+  ["a new task", "projects/prj-pack/new?panel=thread.h2", "What should be done?"],
+] as const) test(`who writes in ${where} does not write on in the thread beside it when only that has room`, async ({ page, orchard }) => {
+  test.skip(phone(), "There is one field at a time.");
+  await orchard.open(address);
+  const mine = page.locator("#main").getByRole("textbox", { name });
+  const beside = page.locator("#in-thread-h2");
+  await expect(beside).toBeVisible();
+  await mine.click();
+  await page.keyboard.type("Only for this");
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect(page.locator("#main").locator(beside)).toBeVisible();
+  // Nothing shows that something does not come.
+  await page.waitForTimeout(300);
+  await expect(beside).not.toBeFocused();
+  await page.keyboard.type(" one");
+  await expect(beside).toHaveValue("");
+  // It takes the keyboard as soon as they choose it.
+  await beside.click();
+  await page.keyboard.type("Now you");
+  await expect(beside).toHaveValue("Now you");
+  await page.setViewportSize(size);
+  await expect(mine).toHaveValue("Only for this");
+  await expect(mine).not.toBeFocused();
+});
+
+for (const [whose, panel, field] of [["a thread", "thread.h2", "#in-thread-h2"], ["the Lead", "lead.prj-orchard", "#to-lead"]] as const)
+  test(`who writes in the panel of ${whose} goes on there when it takes the place of the page, and again beside it`, async ({ page, orchard }) => {
+    test.skip(phone(), "There is one field at a time.");
+    await orchard.open(`threads/h1?panel=${panel}`);
+    const beside = page.locator(field);
+    await beside.click();
+    await page.keyboard.type("Only it");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 700, height: 800 });
+    await expect(page.locator("#main").locator(beside)).toBeFocused();
+    await page.keyboard.type("for ");
+    await page.setViewportSize(size);
+    await expect(page.locator("#in-thread-h1")).toBeVisible();
+    await expect(beside).toBeFocused();
+    await page.keyboard.type("this and ");
+    await expect(beside).toHaveValue("Only for this and it");
+    await expect(page.locator("#in-thread-h1")).toHaveValue("");
+  });
+
+test("a page that has room again gives the keyboard back to the field that they wrote in", async ({ page, orchard }) => {
+  test.skip(phone(), "There is one field at a time.");
+  await orchard.open("threads/h1?panel=thread.h2");
+  const mine = page.locator("#main #in-thread-h1");
+  await mine.click();
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect(page.locator("#main #in-thread-h2")).toBeVisible();
+  await page.setViewportSize(size);
+  await expect(mine).toBeFocused();
+  await expect(page.locator("#in-thread-h2")).toBeVisible();
+});
+
+test("a field that comes back later does not take the keyboard", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-pays-review");
+  await orchard.open("tasks/t-pays?panel=talk.t-pays.t-pays-review");
+  const field = page.getByRole("textbox", { name: "Tell the worker something" });
+  await field.click();
+  phase.run!.endedAt = new Date().toISOString();
+  mock.changed(["t-pays"]);
+  await expect(field).toHaveCount(0);
+  await page.waitForTimeout(100);
+  delete phase.run!.endedAt;
+  mock.changed(["t-pays"]);
+  await expect(field).toBeVisible();
+  // Nothing shows that something does not come.
+  await page.waitForTimeout(300);
+  await expect(field).not.toBeFocused();
+});
+
+test("a thread that the owner opens after that takes the keyboard as ever", async ({ page, orchard }) => {
+  test.skip(phone(), "There is one field at a time.");
+  await orchard.open("threads/h1?panel=thread.h2");
+  await page.locator("#main").getByRole("textbox", { name: "Write back" }).click();
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect(page.locator("#main #in-thread-h2")).toBeVisible();
+  await page.evaluate(() => { location.hash = "#/threads/h2"; });
+  await expect(page.locator("#in-thread-h2")).toBeFocused();
+});
+
+test("who goes to another page while they write gets the field of that page, also with Back", async ({ page, orchard }) => {
+  test.skip(phone(), "A field takes no keyboard by itself there.");
+  await orchard.open("threads/h2");
+  await expect(page.locator("#in-thread-h2")).toBeFocused();
+  await page.evaluate(() => { location.hash = "#/threads/h1"; });
+  await expect(page.locator("#in-thread-h1")).toBeFocused();
+  await page.keyboard.type("Half a");
+  await page.goBack();
+  await expect(page.locator("#in-thread-h2")).toBeFocused();
+  await page.goForward();
+  await expect(page.locator("#in-thread-h1")).toBeFocused();
+});
+
+test("what was not to take the keyboard takes it once the owner went away and comes back", async ({ page, orchard }) => {
+  test.skip(phone(), "There is one field at a time.");
+  await orchard.open("threads/h1?panel=thread.h2");
+  await page.locator("#main #in-thread-h1").click();
+  await page.setViewportSize({ width: 700, height: 800 });
+  const beside = page.locator("#main #in-thread-h2");
+  await expect(beside).toBeVisible();
+  await expect(beside).not.toBeFocused();
+  await page.evaluate(() => { location.hash = "#/home"; });
+  await expect(beside).toHaveCount(0);
+  await page.goBack();
+  await expect(beside).toBeFocused();
+});
+
 for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the field"} while another window gives the project its first Lead ${stays ? "goes on in the same place" : "does not get it back"}`, async ({ page, orchard }) => {
   const { mock } = orchard;
   const wish = page.locator("#wish");

@@ -12,7 +12,7 @@ const KINDS = [
   ["pages", /^Browser: test:(browser|panel)\b/],
   ["lint", /^(Format|Rust: lint\b.*|Rust: in the documentation|Rust: what reads the page)$/],
   // These have limits of time against a played server, and beside the other small ones two processors were too few for them.
-  ["plugins", /^(Contracts|(T3 Code|Omnigent) plugin: .+)$/],
+  ["plugins", /^Contracts$/],
   ["small", /^(Repository|Skill pack|Web|(Kind|Script): .+)$/],
 ];
 export const PARTS = KINDS.map(([kind]) => kind);

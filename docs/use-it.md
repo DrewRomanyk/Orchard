@@ -37,6 +37,17 @@ It works the same if you reach Orchard [through SSH](start-on-linux.md#4-open-it
 
 ## A newer Orchard
 
+**If you used Orchard's plugin for T3 Code or Omnigent, do this before the `git pull`.** It takes both plugins away, because [Orchard starts agents only by itself](https://github.com/DrewRomanyk/Orchard/issues/285), and nothing else can end what they left.
+
+1. **Stop what still works through them,** in tasks, with a project's Lead and in threads. The plugin for T3 Code can never prove that an agent has ended, also after a run that went well. So press "Accept that for" with the name of the account on the Agents and plans page, if you did not do so before. If Orchard asks you to look for an agent, do that in T3 Code or Omnigent, and then say so on that page.
+2. **See that nothing is left.** Stop Orchard and start it without `--runner` for their folder. If the Agents and plans page says after some seconds that an agent may still be working, start Orchard with `--runner` once more and go back to step 1. If not, leave it out for good, also in a service.
+3. **End Orchard's sign-in there,** or it lasts up to 30 days.
+   - T3 Code: `~/.t3/bin/t3 auth session list` shows each one with `client: Orchard`, and `~/.t3/bin/t3 auth session revoke <name>` ends it.
+   - Omnigent, in Orchard's folder: `ORCHARD_PLUGIN_DATA=<folder> mise exec -- node --disable-warning=ExperimentalWarning runners/omnigent/sign-in.mjs out`. The folder is the one from step 4.
+4. **Delete what they kept, if you like.** Orchard never does that. It is in `private/plugins/t3-code` and `private/plugins/omnigent` in [its data](../README.md#what-it-reads-sends-and-starts), and in those with a number behind the name if you moved Orchard's folder. In T3 Code the last closed projects of Orchard's runs can stay, and you can delete them there.
+
+**If you pulled already** and Orchard names a folder that is gone, or its sign-in at Omnigent is not ended, bring the plugins back: `git reflog` shows the commit from before the pull, and `git checkout <that commit> -- runners` puts them where they were. Do the steps above, the first with Orchard started with the same `--runner` as before. `git rm -rfq runners` takes them away again.
+
 Stop Orchard, then `git pull` and [build](../README.md#build) again. A newer one brings older data up to date when it starts, after a copy, but an older one refuses newer data. [The way back](start-on-linux.md#go-back-to-the-older-orchard) is the same on a Mac and on Linux.
 
 After a crash no next worker starts by itself, also not as one of [the tries](#a-task) that you approved. The same holds for a usage limit, unless you chose something else for that account. The task says what happened, and whether it waits for you.
@@ -47,7 +58,7 @@ After a crash no next worker starts by itself, also not as one of [the tries](#a
 |---|---|
 | [Packs](../contracts/pack/README.md) with your workflows and skills | `orchard serve --packs <folder>`. The [engineering pack](../packs/engineering/pack.json) comes along, and was [tried with Codex](../packs/engineering/trial.md). |
 | [Types of artifacts](../contracts/artifact/README.md) that follow something outside, such as a ticket, show it beside a task and act there once you allow it | Settings, Artifact types. [These](../kinds/README.md) come along. |
-| [Plugins that start agents](../contracts/runner/README.md) in another program | `orchard serve --runner <folder>`. You confirm each of their accounts once. The first is [for T3 Code](../runners/t3-code/README.md). |
+| [Plugins that start agents](../contracts/runner/README.md) in another program | `orchard serve --runner <folder>`. You confirm each of their accounts once. None comes along. |
 | [A bundle](../contracts/bundle/README.md) that holds private packs outside of this repository | `orchard serve --bundle <folder>`. [A table](../contracts/bundle/needs.md) compares what is there with your needs. |
 | [A conversation of yours that may read what needs you](../contracts/reader/README.md), such as one in Claude Code | Settings, Connected tools |
 

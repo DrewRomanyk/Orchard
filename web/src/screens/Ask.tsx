@@ -11,7 +11,7 @@ import { useWish, useWritten } from "../talk/Composer.tsx";
 import { useChosen } from "../talk/Ways.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, LeadFace } from "../text/Text.tsx";
-import { arrive, staysThere } from "../ui/focus.ts";
+import { arriveToWrite } from "../ui/focus.ts";
 import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { go, href, NEW, openPanel, promptAt, usePlace } from "../ui/route.ts";
 import { focusOn, useDraft, useHost, useRead } from "../ui/use.ts";
@@ -101,7 +101,7 @@ function Ask({ where, projects, draft: has }: { where: Where; projects: Project[
   const elsewhere = under !== undefined && under !== here && (under === NEW || projects.some(({ id }) => id === under));
   useEffect(() => { if (elsewhere) goTo(under!); }, [elsewhere, under]);
   // Also if they were at another project, and began a new one in the menu.
-  useEffect(() => { if (!staysThere()) arrive(document.getElementById(WISH)); }, [here === NEW]);
+  useEffect(() => arriveToWrite(WISH), [here === NEW]);
   // The way to a new task leads back here for as long as it is not sent.
   const [, keepIn] = useDraft<string>(WISH_IN);
   const writes = number === undefined && wish.text !== "";
