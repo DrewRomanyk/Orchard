@@ -573,7 +573,8 @@ fn over_of(row: &SqliteRow) -> Result<Option<Over>> {
 /// you" could start by itself hours later.
 ///
 /// A run that went to a lighter model or a backup because of a limit is asked about whatever holds at the
-/// account where it ended, so the choice that sent it there stands beside it.
+/// account where it ended, so the choice that sent it there stands beside it. The same agent that went on
+/// there after an interrupt is still that one.
 pub(crate) async fn reached(
     tx: &mut SqliteConnection,
     worker: &Worker,
@@ -586,7 +587,8 @@ pub(crate) async fn reached(
     } = worker;
     let came_by = sqlx::query(
         "SELECT a.choice, c.step FROM after_limits a JOIN limit_choices c ON c.number=a.choice
-        WHERE a.space=? AND a.phase=? AND a.next=?",
+        WHERE a.space=?1 AND a.phase=?2 AND a.next<=?3 AND ?3-a.next=(SELECT count(*) FROM interrupts i
+            WHERE i.space=?1 AND i.phase=?2 AND i.started>a.next AND i.started<=?3)",
     )
     .bind(space)
     .bind(phase)
@@ -686,8 +688,8 @@ macro_rules! on_lighter {
 }
 pub(crate) use on_lighter;
 
-/// Whether the agent of this run would meet a limit if it went on now. On the lighter model that is the
-/// limit of the model, because the one of the account is why it works there.
+/// Whether the agent of this run would meet a limit if it went on now. The one of the account is why it
+/// works on the lighter model, so there that model has to be at its limit too.
 pub(crate) async fn is_at_limit(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
     let space = &*worker.space;
     let (account, lighter): (String, Option<String>) = sqlx::query_as(concat!(
@@ -700,16 +702,18 @@ pub(crate) async fn is_at_limit(tx: &mut SqliteConnection, worker: &Worker) -> R
     .bind(worker.generation)
     .fetch_one(&mut *tx)
     .await?;
-    Ok(match lighter {
-        Some(model) => busy_model(tx, space, &account, Some(&model), 0)
-            .await?
-            .is_some(),
-        None => limits(&mut *tx, space, 0).await?.contains_key(&account),
-    })
+    if !limits(&mut *tx, space, 0).await?.contains_key(&account) {
+        return Ok(false);
+    }
+    let Some(model) = lighter else {
+        return Ok(true);
+    };
+    let busy = busy_model(tx, space, &account, Some(&model), 0).await?;
+    Ok(busy.is_some())
 }
 
-/// Until when runs with this model of the account ended at a limit, or 0. The account itself is at its
-/// limit then anyway. One counts for `more` seconds after its end.
+/// Until when runs with this model of the account ended at a limit. One counts for `more` seconds after
+/// its end. Unlike in [`limits`], nothing ends it earlier, so the account can be free again before.
 async fn busy_model(
     tx: &mut SqliteConnection,
     space: &str,

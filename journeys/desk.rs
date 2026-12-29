@@ -277,8 +277,22 @@ impl Desk {
     }
 
     pub async fn start(&self, task: &str, position: usize) -> Result<Tapped<Handed>> {
+        let ordered = order();
+        self.start_on(task, position, ordered.account, ordered.asks)
+            .await
+    }
+
+    pub async fn start_on(
+        &self,
+        task: &str,
+        position: usize,
+        account: &str,
+        asks: &orchard_store::Asks,
+    ) -> Result<Tapped<Handed>> {
         let phases = self.phases(task).await?;
         let order = Order {
+            account,
+            asks,
             pause: self.sees(task).await?,
             plan: self.plan(task).await?.version,
             ..order()

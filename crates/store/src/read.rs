@@ -766,10 +766,10 @@ pub(crate) async fn limits(
             iif(guessed, unixepoch(ended_at)+3600, limited_until) AS until FROM named h
             WHERE NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=h.account
                 AND n.started_at>h.ended_at AND n.ending IN ('asked','finished')
-                -- A lighter model that works says nothing about the one that reached the limit.
-                AND NOT ",
+                -- A lighter model that works says nothing about another one that reached the limit.
+                AND NOT (h.asked_model IS NOT n.asked_model AND ",
         crate::limits::on_lighter!(),
-        "))
+        ")))
         SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until,'unixepoch'), until, guessed
         FROM hits h WHERE unixepoch()-?3<until
         -- A guess says nothing if a tool named the time of a limit that held at that moment. Otherwise it
