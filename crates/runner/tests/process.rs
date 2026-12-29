@@ -18,6 +18,7 @@ use std::{
 use common::{
     few_processes,
     own_program::{self, own},
+    written_program::write_program,
 };
 use orchard_runner::{
     Adapter, Assignment, Codex, Ended, Ending, Event, Exit, Failure, GuardCommand, Launch,
@@ -1029,4 +1030,41 @@ fn a_test_keeps_its_program_when_cargo_replaces_it() {
     assert!(!ended.exists());
     let (_, _another) = own_program::folder(&all).unwrap();
     assert!(used.exists());
+}
+
+/// Other threads start programs all the time meanwhile, and each of them has open what this process
+/// has open, until it runs. A long `PATH` makes that last, and a long text makes the writing last.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_program_that_a_test_wrote_starts_also_while_others_start() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("program");
+    let text = format!("#!/bin/sh\nexit 0\n{}", "#".repeat(4 << 20));
+    let (path, enough) = (
+        "/none:".repeat(15_000) + "/usr/bin:/bin",
+        AtomicBool::new(false),
+    );
+    std::thread::scope(|all| {
+        for _ in 0..4 {
+            all.spawn(|| {
+                while !enough.load(Ordering::Relaxed) {
+                    let started = Command::new("true").env("PATH", &path).status();
+                    assert!(started.unwrap().success());
+                }
+            });
+        }
+        let started: Vec<_> = (0..20)
+            .map(|_| {
+                write_program(&program, &text);
+                Command::new(&program)
+                    .status()
+                    .map_err(|error| error.kind())
+            })
+            .collect();
+        enough.store(true, Ordering::Relaxed);
+        for one in started {
+            assert!(one.expect("it starts").success());
+        }
+    });
 }

@@ -9,6 +9,8 @@ pub mod alone;
 mod lasting;
 #[path = "../../crates/runner/tests/common/own_program.rs"]
 mod own_program;
+#[path = "../../crates/runner/tests/common/written_program.rs"]
+mod written_program;
 
 use std::{
     collections::BTreeMap,
@@ -32,6 +34,7 @@ use orchard_runner::{Toolbox, room::FULL};
 pub use own_program::own;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+pub use written_program::{copy_program, write_program};
 
 pub const STAND_IN: &str = "stand-in";
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -108,8 +111,7 @@ impl Place {
             "pre-receive",
         ] {
             let path = repo.join(".git/hooks").join(hook);
-            fs::write(&path, format!("#!/bin/sh\ntouch {:?}\n", self.hook_ran())).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            write_program(&path, &format!("#!/bin/sh\ntouch {:?}\n", self.hook_ran()));
         }
     }
 
@@ -145,10 +147,7 @@ impl Place {
 
     /// A stand-in for a real program, beside the scripts of the agents.
     pub fn program_in_scripts(&self, name: &str, script: &str) {
-        let new = self.path("new-program");
-        fs::write(&new, script).unwrap();
-        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(new, self.scripts().join(name)).unwrap();
+        write_program(&self.scripts().join(name), script);
     }
 
     /// Orchard's git runs this part of a shell script first. `$git` is the real one.
@@ -157,14 +156,11 @@ impl Place {
         let mut real = env::split_paths(&path).map(|folder| folder.join("git"));
         let real = real.find(|git| git.is_file()).unwrap();
         fs::create_dir_all(self.path("tools")).unwrap();
-        let new = self.path("tools/new");
         let all = format!(
             "#!/bin/sh\ngit={}\n{script}\nexec $git \"$@\"\n",
             real.display()
         );
-        fs::write(&new, all).unwrap();
-        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(new, self.path("tools/git")).unwrap();
+        write_program(&self.path("tools/git"), &all);
     }
 
     /// Git in the owner's repository, as the owner would use it.
@@ -267,8 +263,7 @@ impl Place {
             real.display(),
             says.display()
         );
-        fs::write(&program, script).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        write_program(&program, &script);
         (program, says)
     }
 
@@ -478,8 +473,7 @@ pub fn made_up(place: &Place, name: &str) -> impl Fn(&str) + use<> {
          . \"$(dirname \"$0\")/{name}-says\"\n\
          # cmd-shim-target=/usr/bin/true\n"
     );
-    fs::write(&tool, script).unwrap();
-    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&tool, &script);
     let line = tools.join(format!("{name}-says"));
     move |says: &str| fs::write(&line, says).unwrap()
 }
