@@ -5,6 +5,7 @@
 mod program;
 
 use std::{
+    path::Path,
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
@@ -967,12 +968,26 @@ fn what_the_owner_keeps_counts_also_for_a_start_that_is_under_way() {
     // The question waits until Orchard looked at the rest that the owner keeps now.
     let lead = json!({ "accountId": STAND_IN, "startsItself": true });
     orchard.tap(&format!("/api/projects/{project}/lead"), &lead);
-    place.script("implement", ASKS_THE_LEAD);
-    hold.on();
-    let third = new_task(&orchard, &project, "Chimes");
-    orchard.start_phase(&third, "Implement");
-    // The end of the run before can wake the Lead too, and then this is what waits here.
-    orchard.until_status(&third, "Implement", "asks");
+    let asks_while_held = |title: &str| {
+        let now = place.path(title);
+        place.script("implement", &asks_once_there(&place, &now));
+        hold.on();
+        let task = new_task(&orchard, &project, title);
+        let lines = || place.number("SELECT count(*) FROM log_lines");
+        let before = lines();
+        orchard.start_phase(&task, "Implement");
+        until("it has its script", || lines() > before);
+        // The end of the run before wakes the Lead too. If that one waits here, the question's has to as well,
+        // or it starts before the owner keeps anything.
+        if !hold.is_wanted() {
+            hold.on();
+        }
+        std::fs::write(&now, "").unwrap();
+        orchard.until_status(&task, "Implement", "asks");
+        until("the question's wake is held", || !hold.is_wanted());
+        task
+    };
+    let third = asks_while_held("Chimes");
     keeps_while_held();
     the_owner_has_it(&orchard, &third, "Less is left on the Lead's");
     let leads = || leads(&place);
@@ -980,11 +995,7 @@ fn what_the_owner_keeps_counts_also_for_a_start_that_is_under_way() {
 
     // And also if they keep nothing any more.
     place.script("lead", "call get_brief {}\nhang\n");
-    hold.on();
-    let fourth = new_task(&orchard, &project, "Dials");
-    orchard.start_phase(&fourth, "Implement");
-    orchard.until_status(&fourth, "Implement", "asks");
-    hold.until_there();
+    let fourth = asks_while_held("Dials");
     nothing_is_kept();
     hold.go_on();
     until("a Lead runs", || leads() == Some(1));
@@ -1092,6 +1103,15 @@ fn a_lead_starts_on_what_is_left_after_it_got_ready() {
     orchard.stop();
 }
 
+/// The script of an agent that asks the Lead as soon as `now` is there.
+fn asks_once_there(place: &Place, now: &Path) -> String {
+    let waits = place.path("waits.sh");
+    let until_now = "for _ in $(seq 600); do [ -e \"$1\" ] && exit; sleep 0.1; done";
+    std::fs::write(&waits, until_now).unwrap();
+    let (waits, now) = (waits.display(), now.display());
+    format!("call get_brief {{}}\nrun sh {waits} {now}\n{ASKS_THE_LEAD}")
+}
+
 /// How many runs a Lead had.
 fn leads(place: &Place) -> Option<i64> {
     place.number(
@@ -1124,12 +1144,8 @@ fn a_question_right_after_that_look_starts_no_lead_that_nobody_looked_for() {
         orchard.tap(&path, &body);
         task
     };
-    let (waits, now) = (place.path("waits.sh"), place.path("now"));
-    let until_now = "for _ in $(seq 600); do [ -e \"$1\" ] && exit; sleep 0.1; done";
-    std::fs::write(&waits, until_now).unwrap();
-    let (waits, may_ask) = (waits.display(), now.display());
-    let asks = format!("call get_brief {{}}\nrun sh {waits} {may_ask}\n{ASKS_THE_LEAD}");
-    place.script("implement", &asks);
+    let now = place.path("now");
+    place.script("implement", &asks_once_there(&place, &now));
     let asks = goes_on("Alarms");
     until("it has its script", || {
         place.number("SELECT count(*) FROM log_lines") > Some(0)
@@ -1145,7 +1161,7 @@ fn a_question_right_after_that_look_starts_no_lead_that_nobody_looked_for() {
     std::fs::write(&now, "").unwrap();
     orchard.until_status(&asks, "Implement", "asks");
     hold.go_on();
-    the_owner_has_it(&orchard, &asks);
+    the_owner_has_it(&orchard, &asks, "Less is left on the Lead's");
     assert_eq!(leads(&place), Some(0));
     orchard.stop();
 }
