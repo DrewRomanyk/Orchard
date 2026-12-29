@@ -914,9 +914,11 @@ async fn a_late_tap_never_counts_for_another_brief() -> Result<()> {
     // Whoever read that may still take the design from before. The same tap says the same again.
     let same = tap();
     done(approve(2, same).await?);
-    done(approve(2, same).await?);
-    let another = approve(1, same).await?;
-    assert_ne!(another, approve(2, same).await?, "it is another tap");
+    assert!(matches!(approve(2, same).await?, Tapped::Repeat(_)));
+    assert!(
+        !matches!(approve(1, same).await?, Tapped::Repeat(_)),
+        "it is another tap"
+    );
     Ok(())
 }
 

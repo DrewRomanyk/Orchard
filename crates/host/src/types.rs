@@ -3452,7 +3452,7 @@ received! {
         after: i64,
         /// Present for a design in a task that has [`Designing`]. Otherwise this is a brief.
         is_design: Option<bool>,
-        /// With `is_design`: `Designing.accepted.number` when the owner began to write.
+        /// With `isDesign`: `Designing.accepted.number` when the owner began to write.
         accepted: Option<i64>,
     }
 
