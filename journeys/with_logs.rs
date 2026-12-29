@@ -261,6 +261,64 @@ async fn another_design_does_not_answer_what_an_agent_found() -> Result<()> {
     Ok(())
 }
 
+/// A schedule that ends at the same share is no answer either. If the owner gave the flag to more people
+/// by hand after that, it is one.
+#[tokio::test]
+async fn a_schedule_that_ends_does_not_answer_what_an_agent_found() -> Result<()> {
+    for by_hand in [false, true] {
+        let mut menu = Menu::reads().await?;
+        assert!(menu.answers(Says::Found, "Prices are missing.").await?);
+        menu.tick().await?;
+        menu.logs = None;
+        let only_ten = block("10% for 24 hours").replace(
+            "14 days after everyone has it",
+            "stays, because only some need it",
+        );
+        let store = &menu.desk.store;
+        done(
+            store
+                .revise(tap(), &menu.task, &design(&only_ten), 1)
+                .await?,
+        );
+        done(menu.approve(2, 2, 1, true).await?);
+        assert_eq!(menu.tick().await?, watching(0, DAY));
+        menu.later(DAY).await?;
+        let ended = menu.view().await?.ended;
+        assert_eq!(ended.unwrap().0, RolloutEnd::Done);
+
+        if by_hand {
+            menu.by_hand(20.0);
+        }
+        let more = design(&block(OTHER_STEPS));
+        let store = &menu.desk.store;
+        done(store.revise(tap(), &menu.task, &more, 2).await?);
+        done(menu.approve(3, 3, 2, true).await?);
+        let found = menu.view().await?.found;
+        if by_hand {
+            assert_eq!(found, None);
+            continue;
+        }
+        assert_eq!(found.as_deref(), Some("Prices are missing."));
+        assert_eq!(menu.tick().await?, watching(0, DAY));
+        assert_eq!(menu.later(DAY).await?, Next::Asks(Ask::LogsFound(20.0)));
+        assert_eq!(menu.wrote, [10.0]);
+    }
+    Ok(())
+}
+
+/// Whoever takes the flag over has decided about it.
+#[tokio::test]
+async fn taking_the_flag_over_answers_what_an_agent_found() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    assert!(menu.answers(Says::Found, "Prices are missing.").await?);
+    menu.tick().await?;
+    done(menu.leaves().await?);
+    menu.logs = None;
+    menu.approves_other_steps().await?;
+    assert_eq!(menu.view().await?.found, None);
+    Ok(())
+}
+
 /// Whatever keeps the word away, nothing goes up, and the owner hears of it after the time of the design.
 #[tokio::test]
 async fn without_a_word_it_tries_again_and_then_asks() -> Result<()> {

@@ -223,7 +223,7 @@ pub struct Assignment {
     pub task: String,
     pub mcp: McpCommand,
     /// It reads what somebody else may have written for it, so it gets the tools of `mcp` and none of its
-    /// own: no shell and no file.
+    /// own that reaches further: no shell and no file. The README says what Codex keeps.
     pub only_orchard: bool,
     /// What the tool keeps of this run. With `None` it keeps nothing.
     pub conversation: Option<Conversation>,

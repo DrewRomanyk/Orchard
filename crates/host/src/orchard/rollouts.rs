@@ -456,7 +456,7 @@ fn what_stays(
     let paused = before.paused.then(|| paused.into());
     let found =
         "What an agent found in the logs still waits for your answer before this flag goes up.";
-    let found = (before.found.is_some() && !at.off).then(|| found.into());
+    let found = (before.unanswered(share).is_some() && !at.off).then(|| found.into());
     held.into_iter().chain(found).chain(paused).collect()
 }
 
@@ -1747,10 +1747,13 @@ mod tests {
         assert!(says(&paused, 10.0, true).ends_with(stays));
 
         let found = FlagBefore {
-            found: Some("Prices are missing.".into()),
+            found: Some((10.0, "Prices are missing.".into())),
             ..good.clone()
         };
         assert!(says(&found, 10.0, true).contains("waits for your answer"));
+        let was_done = FlagBefore { at: None, ..found };
+        assert!(says(&was_done, 10.0, true).contains("waits for your answer"));
+        assert_eq!(says(&was_done, 30.0, true), "");
 
         let off = |share| FlagBefore {
             at: Some(At {

@@ -76,8 +76,9 @@ pub struct FlagBefore {
     /// The last move, as long as nobody knows what came of it. "Off" twice is off, so of that only one
     /// whose program runs now.
     pub tried: Option<Tried>,
-    /// What an agent found in the logs, as long as the owner did not answer.
-    pub found: Option<String>,
+    /// What an agent found in the logs, as long as the owner did not answer, and at which share. Ask
+    /// [`FlagBefore::unanswered`] whether it still counts.
+    pub found: Option<(f64, String)>,
     /// The ID of that right.
     pub rollout: String,
 }
@@ -91,6 +92,13 @@ impl FlagBefore {
             off: self.tried.is_some_and(|tried| tried.to <= 0.0),
             ..At::given(share, now)
         })
+    }
+
+    /// What waits for the owner also in the next right, if the flag has this share now. A schedule that
+    /// ended there answered nothing.
+    pub fn unanswered(&self, share: f64) -> Option<&str> {
+        let (at, words) = self.found.as_ref()?;
+        (self.at.is_some() || is(*at, share)).then_some(words)
     }
 }
 
@@ -560,7 +568,9 @@ async fn flags_before(
             off_by_owner: !is_over && row.try_get("off_by_owner")?,
             at: (!is_over).then_some(at),
             tried,
-            found: found.filter(|_| !is_over),
+            found: found
+                .filter(|_| ended.as_deref() != Some("left"))
+                .map(|words| (at.share, words)),
             rollout: id,
         });
     }
@@ -719,7 +729,7 @@ pub(crate) async fn begin(
         .bind(at.off)
         .bind(before.is_some_and(|before| before.off_by_owner))
         .bind(before.is_some_and(|before| before.paused))
-        .bind(before.and_then(|before| before.found.as_deref()))
+        .bind(before.and_then(|before| before.unanswered(one.share)))
         .execute(&mut *tx)
         .await?;
         if let Some(logs) = one.logs {
