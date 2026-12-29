@@ -1167,6 +1167,14 @@ fn a_question_right_after_that_look_starts_no_lead_that_nobody_looked_for() {
     the_owner_has_it(&orchard, &asks, "Less is left on the Lead's");
     assert_eq!(leads(&place), Some(0));
     orchard.stop();
+
+    // They gave it to a Lead that ended while its task was dropped, and took the task up again. No other Lead
+    // may start for it, so it must not wait for one until the pause is over.
+    place.rows("UPDATE requests SET with_lead=1, lead_by_owner=1, owner_because=NULL");
+    let orchard = Orchard::start(&place);
+    the_owner_has_it(&orchard, &asks, "The Lead ended without handling it.");
+    assert_eq!(leads(&place), Some(0));
+    orchard.stop();
 }
 
 /// A signed-in Codex whose meters show this percent of its limit as used, and what it was asked.
