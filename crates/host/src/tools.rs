@@ -688,6 +688,19 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_command_is_no_reason_to_ask_for_bash() {
+        let listed = Tool::RequestHelp.listed(Role::Worker);
+        let fields = &listed["inputSchema"]["properties"];
+        let skill = include_str!("../../../packs/orchard/skills/work-on-orchard/SKILL.md");
+        for text in [fields["kind"]["description"].as_str().unwrap(), skill] {
+            assert!(text.contains("try a simpler command first"), "{text}");
+            assert!(text.contains("Do not ask for Bash"), "{text}");
+        }
+        let scope = fields["requestedScope"]["description"].as_str().unwrap();
+        assert!(scope.contains("cannot give the tool more access"), "{scope}");
+    }
+
+    #[test]
     fn a_lead_is_not_told_that_its_notes_are_checked() {
         let said = |role| Tool::SaveProgress.listed(role)["description"].to_string();
         assert!(said(Role::Worker).contains("If your task has checks"));

@@ -130,6 +130,44 @@ test("what a worker asks stands there word for word, and a long block of code wh
   expect(await code.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
 });
 
+test("a request for access offers a reply without suggesting a grant", async ({ page, orchard }) => {
+  const [request] = orchard.mock.request("req-keep");
+  request.kind = "permission";
+  request.requestedScope = "Bash";
+  const grant = "Grant Bash for this phase";
+  for (const words of [request, request.original!]) {
+    words.ask = "May I run Bash commands here?";
+    words.options[0]!.label = grant;
+    words.recommendation = grant + ". I can then run the tests.";
+  }
+  await orchard.open("tasks/t-aside");
+  const card = page.getByRole("article", { name: request.ask });
+  await expect.soft(card.getByText("Your reply can’t give the tool more access, so it will probably refuse again.")).toBeVisible();
+  await expect.soft(card).not.toContainText(/Suggested|suggests:/);
+  await expect.soft(card.getByRole("radio", { name: /Grant Bash/ })).toHaveAccessibleName(/^Reply “Grant Bash for this phase”/);
+  await card.getByRole("radio", { name: /What the worker asked/ }).check();
+  await expect.soft(card).not.toContainText(/Suggested|suggests:/);
+  await card.getByRole("radio", { name: /Something else/ }).check();
+  const note = "Try the test command on its own.";
+  await card.getByLabel("Your answer in your own words").fill(note);
+  await dock(page).getByRole("button", { name: "Send reply and run again" }).click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/requests/req-keep/answer", body: { wording: 1, note, continues: { plan: 0 } } });
+  expect(orchard.sent().at(-1)!.body).not.toHaveProperty("responseId");
+});
+
+test("a request for access can be left unanswered when the owner ends the work", async ({ page, orchard }) => {
+  const [request] = orchard.mock.request("req-keep");
+  delete request.original;
+  request.requestedScope = "Read another folder";
+  await orchard.open("tasks/t-aside");
+  const card = page.getByRole("article", { name: request.ask });
+  await expect(card.getByText(/Your reply can’t give the tool more access/)).toBeVisible();
+  await expect(card).not.toContainText(/Suggested|suggests:/);
+  await (await more(page, "Drop this task…")).getByRole("button", { name: "Drop this task" }).click();
+  await expect(page.getByRole("heading", { name: "This task is dropped" })).toBeVisible();
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/tasks/t-aside/drop"]);
+});
+
 test("a worker's summary keeps its lines, lists and code, and nothing in it becomes a link", async ({ page, orchard }) => {
   const { result } = orchard.mock.phase("t-late-build")[0];
   result!.summary = "Two things:\n- `save` refuses late saves\n- see [this](https://example.com) <b>now</b>\n\nThe rest stays.";
