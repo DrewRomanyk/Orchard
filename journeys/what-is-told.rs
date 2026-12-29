@@ -1587,6 +1587,36 @@ fn a_tap_from_an_old_screen_changes_nothing() {
     assert!(!heard.contains("Discard your changes.") && !heard.contains("Start over."));
 }
 
+/// The page of a workflow that can leave something out. An old one, or one that shows other parts, approves
+/// nothing.
+#[test]
+fn an_approval_has_one_choice_for_each_part() {
+    let place = Place::new();
+    with_a_rollout(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.tap(
+        &format!("/api/projects/{project}/tasks"),
+        &may_leave_out(&orchard, DESIGN),
+    );
+    let id = text(&task["id"]);
+    let path = format!("/api/tasks/{id}/approve");
+    let mut approve = approval(&task);
+    let right = switched(true, false);
+    for other in other_choices(&right) {
+        approve["optional"] = other.clone();
+        if other.is_null() {
+            approve.as_object_mut().unwrap().remove("optional");
+        }
+        let (status, why) = orchard.refused(&path, &approve);
+        assert_eq!(status, 409, "{other}: {why}");
+    }
+    assert!(orchard.task(id)["design"].get("publication").is_none());
+    approve["optional"] = right;
+    let done = orchard.tap(&path, &approve);
+    assert_eq!(done["optional"][0]["on"], true);
+}
+
 /// The tap was on its way while another tab saved a newer revision.
 #[test]
 fn an_approval_names_the_newest_revision_that_was_on_screen() {
@@ -1608,6 +1638,24 @@ fn an_approval_names_the_newest_revision_that_was_on_screen() {
     chosen["revision"] = 2.into();
     let approved = orchard.tap(&approve, &chosen);
     assert_eq!(approved["design"]["publication"]["revision"], 2);
+}
+
+/// Each choice that is there left out, turned into another one or said twice, and also none at all.
+fn other_choices(right: &Value) -> Vec<Value> {
+    let right = right.as_array().unwrap();
+    let mut all = vec![Value::Null, json!([])];
+    for at in 0..right.len() {
+        let mut fewer = right.clone();
+        let gone = fewer.remove(at);
+        all.push(fewer.into());
+        let mut other = right.clone();
+        other[at]["name"] = "Another".into();
+        all.push(other.into());
+        let mut twice = right.clone();
+        twice.push(gone);
+        all.push(twice.into());
+    }
+    all
 }
 
 /// A tap that says something else than what is there now, in one field at a time.
@@ -1927,7 +1975,14 @@ impl Taps<'_> {
         let place = self.left.iter().position(|tap| tap.route == route);
         let compared = place.map_or(vec![], |place| self.left.remove(place).compared);
         for field in compared {
-            for wrong in wrong(&field, body.get(&field)) {
+            let another = json!([{ "part": "phase", "name": "Another", "on": true }]);
+            let all = match (&*field, route.ends_with("/proposals/accept")) {
+                // These have nothing to leave out, see `an_approval_has_one_choice_for_each_part`.
+                ("optional", false) => vec![another],
+                ("optional", true) => vec![json!([{ "key": "t99", "chosen": another }])],
+                _ => wrong(&field, body.get(&field)),
+            };
+            for wrong in all {
                 let mut old = body.clone();
                 match &wrong {
                     Value::Null => _ = old.as_object_mut().unwrap().remove(&field),

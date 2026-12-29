@@ -118,4 +118,8 @@ test("a workflow says before there is a task which steps are one phase, and wher
   assert.deepEqual(says(flow(step("Challenge", { partOf: "Decide" }), step("Recommend", { ...build, partOf: "Decide" }))), ["Decide: Challenge new, Recommend new"]);
   assert.deepEqual(says(flow(step("Implement", {}), step("Review", {}))), ["Build: Implement new, Review new"], "in a flat list nobody goes on");
   assert.equal(phasesInShort(work), "Build (Reproduce, Verify, Tidy), then Look back (Write)");
+  const left = [{ part: "phase", name: "Look back" }, { part: "step", name: "Verify" }];
+  const some = { ...work, optional: left } as unknown as Workflow;
+  assert.equal(phasesInShort(some), "Build (Reproduce, optional Verify, Tidy), then optional Look back (Write)");
+  assert.deepEqual(phasesOfFlow(some).map(({ off, steps }) => [off?.name, ...steps.map((one) => one.off?.name)]), [[undefined, undefined, "Verify", undefined], ["Look back", undefined]]);
 });
