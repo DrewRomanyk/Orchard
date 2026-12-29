@@ -1,3 +1,4 @@
+// Guards rights, tap, data: what the owner decides on is what happened
 //! What a worker and the owner are told is what happened, also when it went wrong. Every case
 //! here was once a wrong word on the page or a missing one in a worker's messages.
 
@@ -15,7 +16,6 @@ mod taps;
 
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     process::Command,
     thread::sleep,
     time::{Duration, Instant},
@@ -4783,8 +4783,7 @@ models) echo "Gemini" ;;
     cat "$HOME/answer" ;;
 esac
 "#;
-    fs::write(tools.join("agy"), script).unwrap();
-    fs::set_permissions(tools.join("agy"), fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&tools.join("agy"), script);
     let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
     let events = orchard.events();
     // Only an event makes a page look again.
@@ -4852,8 +4851,7 @@ models) echo "Gemini" ;;
 *) exec sleep 600 ;;
 esac
 "#;
-    fs::write(tools.join("agy"), script).unwrap();
-    fs::set_permissions(tools.join("agy"), fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&tools.join("agy"), script);
     let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
     let began = Instant::now();
     loop {

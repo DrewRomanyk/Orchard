@@ -1,3 +1,4 @@
+// Guards tap, rights: a yes to a flag counts for the flag that was on screen
 import type { Locator, Page } from "@playwright/test";
 import { audit, dock, expect, part, startLater, step, test } from "./orchard.ts";
 
