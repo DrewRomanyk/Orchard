@@ -383,6 +383,9 @@ test("two whole runs of a commit are compared by name, and one that names nothin
   assert.equal(other.status, 1);
   assert.match(other.stdout, /^Only in "Linux": 1\n {2}passed {2}Web {2}one\n\nOnly in "Linux at GitHub": 1\n {2}skipped {2}Web {2}one$/m);
   assert.equal(compare(["Test: 1 of 2 named  Web"], ["Test: 1 of 2 named  Web"]).status, 1);
+  const service = "Rust: Orchard as a service  as-a-service a_stop", its = compare(["Test: pass  Format"], ["Test: pass  Format", `Test: passed  ${service}`]);
+  assert.deepEqual([its.status, its.stdout.match(/^(Only in|\d+ of) .+$/gm)], [0, ['Only in "Linux": 0', '1 of "Rust: Orchard as a service", which no other computer plays, do not count here.', 'Only in "Linux at GitHub": 0']]);
+  assert.equal(compare(["Test: pass  Format", `Test: passed  ${service}`], ["Test: pass  Format"]).status, 1, "the owner's computer does not play them");
   const twice = compare(["Test: passed  Web  one"], ["Test: passed  Web  one", "Test: passed  Web  one"]);
   assert.deepEqual([twice.status, twice.stdout.match(/^Only in .+$/gm)], [1, ['Only in "Linux": 0', 'Only in "Linux at GitHub": 1']], "a name that ran twice in one of them");
   assert.match(compare(["Test: passed  Web  one"], ["ok"]).stderr, /names no test/);
