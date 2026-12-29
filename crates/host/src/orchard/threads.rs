@@ -1,6 +1,6 @@
 //! What the owner does in a thread and what its agent reads. See decision 017.
 
-use orchard_core::handoff::Blocked;
+use orchard_core::{handoff::Blocked, moment::moment_of};
 use orchard_store::{
     self as store, Away, LeadStatus as Status, OwnWords, TalkShown, TalkView, ThreadPlace as Place,
     ThreadView, Worker,
@@ -236,8 +236,15 @@ impl Orchard {
     }
 
     /// This only goes up, so the same one again changes nothing and none of them is recorded.
-    pub(super) async fn see_there(&self, thread: &str, newest: i64) -> Reply<Thread> {
-        if self.store.see_thread(SPACE, thread, newest).await? {
+    pub(super) async fn see_there(&self, thread: &str, see: &SeeThread) -> Reply<Thread> {
+        let back = match &see.back {
+            None => None,
+            Some(back) => Some(moment_of(back).ok_or_else(|| {
+                Refusal::new(Problem::Invalid, "This is no time at which a snooze ended.")
+            })?),
+        };
+        let seen = self.store.see_thread(SPACE, thread, see.newest, back);
+        if seen.await? {
             self.changed();
         }
         self.show_thread(thread).await

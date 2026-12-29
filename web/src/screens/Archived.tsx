@@ -44,8 +44,8 @@ const bodyOf = ({ newest, running, openTasks, pullRequests, waitedForBy }: Archi
   waitedForBy: waitedForBy.map(({ taskId }) => taskId),
 });
 
-function useArchive(project: Project) {
-  const change = useChange(PLACE);
+function useArchive(project: Project, near = PLACE) {
+  const change = useChange(near);
   const send = (now: Archiving) => void change.send<ArchivedProject[], ArchiveProject>(at(project.id, "archive"), bodyOf(now), {
     say: `${project.name} is archived`, shows: paths.read.archived,
     done: (all) => offer(all.find(({ id }) => id === project.id)),
@@ -56,17 +56,20 @@ function useArchive(project: Project) {
 
 /**
  * One tap is enough, because it can be undone. Only what cannot be undone, such as stopping a worker, is asked about: then
- * `step` is `asks`. What is under way has to be here for that, so a tap before that `waits` for it.
+ * `step` is `asks`. What is under way has to be here for that, so a tap before that `waits` for it. `near` is where a refusal
+ * belongs if nothing was asked.
  */
-export function useArchiving(project: Project) {
+export function useArchiving(project: Project, near?: string) {
   const [step, setStep] = useState<"waits" | "failed" | "asks">();
   const host = useHost();
   const path = paths.read.archiving(project.id);
   const now = useRead(path).value;
-  const { send } = useArchive(project);
+  const { send } = useArchive(project, near);
   // Whoever left the page while it waits archives nothing any more.
   const here = useRef<string>(undefined);
   useEffect(() => { here.current = path; return () => { here.current = undefined; }; }, [path]);
+  // Each tap waits for itself, and one that was taken back for nothing.
+  const tap = useRef(0);
   const decide = (now: Archiving) => {
     const asks = now.running.length || now.waitedForBy.length || now.halfSent.length;
     setStep(asks ? "asks" : undefined);
@@ -79,19 +82,20 @@ export function useArchiving(project: Project) {
       if (now) return decide(now);
       if (step === "waits") return;
       setStep("waits");
+      const mine = ++tap.current;
       await host.again(path);
-      if (here.current !== path) return;
+      if (here.current !== path || tap.current !== mine) return;
       const { value } = host.peek(path);
       if (value) return decide(value);
       setStep("failed");
       focusOn("archiving");
     },
-    cancel: (focus: string) => { setStep(undefined); focusOn(focus); },
+    cancel: (focus: string) => { tap.current++; setStep(undefined); focusOn(focus); },
   };
 }
 
-/** `back` is what gets the focus if the owner lets it be. */
-export function ArchiveArea({ project, step, archive, cancel, back }: { project: Project; back: string } & ReturnType<typeof useArchiving>) {
+/** `back` is what gets the focus if the owner lets it be. In a `Question` it has the frame of that. */
+export function ArchiveArea({ project, step, archive, cancel, back, inQuestion = false }: { project: Project; back: string; inQuestion?: boolean } & ReturnType<typeof useArchiving>) {
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-3 empty:hidden">
       <Place id={PLACE} />
@@ -102,7 +106,7 @@ export function ArchiveArea({ project, step, archive, cancel, back }: { project:
           <Button variant="outline" onClick={archive}>Try again</Button>
         </div>
       )}
-      {step === "asks" && <ArchiveIt project={project} cancel={() => cancel(back)} />}
+      {step === "asks" && <ArchiveIt project={project} cancel={() => cancel(back)} inQuestion={inQuestion} />}
     </div>
   );
 }
@@ -111,7 +115,8 @@ const tasks = (list: Archiving["halfSent"]) => (
   <ul className="pl-4.5">{list.map(({ taskId, title }) => <li key={taskId}><a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a></li>)}</ul>
 );
 
-function ArchiveIt({ project, cancel }: { project: Project; cancel: () => void }) {
+function ArchiveIt({ project, cancel, inQuestion }: { project: Project; cancel: () => void; inQuestion: boolean }) {
+  const Heading = inQuestion ? QuestionTitle : "h2";
   const read = useRead(paths.read.archiving(project.id));
   const { change, send } = useArchive(project);
   const shown = useShown(read.value, {
@@ -122,8 +127,8 @@ function ArchiveIt({ project, cancel }: { project: Project; cancel: () => void }
     halfSent: (was, now) => (now.length > was.length ? "a pull request that did not get to its end" : undefined),
   });
   return (
-    <section className={cardVariants()} aria-labelledby="archiving">
-      <h2 id="archiving" tabIndex={-1} className="font-sans text-lg font-semibold">Archive <ProjectName of={project} />?</h2>
+    <section className={inQuestion ? "grid grid-cols-[minmax(0,1fr)] gap-3" : cardVariants()} aria-labelledby="archiving">
+      <Heading id="archiving" tabIndex={-1} className="font-sans text-lg font-semibold">Archive <ProjectName of={project} />?</Heading>
       <Wait of={read} what="what is under way in it">
         {({ running, waitedForBy, halfSent }) => (
           <>

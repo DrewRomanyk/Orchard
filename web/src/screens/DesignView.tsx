@@ -14,6 +14,7 @@ import { useShown } from "../ui/shown.ts";
 import { designPanel } from "../ui/tabs.ts";
 import { useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { count, list, ONLY_YOU, tooLong } from "../ui/words.ts";
+import { WithChips } from "./Chip.tsx";
 import { Approve, useSwitched } from "./Approve.tsx";
 import { LeftToOwner } from "./Optional.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -137,7 +138,7 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
       {mode === "changes" ? (rows ? <Compared rows={cut ? rows.slice(0, MOST) : rows} /> : <Wait of={waits} what={`r${since}`}>{() => null}</Wait>)
         : text === undefined ? <Wait of={waits} what={`r${shown}`}>{() => null}</Wait>
         : mode === "exact" ? <pre className="exact"><Inert text={text} /></pre>
-        : <div className="max-w-184 text-[.9375rem]/[1.6] [&_*]:max-w-none"><Doc text={cut ? text.split("\n", MOST).join("\n") : text} top={3} /></div>}
+        : <div className="max-w-184 text-[.9375rem]/[1.6] [&_*]:max-w-none"><WithChips><Doc text={cut ? text.split("\n", MOST).join("\n") : text} top={3} /></WithChips></div>}
       {cut && (
         <div className="note">
           <p>{count(total - MOST, "more line")} {total - MOST === 1 ? "is" : "are"} not shown yet.</p>

@@ -524,7 +524,7 @@ export class Mock {
   }
 
   #changeThread(one: KeptThread, part: string | undefined, body: T.WriteInThread & T.Stop & T.SeeThread & T.PutAway): string {
-    if (part === "seen") this.threads.see(one, body.newest);
+    if (part === "seen") this.threads.see(one, body.newest, body.back);
     else if (part === "away") {
       const no = this.threads.put(one, body);
       if (no) throw new Refused(...no);
