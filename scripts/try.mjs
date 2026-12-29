@@ -25,7 +25,7 @@ import { parseArgs } from "node:util";
 import { askerOf, patientOf } from "./github/asks.mjs";
 import { logOf, plain } from "./github/logs.mjs";
 import { outside } from "./lane.mjs";
-import { eachOf, OF_A_CHECK, placesOf, triesOf, VARIABLE } from "./places.mjs";
+import { eachOf, ofACheck, placesOf, triesOf, VARIABLE } from "./places.mjs";
 import { TRUNK } from "./trunk.mjs";
 import { count, failedTests, last, whyFailed } from "./what-ran.mjs";
 
@@ -165,10 +165,10 @@ export function sayEnd(end, commit) {
 export const LIMIT = 20;
 const isOf = name => run => run.path === `.github/workflows/${name}.yml` && run.status !== "completed";
 /** How many computers a check may still want. Which parts come after its build shows only once they are there. One without a build lists it as skipped. */
-export function wants(all) {
+export function wants(all, places = placesOf()) {
   const jobs = all.filter(one => one.conclusion !== "skipped"), parts = jobs.filter(one => !["Plan", "Build", "Result"].includes(one.name)), build = jobs.find(one => one.name === "Build");
   const isKnown = parts.some(one => /^(rust|host)/.test(one.name)) || !build && parts.length > 0;
-  return isKnown ? jobs.filter(one => one.status !== "completed").length : OF_A_CHECK;
+  return isKnown ? jobs.filter(one => one.status !== "completed").length : ofACheck(places);
 }
 const placeOf = run => /in place (\d+)$/.exec(run.display_title)?.[1];
 const isPlaying = job => job.status === "in_progress";
@@ -179,13 +179,13 @@ export function freePlace(runs, checks, ofMain = 0, now = Date.now(), places = p
   if (isShort(checks, now)) return { by: "checks", isFull: true, why: "a job of a check waits for a computer" };
   const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), most = triesOf(places), place = eachOf(most).find(one => !taken.includes(one));
   if (tries.length >= most || !place) return { by: "tries", why: most === 1 ? "the only place for a try is taken" : `all ${most} places for tries are taken` };
-  const need = checks.reduce((sum, jobs) => sum + wants(jobs), ofMain);
+  const need = checks.reduce((sum, jobs) => sum + wants(jobs, places), ofMain);
   return need + tries.length < places ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + tries.length >= places, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""} may want ${need} of GitHub's ${places} computers` };
 }
 /** The youngest try, if it has to make room because a job of a check waits. After one that just went, that job needs a moment to take its place. */
 export function makesRoom(runs, checks, ofMain = 0, now = Date.now(), places = placesOf()) {
   // Where there is room for all tries as well, a job waits for something else.
-  if (checks.length * OF_A_CHECK + ofMain + triesOf(places) <= places || !isShort(checks, now)) return undefined;
+  if (checks.length * ofACheck(places) + ofMain + triesOf(places) <= places || !isShort(checks, now)) return undefined;
   if (runs.some(run => run.path === ".github/workflows/try.yml" && run.conclusion === "cancelled" && now - Date.parse(run.updated_at) < 60_000)) return undefined;
   return runs.filter(isOf("try")).toSorted((a, b) => b.id - a.id)[0]?.id;
 }
@@ -232,8 +232,8 @@ function look(its, isRunning, isWhole = true) {
   const isMain = run => run.event === "push", isHeld = run => run.status === "pending";
   const { workflow_runs: runs } = get(RUNS), open = runs.filter(isOf("github")), ofChecks = open.filter(run => !(isMain(run) && isHeld(run)));
   // Where checks leave room for all tries anyway, nobody needs a look at their jobs.
-  const places = placesNow(its), all = !isWhole || isRunning && ofChecks.length * OF_A_CHECK + triesOf(places) <= places ? [] : ofChecks.map(run => ({ run, jobs: isHeld(run) ? [] : get(`${A}/runs/${run.id}/jobs?per_page=100`).jobs }));
-  return { runs, places, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: open.length * OF_A_CHECK + triesOf(places) > places };
+  const places = placesNow(its), all = !isWhole || isRunning && ofChecks.length * ofACheck(places) + triesOf(places) <= places ? [] : ofChecks.map(run => ({ run, jobs: isHeld(run) ? [] : get(`${A}/runs/${run.id}/jobs?per_page=100`).jobs }));
+  return { runs, places, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: open.length * ofACheck(places) + triesOf(places) > places };
 }
 
 const DOOR = join(cache, "door"), WAITS = join(cache, "waits.jsonl");
