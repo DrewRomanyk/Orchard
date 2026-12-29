@@ -308,6 +308,12 @@ impl Store {
         ready(&mut *self.0.begin().await?, space, None).await
     }
 
+    /// What starts as soon as the owner allows this account without a limit, because they approved it
+    /// before and only the budget holds it. The page names it before that tap.
+    pub async fn starts_when_allowed(&self, space: &str, account: &str) -> Result<Vec<ToStart>> {
+        held_by_budget(&mut *self.0.begin().await?, space, account).await
+    }
+
     /// Start the next worker of a phase, because the owner approved that beforehand or with an answer. If
     /// it is a try, what goes back is worked out here anew, and it is counted in the same step.
     /// `base` counts for the first worker of a task, and is the newest commit of the base branch.
@@ -525,6 +531,26 @@ pub(crate) async fn ready(
         }
     }
     Ok(found)
+}
+
+/// What [`Store::allow`] lets start on this account.
+pub(crate) async fn held_by_budget(
+    tx: &mut SqliteConnection,
+    space: &str,
+    account: &str,
+) -> Result<Vec<ToStart>> {
+    let budget = stored_policy(tx, space, account)
+        .await?
+        .map(|policy| policy.budget);
+    let holds = |one: &ToStart| match budget {
+        // An answer goes without a budget, so this tap does not start it.
+        Some(Budget::NotSet) => !one.answers,
+        Some(Budget::Spent) => true,
+        Some(Budget::NoLimit | Budget::Left) | None => false,
+    };
+    let mut all = ready(tx, space, None).await?;
+    all.retain(|one| one.account == account && holds(one));
+    Ok(all)
 }
 
 /// Compare it in the transaction of the tap, before that changes anything.

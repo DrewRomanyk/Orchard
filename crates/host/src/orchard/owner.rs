@@ -14,15 +14,14 @@ use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
     LeadSetting, LeadShown, NewPhase, Order, OwnWords, PauseShown, Plan, ProjectView, Ranks,
-    Receiver, Refusal as No, Running, Says, SeenArchiving, Settings, Shown, StartsByItself,
-    StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes, Word,
+    Receiver, Refusal as No, RolloutsOf, Running, Says, SeenArchiving, Settings, Shown,
+    StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes, Word,
 };
 
 use super::{
     Orchard, Reply, SPACE,
     accounts::{Ask, pace_at},
     asks::{self, For},
-    beforehand::may_use,
     blocking, brief, bundles,
     drafts::with_draft,
     fault,
@@ -267,8 +266,8 @@ pub(super) fn refused(why: No) -> Refusal {
         No::Schedule(why) => return Refusal::new(Problem::Invalid, why),
         No::FlagIsOpen(title) => {
             let words = format!(
-                "Orchard still watches the flag “{title}”, and somebody has it. Turn it off or leave it \
-                 first, on the page of its task."
+                "Orchard still watches the flag “{title}”, and somebody can have it. Turn it off or \
+                 move it yourself first, on the page of its task."
             );
             return Refusal::new(Problem::Blocked, words);
         }
@@ -1043,30 +1042,17 @@ impl OwnerDesk for Orchard {
         if view.pause.now.is_some() {
             for one in self.store.starts_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                // What is known already, in the order of the start itself. Nobody is asked.
-                let known = match may_use(&one, &account) {
-                    Ok(()) => self.is_known_to_have(&account, &one.asks).await,
-                    Err(why) => Err(why),
-                };
-                let why = known.err().map(|why| why.message);
-                let why = why.or_else(|| self.why_not_start(&account.id));
-                let why = why.or_else(|| self.why_not_as_approved(&one, &account));
+                let why = self.why_not_right_then(&one, &account).await;
                 starts.push((one, why));
             }
             for one in self.store.continues_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = match self.is_known_to_have(&account, &one.asks).await {
-                    Ok(()) => self.why_not_start(&account.id),
-                    Err(why) => Some(why.message),
-                };
+                let why = self.why_no_agent(&account, &one.asks).await;
                 goes_on.push((one, false, why));
             }
             for one in self.store.goes_on_after_pause(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = match self.is_known_to_have(&account, &one.asks).await {
-                    Ok(()) => self.why_not_start(&account.id),
-                    Err(why) => Some(why.message),
-                };
+                let why = self.why_no_agent(&account, &one.asks).await;
                 let why = match one.waits {
                     true => {
                         let at = self.store.clock(one.at).await?;
@@ -1089,6 +1075,26 @@ impl OwnerDesk for Orchard {
         }
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;
         Ok(show::pausing(&view.pause, running, starts, goes_on, &tasks))
+    }
+
+    async fn allowing(&self, account: &str) -> Reply<Allowing> {
+        // As it is after that tap.
+        let account = store::AccountView {
+            budget: Spending::NoLimit,
+            ..self.account(account).await?
+        };
+        let (mut starts, mut goes_on) = (vec![], vec![]);
+        for one in self.store.starts_when_allowed(SPACE, &account.id).await? {
+            let why = self.why_not_right_then(&one, &account).await;
+            starts.push((one, why));
+        }
+        for one in (self.store.continues_when_allowed(SPACE, &account.id)).await? {
+            let why = self.why_no_agent(&account, &one.asks).await;
+            goes_on.push((one, false, why));
+        }
+        let tasks = self.store.task_lines(SPACE, None).await?;
+        let (starts, goes_on) = show::then(starts, goes_on, &tasks);
+        Ok(Allowing { starts, goes_on })
     }
 
     async fn archiving(&self, project: &str) -> Reply<Archiving> {
@@ -1643,8 +1649,9 @@ impl OwnerDesk for Orchard {
         project: &str,
         archive: ArchiveProject,
     ) -> Reply<Vec<ArchivedProject>> {
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &archive.request_id);
+        self.look_who_has(tap, RolloutsOf::Project(project)).await?;
+        let _turn = self.owner_turn.lock().await;
         let stops = archive.stops.into_iter();
         let stops: Vec<_> = stops.map(|one| (one.phase_id, one.generation)).collect();
         let requests = archive.pull_requests.into_iter();
@@ -1702,8 +1709,9 @@ impl OwnerDesk for Orchard {
         project: &str,
         delete: DeleteProject,
     ) -> Reply<Vec<ArchivedProject>> {
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &delete.request_id);
+        self.look_who_has(tap, RolloutsOf::Project(project)).await?;
+        let _turn = self.owner_turn.lock().await;
         // Until the folders are gone nobody looks there, and whoever comes later finds no project.
         let _alone = self.alone_with(project).await?;
         if self.uses_its_folders(project) {
@@ -1720,6 +1728,14 @@ impl OwnerDesk for Orchard {
                     "This is not the name of the project, or something changed since. Nothing was \
                      deleted. Look at it again.",
                 ));
+            }
+            Tapped::Refused(No::FlagIsOpen(title)) => {
+                let words = format!(
+                    "Orchard still watches the flag “{title}”, and somebody can have it. Bring the \
+                     project back, and turn the flag off or move it yourself, on the page of its task. \
+                     Nothing was deleted."
+                );
+                return Err(Refusal::new(Problem::Blocked, words));
             }
             done => did(done)?,
         };
@@ -2214,6 +2230,7 @@ impl OwnerDesk for Orchard {
         if let Some(starts) = starts {
             self.can_ask_later(tap, &starts.account_id, &asks).await?;
         }
+        self.look_who_has(tap, RolloutsOf::Task(task)).await?;
         let _turn = self.owner_turn.lock().await;
         let closes = seen(approval.closes);
         let chosen = optional::chosen(approval.optional.unwrap_or_default());
@@ -2660,7 +2677,18 @@ impl OwnerDesk for Orchard {
             BudgetChoice::NoLimit => Spending::NoLimit,
         };
         let was = show::spending(set.was);
-        did(self.store.set_budget(tap, account, budget, was).await?)?;
+        let starts = set.starts.unwrap_or_default().into_iter();
+        let starts: Vec<_> = starts.map(|one| (one.phase_id, one.approval)).collect();
+        let done = match budget {
+            Spending::NoLimit => self.store.allow(tap, account, was, &starts).await?,
+            _ => self.store.set_budget(tap, account, budget, was).await?,
+        };
+        if matches!(done, Tapped::Refused(No::Outdated))
+            && self.account(account).await?.budget == was
+        {
+            return Err(outdated("What would start now has changed."));
+        }
+        did(done)?;
         self.changed();
         self.account_on_page(account).await
     }
@@ -2968,8 +2996,9 @@ impl OwnerDesk for Orchard {
     }
 
     async fn complete(&self, owner: &str, id: &str, complete: Complete) -> Reply<Initiative> {
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &complete.request_id);
+        self.look_who_has(tap, RolloutsOf::Initiative(id)).await?;
+        let _turn = self.owner_turn.lock().await;
         let shown = Completing {
             version: complete.version,
             results: &complete.results,
@@ -3066,8 +3095,9 @@ impl OwnerDesk for Orchard {
     }
 
     async fn drop_task(&self, owner: &str, task: &str, drop: DropTask) -> Reply<Task> {
-        let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &drop.request_id);
+        self.look_who_has(tap, RolloutsOf::Task(task)).await?;
+        let _turn = self.owner_turn.lock().await;
         let stops = drop.stops.into_iter();
         let shown = Dropping {
             publication: drop.publication,

@@ -1,8 +1,8 @@
 // Guards tap, rights, data: each yes counts for what was on screen, and once
-import type { Locator, Page, Request } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { Orchard } from "./orchard.ts";
 import { STOPPED } from "../../mock/server.ts";
-import { audit, beside, chosen, dock, doing, expect, more, NOTHING_SENT, picker, reads, rested, sidebar, standing, startLater, takes, tapRow, test } from "./orchard.ts";
+import { audit, beside, chosen, dock, doing, expect, more, NOTHING_SENT, picker, reads, rested, sidebar, standing, startLater, takes, tapRow, test, withoutAccounts } from "./orchard.ts";
 
 // What the owner read is what gets sent. In every case here something changes between reading a
 // decision and finishing the tap.
@@ -833,41 +833,12 @@ test.describe("while the accounts load", () => {
     await expect(page.getByRole("radio", { name: "Dark" })).toBeVisible();
   };
 
-  /**
-   * Opens the question, and from then on the accounts wait for `late`. Home asks for them too, and a page is connected only once
-   * all that it asked for is here. So this lets them through until then, and makes the page forget them somewhere else.
-   *
-   * The route is there before the page is. While Chrome begins to hold requests back, it seems that one can still go past, and
-   * Playwright then never tells of its answer: `reads` would wait for ever.
-   */
-  const withoutAccounts = async (page: Page, orchard: Orchard, late: Promise<void>) => {
-    let holds = false;
-    const onTheWay = new Set<Request>();
-    page.on("request", (one) => { if (one.url().endsWith("/api/accounts")) onTheWay.add(one); });
-    for (const end of ["requestfinished", "requestfailed"] as const) page.on(end as "requestfinished", (one) => { onTheWay.delete(one); });
-    await page.route("**/api/accounts", async (route) => { if (holds) await late; await route.continue(); });
-    await orchard.open("tasks/t-aside");
-    await expect(page.getByRole("button", { name: "Answer and continue" })).toBeVisible();
-    await expect(page.getByText("Off until Orchard answers again.")).toHaveCount(0);
-    await page.goto(`${orchard.url}#/settings/appearance`);
-    await expect(page.getByRole("radio", { name: "Dark" })).toBeVisible();
-    // After this the task has really left the page, so nothing asks for the accounts any more.
-    await reads(page, "/api/tasks", () => orchard.mock.changed());
-    // Those that it asked for before still arrive. With the next news the page forgets them, but not while they are on their way.
-    await expect.poll(() => onTheWay.size).toBe(0);
-    holds = true;
-    await reads(page, "/api/tasks", () => orchard.mock.changed());
-    const asked = page.waitForRequest("**/api/accounts");
-    await page.goto(`${orchard.url}#/tasks/t-aside`);
-    await asked;
-  };
-
   test("an answer lets work go on only once the page shows who pays", async ({ page, orchard }) => {
     const [phase, task] = orchard.mock.phase("t-aside-build");
     phase.run!.signedIn = orchard.mock.world.accounts.find(({ id }) => id === phase.run!.accountId)!.signedIn = "somebody-7";
     let free = () => undefined as void;
     const late = new Promise<void>((resolve) => { free = resolve; });
-    await withoutAccounts(page, orchard, late);
+    await withoutAccounts(page, orchard, "tasks/t-aside", page.getByRole("button", { name: "Answer and continue" }), late);
     await page.getByRole("radio", { name: /For 30 days/ }).check();
     const goOn = page.getByRole("button", { name: "Answer and continue" });
     await expect(goOn).toHaveAttribute("aria-disabled", "true");
@@ -902,7 +873,7 @@ test.describe("while the accounts load", () => {
   });
 
   test("an answer alone goes out while the accounts still load", async ({ page, orchard }) => {
-    await withoutAccounts(page, orchard, new Promise(() => {}));
+    await withoutAccounts(page, orchard, "tasks/t-aside", page.getByRole("button", { name: "Answer and continue" }), new Promise(() => {}));
     await page.getByRole("radio", { name: /For 30 days/ }).check();
     await page.getByRole("button", { name: "Answer", exact: true }).click();
     await expect.poll(() => orchard.sent().length).toBe(1);
@@ -1473,6 +1444,53 @@ test("signing out reaches every tab, and the next session starts empty", async (
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Next");
   await other.close();
 });
+
+for (const how of ["the news comes before the key", "the news comes while the tab still asks who is signed in"] as const) {
+  test(`a tab that is signed out comes back when the owner signs in in another one, also if ${how}`, async ({ page, orchard }) => {
+    // Between two tabs a browser brings what one kept and what one said on two ways, and either can be first.
+    if (how === "the news comes before the key") await page.addInitScript(() => {
+      const read = Storage.prototype.getItem;
+      let isLate = false;
+      new BroadcastChannel("orchard").addEventListener("message", ({ data }) => { isLate = data === "began"; });
+      Storage.prototype.getItem = function (name) { return isLate && name === "orchard.page-key" ? null : read.call(this, name); };
+      addEventListener("storage", (event) => {
+        if (event.key !== "orchard.page-key" || !event.newValue || !event.isTrusted) return;
+        event.stopImmediatePropagation();
+        setTimeout(() => { isLate = false; dispatchEvent(new StorageEvent("storage", { key: event.key, newValue: event.newValue })); }, 300);
+      });
+    });
+    await orchard.open("projects");
+    const other = await page.context().newPage();
+    await other.goto(`${orchard.url}#/settings`);
+    await other.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByLabel("One-time code")).toBeVisible();
+    const isAsking = how !== "the news comes before the key";
+    if (isAsking) {
+      // The page itself holds the answer back, because in Safari's engine `page.route` let it through.
+      await page.addInitScript(() => {
+        const ask = window.fetch;
+        const waits = new Promise<void>((done) => addEventListener("answers", () => done()));
+        window.fetch = async (...all) => {
+          const answer = await ask(...all);
+          if (all[0] === "/api/session") await waits;
+          return answer;
+        };
+        new BroadcastChannel("orchard").onmessage = ({ data }) => { document.documentElement.dataset.heard = data; };
+      });
+      const asked = page.waitForResponse("**/api/session");
+      await page.reload();
+      await asked;
+    }
+    await other.goto(`${orchard.url}#code=${orchard.mock.code}`);
+    await expect(other.locator("#main")).toBeVisible();
+    if (isAsking) {
+      await expect(page.locator("html"), "it did not load again meanwhile").toHaveAttribute("data-heard", "began");
+      await page.evaluate(() => dispatchEvent(new Event("answers")));
+    }
+    await expect(page.locator("#main")).toBeVisible();
+    await other.close();
+  });
+}
 
 test("a new session behind this tab's back drops the old token, keeps the same owner's words and says that the page is old", async ({ page, orchard }) => {
   await orchard.open("projects/new");

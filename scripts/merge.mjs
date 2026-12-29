@@ -4,7 +4,8 @@
 //   node scripts/merge.mjs status <number>   only that one. Whoever wrote a review sees there if its second line asks for more than the files do
 //   node scripts/merge.mjs merge <number>    merges it if its quick check is green on exactly its last commit, a review says that nothing is open,
 //                                            and it does not conflict. If main was red for more than an hour, only with --repairs "<how this repairs it>"
-//   node scripts/merge.mjs mac <number>      on a Mac: runs the Mac's part of its last commit and writes that down there. `mac main` does it for main
+//   node scripts/merge.mjs mac <number>      on a Mac: runs the Mac's part of its last commit and writes that down there. `mac main` does it for main,
+//                                            and `mac <commit>` for an older state of main, so that a demo need not be the newest one
 //   node scripts/merge.mjs chance <commit>   opens or renews the issue of each test that failed by chance there, `chance main` for main
 //
 // A review is a comment at the pull request, and whoever read it puts these two lines first. The second one answers whether the change
@@ -60,9 +61,9 @@ function again(what, more = 2) {
   }
 }
 
-/** What a branch is at GitHub now, which its pull request sometimes learns later. */
-const headOf = branch => again(() => remote("ls-remote", "origin", `refs/heads/${branch}`)).split("\t")[0];
-const fetch = (...shas) => again(() => remote("fetch", "--quiet", "origin", `+refs/heads/${TRUNK}:refs/remotes/${ORIGINS}`, ...shas));
+/** What a branch is at GitHub now, which its pull request sometimes learns later. Git also names each branch whose name only ends like that, as `a/<the whole name>` does. */
+const headOf = branch => again(() => remote("ls-remote", "origin", `refs/heads/${branch}`)).split("\n").map(line => line.split("\t")).find(([, name]) => name === `refs/heads/${branch}`)?.[0] ?? "";
+const fetch = (...shas) => again(() => remote("fetch", "--quiet", "origin", `+refs/heads/${TRUNK}:${ORIGINS}`, ...shas));
 /** All that was ever said of a commit, the newest first. GitHub gives a hundred at once, and a no may stand behind them. */
 function statusesOf(commit) {
   for (let all = [], page = 1; ; page++) {
@@ -250,7 +251,7 @@ function merge(number, flag, how) {
   if (baseRefName !== TRUNK) refuse(`#${number} goes into ${baseRefName}, and this only merges into ${TRUNK}.`);
   if (from !== head || headOf(headRefName) !== head) refuse(`${headRefName} has moved on from ${short(head)}. If somebody just pushed, try again in a minute.`);
   fetch(head);
-  if (git("diff", "--name-only", ORIGINS, "--", "scripts")) refuse(`The scripts of this copy are not those of ${TRUNK}. Run this in a copy that stands at ${ORIGINS}.`);
+  if (git("diff", "--name-only", ORIGINS, "--", "scripts")) refuse(`The scripts of this copy are not those of ${TRUNK}. Run this in a copy that stands at origin/${TRUNK}.`);
   // One from another repository never merges here, so it must not hold up the branch on which somebody brought its work, or any other.
   const others = JSON.parse(gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefOid,isCrossRepository")).filter(one => one.isCrossRepository !== true && one.number !== Number(number) && isBefore(one.headRefOid, head) && !isBefore(one.headRefOid, ORIGINS));
   if (others.length > 0) refuse(`#${number} has all of ${and(others.map(one => `#${one.number}`))} in it, which would merge with it unasked. That has to merge first, or be closed.`);
@@ -356,18 +357,28 @@ function sayFailed(steps) {
   const fits = names.map((_, at) => some(names.length - at)).find(text => text.length < 140);
   return fits ?? `Failed: ${names[0].slice(0, 100)}…${names.length > 1 ? ` and ${names.length - 1} more` : ""}`;
 }
+/**
+ * A commit that `main` itself once was at. One that only came in with a branch is none: nobody checked it as `main`, and nobody has to have
+ * read it, because a review reads the end of a branch. Whatever GitHub never had there is not even fetched.
+ */
+function commitOfTrunk(commit) {
+  fetch();
+  if (!git("rev-list", "--first-parent", ORIGINS).split("\n").includes(commit)) refuse(`${TRUNK} was never at ${short(commit)}, so a Mac does not run it. Only a pull request, by its number, or a state of ${TRUNK} itself runs here.`);
+  return commit;
+}
 /** The Mac's part of a commit, in a copy of its own that stays, so that Cargo need not build everything each time. */
 async function mac(given) {
   if (process.platform !== "darwin") refuse("Only a Mac can run the Mac's part.");
-  if (given !== TRUNK && !/^\d+$/.test(given ?? "")) refuse(`Name the number of a pull request, or ${TRUNK}.`);
-  const commit = given === TRUNK ? headOf(TRUNK) : commitFromHere(given), before = macOf(statusesOf(commit));
+  const isCommit = /^[0-9a-f]{40}$/.test(given ?? "");
+  if (given !== TRUNK && !isCommit && !/^\d+$/.test(given ?? "")) refuse(`Name the number of a pull request, ${TRUNK}, or the whole ID of a commit of ${TRUNK}.`);
+  const commit = given === TRUNK ? headOf(TRUNK) : isCommit ? commitOfTrunk(given) : commitFromHere(given), before = macOf(statusesOf(commit));
   if (before?.state === "failure") refuse(`The Mac's part of ${short(commit)} is red. ${before.description}\n${HELPS}`);
   fetch(commit);
   const folder = join(cache, "mac"), log = join(cache, `mac-${short(commit)}-${process.pid}.log`);
   mkdirSync(cache, { recursive: true });
   if (!existsSync(folder)) git("worktree", "add", "--quiet", "--detach", folder, commit);
   const say = (state, description) => again(() => gh("api", `repos/{owner}/{repo}/statuses/${commit}`, "--silent", "-f", "context=Mac", "-f", `state=${state}`, "-f", `description=${description.slice(0, 139)}`));
-  console.log(`${given === TRUNK ? TRUNK : `#${given}`} is at ${short(commit)}. This waits for the lock for heavy jobs, then takes minutes. The log: ${log}`);
+  console.log(`${isCommit ? `${TRUNK} was` : `${given === TRUNK ? TRUNK : `#${given}`} is`} at ${short(commit)}. This waits for the lock for heavy jobs, then takes minutes. The log: ${log}`);
   say("pending", "The Mac's part runs, or waits for its turn");
   writeFileSync(log, "");
   const child = spawn("lockf", ["-k", join(cache, "heavy.lock"), "sh", "-c", `{ [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- node scripts/check.mjs --mac --verbose; } >> "$ORCHARD_MAC_LOG" 2>&1; code=$?
@@ -419,7 +430,7 @@ function chance(given) {
 
 const [what, ...given] = process.argv.slice(2), command = new Map(Object.entries({ status, merge, mac, chance })).get(what);
 try {
-  if (!command) refuse(`Usage: node scripts/merge.mjs status [<number>] | merge <number> [--repairs "<how>"] | mac <number or ${TRUNK}> | chance <commit or ${TRUNK}>`);
+  if (!command) refuse(`Usage: node scripts/merge.mjs status [<number>] | merge <number> [--repairs "<how>"] | mac <number, ${TRUNK} or commit of ${TRUNK}> | chance <commit or ${TRUNK}>`);
   await command(...given);
 } catch (error) {
   console.error([error.message, error.code === "ETIMEDOUT" && "It took longer than a minute."].filter(Boolean).join("\n"));
