@@ -1,6 +1,7 @@
 //! An agent that did not write a change reviews it, the owner says what to do about each finding, and the
 //! agent that wrote it says what became of them. Each case runs over real connections to one SQLite file.
 //! The Host and the agents are stand-ins.
+// Guards tap, rights, data: what the owner sends of a review, who may answer it, and that a review counts for one commit
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;

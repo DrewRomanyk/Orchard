@@ -1,3 +1,4 @@
+// Guards tap: what is chosen at first, what may be sent, and the note that goes with it
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChangeFinding, ChangeReview, Changes, Phase, Task } from "../../src/api/types.ts";

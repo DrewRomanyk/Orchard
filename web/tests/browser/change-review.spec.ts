@@ -1,3 +1,4 @@
+// Guards tap: which findings one tap sends, with which words, in both views
 import type { Page } from "@playwright/test";
 import type { Finding, FindingChosen } from "../../src/api/types.ts";
 import type { Mock } from "../../mock/server.ts";

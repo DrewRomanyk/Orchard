@@ -1,3 +1,4 @@
+// Guards tap: one tap sends what the owner chose, and a repair counts as reviewed only after a review of it
 import type { Page } from "@playwright/test";
 import { audit, dock, needsYou } from "../browser/orchard.ts";
 import { expect, plays, test, toApprove, type Orchard } from "./orchard.ts";
