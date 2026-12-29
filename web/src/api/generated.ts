@@ -4171,6 +4171,10 @@ export type ReviewPart = {
   text: string,
 };
 
+/**
+ * Whether a change stayed inside the design that the owner approved.
+ * - `unknown`: the reviewer did not say, or it was before they were asked. That is no yes.
+ */
 export type ReviewScope = "inside" | "outside" | "unknown";
 
 /**
