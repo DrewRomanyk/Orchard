@@ -1,3 +1,4 @@
+// Guards rights, tap, data: one yes merges one commit, once, and nothing that is worse than what was on screen
 //! The owner says yes once, to exactly one commit, and Orchard merges it as soon as it may. What is another
 //! one by then, or worse, is not merged, and they are asked again.
 

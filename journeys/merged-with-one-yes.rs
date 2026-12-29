@@ -1,3 +1,4 @@
+// Guards rights, tap, data: the Host sends a merge only for a yes that still stands, and never twice
 //! One yes of the owner through the real Host: what was a draft becomes ready, waits, and is merged once. A
 //! change that lies in a file plays the pull request, and its program leaves a line for all that it did.
 

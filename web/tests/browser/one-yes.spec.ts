@@ -1,3 +1,4 @@
+// Guards tap: what the page says and sends before one yes merges
 import type { Page } from "@playwright/test";
 import type { ArtifactField } from "../../src/api/types.ts";
 import { audit, expect, test, type Orchard } from "./orchard.ts";
