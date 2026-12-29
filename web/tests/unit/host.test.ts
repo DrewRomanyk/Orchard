@@ -582,6 +582,81 @@ test("silence means offline, and a new stream is opened", async (t) => {
   assert.equal(wire.streams.length, 2);
 });
 
+/** A page that shows a thing whose first answer is not here yet, so it was never online. */
+async function halfLoaded() {
+  const wire = new Wire();
+  const host = new Host({ tabs: tab(), keep: wire.keep, fetch: wire.fetch, wait: () => new Promise((done) => setImmediate(done)) });
+  wire.held.add(`GET ${THING}`);
+  host.subscribe(() => { if (host.status().phase.kind === "signed_in" && !wire.reads().length) host.watch(THING); });
+  await host.open();
+  await settle();
+  assert.equal(host.status().online, false);
+  assert.equal(host.status().failedAt, undefined, "loading for long is no failure");
+  assert.equal(wire.streams.length, 1);
+  return { wire, host };
+}
+
+for (const how of ["drop", "close"] as const) {
+  test(`a Host that goes away before everything has loaded is found out, if its stream does ${how}`, async () => {
+    const { wire, host } = await halfLoaded();
+    // The end comes behind something that nobody has looked at yet.
+    wire.streams[0]!.send('id: 7\ndata: {"tasks":[],"projects":[]}\n\n');
+    await settle();
+    assert.equal(wire.reads().length, 1, "what the stream says waits until everything is here");
+    wire.up = false;
+    wire.streams[0]![how]();
+    await settle();
+    assert.ok(host.status().failedAt);
+    assert.equal(host.status().heardAt, undefined, "nothing was here as a whole at any time");
+    wire.held.clear();
+    wire.up = true;
+    await settle();
+    await settle();
+    assert.equal(host.status().online, true);
+    assert.deepEqual(host.peek(THING).value, { n: 1 });
+  });
+}
+
+test("what changes while everything loads for the first time is loaded once it is here", async () => {
+  const { wire, host } = await halfLoaded();
+  wire.streams[0]!.send('id: 7\ndata: {"tasks":[],"proj');
+  wire.streams[0]!.send('ects":[]}\n\n');
+  await settle();
+  wire.reads()[0]!.answer(200, { n: 1 });
+  await settle();
+  assert.equal(wire.reads().length, 2, "it was asked for before the stream was open, so once more");
+  assert.equal(host.status().online, false);
+  wire.held.clear();
+  wire.thing = 2;
+  wire.reads()[1]!.answer(200, { n: 1 });
+  await settle();
+  assert.equal(host.status().online, true);
+  assert.deepEqual(host.peek(THING).value, { n: 2 });
+  assert.equal(wire.reads().length, 3);
+  wire.streams[0]!.drop();
+  await settle();
+  assert.equal(wire.streams.at(-1)!.cursor, "7");
+});
+
+test("a Host that stays silent when the page asks who is signed in counts as away", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const wire = new Wire();
+  wire.held.add("GET /api/session");
+  const host = new Host({ tabs: tab(), keep: wire.keep, fetch: wire.fetch, silence: 40, wait: () => new Promise((done) => setImmediate(done)) });
+  const opened = host.open();
+  t.mock.timers.tick(39);
+  await settle();
+  assert.equal(host.status().phase.kind, "opening");
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(host.status().phase.kind, "unreachable");
+  wire.held.clear();
+  t.mock.timers.tick(40);
+  await opened;
+  await settle();
+  assert.equal(host.status().phase.kind, "signed_in");
+});
+
 test("a change that never gets an answer becomes unknown", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { wire, host } = await open({ silence: 40 });

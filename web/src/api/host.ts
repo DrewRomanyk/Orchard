@@ -40,9 +40,9 @@ export interface Status {
    * loaded again. Actions are off meanwhile and are never kept for later.
    */
   online: boolean;
-  /** When the Host last answered. */
+  /** When the Host last answered, once everything on screen was loaded. */
   heardAt?: Date;
-  /** When the page last found that it cannot reach the Host. */
+  /** When the page last found that it cannot reach the Host. Without it, a page that is not online only loads for the first time. */
   failedAt?: Date;
   /**
    * This page is older than its session, and waits with loading again because the owner is writing something. Or the
@@ -266,9 +266,11 @@ export class Host {
   /** Finds out who is signed in, and signs in with a code if there is one. */
   async open(code?: string): Promise<Outcome<Session>> {
     for (let tries = 0; ; tries++) {
+      const patience = new AbortController();
+      const timer = setTimeout(() => patience.abort(), this.#silence);
       try {
         this.#key = this.#keep.read();
-        const answer = await this.#ask("GET", "/api/session");
+        const answer = await this.#ask("GET", "/api/session", undefined, AbortSignal.any([this.#life.signal, patience.signal]));
         if (answer.ok) {
           const session = (await answer.json()) as Session;
           if (session.signedIn) {
@@ -287,6 +289,8 @@ export class Host {
         this.#old = true;
         this.#set({ phase: { kind: "unreachable" }, online: false });
         await this.#wait(pause(tries));
+      } finally {
+        clearTimeout(timer);
       }
     }
   }
@@ -777,18 +781,30 @@ export class Host {
         opened = true;
         failures = 0;
         heard();
-        if (!(await Promise.race([this.#renewAll(), lost]))) throw new Error("Not everything was loaded");
-        if (life !== this.#life) return;
-        this.#set({ ...this.#status, online: true });
         const read = eventReader();
-        const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
-        for (let part; !(part = await Promise.race([reader.read(), lost])).done; ) {
-          if (life !== this.#life) return;
-          const events = read(part.value).filter((event) => event.name !== "ping");
+        const take = (text: string) => {
+          const events = read(text).filter((event) => event.name !== "ping");
           for (const event of events) if (event.id !== undefined) cursor = event.id;
           heard();
           if (events.length) void this.#reload(false);
-        }
+        };
+        const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
+        // It is read from the start, or a Host that goes away while everything loads would go unnoticed. What it says counts once all is here.
+        let early: string[] | undefined = [];
+        const ended = (async () => {
+          for (let part; !(part = await Promise.race([reader.read(), lost])).done; ) {
+            if (life !== this.#life) return;
+            if (early) early.push(part.value);
+            else take(part.value);
+          }
+        })();
+        if (!(await Promise.race([this.#renewAll(), ended.then(() => false)]))) throw new Error("Not everything was loaded");
+        if (life !== this.#life) return;
+        this.#set({ ...this.#status, online: true });
+        const came = early.join("");
+        early = undefined;
+        if (came) take(came);
+        await ended;
       } catch {
         // Handled below: every way of losing the stream is the same.
       } finally {

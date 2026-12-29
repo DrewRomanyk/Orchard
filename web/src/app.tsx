@@ -165,14 +165,15 @@ function Needs({ count, say }: { count: number | undefined; say: (text: string) 
 }
 
 function Offline() {
-  const { online, heardAt } = useStatus();
+  const { online, heardAt, failedAt } = useStatus();
   const clock = useClock();
   return (
     <div role="status">
-      {!online && heardAt && (
+      {/* A page that still loads for the first time has lost nothing, however long that takes. */}
+      {!online && (heardAt ?? failedAt) && (
         <div className="offline">
-          <b>Orchard is not answering.</b> This is how things were at {clock(heardAt)}. You can read, but nothing can be
-          sent or kept to send later. It reconnects by itself.
+          <b>Orchard is not answering.</b> {heardAt ? `This is how things were at ${clock(heardAt)}.` : "It went away before everything here had loaded."}{" "}
+          You can read, but nothing can be sent or kept to send later. It reconnects by itself.
         </div>
       )}
     </div>
