@@ -12,7 +12,8 @@ const areas = Object.keys(GROUPS_OF);
 /** Read even a second or misplaced line, so that a change to it is strict too. */
 export function header(text, label, sign = "//") {
   const lines = text.split(/\r?\n/), first = lines.findIndex(line => line.trim() && !line.trimStart().startsWith(sign));
-  const looks = new RegExp(`^\\s*${sign}(?:\\s*${label}\\b|[/!]+\\s*${label}\\s*:)`, "i");
+  const words = label.split(" ").join("\\s+");
+  const looks = new RegExp(`^\\s*${sign}(?:\\s*${words}\\b|[/!]+\\s*${words}\\s*:)`, "i");
   const found = lines.filter(line => looks.test(line)), line = found[0], prefix = `${sign} ${label}: `;
   const valid = found.length === 1 && line.startsWith(prefix) && (first < 0 || lines.indexOf(line) < first);
   return { lines: found, value: valid ? line.slice(prefix.length) : undefined };

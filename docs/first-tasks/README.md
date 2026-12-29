@@ -36,7 +36,7 @@ In a test program, put these lines beside its `// Guards` line, above the code.
 
 - [The quick check](../../scripts/quick.mjs) chooses groups by the changed files. Use one or more of `rights`, `room`, `accounts`, `start`, `data`, `outside`, `kinds` and `plugins`. Use `any` to run wherever a guard runs, `none` to guard no other file, or e.g. `slow data, start` to run only for strict changes of those areas. A change of the program itself still gets its own tests.
 - If a worker cannot run the program, say why, e.g. `// In Orchard: no, Needs a local port`. Give the Cargo test the name of the file without `.rs`.
-- A source file in `crates/*/src` that [the table](../../scripts/strict.mjs) does not cover needs e.g. `// Decides: data, rights` above the code. Name one or more of `data`, `rights` and `start`, or write `// Decides: nothing`. Use `--` in SQL and `#` in shell scripts. A line can only add to the table. Changing any of these lines needs strict review.
+- A source file in `crates/*/src` that [the table](../../scripts/strict.mjs) does not cover needs e.g. `// Decides: data, rights` above the code. Name one or more of `data`, `rights` and `start`, or write `// Decides: nothing`. Use `--` in SQL and `#` in shell scripts. A line can only add to the table. Changing any of these lines needs strict review. The first review of a new source file outside the table covers all three areas. The repository check flags Rust code marked `nothing` if it uses decision words such as `may_read(`.
 
 ### Try a result in the browser
 

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { SOURCE, decisionsIn, wrongDecisions, AREAS, areasOf, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, isOrdinary, saidStrict, strictLines, toGuard, whyStrict } from "./strict.mjs";
+import { EXCEPTIONS, decisionWord, SOURCE, decisionsIn, wrongDecisions, AREAS, areasOf, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, isOrdinary, saidStrict, strictLines, toGuard, whyStrict } from "./strict.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const of = (file, { decides = true, testsGone = 0 } = {}) => areasOf([{ file, decides, testsGone }]).join(",");
@@ -66,12 +66,9 @@ test("each file of crates/ that is there has its place, and each name in the tab
 });
 
 test("a file that counts as ordinary has none of the words of a decision", () => {
-  const WORDS = /\boutdated\(|Refusal::Outdated|\b(may|same)_\w+\(|\bsame_(person|repository|earlier)\b|\bself\.launch\(|\b(Network|Sandbox|Access)::|\bhooksPath\b|\btoken_hash\b|\bis_over\b/;
-  /** Why it stands there all the same. */
-  const all_the_same = { "crates/host/src/desk.rs": "the names of what the desk does, with no body", "crates/host/src/types/page.rs": "whether a test may write the types of the page" };
   const files = execFileSync("git", ["ls-files", "crates/*/src/*.rs"], { cwd: root, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(root, file)) && isOrdinary(file, readFileSync(join(root, file), "utf8")) && !file.endsWith("/tests.rs"));
   assert(files.length > 5);
-  assert.deepEqual(files.filter(file => WORDS.test(readFileSync(join(root, file), "utf8").replaceAll(/^\s*\/\/.*$/gm, ""))), Object.keys(all_the_same));
+  assert.deepEqual(files.filter(file => decisionWord(readFileSync(join(root, file), "utf8"))), Object.keys(EXCEPTIONS));
 });
 
 /** A folder with these files committed, and what makes its changes strict. */
@@ -139,6 +136,14 @@ test("a file can add to its row or give itself a place, and an unreadable line c
   });
 });
 
+test("the repository check rejects a file that says nothing but uses the words of a decision", () => {
+  const file = "crates/core/src/mine.rs", body = "pub fn may_read() -> bool { true }\n";
+  assert.match(wrongDecisions(file, "// Decides: nothing\n" + body).join(), /mine.rs.*may_read/);
+  assert.deepEqual(wrongDecisions(file, "// Decides: rights\n" + body), []);
+  assert.deepEqual(wrongDecisions(file, "// Decides: nothing\n// " + body), []);
+  assert.deepEqual(wrongDecisions("crates/core/src/mine/tests.rs", "// Decides: nothing\n" + body), []);
+});
+
 test("a new source file outside the table still needs every area on its first review", () => {
   const file = "crates/store/src/new.rs";
   folder({ "README.md": "" }, ({ git, write, now }) => {
@@ -182,6 +187,8 @@ test("selection lines count on both sides even with no change of code and neithe
     [test, "// Runs with: room\n" + inside, "// Runs with: none\n" + inside, "rights,start"],
     [test, "// Runs with: none\n" + inside, "// Runs with: none\n// In Orchard: no, Needs a port\n", "rights"],
     [test, "// Runs with: data\n" + inside, inside, ALL],
+    [test, "// Runs with: none\n" + inside, "// Runs with: none\n" + inside + "// In  Orchard: no, Needs a port\n", ALL],
+    [test, "// Runs with: none\n" + inside, "// Runs with: none\n" + inside + "// Runs  with: room\n", ALL],
   ]) folder({ [path]: before + body }, ({ its, git, write, now }) => {
     write(path, after + body);
     assert.equal(now(), expected);

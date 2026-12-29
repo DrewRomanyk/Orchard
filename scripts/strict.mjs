@@ -104,9 +104,18 @@ export function decisionsIn(file, text) {
   return { lines, wrong, areas: wrong ? AREAS : AREAS.filter(area => floor.includes(area) || extra?.includes(area)) };
 }
 
+const WORDS = /\boutdated\(|Refusal::Outdated|\b(may|same)_\w+\(|\bsame_(person|repository|earlier)\b|\bself\.launch\(|\b(Network|Sandbox|Access)::|\bhooksPath\b|\btoken_hash\b|\bis_over\b/;
+/** Ordinary files that use these words without deciding anything. */
+export const EXCEPTIONS = { "crates/host/src/desk.rs": "the names of what the desk does, with no body", "crates/host/src/types/page.rs": "whether a test may write the types of the page" };
+export const decisionWord = text => WORDS.exec(text.replaceAll(/^\s*\/\/.*$/gm, ""))?.[0];
+
 export function wrongDecisions(file, text) {
-  if (!SOURCE.test(file) || !decisionsIn(file, text).wrong) return [];
-  return [`${file} needs one line before its code: ${commentOf(file)} Decides: <${AREAS.join(", ")}> or ${commentOf(file)} Decides: nothing`];
+  if (!SOURCE.test(file)) return [];
+  const { wrong, areas } = decisionsIn(file, text);
+  if (wrong) return [`${file} needs one line before its code: ${commentOf(file)} Decides: <${AREAS.join(", ")}> or ${commentOf(file)} Decides: nothing`];
+  if (areas.length || !file.endsWith(".rs") || file.endsWith("/tests.rs") || EXCEPTIONS[file]) return [];
+  const word = decisionWord(text);
+  return word ? [`${file} counts as ordinary but uses ${word}. Name its areas with // Decides: <${AREAS.join(", ")}>`] : [];
 }
 
 export const isOrdinary = (file, text = "") => decisionsIn(file, text).areas.length === 0;
