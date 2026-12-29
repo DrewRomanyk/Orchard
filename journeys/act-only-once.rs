@@ -110,17 +110,28 @@ impl Post {
     }
 
     async fn set_rule(&self, choice: Option<&Choice>, says: &str) -> Result<()> {
-        let project = &self.desk.project;
-        let rules = self.desk.store.rules("home", project).await?;
+        let rules = self.desk.store.rules("home", &self.desk.project).await?;
+        let was = rules.first().map_or(0, |rule| rule.number);
+        self.set_rule_at((RulePlace::Project, was), choice, says)
+            .await
+    }
+
+    async fn set_rule_at(
+        &self,
+        (place, was): (RulePlace<'_>, i64),
+        choice: Option<&Choice>,
+        says: &str,
+    ) -> Result<()> {
         let new = NewRule {
             kind: "letter",
             action: SEND,
-            place: RulePlace::Project,
+            place,
             choice,
             says,
             digest: &self.kind.digest,
-            was: rules.first().map_or(0, |rule| rule.number),
+            was,
         };
+        let project = &self.desk.project;
         done(self.desk.store.set_rule(tap(), project, new, 1).await?);
         Ok(())
     }
@@ -873,6 +884,15 @@ async fn a_question_belongs_to_the_rule_that_asked_it() -> Result<()> {
     assert_eq!(post.by_rule(None, 4).await?, asked);
     post.set_rule(Some(&sends(3.0)), "Three pages").await?;
     assert_eq!(post.by_rule(None, 5).await?, rests);
+    assert_eq!(post.question().await?.expect("a question").input, pages(3));
+
+    // One for this place alone counts first, and the wider one goes on beside it.
+    let here = (RulePlace::Artifact(&post.ids.artifact), 0);
+    let four = sends(4.0);
+    post.set_rule_at(here, Some(&four), "Four pages").await?;
+    assert_eq!(post.question().await?, None, "another rule counts here");
+    assert_eq!(post.by_rule(None, 6).await?, rests);
+    assert_eq!(post.question().await?.expect("a question").input, pages(4));
     Ok(())
 }
 

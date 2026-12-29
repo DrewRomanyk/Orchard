@@ -424,17 +424,23 @@ fn a_next_try_for_a_task_that_came_back_waits_for_the_owner_and_says_so() {
     host.tap(&format!("{path}/drop"), &dropping(&there));
     let up = json!({"publication": approval(&there)["publication"]});
     host.tap(&format!("{path}/take-up"), &up);
-    let hour_ago =
-        "UPDATE action_requests SET next_at=unixepoch()*1000-61*60000 WHERE next_at IS NOT NULL";
-    desk.outside.place.sql(hour_ago);
+    let due = |minutes: u32| {
+        desk.outside.place.sql(&format!(
+            "UPDATE action_requests SET next_at=unixepoch()*1000-{minutes}*60000 WHERE next_at IS NOT NULL"
+        ));
+    };
     let told = || {
         let news = desk.look()["news"].as_array().unwrap().clone();
         let of = |one: &&Value| one["event"] == "request.failed";
         let why = |one: &Value| one["request"]["why"].clone();
         news.iter().filter(of).map(why).collect::<Vec<_>>()
     };
-    until("told", || (told() == ["waits"]).then_some(()));
+    due(1);
+    desk.look();
     until("asked", || host.task(task).get("rulesRest").cloned());
+    assert_eq!(told(), <[Value; 0]>::default(), "it can still come soon");
+    due(61);
+    until("told", || (!told().is_empty()).then_some(()));
     assert_eq!((told(), desk.wishes()), (vec![json!("waits")], 1));
     desk.stop();
 }
