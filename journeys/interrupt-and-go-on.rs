@@ -1,3 +1,4 @@
+// Guards rights, tap, data: nothing starts without a proven end, and no crash doubles or loses a tap
 //! The owner interrupts an agent at work and gives it their words first. The real `orchard` program with
 //! real processes and a stand-in for the agent. The rules themselves are in [`interrupt-an-agent.rs`].
 //!
@@ -136,6 +137,11 @@ impl Story {
         let log = orchard.log_text(part);
         assert_eq!(part["run"]["generation"], 2, "{part:#}");
         assert_eq!(part["run"]["agent"], SAME);
+        let aside = &part["history"][0]["setAside"];
+        assert_eq!(
+            aside["takenBy"], 2,
+            "nobody is told that they are lost: {part:#}"
+        );
         let second = log.split_once("I remember").expect(&log).1;
         for has in [
             "the bells",

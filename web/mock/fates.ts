@@ -18,6 +18,7 @@ export const interrupts = (run: Run): void => {
 export const goesNotOn = (run: Run | undefined, why: string): boolean => {
   if (!run?.interrupted?.goesOn) return false;
   run.interrupted = { goesOn: false, why };
+  delete run.setAside?.goesAlong;
   return true;
 };
 export const SAME = "The same agent goes on.";

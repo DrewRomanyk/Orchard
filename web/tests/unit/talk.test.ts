@@ -1,3 +1,4 @@
+// Guards nothing
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { NOT_ANSWERED, NOT_READ } from "../../src/api/generated.ts";

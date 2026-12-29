@@ -1,6 +1,6 @@
 # Where Orchard stands
 
-As of December 28, 2026, in the middle of version 6. For whoever goes on here next, a person or an agent. If this page and the code differ, the code is right: repair the page in the same change. The [page before it](handoff-2026-12-25.md) is history.
+As of December 29, 2026, in the middle of version 6. For whoever goes on here next, a person or an agent. If this page and the code differ, the code is right: repair the page in the same change. The [page before it](handoff-2026-12-25.md) is history.
 
 **Orchard lets agents work on tasks whose design a person approved.** It runs on your own computer, starts the agent tools that you have, tests what they make, and asks you where a decision is yours. It is used to build itself.
 
@@ -37,6 +37,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 - One small chip for a ticket, a pull request, a task or a thread that Orchard knows, with the same menu everywhere
 - A deployment as an artifact that says which changes it contains
 - [A flag that opens step by step](decisions/020-rollout.md) by the schedule in the design. So far only with files as the flag and its numbers.
+- [Optional phases and steps](decisions/003-dispatch.md#optional-phases-and-steps): a workflow can mark a part that only some tasks need. The design recommends yes or no, and the owner switches each one on or off at the approval. No workflow that comes with Orchard marks one yet.
 
 ## Not proven
 
@@ -55,9 +56,11 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 The issues and pull requests have the work. For now only the owner and their agents open or answer them, and [CONTRIBUTING](../CONTRIBUTING.md) says why. The large pieces:
 
 1. [One task, many changes](proposals/many-changes.md): a change opens as a draft by itself, several pull requests in one task, and one yes that also merges. The [first step](proposals/first-step.md) says which part is built.
-2. Optional phases, and workflows that one can read and change on a page
+2. Workflows that one can change on a page. Today the settings only show them.
 3. A design made together with an agent, and reviewed by agents
 4. Steering an agent
+
+**After version 6:** the [roadmap](roadmap.md) has the aim and the stages.
 
 ### Open questions for the owner
 

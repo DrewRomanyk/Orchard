@@ -599,6 +599,7 @@ fn a_tap_is_asked_for_only_when_it_can_start_something() {
             models: None,
             agent: None,
             interrupt: None,
+            edits_to: None,
         },
         reads: None,
         away: None,

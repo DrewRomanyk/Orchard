@@ -130,29 +130,56 @@ pub enum InterruptView {
     Over(Over, String),
 }
 
+/// Who gets the edits that an interrupted run had not saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditsTo {
+    /// Its agent, as soon as it goes on.
+    Next,
+    /// The run with this number began with them.
+    Run(i64),
+}
+
 impl InterruptView {
-    /// From the column that [`interrupt`] makes.
-    pub(crate) fn from(row: &SqliteRow) -> Result<Option<Self>> {
+    /// From the column that [`interrupt`] makes: what still stands of it, and who gets the edits.
+    pub(crate) fn from(row: &SqliteRow) -> Result<(Option<Self>, Option<EditsTo>)> {
         use sqlx::Row;
         let Some(written) = row.try_get::<Option<&str>, _>("interrupt")? else {
-            return Ok(None);
+            return Ok((None, None));
         };
-        let (ended, says): (Option<String>, String) = from_json(written)?;
-        Ok(Some(match ended {
-            None => Self::GoesOn,
-            Some(ended) => Self::Over(Over::named(&ended).unwrap_or(Over::Changed), says),
-        }))
+        let (started, ended, says, takes): (Option<i64>, Option<String>, String, i64) =
+            from_json(written)?;
+        let gets = |edits_to| (takes == 1).then_some(edits_to);
+        Ok(match (started, ended) {
+            (Some(next), _) => (None, gets(EditsTo::Run(next))),
+            (None, None) => (Some(Self::GoesOn), gets(EditsTo::Next)),
+            (None, Some(ended)) => {
+                let over = Over::named(&ended).unwrap_or(Over::Changed);
+                (Some(Self::Over(over, says)), None)
+            }
+        })
     }
 }
 
-/// The interrupt of the run `r` that no other run began with, as JSON.
-macro_rules! interrupt {
+/// Whether an agent that goes on in the phase `p` takes along what it had not saved. A step that only
+/// reads begins with untouched files, and a thread keeps none.
+macro_rules! takes_edits {
     () => {
-        "(SELECT json_array(i.ended,i.says) FROM interrupts i WHERE i.space=r.space
-            AND i.phase=r.phase AND i.generation=r.generation AND i.started IS NULL) AS interrupt"
+        "(p.task IS NOT NULL AND p.read_only=0 OR p.task IS NULL AND p.project IS NOT NULL)"
     };
 }
-pub(crate) use interrupt;
+
+/// The interrupt of the run `r` and the run that began with it, as JSON.
+macro_rules! interrupt {
+    () => {
+        concat!(
+            "(SELECT json_array(i.started,i.ended,i.says,",
+            crate::interrupts::takes_edits!(),
+            ") FROM interrupts i JOIN phases p ON p.space=i.space AND p.id=i.phase
+            WHERE i.space=r.space AND i.phase=r.phase AND i.generation=r.generation) AS interrupt"
+        )
+    };
+}
+pub(crate) use {interrupt, takes_edits};
 
 /// Under which conditions the owner may interrupt this agent now.
 #[derive(Clone, Copy, Debug)]
@@ -219,7 +246,8 @@ impl Store {
         Ok(found)
     }
 
-    /// `None` if the owner never interrupted this run, or if the same agent went on with it.
+    /// `None` if the owner never interrupted this run, if the same agent went on with it, or if its step is
+    /// off now.
     pub async fn interrupt(&self, worker: &Worker) -> Result<Option<Interrupt>> {
         read(&mut *self.0.acquire().await?, worker).await
     }
@@ -582,8 +610,9 @@ async fn read(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<Inter
     let row = sqlx::query(concat!(
         "SELECT i.ended IS NOT NULL AS is_over, r.account, r.asked_model, r.asked_effort, ",
         crate::read::settled!(),
-        " AS settled, iif(p.task IS NOT NULL AND p.read_only=0 OR p.task IS NULL
-            AND p.project IS NOT NULL, coalesce(r.aside_files,0), 0) AS edits
+        " AS settled, iif(",
+        takes_edits!(),
+        ", coalesce(r.aside_files,0), 0) AS edits
         FROM interrupts i JOIN runs r USING(space,phase,generation)
         JOIN workers w USING(space,phase,generation)
         JOIN phases p ON p.space=i.space AND p.id=i.phase
@@ -597,8 +626,10 @@ async fn read(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<Inter
     let Some(row) = row else {
         return Ok(None);
     };
-    let facts = PhaseFacts::read(tx, &worker.space, &worker.phase).await?;
-    let facts = facts.expect("a run always has its phase");
+    // A step that the owner switched off has none. The approval that did it ended the right.
+    let Some(facts) = PhaseFacts::read(tx, &worker.space, &worker.phase).await? else {
+        return Ok(None);
+    };
     Ok(Some(Interrupt {
         worker: worker.clone(),
         is_for: facts.is_for,

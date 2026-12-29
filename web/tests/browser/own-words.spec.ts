@@ -1,3 +1,4 @@
+// Guards tap, data: a tap at the place of Send never lands on Stop, and what was sent is never asked for again
 import type { Page } from "@playwright/test";
 import { CANNOT_GO_ON } from "../../mock/fates.ts";
 import { audit, expect, more, NOTHING_SENT, sidebar, test, type Orchard, SEND, sendAs, tray, usually } from "./orchard.ts";
@@ -262,6 +263,29 @@ test("a key that is held or pressed twice confirms nothing that the owner has no
     expect(orchard.mock.thread("h3").run.generation).toBe(run.generation + 1);
     expect(taps(orchard)).toEqual([]);
   }
+});
+
+for (const key of ["Enter", `${mod}+Enter`]) test(`${key === "Enter" ? "the key" : "the longer key"} sends nothing while Send is off, says so, and sends nothing later by itself`, async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "There are no such keys.");
+  begun(orchard);
+  await usually(page, key === "Enter" ? "interrupt" : "steer");
+  await orchard.open("threads/h3");
+  const box = page.getByRole("textbox", { name: "Write back" });
+  await box.fill("Look at the flag first");
+  orchard.mock.stop();
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await box.press(key);
+  const lost = page.getByText("Send was off when you pressed Enter, so nothing was sent.");
+  await expect(lost).toBeVisible();
+  orchard.mock.up = true;
+  await expect(send(page)).toHaveAttribute("aria-disabled", "false", { timeout: 15_000 });
+  await expect(lost).toBeVisible();
+  await expect(box).toHaveValue("Look at the flag first");
+  expect(taps(orchard)).toEqual([]);
+  // The next one is a tap like any other, and it is still the run that they saw.
+  await box.press(key);
+  await expect(page.getByRole("log").getByText(SOON)).toBeVisible();
+  expect(taps(orchard).map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Look at the flag first", interrupt: true })]);
 });
 
 test("a key that is refused for another reason does not tell of another run", async ({ page, orchard }) => {
@@ -653,7 +677,14 @@ test("rows that go while the page waits for them to come near leave no error", a
     const looking = new Map<IntersectionObserver, { at: Element; tell: () => void }>();
     window.IntersectionObserver = class extends Real {
       readonly #tell: IntersectionObserverCallback;
-      constructor(tell: IntersectionObserverCallback, options?: IntersectionObserverInit) { super(tell, options); this.#tell = tell; }
+      constructor(tell: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        // Rows that are not drawn yet stay so here, however near they come. Else each step up draws some for good, and in the end all.
+        super((seen) => {
+          const drawn = seen.filter(({ target }) => target.hasChildNodes());
+          if (drawn.length) tell(drawn, this);
+        }, options);
+        this.#tell = tell;
+      }
       override observe(at: Element) {
         super.observe(at);
         looking.set(this, { at, tell: () => this.#tell([{ isIntersecting: true, target: at } as unknown as IntersectionObserverEntry], this) });

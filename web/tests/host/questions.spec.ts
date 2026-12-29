@@ -1,3 +1,4 @@
+// Guards tap, data: one tap answers what was on screen, and each question once
 import type { Page } from "@playwright/test";
 import { audit, dock, needsYou } from "../browser/orchard.ts";
 import { expect, test, toApprove, type Orchard } from "./orchard.ts";

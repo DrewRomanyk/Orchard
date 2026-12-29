@@ -1,3 +1,4 @@
+// Guards tap, data: what waits can be taken back before anybody has it
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";

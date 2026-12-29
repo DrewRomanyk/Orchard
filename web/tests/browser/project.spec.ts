@@ -1,3 +1,4 @@
+// Guards tap, rights, data: a check or a right changes only as it was on screen, and nothing written is lost
 import { noProgram, STOPPED } from "../../mock/server.ts";
 import { audit, dock, expect, startLater, test, toSettings, type Orchard, takes, beside, projectChoice, SEND, tray } from "./orchard.ts";
 import type { Page } from "@playwright/test";

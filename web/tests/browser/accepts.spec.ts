@@ -1,3 +1,4 @@
+// Guards rights, tap: who accepts is what the page showed
 import type { Page } from "@playwright/test";
 import { audit, expect, test, type Orchard, takes } from "./orchard.ts";
 

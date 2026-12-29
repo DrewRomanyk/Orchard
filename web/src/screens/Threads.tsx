@@ -360,7 +360,8 @@ function Seen({ thread: { id, unread, back }, talk }: { thread: Thread; talk: Th
   return <div ref={mark} className="h-px" />;
 }
 
-const FIELD = "in-thread";
+/** Two threads can stand beside each other. */
+const fieldOf = (thread: string) => `in-thread-${thread}`;
 
 function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage[]; accounts: Account[] | undefined }) {
   const { id, run, status, isEnding, reads, place, until } = thread;
@@ -373,9 +374,9 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
   });
   // An agent at work gets the words without the choice, which stays for the next one.
   const starts = written.told ? !written.told.working : !works;
-  useEffect(() => { if (!staysThere() && !onTab()) arrive(document.getElementById(FIELD)); }, [id]);
+  useEffect(() => { if (!staysThere() && !onTab()) arrive(document.getElementById(fieldOf(id))); }, [id]);
   return (
-    <Composer to={theAgent(thread)} talk={talk} written={written} id={FIELD} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
+    <Composer to={theAgent(thread)} talk={talk} written={written} id={fieldOf(id)} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
       off={isEnding ? CLEANS_UP : undefined} reads={reads && FOLDER_SAYS} {...(starts && { done: paying.choosing.drop })}
       tools={<>
         <ThreadTool accounts={accounts} of={paying} sent={works || written.told !== undefined} disabled={works || change.busy || written.told !== undefined} />

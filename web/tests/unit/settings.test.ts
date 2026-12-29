@@ -1,3 +1,4 @@
+// Guards rights: only the files named here keep something in the browser
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";

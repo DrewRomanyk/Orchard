@@ -1,3 +1,4 @@
+// Guards rights, tap, data: one tap starts the same agent once at most, for this account and person, and loses no words
 //! The owner interrupts an agent at work and gives it their words first: one tap starts the same agent
 //! once more, and only if nothing else happened in between. Here is what the store keeps of that, over
 //! real connections to one SQLite file. The Host and its agents are stand-ins, and
@@ -14,11 +15,11 @@ use orchard_core::{
     same_agent::{Agent, Why},
 };
 use orchard_store::{
-    Approve, Asks, Away, Dropping, Ending, FateState, Finds, Handed, InterruptView, Interrupted,
-    Interrupting, KnownAs, LeadStarted, Left, NewDraft, NewLimitChoice, NewWords, Now, Order, Over,
-    OwnWords, PauseShown, Process, Progress, Reach, Receiver, Refusal, RunView, Running, Saving,
-    SetAside, StartsShown, Store, TalkShown, Tap, Tapped, Undoes, Until, WaitingWords, Word,
-    Worker,
+    Aim, Approve, Asks, Away, Chosen, Dropping, EditsTo, Ending, FateState, Finds, Handed,
+    InterruptView, Interrupted, Interrupting, KnownAs, LeadStarted, Left, NewDraft, NewLimitChoice,
+    NewPhase, NewTask, NewWords, Now, Optional, Order, Over, OwnWords, Part, PauseShown, Process,
+    Progress, Reach, Receiver, Refusal, RunView, Running, Saving, SetAside, StartsShown, Store,
+    TalkShown, Tap, Tapped, Undoes, Until, WaitingWords, Word, Worker,
 };
 use sqlx::Result;
 
@@ -102,13 +103,16 @@ impl Scene {
                 done(start.await?)
             }
         };
-        let agent = handed.worker;
+        Self::at_work(desk, kind, of, handed.worker).await
+    }
+
+    async fn at_work(desk: Desk, kind: Kind, of: String, agent: Worker) -> Result<Self> {
         let process = Process {
             group: 7,
             started: "then".into(),
         };
-        assert!(store.record_process(&agent, &process).await?);
-        store.runs_for(&agent, "drew").await?;
+        assert!(desk.store.record_process(&agent, &process).await?);
+        desk.store.runs_for(&agent, "drew").await?;
         Ok(Self {
             desk,
             kind,
@@ -455,6 +459,7 @@ impl Between {
                     stops: &[],
                     outdates: &[],
                     left_out: None,
+                    optional: &[],
                     rollouts: &[],
                     starts: None,
                 };
@@ -546,6 +551,80 @@ async fn whatever_overtakes_an_interrupt_ends_it_for_good() -> Result<()> {
         assert_eq!(scene.runs().await?, 1);
     }
     Ok(())
+}
+
+/// The owner can approve the design without the step whose agent they interrupted. The step is off then, also
+/// for whoever still looks after the interrupt. That it is on again starts nothing.
+#[tokio::test]
+async fn an_interrupt_ends_with_the_step_that_is_switched_off() -> Result<()> {
+    const LOOK: &str = "Look around";
+    let desk = Desk::open().await?;
+    let step = |name| NewPhase {
+        name,
+        purpose: "",
+        proof: "",
+        read_only: false,
+        review: false,
+        part_of: None,
+        shares_agent: false,
+        skills: &[],
+    };
+    let new = NewTask {
+        project: &desk.project,
+        title: "Bells",
+        outcome: "",
+        design: "",
+        workflow: "feature",
+        snapshot: "{}",
+        phases: &[step(LOOK), step("Build")],
+        initiative: None,
+        optional: &[Optional {
+            part: Part::Step,
+            name: LOOK.into(),
+            worth: "Sometimes.".into(),
+        }],
+        advice: &[],
+    };
+    let task = done(desk.store.create_task(tap(), new, None).await?);
+    let approves = async |desk: &Desk, publication: i64, on: bool| -> Result<()> {
+        let optional = [Chosen {
+            part: Part::Step,
+            name: LOOK.into(),
+            on,
+        }];
+        let shown = Approve {
+            revision: 1,
+            newest: 1,
+            publication,
+            plan: desk.plan(&task).await?.version,
+            closes: &[],
+            stops: &[],
+            outdates: &[],
+            left_out: None,
+            starts: None,
+            optional: &optional,
+            rollouts: &[],
+        };
+        done(desk.store.approve(tap(), &task, shown).await?);
+        Ok(())
+    };
+    approves(&desk, 0, true).await?;
+    let agent = done(desk.start(&task, 0).await?).worker;
+    let scene = Scene::at_work(desk, Kind::Task, task.clone(), agent).await?;
+    scene.talks(&scene.agent, Agent::First).await?;
+    scene.interrupts().await?;
+    let store = &scene.desk.store;
+    assert_eq!(store.interrupts("home").await?.len(), 1);
+
+    approves(&scene.desk, 1, false).await?;
+    assert_eq!(store.interrupts("home").await?, []);
+    assert_eq!(store.interrupt(&scene.agent).await?, None, "nobody waits");
+    scene.is_over(None).await?;
+    assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Overtaken));
+    store.interrupt_is_over(&scene.agent).await?;
+
+    approves(&scene.desk, 2, true).await?;
+    scene.nothing_started(Over::NewDesign, "on again").await
 }
 
 /// Another tap can be there first, and that one started an agent with the words.
@@ -787,8 +866,17 @@ async fn what_the_agent_had_not_saved_goes_on_with_it() -> Result<()> {
             continue;
         }
         assert_eq!(waits.edits, 2, "{kind:?}");
+        assert_eq!(scene.run().await?.edits_to, Some(EditsTo::Next), "{kind:?}");
         let handed = scene.goes_on(edits).await?.unwrap();
         assert_eq!(handed.files, "edits");
+        if kind == Kind::Task {
+            let task = store.task("home", &scene.of).await?.unwrap();
+            let before = &task.phases[0].history[0];
+            let went_on = (before.set_aside.as_ref(), before.edits_to);
+            let next = EditsTo::Run(handed.worker.generation);
+            assert_eq!(went_on, (Some(&aside), Some(next)));
+            assert_eq!(before.interrupt, None);
+        }
         let standing = store.standing(&handed.worker).await?.unwrap();
         assert_eq!((&*standing.files, standing.after), ("edits", handed.after));
         let next = store.save(&handed.worker, save(handed.after)).await?;
@@ -798,6 +886,7 @@ async fn what_the_agent_had_not_saved_goes_on_with_it() -> Result<()> {
         let scene = begin().await?;
         assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Edits));
         scene.nothing_started(Over::Edits, "without them").await?;
+        assert_eq!(scene.run().await?.edits_to, None, "nobody gets them now");
         let scene = begin().await?;
         scene.desk.store.record_kept(&scene.agent).await?;
         assert_eq!(scene.goes_on(edits).await?, Err(Over::Edits));
@@ -805,6 +894,35 @@ async fn what_the_agent_had_not_saved_goes_on_with_it() -> Result<()> {
             .nothing_started(Over::Edits, "not all of them")
             .await?;
     }
+    Ok(())
+}
+
+/// It begins with untouched files each time. What it wrote stays aside, and nobody says that it goes along.
+#[tokio::test]
+async fn a_step_that_only_reads_goes_on_without_what_it_wrote() -> Result<()> {
+    let scene = Scene::begin(Kind::Task).await?;
+    let store = &scene.desk.store;
+    let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE id=?");
+    reads
+        .bind(&scene.agent.phase)
+        .execute(&scene.desk.raw)
+        .await?;
+    scene.interrupts().await?;
+    let aside = SetAside {
+        reference: "refs/aside".into(),
+        files: 1,
+    };
+    scene.is_over(Some(&aside)).await?;
+    let run = scene.run().await?;
+    assert_eq!(run.interrupt, Some(InterruptView::GoesOn));
+    assert_eq!((run.set_aside.as_ref(), run.edits_to), (Some(&aside), None));
+    assert!(scene.goes_on(goes_on()).await?.is_ok());
+    let task = store.task("home", &scene.of).await?.unwrap();
+    let before = &task.phases[0].history[0];
+    assert_eq!(
+        (before.set_aside.as_ref(), before.edits_to),
+        (Some(&aside), None)
+    );
     Ok(())
 }
 
@@ -1267,7 +1385,7 @@ async fn data_from_before_anybody_could_interrupt_opens() -> Result<()> {
         let mut before: String = (triggers.iter())
             .map(|name| format!("DROP TRIGGER {name};"))
             .collect();
-        before += "DROP TABLE interrupts; PRAGMA user_version = 68;";
+        before += "DROP TABLE interrupts; PRAGMA user_version = 70;";
         sqlx::raw_sql(&before).execute(raw).await?;
 
         let store = Store::open(&scene.desk.file).await?;
@@ -1364,6 +1482,46 @@ async fn a_draft_goes_along_with_the_words_that_interrupt() -> Result<()> {
     assert_eq!(talk.lines.last().unwrap().says, WORDS);
     let drafts: Vec<_> = talk.drafts.iter().map(|draft| draft.number).collect();
     assert_eq!(drafts, [number]);
+    Ok(())
+}
+
+/// One tap makes the initiative and interrupts, or does neither. The same tap again makes no second one.
+#[tokio::test]
+async fn an_initiative_begins_with_the_words_that_interrupt() -> Result<()> {
+    let scene = Scene::begin(Kind::Lead).await?;
+    let store = &scene.desk.store;
+    let (shown, mine) = (scene.shown().await?, tap());
+    let begins = async |tap, how| {
+        let aim = Aim {
+            name: "Quiet nights",
+            goal: WORDS,
+            reached_when: "",
+            wanted_by: None,
+        };
+        let word = Word {
+            aim: Some(aim),
+            ..Word::from(WORDS)
+        };
+        store
+            .interrupt_lead(tap, &scene.of, word, shown, order(), how)
+            .await
+    };
+    let robin = Interrupting {
+        signed_in: Some("robin"),
+        ..now()
+    };
+    assert_eq!(begins(tap(), robin).await?, Refusal::SomebodyElse.into());
+    assert_eq!(store.initiatives("home").await?, [], "nothing is half done");
+    assert!(scene.run().await?.ending.is_none(), "it still works");
+    assert_eq!(done(begins(mine, now()).await?), scene.agent);
+    assert_eq!(begins(mine, now()).await?, Tapped::Repeat(scene.of.clone()));
+    scene.is_over(None).await?;
+    let next = scene.goes_on(goes_on()).await?.unwrap().worker;
+    assert_eq!(scene.gets(&next).await?.last().unwrap(), WORDS);
+    assert_eq!(scene.fate().await?, FateState::Got, "and they came once");
+    let made = store.initiatives("home").await?;
+    let made: Vec<_> = made.iter().map(|one| &*one.name).collect();
+    assert_eq!(made, ["Quiet nights"]);
     Ok(())
 }
 
