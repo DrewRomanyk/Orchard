@@ -6,7 +6,7 @@ mod program;
 mod sending;
 
 use program::*;
-use sending::{ended, made_up_github, send_all};
+use sending::{ended, made_up_github, send_all, until};
 use serde_json::{Value, json};
 
 const BUILD_A_CHANGE: &str = "engineering/build-a-change";
@@ -324,6 +324,13 @@ fn what_was_designed_first_is_sent_with_only_its_own_changes() {
         place.git(&["push", "--quiet", to, "main"]);
         let approve = approval(&orchard.task(&id));
         orchard.tap(&format!("/api/tasks/{id}/approve"), &approve);
+        // Orchard reads the branch again only after a moment.
+        until("it starts from the newest commit", || {
+            let (path, body) = start(&orchard.task(&id), BUILDS);
+            orchard.try_tap(&path, &body).unwrap().0 == 200
+        });
+        orchard.until_status(&id, BUILDS, "result");
+        orchard.accept(&id, BUILDS, true);
         let done = orchard.accept_all(&id);
         assert_eq!(done["stage"], "on_its_way", "by hand: {by_hand}");
         let path = format!("/api/tasks/{id}/pull-request");
