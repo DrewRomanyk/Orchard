@@ -23,6 +23,8 @@ test("what arrived takes its own words and choices along, and nothing of another
   const [mine, other] = [{ name: "Tower" }, { name: "Bells" }];
   assert.deepEqual(after(sent, " Paint the tower\n", mine, mine), [undefined, undefined]);
   assert.deepEqual(after(sent, "Ring only by day", other, mine), ["Ring only by day", other]);
+  assert.deepEqual(after(sent, "Ring only by day", mine, mine), ["Ring only by day", mine], "the other words are for the same project");
+  assert.deepEqual(after(sent, undefined, mine, mine), [undefined, undefined], "the words are gone already");
   assert.deepEqual(after(sent, undefined, other, null), [undefined, other], "a name without words is something too");
   assert.deepEqual(after((host) => sentAway(host, KEY, TAP), "Ring only by day", undefined, null), ["Ring only by day", undefined], "a draft can go without words");
 });

@@ -14,8 +14,8 @@ export function tab(): Tab {
   return made;
 }
 
-/** What another tab says when the owner signed out there. Without `at` only the words of that session go. */
-export const ended = (left = "token", at = 0, demo = false): MessageEvent => ({ data: { left, at, demo } }) as MessageEvent;
+/** What another tab says when the owner signed out there. */
+export const ended = (left = "token", demo = false): MessageEvent => ({ data: { left, demo } }) as MessageEvent;
 
 afterEach(() => {
   for (const { onmessage } of tabs.splice(0)) for (const key of ["token", "another", "newer"]) onmessage?.(ended(key));

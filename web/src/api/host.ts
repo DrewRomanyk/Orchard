@@ -65,11 +65,10 @@ interface Entry {
 }
 
 /**
- * The owner signed out of this session, and by then had written everything up to `at`. All of that goes, and what was still
- * written in this session. It has the page's half of the key, which every tab can read in the browser anyway, so that a
- * word that comes late never ends a newer session or takes its words.
+ * The owner signed out of this session. It has the page's half of the key, which every tab can read in the browser anyway, so
+ * that a word that comes late never ends a newer session or takes its words.
  */
-interface Left { left: string; at: number; demo: boolean }
+interface Left { left: string; demo: boolean }
 
 interface Options {
   fetch?: typeof fetch;
@@ -174,6 +173,8 @@ export class Host {
   /** One event stream and every read made under it. Aborted when the stream is lost. */
   #line = new AbortController();
   #sessions = 0;
+  /** Goes up with every question who is signed in, and with every session. An answer from before that decides nothing here. */
+  #turn = 0;
 
   constructor(options: Options = {}) {
     this.#fetch = options.fetch ?? ((input, init) => fetch(input, init));
@@ -233,18 +234,19 @@ export class Host {
       this.#drafts.delete(key);
       if (whose) kept?.drop(whose, key);
     } else {
-      const written = { value, session: whose?.session, at: this.#now().getTime() };
+      const written = { value, session: whose?.session };
       this.#drafts.set(key, written);
       if (whose) kept?.write(whose, key, written);
       // Another window can have made room since, or takes away what it wrote for the same project. The words alone would come back
       // without what was chosen for them. A tap of another window is over when that one says so.
       if (whose && kept) for (const [other, was] of this.#drafts) {
         if (other === key || taskOf(other) !== taskOf(key)) continue;
-        // Only words claim the rest. Whoever just looks at another project locks nobody out of what they are writing.
-        if ((key !== taskOf(key) || isTap(other)) && kept.holds(whose, other, was.value)) continue;
-        const again = { ...written, value: was.value };
+        // Only words claim the rest. Whoever just looks at another project locks nobody out of what they are writing, and wrote no word anew.
+        const words = key === taskOf(key);
+        if ((!words || isTap(other)) && kept.holds(whose, other, was.value)) continue;
+        const again = words ? { ...written, value: was.value } : was;
         this.#drafts.set(other, again);
-        kept.write(whose, other, again);
+        kept.write(whose, other, again, words && other === WISH_IN && kept.holds(whose, key, value));
       }
     }
     this.#tell();
@@ -281,31 +283,36 @@ export class Host {
 
   /** Finds out who is signed in, and signs in with a code if there is one. */
   async open(code?: string): Promise<Outcome<Session>> {
-    for (let tries = 0; ; tries++) {
+    const turn = ++this.#turn;
+    for (let tries = 0; turn === this.#turn; tries++) {
       try {
-        this.#key = this.#keep.read();
+        const key = this.#key = this.#keep.read();
         const answer = await this.#ask("GET", "/api/session");
         if (answer.ok) {
           const session = (await answer.json()) as Session;
-          if (session.left && this.#key !== undefined) this.#left(this.#key, session.demo === true);
+          if (session.left && key !== undefined) this.#left(key, session.demo === true);
+          if (turn !== this.#turn) break;
           if (session.signedIn) {
             // First, because a page that loads again takes its key and every request with it.
-            this.#enter((code && await this.#spend(code)) || session);
+            const next = code ? await this.#spend(code) : undefined;
+            this.#enter(next ?? session, next?.pageKey ?? key);
             return { kind: "done", value: session };
           }
         } else if (answer.status !== 401) {
           throw new Error("No session answer");
         }
-        this.#keep.drop(this.#key);
+        this.#keep.drop(key);
         this.#key = undefined;
         this.#set({ phase: { kind: "signed_out" }, online: true });
         return code ? await this.#signIn(code) : { kind: "ignored" };
       } catch {
+        if (turn !== this.#turn) break;
         this.#old = true;
         this.#set({ phase: { kind: "unreachable" }, online: false });
         await this.#wait(pause(tries));
       }
     }
+    return { kind: "ignored" };
   }
 
   /** Whether this browser lets the owner stay signed in when the page loads again. */
@@ -369,7 +376,7 @@ export class Host {
 
   async signOut(): Promise<Outcome<undefined>> {
     if (!this.#status.online) return { kind: "ignored" };
-    const [key, demo, at] = [this.#key, this.#whose?.demo === true, this.#now().getTime()];
+    const [key, demo] = [this.#key, this.#whose?.demo === true];
     try {
       // Its stream ends with the session, maybe before this answer is here. That must not end this question.
       const answer = await this.#ask("DELETE", "/api/session", undefined, AbortSignal.timeout(this.#silence));
@@ -384,19 +391,18 @@ export class Host {
       return { kind: "unknown" };
     }
     // The stream can end first, and then only this answer says why. The page can even be in the next session by now.
-    if (key !== undefined) this.#left(key, demo, at);
+    if (key !== undefined) this.#left(key, demo);
     if (this.#key === undefined || this.#key === key) this.#end();
     return { kind: "done", value: undefined };
   }
 
   /**
-   * The owner signed out of the session with this key, so nothing that they wrote until then stays in the browser. Only that
-   * takes it along: a wish that never arrived, or a session that ended by itself, leaves it. If the Host says it, nobody knows
-   * when it was. As long as no other session began since, it is all that is there.
+   * The owner signed out of the session with this key, so nothing that they wrote in it or before it stays in the browser. Only
+   * that takes it along: a wish that never arrived, or a session that ended by itself, leaves it.
    */
-  #left(left: string, demo: boolean, at = this.#keep.read() === left ? this.#now().getTime() : 0): void {
+  #left(left: string, demo: boolean): void {
     this.#keep.drop(left);
-    const said: Left = { left, at, demo };
+    const said: Left = { left, demo };
     this.#forget(said);
     this.#tabs?.postMessage(said);
     // A page from before 2026-12-29 knows only this word, and can stay open for as long as the owner is writing in it.
@@ -408,8 +414,8 @@ export class Host {
     if (this.#key === said.left && this.#status.phase.kind === "signed_in") this.#end("elsewhere");
   }
 
-  #forget({ left, at, demo }: Left): void {
-    const goes = (one: Written) => one.session === left || one.at <= at;
+  #forget({ left, demo }: Left): void {
+    const goes = ({ session }: Written) => session === undefined || !this.#keep.isNewer(session, left);
     if (this.#whose?.demo === demo) for (const [key, one] of this.#drafts) if (goes(one)) this.#drafts.delete(key);
     for (const kept of [this.#words, this.#answers]) kept.forget({ demo }, goes);
     this.#tell();
@@ -770,6 +776,7 @@ export class Host {
 
   /** Starts a session from nothing. Of an earlier one only the same owner's drafts are left. */
   #enter(session: Session, key = session.pageKey ?? this.#key): void {
+    this.#turn++;
     if (session.pageKey !== undefined) this.#keep.write(session.pageKey);
     const owner = session.owner ?? "You";
     const whose = { owner, demo: session.demo === true, session: key };

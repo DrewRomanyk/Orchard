@@ -18,10 +18,11 @@ export interface Tap { start?: unknown }
 export const startNow = (host: Drafts, key: string): object | null => host.draft<object>(startOf(key)) ?? null;
 const isItsOwn = (host: Drafts, key: string, tap: Tap | undefined) => tap?.start === undefined || JSON.stringify(startNow(host, key)) === JSON.stringify(tap.start);
 
-/** What the tap at `tap` sent is no longer the owner's to send. What was written or chosen for something else stays. */
+/** What the tap at `tap` sent is no longer the owner's to send. What was written for something else stays, with what was chosen for it. */
 export function sentAway(host: Drafts, key: string, tap: string, text = ""): void {
-  const isIts = isItsOwn(host, key, host.draft<Tap>(tap));
-  if ((host.draft<string>(key) ?? "").trim() === text) host.setDraft(key, undefined);
+  const words = (host.draft<string>(key) ?? "").trim();
+  const isIts = (words === "" || words === text) && isItsOwn(host, key, host.draft<Tap>(tap));
+  if (words === text) host.setDraft(key, undefined);
   if (isIts) host.setDraft(startOf(key), undefined);
   host.setDraft(tap, undefined);
 }
