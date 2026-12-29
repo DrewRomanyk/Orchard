@@ -686,6 +686,35 @@ test("words that the owner clears while their interrupt is on its way do not swa
   await expect(mine(page, "Look at the flag first")).toHaveCount(2);
 });
 
+test("words that the owner writes anew while the same ones are on their way stay when those arrive", async ({ page, orchard }) => {
+  begun(orchard);
+  const { at, field } = PLACES["the agent of a task"], box = page.getByRole("textbox", { name: field });
+  await orchard.open(at);
+  await box.fill("Look at the flag first");
+  orchard.mock.loseNews = true;
+  let lose = () => {};
+  const lost = new Promise<void>((resolve) => { lose = resolve; });
+  await page.route("**/notes", async (route) => { await route.fetch(); await lost; await route.abort(); }, { times: 1 });
+  await send(page).click();
+  await expect.poll(() => taps(orchard).length).toBe(1);
+  await page.goto(`${orchard.url}#/tasks/t-pays`);
+  await page.goto(`${orchard.url}#/${at}`);
+  await box.fill("");
+  await box.fill("Look at the flag first");
+  lose();
+  orchard.mock.loseNews = false;
+  orchard.mock.changed(["t-pays"]);
+  await expect(mine(page, "Look at the flag first")).toBeVisible();
+  await expect(page.getByText(/not known whether/)).toHaveCount(0);
+  await expect(box).toHaveValue("Look at the flag first");
+  await send(page).click();
+  await expect(mine(page, "Look at the flag first")).toHaveCount(2);
+  const [first, second, ...more] = taps(orchard);
+  expect(more).toEqual([]);
+  expect(second!.body.requestId).not.toBe(first!.body.requestId);
+  await expect(box).toHaveValue("");
+});
+
 /** The tap never comes to the Host, and the page cannot know that. */
 const goesNowhere = async (page: Page) => {
   const taps = /\/(messages|notes)$/;
