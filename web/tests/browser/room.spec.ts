@@ -156,11 +156,13 @@ const THOUGHTS = Array.from({ length: 120 }, (_, i) => `Thought ${i + 1}. ${"It 
 /** How far below the title of the panel this begins. */
 const below = (one: Locator) => one.evaluate((el) => Math.round(el.getBoundingClientRect().top - document.querySelector("[data-slot=panel-title]")!.getBoundingClientRect().bottom));
 
-for (const how of WAYS) test(`whoever reads further up in a thread goes on reading there, ${how}`, async ({ page, orchard }) => {
+for (const how of WAYS) for (const thought of [80, 110]) test(`whoever reads further up in a thread goes on reading there, at ${thought}, ${how}`, async ({ page, orchard }) => {
   await long(page, orchard, THOUGHTS);
   await goes(page, how);
   await expect(page.getByText("Thought 120.")).toBeInViewport();
-  const read = page.getByText("Thought 80.");
+  // Near the end, a wider window can make the page so short that it stands at its end. Safari tells of that scrolling before it tells of the room, and this does it in Chrome.
+  if (thought === 110) await page.evaluate(() => addEventListener("resize", () => { if (scrollY > 0) document.dispatchEvent(new Event("scroll")); }));
+  const read = page.getByText(`Thought ${thought}.`);
   const panel = page.locator("[data-panel] [role=tabpanel]");
   // Only what is near is drawn.
   await expect(async () => { await panel.evaluate((el) => el.scrollBy(0, -800)); expect(await read.count()).toBe(1); }).toPass({ intervals: [50] });
@@ -188,10 +190,11 @@ for (const how of WAYS) test(`whoever scrolled away from what has the focus is n
     const edge = document.querySelector("[data-slot=panel-title]")!.getBoundingClientRect().bottom;
     return [...log.querySelectorAll(".inert")].find((el) => el.getBoundingClientRect().top >= edge - 4)!.textContent!.slice(0, 12);
   });
-  const was = await first();
+  const read = page.getByText(await first());
+  const was = await below(read);
   await wide(page, NARROW);
   await stands(page, NARROW);
-  await expect.poll(first).toBe(was);
+  await expect.poll(async () => Math.abs(await below(read) - was)).toBeLessThan(4);
   await expect(page.getByText("Thought 118.")).toBeFocused();
 });
 

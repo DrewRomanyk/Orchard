@@ -35,10 +35,12 @@ export function useFollow(list: RefObject<HTMLElement | null>, foot: RefObject<H
     const bottom = scrolls instanceof Window ? innerHeight : scrolls.getBoundingClientRect().bottom;
     const below = mark.getBoundingClientRect().bottom - bottom;
     const there = below <= NEAR;
-    const before = tall.current;
-    tall.current = heightOf(scrolls);
+    const [before, now] = [tall.current, heightOf(scrolls)];
+    // A wider window makes the text shorter and can leave them at its end. A panel that moves then brings them back. More than one event can tell of it, and the observer below ends this.
+    if (event && !follows.current && there && now < before) return;
+    tall.current = now;
     // Rows that are drawn on the way push the end further down. That is not the owner, who leaves it.
-    if (event && follows.current && !there && tall.current !== before) return down();
+    if (event && follows.current && !there && now !== before) return down();
     // What opens at its beginning stays there until the owner goes to the end. While it is short, its end is in sight anyway.
     if (begins || event && list.current!.offsetHeight > innerHeight) follows.current = there;
     setAway(below > FAR);
