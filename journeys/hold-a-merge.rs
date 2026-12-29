@@ -470,7 +470,7 @@ async fn a_hold_counts_for_everything_that_knows_the_same_change() -> Result<()>
     let change = Change::open().await?;
     let mut new = outside::letter("card-7", &change.task);
     let address = ADDRESS.to_uppercase();
-    (new.kind, new.link) = ("card", Some(&address));
+    (new.kind, new.link) = ("card", Some(address.as_str()));
     let card = outside::link(&change.desk.store, "home", new)
         .await?
         .artifact;

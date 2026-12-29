@@ -16,7 +16,7 @@ use desk::*;
 use orchard_core::{artifact::Values, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
     ActionEnd, ActionState, ActionWords, Agent, Archiving, Asks, Ending, Finished, Given,
-    KindProposes, Left, MadeArtifact, NewDraft, NewSending, PauseShown, Process, Progress,
+    KindProposes, Left, MadeArtifact, NewDraft, NewSending, OfKind, PauseShown, Process, Progress,
     Receiver, Refusal, Running, Saving, SeenArchiving, SendingState, SetAside, Stood, Store,
     TakingUp, Tap, Tapped, There, UpstreamView, Worker,
 };
