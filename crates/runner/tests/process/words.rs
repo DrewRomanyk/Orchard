@@ -24,7 +24,7 @@ impl Reader for Passes {
                 became: Became::Got,
             });
         }
-        vec![LogLine::new(LineKind::Said, &line)]
+        vec![LogLine::new(LineKind::Said, &*line)]
     }
 
     fn steer(&mut self, words: OwnerWords) {
