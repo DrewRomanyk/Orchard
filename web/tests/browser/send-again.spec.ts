@@ -48,7 +48,7 @@ for (const [what, change] of Object.entries(FOLDERS)) {
 }
 
 // A note has no form that says so, but the page promises the same of every tap: it "will not happen twice".
-const NOTE = "Look at the flag first";
+const NOTE = "Look at the flag first", ELSEWHERE = "Look at the bell first";
 /** Another worker is there from now on. */
 const next = ({ mock }: Orchard) => { mock.phase("t-pays-review")[0].run!.generation += 1; mock.changed(["t-pays"]); };
 /** Sends the note where the page says nothing of it itself. Stop beside it also asks to read that this is another worker. */
@@ -76,15 +76,17 @@ for (const beside of [true, false]) {
     const [field, name] = beside ? ["Tell the worker something", "Send"] as const : ["Note", "Leave this note"] as const;
     const words = page.getByRole("textbox", { name: field, exact: true });
     await words.fill(NOTE);
-    mock.loseAnswers = true;
+    // A page that sees these words among the messages takes them as left, as in the tests below. Changed elsewhere, it cannot know.
+    mock.loseAnswers = mock.loseNews = true;
     const first = await sends(orchard, page, name);
     await expect(page.getByRole("alert")).toContainText("will not happen twice");
-    mock.loseAnswers = false;
+    phase.waiting.at(-1)!.text = ELSEWHERE;
+    mock.loseAnswers = mock.loseNews = false;
     next(orchard);
     expect(await sends(orchard, page, name)).toEqual(first);
     // Beside the task its form goes once the note is left.
     await (beside ? expect(words).toHaveValue("") : expect(words).toHaveCount(0));
-    expect(phase.waiting.map(({ text }) => text)).toEqual([NOTE]);
+    expect(phase.waiting.map(({ text }) => text)).toEqual([ELSEWHERE]);
     // Now it is known, so the same words are another note, for the worker that the owner knows of.
     await opens();
     await words.fill(NOTE);
@@ -114,7 +116,42 @@ test("a note that never arrived is left for another worker only once the owner h
   expect(phase.waiting.map(({ text }) => text)).toEqual([NOTE]);
 });
 
+test("words that the owner takes for another brief stay, also if the same ones for the one before were still on their way", async ({ page, orchard }) => {
+  const { mock } = orchard, [phase] = mock.phase("t-pays-review"), { design } = mock.task("t-pays");
+  const heldBack = () => orchard.sent().filter(({ path }) => path.endsWith("/notes"));
+  await orchard.open("tasks/t-pays");
+  await more(page, "Leave a note for the worker…");
+  const words = page.getByRole("textbox", { name: "Note", exact: true });
+  await words.fill(NOTE);
+  let lose = () => {};
+  const lost = new Promise<void>((resolve) => { lose = resolve; });
+  await page.route("**/notes", async (route) => { await route.fetch(); await lost; await route.abort(); }, { times: 1 });
+  await button(page, "Leave this note").click();
+  await expect.poll(() => heldBack().length).toBe(1);
+  design.publication = { ...design.publication!, number: design.publication!.number + 1 };
+  mock.changed(["t-pays"]);
+  await button(page, "Use it here").click();
+  lose();
+  await reads(page);
+  // Now only a tap on its way keeps it off. The page has seen that the first one arrived, so nothing is unknown any more.
+  await expect(button(page, "Leave this note")).toHaveAttribute("aria-disabled", "false", { timeout: 8_000 });
+  await expect(page.getByText("will not happen twice")).toHaveCount(0);
+  await expect(words).toHaveValue(NOTE);
+  await sends(orchard, page, "Leave this note");
+  await expect.poll(() => phase.waiting.map(({ text }) => text)).toEqual([NOTE, NOTE]);
+  const [first, second] = heldBack().map(({ body }) => body as { requestId: string; publication: number });
+  expect(second!.requestId).not.toBe(first!.requestId);
+  expect(second!.publication).toBe(first!.publication + 1);
+});
+
 for (const [what, meanwhile] of Object.entries({
+  "the page has seen that it arrived": async (page: Page, o: Orchard) => {
+    o.mock.loseNews = false;
+    o.mock.changed(["t-pays"]);
+    await expect(page.getByRole("textbox", { name: "Tell the worker something" })).toHaveValue("");
+    next(o);
+    await page.getByRole("textbox", { name: "Tell the worker something" }).fill(NOTE);
+  },
   "the owner cleared the field": async (page: Page, o: Orchard) => {
     await page.getByRole("textbox", { name: "Tell the worker something" }).fill("");
     next(o);
@@ -130,20 +167,26 @@ for (const [what, meanwhile] of Object.entries({
   test(`the same words are another note once ${what}`, async ({ page, orchard }) => {
     const { mock } = orchard;
     const [phase] = mock.phase("t-pays-review");
+    const arrives = what === "the page has seen that it arrived";
     await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
     await page.getByRole("textbox", { name: "Tell the worker something" }).fill(NOTE);
-    mock.loseAnswers = true;
-    const first = await sends(orchard, page, "Send") as { requestId: string };
+    mock.loseAnswers = mock.loseNews = arrives;
+    // Otherwise it never comes to the Host, and the page knows of neither.
+    let first: { requestId: string } | undefined;
+    await page.route("**/notes", (route) => { first ??= route.request().postDataJSON(); return arrives ? route.fallback() : route.abort(); });
+    await expect(button(page, "Send")).toHaveAttribute("aria-disabled", "false");
+    await button(page, "Send").click();
     await expect(page.getByRole("alert")).toContainText("will not happen twice");
-    mock.loseAnswers = false;
-    await expect(page.getByText(NOTE).first()).toBeVisible();
+    await page.unroute("**/notes");
+    expect(phase.waiting).toHaveLength(arrives ? 1 : 0);
+    mock.loseAnswers = mock.loseNews = false;
     await meanwhile(page, orchard);
     await expect(page.getByText("will not happen twice")).toHaveCount(0);
     await reads(page);
     const second = await sends(orchard, page, "Send") as { requestId: string };
-    expect(second.requestId).not.toBe(first.requestId);
+    expect(second.requestId).not.toBe(first!.requestId);
     expect(second).toMatchObject({ text: NOTE, generation: phase.run!.generation, publication: mock.task("t-pays").design.publication!.number });
-    await expect.poll(() => phase.waiting.length).toBe(2);
+    await expect.poll(() => phase.waiting.length).toBe(arrives ? 2 : 1);
   });
 }
 
