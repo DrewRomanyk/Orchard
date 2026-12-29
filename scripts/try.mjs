@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { logOf } from "./github/logs.mjs";
+import { logOf, plain } from "./github/logs.mjs";
 import { outside } from "./lane.mjs";
 import { TRUNK } from "./trunk.mjs";
 import { count, failedTests, last, whyFailed } from "./what-ran.mjs";
@@ -393,7 +393,8 @@ async function main() {
   end(code, `${text}${wrong}\n\nIn ${sayTime((Date.now() - began) / 1000)}, of which waiting ${sayTime(seconds(new Date(began), job.started_at))}, tools ${sayTime(job.steps.filter(step => step.name !== "Try").reduce((sum, step) => sum + (seconds(step.started_at, step.completed_at) || 0), 0))}${took.map(one => `, ${one}`).join("")}. All of it: ${file}`);
 }
 function end(code, text) {
-  console.log(text);
+  // The words of a try come out of JSON, where the log had such characters only by their number.
+  console.log(plain(text));
   process.exitCode = code;
 }
 

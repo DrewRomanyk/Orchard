@@ -331,6 +331,9 @@ test("a log with colours is read with every gh, one that refuses them and one th
     assert.equal(asked.filter(one => one.includes("/logs")).length, isOld ? 1 : 2, "it asks at once, and waits for nothing");
     assert(readFileSync(join(root, "home/.cache/orchard/tries/100.log"), "utf8").startsWith("2026-12-29T00:00:00Z green red  end\r\n"), "nothing in it steers a terminal");
   }
+  const { code, said } = await tries({ ...good, log: logOf({ ...END, passed: 0, failed: 1, code: 1, tests: ["a it_\x1b[2Jbreaks"], why: "left\x9b31m\nright\x07" }) }, "journeys/a.rs");
+  assert.equal(code, 1, said);
+  assert.match(said, /\n {2}a it_breaks\n\nleft\nright\n/);
 });
 
 test("whoever stops the script stops its try too, and leaves the door", async () => {
