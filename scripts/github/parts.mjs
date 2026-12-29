@@ -20,6 +20,7 @@ import { CHANCE } from "../chance-issues.mjs";
 import { verdict } from "../chance.mjs";
 import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
 import { outside } from "../lane.mjs";
+import { OF_A_MATRIX, PLACES } from "../places.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
 import { ORIGINS } from "../trunk.mjs";
 import { AT_GITHUB, hidden, ONLY_BY_CHANCE, saysNoTest, TEST, testsIn } from "../what-ran.mjs";
@@ -177,7 +178,7 @@ async function plan() {
   writeFileSync(PLAN, JSON.stringify(said));
   // The trunk as it is now, for all parts, because it can move until they begin.
   const trunk = execFileSync("git", ["rev-parse", ORIGINS], { cwd: root, encoding: "utf8" }).trim();
-  for (const [name, value] of Object.entries({ ...partsOf(said), trunk })) {
+  for (const [name, value] of Object.entries({ ...partsOf(said), trunk, most: event().pull_request ? PLACES : OF_A_MATRIX })) {
     console.log(`${name}: ${JSON.stringify(value)}`);
     appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${JSON.stringify(value)}\n`);
   }

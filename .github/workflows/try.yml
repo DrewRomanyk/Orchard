@@ -16,10 +16,9 @@ on:
         required: true
         type: string
       place:
-        description: One of the four places, so that there are never more
+        description: One of the places that scripts/places.mjs counts, so that there are never more
         required: true
-        type: choice
-        options: ["1", "2", "3", "4"]
+        type: string
 permissions:
   contents: read
 # This runs for main, so without this line the code of a branch could write what a later run of main reads.
@@ -33,13 +32,15 @@ defaults:
 jobs:
   try:
     # The scripts that read what somebody asks for are always those of main, whatever the branch has.
-    if: github.ref == 'refs/heads/main' && contains(fromJSON('["1", "2", "3", "4"]'), inputs.place)
+    if: github.ref == 'refs/heads/main'
     name: Try, which is no check
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       COMMIT: ${{ inputs.commit }}
       WHAT: ${{ inputs.what }}
+      # try.mjs refuses a place that there is not, before it plays anything.
+      PLACE: ${{ inputs.place }}
       # As in github.yml, so that a test meets the same here as in a check.
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"

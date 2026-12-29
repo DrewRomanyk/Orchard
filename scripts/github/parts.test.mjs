@@ -9,6 +9,7 @@ import { join as path, matchesGlob } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share } from "../divide.mjs";
+import { OF_A_CHECK, OF_A_MATRIX, PLACES } from "../places.mjs";
 import { TRUNK } from "../trunk.mjs";
 import { AT_GITHUB, coveredBy, hasRepeated, WHOLES } from "../what-ran.mjs";
 import { forCheck, gaps, PAGE, partsOf, result } from "./parts.mjs";
@@ -416,8 +417,32 @@ test("all of trunk waits only while a check of a pull request finds no computer,
   const { said } = asJob("wait", { event: PUSH, programs: { gh: `case "$*" in *workflows*) echo 1; echo 2 ;; *runs/2/*) kill $PPID; echo 9 ;; esac` } });
   assert.doesNotMatch(said, /begins/);
   assert.match(flow, /^ {8}if: github\.event_name == 'push'\n(?: {8}.*\n| {10}.*\n)*? {8}run: exec mise exec -- node scripts\/github\/parts\.mjs wait$/m);
-  const at = event_name => ["behind", "alone"].map(job => new Function("github", `return ${/^ {6}max-parallel: \$\{\{ (.+) \}\}$/m.exec(jobs[job])[1]}`)({ event_name })).reduce((all, one) => all + one);
-  assert.deepEqual([at("push"), at("pull_request")], [8, 40]);
+  assert.match(jobs.plan, /^ {6}most: \$\{\{ steps\.plan\.outputs\.most \}\}$/m);
+  const at = most => ["behind", "alone"].map(job => new Function("needs", "fromJSON", `return ${/^ {6}max-parallel: \$\{\{ (.+) \}\}$/m.exec(jobs[job])[1]}`)({ plan: { outputs: { most } } }, JSON.parse));
+  // GitHub takes the workflow from a pull request joined with trunk, and the scripts from its branch. An older branch says nothing.
+  assert.deepEqual([at("1"), at(String(PLACES)), at(undefined), at("")], [[1, 1], [PLACES, PLACES], [256, 256], [256, 256]]);
+});
+
+test("all of trunk takes few of GitHub's places at once and a check may take all, by the one line that counts them", () => {
+  const copy = mkdtempSync(path(tmpdir(), "places-")), here = pathToFileURL(`${copy}/scripts/github/`);
+  try {
+    cpSync(new URL("..", import.meta.url), path(copy, "scripts"), { recursive: true });
+    writeFileSync(path(copy, "scripts/check.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync(process.argv.at(-1), ${JSON.stringify(JSON.stringify(plan))});`);
+    const file = path(copy, "scripts/places.mjs"), text = readFileSync(file, "utf8"), most = (event) => {
+      const { status, said, output } = asJob("plan", { event, here, programs: { git: `echo ${OLD}` } });
+      assert.equal(status, 0, said);
+      return Number(/^most=(\d+)$/m.exec(output)[1]);
+    };
+    assert.deepEqual([most(PUSH), most(pullOf(OWN))], [OF_A_MATRIX, PLACES]);
+    // Each of its two matrices has one at least, or it would never end. With enough places a whole check finds room beside both.
+    for (const [places, of] of [[6, 1], [12, 1], [20, 4], [60, 24]]) {
+      writeFileSync(file, text.replace(/^export const PLACES = \d+;$/m, `export const PLACES = ${places};`));
+      assert.deepEqual([most(PUSH), most(pullOf(OWN))], [of, places]);
+      assert(places < 20 || 2 * of + OF_A_CHECK <= places);
+    }
+  } finally {
+    rmSync(copy, { recursive: true });
+  }
 });
 
 test("a fork gets no status and no green mark, and is told why", () => {
@@ -501,7 +526,7 @@ test("every part compares with the trunk that the plan saw", () => {
     const its = spawnSync("bash", ["-e", "-o", "pipefail", "-c", `git() { echo "$*"; }\n${line}`], { env: { ...process.env, GITHUB_JOB: job, AT: at }, encoding: "utf8" });
     assert.deepEqual([its.status === 0 ? 0 : 1, its.stdout], [status, asked], `${job} with ${at}: ${its.stderr}`);
   }
-  assert.match(readFileSync(new URL("parts.mjs", import.meta.url), "utf8"), /Object\.entries\(\{ \.\.\.partsOf\(said\), trunk \}\)/);
+  assert.match(readFileSync(new URL("parts.mjs", import.meta.url), "utf8"), /Object\.entries\(\{ \.\.\.partsOf\(said\), trunk, most: /);
   for (const name of Object.keys(jobs)) assert.equal(stepsOf(name).filter(step => step === anchored.fetch).length, 1 - (name === "plan"), name);
 });
 

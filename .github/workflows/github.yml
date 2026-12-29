@@ -49,6 +49,7 @@ jobs:
       behind: ${{ steps.plan.outputs.behind }}
       alone: ${{ steps.plan.outputs.alone }}
       trunk: ${{ steps.plan.outputs.trunk }}
+      most: ${{ steps.plan.outputs.most }}
     steps:
       - name: Say what happens
         id: say
@@ -148,8 +149,8 @@ jobs:
     # In a run of `main` what failed is tried again, which may take 20 minutes, see chance.mjs.
     timeout-minutes: ${{ github.event_name == 'push' && 45 || 25 }}
     strategy:
-      # With those of the other matrix, `main` takes at most 8 of the 20 places, so that a check of a pull request always finds 10 beside it.
-      max-parallel: ${{ github.event_name == 'push' && 4 || 20 }}
+      # `main` leaves computers to the checks of pull requests, see scripts/places.mjs. A branch from before that says nothing, and gets no limit.
+      max-parallel: ${{ fromJSON(needs.plan.outputs.most || '256') }}
       # One that failed hides no other.
       fail-fast: false
       matrix:
@@ -179,8 +180,8 @@ jobs:
     # In a run of `main` what failed is tried again, which may take 20 minutes, see chance.mjs.
     timeout-minutes: ${{ github.event_name == 'push' && 45 || 25 }}
     strategy:
-      # With those of the other matrix, `main` takes at most 8 of the 20 places, so that a check of a pull request always finds 10 beside it.
-      max-parallel: ${{ github.event_name == 'push' && 4 || 20 }}
+      # `main` leaves computers to the checks of pull requests, see scripts/places.mjs. A branch from before that says nothing, and gets no limit.
+      max-parallel: ${{ fromJSON(needs.plan.outputs.most || '256') }}
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.plan.outputs.alone) }}
