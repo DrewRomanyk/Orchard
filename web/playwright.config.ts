@@ -12,8 +12,8 @@ const chrome = [
 if (!chrome) process.env.PLAYWRIGHT_BROWSERS_PATH ??= "0";
 
 /**
- * Of a test that failed. scripts/failed-pages.mjs keeps it. The trace has the steps, the network and the console. With pictures and the
- * page of every step too, 759 tests took 22 to 26 % longer at GitHub, and with this 3 to 6 %, where whole runs of `main` differ by 4 %.
+ * Of a test that failed. scripts/failed-pages.mjs keeps it. The trace has the steps, their times and the console. With the network, pictures
+ * and the page of every step too, 759 tests took 22 to 26 % longer at GitHub, and so 3 to 6 %, where whole runs of `main` differ by 4 %.
  */
 const recording = { screenshot: "only-on-failure", trace: { mode: "retain-on-failure", screenshots: false, snapshots: false, sources: false } } as const;
 
