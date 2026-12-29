@@ -501,10 +501,9 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
         }
         Next::Stands(why) => match why {
             Why::Moving => "Orchard moves it, and waits until the flag shows that.".into(),
-            Why::TriesAt(at) => format!(
-                "The last try did not work.{} Orchard tries again at {}.",
-                last_said(one),
-                moment(*at)
+            Why::TriesAt(_) => format!(
+                "The last try did not work.{} Orchard tries again.",
+                last_said(one)
             ),
             Why::FlagUnknown => "Nobody can say who gets the flag now, so it stands still.".into(),
             Why::Hold(Hold::Owner) => "You paused it. A crossed limit still turns it off.".into(),
@@ -571,10 +570,9 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                 title(*watch)
             ),
             Why::LogsAreRead => "An agent reads the logs of this step. If they are clear, it goes on.".into(),
-            Why::LogsUnknown(at) => format!(
-                "Nobody knows yet what the logs say.{} If that stays so, Orchard asks you at {}.",
-                last_of_logs(one, "The last try"),
-                moment(*at)
+            Why::LogsUnknown(_) => format!(
+                "Nobody knows yet what the logs say.{} If that stays so, Orchard asks you.",
+                last_of_logs(one, "The last try")
             ),
             Why::ClockWentBack => {
                 "The clock of this computer went back, so the time of this step begins again.".into()
@@ -820,6 +818,10 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         shown: one.shown.clone(),
         can: can(one),
         since: said.map(|(_, since)| moment(*since)),
+        next_at: said.and_then(|(said, _)| match said {
+            Next::Stands(Why::TriesAt(at) | Why::LogsUnknown(at)) => Some(moment(*at)),
+            _ => None,
+        }),
         asks: said.and_then(|said| {
             Some(RolloutAsks {
                 id: store::asks(said)?,
@@ -1549,6 +1551,20 @@ mod tests {
         assert_eq!(last(&one), Some(StepIs::Now));
         one.ended = Some((RolloutEnd::Done, None, 0));
         assert_eq!(last(&one), Some(StepIs::Over));
+    }
+
+    /// The page writes a time as its owner reads it, so no sentence has one.
+    #[test]
+    fn what_comes_at_a_time_says_it_beside_the_sentence() {
+        for (why, ends) in [
+            (Why::TriesAt(1_000), "Orchard tries again."),
+            (Why::LogsUnknown(1_000), "Orchard asks you."),
+        ] {
+            let page = page(&at(10.0, Next::Stands(why)));
+            assert!(page.now.ends_with(ends), "{}", page.now);
+            assert_eq!(page.next_at, Some(moment(1_000)));
+        }
+        assert_eq!(page(&at(10.0, Next::Up(100.0))).next_at, None);
     }
 
     #[test]

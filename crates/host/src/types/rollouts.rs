@@ -115,6 +115,8 @@ sent! {
         was: String,
         /// Since when `now` is so.
         since: String,
+        /// When Orchard does what `now` ends with.
+        next_at: String,
         asks: RolloutAsks,
         not_enough: String,
         logs: RolloutLogs,

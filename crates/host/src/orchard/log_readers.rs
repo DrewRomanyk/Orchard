@@ -4,7 +4,9 @@
 use std::{collections::HashMap, sync::Mutex};
 
 use orchard_core::{RoutePolicy, artifact::Logs, rollout::Says};
-use orchard_store::{self as store, AccountView, NewLine, Reach, RolloutView, Worker as Holder};
+use orchard_store::{
+    self as store, AccountView, LogKind, NewLine, Reach, RolloutView, Worker as Holder,
+};
 
 use super::{
     Orchard, Reply, SPACE,
@@ -53,16 +55,18 @@ impl Kept {
         lock(&self.0).remove(&key(worker));
     }
 
-    /// The log of its run is kept for long. What a tool gave to it or got from it can hold what it reads.
-    pub fn without_them(&self, worker: &Holder, line: NewLine) -> NewLine {
+    /// The log of its run is kept for long, and whatever it says, thinks or gets there can hold what it
+    /// reads. So only the problems of its tool stay.
+    pub fn without_them(&self, worker: &Holder, line: NewLine) -> Option<NewLine> {
         if !lock(&self.0).contains_key(&key(worker)) {
-            return line;
+            return Some(line);
         }
-        NewLine {
+        let line = NewLine {
             step: None,
             whole: None,
             ..line
-        }
+        };
+        Some(line).filter(|line| line.kind == LogKind::Problem)
     }
 }
 
@@ -302,5 +306,48 @@ impl Orchard {
         }
         self.flags_soon(task).await?;
         self.full_task(task).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tool that failed can give back what it was asked with, or a part of what it had.
+    #[test]
+    fn of_who_reads_only_the_problems_of_its_tool_are_kept() {
+        let [reads, works] = ["p1", "p2"].map(|phase| Holder {
+            space: "home".into(),
+            phase: phase.into(),
+            generation: 1,
+        });
+        let kept = Kept::default();
+        let logs = LogsToRead {
+            flag: "menu".into(),
+            share: "10%".into(),
+            next: "50%".into(),
+            from: String::new(),
+            until: String::new(),
+            text: "a secret".into(),
+        };
+        kept.keep(&reads, logs);
+        let line = |kind| NewLine {
+            step: Some("a secret".into()),
+            whole: Some("a secret".into()),
+            ..(kind, "It failed").into()
+        };
+        for kind in [
+            LogKind::Said,
+            LogKind::Ran,
+            LogKind::Edited,
+            LogKind::Orchard,
+        ] {
+            assert!(kept.without_them(&reads, line(kind)).is_none(), "{kind:?}");
+            let of_another = kept.without_them(&works, line(kind)).unwrap();
+            assert!(of_another.step.is_some() && of_another.whole.is_some());
+        }
+        let problem = kept.without_them(&reads, line(LogKind::Problem)).unwrap();
+        assert_eq!(problem.text, "It failed");
+        assert_eq!((problem.step, problem.whole), (None, None));
     }
 }

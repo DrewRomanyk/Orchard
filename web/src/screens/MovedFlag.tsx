@@ -45,7 +45,7 @@ export const isOver = ({ state }: Rollout) => state === "replaced" || state === 
 
 /** One flag that Orchard moves by the schedule of the design: where it is, why, and the ways to stop it. */
 export function MovedFlag({ task, of, accounts, chosen, open, to }: { task: Task; of: Rollout; accounts: Account[] | undefined } & Opens) {
-  const { id, artifactId, flag, state, steps, share, was, now, since, numbers, moves, notEnough, cleanUp, says, by, at, can, paused, logs } = of;
+  const { id, artifactId, flag, state, steps, share, was, now, since, numbers, moves, notEnough, cleanUp, says, by, at, can, paused, logs, nextAt } = of;
   const heading = headingOf(id);
   const change = useChange();
   // Stopping counts whatever changed on screen since.
@@ -61,7 +61,7 @@ export function MovedFlag({ task, of, accounts, chosen, open, to }: { task: Task
         {!gone && <span className="shrink-0 text-sm">{state === "done" ? <span className="flex items-center gap-1"><Check className="size-4 text-done" />Done</span> : share === undefined ? "Not known who has it" : <>{share} have it{was && `, was ${was}`}</>}</span>}
       </div>
       {!gone && <Steps steps={steps} flag={flag} still={state !== "opens"} />}
-      <p><Inert text={now} />{since && <span className="text-sm text-muted-foreground"> Since <When at={since} />.</span>}</p>
+      <p><Inert text={now} /><Due at={nextAt} />{since && <span className="text-sm text-muted-foreground"> Since <When at={since} />.</span>}</p>
       {numbers.length > 0 && !over && (
         <ul aria-label="Numbers" className="grid list-none gap-1 text-sm">
           {numbers.map((one) => (
@@ -110,6 +110,8 @@ function Rests({ of: { id, shown: mark }, ...rest }: { of: Rollout } & Omit<Comp
   return <Act {...rest} shown={useShown({ id, shown: mark }, { id: "which flag this is", shown: HOW_FAR })} />;
 }
 
+const Due = ({ at }: { at: string | undefined }) => at !== undefined && <span className="text-sm text-muted-foreground"> Due <When at={at} />.</span>;
+
 const LEAVES = "If you move this flag yourself, Orchard stops watching its numbers. It stays as it is now.";
 
 const NotEnough = ({ why }: { why: string }) => <p className="note"><b>Turning it off is not enough:</b> <Inert text={why} /></p>;
@@ -123,7 +125,7 @@ export function FlagsAsk({ task, lead }: { task: Task; lead: () => void }) {
 }
 
 function FlagAsks({ task, of, lead }: { task: Task; of: Rollout; lead: () => void }) {
-  const { id, flag, now, asks, notEnough, can, shown: mark } = of;
+  const { id, flag, now, nextAt, asks, notEnough, can, shown: mark } = of;
   const change = useChange();
   const shown = useShown({ id, asks: asks?.id, now, shown: mark }, { id: "which flag this is", asks: "what is asked", now: "why it stands still", shown: HOW_FAR });
   const stops = useShown({ id }, { id: "which flag this is" });
@@ -131,7 +133,7 @@ function FlagAsks({ task, of, lead }: { task: Task; of: Rollout; lead: () => voi
   return (
     <div role="group" aria-label={`Flag ${flag}`} className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
       <p className="font-semibold"><Sign state="rollout">The flag <Inert text={flag} /> waits for you</Sign></p>
-      <p><Inert text={now} /></p>
+      <p><Inert text={now} /><Due at={nextAt} /></p>
       {notEnough && <NotEnough why={notEnough} />}
       {!asks?.yes && <p>It goes on by itself once that is over. {can.includes("leave") && LEAVES}</p>}
       <div className="flex flex-wrap items-start gap-2">

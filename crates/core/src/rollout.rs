@@ -907,10 +907,12 @@ fn unread(schedule: &Schedule, logs: &ReadsLogs, given: &Now<'_>, to: f64) -> Op
         Some(read) if read.says == Says::Reads => return Some(Next::Stands(Why::LogsAreRead)),
         Some(read) if read.says == Says::Found => return Some(Next::Asks(Ask::LogsFound(to))),
         // Without a number the owner decides, and hears up to when it was clear.
-        Some(read) if read.says == Says::Clear => {
-            if schedule.watch.is_empty() || (0..=LOGS_COUNT).contains(&(now - read.until)) {
-                return None;
-            }
+        Some(read)
+            if read.says == Says::Clear
+                && (schedule.watch.is_empty()
+                    || (0..=LOGS_COUNT).contains(&(now - read.until))) =>
+        {
+            return None;
         }
         _ => {}
     }

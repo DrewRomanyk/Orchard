@@ -153,6 +153,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         share: None,
         was: None,
         since: None,
+        next_at: None,
         asks: None,
         not_enough: None,
         logs: None,

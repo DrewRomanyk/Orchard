@@ -73,7 +73,11 @@ fn only_a_clear_word_lets_the_flag_go_up_by_itself() {
     plays(
         &shop,
         &[
-            &says("clear", "Nothing is new."),
+            // Some agents say what they read. That is not kept either.
+            &format!(
+                "say Of them, {SECRET}.\n{}",
+                says("clear", "Nothing is new.")
+            ),
             &says("found", "Many orders without an address."),
         ],
     );

@@ -66,8 +66,11 @@ test("a yes after the approval names the agent too, and whoever may have the log
 
 test("an open flag shows what the logs said, and the log can be taken back and given again", async ({ page, orchard }) => {
   const { mock } = orchard;
-  mock.rolls(mock.task("t-index"), { logs: structuredClone(LOGS) });
+  const nextAt = "2030-06-05T12:48:10.523Z";
+  mock.rolls(mock.task("t-index"), { logs: structuredClone(LOGS), now: "Nobody knows yet what the logs say. If that stays so, Orchard asks you.", nextAt });
   await orchard.open("tasks/t-index");
+  await expect(flag(page)).toContainText(/Orchard asks you\. Due 5 Jun, /);
+  await expect(flag(page)).not.toContainText("T12:48");
   await expect(flag(page)).toContainText("checkout.log read by Codex before each step");
   await expect(flag(page)).toContainText("Found something, at 50%");
   await flag(page).getByText("Moves and what you agreed to").click();

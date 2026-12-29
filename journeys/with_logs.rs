@@ -362,6 +362,28 @@ async fn of_two_hosts_one_starts_the_agent() -> Result<()> {
     Ok(())
 }
 
+/// The time of the step can begin again while the Host reads the log.
+#[tokio::test]
+async fn logs_from_another_time_start_nobody() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    assert!(menu.answers(Says::CannotTell, "No idea.").await?);
+    menu.tick().await?;
+    menu.now += 60_000;
+    let turn = menu.view().await?.turn;
+    let flag = menu.look_at_flag().await?;
+    let logs = menu.logs.as_ref().unwrap();
+    let hands = |fetched| menu.decide_reading(turn, flag, AtPlace::NotYet, fetched);
+    let FlagMove::LookAtLogs(from) = hands(None).await? else {
+        panic!("it needs the log first")
+    };
+    let old = hands(Some(logs.fetched(from - 1, menu.now))).await?;
+    assert_eq!(old, FlagMove::LookAtLogs(from));
+    assert_eq!(menu.agents().await?, 1);
+    let right = hands(Some(logs.fetched(from, menu.now))).await?;
+    assert!(matches!(right, FlagMove::Reads(_)), "{right:?}");
+    Ok(())
+}
+
 /// Nobody chose for the owner who gets the words of strangers.
 #[tokio::test]
 async fn only_an_agent_that_the_owner_lets_read_may_begin() -> Result<()> {

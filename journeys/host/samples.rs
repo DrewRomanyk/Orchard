@@ -2688,6 +2688,7 @@ pub fn rollout(state: RolloutState) -> Rollout {
         shown: s("[4,2,0.0,true]"),
         can: RolloutDoes::ALL.to_vec(),
         since: Some(s(AT)),
+        next_at: Some(s(AT)),
         asks: Some(rollout_asks()),
         not_enough: Some(s("orders that were made have to be sent again")),
         logs: Some(rollout_logs()),

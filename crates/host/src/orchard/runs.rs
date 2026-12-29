@@ -1263,7 +1263,7 @@ impl Orchard {
             match event {
                 Event::Line(line) => {
                     let line = new_line(line);
-                    lines.push(self.reads_logs.without_them(worker, line));
+                    lines.extend(self.reads_logs.without_them(worker, line));
                 }
                 Event::Sign => gave_sign = true,
                 Event::Answered(answered) => self.name_model(worker, answered).await,
