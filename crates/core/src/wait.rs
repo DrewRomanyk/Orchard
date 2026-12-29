@@ -33,9 +33,11 @@ impl Step {
         }
     }
 
-    fn leads_to(self, point: Point) -> bool {
+    /// `designs`: how many of the first phases do that. The approval comes only after them.
+    fn leads_to(self, point: Point, designs: u32) -> bool {
         match self {
             Self::Designing => true,
+            Self::Phase(number) if number <= designs => true,
             Self::Phase(_) => point >= Point::Accepted,
             Self::Merging => point >= Point::Merged,
         }
@@ -133,12 +135,14 @@ pub enum Refused<Id> {
     Circle(Vec<(Id, Wait<Id>)>),
 }
 
-/// `all` are the lists of every task, before this change.
+/// `all` are the lists of every task, before this change. `designs` says how many of the first phases
+/// of a task design.
 pub fn check<Id: Ord + Clone>(
     task: &Id,
     phases: u32,
     next: &[Wait<Id>],
     all: &BTreeMap<Id, Vec<Wait<Id>>>,
+    designs: impl Fn(&Id) -> u32,
     find: impl Fn(&Id) -> Option<Other>,
 ) -> Result<(), Refused<Id>> {
     for (place, wait) in next.iter().enumerate() {
@@ -163,7 +167,7 @@ pub fn check<Id: Ord + Clone>(
     }
     let mut all = all.clone();
     all.insert(task.clone(), next.to_vec());
-    circle(&all, task).map_or(Ok(()), |circle| Err(Refused::Circle(circle)))
+    circle(&all, task, designs).map_or(Ok(()), |circle| Err(Refused::Circle(circle)))
 }
 
 /// Why `task` cannot wait for some of the `others`, each until its point and from `step` on, besides
@@ -173,6 +177,7 @@ pub fn cannot_wait<Id: Ord + Clone>(
     phases: u32,
     step: Step,
     all: &BTreeMap<Id, Vec<Wait<Id>>>,
+    designs: impl Fn(&Id) -> u32,
     others: impl IntoIterator<Item = (Id, Point)>,
 ) -> Vec<(Id, Refused<Id>)> {
     let now = all.get(task).cloned().unwrap_or_default();
@@ -184,7 +189,10 @@ pub fn cannot_wait<Id: Ord + Clone>(
             until,
         });
         // No wait of this asks for a flag, and whoever asks knows the tasks.
-        let why = check(task, phases, &next, all, |_| Some(Other { has_flag: true })).err()?;
+        let why = check(task, phases, &next, all, &designs, |_| {
+            Some(Other { has_flag: true })
+        })
+        .err()?;
         Some((on, why))
     });
     refused.collect()
@@ -198,6 +206,7 @@ pub fn cannot_wait<Id: Ord + Clone>(
 fn circle<Id: Ord + Clone>(
     all: &BTreeMap<Id, Vec<Wait<Id>>>,
     task: &Id,
+    designs: impl Fn(&Id) -> u32,
 ) -> Option<Vec<(Id, Wait<Id>)>> {
     type Place<'a, Id> = (&'a Id, usize);
     let needs = |(task, at): Place<'_, Id>| {
@@ -205,8 +214,9 @@ fn circle<Id: Ord + Clone>(
         let found = all.get_key_value(&wait.on);
         found.into_iter().flat_map(move |(on, waits)| {
             let before = waits.iter().enumerate();
+            let designs = designs(on);
             before
-                .filter(move |(_, other)| other.step.leads_to(wait.until))
+                .filter(move |(_, other)| other.step.leads_to(wait.until, designs))
                 .map(move |(at, _)| (on, at))
         })
     };
@@ -621,7 +631,9 @@ mod tests {
     }
 
     /// Lets every task go on as long as anything can. True if all of them get to the end.
-    fn everybody_finishes(all: &BTreeMap<usize, Waits>, tasks: usize) -> bool {
+    /// `designs` says how many of the first phases of each one design.
+    fn everybody_finishes(all: &BTreeMap<usize, Waits>, designs: &[u32]) -> bool {
+        let tasks = designs.len();
         // What a task takes and reaches, in order. `Err` is a step and `Ok` a point.
         let line = [
             Err(Step::Designing),
@@ -636,14 +648,20 @@ mod tests {
             Ok(Point::FlagEveryone),
             Ok(Point::Done),
         ];
+        let lines = designs.iter().map(|&designs| {
+            let mut line = line;
+            line[1..=1 + designs as usize].rotate_left(1);
+            line
+        });
+        let lines: Vec<_> = lines.collect();
         let mut at = vec![0; tasks];
         loop {
-            let has = |id: usize, point| line[..at[id]].contains(&Ok(point));
+            let has = |id: usize, point| lines[id][..at[id]].contains(&Ok(point));
             let free = |id: usize, step: Step| {
                 let own = all.get(&id).into_iter().flatten();
                 own.filter(|w| w.step == step).all(|w| has(w.on, w.until))
             };
-            let next = (0..tasks).find(|id| match line.get(at[*id]) {
+            let next = (0..tasks).find(|id| match lines[*id].get(at[*id]) {
                 None => false,
                 Some(Ok(_)) => true,
                 Some(Err(step)) => free(*id, *step),
@@ -741,27 +759,34 @@ mod tests {
         let (mut circles, mut kept) = (0, 0);
         for seed in 1..=1500 {
             let mut random = Random::new(seed);
+            let designs = [(); TASKS].map(|()| random.one_of(&[0, 1, 2]));
             let mut all: BTreeMap<usize, Waits> = BTreeMap::new();
             for _ in 0..12 {
                 let task = random.below(TASKS);
                 let next = some_waits(&mut random, TASKS, 3);
-                let answer = check(&task, 3, &next, &all, |_| Some(FLAGGED));
+                let answer = check(&task, 3, &next, &all, |id| designs[*id], |_| Some(FLAGGED));
                 let mut then = all.clone();
                 then.insert(task, next);
                 match answer {
                     Ok(()) => {
-                        assert!(everybody_finishes(&then, TASKS), "seed {seed}: {then:?}");
+                        assert!(everybody_finishes(&then, &designs), "seed {seed}: {then:?}");
                         all = then;
                         kept += 1;
                     }
                     Err(Refused::Circle(path)) => {
-                        assert!(!everybody_finishes(&then, TASKS), "seed {seed}: {then:?}");
+                        assert!(
+                            !everybody_finishes(&then, &designs),
+                            "seed {seed}: {then:?}"
+                        );
                         assert_eq!(path[0].0, task, "seed {seed}");
                         for (place, (id, wait)) in path.iter().enumerate() {
                             let (on, needed) = &path[(place + 1) % path.len()];
                             assert!(then[id].contains(wait), "seed {seed}: {path:?}");
                             assert_eq!(wait.on, *on, "seed {seed}: {path:?}");
-                            assert!(needed.step.leads_to(wait.until), "seed {seed}: {path:?}");
+                            assert!(
+                                needed.step.leads_to(wait.until, designs[*on]),
+                                "seed {seed}: {path:?}"
+                            );
                         }
                         circles += 1;
                     }
@@ -836,7 +861,7 @@ mod tests {
     fn a_list_that_cannot_work_is_refused() {
         let plain = Other { has_flag: false };
         let find = |id: &usize| (*id < 3).then_some(plain);
-        let ask = |next: &[Wait<usize>]| check(&0, 3, next, &BTreeMap::new(), find);
+        let ask = |next: &[Wait<usize>]| check(&0, 3, next, &BTreeMap::new(), |_| 0, find);
         assert_eq!(ask(&[Wait::on(1), Wait::on(2)]), Ok(()));
         assert_eq!(ask(&[Wait::on(0)]), Err(Refused::Itself));
         let own = wait(Step::Merging, 0, Point::DesignApproved);
@@ -868,7 +893,7 @@ mod tests {
             (3, vec![Wait::on(0)]),
         ]);
         for next in [[Wait::on(1), Wait::on(3)], [Wait::on(3), Wait::on(1)]] {
-            let refused = check(&0, 3, &next, &all, |_| Some(FLAGGED));
+            let refused = check(&0, 3, &next, &all, |_| 0, |_| Some(FLAGGED));
             let short = vec![(0, Wait::on(3)), (3, Wait::on(0))];
             assert_eq!(refused, Err(Refused::Circle(short)));
         }

@@ -14,7 +14,7 @@ interface Cases {
   titles: Record<string, string>;
   said: { name: string; task: { approved: boolean; result: string | null; flag?: string; dropped?: boolean }; words: Said[]; reads: Partial<Record<Point, PointRead>> }[];
   waiting: { name: string; step: string; waits: Listed[]; reads: Record<string, Partial<Record<Point, PointRead>>>; sent?: Record<string, Sent>; says: string | null }[];
-  circles: { name: string; waits: Record<string, Listed[]>; circle: boolean }[];
+  circles: { name: string; designs?: string[]; waits: Record<string, Listed[]>; circle: boolean }[];
 }
 const cases = JSON.parse(readFileSync(new URL("../../../contracts/waits/cases.json", import.meta.url), "utf8")) as Cases;
 // The contract names "Review" in one circle, which stands for any later phase.
@@ -73,9 +73,9 @@ test("a step says when it starts by itself in the Host's words", () => {
 });
 
 test("the mock finds the same circles as the Host", () => {
-  for (const { name, waits, circle: closed } of cases.circles) {
+  for (const { name, designs = [], waits, circle: closed } of cases.circles) {
     const all = new Map(Object.entries(waits).map(([id, list]) => [id, list.map(wait)]));
-    assert.equal([...all.keys()].some((id) => circle(all, id) !== undefined), closed, name);
+    assert.equal([...all.keys()].some((id) => circle(all, id, (one) => (designs.includes(one) ? 1 : 0)) !== undefined), closed, name);
   }
 });
 

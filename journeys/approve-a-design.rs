@@ -11,16 +11,16 @@ use desk::*;
 use orchard_core::{
     limit::Step,
     phase::{Blocker, Status},
-    point::Stage,
+    point::{Point, Stage},
     question::Kind,
     review::Word,
     wait,
 };
 use orchard_store::{
     AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, Designed, Ending, Finished,
-    Handed, KnownAs, MayMove, NewLimitChoice, NewPhase, NewTask, NextAfterLimit, Optional, Order,
-    Part, PauseShown, Published, Refusal, Saving, Shown, StartsByItself, StartsShown, Store, Tap,
-    Tapped, TaskView, Undoes, WhyAsks, Wording, Worker,
+    Handed, Impossible, KnownAs, MayMove, NewLimitChoice, NewPhase, NewTask, NewWait,
+    NextAfterLimit, Optional, Order, Part, PauseShown, Published, Refusal, Saving, Shown,
+    StartsByItself, StartsShown, Store, Tap, Tapped, TaskView, Undoes, WhyAsks, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -75,6 +75,16 @@ impl Work {
         advice: &[Advice],
     ) -> Result<Self> {
         let desk = Desk::open().await?;
+        let task = Self::add(&desk, steps, optional, advice).await?;
+        Ok(Self { desk, task })
+    }
+
+    async fn add(
+        desk: &Desk,
+        steps: &[(&str, bool, bool)],
+        optional: &[Optional],
+        advice: &[Advice],
+    ) -> Result<String> {
         let step = |&(name, designs, review)| NewPhase {
             name,
             purpose: "",
@@ -98,8 +108,7 @@ impl Work {
             optional,
             advice,
         };
-        let task = done(desk.store.create_task(tap(), new, None).await?);
-        Ok(Self { desk, task })
+        Ok(done(desk.store.create_task(tap(), new, None).await?))
     }
 
     /// The owner accepted the brief, and nobody designs yet.
@@ -362,6 +371,34 @@ async fn nobody_builds_because_a_brief_was_accepted() -> Result<()> {
     done(work.approves(tap(), 2).await?);
     assert_eq!(work.status(BUILD).await?, Status::Ready);
     done(build().await?);
+    Ok(())
+}
+
+/// Neither agent could begin, and the design that the other one waits for comes only from it.
+#[tokio::test]
+async fn two_designs_never_wait_for_each_other() -> Result<()> {
+    let Work { desk, task: a } = Work::new().await?;
+    let steps = [
+        ("Draft the design", true, false),
+        ("Implement", false, false),
+    ];
+    let b = Work::add(&desk, &steps, &[], &[]).await?;
+    let after = |on, step| NewWait {
+        step: wait::Step::Phase(step),
+        on,
+        until: Point::DesignApproved,
+        why: "",
+    };
+    let set = desk.set(&a, None, &[after(&b, 1)]).await?;
+    assert_eq!(set, Ok(Tapped::Done(1)));
+    let not = desk.set(&b, None, &[after(&a, 1)]).await?;
+    let Err(Impossible::Wait(wait::Refused::Circle(circle))) = not else {
+        panic!("{not:?}")
+    };
+    assert_eq!(circle.len(), 2, "it names both waits");
+    // Building can wait for the design of the other, because that comes without it.
+    let set = desk.set(&b, None, &[after(&a, 2)]).await?;
+    assert_eq!(set, Ok(Tapped::Done(1)));
     Ok(())
 }
 
