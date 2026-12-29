@@ -24,11 +24,11 @@ use orchard_core::{
 };
 use orchard_store::{
     About, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice, Completing, Decide,
-    Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown, LeadStarted, Linked,
-    LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView, NotNow,
-    OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving, Shown,
-    Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict,
-    Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
+    Dropping, Ending, FoundSending, GoesOn, InitiativeView, Interrupting, LeadShown, LeadStarted,
+    Linked, LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView,
+    NotNow, OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving,
+    Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView,
+    Verdict, Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
 };
 use sqlx::Result;
 
@@ -1114,6 +1114,17 @@ const STILL: &[(&str, &str)] = &[
     ("talk_for_lead", "about the Lead's own run"),
     ("reply_to_owner", "a word to the owner"),
     ("write_to_lead", "a word to the project's Lead"),
+    ("interrupt_lead", "a word to the project's Lead"),
+    ("interrupt_thread", "about a thread, which has no task"),
+    ("end_interrupt", "only ends a right to go on"),
+    (
+        "interrupt_is_over",
+        "gives what an ended Lead had to the owner",
+    ),
+    (
+        "start_interrupted",
+        "the drop ends that right, see `interrupt-an-agent`",
+    ),
     (
         "begin_with_lead",
         "the first word to a Lead that it chooses",
@@ -1385,6 +1396,12 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.note(tap(), &of_undecided, "Softer", 1, none).await?;
     check("note", said == Tapped::Refused(NO)).await?;
+    let now = Interrupting {
+        policy: order.policy,
+        signed_in: None,
+    };
+    let said = store.interrupt_with_note(tap(), &of_undecided, "Softer", 1, none, now);
+    check("interrupt_with_note", said.await? == Tapped::Refused(NO)).await?;
     let change = NewWords {
         of: OwnWords::Note {
             phase: &of_undecided,

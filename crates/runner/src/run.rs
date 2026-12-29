@@ -376,7 +376,17 @@ impl Watcher {
                 sure: false,
                 detail: "It sent out more than the log can hold, so Orchard stopped it".into(),
             },
-            Some(_) => Ending::Stopped,
+            // The tool can have said so right before the stop. Whoever starts next has to know of the limit.
+            Some(_) => {
+                let named = self.log.reader.limit();
+                match self.log.reader.end(exit) {
+                    limit @ Ending::Failed {
+                        failure: Failure::UsageLimit { .. },
+                        ..
+                    } => limit,
+                    _ => named.unwrap_or(Ending::Stopped),
+                }
+            }
             None => self.log.reader.end(exit),
         };
         lock(&self.shared.state).ended = Some(stopped.clone());

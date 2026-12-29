@@ -147,7 +147,7 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         let initiative = match say(&mut tx, tap, &project, &lead.phase, word).await? {
-            Ok(made) => made,
+            Ok((_, made)) => made,
             Err(not) => return Ok(not.into()),
         };
         let answer = answer.unwrap_or(Disposition::Block);

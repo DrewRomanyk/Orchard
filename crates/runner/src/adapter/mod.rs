@@ -440,7 +440,12 @@ pub trait Reader: Send {
     fn besides(&mut self, _over: bool) -> Vec<LogLine> {
         vec![]
     }
-    /// Called once, after the last line, unless Orchard stopped the run.
+    /// The usage limit that the tool named, if it did nothing after that. For a run that Orchard stopped
+    /// before the tool said how it ended.
+    fn limit(&self) -> Option<Ending> {
+        None
+    }
+    /// Called once, after the last line. If Orchard stopped the run, only a usage limit counts.
     fn end(&mut self, exit: Exit) -> Ending;
 }
 
@@ -523,6 +528,12 @@ impl Trouble {
 
     fn went_on(&mut self) {
         self.over = true;
+    }
+
+    /// See [`Reader::limit`].
+    fn limit(&self) -> Option<Ending> {
+        let is_limit = !self.over && matches!(failure(&self.line), Failure::UsageLimit { .. });
+        is_limit.then(|| Ending::said(&self.line))
     }
 
     /// The ending of a run. A finish counts only if the tool then also ended well.
