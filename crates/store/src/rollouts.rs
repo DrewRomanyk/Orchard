@@ -1385,7 +1385,7 @@ impl Store {
             "SELECT EXISTS (SELECT 1 FROM publications p WHERE space=?1 AND task=?2 AND number=?3
                 AND revision=?4 AND NOT EXISTS (SELECT 1 FROM publications n
                     WHERE n.space=?1 AND n.task=?2 AND n.number>?3)
-                AND NOT EXISTS (SELECT 1 FROM revisions r
+                AND NOT EXISTS (SELECT 1 FROM approvable r
                     WHERE r.space=?1 AND r.task=?2 AND r.number>?4))",
         )
         .bind(space)

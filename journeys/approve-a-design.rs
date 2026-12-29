@@ -4,7 +4,7 @@
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
 
-use std::{os::unix::process::ExitStatusExt, path::Path};
+use std::{os::unix::process::ExitStatusExt, path::Path, slice};
 
 use desk::*;
 use orchard_core::{
@@ -17,9 +17,10 @@ use orchard_core::{
 };
 use orchard_store::{
     AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, Designed, Ending, Finding,
-    FindingAnswer, Finished, Handed, KnownAs, NewLimitChoice, NewPhase, NewTask, NextAfterLimit,
-    Optional, Order, Part, PauseShown, Published, Refusal, Saving, Shown, StartsByItself,
-    StartsShown, Store, Tap, Tapped, TaskView, Undoes, Weight, WhyAsks, Wording, Worker,
+    FindingAnswer, Finished, Handed, KnownAs, MayMove, NewLimitChoice, NewPhase, NewTask,
+    NextAfterLimit, Optional, Order, Part, PauseShown, Published, Refusal, Saving, Shown,
+    StartsByItself, StartsShown, Store, Tap, Tapped, TaskView, Undoes, Weight, WhyAsks, Wording,
+    Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -584,9 +585,15 @@ async fn an_agent_that_fails_or_ends_without_a_design_is_no_dead_end() -> Result
     Ok(())
 }
 
-/// The owner lets this account go on after its reset. `with` happens between the limit and the reset, and
-/// then they see what follows.
-async fn after_the_limit_of_a_designer(work: &Work, with: Option<&str>) -> Result<NextAfterLimit> {
+/// What the owner wrote while the designer waits at its limit.
+enum Meanwhile {
+    Nothing,
+    AnotherBrief,
+    ByHand,
+}
+
+/// The owner lets this account go on after each reset.
+async fn goes_on_after_a_reset(work: &Work) -> Result<()> {
     let store = &work.desk.store;
     let known = KnownAs {
         own: Some("drew"),
@@ -609,35 +616,57 @@ async fn after_the_limit_of_a_designer(work: &Work, with: Option<&str>) -> Resul
             .choose_at_limit(tap(), "codex", never, Some(reset))
             .await?,
     );
-    let designer = done(work.desk.start(&work.task, DESIGN).await?);
-    store.runs_for(&designer.worker, "drew").await?;
-    // What it wrote itself is no other brief.
-    work.designs(&designer, 1, "v1").await?;
+    Ok(())
+}
+
+async fn ends_at_its_limit(work: &Work, one: &Handed) -> Result<()> {
+    let store = &work.desk.store;
     let soon = sqlx::query_scalar("SELECT unixepoch()+1800");
-    let soon: i64 = soon.fetch_one(raw).await?;
+    let soon: i64 = soon.fetch_one(&work.desk.raw).await?;
     store
-        .end_run(&designer.worker, Ending::Failed, "Limit", Some(soon))
+        .end_run(&one.worker, Ending::Failed, "Limit", Some(soon))
         .await?;
-    store.confirm_stopped(&designer.worker).await?;
-    if let Some(text) = with {
-        done(store.revise(tap(), &work.task, text, 2).await?);
-    }
+    store.confirm_stopped(&one.worker).await?;
+    Ok(())
+}
+
+/// The limit starts again, and the owner sees what follows for this step.
+async fn after_the_reset(work: &Work, step: usize) -> Result<NextAfterLimit> {
     let later = sqlx::query(
         "UPDATE runs SET limited_until=limited_until-7200,
         ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-2 hours')",
     );
-    later.execute(raw).await?;
-    let after = work.view().await?.summary.phases[DESIGN]
-        .after_limit
-        .clone();
+    later.execute(&work.desk.raw).await?;
+    let after = work.view().await?.summary.phases[step].after_limit.clone();
     Ok(after.unwrap().next)
+}
+
+/// `with` happens between the limit and the reset.
+async fn after_the_limit_of_a_designer(work: &Work, with: Meanwhile) -> Result<NextAfterLimit> {
+    goes_on_after_a_reset(work).await?;
+    let store = &work.desk.store;
+    let designer = done(work.desk.start(&work.task, DESIGN).await?);
+    store.runs_for(&designer.worker, "drew").await?;
+    // What it wrote itself is no other brief.
+    work.designs(&designer, 1, "v1").await?;
+    ends_at_its_limit(work, &designer).await?;
+    match with {
+        Meanwhile::Nothing => {}
+        Meanwhile::AnotherBrief => {
+            done(store.revise(tap(), &work.task, "Another", 2).await?);
+        }
+        Meanwhile::ByHand => {
+            done(store.revise_design(tap(), &work.task, "Mine", 2).await?);
+        }
+    }
+    after_the_reset(work, DESIGN).await
 }
 
 /// No design is approved then, so it goes on for the yes to its brief, and only for that one.
 #[tokio::test]
 async fn a_designer_at_its_limit_goes_on_for_the_same_brief() -> Result<()> {
     let work = Work::accepted().await?;
-    let next = after_the_limit_of_a_designer(&work, None).await?;
+    let next = after_the_limit_of_a_designer(&work, Meanwhile::Nothing).await?;
     assert!(matches!(next, NextAfterLimit::GoesOn(_)), "{next:?}");
     let store = &work.desk.store;
     let ready = store.to_go_on("home").await?;
@@ -654,10 +683,87 @@ async fn a_designer_at_its_limit_goes_on_for_the_same_brief() -> Result<()> {
     assert_eq!(worker.generation, 2);
     work.is_never_built().await?;
 
+    // Another brief ends the yes, and a design that the owner wrote themselves waits for them.
+    for with in [Meanwhile::AnotherBrief, Meanwhile::ByHand] {
+        let work = Work::accepted().await?;
+        let next = after_the_limit_of_a_designer(&work, with).await?;
+        assert_eq!(next, NextAfterLimit::Asks(WhyAsks::Changed));
+        assert_eq!(work.desk.store.to_go_on("home").await?, []);
+    }
+    Ok(())
+}
+
+/// Two resets in a row that brought nothing are for the owner. A design is what this agent is there for.
+#[tokio::test]
+async fn a_designer_that_saves_a_design_did_not_run_in_vain() -> Result<()> {
     let work = Work::accepted().await?;
-    let next = after_the_limit_of_a_designer(&work, Some("Another brief")).await?;
+    goes_on_after_a_reset(&work).await?;
+    let store = &work.desk.store;
+    let mut designer = done(work.desk.start(&work.task, DESIGN).await?);
+    for after in 1..=4 {
+        store.runs_for(&designer.worker, "drew").await?;
+        let saved = work.designs(&designer, after, &format!("v{after}")).await?;
+        assert_eq!(saved, Designed::Saved(after + 1));
+        ends_at_its_limit(&work, &designer).await?;
+        let next = after_the_reset(&work, DESIGN).await?;
+        assert!(matches!(next, NextAfterLimit::GoesOn(_)), "{next:?}");
+        let ready = store.to_go_on("home").await?;
+        let known = ready[0].known.as_deref();
+        let started = store.go_on_after_limit("home", &ready[0], order(), known);
+        designer = started.await?.expect("it may go on");
+    }
+    Ok(())
+}
+
+/// The owner saved another brief and did not accept it, and then they approved the design that was there.
+#[tokio::test]
+async fn a_newer_brief_is_no_newer_design() -> Result<()> {
+    let work = Work::designed().await?;
+    let store = &work.desk.store;
+    goes_on_after_a_reset(&work).await?;
+    done(store.revise(tap(), &work.task, "Another brief", 2).await?);
+    done(work.approves(tap(), 2).await?);
+    assert!(work.view().await?.edit.is_none());
+
+    // The agent that builds goes on after its limit.
+    let builder = done(work.begins(BUILD).await?);
+    store.runs_for(&builder.worker, "drew").await?;
+    ends_at_its_limit(&work, &builder).await?;
+    let next = after_the_reset(&work, BUILD).await?;
+    assert!(matches!(next, NextAfterLimit::GoesOn(_)), "{next:?}");
+
+    // The owner may let a flag move later. This schedule cannot be read, so the answer shows how far that came.
+    let bad = sqlx::query("UPDATE revisions SET text='```rollout' WHERE number=2");
+    bad.execute(&work.desk.raw).await?;
+    let right = MayMove {
+        schedule: "",
+        flag: "",
+        place: None,
+        numbers: &[],
+        says: "",
+        digest: "",
+        name: None,
+        share: 0.0,
+        before: None,
+        now: 0,
+    };
+    let lets = async || {
+        store
+            .let_move(tap(), &work.task, (1, 2), slice::from_ref(&right))
+            .await
+    };
+    let of_the_design = lets().await?;
+    assert!(
+        matches!(of_the_design, Tapped::Refused(Refusal::Schedule(_))),
+        "{of_the_design:?}"
+    );
+
+    // Another design is news for all of them.
+    done(store.revise_design(tap(), &work.task, "Mine", 3).await?);
+    assert!(work.view().await?.edit.is_some());
+    let next = after_the_reset(&work, BUILD).await?;
     assert_eq!(next, NextAfterLimit::Asks(WhyAsks::Changed));
-    assert_eq!(work.desk.store.to_go_on("home").await?, []);
+    assert_eq!(lets().await?, no(Refusal::Outdated));
     Ok(())
 }
 
@@ -877,8 +983,17 @@ async fn a_design_is_never_the_work_that_a_task_leaves() -> Result<()> {
     let store = &work.desk.store;
     let left = store.accepted_commits("home", &work.desk.project).await?;
     assert!(left.is_empty(), "{left:?}");
-    // So the owner cannot go on with it and without the rest either, even if that only reads.
-    done(work.approves(tap(), 2).await?);
+    Ok(())
+}
+
+/// Not even if all that comes after it only reads, which no pack may have either.
+#[tokio::test]
+async fn nobody_goes_on_with_a_design_and_without_the_rest() -> Result<()> {
+    let work = Work::accepted().await?;
+    let designer = done(work.desk.start(&work.task, DESIGN).await?);
+    work.designs(&designer, 1, "v1").await?;
+    work.hands_in(&designer).await?;
+    assert_eq!(work.status(DESIGN).await?, Status::Done);
     sqlx::query("UPDATE phases SET read_only=1")
         .execute(&work.desk.raw)
         .await?;
@@ -923,6 +1038,10 @@ async fn the_same_design_with_other_advice_is_another_version() -> Result<()> {
     assert_eq!(advised().await?, (true, "It helps".into()));
     assert_eq!(writes(2, false, "It harms").await?, Designed::Saved(3));
     assert_eq!(advised().await?, (false, "It harms".into()));
+    // It says nothing about what the owner writes themselves.
+    let store = &work.desk.store;
+    done(store.revise_design(tap(), &work.task, "Mine", 3).await?);
+    assert_eq!(work.view().await?.optional[0].advice, None);
     Ok(())
 }
 
@@ -993,6 +1112,7 @@ async fn the_database_keeps_brief_design_and_task_apart() -> Result<()> {
             VALUES ('home','TASK',{revision},1,{writer})"
         )
     };
+    let of_nobody = version(1, "NULL,NULL").replace("TASK", &other);
     work.never(&version(1, "NULL,NULL"), "a design is no accepted brief")
         .await;
     let store = &work.desk.store;
@@ -1000,6 +1120,11 @@ async fn the_database_keeps_brief_design_and_task_apart() -> Result<()> {
     for phase in [&theirs, &build] {
         let change = version(3, &format!("'{phase}',1"));
         work.never(&change, "only an agent of its own task").await;
+    }
+    // Nobody designs in the other task, and there was no ninth yes.
+    let of_no_yes = version(3, "NULL,NULL").replace(",3,1,", ",3,9,");
+    for change in [of_nobody.replace(",1,1,", ",1,0,"), of_no_yes] {
+        work.never(&change, "a design is no accepted brief").await;
     }
 
     // The brief has one yes, and no design is approved.

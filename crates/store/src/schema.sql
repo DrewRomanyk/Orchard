@@ -315,6 +315,14 @@ UNION ALL
 SELECT p.space, p.id, y.number, y.revision FROM phases p
 JOIN brief_yes y ON y.space = p.space AND y.task = p.task WHERE p.designs = 1;
 
+-- The revisions that the owner can approve, so that work begins from them: where an agent designs only the
+-- designs, and in any other task all of them. A newer brief is no newer design.
+CREATE VIEW IF NOT EXISTS approvable AS
+SELECT r.space, r.task, r.number FROM revisions r
+WHERE NOT EXISTS (SELECT 1 FROM phases p WHERE p.space = r.space AND p.task = r.task AND p.designs = 1)
+    OR EXISTS (SELECT 1 FROM design_versions d WHERE d.space = r.space
+        AND d.task = r.task AND d.revision = r.number);
+
 CREATE TRIGGER IF NOT EXISTS a_brief_is_no_design BEFORE INSERT ON publications
 WHEN EXISTS (SELECT 1 FROM phases p WHERE p.space = new.space AND p.task = new.task AND p.designs = 1)
     AND NOT EXISTS (SELECT 1 FROM design_versions d WHERE d.space = new.space
@@ -328,6 +336,9 @@ WHEN EXISTS (SELECT 1 FROM brief_yes y WHERE y.space = new.space AND y.task = ne
         AND y.revision = new.revision)
     OR new.phase IS NOT NULL AND NOT EXISTS (SELECT 1 FROM phases p WHERE p.space = new.space
         AND p.id = new.phase AND p.task = new.task AND p.designs = 1)
+    OR NOT EXISTS (SELECT 1 FROM phases p WHERE p.space = new.space AND p.task = new.task AND p.designs = 1)
+    OR new.accepted <> (SELECT coalesce(max(y.number), 0) FROM brief_yes y
+        WHERE y.space = new.space AND y.task = new.task)
 BEGIN
     SELECT RAISE(ABORT, 'a design is no accepted brief, and only an agent of its own task writes it');
 END;

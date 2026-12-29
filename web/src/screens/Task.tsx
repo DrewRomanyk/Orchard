@@ -106,7 +106,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const [switched] = useSwitched(task.id);
   const rev = Number(params.get("rev")) || undefined;
   // What was switched before stays, but where nothing can be switched, the page must not say that somebody does.
-  const switches = switched !== undefined && canChooseAgain(task) && (rev ?? task.design.latest.number) === task.design.latest.number;
+  const switches = switched !== undefined && canChooseAgain(task) && (rev === undefined || rev === textAt(task, "design").newest?.number);
   const { at, phase, named, leads, made } = placeIn(task, project, params, [...(brief && !task.design.publication ? ["brief"] as const : []), ...(draft || switches ? ["design"] as const : [])]);
   const question = useNamed(task, params.get("question"), params.has("correct"));
   useNoneOver(task);

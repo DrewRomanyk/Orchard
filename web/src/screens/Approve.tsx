@@ -35,8 +35,9 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const change = useChange("task");
   const [alone, moveAlone] = useState(false);
   // An older revision has no right of its own, because only the newest one can be read for that. The one that counts keeps its own.
-  const plans = !again && revision === task.design.latest.number ? task.rolloutPlans?.plans ?? [] : [];
-  const wrong = revision === task.design.latest.number ? task.rolloutPlans?.wrong : undefined;
+  const isNewest = revision === textAt(task, "design").newest?.number;
+  const plans = !again && isNewest ? task.rolloutPlans?.plans ?? [] : [];
+  const wrong = isNewest ? task.rolloutPlans?.wrong : undefined;
   const moves = isReady(plans) && !alone;
   const [switched = {}, setSwitched] = useSwitched(task.id);
   // Who designs is not started or stopped by a choice here: from this yes on, nobody designs any more.
@@ -50,7 +51,9 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const phases = unfinished(task).filter(({ id }) => steps.some((step) => step.id === id));
   const itself = useStarting(view, phases.filter(({ id }) => on.some((step) => step.id === id)));
   const known = commandsOf({ task, project, projectUnread });
-  const { publication, edit, latest, untouched } = task.design;
+  const { publication, edit, latest } = task.design;
+  // The Host says it of the newest text, which can be a brief.
+  const untouched = revision === latest.number ? task.design.untouched : undefined;
   const asks = new Map(task.requests.map((r) => [r.id, r]));
   const now = {
     revision, newest: latest.number, text: latest.text, publication: approvedOf(task), plan: task.plan.version,

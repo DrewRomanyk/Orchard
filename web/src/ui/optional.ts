@@ -1,4 +1,5 @@
 import type { ChosenOptional, OffStep, Optional, Phase, Task } from "../api/types.ts";
+import { textAt } from "./design.ts";
 
 // What a workflow leaves to the owner. It is off until an approval switches it on, and the Host keeps that.
 
@@ -26,8 +27,8 @@ export function chosenOf(all: Optional[], switched: Switched, approved: boolean,
 }
 
 /** Whether the design that is approved can be approved again with other parts. */
-export const canChooseAgain = ({ design: { publication, latest }, stage, optional }: Task): boolean =>
-  stage !== "dropped" && publication?.revision === latest.number && (optional ?? []).some(({ fixed }) => fixed === undefined);
+export const canChooseAgain = (task: Pick<Task, "design" | "designing" | "stage" | "optional">): boolean =>
+  task.stage !== "dropped" && task.design.publication !== undefined && task.design.publication.revision === textAt(task, "design").newest?.number && (task.optional ?? []).some(({ fixed }) => fixed === undefined);
 
 /** Whether these choices leave a step on. */
 export const isOn = (chosen: ChosenOptional[], { name, partOf }: Step): boolean =>
