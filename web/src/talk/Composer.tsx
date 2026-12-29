@@ -363,7 +363,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       if (text || draft) written.tell(tapped);
       void change.send<unknown, Body>(to.talk, told, {
         at,
-        say: begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); putAway(host, written.key, told.text); done?.(told.about); }, refused: over, copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, words)) : undefined) }),
+        say: begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); putAway(host, written.key, told.text); done?.(told.about); }, refused: over, again: written.told !== undefined, copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, words)) : undefined) }),
       });
     }}>{says ?? SEND}</Act>
   );
