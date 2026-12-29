@@ -271,6 +271,18 @@ impl Work {
         Ok(())
     }
 
+    /// From here on a person starts every agent of this project.
+    async fn keeps_starts(&self) -> Result<()> {
+        let here = NeedsAt::Project(&self.desk.project);
+        let store = &self.desk.store;
+        done(
+            store
+                .always_needs_person(tap(), here, Action::Start)
+                .await?,
+        );
+        Ok(())
+    }
+
     async fn hands_in(&self, by: &Handed) -> Result<Finished> {
         let finished = (self.desk.store)
             .finish(&by.worker, saving(by.after), "", &[], None)
@@ -477,23 +489,14 @@ async fn a_designer_rests_where_a_person_starts_agents() -> Result<()> {
     for before in [true, false] {
         let work = Work::new().await?;
         let store = &work.desk.store;
-        let keeps = async || {
-            let here = NeedsAt::Project(&work.desk.project);
-            done(
-                store
-                    .always_needs_person(tap(), here, Action::Start)
-                    .await?,
-            );
-            Result::Ok(())
-        };
         if before {
-            keeps().await?;
+            work.keeps_starts().await?;
         }
         let designer = work.id(DESIGN).await?;
         done(work.accepts(tap(), &[(designer.clone(), 0)]).await?);
         if !before {
             assert_eq!(work.desk.store.to_start("home").await?[0].needs, None);
-            keeps().await?;
+            work.keeps_starts().await?;
         }
         let resting = store.to_start("home").await?;
         let [rests] = &resting[..] else {
