@@ -267,7 +267,9 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         let mut handed = None;
-        if !working {
+        if working {
+            lead.is_wanted(&mut tx).await?;
+        } else {
             if let Err(why) = may_start_for_owner(answer, lead.last, lead.settled) {
                 return Ok(Refusal::Handoff(why).into());
             }
@@ -750,6 +752,17 @@ impl Lead {
         .fetch_all(tx)
         .await?;
         Ok(ids.into_iter().collect())
+    }
+
+    /// The owner tapped to give something to the run that is at work. It may still get ready, and from
+    /// now on it is a start of theirs, which no setting keeps back.
+    pub async fn is_wanted(&self, tx: &mut SqliteConnection) -> Result<()> {
+        sqlx::query("UPDATE workers SET automatic=0 WHERE space=? AND phase=? AND state='active'")
+            .bind(&self.space)
+            .bind(&self.phase)
+            .execute(tx)
+            .await?;
+        Ok(())
     }
 
     pub async fn start(

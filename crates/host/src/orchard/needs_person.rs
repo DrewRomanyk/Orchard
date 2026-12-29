@@ -200,10 +200,16 @@ impl Orchard {
     /// Right before an agent begins that nobody tapped for now. Getting ready can take hours, such as on a
     /// full disk, and a setting that came in between still stops it.
     pub(super) async fn needs_no_tap(&self, worker: &store::Worker) -> Reply<()> {
-        let kept = self.store.start_is_kept(worker).await?;
-        kept.map_or(Ok(()), |kept| {
-            Err(Refusal::new(Problem::Blocked, kept.says()))
-        })
+        let why = self.why_not_now(worker).await?;
+        why.map_or(Ok(()), |why| Err(Refusal::new(Problem::Blocked, why)))
+    }
+
+    async fn why_not_now(&self, worker: &store::Worker) -> Reply<Option<String>> {
+        if let Some(kept) = self.store.start_is_kept(worker).await? {
+            return Ok(Some(kept.says()));
+        }
+        let nothing = self.store.lead_has_nothing(worker).await?;
+        Ok(nothing.then(|| "Nothing waits for it any more.".into()))
     }
 
     /// The end of a Lead that did not begin because of [`Self::needs_no_tap`]. It counts as a usual one:
@@ -211,13 +217,11 @@ impl Orchard {
     /// gives the owner what is kept, with the words of the setting.
     pub(super) async fn lead_was_kept(&self, worker: &store::Worker, why: &Refusal) -> Option<End> {
         let standing = self.standing(worker).await.ok()?;
-        let kept = self.store.start_is_kept(worker).await.ok()??;
+        let still = self.why_not_now(worker).await.ok()??;
         let is_lead = matches!(standing.is_for, RunFor::Lead { .. });
-        (is_lead && kept.says() == why.message).then(|| {
-            End::new(
-                store::Ending::Finished,
-                format!("It did not begin. {}", why.message),
-            )
+        (is_lead && still == why.message).then(|| {
+            let detail = format!("It did not begin. {}", why.message);
+            End::new(store::Ending::Finished, detail).because(store::Reason::NotStarted)
         })
     }
 

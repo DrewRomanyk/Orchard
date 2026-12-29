@@ -235,7 +235,32 @@ fn a_lead_that_gets_ready_does_not_begin_for_what_is_kept_since() {
     let answered = orchard.until_status(&other, BUILD, "continue");
     let answer = &answered["requests"][0]["answer"]["label"];
     assert_eq!(answer, "Beside the code.");
-    orchard.stop();
+
+    // Nor does it begin if the owner takes over the only question that it was started for.
+    let last = orchard.add_task(&project, "Doors");
+    hold.on();
+    orchard.start_phase(&last, BUILD);
+    hold.until_there();
+    hold.on();
+    hold.go_on();
+    hold.until_there();
+    let question = orchard.task(&last)["requests"][0].clone();
+    let take = json!({ "version": question["version"] });
+    let path = format!("/api/requests/{}/take", text(&question["id"]));
+    orchard.tap(&path, &take);
+    hold.go_on();
+    let ends = || {
+        let ends = "SELECT detail FROM runs WHERE ending='finished' AND reason='not_started'
+            ORDER BY ended_at";
+        place.rows(ends)
+    };
+    orchard.until(&last, BUILD, |_| ends().len() == 2);
+    let nothing = "It did not begin. Nothing waits for it any more.";
+    assert_eq!(
+        ends(),
+        [format!("It did not begin. {kept}"), nothing.into()]
+    );
+    assert!(orchard.stop().success());
 }
 
 /// The whole program over data that it wrote before anything had a priority.

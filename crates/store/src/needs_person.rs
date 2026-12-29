@@ -260,6 +260,24 @@ impl Store {
         Ok(kept)
     }
 
+    /// Whether Orchard started this Lead by itself and all that it started for is gone meanwhile, such as
+    /// a question that the owner answered. Then [`Store::start_lead`] would not start it now.
+    pub async fn lead_has_nothing(&self, worker: &Worker) -> Result<bool> {
+        let mut tx = self.0.begin().await?;
+        let by_itself: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM workers w JOIN phases p ON p.space=w.space AND p.id=w.phase
+            WHERE w.space=? AND w.phase=? AND w.generation=? AND w.automatic=1
+            AND p.task IS NULL AND p.project IS NOT NULL)",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&mut *tx)
+        .await?;
+        let starts = leads::starts_for(&mut tx, &worker.space, &worker.phase).await?;
+        Ok(by_itself && starts.is_empty())
+    }
+
     /// What is kept for a person at a task, so that its page can say why something rests.
     pub async fn kept_at_task(&self, space: &str, task: &str) -> Result<Vec<NeedsPerson>> {
         kept(&mut *self.0.begin().await?, space, About::Task(task)).await

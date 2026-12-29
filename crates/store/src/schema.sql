@@ -271,7 +271,8 @@ CREATE TABLE IF NOT EXISTS publications (
 ) STRICT;
 
 -- A phase has one worker. A fenced worker keeps its place until someone replaces it. `automatic`
--- means that Orchard started it by itself, without a tap of the owner. Nobody reads `reviewed_by` any
+-- means that Orchard started it by itself, without a tap of the owner. A Lead at work loses that once the
+-- owner gives it something. Nobody reads `reviewed_by` any
 -- more, and only older data has it. `undone_after` is NULL until earlier work is opened again. Then it is
 -- the newest worker of the phase at that moment, and what comes after that one has nothing to do with this.
 CREATE TABLE IF NOT EXISTS workers (

@@ -21,8 +21,9 @@ use orchard_core::{
     phase::Status,
 };
 use orchard_store::{
-    Aim, Asks, Choice, GoesOn, LeadStarted, NeedsAt, NeedsPerson, Order, PauseShown, Receiver,
-    Refusal, Running, Store, Tapped, ThenShown, ToStart, Undoes, end_what_was_allowed,
+    Aim, Asks, Choice, Ending, GoesOn, LeadShown, LeadStarted, NeedsAt, NeedsPerson, Order,
+    PauseShown, Reason, Receiver, Refusal, Running, Store, TalkShown, Tapped, ThenShown, ToStart,
+    Undoes, Word, Worker, end_what_was_allowed,
 };
 use sqlx::Result;
 use writers::writers;
@@ -444,6 +445,135 @@ async fn a_lead_that_did_not_begin_yet_asks_again_for_the_initiative() -> Result
         let kept = store.start_is_kept(&lead.worker).await?;
         assert_eq!(kept.is_some(), wide);
     }
+    Ok(())
+}
+
+impl Desk {
+    /// A Lead that Orchard started for a question of a task in this initiative.
+    async fn lead_for(&self, initiative: &str) -> Result<Worker> {
+        done((self.store.set_balanced(tap(), "codex", true, false)).await?);
+        let lead = (self.store).set_lead(tap(), &self.project, Some("codex"), true, None, None);
+        done(lead.await?);
+        let strict = self.ready("Strict").await?;
+        self.moves(&strict, None, Some(initiative)).await?;
+        self.ask(&strict).await?;
+        let Order { policy, reach, .. } = order();
+        let started = (self.store).start_lead("home", &self.project, "base", policy, reach);
+        let LeadStarted::New(lead) = started.await? else {
+            panic!("the Lead starts for it")
+        };
+        Ok(lead.worker)
+    }
+}
+
+/// It waits for the disk while another run finds the limit of the account. No agent of it began, so its end
+/// says nothing about that limit.
+#[tokio::test]
+async fn a_lead_that_did_not_begin_ends_no_limit() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let initiative = desk.initiative().await?;
+    let works = done(desk.start(&desk.ready("Works").await?, 0).await?).worker;
+    let lead = desk.lead_for(&initiative).await?;
+    let until: i64 = sqlx::query_scalar("SELECT unixepoch()+1800")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert!((store.end_run(&works, Ending::Failed, "Limit", Some(until))).await?);
+    assert!(store.confirm_stopped(&works).await?);
+    let at_limit = async || {
+        let all = store.accounts("home").await?;
+        let own = all.into_iter().find(|one| one.id == "codex");
+        Ok::<_, sqlx::Error>(own.unwrap().limit.is_some())
+    };
+    assert!(at_limit().await?);
+    // Now there is room, and the owner had said it meanwhile.
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert!(store.begins_now(&lead).await?);
+    desk.keeps(NeedsAt::Initiative(&initiative), Action::Start)
+        .await?;
+    assert!(store.start_is_kept(&lead).await?.is_some());
+    let why = Some(Reason::NotStarted);
+    let end = store.end_run_for(&lead, Ending::Finished, why, "It did not begin.", None);
+    assert!(end.await?);
+    assert!(at_limit().await?, "nobody used the account since");
+    Ok(())
+}
+
+/// The setting brought the owner a question, and they gave it to the Lead that still gets ready.
+#[tokio::test]
+async fn a_lead_that_gets_ready_begins_for_what_the_owner_gave_it() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let initiative = desk.initiative().await?;
+    let lead = desk.lead_for(&initiative).await?;
+    desk.keeps(NeedsAt::Initiative(&initiative), Action::Start)
+        .await?;
+    assert!(store.start_is_kept(&lead).await?.is_some());
+    let other = desk.ready("Also strict").await?;
+    desk.moves(&other, None, Some(&initiative)).await?;
+    let question = desk.ask(&other).await?;
+    let asked = store.request("home", &question).await?.unwrap();
+    assert!(!asked.with_lead);
+    let shown = LeadShown {
+        generation: lead.generation,
+        working: true,
+        ..LeadShown::default()
+    };
+    let gives = store.ask_lead(tap(), &question, asked.version, shown, "base", order());
+    assert_eq!(
+        done(gives.await?),
+        None,
+        "it goes to the one that gets ready"
+    );
+    assert_eq!(store.start_is_kept(&lead).await?, None);
+    assert!(!store.lead_has_nothing(&lead).await?);
+    Ok(())
+}
+
+/// A message that comes while a Lead gets ready is a tap for exactly this start too.
+#[tokio::test]
+async fn a_lead_that_gets_ready_begins_for_a_message_of_the_owner() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let initiative = desk.initiative().await?;
+    let lead = desk.lead_for(&initiative).await?;
+    desk.keeps(NeedsAt::Initiative(&initiative), Action::Start)
+        .await?;
+    assert!(store.start_is_kept(&lead).await?.is_some());
+    let shown = TalkShown {
+        generation: lead.generation,
+        working: true,
+        ..TalkShown::default()
+    };
+    let word = Some(Word {
+        says: "What is left?",
+        thread: None,
+        about: None,
+        initiative: None,
+        draft: None,
+    });
+    let wrote = store.write_to_lead(tap(), &desk.project, word, shown, "base", order());
+    assert_eq!(done(wrote.await?), None);
+    assert_eq!(store.start_is_kept(&lead).await?, None);
+    Ok(())
+}
+
+/// The owner took over the only question while the Lead got ready. An agent would begin with nothing to do.
+#[tokio::test]
+async fn a_lead_that_gets_ready_has_nothing_left() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let initiative = desk.initiative().await?;
+    let lead = desk.lead_for(&initiative).await?;
+    assert!(!store.lead_has_nothing(&lead).await?);
+    let question: String = sqlx::query_scalar("SELECT id FROM requests")
+        .fetch_one(&desk.raw)
+        .await?;
+    let asked = store.request("home", &question).await?.unwrap();
+    assert!(asked.with_lead);
+    done(store.take(tap(), &question, asked.version).await?);
+    assert_eq!(store.start_is_kept(&lead).await?, None);
+    assert!(store.lead_has_nothing(&lead).await?);
     Ok(())
 }
 

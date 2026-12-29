@@ -807,7 +807,9 @@ impl Orchard {
             };
             self.live.is_laid_out(&worker);
             // The disk can fill up while its folder is made. Nothing of it ran, so it waits after all.
-            let could_not = end.reason == Some(Because::NotStarted) && remains.is_none();
+            let could_not = end.reason == Some(Because::NotStarted)
+                && end.ending == Ending::Failed
+                && remains.is_none();
             if could_not && !self.live.has_begun(&worker) && self.lacks_room(&worker).await {
                 continue;
             }
