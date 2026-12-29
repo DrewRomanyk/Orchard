@@ -1,11 +1,12 @@
 // Guards leaves: what others can read after a check, and what is taken away on the computer that ran it
 // node --test scripts/failed-pages.test.mjs
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { DAYS, keep, say, take } from "./failed-pages.mjs";
+import { DAYS, keep, MOST, say, take } from "./failed-pages.mjs";
+import { whatToCheck } from "./what-to-check.mjs";
 
 const PAGES = "Browser-test-browser", DAY = 86_400_000, NOW = Date.UTC(2026, 11, 29, 6), COMMIT = "c".repeat(40);
 
@@ -90,7 +91,54 @@ test("a large trace takes the room of no picture, and what found none is said", 
   for (const one of ["b", "c"]) write(`test-results/${PAGES}/${one}/test-failed-1.png`, "x".repeat(40));
   const its = take(from, to, { most: 100 });
   assert.deepEqual([all("to"), its.taken, its.without], [["b", "c"].map(one => `${PAGES}/${one}/test-failed-1.png`), 2, 1]);
-  assert.match(say(its, "the folder x"), /the folder x\. .*1 more file found no room there\.$/);
+  assert.match(say(its, "the folder x"), /the folder x\. .*1 more file found no room there or could not be read\.$/);
+  assert.deepEqual(MOST, { one: 300 * 2 ** 20, all: 2 * 2 ** 30 });
+}));
+
+test("what cannot be read or removed keeps nothing else from its week, and nothing from the next check", () => inside(({ from, home, write }) => {
+  const day = (number, more = {}) => run(from, home, number, { now: NOW + number * 8 * DAY, ...more }), names = () => readdirSync(home).map(name => name.split("-").at(-1)).sort();
+  write(`test-results/${PAGES}/a/test-failed-1.png`);
+  write(`test-results/${PAGES}/b/test-failed-1.png`);
+  chmodSync(join(from, PAGES, "b/test-failed-1.png"), 0);
+  const its = day(1);
+  assert.deepEqual([its.taken, its.without], [1, 1]);
+  // A folder that is cut before its end has the mark already.
+  chmodSync(join(from, PAGES, "b"), 0);
+  assert.throws(() => day(2), /EACCES/);
+  assert.deepEqual(names(), ["2"], "the older one went all the same");
+  chmodSync(join(from, PAGES, "b"), 0o755);
+  chmodSync(join(from, PAGES, "b/test-failed-1.png"), 0o644);
+  // One has a mark that nobody can read, and from the next one nobody can take anything.
+  const [unread] = readdirSync(home);
+  chmodSync(join(home, unread, "kept-by-orchard"), 0);
+  assert.equal(day(3).taken, 2);
+  assert.deepEqual(names(), ["3"]);
+  const [stuck] = readdirSync(home), locked = join(home, stuck, PAGES, "a");
+  chmodSync(locked, 0o500);
+  for (const number of [4, 5]) assert.equal(day(number).taken, 2);
+  assert.deepEqual(names(), ["3", "5"]);
+  chmodSync(locked, 0o755);
+  // One of a clock that was ahead has the whole room: two files of one byte and the mark.
+  rmSync(home, { recursive: true });
+  run(from, home, 9, { now: NOW + 300 * DAY });
+  assert.equal(run(from, home, 1, { all: 2 + 13 }).taken, 2);
+  assert.deepEqual(names(), ["1"], "the new one keeps its place");
+}));
+
+test("the place can be a link to a larger disk, but no other link is followed", () => inside(({ root, from, home, write }) => {
+  write(`test-results/${PAGES}/a/test-failed-1.png`);
+  mkdirSync(join(root, "large"));
+  symlinkSync(join(root, "large"), home);
+  run(from, home, 1);
+  run(from, home, 2, { now: NOW + DAYS * DAY });
+  assert.deepEqual(readdirSync(join(root, "large")).map(name => name.split("-").at(-1)), ["2"]);
+  // Somebody else's folder whose mark is a link, and results that lie elsewhere.
+  write("large/2026-01-02-ccccccc-9/mine.txt");
+  write("mark", "1");
+  symlinkSync(join(root, "mark"), join(root, "large/2026-01-02-ccccccc-9/kept-by-orchard"));
+  symlinkSync(from, join(root, "linked"));
+  assert.equal(run(join(root, "linked"), home, 3, { now: NOW + DAYS * DAY }).taken, 0);
+  assert.equal(existsSync(join(root, "large/2026-01-02-ccccccc-9/mine.txt")), true);
 }));
 
 test("without a failure nothing is said, also if no page test ran at all", () => inside(({ root, to, home, all }) => {
@@ -105,10 +153,11 @@ test("no name leads out of the folder", () => inside(({ from, home, write, all }
   assert.deepEqual(all("kept"), []);
 }));
 
-test("every page test records what is kept, and only the closed frame has no trace", () => {
+test("every page test records what is kept, without the files that a test attaches, and only the closed frame has no trace", () => {
   const config = name => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8"), PICTURE = 'screenshot: "only-on-failure"';
   const base = config("playwright.config.ts");
-  assert(base.includes(`${PICTURE}, trace: { mode: "retain-on-failure"`) && /^ {2}use: \{.*\.\.\.recording/m.test(base));
+  assert(base.includes(`${PICTURE}, trace: { mode: "retain-on-failure", screenshots: false, snapshots: false, sources: false, attachments: false } }`) && /^ {2}use: \{.*\.\.\.recording/m.test(base));
   assert.match(config("playwright.host.config.ts"), /use: \{ \.\.\.base\.use, reuseContext: false \}/);
   assert(config("playwright.panel.config.ts").includes(`${PICTURE}, trace: "off"`));
+  for (const name of ["", ".host", ".panel"]) assert(whatToCheck([`web/playwright${name}.config.ts`], () => []).join, "a change of it plays this test");
 });

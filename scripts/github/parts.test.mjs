@@ -3,7 +3,7 @@
 // Whether a check that was divided over several computers says what really ran.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as path, matchesGlob } from "node:path";
 import { test } from "node:test";
@@ -445,16 +445,18 @@ test("the runner takes no order from what a test said", () => {
 test("a part keeps what failed page tests left for a file of the run, and that never changes its result", () => {
   const folder = realpathSync(mkdtempSync(path(tmpdir(), "parts-copy-")));
   /** Runs a part where a program stands for check.mjs, whose steps leave a picture each. */
-  const play = (code, steps, mode = 0o644) => {
+  const play = (code, steps, mode = 0o755) => {
     rmSync(path(folder, "web"), { recursive: true, force: true });
-    writeFileSync(path(folder, "scripts/check.mjs"), `import { mkdirSync, writeFileSync } from "node:fs";
+    writeFileSync(path(folder, "scripts/check.mjs"), `import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 for (const step of ${JSON.stringify(steps)}) {
   mkdirSync("web/test-results/" + step + "/a", { recursive: true });
-  writeFileSync("web/test-results/" + step + "/a/test-failed-1.png", "x", { mode: ${mode} });
+  writeFileSync("web/test-results/" + step + "/a/test-failed-1.png", "x");
+  chmodSync("web/test-results/" + step + "/a", ${mode});
 }
 process.exit(${code});`);
     let kept = [];
     const its = asJob("run", { event: pullOf(OWN), here: pathToFileURL(path(folder, "scripts/github/")), args: ["pages:1/5"], sees: at => kept = existsSync(at("failed")) ? readdirSync(at("failed")) : [] });
+    for (const step of steps) chmodSync(path(folder, "web/test-results", step, "a"), 0o755);
     return { ...its, kept };
   };
   try {
@@ -478,7 +480,7 @@ process.exit(${code});`);
   }
   for (const job of ["behind", "alone"]) {
     const names = stepsOf(job).map(step => /^ *name: (.+)$/m.exec(step)?.[1]);
-    assert.deepEqual(names.slice(names.indexOf("Run")), ["Run", "Keep pictures and traces of failed page tests", "Keep what it says"], job);
+    assert.deepEqual(names.slice(names.indexOf("Run")), ["Run", "Keep what it says", "Keep pictures and traces of failed page tests"], job);
   }
   const step = stepsOf("behind").find(one => one.includes("name: failed-"));
   for (const line of ["if: always()", "continue-on-error: true", "path: ${{ runner.temp }}/failed", "if-no-files-found: ignore", "retention-days: 7"]) assert(step.includes(`${line}\n`), line);

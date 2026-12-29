@@ -3,7 +3,7 @@
 //
 // On a computer of the owner it stays for a week beside the log of the last check, and at GitHub it becomes a file of the run. Everybody
 // can read that one, so nothing of a test against a real Host goes there: its trace has a key and the paths of the computer.
-import { copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const DAY = 86_400_000, MB = 1 << 20;
@@ -13,7 +13,7 @@ export const MOST = { one: 300 * MB, all: 2048 * MB };
 
 /** The folders of steps whose tests see only played data: the page with a stand-in for the Host, and the closed frame. What nobody named here is refused. */
 const PLAYED = /^Browser-test-(browser|panel)(-|$)/;
-/** What Playwright writes itself. A test can attach any other file. */
+/** What Playwright writes itself. A test can attach any other file, and web/playwright.config.ts keeps those out of the trace. */
 const KINDS = [/^error-context\.md$/, /^test-failed-\d+\.png$/, /^trace\.zip$/];
 
 /** Every file below a folder. It follows no link. */
@@ -27,7 +27,7 @@ const steps = folder => readdirSync(folder, { withFileTypes: true }).filter(one 
 
 /**
  * Copies what failed tests left from `web/test-results` to a folder. `isPublic` refuses what is not certain to be played data. The small files
- * go first, so that a large trace leaves out no picture. Says how many files it took, how many found no room, and which steps it refused.
+ * go first, so that a large trace leaves out no picture. Says how many files it took, how many found no room or could not be read, and which steps it refused.
  */
 export function take(from, to, { isPublic = false, most = MOST.one } = {}) {
   const all = lstatSync(from, { throwIfNoEntry: false })?.isDirectory() ? steps(from) : [], refused = isPublic ? all.filter(one => !PLAYED.test(one)) : [];
@@ -37,8 +37,14 @@ export function take(from, to, { isPublic = false, most = MOST.one } = {}) {
   let taken = 0, size = 0;
   for (const one of files) {
     if (size + one.size > most) break;
-    mkdirSync(dirname(join(to, one.file)), { recursive: true });
-    copyFileSync(join(from, one.file), join(to, one.file));
+    const copy = join(to, one.file);
+    try {
+      mkdirSync(dirname(copy), { recursive: true });
+      copyFileSync(join(from, one.file), copy);
+    } catch {
+      rmSync(copy, { force: true });
+      continue;
+    }
     size += one.size;
     taken++;
   }
@@ -48,16 +54,29 @@ export function take(from, to, { isPublic = false, most = MOST.one } = {}) {
 const NAME = /^(\d{4}-\d\d-\d\d)-[0-9a-f]{7}-\d+(-\d+)?$/, MARK = "kept-by-orchard";
 const sizeOf = folder => filesIn(folder).reduce((sum, file) => sum + lstatSync(join(folder, file)).size, 0);
 
-/** The folders that `keep` made here, the newest first. Everything else beside them is somebody else's. */
-const ownIn = home => (lstatSync(home, { throwIfNoEntry: false })?.isDirectory() ? steps(home) : []).filter(name => NAME.test(name) && lstatSync(join(home, name, MARK), { throwIfNoEntry: false })?.isFile())
-  .map(name => ({ folder: join(home, name), at: Number(readFileSync(join(home, name, MARK), "utf8")) })).sort((a, b) => b.at - a.at);
+/** When a folder was kept, by its mark. A mark that nobody can read is older than all others. */
+function timeOf(mark) {
+  try {
+    return Number(readFileSync(mark, "utf8")) || 0;
+  } catch {
+    return 0;
+  }
+}
+/** The folders that `keep` made here, the newest first. Everything else beside them is somebody else's. The place itself can be a link to a larger disk. */
+const ownIn = home => (statSync(home, { throwIfNoEntry: false })?.isDirectory() ? steps(home) : []).filter(name => NAME.test(name) && lstatSync(join(home, name, MARK), { throwIfNoEntry: false })?.isFile())
+  .map(name => ({ folder: join(home, name), at: timeOf(join(home, name, MARK)) })).sort((a, b) => b.at - a.at);
 
-/** Takes away what is older than a week, and the oldest as long as all of it is too large. */
+/** Takes away what is older than a week, and the oldest as long as all of it is too large. What nobody can remove keeps nothing else from it. */
 export function clear(home, { now = Date.now(), most = MOST.all } = {}) {
   let size = 0;
-  for (const { folder, at } of ownIn(home)) {
-    size += sizeOf(folder);
-    if (!(now - at < DAYS * DAY) || size > most) rmSync(folder, { recursive: true });
+  // One of a clock that was ahead must not take the room of a new one.
+  for (const { folder, at } of ownIn(home).sort((a, b) => (a.at > now) - (b.at > now))) {
+    try {
+      size += sizeOf(folder);
+      if (!(now - at < DAYS * DAY) || size > most) rmSync(folder, { recursive: true });
+    } catch {
+      // The next check tries it again.
+    }
   }
 }
 
@@ -65,18 +84,21 @@ export function clear(home, { now = Date.now(), most = MOST.all } = {}) {
 export function keep(from, home, { commit, run, now = Date.now(), one = MOST.one, all = MOST.all }) {
   const name = `${new Date(now).toISOString().slice(0, 10)}-${commit.slice(0, 7)}-${run}`, folder = join(home, name);
   if (!NAME.test(name)) throw new Error(`${name} is no name for a kept folder.`);
-  // First the mark, so that one that was cut goes again too.
-  mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, MARK), String(now));
-  const its = take(from, folder, { most: one });
-  if (its.taken === 0) rmSync(folder, { recursive: true });
-  clear(home, { now, most: all });
-  return { ...its, name };
+  try {
+    // First the mark, so that one that was cut goes again too.
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, MARK), String(now));
+    const its = take(from, folder, { most: one });
+    if (its.taken === 0) rmSync(folder, { recursive: true });
+    return { ...its, name };
+  } finally {
+    clear(home, { now, most: all });
+  }
 }
 
 /** One line for whoever reads the check. */
 export const say = ({ taken, without, refused = [] }, where) => [
   ...(taken > 0 ? [`Pictures and traces of failed page tests, for ${DAYS} days: ${where}. "pnpm --dir web exec playwright show-trace <trace.zip>" opens one.`] : []),
-  ...(without > 0 ? [`${without} more ${without === 1 ? "file" : "files"} found no room there.`] : []),
+  ...(without > 0 ? [`${without} more ${without === 1 ? "file" : "files"} found no room there or could not be read.`] : []),
   ...(refused.length > 0 ? [`Not kept, because everybody could read it: ${refused.join(", ")}.`] : []),
 ].join(" ");

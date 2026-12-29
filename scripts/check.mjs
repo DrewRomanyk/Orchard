@@ -717,7 +717,9 @@ function run(one) {
     if (one.is === "FAIL") one.tests = failedTests(said);
     if (flags.verbose) console.log(`\n== ${one.name}: ${one.command.join(" ")}\n${said}`);
     else if (one.is === "FAIL") console.log(`\n${one.name}: ${one.wrong}\n\n== ${one.name}: ${one.command.join(" ")}\n${short(one, said)}`);
-    if (one.is === "FAIL" && one.isPlaywright) console.log(`Pictures and traces of the failed tests are in web/test-results/${fileOf(one.name)}, until the next check.`);
+    // On a computer of GitHub's nobody gets there, and parts.mjs says where they are.
+    const left = `web/test-results/${fileOf(one.name)}`;
+    if (one.is === "FAIL" && one.isPlaywright && !part && existsSync(join(cwd, left)) && readdirSync(join(cwd, left)).length > 0) console.log(`What Playwright kept of the failed tests is in ${left}, until the next check.`);
     let test;
     for (const line of said.split("\n")) {
       test = line.match(/^---- (.+) stdout ----$/)?.[1] ?? test;

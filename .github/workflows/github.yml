@@ -170,7 +170,8 @@ jobs:
       - &run
         name: Run
         run: exec mise exec -- node scripts/github/parts.mjs run "$PART"
-      # Everybody can read it. failed-pages.mjs says what may be in it.
+      - *tell
+      # Everybody can read it. failed-pages.mjs says what may be in it. Last, so that a slow one takes no time from what the result needs.
       - &failed
         name: Keep pictures and traces of failed page tests
         # A test that then passed in all tries does not make the job fail.
@@ -183,7 +184,6 @@ jobs:
           path: ${{ runner.temp }}/failed
           if-no-files-found: ignore
           retention-days: 7
-      - *tell
   alone:
     needs: plan
     if: needs.plan.outputs.kind == 'check' && needs.plan.outputs.alone != '[]'
@@ -204,8 +204,8 @@ jobs:
       - *room
       - *web
       - *run
-      - *failed
       - *tell
+      - *failed
   result:
     # The only job that can say that a check passed. It also runs after one that failed, was cut or never began.
     needs: [plan, build, behind, alone]
