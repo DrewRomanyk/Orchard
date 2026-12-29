@@ -9,7 +9,7 @@
 //   --list                                    only says what would run and what not
 //   --verbose                                 also the output of what passed, and all of what failed
 //
-// On computers of GitHub a quick check and the Mac's part run divided, see github/parts.mjs:
+// On computers of GitHub a quick check, all of it with --browser and the Mac's part run divided, see github/parts.mjs:
 //   --plan <file>     runs nothing, and puts down all steps and how long their tests take
 //   --part <part>     runs only this part of it, such as rust:2/5, without a limit of time but for the repeats
 //   --tell <file>     puts down what this part ran, and of what
@@ -58,9 +58,9 @@ const part = flags.part && readPart(flags.part);
 /** One change against its base, and not all that is there. */
 const isBranch = Boolean(flags.changed || flags.quick);
 if (positionals.length > (isBranch ? 1 : 0) || flags.changed && flags.quick || flags.strict !== undefined && !flags.quick || flags.mac && (isBranch || flags.browser)
-  || (flags.plan || flags.part) && !flags.mac && !(flags.quick && flags.browser) || Boolean(flags.part) !== Boolean(flags.tell) || flags.plan && flags.part
+  || (flags.plan || flags.part) && !flags.mac && (!flags.browser || flags.changed) || Boolean(flags.part) !== Boolean(flags.tell) || flags.plan && flags.part
   || flags.write && !flags.quick && (isBranch || !flags.mac && !flags.browser) || (flags.after || flags.joint || flags.known || flags.repeated) && (isBranch || !flags.mac && !flags.browser)) {
-  console.error("Usage: node scripts/check.mjs [--changed [base] | --quick [base] [--strict <areas>] [--write <file>]] [--browser] [--list] [--verbose], or on a Mac: node scripts/check.mjs --mac [--list] [--verbose]\nWith --mac, or with --browser for all of it, also --after <file>, --write <file>, --joint, --known <file> and --repeated <file>\nWith --mac, or with --quick --browser, also --plan <file>, or --part <part> --tell <file>");
+  console.error("Usage: node scripts/check.mjs [--changed [base] | --quick [base] [--strict <areas>] [--write <file>]] [--browser] [--list] [--verbose], or on a Mac: node scripts/check.mjs --mac [--list] [--verbose]\nWith --mac, or with --browser for all of it, also --after <file>, --write <file>, --joint, --known <file> and --repeated <file>\nWith --mac or with --browser, but not with --changed, also --plan <file>, or --part <part> --tell <file>");
   process.exit(2);
 }
 const isMac = process.platform === "darwin";
@@ -95,6 +95,8 @@ const macWants = isBranch && need.mac.length > 0 && `Because of ${need.mac.slice
 /** The areas of strict.mjs that this quick check runs all of: by the files, and by what somebody said. */
 const why = whyStrict(flags.quick ? changesOf(cwd, since) : []), asked = saidStrict(`Strict: ${flags.strict ?? "no"}`);
 const strict = AREAS.filter(one => why[one].length > 0 || asked.includes(one));
+/** All of it with the browser tests, divided over several computers. */
+const isDividedWhole = flags.browser && !flags.quick && Boolean(flags.plan || part);
 const guarded = toGuard(why, asked), hasNoLimit = guarded.length > 0 || Boolean(part);
 const long = !flags.quick && (withMac || need.killed || need.rust.length === packages.length);
 if (isBranch) {
@@ -311,6 +313,7 @@ if (need.runners) {
 } else leftOut.push("The own tests of the plugins for T3 Code and Omnigent");
 if (need.pack) step("Skill pack", [...python, "--no-project", "scripts/pack-engineering.py", "--check"], { isBrief });
 else leftOut.push("Skill pack");
+if (need.join) step("Script: try", [process.execPath, "--test", "scripts/try.test.mjs"]);
 if (need.callers) step("Script: callers", [process.execPath, "--test", "scripts/callers.test.mjs"]);
 else leftOut.push("The tests of scripts/callers.mjs");
 if (need.tidy) step("Script: tidy", [process.execPath, "--test", "scripts/tidy.test.mjs"]);
@@ -389,7 +392,7 @@ for (const line of [...whole, ...tagged]) {
   const command = line.split(" "), name = flags.quick ? `${command[3]}${forGuards.has(line) ? ", the guards" : ""}` : /test:\w+( --grep .*)?/.exec(line)[0];
   const each = { parts: specs.map(name => `web/tests/browser/${name}.spec.ts`).map(name => ({ name, file: name, reached: need => reaches(need, name) })),
     only: parts => [...command.slice(0, 4), ...parts.map(one => one.file.slice("web/".length)), ...REPORTS] };
-  step("Browser: " + name, [...command, ...REPORTS], { alone: true, isPlaywright: true, ...(name === "test:browser" && !flags.quick && each), ...(flags.quick && { budget: budgetOf(name) }) });
+  step("Browser: " + name, [...command, ...REPORTS], { alone: true, isPlaywright: true, ...(name === "test:browser" && !flags.quick && each), ...(flags.quick && { budget: budgetOf(name) }), ...(isDividedWhole && isDivided("Browser: " + name) && { budget: { rankOf: () => GUARD } }) });
 }
 for (const [times, some] of Map.groupBy(repeats.pages, one => one.times)) {
   for (const [folder, its] of Map.groupBy(some, one => one.file.split("/")[2])) {
@@ -418,7 +421,7 @@ const rank = one => one.isBrief ? 0 : one.last ? 2 : 1;
 steps.sort((a, b) => rank(a) - rank(b));
 const usesPage = one => isOfPages(one) || one.isPlaywright || one.parts.some(part => part.program);
 /** Then no step builds the page itself, which takes seconds each time. Where no step uses it, nobody builds it. */
-const isBuiltOnce = isSplit ? steps.some(usesPage) : Boolean(flags.quick) && steps.some(one => one.isPlaywright);
+const isBuiltOnce = isSplit ? steps.some(usesPage) : Boolean(flags.quick || isDividedWhole) && steps.some(one => one.isPlaywright);
 if (isBuiltOnce) {
   const build = "Web: build the page";
   for (const one of steps) if (usesPage(one)) one.after.push(build);
@@ -498,7 +501,7 @@ function sayKept() {
 const MOST = 3;
 // Many tests start whole programs. With ten threads for each file, some of them came too late.
 // A short job leaves room for others on the same computer, because it does not wait for them, unless it runs in the lane.
-const env = { ...(!long && !isSplit && !isInLane && { CARGO_BUILD_JOBS: "3" }), RUST_TEST_THREADS: long || isSplit ? "5" : "3", ...outside, ...(isBuiltOnce && { ORCHARD_PAGE_IS_BUILT: "1" }), ...(["rust", "host"].includes(part?.kind) && { ORCHARD_HOST_IS_BUILT: "1" }) };
+const env = { ...(flags.verbose && !isBranch && { ORCHARD_NAME_TESTS: "1" }), ...(!long && !isSplit && !isInLane && { CARGO_BUILD_JOBS: "3" }), RUST_TEST_THREADS: long || isSplit ? "5" : "3", ...outside, ...(isBuiltOnce && { ORCHARD_PAGE_IS_BUILT: "1" }), ...(["rust", "host"].includes(part?.kind) && { ORCHARD_HOST_IS_BUILT: "1" }) };
 const seconds = (from) => ((performance.now() - from) / 1000).toFixed(1).padStart(6) + " s";
 const started = performance.now();
 const running = new Set();
@@ -582,6 +585,9 @@ function fit(one) {
   one.isEmpty = Boolean(part && one.all?.length > 0 && itemsOf(one).length === 0);
   if (!folder) return mine.length > 0;
   one.expects = mine.length * (one.repeats ?? 1);
+  // A file of which another part runs all tests is missing in the report of this one, and that is no failure. One of which nobody knows a test stays, so that each part is red.
+  const isElsewhere = file => !mine.some(({ test }) => test.file === file) && !(isDividedWhole && !listOf(folder).some(test => test.file === file));
+  if (part) one.parts = one.parts.filter(({ file }) => !file || one.repeats || !isElsewhere(file));
   if (without.length === 0 && !part) return true;
   const file = join(reports, `${fileOf(one.name)}.txt`);
   mkdirSync(reports, { recursive: true });
@@ -721,7 +727,7 @@ function judge(one, isGood, file, said) {
   const unknown = Object.keys(files ?? {}).filter(name => files[name].ran > 0 && one.parts.every(part => part.file) && !one.parts.some(part => (part.sources ?? [part.file]).includes(name)));
   if (flags.write && !flags.quick && unknown.length > 0) console.log(`${one.name} ran ${unknown.join(", ")}, which check.mjs does not know, so none of it counts.`);
   if (!isGood && (one.failed.size === 0 || !isWhole) || unknown.length > 0) for (const { name } of one.parts) one.failed.set(name, one.parts.length === 1 ? wrong : one.failed.get(name) ?? []);
-  one.is = isGood && (!flags.write || flags.quick || one.failed.size === 0) ? "pass" : "FAIL";
+  one.is = isGood && (flags.quick || !flags.write && !isDividedWhole || one.failed.size === 0) ? "pass" : "FAIL";
   if (one.is === "pass") return;
   const load = { then: Math.round(loadavg()[0]) };
   one.failures = (tests ?? Object.entries(files ?? {}).flatMap(([file, { failed }]) => failed.map((name) => {
@@ -962,7 +968,7 @@ async function tryOne(test, one, limit) {
     // The names of the screen and the file stand before it, and tags behind.
     ? [...one.command.slice(0, 4), test.file.slice("web/".length), `--project=${test.project}`, "--grep", ` ${exactly(test.title.join(" "))}( @\\S+)*$`,
       "--repeat-each", String(times), "--workers", String(times), "--output", "test-results/again", ...REPORTS]
-    : [process.execPath, "scripts/rust-tests.mjs", "--at-once", String(times), "--times", String(times), "--limit", String(Math.floor(limit)), "--write", report,
+    : [process.execPath, "scripts/rust-tests.mjs", "--at-once", String(times), "--times", String(times), "--limit", String(Math.floor(limit)), ...(part ? ["--built", BUILT] : []), "--write", report,
       "--only", `${test.file} ${test.name}`, ...one.command.slice(one.command.indexOf("--"))];
   const from = performance.now(), { code, isLate, highest, said } = await again(one, command, report, limit);
   if (stopped) return;
@@ -996,8 +1002,10 @@ function passedAgain(one, test, file) {
   return said.suites.flatMap(suite => look(suite, [])).filter(({ projectName, status }) => projectName === test.project && status === "expected").length;
 }
 
+/** The steps in which more failed than tests that could run again. */
+let unnamed = [];
 function end(failures) {
-  const unnamed = steps.filter(one => one.is === "FAIL" && !one.isNamed).map(one => one.failures?.length > 0 ? { name: `${one.name}, where more is wrong than its tests say`, tests: [] } : { name: one.name, tests: one.tests ?? [] });
+  unnamed = steps.filter(one => one.is === "FAIL" && !one.isNamed).map(one => one.failures?.length > 0 ? { name: `${one.name}, where more is wrong than its tests say`, tests: [] } : { name: one.name, tests: one.tests ?? [] });
   const says = !stopped && !isBranch && verdict(failures, keptByChance, unnamed);
   if (says) console.log(`\n${says}`);
   // `merge.mjs` reads this line, so that nobody takes one of them for another.
@@ -1009,7 +1017,7 @@ function end(failures) {
   // Without this line github/checks.mjs takes a check without a single test for one that lost what its tests said.
   if (testless && steps.every(one => one.is === "pass")) console.log(`\n${saysNoTest(testless)}`);
   if (flags.write) write(what, failures);
-  if (part) tell(what);
+  if (part) tell(what, failures);
   const wrong = steps.filter(one => one.is === "FAIL" && one.wrong);
   if (wrong.length > 0) console.log(`\nWrong:\n${wrong.map(one => `  ${one.name}: ${one.wrong}`).join("\n")}`);
   sayLeftOut();
@@ -1020,6 +1028,7 @@ function end(failures) {
 const clean = (text, most) => (text.length > most ? `${text.slice(0, most)}…` : text).replaceAll(homedir(), "~");
 /** The same in each part of a check, because it goes only by the files. */
 const broughtHere = () => isBranch ? files.flatMap(file => broughtBy(cwd, packages, [since], file)) : [];
+const plainly = ({ title, said, first, ...one }) => ({ ...one, first: clean(first, 300), said: clean(said, 1500) });
 /** For github/checks.mjs and `--after`. */
 function write(what, failures) {
   const passed = {}, put = (commit, name) => (passed[commit] ??= []).push(name);
@@ -1032,18 +1041,20 @@ function write(what, failures) {
     // runs, and nothing here says who was skipped, so it plays those itself.
     unnamed: unnamedIn(steps.map(one => ({ ...one, isRepeat: Boolean(one.last) })), lateOnce().filter(one => !one.test && !one.name).map(one => one.step.name)), brought: broughtHere(), left: leftHere(),
     notRun: steps.filter(one => one.is === "not run").flatMap(one => one.parts.map(part => part.name)),
-    again: [...keptByChance, ...failures.map(({ title, said, first, ...one }) => ({ ...one, first: clean(first, 300), said: clean(said, 1500) }))],
+    again: [...keptByChance, ...failures.map(plainly)],
   }));
 }
 
 /** For github/parts.mjs, which joins it with the other parts. */
-function tell(what) {
+function tell(what, failures) {
   writeFileSync(flags.tell, JSON.stringify({
-    commit: head, since, part: flags.part, what, everyStep, guarded, leftOut, isStopped: Boolean(stopped),
+    commit: head, since: since ?? head, part: flags.part, what, everyStep, guarded, leftOut, isStopped: Boolean(stopped),
     steps: [...steps, ...dropped.map(one => ({ ...one, is: one.isEmpty ? "none" : "no time" }))].map(({ name, is, took, said = "", command, share, isPlaywright, all, last, failures = [], isNamed, left, isSilent }) =>
       ({ name, is, took, said, command: command.join(" "), share: share ?? (all && { all, ran: [] }), isRepeat: Boolean(last), isPlaywright, isNamed: Boolean(isNamed), left, isSilent, failures: failures.map(({ file, name, project, step, first }) => ({ file, name, project, step, first: clean(first, 300) })) })),
     late: late.map(({ step, test, file, name }) => ({ step: step.name, key: test ? keyOfPage(test) : name && `${file} ${name}` })),
     repeated: brings, brought: broughtHere(),
+    // A check of a branch tries no failure again, so it has no verdict.
+    ...(!isBranch && { failures: failures.map(plainly), unnamed }),
   }));
 }
 
@@ -1060,7 +1071,7 @@ if (flags.plan) {
     const program = allPrograms.find(({ source }) => source === what.split(" ")[0])?.target;
     return what.includes(" ") ? what.endsWith("*") ? 30 : secondsOfRust(`${program} ${what.split(" ")[1]}`) : WEIGHTS.programs[program] ?? 30;
   })) * (one.repeats ?? 1) : kindOf(one.name) !== "rust" ? secondsOfStep(one.name) : sum(one.parts.map(({ program }) => WEIGHTS.programs[program?.target] ?? 0));
-  writeFileSync(flags.plan, JSON.stringify({ commit: head, since, guarded, testless, steps: everyStep.map(name => ({ name, kind: kindOf(name), seconds: secondsOf(steps.find(one => one.name === name)) })) }));
+  writeFileSync(flags.plan, JSON.stringify({ commit: head, since: since ?? head, guarded, testless, steps: everyStep.map(name => ({ name, kind: kindOf(name), seconds: secondsOf(steps.find(one => one.name === name)) })) }));
 } else if (flags.list) {
   for (const { name, command } of steps) console.log(`would run  ${name}: ${command.join(" ")}`);
   sayKept();

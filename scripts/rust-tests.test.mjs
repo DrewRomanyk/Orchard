@@ -266,13 +266,15 @@ test("a program that another build replaces is waited for", () => {
 
 test("the shares of several computers have each test once, and say of all of them what there was", () => {
   const programs = { one: { a: "true", b: "true", c: "true" }, two: { a: "true", d: "false" } }, report = join(root, "written.json");
-  const all = ["one a", "one b", "one c", "two a", "two d"].map(one => one.split(" ")).map(([name, test]) => `${source(name)} ${test}`), ran = [];
+  const all = ["one a", "one b", "one c", "two a", "two d"].map(one => one.split(" ")).map(([name, test]) => `${source(name)} ${test}`), ran = [], ignored = [];
   for (const at of [1, 2, 3]) {
-    const { status } = run(programs, "--part", `${at}/3`, "--write", report), { share } = JSON.parse(readFileSync(report, "utf8"));
+    const { status, said } = run(programs, "--part", `${at}/3`, "--write", report, "--verbose"), { share } = JSON.parse(readFileSync(report, "utf8"));
     assert.deepEqual([share.all, share.late, status], [all, [], share.ran.includes(all[4]) ? 1 : 0], "the same list in each, whatever its share is");
     ran.push(...share.ran);
+    ignored.push([Number(/(\d+) ignored; 0 measured/.exec(said)[1]), said.match(/^---- .+ ignored ----$/gm)]);
   }
   assert.deepEqual(ran.sort(), all);
+  assert.deepEqual(ignored, [[2, ["---- one asleep ignored ----", "---- two asleep ignored ----"]], [0, null], [0, null]], "or their sum would count them once for each part");
   // One that passed without being tried is named with its program, as strict.mjs names those, and one that failed is not.
   run({ one: { a: "echo 'Not tried: no systemd here'", b: "true", c: "echo 'Not tried: x'; false" } }, "--part", "1/1", "--write", report);
   assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).share.untried, ["one a"]);

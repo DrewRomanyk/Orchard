@@ -20,11 +20,12 @@ function run(name, ...args) {
 const NO_PORT = `data:text/javascript,import { Server } from "node:net";
   Server.prototype.listen = () => { throw new Error("A unit test opens no port, because the sandbox of a check allows none."); };`;
 
-// The dots alone do not say how many tests there were, nor which ones were skipped. what-ran.mjs reads both.
+// The dots alone do not say how many tests there were, nor which. what-ran.mjs reads both, and which ones were skipped.
 const NUMBERS = `data:text/javascript,export default async function* (events) {
   for await (const { type, data } of events) {
     if (type === "test:diagnostic") yield data.message + "\\n";
-    if (type === "test:pass" && data.skip !== undefined) yield "\\nok " + data.testNumber + " - " + data.name + " %23 SKIP " + (data.skip === true ? "" : data.skip) + "\\n";
+    if (process.env.ORCHARD_NAME_TESTS && ["test:pass", "test:fail"].includes(type) && data.details.type !== "suite") yield "\\n" + (type === "test:fail" ? "FAIL: " : data.skip === undefined ? "passed " : "skipped ") + data.name + "\\n";
+    else if (type === "test:pass" && data.skip !== undefined) yield "\\nok " + data.testNumber + " - " + data.name + " %23 SKIP " + (data.skip === true ? "" : data.skip) + "\\n";
   }
 }`;
 

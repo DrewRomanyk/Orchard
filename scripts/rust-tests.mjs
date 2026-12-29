@@ -111,7 +111,7 @@ const programs = built.filter(one => one.profile.test && !flags.without.includes
   untried.push(...named.filter(one => !all.some(name => fits(name, one))).map(one => ({ program: target.name, source, name: one, isIgnored: dozing.some(name => fits(name, one)) })));
   asleep.push(...dozing.filter(name => chosen.length === 0 || chosen.some(one => fits(name, one))).map(name => ({ file: source, name, kind: "ignored" })));
   const tests = all.filter(name => (!marked || marked.has(name)) && (chosen.length === 0 || chosen.some(one => fits(name, one))));
-  return { name: target.name, source: relative(root, target.src_path), executable, folder: dirname(manifest_path), tests, ignored: ignored.size, others: all.length - tests.length, missing: marked ? marked.missing(all) : [] };
+  return { name: target.name, source: relative(root, target.src_path), executable, folder: dirname(manifest_path), tests, ignored: [...ignored], others: all.length - tests.length, missing: marked ? marked.missing(all) : [] };
 });
 for (const source of only.keys()) if (!programs.some(one => one.source === source)) throw new Error(`Cargo built no program of tests from ${source}.`);
 for (const { program, name } of untried) console.log(`Not tried: ${program} ${name} is no test that runs on this computer by itself.`);
@@ -216,9 +216,11 @@ for (const program of programs) {
   }
 }
 const failed = ran.filter(test => !test.passed);
-const ignored = programs.reduce((all, one) => all + one.ignored, 0);
+// Each part would count them again.
+const ignored = flags.part && readPart(`rust:${flags.part}`).at > 1 ? [] : programs.flatMap(one => one.ignored.map(name => `${one.name} ${name}`));
 const longest = ran.toSorted((a, b) => b.took - a.took).slice(0, 5);
 console.log(`\nThe longest: ${longest.map(test => `${test.is} ${test.took.toFixed(1)} s`).join(", ")}`);
+if (flags.verbose) for (const one of ignored) console.log(`---- ${one} ignored ----`);
 const names = (some) => some.map(test => "    " + test.is).join("\n");
 const [cut, wrong] = [failed.filter(test => test.isCut), failed.filter(test => !test.isCut)];
 if (wrong.length > 0) console.log(`\nfailures:\n${names(wrong)}`);
@@ -229,7 +231,7 @@ const late = stopped ? [] : [...new Map(waiting.map(test => [test.is, test])).va
 if (late.length > 0) console.log(`\nNo time for ${late.length} tests:\n${names(late)}`);
 const others = programs.reduce((all, one) => all + one.others, 0) + late.length * times;
 const isGood = !stopped && missing.length === 0 && failed.length === 0 && all.length + empty.length + untried.length > 0;
-console.log(`\ntest result: ${isGood ? "ok" : "FAILED"}. ${ran.length - failed.length} passed; ${failed.length} failed; ${ignored} ignored; 0 measured; ${others} filtered out; finished in ${((performance.now() - from) / 1000).toFixed(2)}s`);
+console.log(`\ntest result: ${isGood ? "ok" : "FAILED"}. ${ran.length - failed.length} passed; ${failed.length} failed; ${ignored.length} ignored; 0 measured; ${others} filtered out; finished in ${((performance.now() - from) / 1000).toFixed(2)}s`);
 process.exitCode = isGood ? 0 : 1;
 if (flags.write) {
   const saysNot = /Not tried: (.*)/g, lacking = Map.groupBy(ran.filter(test => test.passed && test.said.match(saysNot)), test => test.key);

@@ -15,7 +15,7 @@ import { CHANCE, overdue, readIssues } from "../chance-issues.mjs";
 import { MOST_REPEATED } from "../repeat.mjs";
 import { AREAS, saidStrict } from "../strict.mjs";
 import { ORIGINS, TRUNK } from "../trunk.mjs";
-import { FAILED, GUARDED, hidden, last, MERGES, mergesIn, NEEDS_NO_TEST, ONLY_BY_CHANCE, QUICK, read, REPEATED, sinceGood, whyFailed } from "../what-ran.mjs";
+import { FAILED, GUARDED, hidden, last, MERGES, mergesIn, NEEDS_NO_TEST, ONLY_BY_CHANCE, QUICK, read, REPEATED, sinceGood, TEST, testsIn, whyFailed } from "../what-ran.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /** Each checkout builds some 6 GB, and cargo never throws away what is old. */
@@ -139,6 +139,7 @@ async function run() {
   clearInterval(tells);
   const put = existsSync(result) ? JSON.parse(readFileSync(result, "utf8")) : undefined;
   if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", basisOf(event), "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs }),
+    tests: leaves ? testsIn(readFileSync(log, "utf8")) : [],
     again: leaves && put ? put.again.filter(one => one.is === "held") : [], failed: leaves ? undefined : failedIn(put, pageOf(process.env)) }));
   // Last, because nothing here says how the check ended. Tests leave folders that nobody may open. Only folders, because
   // a file can have a second name elsewhere. before-job.sh takes what still stays.
@@ -171,7 +172,7 @@ function merged(commit) {
 function say() {
   const { SHA: commit, GITHUB_REPOSITORY: repository } = process.env;
   const put = existsSync(outcome()) ? JSON.parse(readFileSync(outcome(), "utf8")) : {};
-  const { state, title, text = "", base, again = [], failed } = put.commit === commit ? put : { state: "error", title: `${NONE}: it was stopped or cut before its end` };
+  const { state, title, text = "", base, again = [], tests = [], failed } = put.commit === commit ? put : { state: "error", title: `${NONE}: it was stopped or cut before its end` };
   if (failed && state === "failure") leaveFailed(repository, commit, failed);
   execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", "context=Linux", "-f", `state=${state}`, "-f", `description=${cut(title, 139)}`, "-f", `target_url=${pageOf(process.env)}`], { stdio: "inherit", timeout: 60_000 });
   // merge.mjs reads that, once somebody who may open an issue asks it to.
@@ -180,7 +181,7 @@ function say() {
   const clean = [`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left its base at ${base.slice(0, 7)}` : ""}.`, ...(process.env.GITHUB_EVENT_NAME === "push" && state === "failure" ? merged(commit) : []), "", cut(text, 30_000), ...late()].join("\n").replaceAll(homedir(), "~").trimEnd();
   // What a test says could look like an order to the runner. Until it hears this word, it takes none.
   const word = crypto.randomUUID();
-  console.log(`::stop-commands::${word}\n${clean}\n::${word}::`);
+  console.log(`::stop-commands::${word}\n${clean}${tests.map(one => `\n${TEST}${one}`).join("")}\n::${word}::`);
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `~~~~~~~~\n${clean.replaceAll("~~~~~~~~", "~~~~~~~")}\n~~~~~~~~\n`);
   if (state !== "success") process.exitCode = 1;
 }

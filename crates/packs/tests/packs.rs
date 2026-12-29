@@ -664,7 +664,8 @@ fn a_pack_that_cannot_be_read_is_not_passed_over() {
     let mode = |mode| fs::set_permissions(&locked, fs::Permissions::from_mode(mode)).unwrap();
     mode(0o000);
     if fs::read_dir(&locked).is_ok() {
-        return; // Nothing is locked for the administrator.
+        println!("Not tried: nothing is locked for the administrator.");
+        return;
     }
     for places in [vec![place.path().into()], vec![locked.clone()]] {
         let loaded = load_places(&places);
