@@ -51,7 +51,7 @@ const TABLE = [
   [/^journeys\//, { killed: true, contracts: true, rust: ["orchard-store", "orchard-host"] }],
 
   [/^scripts\/(check-contracts\.py(\.lock)?|(bundle|runner)_\w+\.py)$/, { contracts: true }],
-  [/^scripts\/try(\.test)?\.mjs$/, { join: true }],
+  [/^scripts\/(try|wait)(\.test)?\.mjs$/, { join: true }],
   [/^scripts\/tidy(\.test)?\.mjs$/, { tidy: true }],
   [/^scripts\/((merge|lane)(\.test)?\.mjs|(strict|guards|quick|chance|first-wrong|chance-issues|what-ran|rust-files)\.mjs|divide\.mjs|weights\.json|light|github\/.+)$|^\.github\//, { join: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
