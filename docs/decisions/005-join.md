@@ -71,6 +71,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/start` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `pause` `pace` | `accountId` `asks` `keep` |
 | `POST /api/phases/:id/continue` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` `pause` `pace` | `accountId` `asks` |
 | `POST /api/phases/:id/stop` | `generation` | |
+| `POST /api/phases/:id/ask-at-limit` | `generation` | |
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
 | `POST /api/phases/:id/notes/change` | `message` `was` `publication` | `text` |
 | `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `continues` `sends` | `decision` `despiteChecks` `note` |
@@ -86,6 +87,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/requests/:id/ask-lead` | `version` `accountId` `signedIn` `generation` `working` `waiting` | `pause`, which is compared only if the Lead was not at work |
 | `POST /api/accounts/:id/budget` | `was` | `budget` |
 | `POST /api/accounts/:id/starts` | `byUse` | `starts` |
+| `POST /api/accounts/:id/at-limit` | `number` `holds`, and in `then` who is signed in to the account and to the one that goes on | the rest of `then` |
 | `POST /api/accounts/:id/favorite` | | `model` `isFavorite` |
 | `POST /api/accounts/:id/risk` | `number` | `accept` |
 | `POST /api/accounts/:id/lost` | `run` | |
@@ -165,11 +167,11 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 - **The guard ends last,** because after it nobody can tell the run's programs from strangers. On Linux only the guard ends a run. If something killed it, the Host names what may be left, ends none of it, and starts no other worker for that phase until it is gone or the computer started again. Ending all could close the owner's own programs, and going on could put two workers in one folder.
 - **A worker cannot finish past a message it never got.** Saving is never refused for this.
-- **Orchard starts no worker by itself, unless the owner [approved exactly that](003-dispatch.md#what-the-owner-approved-beforehand).**
+- **Orchard starts no worker by itself, unless the owner [approved exactly that](003-dispatch.md#what-the-owner-approved-beforehand)** or [chose it for a limit](003-dispatch.md#when-the-limit-of-a-plan-is-reached).
 - **A brief holds only what the workflow lets its phase know,** as `earlierResults` says. If the task's copy of it cannot be read, nothing starts, because half of one could show the second reviewer the first review.
 - **Evidence counts for one attempt.** An attempt ends when its result no longer stands. What was attached before says nothing about the next result, even at the same commit. `attempt_saves` in the [store](../../crates/store/src/schema.sql) is the only place with this rule.
 - **A run that never read its brief ends as failed,** with "The agent never reached Orchard."
-- **At a usage limit only the owner starts something anyway.** An account counts as at its limit until the time that the tool named, or for an hour, which is a guess, or until a later run on it finishes. A Lead does not start by itself then, and its questions go to the owner.
+- **At a usage limit only the owner starts something anyway,** or [what they chose for it](003-dispatch.md#when-the-limit-of-a-plan-is-reached). An account counts as at its limit until the time that the tool named, or for an hour, which is a guess, or until a later run on it finishes, unless that one had the lighter model. A Lead does not start by itself then, and its questions go to the owner.
 
 **Whoever changes something waits in one line.** SQLite has no line to wait in, so on a busy computer a run could lose its result (old-149). The [store](../../crates/store/src/lib.rs) has one connection for writing. A request waits up to 45 seconds, then hears that Orchard is too busy, and `orchard mcp` makes the same call again, with the same ID.
 
