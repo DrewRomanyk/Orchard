@@ -5,12 +5,11 @@ use std::{
     collections::HashSet,
     ffi::OsStr,
     os::{fd::OwnedFd, unix::ffi::OsStrExt},
-    path::{Path, PathBuf},
-    rc::Rc,
+    path::PathBuf,
 };
 
 use rustix::{
-    fs::{AtFlags, Dir, FileType, Mode, OFlags},
+    fs::{AtFlags, Dir, DirEntry, FileType, Mode, OFlags},
     io::Errno,
 };
 
@@ -25,7 +24,7 @@ pub(super) const FOLDER: OFlags = OFlags::RDONLY
 /// as not read.
 #[derive(Clone, Copy)]
 pub(super) struct Most {
-    /// So many folders are open at once, too.
+    /// Each folder on the way is open twice.
     pub deep: usize,
     pub entries: usize,
     /// Each is a line for the owner.
@@ -52,14 +51,14 @@ pub(super) fn find(root: &OwnedFd, passed: &HashSet<Vec<u8>>, most: Most, left_o
         found: vec![],
         entries: 0,
     };
-    let is_whole = look.at(root);
+    let is_whole = look.inside(root, &mut PathBuf::new());
     for (path, reason) in look.found {
         let path = shown(path.as_os_str().as_bytes());
         if !already.contains(&path) {
             left_out.other.push((path, reason));
         }
     }
-    if !is_whole {
+    if !is_whole.unwrap_or(false) {
         let rest = "the rest of the folder".to_owned();
         left_out.other.push((rest, Reason::Unreadable));
     }
@@ -73,77 +72,82 @@ struct Look<'a> {
 }
 
 impl Look<'_> {
-    /// False if it looked at a part only.
-    fn at(&mut self, root: &OwnedFd) -> bool {
-        // Each with the folder around it, which stays open only as long as something in it is to come.
-        let mut open: Vec<(Option<Rc<OwnedFd>>, PathBuf)> = vec![(None, PathBuf::new())];
-        while let Some((around, path)) = open.pop() {
-            let depth = path.components().count();
-            if depth > self.most.deep {
-                self.found.push((path, Reason::Unreadable));
-            } else {
-                let folder = match (path.file_name(), &around) {
-                    (Some(name), Some(around)) => {
-                        rustix::fs::openat(around, name, FOLDER, Mode::empty())
-                    }
-                    (Some(name), None) => rustix::fs::openat(root, name, FOLDER, Mode::empty()),
-                    (None, _) => rustix::fs::openat(root, ".", FOLDER, Mode::empty()),
-                };
-                match folder.and_then(|folder| Ok((self.inside(&folder, &path)?, folder))) {
-                    Ok((inside, folder)) => {
-                        let folder = (depth > 0).then(|| Rc::new(folder));
-                        open.extend(inside.into_iter().map(|path| (folder.clone(), path)));
-                    }
-                    // It is gone, or something else took its place.
-                    Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => {}
-                    Err(_) => self.found.push((path, Reason::Unreadable)),
-                }
-            }
-            if self.found.len() >= self.most.named || self.entries > self.most.entries {
-                return open.is_empty();
-            }
-        }
-        true
-    }
-
-    /// The folders in here to look at, and none if this is a repository: then all of it is named.
-    fn inside(&mut self, folder: &OwnedFd, path: &Path) -> Result<Vec<PathBuf>> {
+    /// False if it stopped before the end. Of what is still to come it keeps nothing, so that a folder with
+    /// very many in it takes only time.
+    fn inside(&mut self, folder: &OwnedFd, path: &mut PathBuf) -> Result<bool> {
         let is_top = path.as_os_str().is_empty();
-        let mut folders = Vec::new();
-        for entry in Dir::read_from(folder)? {
+        let mut all = Dir::read_from(folder)?;
+        while let Some(entry) = all.read() {
             let entry = entry?;
             let name = entry.file_name().to_bytes();
             if matches!(name, b"." | b"..") {
                 continue;
             }
             self.entries += 1;
-            // Not every disk says it here.
-            let is_folder = match entry.file_type() {
-                FileType::Unknown => {
-                    let stat = rustix::fs::statat(folder, name, AtFlags::SYMLINK_NOFOLLOW)?;
-                    FileType::from_raw_mode(stat.st_mode) == FileType::Directory
-                }
-                kind => kind == FileType::Directory,
-            };
-            let place = path.join(OsStr::from_bytes(name));
-            if !name.eq_ignore_ascii_case(b".git") {
-                if is_folder && !self.passed.contains(place.as_os_str().as_bytes()) {
-                    folders.push(place);
-                }
-                continue;
+            if self.entries > self.most.entries {
+                return Ok(false);
             }
             // Its own, or one without anything in it, which is no loss.
-            if is_top && name == b".git" || is_folder && is_empty(folder, name) {
+            if !name.eq_ignore_ascii_case(b".git")
+                || is_top && name == b".git"
+                || is_folder(folder, &entry)? && is_empty(folder, name)
+            {
                 continue;
             }
             if is_top {
+                let place = PathBuf::from(OsStr::from_bytes(name));
                 self.found.push((place, Reason::Repository));
                 continue;
             }
-            self.found.push((path.into(), Reason::Repository));
-            return Ok(vec![]);
+            // All of it is named, so nobody has to look further in.
+            self.found.push((path.clone(), Reason::Repository));
+            return Ok(true);
         }
-        Ok(folders)
+        all.rewind();
+        while let Some(entry) = all.read() {
+            let entry = entry?;
+            let name = entry.file_name().to_bytes();
+            if matches!(name, b"." | b"..") || !is_folder(folder, &entry)? {
+                continue;
+            }
+            path.push(OsStr::from_bytes(name));
+            let goes_on =
+                self.passed.contains(path.as_os_str().as_bytes()) || self.enter(folder, name, path);
+            path.pop();
+            if !goes_on {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn enter(&mut self, around: &OwnedFd, name: &[u8], path: &mut PathBuf) -> bool {
+        if self.found.len() >= self.most.named {
+            return false;
+        }
+        let goes_on = match path.components().count() > self.most.deep {
+            true => Err(Errno::NAMETOOLONG),
+            false => rustix::fs::openat(around, name, FOLDER, Mode::empty())
+                .and_then(|folder| self.inside(&folder, path)),
+        };
+        goes_on.unwrap_or_else(|error| {
+            // Else it is gone, or something else took its place.
+            if !matches!(error, Errno::NOENT | Errno::NOTDIR | Errno::LOOP) {
+                self.found.push((path.clone(), Reason::Unreadable));
+            }
+            true
+        })
+    }
+}
+
+/// Not every disk says it in the list. One that is gone since is none.
+fn is_folder(around: &OwnedFd, entry: &DirEntry) -> Result<bool> {
+    if entry.file_type() != FileType::Unknown {
+        return Ok(entry.file_type() == FileType::Directory);
+    }
+    match rustix::fs::statat(around, entry.file_name(), AtFlags::SYMLINK_NOFOLLOW) {
+        Err(Errno::NOENT) => Ok(false),
+        stat => Ok(FileType::from_raw_mode(stat?.st_mode) == FileType::Directory),
     }
 }
 

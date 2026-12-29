@@ -483,6 +483,33 @@ fn commit(folder: &Path, note: &str) -> String {
     git(folder, &["rev-parse", "HEAD"]).trim().to_owned()
 }
 
+/// As if what the folder just fetched, or gets from `origin`, came from a server.
+fn as_from_a_server(folder: &Path, local: &Path) {
+    let at = folder.join(".git/FETCH_HEAD");
+    let fetched = fs::read_to_string(&at).unwrap();
+    let local = local.to_str().unwrap();
+    assert!(fetched.contains(local));
+    fs::write(&at, fetched.replace(local, "https://example.com/a")).unwrap();
+    git(
+        folder,
+        &["config", "remote.origin.url", "https://example.com/a"],
+    );
+}
+
+/// Another copy of the owner's repository beside the folder, which is gone afterwards. It is in none of
+/// the saves. Says which commit was made there.
+fn work_in_another_copy(folder: &Path, take: impl Fn(&str)) -> String {
+    let copy = folder.with_file_name("copy");
+    let owner = folder.ancestors().nth(2).unwrap().join("owner");
+    let place = copy.to_str().unwrap();
+    git(&owner, &["clone", "-q", ".", place]);
+    fs::write(copy.join("only-here.txt"), "copy").unwrap();
+    let id = commit(&copy, "Elsewhere");
+    take(place);
+    fs::remove_dir_all(&copy).unwrap();
+    id
+}
+
 /// Commits one after the other, each with its branch, the text of a file and its date.
 fn history(folder: &Path, commits: &[(&str, &str, &str)]) {
     let mut from = git(folder, &["rev-parse", "HEAD"]).trim().to_owned();
@@ -513,6 +540,12 @@ fn what_an_agent_put_aside_in_its_own_git_is_kept_and_named() {
     let write = |folder: &Path, text: &str| fs::write(folder.join("only-here.txt"), text).unwrap();
     let named = |name: &str, reason| (name.to_owned(), reason);
     let stash = || named("the stash of its git", Reason::Stash);
+    let commit_of = |id: &str| {
+        named(
+            &format!("the commit {} of its git", &id[..12]),
+            Reason::Commit,
+        )
+    };
     let put_aside_in = |folder: &Path, file: &str| {
         fs::write(folder.join("a.txt"), "changed").unwrap();
         let id = git(folder, &["stash", "create"]);
@@ -570,6 +603,60 @@ fn what_an_agent_put_aside_in_its_own_git_is_kept_and_named() {
             put_aside_in(folder, "rebase-apply/autostash");
             stash()
         }),
+        ("a branch from another copy on this computer", &|folder| {
+            work_in_another_copy(folder, |copy| {
+                git(folder, &["fetch", "-q", copy, "main:copy"]);
+            });
+            named("the branch copy of its git", Reason::Branch)
+        }),
+        ("a commit from there without a name", &|folder| {
+            let id = work_in_another_copy(folder, |copy| {
+                git(folder, &["fetch", "-q", copy, "main"]);
+            });
+            commit_of(&id)
+        }),
+        ("a remote that is there", &|folder| {
+            work_in_another_copy(folder, |copy| {
+                git(folder, &["remote", "add", "near", copy]);
+                git(folder, &["fetch", "-q", "near"]);
+                fs::remove_file(folder.join(".git/FETCH_HEAD")).unwrap();
+            });
+            named("the branch near/main of its git", Reason::Branch)
+        }),
+        ("a remote that only looks like a server", &|folder| {
+            work_in_another_copy(folder, |copy| {
+                let instead = format!("url.{copy}.insteadOf");
+                git(folder, &["config", &instead, "https://example.com/a"]);
+                git(folder, &["remote", "add", "far", "https://example.com/a"]);
+                git(folder, &["fetch", "-q", "far"]);
+                fs::remove_file(folder.join(".git/FETCH_HEAD")).unwrap();
+            });
+            named("the branch far/main of its git", Reason::Branch)
+        }),
+        ("a rebase of no branch that is not done", &|folder| {
+            git(folder, &["switch", "-q", "--detach"]);
+            write(folder, "one");
+            commit(folder, "One");
+            write(folder, "two");
+            let id = commit(folder, "Two");
+            let stop = "sequence.editor=sed -i.bak 1s/pick/edit/";
+            git(folder, &["-c", stop, "rebase", "-qi", "HEAD~2"]);
+            commit_of(&id)
+        }),
+        (
+            "the same in another work folder, the other way",
+            &|folder| {
+                write(folder, "only here");
+                git(folder, &["add", "--all"]);
+                let new = git(folder, &["write-tree"]);
+                let id = git(folder, &["commit-tree", "-m", "Elsewhere", new.trim()]);
+                git(folder, &["reset", "-q", "--hard"]);
+                let at = folder.join(".git/worktrees/inner/rebase-apply");
+                fs::create_dir_all(&at).unwrap();
+                fs::write(at.join("orig-head"), &id).unwrap();
+                commit_of(&id)
+            },
+        ),
         ("a submodule that was taken out again", &|folder| {
             fs::create_dir_all(folder.join(".git/modules/lib/objects")).unwrap();
             named("the submodules in its git", Reason::Repository)
@@ -586,6 +673,10 @@ fn what_an_agent_put_aside_in_its_own_git_is_kept_and_named() {
         }),
         ("the same, by a clock that is wrong", &|folder| {
             history(folder, &[("orchard", "one", "1 +0000"); 20]);
+            named("the branch orchard of its git", Reason::Branch)
+        }),
+        ("the same, very many commits later", &|folder| {
+            history(folder, &[("orchard", "one", "now"); 20_000]);
             named("the branch orchard of its git", Reason::Branch)
         }),
         ("a branch that went on after git packed it", &|folder| {
@@ -630,20 +721,14 @@ fn what_an_agent_put_aside_in_its_own_git_is_kept_and_named() {
             write(folder, "detached");
             let id = commit(folder, "Detached");
             git(folder, &["switch", "-q", "orchard"]);
-            named(
-                &format!("the commit {} of its git", &id[..12]),
-                Reason::Commit,
-            )
+            commit_of(&id)
         }),
         ("one of another work folder, which is gone", &|folder| {
             git(folder, &["worktree", "add", "-q", "--detach", "inner"]);
             write(&folder.join("inner"), "elsewhere");
             let id = commit(&folder.join("inner"), "Elsewhere");
             fs::remove_dir_all(folder.join("inner")).unwrap();
-            named(
-                &format!("the commit {} of its git", &id[..12]),
-                Reason::Commit,
-            )
+            commit_of(&id)
         }),
         ("a branch whose commit is not there", &|folder| {
             fs::write(folder.join(".git/refs/heads/trial"), "1".repeat(40)).unwrap();
@@ -695,6 +780,27 @@ fn a_git_that_nobody_can_read_is_kept() {
             fs::rename(git.join("refs"), &elsewhere).unwrap();
             symlink(&elsewhere, git.join("refs")).unwrap();
         }),
+        ("folders in folders without an end", &|git| {
+            let deep = ["a"; 100].join("/");
+            fs::create_dir_all(git.join("refs/heads").join(deep)).unwrap();
+        }),
+        ("more folders than anybody has", &|git| {
+            for n in 0..20_001 {
+                let around = ["one", "two"][n % 2];
+                let place = git.join(format!("refs/heads/{around}/{n}"));
+                fs::create_dir_all(place).unwrap();
+            }
+        }),
+        ("commits that are too large together", &|dir| {
+            let folder = dir.parent().unwrap();
+            fs::write(dir.join("long"), "x\n".repeat(2_000_000)).unwrap();
+            for n in 0..17 {
+                git(folder, &["switch", "-qc", &format!("trial-{n}")]);
+                let long = ["--cleanup=verbatim", "--allow-empty", "-qF", ".git/long"];
+                git(folder, &[&["commit"], &long[..]].concat());
+            }
+            git(folder, &["switch", "-q", "orchard"]);
+        }),
         ("a branch without an end", &|git| {
             let file = fs::File::create(git.join("refs/heads/trial")).unwrap();
             file.set_len(1 << 40).unwrap();
@@ -710,7 +816,7 @@ fn a_git_that_nobody_can_read_is_kept() {
         }),
         ("a commit that takes the whole memory", &|dir| {
             let folder = dir.parent().unwrap();
-            fs::write(dir.join("long"), "x\n".repeat(35_000_000)).unwrap();
+            fs::write(dir.join("long"), "x\n".repeat(5_000_000)).unwrap();
             git(folder, &["switch", "-qc", "trial"]);
             let long = ["--cleanup=verbatim", "--allow-empty", "-qF", ".git/long"];
             git(folder, &[&["commit"], &long[..]].concat());
@@ -817,10 +923,13 @@ fn a_git_with_nothing_that_is_not_saved_goes() {
             fs::write(server.join("newer.txt"), "Newer").unwrap();
             commit(&server, "Newer");
             git(&server, &["tag", "v2"]);
-            let server = server.to_str().unwrap();
-            let all = "refs/heads/*:refs/remotes/origin/*";
-            git(folder, &["fetch", "-q", server, all]);
+            git(
+                folder,
+                &["remote", "add", "origin", server.to_str().unwrap()],
+            );
+            git(folder, &["fetch", "-q", "origin"]);
             assert_eq!(git(folder, &["tag"]), "v2\n");
+            as_from_a_server(folder, &server);
             // It names only what the newest fetch brought.
             fs::remove_file(folder.join(".git/FETCH_HEAD")).unwrap();
         }),
@@ -840,6 +949,7 @@ fn a_git_with_nothing_that_is_not_saved_goes() {
             fs::write(server.join("newer.txt"), "Newer").unwrap();
             commit(&server, "Newer");
             git(folder, &["fetch", "-q", server.to_str().unwrap(), "main"]);
+            as_from_a_server(folder, &server);
             git(folder, &["switch", "-q", "--detach", "FETCH_HEAD"]);
             git(folder, &["switch", "-q", "orchard"]);
         }),
@@ -907,7 +1017,11 @@ fn a_damaged_repository_or_another_git_folder_is_named_and_kept() {
         fs::write(folder.join(name).join("hidden"), "Work").unwrap();
     };
     // Named, and the `.git` that makes it so.
-    let mut cases = vec![("inner", None), ("sub/deep", Some("sub/deep/.git"))];
+    let mut cases = vec![
+        ("inner", None),
+        ("sub/deep", Some("sub/deep/.git")),
+        (".git/odd", Some(".git/odd/.git")),
+    ];
     if cfg!(target_os = "linux") {
         cases.extend([("sub", Some("sub/.GIT")), (".GIT", Some(".GIT"))]);
     }

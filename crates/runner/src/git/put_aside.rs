@@ -3,7 +3,7 @@
 //!
 //! What the agent went on from is no loss: the files of the folder come from there, and they are saved. Nor
 //! is what a server has, or what a tool keeps for itself, such as T3 Code under `refs/t3`. Or every folder
-//! would stay.
+//! would stay. A repository in another folder of this computer is no server: it can go as this one does.
 //!
 //! An agent wrote all of this. So its references are read as plain files, behind no link and only so many
 //! bytes together, and git never runs in there. Git reads only the objects, from Orchard's own copy, so no
@@ -20,7 +20,7 @@ use std::{
         unix::ffi::{OsStrExt, OsStringExt},
     },
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rustix::{
@@ -35,16 +35,24 @@ use super::{
 };
 use crate::error::{Result, failed};
 
-/// Of all its lists and logs together. A git that somebody worked in by hand has much less.
+/// Of all its lists, logs and settings together. A git that somebody worked in by hand has much less.
 const BYTES: u64 = 8 * 1024 * 1024;
-/// Branches, tags and commits, but not what a tool keeps for itself.
+/// Branches, tags and commits, but not what a tool keeps for itself. Also what its folders hold together.
 const MOST: usize = 20_000;
+/// Folders in folders of references. Each is opened from the top.
+const DEEP: usize = 64;
 const NAMED: usize = 20;
 /// To go through. Each takes a line of git's answer.
 const COMMITS: usize = 1_000_000;
+/// For everything that git is asked here.
 const LOOK: Duration = Duration::from_secs(60);
-/// A larger commit is none. Git reads each as a whole into the memory.
-const LARGEST: &str = "64m";
+/// A larger commit is none. Git reads each as a whole into the memory, and keeps each that it is asked
+/// about. So it is asked about a few at once, and for a walk only if all together are not too large.
+const LARGEST: &str = "4m";
+const AT_ONCE: usize = 50;
+const TOGETHER: u64 = 64 * 1024 * 1024;
+/// For its table of a million commits.
+const TABLE: &str = "64m";
 
 struct Found {
     name: String,
@@ -88,82 +96,79 @@ impl Project {
         let Some(own) = Own::open(git)? else {
             return Ok(vec![]);
         };
-        let mut marks = read(&own)?;
+        let asks = Asks {
+            project: self,
+            objects: quoted(&git.join("objects")),
+            until: Instant::now() + LOOK,
+        };
+        let mut marks = read(&own, &asks)?;
         let mut names = Vec::new();
         if marks.has_modules {
             names.push(("the submodules in its git".into(), Reason::Repository));
         }
         // Orchard's own copy has it. Mostly nothing is left after this.
-        marks.found = self.not_here(marks.found, |one| Some(&one.id))?;
+        marks.found = asks.not_here(marks.found, |one| Some(&one.id))?;
         let head: Vec<_> = marks.head.take().into_iter().collect();
-        let head = self.not_here(head, |one| Some(&one.id))?.pop();
+        let head = asks.not_here(head, |one| Some(&one.id))?.pop();
         if marks.found.is_empty() && head.is_none() {
             return Ok(names);
         }
 
-        let with_its_objects = || {
-            self.git()
-                .set("core.commitGraph", "false")
-                .env("GIT_ALLOC_LIMIT", LARGEST)
-                .env(
-                    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-                    quoted(&git.join("objects")),
-                )
-        };
-        let peeled = |to: &str, ids: &[&str]| {
-            let ids: Vec<_> = ids.iter().map(|id| format!("{id}{to}")).collect();
-            let ids: Vec<_> = ids.iter().map(String::as_str).collect();
-            names_of(with_its_objects(), &ids)
-        };
         let ids: Vec<_> = marks.found.iter().map(|one| &*one.id).collect();
-        let (commits, trees) = (peeled("^{commit}", &ids)?, peeled("^{tree}", &ids)?);
-        let has_new_files = peeled("^3^{commit}", &ids)?;
-        let each = marks
-            .found
-            .into_iter()
-            .zip(commits)
-            .zip(trees)
-            .zip(has_new_files);
-        let each = each.map(|(((one, commit), tree), new)| Peeled {
-            one,
-            commit,
-            tree,
-            has_new_files: new.is_some(),
-        });
+        let commits = asks.peeled("^{commit}", &ids)?;
+        let trees = asks.peeled("^{tree}", &ids)?;
+        let new_files = asks.peeled("^3^{commit}", &ids)?;
+        let mut together: u64 = commits.iter().flatten().map(|(_, size)| size).sum();
+        let each = marks.found.into_iter().zip(commits).zip(trees);
+        let each = each
+            .zip(new_files)
+            .map(|(((one, commit), tree), new)| Peeled {
+                one,
+                commit: commit.map(|(id, _)| id),
+                tree: tree.map(|(id, _)| id),
+                has_new_files: new.is_some(),
+            });
         // A tag with words of its own is new here, but not the commit that it means.
-        let each = self.not_here(each.collect(), |one| one.commit.as_deref())?;
+        let each = asks.not_here(each.collect(), |one| one.commit.as_deref())?;
 
         let elsewhere: Vec<_> = marks.elsewhere.iter().map(String::as_str).collect();
-        let elsewhere = peeled("^{commit}", &elsewhere)?;
+        let elsewhere = asks.peeled("^{commit}", &elsewhere)?;
         let at = match &head {
-            Some(head) => peeled("^{commit}", &[&head.id])?.pop().flatten(),
+            Some(head) => asks.peeled("^{commit}", &[&head.id])?.pop().flatten(),
             None => None,
         };
+        let past: Vec<_> = elsewhere.into_iter().flatten().chain(at.clone()).collect();
+        together += past.iter().map(|(_, size)| size).sum::<u64>();
+        if together > TOGETHER {
+            return failed("The commits in the git of the folder are too large");
+        }
         // Of all that they lead to, what the files do not come from. Such a commit shows itself.
         let commits = each.iter().filter_map(|one| one.commit.clone());
-        let past = elsewhere.into_iter().flatten().chain(at.clone());
-        let asked = commits.chain(past.map(|id| format!("^{id}")));
-        let asked: String = asked.map(|id| id + "\n").collect();
-        let outside = with_its_objects()
-            .args(["rev-list", "--stdin", &format!("--max-count={COMMITS}")])
-            .run_within(LOOK, asked.as_bytes())?;
-        let outside = String::from_utf8_lossy(&outside).into_owned();
+        let past = past.into_iter().map(|(id, _)| format!("^{id}"));
+        let asked: String = commits.chain(past).map(|id| id + "\n").collect();
+        let outside = asks.with_its_objects(TABLE).args([
+            "rev-list",
+            "--stdin",
+            &format!("--max-count={COMMITS}"),
+        ]);
+        let outside = asks.answer(outside, asked.as_bytes())?;
         let outside: HashSet<_> = outside.lines().collect();
         if outside.len() >= COMMITS {
             return failed("The git of the folder has too many commits");
         }
 
         // What the files were on the way. A branch that came over as one commit is not in the history.
-        let ours = trees_behind(with_its_objects(), last.as_str())?;
-        let mut before = ours.clone();
-        if let Some(at) = &at {
-            before.extend(trees_behind(with_its_objects(), at)?);
-        }
-        before.insert(tree.to_owned());
+        let ours = asks.behind(last.as_str())?;
+        let its = match &at {
+            Some((at, _)) => asks.behind(at)?,
+            None => Behind::default(),
+        };
+        let is_saved =
+            |one: &String| one == tree || ours.trees.contains(one) || its.trees.contains(one);
 
         let lost = |one: &Peeled| {
             let is_outside = one.commit.as_ref().is_none_or(|id| outside.contains(&**id));
-            let is_saved = one.tree.as_ref().is_some_and(|tree| before.contains(tree));
+            let is_saved = one.tree.as_ref().is_some_and(is_saved);
             match one.one.reason {
                 // New files are in a commit of their own. And if there are more, nobody can tell which one
                 // the agent used.
@@ -176,12 +181,14 @@ impl Project {
             .filter(lost)
             .map(|one| (one.one.name, one.one.reason));
         names.extend(lost);
-        if let (Some(head), Some(at)) = (head, &at) {
+        if let (Some(head), Some((at, _))) = (head, &at) {
             // Then the files are still those from before the run, although it made commits.
             let is_unchanged = tree == self.tree(last)?;
-            let its = peeled("^{tree}", &[at])?.pop().flatten();
-            let is_new = its.is_none_or(|its| !ours.contains(&its));
-            if is_unchanged && is_new && self.is_behind(with_its_objects(), last, at)? {
+            let tree = asks.peeled("^{tree}", &[at])?.pop().flatten();
+            let is_new = tree.is_none_or(|(tree, _)| !ours.trees.contains(&tree));
+            // Nobody sees further back than so many.
+            let is_from_there = its.commits.contains(last.as_str()) || its.commits.len() >= MOST;
+            if is_unchanged && is_new && is_from_there {
                 names.push((head.name, head.reason));
             }
         }
@@ -193,14 +200,68 @@ impl Project {
         }
         Ok(names)
     }
+}
+
+/// Orchard's own git, which knows the objects of the folder too if it is asked with them.
+struct Asks<'a> {
+    project: &'a Project,
+    objects: OsString,
+    until: Instant,
+}
+
+/// The newest commits behind one.
+#[derive(Default)]
+struct Behind {
+    commits: HashSet<String>,
+    /// All files of each as one ID.
+    trees: HashSet<String>,
+}
+
+impl Asks<'_> {
+    fn with_its_objects(&self, largest: &str) -> Git {
+        let git = self.project.git().set("core.commitGraph", "false");
+        git.env("GIT_ALLOC_LIMIT", largest)
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &self.objects)
+    }
+
+    fn answer(&self, git: Git, input: &[u8]) -> Result<String> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        let said = git.run_within(left, input)?;
+        Ok(String::from_utf8_lossy(&said).into_owned())
+    }
+
+    /// The full ID of each and how large it is, and nothing for one that is not there.
+    fn names(&self, git: Git, asked: &str) -> Result<Vec<Option<(String, u64)>>> {
+        let git = git.args(["cat-file", "--batch-check=%(objectname) %(objectsize)"]);
+        let said = self.answer(git, asked.as_bytes())?;
+        let one = |line: &str| {
+            let (id, size) = line.split_once(' ').filter(|(id, _)| is_id(id))?;
+            Some((id.to_owned(), size.parse().ok()?))
+        };
+        let all: Vec<_> = said.lines().map(one).collect();
+        match all.len() == asked.lines().count() {
+            true => Ok(all),
+            false => failed("Git did not say which commits it knows"),
+        }
+    }
+
+    /// What each means `to` git, such as the commit of a tag.
+    fn peeled(&self, to: &str, ids: &[&str]) -> Result<Vec<Option<(String, u64)>>> {
+        let mut all = Vec::new();
+        for some in ids.chunks(AT_ONCE) {
+            let asked: String = some.iter().map(|id| format!("{id}{to}\n")).collect();
+            all.extend(self.names(self.with_its_objects(LARGEST), &asked)?);
+        }
+        Ok(all)
+    }
 
     /// Those whose commit is not in Orchard's own copy, or that have none.
     fn not_here<T>(&self, all: Vec<T>, commit: impl Fn(&T) -> Option<&str>) -> Result<Vec<T>> {
-        let asked: Vec<_> = all
+        let lines = all
             .iter()
-            .map(|one| commit(one).unwrap_or("none"))
-            .collect();
-        let known = names_of(self.git(), &asked)?;
+            .map(|one| format!("{}\n", commit(one).unwrap_or("none")));
+        let asked: String = lines.collect();
+        let known = self.names(self.project.git(), &asked)?;
         let all = all.into_iter().zip(known);
         Ok(all
             .filter(|(_, known)| known.is_none())
@@ -208,59 +269,60 @@ impl Project {
             .collect())
     }
 
-    /// Not by `rev-list`, which gives up early if the agent's commits have the date of a wrong clock.
-    fn is_behind(&self, git: Git, last: &Commit, at: &str) -> Result<bool> {
-        let output = git
-            .args(["merge-base", "--is-ancestor", last.as_str(), at])
-            .output_within(LOOK, b"")?;
-        match output.status.code() {
-            Some(0) => Ok(true),
-            Some(1) => Ok(false),
-            _ => failed("Git did not say what the commit of the folder comes from"),
-        }
-    }
-}
-
-/// The files of the newest commits behind this one, each time all of them as one ID.
-fn trees_behind(git: Git, commit: &str) -> Result<HashSet<String>> {
-    let said = git
-        .args([
+    fn behind(&self, commit: &str) -> Result<Behind> {
+        let git = self.with_its_objects(LARGEST).args([
             "rev-list",
             "--format=%T",
             &format!("--max-count={MOST}"),
             commit,
-        ])
-        .run_within(LOOK, b"")?;
-    let said = String::from_utf8_lossy(&said).into_owned();
-    // Before each it says which commit it is of.
-    Ok(said
-        .lines()
-        .filter(|line| is_id(line))
-        .map(str::to_owned)
-        .collect())
+        ]);
+        let mut behind = Behind::default();
+        for line in self.answer(git, b"")?.lines() {
+            match line.strip_prefix("commit ") {
+                Some(id) => behind.commits.insert(id.into()),
+                None => behind.trees.insert(line.into()),
+            };
+        }
+        Ok(behind)
+    }
+
+    /// The remotes that are on a network, by their names. None if a setting can send git elsewhere.
+    fn servers(&self, settings: &str) -> Result<Vec<String>> {
+        let git = self.project.git();
+        // It opens no other file that these name.
+        let git = git.args(["config", "--file", "-", "--list", "--null"]);
+        let mut all = BTreeMap::new();
+        for one in self.answer(git, settings.as_bytes())?.split('\0') {
+            let (key, value) = one.split_once('\n').unwrap_or((one, ""));
+            let of = |kind: &str, ends: [&str; 2]| {
+                let rest = key.strip_prefix(kind)?;
+                ends.iter().find_map(|end| rest.strip_suffix(end))
+            };
+            let base = of("url.", [".insteadof", ".pushinsteadof"]);
+            if key.starts_with("include") || base.is_some_and(|base| !is_on_a_network(base)) {
+                return Ok(vec![]);
+            }
+            if let Some(name) = of("remote.", [".url", ".pushurl"]) {
+                *all.entry(name.to_owned()).or_insert(true) &= is_on_a_network(value);
+            }
+        }
+        let all = all.into_iter().filter(|(_, is_server)| *is_server);
+        Ok(all.map(|(name, _)| name).collect())
+    }
 }
 
-/// The full ID of each, and nothing for one that is not there.
-fn names_of(git: Git, asked: &[&str]) -> Result<Vec<Option<String>>> {
-    if asked.is_empty() {
-        return Ok(vec![]);
-    }
-    let lines: String = asked.iter().map(|one| format!("{one}\n")).collect();
-    let said = git
-        .args(["cat-file", "--batch-check=%(objectname)"])
-        .run_within(LOOK, lines.as_bytes())?;
-    let said = String::from_utf8_lossy(&said).into_owned();
-    let all: Vec<_> = said
-        .lines()
-        .map(|line| is_id(line).then(|| line.to_owned()))
-        .collect();
-    match all.len() == asked.len() {
-        true => Ok(all),
-        false => failed("Git did not say which commits it knows"),
-    }
+/// Git takes `name:path` for another computer, too, if no `/` comes before the colon.
+fn is_on_a_network(from: &str) -> bool {
+    let known = ["https://", "http://", "ssh://", "git://"];
+    let (start, rest) = from.split_once(':').unwrap_or_default();
+    known.iter().any(|kind| from.starts_with(kind))
+        || !start.is_empty()
+            && !start.contains('/')
+            && !rest.starts_with(':')
+            && !rest.starts_with("//")
 }
 
-fn read(own: &Own) -> Result<Marks> {
+fn read(own: &Own, asks: &Asks) -> Result<Marks> {
     // Another way to keep references, which only git can read.
     if own.list("")?.iter().any(|(name, _)| name == "reftable") {
         return failed("The git of the folder keeps its references in another way");
@@ -270,6 +332,14 @@ fn read(own: &Own) -> Result<Marks> {
         ..Marks::default()
     };
     let all = references(own)?;
+    let servers = match all.keys().any(|name| name.starts_with("refs/remotes/")) {
+        true => asks.servers(&own.text("config")?.unwrap_or_default())?,
+        false => vec![],
+    };
+    let is_a_servers = |rest: &str| {
+        let mut names = servers.iter().filter_map(|name| rest.strip_prefix(&**name));
+        names.any(|rest| rest.starts_with('/'))
+    };
     for (reference, id) in &all {
         let mut parts = reference.splitn(3, '/').skip(1);
         let (kind, rest) = (
@@ -284,10 +354,11 @@ fn read(own: &Own) -> Result<Marks> {
             return failed("A reference of the folder's git cannot be read");
         }
         let (name, reason) = match kind {
-            "remotes" => {
+            "remotes" if is_a_servers(rest) => {
                 marks.elsewhere.push(id.clone());
                 continue;
             }
+            "remotes" => (format!("the branch {rest} of its git"), Reason::Branch),
             // Only the newest, and that is enough to keep all of them.
             "stash" => ("the stash of its git".into(), Reason::Stash),
             "heads" => (format!("the branch {rest} of its git"), Reason::Branch),
@@ -301,28 +372,6 @@ fn read(own: &Own) -> Result<Marks> {
         let log = own.text("logs/refs/stash")?.unwrap_or_default();
         marks.stashes = log.lines().count().max(1);
     }
-    // Git did this by itself, and brings them back once the agent ends what it began.
-    for file in [
-        "rebase-merge/autostash",
-        "rebase-apply/autostash",
-        "MERGE_AUTOSTASH",
-    ] {
-        let Some(id) = own.text(file)? else {
-            continue;
-        };
-        let id = id.trim_end().to_owned();
-        if !is_id(&id) {
-            return failed("A stash of the folder's git cannot be read");
-        }
-        marks.stashes += 1;
-        let (name, reason) = ("the stash of its git".into(), Reason::Stash);
-        marks.found.push(Found { name, reason, id });
-    }
-    let fetched = own.text("FETCH_HEAD")?.unwrap_or_default();
-    let fetched = fetched.lines().filter_map(|line| line.get(..40));
-    marks
-        .elsewhere
-        .extend(fetched.filter(|id| is_id(id)).map(str::to_owned));
 
     let Some(at) = own.text("HEAD")? else {
         return failed("The git of the folder says nowhere where it stands");
@@ -338,8 +387,30 @@ fn read(own: &Own) -> Result<Marks> {
         None if is_id(at) => Some(of_no_branch(at)),
         None => return failed("The git of the folder does not say where it stands"),
     };
-    let left = left_behind(own)?;
-    marks.found.extend(left.iter().map(|id| of_no_branch(id)));
+
+    let mut left = Vec::new();
+    for line in own.text("FETCH_HEAD")?.unwrap_or_default().lines() {
+        let Some((id, of)) = line.split_once('\t').filter(|(id, _)| is_id(id)) else {
+            return failed("What the folder's git fetched cannot be read");
+        };
+        let of = of.rsplit(['\t', ' ']).next().unwrap_or_default();
+        match is_on_a_network(of) {
+            true => marks.elsewhere.push(id.into()),
+            false => left.push(id.to_owned()),
+        }
+    }
+    let others = own.list("worktrees")?.into_iter();
+    let others = others.map(|(name, _)| Path::new("worktrees").join(name));
+    for at in [PathBuf::new()].into_iter().chain(others) {
+        left_behind(own, &at, &mut left, &mut marks)?;
+    }
+    left.sort_unstable();
+    left.dedup();
+    // It has a better name already.
+    let named = marks.found.iter().chain(&marks.head);
+    let named: HashSet<_> = named.map(|one| one.id.clone()).collect();
+    let left = left.iter().filter(|id| !named.contains(*id));
+    marks.found.extend(left.map(|id| of_no_branch(id)));
     match marks.found.len().max(marks.elsewhere.len()) > MOST {
         true => failed("The git of the folder has too many references"),
         false => Ok(marks),
@@ -378,6 +449,9 @@ fn references(own: &Own) -> Result<BTreeMap<String, String>> {
     let mut open: Vec<_> = KINDS.map(PathBuf::from).into();
     let mut files = vec![PathBuf::from("refs/stash")];
     while let Some(folder) = open.pop() {
+        if folder.components().count() > DEEP {
+            return failed("The folders of the references are too deep");
+        }
         for (name, kind) in own.list(&folder)? {
             let place = folder.join(name);
             match kind == FileType::Directory {
@@ -386,9 +460,6 @@ fn references(own: &Own) -> Result<BTreeMap<String, String>> {
                 false if place.extension() == Some(OsStr::new("lock")) => {}
                 false => files.push(place),
             }
-        }
-        if files.len() + open.len() > MOST {
-            return failed("The git of the folder has too many references");
         }
     }
     for file in files {
@@ -400,45 +471,61 @@ fn references(own: &Own) -> Result<BTreeMap<String, String>> {
     Ok(all)
 }
 
-/// Commits of no branch that the agent went away from. Only the log of each work folder names them. One
-/// that was replaced, such as by `--amend`, is no loss and is not among them.
-fn left_behind(own: &Own) -> Result<Vec<String>> {
-    let mut commits = Vec::new();
-    let others = own.list("worktrees")?.into_iter();
-    let others = others.map(|(name, _)| Path::new("worktrees").join(name));
-    for at in [PathBuf::new()].into_iter().chain(others) {
-        let log = own.text(at.join("logs/HEAD"))?.unwrap_or_default();
-        for line in log.lines() {
-            let Some((ids, what)) = line.split_once('\t') else {
-                continue;
-            };
-            let from = what.strip_prefix("checkout: moving from ");
-            let from = from.and_then(|rest| rest.split(' ').next());
-            // Else it is the name of a branch, which is still there or was deleted on purpose.
-            let id = ids.split(' ').next().filter(|id| is_id(id));
-            if let (true, Some(id)) = (from.is_some_and(is_id), id) {
-                commits.push(id.to_owned());
-            }
-        }
-        // The files of another work folder are not those that were saved.
-        if !at.as_os_str().is_empty()
-            && let Some(head) = own.text(at.join("HEAD"))?
-            && is_id(head.trim_end())
-        {
-            commits.push(head.trim_end().to_owned());
+/// What a work folder of this git, whose files are `at` this place, holds of its own. That is what git put
+/// aside by itself and brings back once the agent ends what it began, and commits of no branch. Only the
+/// log names those that the agent went away from. One that was replaced, such as by `--amend`, is no loss
+/// and is not among them.
+fn left_behind(own: &Own, at: &Path, left: &mut Vec<String>, marks: &mut Marks) -> Result<()> {
+    let id_in = |file: &str| match own.text(at.join(file))? {
+        Some(id) if is_id(id.trim_end()) => Ok(Some(id.trim_end().to_owned())),
+        Some(_) => failed("What the folder's git put aside cannot be read"),
+        None => Ok(None),
+    };
+    for file in [
+        "rebase-merge/autostash",
+        "rebase-apply/autostash",
+        "MERGE_AUTOSTASH",
+    ] {
+        if let Some(id) = id_in(file)? {
+            marks.stashes += 1;
+            let (name, reason) = ("the stash of its git".into(), Reason::Stash);
+            marks.found.push(Found { name, reason, id });
         }
     }
-    commits.sort_unstable();
-    commits.dedup();
-    Ok(commits)
+    // What a rebase replaces. Until it ended, nobody knows if it does.
+    left.extend(id_in("rebase-merge/orig-head")?);
+    left.extend(id_in("rebase-apply/orig-head")?);
+
+    let log = own.text(at.join("logs/HEAD"))?.unwrap_or_default();
+    for line in log.lines() {
+        let Some((ids, what)) = line.split_once('\t') else {
+            continue;
+        };
+        let from = what.strip_prefix("checkout: moving from ");
+        let from = from.and_then(|rest| rest.split(' ').next());
+        // Else it is the name of a branch, which is still there or was deleted on purpose.
+        let id = ids.split(' ').next().filter(|id| is_id(id));
+        if let (true, Some(id)) = (from.is_some_and(is_id), id) {
+            left.push(id.to_owned());
+        }
+    }
+    // The files of another work folder are not those that were saved.
+    if !at.as_os_str().is_empty()
+        && let Some(head) = own.text(at.join("HEAD"))?
+        && is_id(head.trim_end())
+    {
+        left.push(head.trim_end().to_owned());
+    }
+    Ok(())
 }
 
 /// The git of a run's folder, as files. Each step of a path is opened by itself, so that no link is
 /// followed.
 struct Own {
     git: OwnedFd,
-    /// So many bytes it still reads.
+    /// So many bytes it still reads, and so many entries of its folders.
     left: Cell<u64>,
+    entries: Cell<usize>,
 }
 
 impl Own {
@@ -449,7 +536,8 @@ impl Own {
             git => git.map_err(io::Error::from)?,
         };
         let left = Cell::new(BYTES);
-        let own = Self { git, left };
+        let entries = Cell::new(MOST);
+        let own = Self { git, left, entries };
         match own.folder(Path::new("objects"))? {
             Some(_) => Ok(Some(own)),
             None => failed("The git of the folder has no objects"),
@@ -479,9 +567,10 @@ impl Own {
             if matches!(name, b"." | b"..") {
                 continue;
             }
-            if all.len() > MOST {
-                return failed("A folder in the git of the folder has too many entries");
-            }
+            let Some(left) = self.entries.get().checked_sub(1) else {
+                return failed("The folders in the git of the folder have too many entries");
+            };
+            self.entries.set(left);
             // Not every disk says it above.
             let kind = match entry.file_type() {
                 FileType::Unknown => {
