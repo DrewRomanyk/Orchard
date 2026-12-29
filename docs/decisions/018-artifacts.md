@@ -55,6 +55,8 @@ The owner chooses for each project and action: only me, the Lead, the worker of 
 
 An agent that has nothing to do ends its run and says which news it waits for, by the number of the reading that it saw. The end of a wait is one more reason to start for [decision 003](003-dispatch.md), and no permission. It never starts an agent on a Claude plan.
 
+**An old answer ends no wait** (2026-12-29, [the rules](../../contracts/artifact/README.md#an-old-answer)). Orchard numbers its own looks, and that says nothing about how old an answer is. The order comes from the time that the source itself gives for its last change, in the same answer. The history of commits cannot give it, because a push back to an earlier commit is a real change and looks the same. Two prices: after an hour of older answers only, the state is taken without news, or a source whose clock went back would stand still for ever. And a type whose source gives no time ends no wait by news about another version, so an agent can wait until its deadline although everything passed. That is better than one that goes on with checks that nobody ran.
+
 A wait always ends: with news, after its deadline, or because nobody can look any more. The page says which it was.
 
 ## Merged is not live

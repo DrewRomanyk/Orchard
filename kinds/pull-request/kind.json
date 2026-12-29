@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "orchard/pull-request",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "title": "Pull request",
   "icon": "pull_request",
   "description": "A pull request on github.com or on the GitHub of a company: its checks, reviews, conversations and what it builds on.",

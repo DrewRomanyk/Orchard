@@ -1287,6 +1287,7 @@ async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result
         look: row.try_get("kept")?,
         reading: Reading {
             version: row.try_get("version")?,
+            source_at: None,
             fields: match readable {
                 true => values(row.try_get("fields")?)?,
                 false => Values::new(),

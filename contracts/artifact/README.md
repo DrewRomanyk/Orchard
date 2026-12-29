@@ -94,6 +94,7 @@ A look answers with **everything that is so now**. It keeps no notes and reports
 ```
 
 - **`version`** names the state that an action and an approval are about, such as the head commit. If it changes, a waiting question of an action is out of date. Take it from this artifact and from what it refers to, and not from its neighbours. If two switches in a file share a version, each change of one refuses the owner's tap on the other. While your program writes, it still has to protect the whole file. A version that is shared all the same misleads nobody: a question is out of date too early, and [no rule](#who-may-trigger-it) acts because of it.
+- **`changedAt`** is when the source itself last changed the artifact, such as `updatedAt` of a pull request. Leave it out if the source does not say that, and never fill it with the time of your look. It has to go up with each change of `version`, also with one that brings an earlier version back. With it Orchard knows [an old answer](#an-old-answer).
 - **`entries` are the newest ones, 200 at most.** If there are older ones, say `"more": true`. So a busy artifact never gets too large to read. If none of them is one that Orchard knows, some may be missing in between, and the page and the agent read that.
 - **Entries have no gap.** Nothing that is newer than the oldest one may be missing. If you have to leave some out, leave out the oldest.
 - **If the source has no reliable order,** such as remarks that people write anywhere in a file, nobody can say which ones are the oldest. Then leave out none: with more than 200, say `unknown` and why. `more` would hide a new one.
@@ -106,6 +107,18 @@ A look answers with **everything that is so now**. It keeps no notes and reports
 - **If the first look says `gone`,** such as a file that was moved right after `find`, the artifact stays linked. Its ID stands in place of the title, the task hears `gone`, and no action can happen. Once it can be read, that is its first reading.
 
 **Each artifact stands for itself.** An answer that does not fit makes only that one unknown. If the whole program fails, Orchard asks about each one alone. Looks at one artifact come one after the other, so an older reading never replaces a newer one.
+
+### An old answer
+
+A source with several copies of its data can answer with an older state after a newer one. The checks that passed for the commit before would then look like those of the new one.
+
+| `changedAt` | What Orchard does |
+|---|---|
+| **Earlier than before** | It refuses the whole answer. The last reading stays, nothing is news, no wait ends and no action happens. The page says why. If nothing newer comes for an hour, the clock of the source went back. Then Orchard takes the state as a first reading, which wakes nobody. |
+| Later than before | It is a new state, also if somebody pushed an earlier commit again. |
+| **Missing, or the same time with another version** | Nobody can say which one is newer. It becomes the reading all the same. News about a `perVersion` field of that version ends no wait, and comes once for each version and value. So "the checks passed" never lets an agent go on for the wrong version. What changes later at the same version is news as always. |
+
+**So give `changedAt` if a field is `perVersion` and the source has it.** Otherwise a wait goes on if the checks of a new version had ended before the first look at it.
 
 **Orchard sees what is different between two looks, and nothing in between.** If a switch goes off and on again within a minute, nobody hears of it. If that matters, make it an entry, because those stay.
 
@@ -130,7 +143,7 @@ For a step from a field, that field has to mean the same thing each time. If it 
 
 A **closed** field can hold no words of others, so it goes to an agent as a fact, also if a stranger caused it. The others are words of others. `null`, or no value, says that nobody knows it now. Then the last known value stays for the comparison, so a source that fails for a moment makes no news. If "there is none" is news as well, give the field a value for it, such as `none`.
 
-`perVersion` is for what is about one version, such as a test. With a new version it starts as unknown, so a test that fails again is news again.
+`perVersion` is for what is about one version, such as a test. With a new version it starts as unknown, so a test that fails again is news again. Whether that ends a wait [depends on `changedAt`](#an-old-answer).
 
 A closed field can decide whether an action happens by itself, so let it say no more than you know. `approvals` counts only those of people who may approve, and not of everybody who has an account.
 

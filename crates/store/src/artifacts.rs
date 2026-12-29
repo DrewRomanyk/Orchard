@@ -375,6 +375,13 @@ impl Store {
             why_since: before.try_get("why_since")?,
             row: before,
         };
+        let refused = match seen {
+            Seen::Reading(now_read) if before.refuses(kind, now_read, now)? => {
+                Some(Seen::Unknown(OLDER, None))
+            }
+            _ => None,
+        };
+        let seen = refused.unwrap_or(seen);
         let (reading, all, own) = match seen {
             Seen::Reading(now_read) => {
                 keep_reading(&mut tx, space, id, &before, kind, now_read, now).await?
@@ -480,7 +487,28 @@ struct Before {
     why_since: Option<i64>,
 }
 
+const OLDER: &str = "Its source answered with an older state than before, so the last one stays.";
+
 impl Before {
+    /// An older state than the last one moves nothing. If there is no other one for an hour, the clock
+    /// of the source went back, and then its state is taken without news.
+    fn refuses(&self, kind: &OfKind, look: &Look, now: i64) -> Result<bool> {
+        Ok(self.digest == kind.digest && self.is_after(look)? && !self.only_older_for_long(now)?)
+    }
+
+    fn is_after(&self, look: &Look) -> Result<bool> {
+        let known = Known {
+            source_at: self.row.try_get("source_at")?,
+            ..Known::default()
+        };
+        Ok(known.is_after(&look.reading))
+    }
+
+    fn only_older_for_long(&self, now: i64) -> Result<bool> {
+        Ok(self.row.try_get::<Option<&str>, _>("why")? == Some(OLDER)
+            && (self.why_since).is_some_and(|since| since + UNREADABLE <= now))
+    }
+
     /// When the look began that is kept now.
     fn began(&self, now: i64) -> Result<i64> {
         Ok(self
@@ -506,12 +534,14 @@ async fn keep_reading(
         true => None,
         false => Some(Known {
             version: before.version.clone(),
+            source_at: row.try_get("source_at")?,
             fields: before.known.clone(),
             entries: texts(tx, space, id).await?,
             none_of_more: row.try_get("none_of_more")?,
         }),
     };
-    let anew = !first && before.digest != kind.digest;
+    let other_files = !first && before.digest != kind.digest;
+    let anew = other_files || !first && before.is_after(look)?;
     let events: Vec<Event> = kind.events.iter().map(|one| one.event.clone()).collect();
     let reading = &look.reading;
     let (next, mut news) = Known::compare(known.as_ref(), anew, &kind.fields, &events, reading);
@@ -551,7 +581,7 @@ async fn keep_reading(
         known=?7, more=?8, data=?9, digest=?10, read_at=?11, not_before=NULL, gone=0, why=NULL,
         why_since=NULL, changed_at=iif(reading=?4,changed_at,?11),
         began_again=iif(?12,?11,began_again), none_of_more=?13, place=?16, place_before=?17,
-        parts=?18, contains=?19
+        parts=?18, contains=?19, source_at=?20
         WHERE space=?14 AND id=?15",
     )
     .bind(&look.title)
@@ -565,7 +595,7 @@ async fn keep_reading(
     .bind(&look.data)
     .bind(&kind.digest)
     .bind(now)
-    .bind(anew)
+    .bind(other_files)
     .bind(next.none_of_more)
     .bind(space)
     .bind(id)
@@ -573,12 +603,39 @@ async fn keep_reading(
     .bind(place.before)
     .bind(parts)
     .bind(contains)
+    .bind(next.source_at)
     .execute(&mut *tx)
     .await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;
-    Ok((number, news, own))
+    let mut new = vec![];
+    for one in news {
+        if !one.unclear || !was_told(tx, (space, id), &reading.version, &one).await? {
+            new.push(one);
+        }
+    }
+    Ok((number, new, own))
+}
+
+/// The same about the same version.
+async fn was_told(
+    tx: &mut SqliteConnection,
+    (space, id): (&str, &str),
+    version: &str,
+    one: &News,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM artifact_news WHERE space=? AND artifact=? AND event=?
+            AND version=? AND is_now IS ?)",
+    )
+    .bind(space)
+    .bind(id)
+    .bind(&one.event)
+    .bind(version)
+    .bind(one.is.as_ref().map(value_json))
+    .fetch_one(tx)
+    .await
 }
 
 /// What Orchard did since the last reading, in that order. Each counts for one reading only.
@@ -731,7 +788,7 @@ async fn tell(
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
-    let older = entry.is_some_and(|entry| entry.older);
+    let older = one.unclear || entry.is_some_and(|entry| entry.older);
     sqlx::query(
         "INSERT INTO artifact_news(space,seq,artifact,event,says,reading,version,at,closed,was,
             is_now,edited,older,action,entry,sort,text,about,by_id,by_name,written_at,link,place,reply_to)

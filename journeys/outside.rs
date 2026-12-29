@@ -40,6 +40,8 @@ pub struct Letter {
     pub contains: Option<Vec<(&'static str, Contains)>>,
     /// Where it lies, if anybody said so.
     pub place: Option<&'static str>,
+    /// When it was last changed, if its source says that.
+    pub at: Option<i64>,
 }
 
 impl Letter {
@@ -77,6 +79,7 @@ impl Letter {
             acts_as: None,
             reading: Reading {
                 version: format!("draft-{}", self.draft),
+                source_at: self.at,
                 fields: (fields.into_iter())
                     .map(|(name, value)| (name.to_owned(), value))
                     .collect(),

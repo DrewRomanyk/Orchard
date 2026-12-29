@@ -488,6 +488,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     place_before TEXT,
     parts TEXT CHECK (json_valid(parts)),
     contains TEXT CHECK (json_valid(contains)),
+    source_at INTEGER,
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
@@ -543,7 +544,7 @@ CREATE TABLE IF NOT EXISTS artifact_news (
     place TEXT,
     reply_to TEXT,
     edited INTEGER NOT NULL CHECK (edited IN (0, 1)),
-    -- The entry is about an older version, so it ends no wait.
+    -- The entry is about an older version, or nobody knows if this version is newer. It ends no wait.
     older INTEGER NOT NULL CHECK (older IN (0, 1)),
     action TEXT,
     request TEXT CHECK (json_valid(request)),

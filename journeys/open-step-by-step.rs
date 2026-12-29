@@ -546,6 +546,7 @@ fn look(
         acts_as: None,
         reading: Reading {
             version,
+            source_at: None,
             fields: fields
                 .into_iter()
                 .map(|(name, value)| (name.into(), value))

@@ -251,6 +251,7 @@ impl World {
             acts_as: None,
             reading: Reading {
                 version,
+                source_at: None,
                 fields: fields.map(|(name, is)| (name.to_owned(), text(is))).into(),
                 entries: vec![],
                 more: false,

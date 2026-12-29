@@ -144,6 +144,8 @@ pub type Values = BTreeMap<String, Value>;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reading {
     pub version: String,
+    /// When its source last changed it, in milliseconds, if the source says so.
+    pub source_at: Option<i64>,
     pub fields: Values,
     pub entries: Vec<Entry>,
     /// There are older entries than these.
@@ -360,6 +362,8 @@ pub struct Signed {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Known {
     pub version: String,
+    /// The last time that its source gave for a change of it.
+    pub source_at: Option<i64>,
     /// The last value of each field that anybody knew.
     pub fields: Values,
     /// The text of every entry that was ever read.
@@ -376,6 +380,9 @@ pub struct News {
     pub was: Option<Value>,
     pub is: Option<Value>,
     pub entry: Option<OfEntry>,
+    /// It is about one version only, and nobody knows if that one is newer than the last. It wakes
+    /// nobody and is told once.
+    pub unclear: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -387,6 +394,17 @@ pub struct OfEntry {
 }
 
 impl Known {
+    /// Whether its source now says how it was before this. That is no push back to an earlier version,
+    /// because a change that brings an old version again is a new change.
+    pub fn is_after(&self, now: &Reading) -> bool {
+        matches!((self.source_at, now.source_at), (Some(last), Some(at)) if at < last)
+    }
+
+    /// Two changes can have the same time, so that alone orders nothing.
+    fn is_surely_before(&self, now: &Reading) -> bool {
+        matches!((self.source_at, now.source_at), (Some(last), Some(at)) if last < at)
+    }
+
     /// The next one to remember, and what is different. Without one before, the reading is only the
     /// state. `anew` says the same because the files of the kind changed. Its entries stay known.
     pub fn compare(
@@ -399,8 +417,10 @@ impl Known {
         let compared = before.filter(|_| !anew);
         let of_old = |name: &str| compared.and_then(|known| known.fields.get(name));
         let moved = before.is_some_and(|known| known.version != now.version);
+        let unclear = moved && !before.is_some_and(|known| known.is_surely_before(now));
         let mut next = Self {
             version: now.version.clone(),
+            source_at: now.source_at.or(compared.and_then(|known| known.source_at)),
             fields: Values::new(),
             entries: before
                 .map(|known| known.entries.clone())
@@ -441,6 +461,8 @@ impl Known {
                     was,
                     is: Some(value),
                     entry: None,
+                    unclear: unclear
+                        && (fields.iter()).any(|field| field.name == name && field.per_version),
                 })
             };
             let one = match &event.when {
@@ -467,6 +489,7 @@ impl Known {
                                 edited: text.is_some(),
                                 older: (entry.about.as_ref()).is_some_and(|v| *v != now.version),
                             }),
+                            unclear: false,
                         })
                     }));
                     None
@@ -492,6 +515,7 @@ impl News {
             was: None,
             is: None,
             entry: None,
+            unclear: false,
         }
     }
 }

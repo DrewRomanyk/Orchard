@@ -57,6 +57,7 @@ fn reading(json: &Json) -> Reading {
     let entries = json["entries"].as_object().into_iter().flatten();
     Reading {
         version: text(&json["version"]),
+        source_at: json["changedAt"].as_i64(),
         fields: values(&json["fields"]),
         entries: entries
             .map(|(id, one)| Entry {
@@ -80,6 +81,7 @@ fn in_words(news: &News) -> String {
         words.extend(entry.edited.then(|| "edited".into()));
         words.extend(entry.older.then(|| "older".into()));
     }
+    words.extend(news.unclear.then(|| "unclear".into()));
     words.extend((!news.closed).then(|| "held".into()));
     words.join(" ")
 }
@@ -95,6 +97,10 @@ fn two_looks_make_the_news_that_the_contract_says() {
         let mut news = vec![];
         for look in case["looks"].as_array().unwrap() {
             let (now, anew) = (reading(look), look["newStart"] == true);
+            if !anew && known.as_ref().is_some_and(|known| known.is_after(&now)) {
+                news = vec![];
+                continue;
+            }
             let (next, brought) = Known::compare(known.as_ref(), anew, &fields, &events, &now);
             (known, news) = (Some(next), brought);
         }
