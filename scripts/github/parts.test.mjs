@@ -424,7 +424,7 @@ test("all of trunk waits only while a check of a pull request finds no computer,
 });
 
 test("all of trunk takes few of GitHub's places at once and a check may take all, by the one line that counts them", () => {
-  const copy = mkdtempSync(path(tmpdir(), "places-")), here = pathToFileURL(`${copy}/scripts/github/`);
+  const copy = realpathSync(mkdtempSync(path(tmpdir(), "places-"))), here = pathToFileURL(`${copy}/scripts/github/`);
   try {
     cpSync(new URL("..", import.meta.url), path(copy, "scripts"), { recursive: true });
     writeFileSync(path(copy, "scripts/check.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync(process.argv.at(-1), ${JSON.stringify(JSON.stringify(plan))});`);
