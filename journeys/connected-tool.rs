@@ -898,7 +898,7 @@ fn a_connected_tool_leaves_a_draft_only_if_it_may() {
             draft(&project, &"\u{200b}".repeat(30)),
             "The title has 240 characters",
         ),
-        (design, "The brief has 160000 characters"),
+        (design, "The design has 160000 characters"),
     ] {
         let (status, why) = leave(&run, &new_id(), &longer);
         assert!(

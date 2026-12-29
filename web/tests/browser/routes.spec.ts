@@ -113,6 +113,8 @@ for (const [which, addresses] of Object.entries(ADDRESSES)) {
         const opens = async () => {
           await expect(page.locator("h1").filter({ visible: true })).toHaveText(test.info().project.name === "phone" ? panel ?? heading : heading);
           if (panel && test.info().project.name !== "phone") await expect(page.getByRole("complementary").getByRole("heading", { name: panel }).first()).toBeVisible();
+          // Whoever hears the page knows the panel by its name.
+          if (panel === "Brief" && test.info().project.name !== "phone") await expect(page.getByRole("complementary", { name: panel, exact: true })).toBeVisible();
           await expect((await sidebar(page)).locator("[aria-current]:not([href*='panel='])")).toHaveText(place ? [new RegExp(`^${place}`)] : []);
         };
         await page.goto(orchard.url + address);

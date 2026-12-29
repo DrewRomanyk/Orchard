@@ -3,7 +3,7 @@ import type { LastRun } from "../talk/models.ts";
 import { counts, outside } from "./points.ts";
 import { tabOf } from "./tabs.ts";
 import { isLast, wayOf, type WayStep } from "./way.ts";
-import { currentTry, isRunning } from "./words.ts";
+import { currentTry, isRunning, UNNAMED } from "./words.ts";
 
 /** One step in a phase of the timeline. What a workflow calls a phase, one run of an agent with its result, is a step here. */
 export interface PhaseStep {
@@ -64,8 +64,6 @@ function byPhase<Step extends { partOf?: string }>(steps: Step[]): Step[][] {
   return groups;
 }
 
-/** What a phase of a flat list is called. */
-const UNNAMED = "Build";
 const nameOf = (task: Task, group: Phase[]): string => group[0]!.partOf ?? (task.review ? "Review" : UNNAMED);
 
 /** The steps of its phase that this step shares an agent with, and so a thread. Alone, if it has an agent of its own. */

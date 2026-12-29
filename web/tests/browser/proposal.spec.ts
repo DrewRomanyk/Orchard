@@ -55,7 +55,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     for (const one of [format, kept, button]) for (const words of ["Pack", "may change files", "Ships behind", "Why:"]) await expect(one).not.toContainText(words);
     await expect(button).not.toContainText("where the button goes on a phone");
     await expect(button).toContainText("Nothing of it starts. Its brief stays a draft, and you approve that later.");
-    await button.getByText("Whole brief", { exact: true }).click();
+    await button.getByText("All about it", { exact: true }).click();
     await expect(button).toContainText("The draft of its brief");
     await expect(button).toContainText("where the button goes on a phone");
 
@@ -162,7 +162,7 @@ test("each line says when it starts, and the tap holds if somebody else signed i
   await expect(line(page, "Export button")).toContainText(/Only Review starts by itself, with.*Codex chooses the model/);
   // What is over holds nothing back, so only the brief still has it.
   await expect(line(page, "Write a month as CSV")).toContainText("That is so already.");
-  await line(page, "Write a month as CSV").getByText("Whole brief", { exact: true }).click();
+  await line(page, "Write a month as CSV").getByText("All about it", { exact: true }).click();
   await expect(line(page, "Write a month as CSV")).not.toContainText("That is so already.");
   await details(decide(page));
   const when = decide(page).getByRole("definition").getByRole("listitem").filter({ hasText: /^“/ });
@@ -434,7 +434,7 @@ test("a tap rests on the flag and the branch that are on screen", async ({ page,
   const [, , button] = mock.proposes().tasks;
   const list = mock.proposes({ tasks: [{ ...button!, waits: button!.waits.slice(1) }], flags: [{ taskId: "t-late", flag: "late-saves" }] });
   await orchard.open(AT);
-  await line(page, "Export button").getByText("Whole brief", { exact: true }).click();
+  await line(page, "Export button").getByText("All about it", { exact: true }).click();
   await expect(line(page, "Export button")).toContainText("Its flag is late-saves.");
   list.flags = [{ taskId: "t-late" }];
   mock.project("prj-orchard").base = "main";
