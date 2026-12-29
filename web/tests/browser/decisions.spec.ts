@@ -1445,6 +1445,7 @@ test("signing out reaches every tab, and the next session starts empty", async (
   await other.close();
 });
 
+const NOT_SURE = "Orchard did not answer, so you may still be signed in. Try again.";
 test("a tap at Sign out counts while the page still loads, and says it if Orchard does not answer", async ({ page, orchard }) => {
   await orchard.open("settings");
   let arrives = () => {};
@@ -1454,8 +1455,24 @@ test("a tap at Sign out counts while the page still loads, and says it if Orchar
   const out = page.getByRole("button", { name: "Sign out" });
   await page.route("**/api/session", (route) => route.request().method() === "DELETE" ? route.abort() : route.continue());
   await out.click();
-  await expect(page.getByText("Orchard did not answer, so you may still be signed in. Try again.")).toBeVisible();
+  await expect(page.getByText(NOT_SURE)).toBeVisible();
+  // Also wherever the owner has gone meanwhile.
   await page.unroute("**/api/session");
+  let fails = () => {};
+  const failed = new Promise<void>((done) => (fails = done));
+  await page.route("**/api/session", async (route) => { if (route.request().method() !== "DELETE") return route.continue(); await failed; await route.abort(); });
+  await out.click();
+  await expect(page.getByRole("button", { name: "Signing out…" })).toBeVisible();
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  await expect(page.getByRole("button", { name: "Signing out…" })).toHaveCount(0);
+  await page.goto(`${orchard.url}#/settings`);
+  await expect(page.getByRole("button", { name: "Signing out…" })).toBeVisible();
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  await expect(page.getByText(NOT_SURE)).toHaveCount(0);
+  fails();
+  await expect(page.getByText(NOT_SURE)).toBeVisible();
+  await page.unroute("**/api/session");
+  await page.goto(`${orchard.url}#/settings`);
   await out.click();
   await expect(page.getByLabel("One-time code")).toBeVisible();
   arrives();

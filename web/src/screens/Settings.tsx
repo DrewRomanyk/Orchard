@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useContext, useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Project } from "../api/types.ts";
@@ -10,13 +10,14 @@ import { Glyph, NeedsNumber, Sign } from "../frame/Glyph.tsx";
 import { groupColor, isQuiet, type State } from "../frame/state.ts";
 import { useWork } from "../frame/Sidebar.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
+import { writesElsewhere } from "../ui/focus.ts";
 import { toSettings } from "../ui/groups.ts";
-import { Summary, Title, Wait } from "../ui/parts.tsx";
+import { Place, Summary, Title, Wait } from "../ui/parts.tsx";
 import { ProjectLine, ProjectName } from "../ui/project.tsx";
 import { href, NEW, promptAt } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { askToNotify, sendTest, usePermission } from "../ui/teller.ts";
-import { useHost, useRead, useStatus } from "../ui/use.ts";
+import { useHost, useRead, useStatus, VoiceContext } from "../ui/use.ts";
 import { clock, stateWord, usualHours } from "../ui/words.ts";
 import { AccountsSection } from "./Accounts.tsx";
 import { ArchivedProjects } from "./Archived.tsx";
@@ -279,19 +280,24 @@ const HEADING = "font-sans text-xl font-bold tracking-tight";
 
 const NONE = new URLSearchParams();
 
-/** Once it worked, the page to sign in takes the place of everything here. */
+/** Once it worked, the page to sign in takes the place of everything here. If not, the owner hears of it wherever they are by then. */
 function SignOut() {
   const host = useHost();
-  const [is, set] = useState<{ goes?: boolean; why?: string }>({});
+  const { troubles } = useContext(VoiceContext);
+  const goes = useSyncExternalStore(host.subscribe, host.isLeaving);
+  const place = useId();
   const tap = async () => {
-    set({ goes: true });
+    troubles.set(undefined);
+    const [from, had] = [location.hash, document.activeElement];
     const outcome = await host.signOut();
-    set(outcome.kind === "refused" ? { why: outcome.refusal.message } : outcome.kind === "unknown" ? { why: "Orchard did not answer, so you may still be signed in. Try again." } : {});
+    const text = outcome.kind === "refused" ? outcome.refusal.message : outcome.kind === "unknown" ? "Orchard did not answer, so you may still be signed in. Try again." : undefined;
+    const stayed = location.hash === from;
+    if (text) troubles.set({ text, places: stayed ? [place] : [], focus: stayed && !writesElsewhere(had), at: place });
   };
   return (
     <>
-      <Button variant="outline" aria-disabled={is.goes} onClick={() => void (is.goes || tap())}>{is.goes ? "Signing out…" : "Sign out"}</Button>
-      <div role="alert" className="basis-full">{is.why !== undefined && <p className="text-sm text-destructive"><Inert text={is.why} /></p>}</div>
+      <Button variant="outline" aria-disabled={goes} onClick={() => void (goes || tap())}>{goes ? "Signing out…" : "Sign out"}</Button>
+      <div className="basis-full empty:hidden"><Place id={place} /></div>
     </>
   );
 }
