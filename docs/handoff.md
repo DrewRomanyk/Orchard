@@ -20,7 +20,7 @@ As of December 29, 2026, in the middle of version 6. For whoever goes on here ne
 | Who decides, initiatives, threads, reviews of a pull request of somebody else | Built, with their pages. A review is copied by hand, nothing is sent. |
 | [Artifacts](decisions/018-artifacts.md): pull requests, deployments, flags, tickets, Slack threads | Built. Jira and Slack were only tried against stand-ins. |
 | Paid by use | The real tools worked against a stand-in gateway. Only Linux holds a run to its gateway. |
-| Agents through a plugin | [On the way out](https://github.com/DrewRomanyk/Orchard/issues/285). Those for T3 Code and Omnigent are gone, so no agent works without a sandbox any more, and Orchard shares no server for agents with others. |
+| Agents through a plugin | [On the way out](https://github.com/DrewRomanyk/Orchard/issues/285). Those for T3 Code and Omnigent are gone, so nothing that comes along starts an agent without a sandbox any more, and Orchard shares no server for agents with others. |
 | Updates | There is a copy before each upgrade, and `orchard go-back`. |
 
 ## New in version 6, and not walked through by a person
