@@ -26,6 +26,8 @@ product = json.loads((PLACE / "product.json").read_text())
 ask = json.loads(sys.stdin.readline())
 with (PLACE / "calls").open("a") as calls:
     calls.write(ask["call"] + "\n")
+with (PLACE / "when").open("a") as when:
+    when.write(f"{ask['call']} {int(time.time() * 1000)}\n")
 files = Path(ask.get("files", "/nowhere"))
 UNKNOWN = {"left": "unknown", "because": "detached", "why": "A program can have left the thread"}
 
@@ -161,6 +163,9 @@ def picture():
     ]
     ended = bool(said) and said[-1]["kind"] == "finished"
     said = [line for line in said if line["kind"] != "finished"]
+    if "parting" in product and not alive:
+        # So Orchard gets this line with the news of the end, and no earlier.
+        said.append({"kind": "said", "text": product["parting"]})
     lines = [{"kind": one["kind"], "text": one["text"][:4000], "sent": False} for one in said]
     # One look brings at most 200 of them.
     to = min(place + 200, len(lines))
@@ -302,6 +307,22 @@ impl Workshop {
             assert!(began.elapsed().as_secs() < 40, "never said: {words}\n{log}");
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// How long after the news that the agent ended the Host made its next such call, by the times that
+    /// the Host and the plugin wrote down. It changes nothing how late this test comes to ask.
+    fn called_after(&self, parting: &str, call: &str) -> Duration {
+        let at = format!(
+            "SELECT '' || CAST(unixepoch(at, 'subsec') * 1000 AS INTEGER) FROM log_lines
+            WHERE text='{parting}' ORDER BY at"
+        );
+        let at: u64 = self.place.rows(&at)[0].parse().unwrap();
+        let when = fs::read_to_string(self.place.path("when")).unwrap();
+        let mut times = (when.lines().filter_map(|line| line.split_once(' ')))
+            .filter(|(its, _)| *its == call)
+            .map(|(_, time)| time.parse::<u64>().unwrap());
+        let next = times.find(|time| *time > at);
+        Duration::from_millis(next.expect("it calls once more") - at)
     }
 
     /// What the task says about Orchard not seeing the agent.
@@ -504,7 +525,9 @@ fn has_no_token(log: &str) {
 
 #[test]
 fn a_phase_is_built_through_a_plugin_and_accepted() {
-    let mut shop = Workshop::new("yes", WORKS);
+    let parting = "It left the workshop.";
+    let product = json!({ "proves": "yes", "parting": parting });
+    let mut shop = Workshop::like(&product, WORKS);
     shop.host.stop();
     shop.host = Orchard::start_as(&shop.place, REAL_LIMITS);
     let is_ready = |plugin: &Value| !plugin["accounts"][0].is_null();
@@ -529,15 +552,11 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     shop.host
         .tap(&format!("/api/accounts/{account}/budget"), &budget);
     // Its lines come about once a second, so they can be later than its result.
-    shop.until_said(&task, "I am done.");
-    let last_line = Instant::now();
+    shop.until_said(&task, parting);
     shop.host.accept(&task, "Implement", false);
-    assert_eq!(shop.starts(), 1);
     shop.until_clean();
-    assert!(
-        last_line.elapsed().as_secs() >= 4,
-        "no time for a last call"
-    );
+    let stopped = shop.called_after(parting, "stop");
+    assert!(stopped.as_secs() >= 4, "no time for a last call: {stopped:?}");
     // Nothing follows now, and each line is there once.
     let log = shop.log(&task);
     assert_eq!(log.matches("I read the brief.").count(), 1, "{log}");
@@ -546,6 +565,8 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     has_no_token(&log);
     // Nobody tapped again.
     shop.host.until_status(&task, "Verify", "result");
+    let began = shop.called_after(parting, "go");
+    assert!(began > stopped, "it began beside the last calls: {began:?}");
     assert_eq!(shop.starts(), 2);
     shop.host.stop();
 }
