@@ -387,6 +387,9 @@ pub enum Failure {
     Refusal,
     /// The connection or the provider failed, after the tool's own retries.
     Connection,
+    /// The tool's own settings changed between Orchard's look and its start, so no agent began. This says
+    /// nothing against the conversation, and the next try looks again.
+    Changed,
     Unknown,
 }
 
@@ -416,7 +419,6 @@ pub struct Heard {
     pub text: String,
 }
 
-/// Turns one tool's output into log lines and an ending. Lines arrive without their line break.
 /// The owner's, for an agent at work.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnerWords {
@@ -439,6 +441,7 @@ pub enum Became {
     Refused(String),
 }
 
+/// Turns one tool's output into log lines and an ending. Lines arrive without their line break.
 pub trait Reader: Send {
     fn line(&mut self, stream: Stream, line: &[u8]) -> Vec<LogLine>;
     /// The model that the last line named, if that is news. Only what the tool itself says counts.

@@ -3,6 +3,8 @@
 //! real Codex is tried against a server in the place of its model. Without Codex that test says so.
 #![cfg_attr(on_a_mac_too, doc = "Codex may be missing on the other computer")]
 
+#[path = "common/app_server.rs"]
+mod app_server;
 #[path = "common/model.rs"]
 mod model;
 #[path = "common/written_program.rs"]
@@ -17,8 +19,9 @@ use std::{
 
 use model::{answered_by, in_place_of_a_model};
 use orchard_runner::{
-    Adapter, Antigravity, Assignment, ByUse, Claude, Codex, Conversation, McpCommand, Name, Person,
-    Reader, RunFolder, StandIn, Stream, TokenCommand, Toolbox,
+    Adapter, Antigravity, Assignment, ByUse, Claude, Codex, Conversation, Ending, Exit, Failure,
+    LogLine, McpCommand, Name, Person, Reader, RunFolder, StandIn, Stream, Talks, TokenCommand,
+    Toolbox,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -420,6 +423,56 @@ fn codex_says_who_is_signed_in_and_which_model_a_conversation_had() {
     );
 }
 
+/// Whatever Codex does not say, or says in another way, keeps the way of running that Orchard knows.
+#[test]
+fn a_codex_that_does_not_say_all_of_this_hears_nothing() {
+    let settings = json!({ "result": { "layers": [] } });
+    let feature = json!({ "name": "shell_tool", "defaultEnabled": true });
+    let features = json!({ "result": { "data": [feature], "nextCursor": null } });
+    let status = |word: &str| json!({ "result": { "status": word } });
+    let error = json!({ "error": { "message": "unknown method" } });
+    let talks = |answers: [&Value; 3]| {
+        let place = Place::new();
+        let lines: Vec<String> = (2..)
+            .zip(answers)
+            .map(|(id, answer)| {
+                let mut answer = answer.clone();
+                answer["id"] = id.into();
+                format!("echo '{answer}'")
+            })
+            .collect();
+        let script = format!(
+            "read -r hello; echo '{{\"id\":1,\"result\":{{}}}}'; read -r begin\n{}\ncat",
+            lines.join("\n")
+        );
+        let codex = Codex {
+            program: place.program(&script),
+            by_use: Some(by_use("http://127.0.0.1:1".into())),
+        };
+        let on = place.assignment(1, "Go", Some(place.kept(None, false)));
+        match codex.talks(&on).unwrap() {
+            Talks::Yes(..) => None,
+            Talks::No(why) => Some(why),
+        }
+    };
+    assert_eq!(talks([&settings, &features, &status("disabled")]), None);
+    for word in ["connecting", "connected", "errored", "something new"] {
+        let why = talks([&settings, &features, &status(word)]).unwrap();
+        assert!(why.contains("another device"), "{word}: {why}");
+    }
+    let nothing = json!({ "result": {} });
+    for answers in [
+        [&error, &features, &status("disabled")],
+        [&settings, &error, &status("disabled")],
+        [&settings, &features, &error],
+        [&nothing, &features, &status("disabled")],
+        [&settings, &nothing, &status("disabled")],
+        [&settings, &features, &nothing],
+    ] {
+        assert!(talks(answers).is_some(), "{answers:?}");
+    }
+}
+
 #[test]
 fn codex_removes_one_conversation_and_never_another() {
     let place = Place::new();
@@ -442,11 +495,17 @@ fn codex_removes_one_conversation_and_never_another() {
     assert_eq!(forget(&there, "exit 0", Some("--all")), (false, vec![]));
 
     // The run ended before anybody heard the ID.
-    let list = |folder: &Path, id: &str| json!({ "id": id, "cwd": folder });
+    let list = |folder: &Path, id: &str, source: &str, who: Option<&str>| json!({ "id": id, "cwd": folder, "source": source, "originator": who });
     let listed = |all: Value| json!({ "result": { "data": all } });
-    let elsewhere = list(&place.root.join("work-2"), OTHER);
-    let found = listed(json!([elsewhere, list(&folder, ONE)]));
-    assert_eq!(forget(&found, "exit 0", None), (true, its));
+    for (source, who) in [("exec", Some("codex_exec")), ("vscode", Some("orchard"))] {
+        let elsewhere = list(&place.root.join("work-2"), OTHER, source, who);
+        // The owner opened the folder with a Codex of their own.
+        let owners = list(&folder, OTHER, "vscode", Some("codex_vscode"));
+        let found = listed(json!([elsewhere, owners, list(&folder, ONE, source, who)]));
+        assert_eq!(forget(&found, "exit 0", None), (true, its.clone()));
+    }
+    let whose = listed(json!([list(&folder, ONE, "vscode", None)]));
+    assert_eq!(forget(&whose, "exit 0", None), (false, vec![]));
     assert_eq!(forget(&listed(json!([])), "exit 0", None), (true, vec![]));
     let refused = json!({ "error": { "message": "no" } });
     assert_eq!(forget(&refused, "exit 0", None), (false, vec![]));
@@ -539,8 +598,19 @@ fn what_orchard_answered_is_told_as_the_tool_printed_it() {
     );
 }
 
-fn run(codex: &Codex, assignment: &Assignment) -> (Output, Box<dyn Reader>, Vec<String>) {
-    let launch = codex.prepare(assignment).unwrap();
+/// The two ways in which Orchard runs Codex.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Way {
+    Exec,
+    Talks,
+}
+use Way::{Exec, Talks as Talking};
+
+fn run(way: Way, codex: &Codex, on: &Assignment) -> (Output, Box<dyn Reader>, Vec<String>) {
+    if way == Talking {
+        return talks(codex, on, "orchard");
+    }
+    let launch = codex.prepare(on).unwrap();
     let output = Command::new(launch.program)
         .args(launch.args)
         .env_clear()
@@ -550,23 +620,58 @@ fn run(codex: &Codex, assignment: &Assignment) -> (Output, Box<dyn Reader>, Vec<
         .output()
         .unwrap();
     let mut reader = codex.reader();
-    let mut got = Vec::new();
-    for line in output.stdout.split(|byte| *byte == b'\n') {
-        let lines = reader.line(Stream::Out, line);
-        got.extend(lines.iter().filter_map(|line| reader.heard(line)));
-    }
-    let briefs = got.into_iter().filter(|got| got.tool == "get_brief");
-    (output, reader, briefs.map(|got| got.text).collect())
+    let lines = output.stdout.split(|byte| *byte == b'\n');
+    let lines: Vec<_> = lines
+        .flat_map(|line| reader.line(Stream::Out, line))
+        .collect();
+    let briefs = briefs(&*reader, &lines);
+    (output, reader, briefs)
+}
+
+fn talks(codex: &Codex, on: &Assignment, named: &str) -> (Output, Box<dyn Reader>, Vec<String>) {
+    let (launch, mut reader) = match codex.talks(on).unwrap() {
+        Talks::Yes(launch, reader) => (launch, reader),
+        Talks::No(why) => panic!("{why}"),
+    };
+    let (output, lines) = app_server::talk(launch, &mut *reader, named);
+    let briefs = briefs(&*reader, &lines);
+    (output, reader, briefs)
+}
+
+fn briefs(reader: &dyn Reader, lines: &[LogLine]) -> Vec<String> {
+    let got = lines.iter().filter_map(|line| reader.heard(line));
+    let briefs = got.filter(|got| got.tool == "get_brief");
+    briefs.map(|got| got.text).collect()
+}
+
+fn ending(output: &Output, reader: &mut dyn Reader) -> Ending {
+    reader.end(Exit {
+        code: output.status.code(),
+        signal: None,
+    })
 }
 
 /// Codex promises none of this: that a run without a terminal keeps its conversation, that a later one
-/// goes on with it in another folder with another token, and what happens to one that is missing.
+/// goes on with it in another folder with another token, and what happens to one that is missing. Which
+/// way a run takes can change from one to the next.
 #[test]
 fn the_real_codex_goes_on_with_a_conversation_in_another_folder() {
     if on_path("codex").is_none() {
         println!("Not tried: Codex is not installed.");
         return;
     }
+    for (first, then) in [
+        (Exec, Exec),
+        (Talking, Talking),
+        (Exec, Talking),
+        (Talking, Exec),
+    ] {
+        goes_on(first, then);
+    }
+}
+
+fn goes_on(first: Way, then: Way) {
+    let ways = format!("{first:?}, then {then:?}");
     let place = Place::new();
     let (address, asked) = in_place_of_a_model(|body| {
         let input = body["input"].as_array().unwrap();
@@ -583,39 +688,47 @@ fn the_real_codex_goes_on_with_a_conversation_in_another_folder() {
         ..Codex::installed(&env::var("PATH").unwrap())
     };
     let begins = place.assignment(1, "THE FIRST TASK", Some(place.kept(None, false)));
-    let (output, mut reader, briefs) = run(&codex, &begins);
-    assert!(output.status.success(), "{output:?}");
+    let (output, mut reader, briefs) = run(first, &codex, &begins);
+    assert!(output.status.success(), "{ways}: {output:?}");
     let id = reader.conversation().expect("it named its conversation");
     assert!(!reader.did_nothing());
+    assert_eq!(ending(&output, &mut *reader), Ending::Finished, "{ways}");
     assert_eq!(briefs, ["The bells are blue."]);
     let kept = place.kept(Some(&id), true);
     let before = asked.try_iter().count();
     assert_eq!(before, 2);
 
     let goes_on = place.assignment(2, "ONLY WHAT IS NEW", Some(kept));
-    let (output, mut reader, _) = run(&codex, &goes_on);
-    assert!(output.status.success(), "{output:?}");
+    let (output, mut reader, _) = run(then, &codex, &goes_on);
+    assert!(output.status.success(), "{ways}: {output:?}");
     assert_eq!(reader.conversation().as_ref(), Some(&id), "it is the same");
     let requests: Vec<Value> = asked.try_iter().collect();
     let [request] = &requests[..] else {
-        panic!("it went on with one request: {requests:#?}");
+        panic!("{ways}: it went on with one request: {requests:#?}");
     };
     let input = request["input"].to_string();
     for known in ["THE FIRST TASK", "The bells are blue.", "ONLY WHAT IS NEW"] {
-        assert!(input.contains(known), "{known}: {input}");
+        assert!(input.contains(known), "{ways}, {known}: {input}");
     }
     assert!(input.contains(goes_on.folder.to_str().unwrap()), "{input}");
+    assert!(!request.to_string().contains("spawn_agent"), "{ways}");
     // Orchard's tools got the new token.
     let log = fs::read_to_string(place.root.join("asked")).unwrap();
     assert!(log.contains("token token-2"), "{log}");
 
     // One that is not there fails before any model hears of it.
     let gone = place.assignment(3, "Go on", Some(place.kept(Some(OTHER), true)));
-    let (output, reader, _) = run(&codex, &gone);
-    assert!(
-        !output.status.success() && reader.did_nothing(),
-        "{output:?}"
+    let (output, mut reader, _) = run(then, &codex, &gone);
+    assert!(reader.did_nothing(), "{ways}: {output:?}");
+    let ended = ending(&output, &mut *reader);
+    let could_not = matches!(
+        &ended,
+        Ending::Failed {
+            failure: Failure::Unknown,
+            ..
+        }
     );
+    assert!(could_not, "{ways}: {ended:?}");
     assert_eq!(asked.try_iter().count(), 0);
 
     // This is how one goes that Codex keeps beside the owner's.
@@ -628,6 +741,42 @@ fn the_real_codex_goes_on_with_a_conversation_in_another_folder() {
     assert!(!delete().status.success(), "it fails also if it is gone");
 }
 
+/// Codex keeps them beside the owner's, and a run can end before anybody heard the ID.
+#[test]
+fn the_real_codex_finds_what_orchard_began_in_a_folder_and_nothing_of_others() {
+    let Some(program) = on_path("codex") else {
+        println!("Not tried: Codex is not installed.");
+        return;
+    };
+    let place = Place::new();
+    let (address, _asked) = in_place_of_a_model(|_| {
+        json!({ "type": "message", "id": "m", "role": "assistant",
+            "content": [{ "type": "output_text", "text": "Done" }] })
+    });
+    let codex = Codex {
+        by_use: Some(by_use(address)),
+        ..Codex::installed(&env::var("PATH").unwrap())
+    };
+    let on = place.assignment(1, "Go", Some(place.kept(None, false)));
+    let began = |named: &str| talks(&codex, &on, named).1.conversation().unwrap();
+    let (owners, ours) = (began("codex_vscode"), began("orchard"));
+    let by_exec = run(Exec, &codex, &on).1.conversation().unwrap();
+    // Asked as for an account whose conversations Codex keeps beside the owner's.
+    let there = Codex {
+        program: place.program(&format!(
+            "CODEX_HOME=\"{}\" exec \"{}\" \"$@\"",
+            place.home().display(),
+            program.display()
+        )),
+        by_use: None,
+    };
+    let is_there = |id: &str| there.model_of(&place.kept(Some(id), true)).is_some();
+    assert!(is_there(&owners) && is_there(&ours) && is_there(&by_exec));
+    there.forget(&place.kept(None, false), &on.folder).unwrap();
+    assert!(!is_there(&ours) && !is_there(&by_exec));
+    assert!(is_there(&owners), "Orchard did not begin that one");
+}
+
 /// Whichever answers is up to the service, each time anew. If its name stayed with the conversation, a
 /// later run would ask for it by name, and nobody chose it.
 #[test]
@@ -636,6 +785,12 @@ fn the_real_codex_keeps_the_model_that_was_asked_for() {
         println!("Not tried: Codex is not installed.");
         return;
     };
+    for way in [Exec, Talking] {
+        keeps_the_model(way, &program);
+    }
+}
+
+fn keeps_the_model(way: Way, program: &Path) {
     let place = Place::new();
     let (address, asked) = answered_by("gpt-6-other", |_| {
         json!({ "type": "message", "id": "m", "role": "assistant",
@@ -646,11 +801,12 @@ fn the_real_codex_keeps_the_model_that_was_asked_for() {
         ..Codex::installed(&env::var("PATH").unwrap())
     };
     let begins = place.assignment(1, "Go", Some(place.kept(None, false)));
-    let (output, mut reader, _) = run(&codex, &begins);
+    let (output, mut reader, _) = run(way, &codex, &begins);
     assert!(output.status.success(), "{output:?}");
     let said = String::from_utf8_lossy(&output.stdout);
-    let rerouted = format!("model rerouted: {MODEL} -> gpt-6-other");
-    assert!(said.contains(&rerouted), "{said}");
+    assert!(said.contains("rerouted"), "{said}");
+    let answered = reader.answered().unwrap();
+    assert!(format!("{answered:?}").contains("gpt-6-other"));
     let id = reader.conversation().unwrap();
 
     // Asked as for an account whose conversations Codex keeps beside the owner's.
@@ -666,7 +822,7 @@ fn the_real_codex_keeps_the_model_that_was_asked_for() {
     .model_of(&place.kept(Some(&id), true));
     assert_eq!(had.as_deref(), Some(MODEL));
     let goes_on = place.assignment(2, "Go on", Some(place.kept(Some(&id), true)));
-    assert!(run(&codex, &goes_on).0.status.success());
+    assert!(run(way, &codex, &goes_on).0.status.success());
     let models: Vec<_> = asked.try_iter().map(|body| body["model"].clone()).collect();
     assert_eq!(models, [MODEL, MODEL]);
 }

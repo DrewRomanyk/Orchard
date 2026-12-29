@@ -1606,14 +1606,7 @@ impl Orchard {
                 sure,
                 detail,
             } => {
-                let reason = match failure {
-                    Failure::UsageLimit { .. } => Because::Limit,
-                    Failure::SignedOut => Because::SignedOut,
-                    Failure::PermissionDenied => Because::NotAllowed,
-                    Failure::Refusal => Because::Refused,
-                    Failure::Connection => Because::Connection,
-                    Failure::Unknown => Because::Crashed,
-                };
+                let reason = reason_of(&failure);
                 let (detail, limit) = self.failure(worker, failure, sure, &detail).await;
                 End {
                     ending: Ending::Failed,
@@ -2123,6 +2116,18 @@ impl Whose {
     }
 }
 
+/// After `Connection` the same agent goes on. After `Crashed` that is not certain, see `begin_anew`.
+fn reason_of(failure: &Failure) -> Because {
+    match failure {
+        Failure::UsageLimit { .. } => Because::Limit,
+        Failure::SignedOut => Because::SignedOut,
+        Failure::PermissionDenied => Because::NotAllowed,
+        Failure::Refusal => Because::Refused,
+        Failure::Connection | Failure::Changed => Because::Connection,
+        Failure::Unknown => Because::Crashed,
+    }
+}
+
 /// What went wrong, what the owner can do, and the tool's own words. `until` is when a limit resets,
 /// if the tool gave a time.
 fn explained(failure: &Failure, until: &str, sure: bool, whose: &Whose, said: &str) -> String {
@@ -2166,7 +2171,7 @@ fn explained(failure: &Failure, until: &str, sure: bool, whose: &Whose, said: &s
             "The provider could not be reached or was too busy".into(),
             "That often passes, so try again later.".into(),
         ),
-        Failure::Unknown => return sentence(said),
+        Failure::Changed | Failure::Unknown => return sentence(said),
     };
     let what = match sure {
         true => what,
@@ -2510,6 +2515,13 @@ fn a_failure_says_what_helps_and_keeps_the_words_of_the_tool() {
     ] {
         assert_eq!(explained(&failure, "23:08", sure, whose, said), expected);
     }
+}
+
+/// Else another agent would take the place of one whose conversation is fine.
+#[test]
+fn settings_that_changed_say_nothing_against_the_conversation() {
+    assert_eq!(reason_of(&Failure::Changed), Because::Connection);
+    assert_eq!(reason_of(&Failure::Unknown), Because::Crashed);
 }
 
 #[test]
