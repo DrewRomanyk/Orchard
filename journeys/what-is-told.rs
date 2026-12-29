@@ -2104,16 +2104,13 @@ fn tap_a_first_lead(left: &mut Vec<taps::Tap>) {
     orchard.stop();
 }
 
-/// The owner accepts a brief, an agent designs, and the owner writes a design of their own after it.
+/// The owner accepts a brief, stops the agent that designs, and writes the design by hand. That agent
+/// saves nothing, so nothing of its own comes between two answers to the same tap.
 fn tap_a_design(left: &mut Vec<taps::Tap>) {
     const WORKFLOW: &str = "engineering/build-a-change";
     const DESIGNS: &str = "Draft the design";
     let place = Place::new();
-    place.script(
-        "draft-the-design",
-        "call write_design {\"after\": 1, \"text\": \"One switch.\"}\n\
-        call finish_phase {\"summary\": \"One switch\", \"gaps\": []}\nfinish\n",
-    );
+    place.script("draft-the-design", "hang\n");
     let orchard = Orchard::start(&place);
     let mut taps = Taps {
         orchard: &orchard,
@@ -2127,12 +2124,17 @@ fn tap_a_design(left: &mut Vec<taps::Tap>) {
     let (path, mut brief) = accepting(&task);
     brief["startsItself"] = starts_itself(&orchard, &task, DESIGNS);
     taps.tap("POST /api/tasks/:id/accept-brief", &path, &brief);
-    let done = orchard.until_status(id, DESIGNS, "done");
-    assert_eq!(done["designing"]["accepted"]["number"], 1);
+    let works = orchard.until_status(id, DESIGNS, "working");
+    assert_eq!(works["designing"]["accepted"]["number"], 1);
+    let designs = phase(&works, DESIGNS);
+    assert_eq!(designs["run"]["generation"], 1, "sent twice, it began once");
+    let stop = format!("/api/phases/{}/stop", text(&designs["id"]));
+    orchard.tap(&stop, &json!({ "generation": 1 }));
+    orchard.until_status(id, DESIGNS, "stopped");
     let path = format!("/api/tasks/{id}/design");
-    let own = json!({ "text": "Two switches.", "after": 2, "isDesign": true, "accepted": 1 });
+    let own = json!({ "text": "Two switches.", "after": 1, "isDesign": true, "accepted": 1 });
     let task = taps.tap("POST /api/tasks/:id/design", &path, &own);
-    assert_eq!(task["designing"]["design"]["number"], 3);
+    assert_eq!(task["designing"]["design"]["number"], 2);
     *left = taps.left;
     orchard.stop();
 }
