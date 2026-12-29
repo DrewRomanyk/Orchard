@@ -21,8 +21,12 @@ export const coveredBy = ({ state, description }) => state !== "success" ? [] : 
 export const hasRepeated = (status) => status?.state === "success" && /^Passed (the quick check|only what the changes need)(, all of [a-z, ]+)?:/.test(status.description);
 /** Of `main` only the whole says that it is good. A branch whose head is a commit of it can pass there with less. */
 export const PASSED_THE_WHOLE = "Passed the whole";
+/** The status of a whole run of `main` on GitHub's computers. It has a name of its own, so that it never replaces what the owner's computer said of the same commit. */
+export const AT_GITHUB = "Linux at GitHub";
+/** Both that run the whole of `main`. */
+export const WHOLES = ["Linux", AT_GITHUB];
 /** The last result among the statuses of a commit, the newest first. Whoever checks it once more takes none away before that has one too. */
-export const lastLinux = statuses => statuses.find(one => one.context === "Linux" && ["success", "failure"].includes(one.state));
+export const lastLinux = (statuses, context = "Linux") => statuses.find(one => one.context === context && ["success", "failure"].includes(one.state));
 /** How the status of `main` begins if each test that failed passed in all tries. Any other failure is real. */
 export const ONLY_BY_CHANCE = "Red by chance only";
 

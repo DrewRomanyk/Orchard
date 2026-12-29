@@ -4,20 +4,25 @@
 //   node scripts/github/parts.mjs run <part>    runs one of them, such as rust:2/5
 //   node scripts/github/parts.mjs pack          puts what Cargo built into one file, for the parts that only run it
 //   node scripts/github/parts.mjs unpack
-//   node scripts/github/parts.mjs join          the result of all, written to the commit as the status `Linux`
+//   node scripts/github/parts.mjs join          the result of all, written to the commit as the status `Linux`, or `Linux at GitHub` for all of `main`
+//   node scripts/github/parts.mjs wait          before all of `main` begins: waits while a check of a pull request finds no computer
+//   node scripts/github/parts.mjs chance        leaves what failed by chance for merge.mjs, as checks.mjs does
 //
 // Only `join` may say that a check passed. It goes by the plan: a part that is missing, was cut or ran another commit is no
 // pass, and neither is a test that no part ran. docs/decisions/005-join.md says why.
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { setTimeout as pause } from "node:timers/promises";
 import { join as path } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CHANCE } from "../chance-issues.mjs";
+import { verdict } from "../chance.mjs";
 import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
 import { outside } from "../lane.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
 import { TRUNK } from "../trunk.mjs";
-import { saysNoTest } from "../what-ran.mjs";
+import { AT_GITHUB, hidden, ONLY_BY_CHANCE, saysNoTest } from "../what-ran.mjs";
 import { choose, judge } from "./checks.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -37,7 +42,9 @@ export function partsOf({ steps }) {
     return Array.from({ length: of }, (_, at) => ({ kind, at: at + 1, of }));
   });
   const names = some => some.map(sayPart);
-  return { build: names(all.filter(one => one.kind === "build")), behind: names(all.filter(one => ["rust", "host"].includes(one.kind))), alone: names(all.filter(one => !["build", "rust", "host"].includes(one.kind))) };
+  // For all of `main` not every part gets a computer at once, and the longest must not begin last.
+  const behind = ["host", "rust"].flatMap(kind => all.filter(one => one.kind === kind)), others = all.filter(one => !["build", "rust", "host"].includes(one.kind));
+  return { build: names(all.filter(one => one.kind === "build")), behind: names(behind), alone: names(others.toSorted((a, b) => (b.kind === "pages") - (a.kind === "pages"))) };
 }
 
 const unique = some => [...new Set(some)];
@@ -113,9 +120,12 @@ export function joined({ plan, told, seconds, what }) {
     .filter((one, at, all) => one.name !== "Web: build the page" || one.is !== "pass" || all.findIndex(other => other.name === one.name) === at)
     .map(one => ({ ...one, name: one.from.of > 1 && isDivided(one.name) ? `${one.name}, ${one.from.at} of ${one.from.of}` : one.name, took: one.took ?? " ".repeat(8) }));
   const missed = unique(told.flatMap(one => one.repeated.missed)), brought = unique(told.flatMap(one => one.repeated.all));
+  // Each part tried its own failures again, but only all together are more than a few by chance, see chance.mjs. A quick check tries none.
+  const failures = told.flatMap(one => one.failures ?? []), says = verdict(failures, [], told.flatMap(one => one.unnamed ?? []));
   const without = unsure(told), guarded = plan.guarded.filter(one => !without.includes(one)), leftOut = unique([...told.flatMap(one => one.leftOut), ...told.flatMap(one => one.steps).flatMap(skippedIn)]);
   return [
     ...all.filter(one => one.is !== "not run").map(one => `\n== ${one.name}: ${one.command}\n${one.said}\n${one.is} ${one.took}  ${one.name}`),
+    ...(says ? [`\n${says}`] : []),
     `\nWhat ran: ${what}, ${seconds.toFixed(1)} s:`,
     ...all.map(one => `${one.is.padEnd(7)} ${one.took}  ${one.name}`),
     ...(brought.length > 0 ? [`\nRepeated: ${brought.length - missed.length} of ${brought.length} new and changed tests${missed.length > 0 ? `. Not repeated: ${missed.slice(0, 20).join(", ")}${missed.length > 20 ? ` and ${missed.length - 20} more` : ""}` : ""}`] : []),
@@ -134,7 +144,9 @@ export function result({ plan, told, commit, seconds, what }) {
   const said = judge({ code: isRed ? 1 : 0, log, runs: what });
   const missing = unsure(told).filter(one => plan.guarded.includes(one));
   if (said.state === "success" && missing.length > 0) said.title += `. Not all that guards ${missing.join(", ")} can run here`;
-  return wrong.length > 0 ? { ...said, text: `Besides: ${wrong.join("; ")}\n\n${said.text}` } : said;
+  if (wrong.length === 0) return said;
+  // Nobody knows what the missing part would have said, so this is never red by chance only.
+  return { ...said, ...(said.title.startsWith(ONLY_BY_CHANCE) && { title: `Failed, and ${wrong[0]}` }), text: `Besides: ${wrong.join("; ")}\n\n${said.text}` };
 }
 
 const { SHA: commit, RUNNER_TEMP: temporary = "", GITHUB_REPOSITORY: repository } = process.env;
@@ -204,18 +216,52 @@ async function join() {
   await quietly(() => console.log(cut(`${title}.\nCommit ${commit}.\n\n${text}`, 60_000)));
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `~~~~~~~~\n${cut(`${title}.\n\n${text}`, 30_000).replaceAll("~~~~~~~~", "~~~~~~~")}\n~~~~~~~~\n`);
   if (state !== "success") process.exitCode = 1;
+  const { pull_request: pull } = event();
   // GitHub gives a fork no right to write here, whatever its workflow asks for. So no green mark may stand there either.
-  if (event().pull_request.head.repo?.full_name !== repository) {
+  if (pull && pull.head.repo?.full_name !== repository) {
     console.log("This comes from a fork, so its result stands only here and nobody can merge by it. Who may write to this repository can push the branch here.");
     return process.exitCode = 1;
   }
-  execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", `context=Linux`, "-f", `state=${state}`, "-f", `description=${cut(title, 139)}`,
+  execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", `context=${pull ? "Linux" : AT_GITHUB}`, "-f", `state=${state}`, "-f", `description=${cut(title, 139)}`,
     "-f", `target_url=${process.env.GITHUB_SERVER_URL}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`], { stdio: "inherit", timeout: 60_000 });
-  appendFileSync(process.env.GITHUB_OUTPUT, "said=yes\n");
+  appendFileSync(process.env.GITHUB_OUTPUT, `said=yes\nchance=${!pull && byChance(names.map(read)).length > 0 ? "yes" : "no"}\n`);
+}
+
+/** As checks.mjs leaves them: those that passed in all tries and count all the same. */
+const byChance = told => told.filter(one => one.commit === commit).flatMap(one => one.failures ?? []).filter(one => one.is === "held");
+/** In a job of its own, because no job that checks a pull request may write this. */
+function chance() {
+  const again = byChance(readdirSync(TOLD).filter(one => one !== "plan.json").map(name => JSON.parse(readFileSync(path(TOLD, name), "utf8"))));
+  if (again.length === 0) return;
+  execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${CHANCE}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
+    "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/merge.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again, "again")}`], { stdio: "inherit", timeout: 60_000 });
+}
+
+/** Minutes that all of `main` lets pull requests go first. After that it begins anyway, or with many of them it never would. */
+const POLITE = 10;
+/** How many checks of pull requests have a job that found no computer yet. One that still waits for another job is not in GitHub's list. */
+const waiting = () => {
+  const ask = (what, jq) => execFileSync("gh", ["api", `repos/${repository}/actions/${what}`, "--jq", jq], { encoding: "utf8", timeout: 60_000 }).split("\n").filter(Boolean);
+  return ask("workflows/github.yml/runs?event=pull_request&per_page=50", '.workflow_runs[] | select(.status != "completed") | .id')
+    .filter(id => ask(`runs/${id}/jobs?per_page=100`, '.jobs[] | select(.status == "queued") | .id').length > 0).length;
+};
+/** GitHub gives places in the order of asking. So whoever can wait has to do that before it asks. */
+async function wait() {
+  for (const end = Date.now() + POLITE * 60_000; Date.now() < end; await pause(30_000)) {
+    let many;
+    try {
+      many = waiting();
+    } catch {
+      return console.log("GitHub does not say who waits, so this begins.");
+    }
+    if (many === 0) return console.log("No pull request waits for a computer.");
+    console.log(`${many} checks of pull requests wait for a computer, so this waits too.`);
+  }
+  console.log(`This waited ${POLITE} minutes and begins now.`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [name, ...more] = process.argv.slice(2), what = { plan, run, pack, unpack, join }[name];
-  if (!what || more.length !== (name === "run" ? 1 : 0)) throw new Error("Usage: node scripts/github/parts.mjs plan | run <part> | pack | unpack | join");
+  const [name, ...more] = process.argv.slice(2), what = { plan, run, pack, unpack, join, wait, chance }[name];
+  if (!what || more.length !== (name === "run" ? 1 : 0)) throw new Error("Usage: node scripts/github/parts.mjs plan | run <part> | pack | unpack | join | wait | chance");
   await what(...more);
 }

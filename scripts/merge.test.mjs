@@ -487,6 +487,44 @@ test("a trunk that is red for less than an hour, only by chance or no longer sto
   refuses(/^trunk is red for/);
 });
 
+test("two run the whole of trunk, and neither covers what the other found", () => {
+  const begin = git("rev-parse", "origin/trunk"), bad = trunk({ "bad.txt": "bad\n" }), later = trunk({ "more.txt": "more\n" });
+  const HUB = { context: "Linux at GitHub" }, GOOD = ["success", "Passed the whole: 5 tests"], BAD = ["failure", "Red, and real: Web"], CUT = ["error", "No result: rust:1/5 is missing"];
+  pull(undefined, { onto: later });
+  const its = hub().statuses;
+  /** What was said, the oldest first: where, by whom and what. */
+  const ends = (...all) => {
+    change(now => Object.assign(now, { statuses: its, pulls: now.pulls.map(one => ({ ...one, state: "OPEN" })) }));
+    for (const [at, who, [state, text], minutes] of all) says(at, state, text, { ...who, minutes });
+    const { error } = run("merge", "1");
+    return /^trunk is red for/.test(error) ? "red" : error ? error : "good";
+  };
+  for (const [one, other] of [[HUB, {}], [{}, HUB]]) {
+    assert.equal(ends([bad, one, BAD, 90], [bad, other, GOOD, 80]), "red", "a pass beside it, at the same commit and later");
+    assert.equal(ends([bad, other, GOOD, 95], [bad, one, BAD, 90]), "red", "a pass beside it, and earlier");
+    assert.equal(ends([bad, one, BAD, 90], [later, other, GOOD, 80]), "red", "a pass of the other at a later commit");
+    assert.equal(ends([bad, one, BAD, 90], [bad, one, CUT, 80], [later, one, CUT, 70], [later, one, ["pending", "It runs"], 1]), "red", "a run that was cut, and one that still runs");
+    assert.equal(ends([bad, one, BAD, 90], [later, one, ["success", GREEN], 80]), "red", "less than the whole");
+    assert.equal(ends([bad, one, BAD, 90], [later, one, GOOD, 80]), "good", "its own later pass");
+    assert.equal(ends([bad, one, CUT, 90], [bad, other, GOOD, 80]), "good", "a run that was cut found nothing");
+  }
+  // A repair needs both faults in it, and the one that is red for longer decides about the hour.
+  assert.equal(ends([bad, {}, BAD, 90], [later, HUB, BAD, 5]), "red");
+  assert.match(run("status").out, new RegExp(`^trunk is red for \\d+ minutes, since ${bad.slice(0, 7)}: Red, and real: Web\ntrunk is red for \\d+ minutes, since ${later.slice(0, 7)}, on GitHub's computers: Red, and real: Web\n`));
+  pull(undefined, { onto: bad });
+  refuses(new RegExp(`^#1 does not contain ${later.slice(0, 7)}, where trunk became red`), "merge", "1", "--repairs", "It takes it back");
+
+  const newest = () => /passed everything, also the Mac's part: (\w+)/.exec(run("status").out)?.[1];
+  const all = (...some) => {
+    change(now => now.statuses = []);
+    says(begin, "success", "Passed the Mac's part: 5 tests", { context: "Mac" });
+    for (const [who, [state, text]] of some) says(begin, state, text, who);
+    return newest();
+  };
+  assert.deepEqual([all([HUB, GOOD]), all([{}, GOOD], [HUB, CUT])], [begin, begin], "one of both is enough");
+  assert.deepEqual([all(), all([HUB, CUT]), all([HUB, GOOD], [{}, BAD]), all([{}, GOOD], [HUB, BAD]), all([{}, GOOD], [HUB, ["failure", "Red by chance only: 1 test passed in all tries"]])], Array(5).fill(undefined));
+});
+
 test("it judges only by the scripts of trunk, and says so if GitHub did not merge", () => {
   pull();
   write(join(repo, "scripts/strict.mjs"), readFileSync(join(repo, "scripts/strict.mjs"), "utf8").replace('"data", "rights", "start"', '"data", "rights", "start" '));
