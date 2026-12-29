@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { commandsOf, endOf, freePlace, makesRoom, MOST, OF_A_CHECK, readWhat, sayEnd, wants } from "./try.mjs";
+import { commandsOf, endOf, freePlace, makesRoom, MOST, OF_A_CHECK, readWhat, sayEnd, sayWaits, wants } from "./try.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url)), SHA = "a".repeat(40);
 const of = (...tests) => readWhat({ tests });
@@ -76,6 +76,31 @@ test("a try begins only if every check that runs can still have all that it may 
   assert.equal(MOST, 4);
 });
 
+test("each try that checks put off is counted once, also if it stood behind another one or was killed", () => {
+  const at = Date.parse("2026-12-29T03:00:00Z"), of = (of, is, seconds) => ({ at, of, is, seconds });
+  assert.match(sayWaits([]), /^Nobody tried anything/);
+  // 1 waited, 2 stood behind it and was killed, 3 waited only for other tries, and 1 came again as another process.
+  const said = sayWaits([of(1, "asks"), of(2, "asks"), of(1, "put off"), of(2, "put off"), of(3, "asks"), of(1, "began", 300), of(1, "made room"), of(1, "began", 900), of(3, "began", 60), of(1, "asks"), of(1, "put off"), of(1, "began", 100)]);
+  assert.equal(said, "Of 4 tries since 2026-12-29 03:00 UTC, 3 were put off because checks took all computers of GitHub. Those that began then had waited 1.7 min in the middle and 5.0 min at most. 1 of them never began or still wait. 1 had to make room for a check after they began.");
+});
+
+test("whoever stands behind a try that waits for checks waits for them too", async () => {
+  const cache = join(root, "home/.cache/orchard/tries");
+  for (const [by, count] of [["checks", 1], ["tries", 0]]) {
+    mkdirSync(cache, { recursive: true });
+    writeFileSync(join(cache, "door"), `${process.pid} ${by}`);
+    rmSync(join(cache, "waits.jsonl"), { force: true });
+    const one = tries({}, "journeys/a.rs");
+    while (!(existsSync(join(cache, "waits.jsonl")) && (count === 0 || readFileSync(join(cache, "waits.jsonl"), "utf8").includes("put off")))) await new Promise(done => setTimeout(done, 20));
+    await new Promise(done => setTimeout(done, 200));
+    one.child.kill("SIGTERM");
+    await one;
+    assert.equal(readFileSync(join(cache, "waits.jsonl"), "utf8").split("put off").length - 1, count, by);
+    assert(existsSync(join(cache, "door")), "it is still the other one's");
+    rmSync(join(cache, "door"));
+  }
+});
+
 test("only the youngest try goes, and only if a job of a check waits longer than a moment", () => {
   const now = Date.parse("2026-12-29T00:01:00Z"), waits = [[job("rust:1/3", "queued")]], runs = [check(), tried(5, 1), tried(6, 2), tried(7, 3, "completed")];
   assert.deepEqual([makesRoom(6, runs, waits, now), makesRoom(5, runs, waits, now)], [true, false]);
@@ -137,6 +162,9 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 function gitHub(file) {
   const fs = process.getBuiltinModule("node:fs"), hub = JSON.parse(fs.readFileSync(file, "utf8")), args = process.argv.slice(2), path = args.find(one => one.startsWith("repos/")), said = [];
   hub.asked.push(args.join(" "));
+  // So many answers of this kind are bad ones.
+  const bad = Object.keys(hub.breaks ?? {}).find(one => path.includes(one) && hub.breaks[one]-- > 0);
+  if (bad) { fs.writeFileSync(file, JSON.stringify(hub)); console.error(`gh: ${bad === "/logs" ? "Not Found (HTTP 404)" : "Bad Gateway (HTTP 502)"}`); process.exit(1); }
   const run = id => hub.runs.find(one => one.id === Number(id));
   const [, id, what] = /\/actions\/runs\/(\d+)(?:\/(\w+))?/.exec(path) ?? [];
   if (/\/git\/commits\//.test(path)) { if (hub.isUnknown) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; } }
@@ -182,6 +210,8 @@ test("a try waits while two checks need the computers, and goes if one comes bac
   assert.equal(first.code, 0, first.said);
   assert.match(first.said, /^Waits: 2 checks may want 22 of GitHub's 20 computers\.\nTries .*\nIt lost its place, most likely to a check, and waits for one again\.\nTries .*\nNothing failed/);
   assert.equal(first.asked.filter(one => one.includes("runs/102/cancel")).length, 1);
+  const { stdout } = spawnSync(process.execPath, ["scripts/try.mjs", "--waits"], { cwd: repo, encoding: "utf8", env: { ...process.env, HOME: join(root, "home") } });
+  assert.match(stdout, /^Of 1 tries since .* UTC, 1 were put off because checks took all computers of GitHub\. Those that began then had waited \d+ s in the middle and \d+ s at most\. 0 of them never began or still wait\. 1 had to make room for a check after they began\.\n$/);
 });
 
 test("one that another try pushed out before it began is started again", async () => {
@@ -195,6 +225,16 @@ test("without its last line a try has no result, and the step that broke is name
   const { code, said } = await tries({ then: [{}, {}, { 100: { status: "completed", conclusion: "failure", jobs } }], log: "2026-12-29T00:00:00Z curl: no\n" }, "journeys/a.rs");
   assert.equal(code, 3);
   assert.match(said, /NO RESULT at \w{7} on a computer of GitHub\.\nTools ended with "failure"\.\ncurl: no\n/);
+});
+
+test("a few bad answers of GitHub lose no try, and if it stays silent there is no result and no failed test", async () => {
+  const good = { then: [{}, {}, { 100: DONE }], log: logOf(END) };
+  const some = await tries({ ...good, breaks: { "/actions/runs?": 3, "/logs": 2 } }, "journeys/a.rs");
+  assert.equal(some.code, 0, some.said);
+  const silent = await tries({ ...good, breaks: { "/logs": 99 } }, "journeys/a.rs");
+  assert.equal(silent.code, 3, silent.said);
+  assert.match(silent.said, /\nNO RESULT, because this script could not go on: gh: Not Found/);
+  assert(silent.asked.some(one => one.includes("runs/100/cancel")), "nobody would read it any more");
 });
 
 test("whoever stops the script stops its try too, and leaves the door", async () => {

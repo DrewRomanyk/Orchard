@@ -12,8 +12,10 @@
 // Start it in the background and go on. It waits for a place, starts the try, waits for its end and then says in a few lines what failed.
 // It ends with 0 if nothing failed, 1 if something did, 2 if it was asked for something wrong and 3 without a result. At most four run at
 // once for everybody, and none begins or goes on where a check needs the computer. docs/decisions/005-join.md has the reasons.
+//
+//   node scripts/try.mjs --waits    how many tries of this computer had to wait for checks, and how long
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -145,9 +147,9 @@ const placeOf = run => /in place ([1-4])$/.exec(run.display_title)?.[1];
 /** Which place a new try may take, or why there is none. `checks` has the jobs of each check that runs. */
 export function freePlace(runs, checks) {
   const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), place = ["1", "2", "3", "4"].find(one => !taken.includes(one));
-  if (tries.length >= MOST || !place) return { why: `all ${MOST} places for tries are taken` };
+  if (tries.length >= MOST || !place) return { by: "tries", why: `all ${MOST} places for tries are taken` };
   const need = checks.reduce((sum, jobs) => sum + wants(jobs), 0);
-  return need + tries.length < PLACES ? { place } : { why: `${checks.length} checks may want ${need} of GitHub's ${PLACES} computers` };
+  return need + tries.length < PLACES ? { place } : { by: "checks", why: `${checks.length} checks may want ${need} of GitHub's ${PLACES} computers` };
 }
 /** Whether this try has to make room: a job of a check waits, and no younger try is there to go first. */
 export function makesRoom(id, runs, checks, now = Date.now()) {
@@ -158,16 +160,20 @@ export function makesRoom(id, runs, checks, now = Date.now()) {
 const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard/tries");
 const ask = (command, args) => execFileSync(command, args, { cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
 /** GitHub does not always answer, and one bad answer in 20 minutes must not lose a try. */
-async function api(...args) {
+async function textOf(...args) {
   for (let left = 4; ; left--) {
     try {
-      const text = ask("gh", ["api", ...args]);
-      return text.trim() === "" ? undefined : JSON.parse(text);
+      return ask("gh", ["api", ...args]);
     } catch (error) {
-      if (left === 0 || /HTTP 4(0[0134]|22)/.test(error.stderr ?? "")) throw error;
+      // A log comes a moment after its job has ended.
+      if (left === 0 || /HTTP 4(0[0134]|22)/.test(error.stderr ?? "") && !args[0].endsWith("/logs")) throw error;
       await pause(10_000);
     }
   }
+}
+async function api(...args) {
+  const text = await textOf(...args);
+  return text.trim() === "" ? undefined : JSON.parse(text);
 }
 const A = "repos/{owner}/{repo}/actions";
 const EVERY = 30_000;
@@ -178,20 +184,48 @@ async function look(isRunning) {
   return { runs, checks };
 }
 
+const DOOR = join(cache, "door"), WAITS = join(cache, "waits.jsonl");
+/**
+ * Puts down what kept a try waiting, for whoever decides whether there are enough computers. `is` is "asks", "put off" once checks took all
+ * computers, "made room" for one, or "began". So one that was killed while it waited is counted too.
+ */
+const note = (is, more = {}) => appendFileSync(WAITS, `${JSON.stringify({ at: Date.now(), of: process.pid, is, ...more })}\n`);
+let isPutOff = false;
+function putOff() {
+  if (!isPutOff) note("put off");
+  isPutOff = true;
+}
+/** What the notes of a computer say together. A number of a process comes again some day, so each "asks" begins a new try. */
+export function sayWaits(notes) {
+  const tries = [], open = new Map();
+  for (const { of, is, seconds } of notes) {
+    if (is === "asks") tries.push(open.set(of, { made: 0 }).get(of));
+    const one = open.get(of);
+    if (is === "put off") one.isPutOff = true;
+    if (is === "made room") one.made++;
+    if (is === "began") one.seconds ??= seconds;
+  }
+  if (tries.length === 0) return "Nobody tried anything on this computer yet.";
+  const off = tries.filter(one => one.isPutOff), took = off.map(one => one.seconds).filter(one => one !== undefined).toSorted((a, b) => a - b), room = tries.filter(one => one.made > 0).length;
+  return `Of ${tries.length} tries since ${new Date(notes[0].at).toISOString().slice(0, 16).replace("T", " ")} UTC, ${off.length} were put off because checks took all computers of GitHub`
+    + `${took.length > 0 ? `. Those that began then had waited ${sayTime(took[Math.floor((took.length - 1) / 2)])} in the middle and ${sayTime(took.at(-1))} at most` : ""}. ${off.length - took.length} of them never began or still wait. ${room} had to make room for a check after they began.`;
+}
+
 /** Only one of a computer asks GitHub for a place, because all of them share the same number of questions in an hour. */
 async function door() {
-  const file = join(cache, "door");
   for (;;) {
     try {
-      const at = openSync(file, "wx");
+      const at = openSync(DOOR, "wx");
       writeFileSync(at, String(process.pid));
       closeSync(at);
-      return () => { if (readOr(file) === String(process.pid)) rmSync(file, { force: true }); };
+      return () => { if (readOr(DOOR).split(" ")[0] === String(process.pid)) rmSync(DOOR, { force: true }); };
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
     }
-    const pid = Number(readOr(file));
-    if (pid > 0 && !isAlive(pid)) rmSync(file, { force: true });
+    const [pid, by] = readOr(DOOR).split(" ");
+    if (Number(pid) > 0 && !isAlive(Number(pid))) rmSync(DOOR, { force: true });
+    // Whoever stands behind one that waits for checks waits for them too.
+    else if (by === "checks") putOff();
     await pause(3000);
   }
 }
@@ -211,19 +245,23 @@ function isAlive(pid) {
 }
 
 let started, leaves;
+const asked = Date.now();
 const stop = id => api("--method", "POST", `${A}/runs/${id}/cancel`).catch(() => {});
 async function start(commit, what) {
   leaves = await door();
   try {
     for (let told; ;) {
-      const { runs, checks } = await look(false), { place, why } = freePlace(runs, checks);
+      const { runs, checks } = await look(false), { place, why, by } = freePlace(runs, checks);
       if (place) {
         const { workflow_run_id: id } = await api("--method", "POST", `${A}/workflows/try.yml/dispatches`, "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`, "-f", `inputs[what]=${JSON.stringify(what)}`, "-f", `inputs[place]=${place}`);
         started = id;
+        note("began", { seconds: Math.round((Date.now() - asked) / 1000) });
         // Whoever looks next has to see it.
         while (!(await api(`${A}/runs?per_page=100&exclude_pull_requests=true`)).workflow_runs.some(run => run.id === id)) await pause(2000);
         return id;
       }
+      if (by === "checks") putOff();
+      writeFileSync(DOOR, `${process.pid} ${by}`);
       if (why !== told) console.log(`Waits: ${told = why}.`);
       await pause(EVERY);
     }
@@ -240,6 +278,7 @@ async function wait(id) {
     if (mine.status === "completed" && mine.conclusion === "cancelled" && !(await api(`${A}/runs/${id}/jobs`)).jobs.some(job => job.steps?.length > 0)) return started = undefined;
     if (mine.status === "completed") return mine;
     if (!makesRoom(id, runs, checks)) continue;
+    note("made room");
     await stop(id);
     started = undefined;
     return undefined;
@@ -247,8 +286,9 @@ async function wait(id) {
 }
 
 async function main() {
-  const { values: flags, positionals: tests } = parseArgs({ allowPositionals: true, options: { play: { type: "boolean" }, times: { type: "string" }, project: { type: "string" }, commit: { type: "string" } } });
+  const { values: flags, positionals: tests } = parseArgs({ allowPositionals: true, options: { play: { type: "boolean" }, times: { type: "string" }, project: { type: "string" }, commit: { type: "string" }, waits: { type: "boolean" } } });
   if (flags.play) return play();
+  if (flags.waits) return console.log(sayWaits(readOr(WAITS).split("\n").filter(Boolean).map(line => JSON.parse(line))));
   const what = { tests, ...(flags.times !== undefined && { times: Number(flags.times) }), ...(flags.project !== undefined && { project: flags.project }) }, { tests: its } = readWhat(what);
   const commit = ask("git", ["rev-parse", "--verify", `${flags.commit ?? "HEAD"}^{commit}`]).trim(), began = Date.now();
   for (const { file } of its) {
@@ -262,6 +302,7 @@ async function main() {
   const open = ask("git", ["status", "--porcelain"]).trim();
   if (open && !flags.commit) console.log("What nobody committed here is not in it.");
   mkdirSync(cache, { recursive: true });
+  note("asks");
   for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, async () => {
     leaves?.();
     if (started) await stop(started);
@@ -276,7 +317,7 @@ async function main() {
     run = await wait(id);
     if (!run) console.log("It lost its place, most likely to a check, and waits for one again.");
   }
-  const { jobs: [job] } = await api(`${A}/runs/${run.id}/jobs`), log = ask("gh", ["api", `${A}/jobs/${job.id}/logs`]), file = join(cache, `${run.id}.log`);
+  const { jobs: [job] } = await api(`${A}/runs/${run.id}/jobs`), log = await textOf(`${A}/jobs/${job.id}/logs`), file = join(cache, `${run.id}.log`);
   writeFileSync(file, log);
   const { code, text } = sayEnd(endOf(log), commit), seconds = (one, other) => (Date.parse(other) - Date.parse(one)) / 1000;
   const wrong = code === 3 && job.conclusion !== "success" ? `\n${job.steps.find(step => !["success", "skipped"].includes(step.conclusion))?.name ?? "It"} ended with "${job.conclusion}".\n${last(log.replaceAll(/^\S+Z /gm, ""), 10)}` : "";
@@ -292,7 +333,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     await main();
   } catch (error) {
-    if (!(error instanceof Refused) && !error.code?.startsWith?.("ERR_PARSE_ARGS")) throw error;
-    end(2, error.message);
+    if (error instanceof Refused || error.code?.startsWith?.("ERR_PARSE_ARGS")) end(2, error.message);
+    // On GitHub's computer the job itself fails then. Here nobody may take it for a test that failed.
+    else if (process.argv.includes("--play")) throw error;
+    else {
+      if (started) await stop(started);
+      end(3, `NO RESULT, because this script could not go on: ${error.stderr?.trim() || error.stack}`);
+    }
   }
 }
