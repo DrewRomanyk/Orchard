@@ -30,7 +30,7 @@ impl Attempt {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
-        let name = format!("{:x}-{}", now.as_nanos(), unique());
+        let name = format!("{:016x}-{}", now.as_nanos(), unique());
         let folder = root.canonicalize()?.join(name);
         private(&folder)?;
         let attempt = Self { folder };
@@ -40,7 +40,8 @@ impl Attempt {
     }
 
     /// After a restart, call [`Attempt::stop`] and then [`Attempt::remove`] on each before any
-    /// check starts.
+    /// check starts. Only folders with exactly the name of a try, because the owner can have put
+    /// something of their own there.
     pub fn left(root: &Path) -> Result<Vec<Self>> {
         if fs::symlink_metadata(root).is_err() {
             return Ok(Vec::new());
@@ -48,11 +49,18 @@ impl Attempt {
         let root = root.canonicalize()?;
         let mut left = Vec::new();
         for entry in fs::read_dir(root)? {
-            left.push(Self {
-                folder: entry?.path(),
-            });
+            let entry = entry?;
+            if entry.file_name().to_str().is_some_and(is_a_try) && entry.file_type()?.is_dir() {
+                left.push(Self {
+                    folder: entry.path(),
+                });
+            }
         }
         Ok(left)
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.folder
     }
 
     /// Where [`crate::Project::copy`] puts the commit. Not made yet.
@@ -113,4 +121,15 @@ impl Attempt {
     pub(crate) fn record(&self) -> PathBuf {
         self.folder.join("processes")
     }
+}
+
+/// Its time in 16 digits, the process that made it and a number. Less would also fit `2024-05-01`.
+fn is_a_try(name: &str) -> bool {
+    let parts: Vec<_> = name.split('-').collect();
+    let [time, maker, count] = parts[..] else {
+        return false;
+    };
+    let is_digit = |one: u8| matches!(one, b'0'..=b'9' | b'a'..=b'f');
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|one| one.is_ascii_digit());
+    time.len() == 16 && time.bytes().all(is_digit) && is_number(maker) && is_number(count)
 }
