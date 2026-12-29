@@ -54,6 +54,7 @@ test("a mark that nobody would heed is refused", () => {
     [`// ${mark} tap: x\n// ${mark} data: x\n`, /line 2 is a second mark/], [`${first}// ${mark} data: x\nfn helper() {}\n`, /line 3 has a mark for one test and stands above none/], [`${first}// ${mark} data: x\nconst B: u8 = 1;\n`, /line 3 has a mark for one test and stands above none/],
     [`${first}// ${mark} nothing\n`, /line 3 says that one test guards nothing/],
   ]) assert.match(guardsIn(rust, text + TESTS[rust]).wrong.join("\n"), why, text);
+  for (const [file, sign] of [[page, "//"], [python, "#"]]) assert.match(guardsIn(file, `${sign} ${mark} tap: x\nimport a\n${sign} ${mark} data: x\nb = 1\n${TESTS[file]}`).wrong.join("\n"), /^line 3 has a mark for one test and stands above none$/, file);
   const folder = mkdtempSync(join(tmpdir(), "guards-"));
   try {
     const files = { [rust]: `// ${mark} rigths: x\n${TESTS[rust]}`, [page]: TESTS[page], "journeys/helper.rs": "fn a() {}\n", "crates/core/src/a.rs": `// ${mark} data: x\n${TESTS[rust]}`, "crates/core/src/b.rs": TESTS[rust], "web/tests/unit/a.test.ts": `// ${mark} nothing\n${TESTS[page]}` };
