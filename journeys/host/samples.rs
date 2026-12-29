@@ -324,7 +324,7 @@ pub fn full_phase() -> Phase {
             outdated: Some(true),
             has_it: None,
         }],
-        blocked_by: Some(s("Its design is not approved.")),
+        blocked_by: Some(s("Its brief is not approved.")),
         starts_without: Some(WithoutMerge {
             says: s(
                 "“Alarms” is merged, but Verify starts from the work of Implement, which does not \
@@ -750,8 +750,40 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         drafted_by: None,
         came_from: None,
         review: None,
+        optional: None,
+        off_steps: None,
         rollouts: vec![],
         rollout_plans: None,
+    }
+}
+
+pub fn optional() -> Optional {
+    Optional {
+        part: OptionalPart::Phase,
+        name: s("Rollout"),
+        worth: s("When members get the change behind a feature flag."),
+        may: s("An agent only reads here and changes no files."),
+        on: false,
+        advice: Some(optional_advice()),
+        fixed: Some(s("The task was sent without it. Make a new task for it.")),
+    }
+}
+
+pub fn optional_advice() -> OptionalAdvice {
+    OptionalAdvice {
+        on: true,
+        why: s("Members see it at once."),
+    }
+}
+
+pub fn off_step() -> OffStep {
+    OffStep {
+        id: s("p-3"),
+        name: s("Watch"),
+        after: 2,
+        generation: 0,
+        read_only: true,
+        part_of: Some(s("Rollout")),
     }
 }
 
@@ -863,6 +895,13 @@ pub fn pausing() -> Pausing {
         ],
         goes_on: vec![goes_on(None), goes_on(Some("Codex did not answer."))],
     }
+}
+
+pub fn allowing() -> Allowing {
+    let Pausing {
+        starts, goes_on, ..
+    } = pausing();
+    Allowing { starts, goes_on }
 }
 
 pub fn archiving() -> Archiving {
@@ -1667,11 +1706,13 @@ pub fn pack() -> Pack {
                 part_of: Some(s("Check")),
                 shares_agent: None,
                 review: Some(true),
+                optional: Some(true),
                 accept: Some(SuggestedAccept {
                     by: SuggestedWho::LeadWhenSure,
                     needs: vec![AcceptNeed::ChecksPassed, AcceptNeed::IndependentReview],
                 }),
             }],
+            optional: Some(vec![optional()]),
         }],
     }
 }
@@ -1830,7 +1871,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "SetBudget",
-            json!({"requestId": "1", "budget": "no_limit", "was": "left"}),
+            json!({"requestId": "1", "budget": "no_limit", "was": "left",
+            "starts": [{"phaseId": "p", "approval": 4}]}),
         ),
         (
             "SetAtLimit",
@@ -1922,11 +1964,20 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},
+            "optional": [{"part": "phase", "name": "Rollout", "on": true}],
             "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
         ),
         (
+            "ChosenOptional",
+            json!({"part": "step", "name": "Log check", "on": false}),
+        ),
+        (
+            "LineOptional",
+            json!({"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}),
+        ),
+        (
             "ReadPlan",
-            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2", "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",false]"}),
+            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2", "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",2]"}),
         ),
         (
             "LetMove",
@@ -2150,6 +2201,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "WriteToLead",
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
             "thread": {"threadId": "h1", "newest": 2}, "initiative": "i-1", "draft": 7,
+            "newInitiative": {"name": "n", "goal": "g", "reachedWhen": "r", "wantedBy": "2027-01-30"},
             "about": {"kind": "result", "taskId": "t-1", "id": "r-1", "says": "Result of Build: Alarms"},
             "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1}),
         ),
@@ -2161,7 +2213,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "AcceptProposal",
             json!({"requestId": "1", "proposal": 4, "leaves": ["button"], "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
-            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3}),
+            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3,
+            "optional": [{"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}]}),
         ),
         (
             "UsualAgent",
@@ -2220,6 +2273,7 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         }),
         untouched: full.then(untouched),
         draft: full.then_some(7),
+        optional: full.then(|| vec![optional()]),
     }
 }
 
@@ -2579,6 +2633,8 @@ pub fn full_task() -> Task {
             last: Some(s("l-1")),
         }),
         drafted_by: Some(s("Claude Code")),
+        optional: Some(vec![optional()]),
+        off_steps: Some(vec![off_step()]),
         came_from: Some(CameFrom {
             thread_id: s("h-1"),
             begins: s("Why is the export slow?"),
@@ -2604,11 +2660,11 @@ pub fn rollout_plan() -> RolloutPlan {
         steps: vec![rollout_step(None)],
         says: s("Orchard moves “menu” by itself: 10% for 1 day."),
         missing: vec![s(
-            "Link the number to this task. The design calls it /home/kim/errors.jsonl.",
+            "Link the number to this task. The schedule calls it /home/kim/errors.jsonl.",
         )],
         clean_up: s("14 days after everyone has it"),
         shown: Some(s("k1 k2")),
-        before: Some(s("[\"o1\",\"left\",\"[4,2,0.0,true]\",false]")),
+        before: Some(s("[\"o1\",\"left\",\"[4,2,0.0,true]\",2]")),
         not_enough: Some(s("orders that were made have to be sent again")),
     }
 }

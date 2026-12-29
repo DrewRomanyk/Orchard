@@ -109,6 +109,7 @@ const WAYS: &[(&str, Way)] = &[
     ("store/limits::go_on_after_limit", LIMIT),
     ("store/leads::may_take", LEAD),
     ("store/leads::start_lead", LEAD),
+    ("store/artifact_links::continues_when_allowed", Helps),
     ("store/artifact_links::continues_when_it_goes_on", Helps),
     ("store/artifact_links::take_news", Helps),
     ("store/beforehand::add", Helps),

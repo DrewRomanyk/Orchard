@@ -7,7 +7,7 @@
 
 /** Programs of Rust tests by what they guard. */
 export const GUARDS = {
-  rights: ["a-right-to-open", "accept-a-list", "answer-once", "archive-a-project", "begin-a-project", "change-checks", "connected-tool", "contract", "end-an-initiative", "lead-accepts", "one-conversation", "pause-a-project",
+  rights: ["a-right-to-open", "accept-a-list", "answer-once", "archive-a-project", "begin-a-project", "change-checks", "connected-tool", "contract", "end-an-initiative", "lead-accepts", "one-conversation", "optional-phases", "pause-a-project",
     "recover-approval", "review-a-pull-request", "show-proof", "sign-in", "survive-handoff", "talk-in-a-thread", "told-once", "who-accepts", "worker-tools"],
   room: ["agent_room", "checks", "closed-room", "held-checks", "locks", "only_gateway", "port", "process", "programs", "project-settings", "room-on-the-disk", "run-in-a-room", "sandbox", "sandbox_linux", "second_mount", "try-a-result", "way_in"],
   accounts: ["adapters", "conversations", "only_gateway", "paid-by-use", "private-tools"],
@@ -60,6 +60,14 @@ const ROWS = [
 /** The programs that read a page of `docs`, by themselves or by how the Host has to come back. No other guard is about a page. */
 const READERS = { "docs/decisions/005-join.md": ["sign-in"], "docs/orchard.service": GUARDS.data };
 
+/**
+ * The process beside a worker or a check that ends all that this one left, how it finds that, and what may use how much. Its own tests are quick, and only systemd ends it as
+ * an owner's computer does. ready.sh makes the systemd for these tests.
+ */
+const OF_THE_GUARD = /^(crates\/runner\/src\/(guard|leash|below|group|limits)(\.rs$|\/)|scripts\/github\/ready\.sh$)/;
+/** Whether these files need the tests of Orchard as a service. `guards` are the programs that run for them, and `testsWith` those that a file is part of. */
+export const needsTheService = (files, guards, testsWith) => guards.includes("as-a-service") || files.some(file => OF_THE_GUARD.test(file) || testsWith(file).some(one => one.target === "as-a-service"));
+
 /** The names of those among these programs of Rust tests that guard what the files touch. */
 export function guardsOf(files, isUnknown, programs) {
   const groups = files.flatMap(file => isUnknown(file) ? ALL : /\.md$/.test(file) ? [] : ROWS.find(([pattern]) => pattern.test(file))?.[1] ?? []);
@@ -70,6 +78,28 @@ export function guardsOf(files, isUnknown, programs) {
 
 /** The files of tests against a real Host: those that changed, and those that run with every change of its code or the store's. */
 export const testsOfHost = files => [...new Set([...files.filter(file => /^web\/tests\/host\/.*\.spec\.ts$/.test(file)), ...(files.some(isOfHost) ? EVERY_TIME_AT_HOST : [])])];
+
+/** What somebody reads or a test looks for: the texts that begin like a sentence or a name, in pieces where something is put in. A `/` behind which a `>` stands ends a tag. */
+const textsOf = code => [...new Set([...code.matchAll(/"([^"\n]*)"|'([^'\n]*)'|`([^`\n]*)`|(?<!=)>([^<>{}"`\n]+)(?=[<{]|$)|\} ?([\p{Lu}“][^<>{}\n]*)(?=[<{]|$)|^ *([\p{Lu}“][^<>{}=;\n]*)$|[(\s]\/(?!>)((?:\\.|[^/\\\n])+)\//gmu)]
+  .flatMap(found => found.slice(1).filter(Boolean)).flatMap(one => one.split(/\$\{[^}]*\}|\\\w|\.\*|[\^$|]/)).map(one => one.trim())
+  .filter(one => one.length > 3 && /^[\p{Lu}“].*\p{Ll}{2}/u.test(one) && !/^\w+[A-Z.]\w*$/.test(one)))];
+/** Whether it stands there in whole words. */
+function says(text, words) {
+  for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1)) {
+    if (!/[\p{L}\p{N}]$/u.test(text.slice(0, at)) && !/^[\p{L}\p{N}]/u.test(text.slice(at + words.length))) return true;
+  }
+  return false;
+}
+/**
+ * The files of tests against a real Host that expect a text of a line which a change took away or altered, on the page or in a test of
+ * the page, or a longer part of one. Nobody else would play them before the merge, because they stand near no file of the page. A line
+ * that only moved is none of these. `diff` has no lines around, and `tests` has the text by the file.
+ */
+export function hostTestsThatSay(diff, tests) {
+  const of = sign => diff.split("\n").filter(line => line.startsWith(sign) && !line.startsWith(sign.repeat(3))).map(line => line.slice(1).trim()), now = new Set(of("+"));
+  const gone = textsOf(of("-").filter(line => !now.has(line) && !line.startsWith("import ")).join("\n"));
+  return Object.entries(tests).filter(([, code]) => textsOf(code).some(text => gone.some(one => says(text, one) || text.length >= 12 && says(one, text)))).map(([file]) => file).sort();
+}
 
 /** Files of web/tests/browser about the closed frame, rights, signing in and what a tap decides. Any change of the page reaches them. */
 export const GUARDS_OF_PAGE = ["accepts", "app", "artifacts", "connected-tools", "decisions", "journey", "pause", "plugins", "proof", "pull-request"];

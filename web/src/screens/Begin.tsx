@@ -14,7 +14,7 @@ import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
-import { accountName, checkWord, count, hasFailed, howItEnded, isRunning, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
+import { accountName, checkWord, count, hasFailed, howItEnded, isRunning, leadAccepts, list, messageWord, short, silence, sureSilence, whatItDoes } from "../ui/words.ts";
 import { AgentLine, isOnPlan, PaidBy, useAgent } from "./AgentLine.tsx";
 import { sentAsks, takesChanged } from "./Asks.tsx";
 import { askingFirst } from "./AskAgain.tsx";
@@ -51,7 +51,7 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
     ))}</ul>]] as [string, ReactNode][] : []),
     ...(phase?.save ? [["Newest save", <><code>{short(phase.save.commit)}</code>: <Quote text={phase.save.note} /></>]] as [string, ReactNode][] : []),
     ...(phase && !phase.run && phase.baseCommit ? [["Starts at", <>Commit <code>{short(phase.baseCommit)}</code></>]] as [string, ReactNode][] : []),
-    ["Works from", publication ? <>Design r{publication.revision}, approved <When at={publication.at} /></> : "Nothing approved yet"],
+    ["Works from", publication ? <>Brief r{publication.revision}, approved <When at={publication.at} /></> : "Nothing approved yet"],
     ...(account ? [["Who pays", <Inert text={account.pays} />], ...(phase && account.plugin !== undefined ? [] : [["Can reach", <Inert text={account.reach} />]])] as [string, ReactNode][] : []),
   ];
 }
@@ -208,7 +208,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const verb = last ? "Continue" : "Start";
   const off =
     phase.handoffBlocked ? "Not possible yet. The reason is above."
-    : !task.design.publication ? "Approve the design first."
+    : !task.design.publication ? "Approve the brief first."
     : !phase.baseCommit && phase.baseProblem ? "Not possible yet. The reason is above."
     : !phase.baseCommit ? "Off until it is known which commit this starts at."
     : !account ? "Choose an agent first."
@@ -281,7 +281,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           )}
           {last.kept && (
             <p className="note">
-              Something it left could not be saved. Everything is kept as it was in <code><Inert text={last.kept} /></code>, and the next worker does not get it.
+              Something it left could not be saved. Its folder is kept in <code><Inert text={last.kept} /></code>, and the next worker does not get it. Files that the project ignores can be missing there.
             </p>
           )}
         </>
@@ -289,7 +289,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {newer && <Newer of={would} phase={phase} wanted={wanted} onWant={want} />}
       <Waiting phase={phase} task={task} title="The next worker gets this first" />
       <DesignWaits view={view} />
-      <AgentLine accounts={accounts} of={agent} phase={phase} whyNot={whyNot} />
+      <AgentLine does={whatItDoes(task, [phase])} accounts={accounts} of={agent} phase={phase} whyNot={whyNot} />
       <Plan task={task} />
       {phase.startsWithout && (
         <p className="note">

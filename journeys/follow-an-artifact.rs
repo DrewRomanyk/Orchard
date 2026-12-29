@@ -1,3 +1,4 @@
+// Guards rights, tap, data: news arrive once, words of others are no fact, and a tap sends what was shown
 //! What happens to a thing outside reaches the agent that works on it: once, in time, and never as a
 //! fact if somebody else wrote it. The kind and its readings are made up, and a worker process is
 //! killed for real. That a program runs only after a yes, alone and with a limit on what it says, is

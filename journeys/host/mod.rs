@@ -207,7 +207,10 @@ impl OwnerDesk for Desk {
             new.request_id.as_str()
         ));
         let project_id = "p-1".into();
-        Ok(Begun { project_id })
+        Ok(Begun {
+            project_id,
+            initiative_id: None,
+        })
     }
 
     async fn link_artifact(&self, owner: &str, new: LinkArtifact) -> Reply<Artifact> {
@@ -300,6 +303,7 @@ impl OwnerDesk for Desk {
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
         read pausing(project: &str) -> Pausing = samples::pausing();
+        read allowing(account: &str) -> Allowing = samples::allowing();
         read archiving(project: &str) -> Archiving = samples::archiving();
         read at_work_on_account(account: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
         read at_work_on_plugin(plugin: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];

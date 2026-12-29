@@ -1,3 +1,4 @@
+// Guards tap, rights, data: a draft is read before it goes to the Lead, and goes once
 import type { Page } from "@playwright/test";
 import type { Draft } from "../../src/api/types.ts";
 import { connected, drafted } from "../../mock/story.ts";
@@ -193,7 +194,7 @@ test("a draft can begin a new project, or go to a project without a Lead", async
 test("a draft with a disguised heading says so instead of nothing", async ({ page, orchard }) => {
   leave(orchard.mock, { design: "## Mon\\u{200d}ey\n\nBuy a server.", mentions: { under: [], somewhere: [], unclear: true } });
   await orchard.open("projects/prj-orchard/new?draft=1");
-  await expect(about(page)).toContainText("Some headings of its design cannot be read for certain.");
+  await expect(about(page)).toContainText("Some headings of its brief cannot be read for certain.");
   await expect(about(page)).not.toContainText("It says something under");
   await expect(about(page)).not.toContainText("It speaks of");
   await audit(page);
@@ -352,12 +353,12 @@ const answers = (mock: Mock, wordForWord: boolean, earlier = false) => {
   mock.proposes({ drafts: [{ ...draft, earlier }], tasks: [{ ...first!, ...(wordForWord ? { draft: 1, design: draft.design! } : { design: draft.design!.replace("Nothing more than now.", "Buy a server.") }) }, ...others] });
 };
 
-test("a list says that a design is the draft, word for word", async ({ page, orchard }) => {
+test("a list says that a brief is the draft, word for word", async ({ page, orchard }) => {
   answers(orchard.mock, true);
   await orchard.open("projects/prj-orchard/proposal");
   const [first] = orchard.mock.world.proposals[0]!.tasks;
   const line = page.getByRole("region", { name: first!.title });
-  await expect(line).toContainText("Its design is the draft of Claude Code, word for word.");
+  await expect(line).toContainText("Its brief is the draft of Claude Code, word for word.");
   await expect(page.getByRole("group", { name: "What differs from the draft" })).toHaveCount(0);
   await audit(page);
   await line.getByRole("link", { name: "the draft" }).click();
@@ -369,7 +370,7 @@ test("a list shows what the Lead changed in the draft before the owner accepts i
   await orchard.open("projects/prj-orchard/proposal");
   const [first] = orchard.mock.world.proposals[0]!.tasks;
   const differs = page.getByRole("region", { name: first!.title }).getByRole("group", { name: "What differs from the draft" });
-  await expect(differs).toContainText("Its design differs from the draft of Claude Code:");
+  await expect(differs).toContainText("Its brief differs from the draft of Claude Code:");
   // It opens only at the task that is most like it. At the others it waits.
   await expect(page.getByRole("group", { name: "What differs from the draft" })).toHaveCount(1);
   await expect(page.getByText(/^Compare with “/)).toHaveCount(orchard.mock.world.proposals[0]!.tasks.length - 1);
@@ -383,7 +384,7 @@ test("a list also shows a draft that came with an earlier message, because a Lea
   await orchard.open("projects/prj-orchard/proposal");
   const [first] = orchard.mock.world.proposals[0]!.tasks;
   const line = page.getByRole("region", { name: first!.title });
-  await expect(line).toContainText("You gave the Lead the draft of Claude Code with another message. No design here is that one word for word.");
+  await expect(line).toContainText("You gave the Lead the draft of Claude Code with another message. No brief here is that one word for word.");
   const differs = line.getByRole("group", { name: "What differs from the draft" });
   await expect(differs).toHaveCount(0);
   await line.getByText(/^Compare with “/).click();

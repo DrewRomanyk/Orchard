@@ -1,3 +1,4 @@
+// Guards tap, data: a change that came meanwhile stops the tap and loses nothing
 import type { Locator, Page } from "@playwright/test";
 import { audit, expect, pick, pickProject, projectChoice, sidebar, test, type Orchard } from "./orchard.ts";
 

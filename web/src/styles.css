@@ -102,6 +102,8 @@ time { white-space: nowrap; }
 .changed { display: grid; gap: 10px; justify-items: start; padding: 12px 14px; margin-bottom: 8px; border: 1.5px solid var(--edge); border-radius: var(--radius-lg); background: var(--paper); color: var(--ink); }
 .trouble { display: grid; gap: 6px; justify-items: start; margin-bottom: 8px; }
 .trouble:focus { outline: 2px solid var(--red); outline-offset: 2px; }
+/* So that the page hears where the press ends, also if a panel was pushed there. src/ui/sections.ts */
+[data-heading-pressed] iframe { pointer-events: none; }
 .hint { font-size: .8125rem; color: var(--sub); }
 input:not([type="radio"], [type="checkbox"]), textarea, select { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: var(--radius-md); background: var(--paper); }
 textarea { display: block; line-height: 1.5; resize: vertical; }

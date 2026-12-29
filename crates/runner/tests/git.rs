@@ -1,3 +1,4 @@
+// Guards room, leaves, rights, data: hostile repositories, what is sent and as whom, and copies that must stay
 //! Real repositories. The hostile cases plant code that would leave a file behind if it ran.
 #![cfg_attr(on_a_mac_too, doc = "One name in two spellings, and its own git")]
 
@@ -199,6 +200,118 @@ fn a_full_disk_is_told_from_edits_that_cannot_be_saved() {
         !matches!(refused, Err(Error::NoRoom(_)) | Ok(_)),
         "{refused:?}"
     );
+}
+
+/// What was built can have all the room that the edits need, so it goes first. Everything else stays.
+#[test]
+fn only_what_the_project_ignores_goes_before_the_edits_are_kept() {
+    let desk = Desk::with(|owner| {
+        fs::write(owner.join(".gitignore"), "target/\n*.log\n").unwrap();
+        fs::create_dir(owner.join("target")).unwrap();
+        fs::write(owner.join("target/saved.txt"), "Of the project").unwrap();
+        git(owner, &["add", "--force", "target/saved.txt"]);
+        fs::create_dir(owner.join("module")).unwrap();
+        let entry = format!("160000,{},module", "1".repeat(40));
+        git(owner, &["update-index", "--add", "--cacheinfo", &entry]);
+    });
+    let goes = [
+        "target/deep/built",
+        "target/closed/built",
+        "a.log",
+        "sub/b.log",
+    ];
+    // The last six are in a repository of their own, whatever git thinks of its `.git`.
+    let stays = [
+        "new.txt",
+        "sub/new.txt",
+        ".orchard-proof/shown.png",
+        "target/saved.txt",
+        "real/own.log",
+        "damaged/own.log",
+        "spelled/deep/own.log",
+        "target/inner/built",
+        "target/mirror.git/own.log",
+        "module/own.log",
+    ];
+    for file in goes.iter().chain(&stays) {
+        desk.write(file, "Changed");
+    }
+    // The owner's own settings and those of this folder ignore more, and nobody asks them.
+    fs::create_dir_all(desk.folder.join(".git/info")).unwrap();
+    fs::write(desk.folder.join(".git/info/exclude"), "new.txt\n").unwrap();
+    for inner in ["real", "target/inner"] {
+        git(&desk.folder, &["init", "-q", inner]);
+    }
+    git(&desk.folder, &["init", "-q", "--bare", "target/mirror.git"]);
+    desk.write("damaged/.git/objects/own.log", "No HEAD");
+    desk.write("spelled/.GIT", "gitdir: elsewhere");
+    let outside = desk.root().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("c.log"), "Not yours").unwrap();
+    symlink(&outside, desk.folder.join("link")).unwrap();
+    symlink(outside.join("c.log"), desk.folder.join("d.log")).unwrap();
+    // Go closes the folders of its cache.
+    let closed = desk.folder.join("target/closed");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o500)).unwrap();
+
+    for _ in 0..2 {
+        let dropped = desk.project.drop_ignored(&desk.folder, &desk.base);
+        dropped.unwrap();
+        for file in goes.iter().chain(&["d.log"]) {
+            let gone = fs::symlink_metadata(desk.folder.join(file)).is_err();
+            assert!(gone, "{file} is still there");
+        }
+        for file in stays {
+            let text = fs::read_to_string(desk.folder.join(file));
+            assert_eq!(text.unwrap_or_default(), "Changed", "{file}");
+        }
+        assert!(desk.folder.join("damaged/.git/objects/own.log").is_file());
+        assert!(desk.folder.join("target/mirror.git/HEAD").is_file());
+        assert!(outside.join("c.log").is_file());
+    }
+}
+
+/// Tools write a `.gitignore` that ignores itself. Without it an edit would count as ignored, and a
+/// password or a repository beside it as an edit.
+#[test]
+fn a_gitignore_that_ignores_itself_still_holds_after_the_ignored_files_went() {
+    let desk = Desk::with(|owner| fs::write(owner.join(".gitignore"), "*.log\n").unwrap());
+    desk.write("logs/.gitignore", "*\n!keep.log\n");
+    desk.write("logs/keep.log", "An edit");
+    desk.write("logs/other.log", "None");
+    desk.write(".venv/.gitignore", "*\n");
+    desk.write(".venv/.env", "TOKEN=secret");
+    git(&desk.folder, &["init", "-q", ".venv/src/dep"]);
+    desk.write(".venv/src/dep/lib.py", "Not of this project");
+    let project = &desk.project;
+    project.drop_ignored(&desk.folder, &desk.base).unwrap();
+    for gone in ["logs/other.log", ".venv/.env"] {
+        assert!(!desk.folder.join(gone).exists(), "{gone}");
+    }
+    let aside = project.set_aside(&desk.folder, &desk.base, &phase(), 1);
+    let aside = aside.unwrap().kept.unwrap();
+    let private = desk.root().join("private/project.git");
+    let base = desk.base.as_str();
+    let changed = ["diff", "--name-only", base, aside.commit.as_str()];
+    assert_eq!(git(&private, &changed), "logs/keep.log\n");
+    let keep = desk.root().join("kept/1");
+    let cleaned = project.clean(&desk.folder, &desk.base, &phase(), 1, &keep);
+    assert!(!cleaned.unwrap(), "nothing of it has to be kept");
+}
+
+/// Not even the smallest file finds room beside Orchard's copy.
+#[test]
+fn what_is_ignored_goes_without_any_room() {
+    let desk = Desk::new();
+    desk.write(".gitignore", "built/\n");
+    desk.write("built/large", "1");
+    let copy = desk.root().join("private/project.git");
+    let shut = |mode| fs::set_permissions(&copy, fs::Permissions::from_mode(mode)).unwrap();
+    shut(0o500);
+    let dropped = desk.project.drop_ignored(&desk.folder, &desk.base);
+    shut(0o700);
+    dropped.unwrap();
+    assert!(!desk.folder.join("built/large").exists());
 }
 
 #[test]

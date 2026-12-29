@@ -1,3 +1,4 @@
+// Guards rights, tap, data: the Lead accepts only what the owner lets it, also in data of an older version
 //! The owner lets the project's Lead accept results. It gets one tool: yes, or leave it to the owner.
 //! Each way around the owner that decision 012 names is tried here in the store.
 
@@ -134,6 +135,8 @@ impl Trial {
             snapshot: "{}",
             phases: &[phase("Build", false), phase("Review", true)],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         let task = done(self.desk.store.create_task(tap(), task, None).await?);
         let shown = Approve {
@@ -146,6 +149,7 @@ impl Trial {
             outdates: &[],
             left_out: None,
             starts: None,
+            optional: &[],
             rollouts: &[],
         };
         done(self.desk.store.approve(tap(), &task, shown).await?);
@@ -164,6 +168,7 @@ impl Trial {
             outdates: &[waits.into()],
             left_out: None,
             starts: None,
+            optional: &[],
             rollouts: &[],
         };
         done(self.desk.store.approve(tap(), task, shown).await?);
@@ -661,13 +666,13 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
             PAID,
             &[],
             CheckState::Pass,
-            "The design says something under Money.",
+            "The brief says something under Money.",
         ),
         (
             DISGUISED,
             &[],
             CheckState::Pass,
-            "A heading of the design cannot be read for certain. It holds a hidden character, a \
+            "A heading of the brief cannot be read for certain. It holds a hidden character, a \
              letter that is not a plain one, such as an umlaut, or marks that hide a word.",
         ),
     ] {

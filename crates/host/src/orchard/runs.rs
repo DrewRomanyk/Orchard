@@ -155,7 +155,7 @@ impl Why {
             // The store has the real ending already.
             Self::SaidAll => "",
             Self::Owner => "You stopped it.",
-            Self::NewDesign => "Stopped because a new design was approved.",
+            Self::NewDesign => "Stopped because a new brief was approved.",
             Self::LeadChanged => "Stopped because you turned the Lead off or changed its account.",
             Self::Dropped => "Stopped because you dropped its task.",
             Self::Paused => "Stopped because you paused its project.",
@@ -1702,6 +1702,8 @@ impl Orchard {
                 return Ok(Edits::default());
             }
             let last = laid_out(&copy, &standing)?;
+            // What was built there can be what filled the disk. If this does not work, saving says why.
+            let _ = copy.drop_ignored(&folder, &last);
             match copy.set_aside(&folder, &last, &phase, run) {
                 Ok(aside) => {
                     let kept = aside.kept.map(|kept| {
@@ -1801,7 +1803,8 @@ impl Orchard {
             return Ok(());
         }
         let line = format!(
-            "Something in its folder could not be saved. The folder is kept as it was in {}.",
+            "Something in its folder could not be saved. The folder is kept in {}. Files that \
+             the project ignores can be missing there.",
             folder.display()
         );
         self.write_down(worker, &[(LogKind::Problem, &line)]).await;

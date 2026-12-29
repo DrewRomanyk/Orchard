@@ -1,3 +1,4 @@
+// Guards rights, tap, data: a kind runs and acts only after a yes, and once
 //! Something outside of Orchard through the real Host: a folder with a kind that a stranger wrote, the
 //! owner's yes to its files, a link to a task, its news, and an action with one tap.
 #![cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
@@ -296,6 +297,11 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     let came = "What it waited for has happened: “Somebody turned it off” at “new-menu”.";
     assert_eq!(over["ended"], came, "{over}");
     assert!(over["needsTap"].is_string(), "{over}");
+
+    // The tap that allows the account lets it go on, so the page names it there.
+    let allows = host.get("/api/accounts/stand-in/budget");
+    assert_eq!(allows["starts"], json!([]), "{allows}");
+    assert_eq!(allows["goesOn"][0]["name"], "Implement", "{allows}");
 
     // In a paused project the page names it as soon as the end of the pause lets it go on.
     let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
