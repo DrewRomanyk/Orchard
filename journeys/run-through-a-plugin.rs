@@ -99,12 +99,13 @@ def go():
     command = [ORCHARD, "stand-in", "--script", PLACE / "scripts" / script,
                "--run", str(len((PLACE / "starts").read_text().split())),
                "--mcp", tools["program"], *tools["args"]]
+    bare = ["/usr/bin/env", "-i"] if product.get("shows") else []
     if product.get("agent") == "hides":
-        command = ["/bin/sleep", "600"]  # macOS shows nobody what its own programs have.
+        command = [*bare, "/bin/sleep", "600"]  # macOS shows nobody what its own programs have.
     if product.get("agent") == "is kept":
         # What started it hides as well, goes on and works elsewhere.
-        keeps = 'cd /; (cd "$0" && exec /bin/sleep 600) & echo $! > "$1"; wait'
-        command = ["/bin/sh", "-c", keeps, place["folder"], PLACE / "kept"]
+        keeps = f'cd /; (cd "$0" && exec {" ".join(bare)} /bin/sleep 600) & echo $! > "$1"; wait'
+        command = [*bare, "/bin/sh", "-c", keeps, place["folder"], PLACE / "kept"]
     if product.get("agent") == "hops":
         # It becomes another process all the time, and each one before has ended.
         command = [sys.executable, "-c", """
@@ -1964,8 +1965,9 @@ fn an_agent_whose_start_was_not_over_ends_with_the_host() {
 #[cfg(target_os = "macos")]
 #[test]
 fn an_agent_that_hides_from_the_guard_is_not_taken_for_ended() {
+    let shows = protection::is_off();
     for agent in ["hides", "is kept"] {
-        let product = json!({ "proves": "yes", "stuck": "waits", "between": true, "agent": agent });
+        let product = json!({ "proves": "yes", "stuck": "waits", "between": true, "agent": agent, "shows": shows });
         let mut shop = Workshop::like(&product, "hang");
         let task = shop.begin();
         let begun = begun_only(&shop);

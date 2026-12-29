@@ -1671,11 +1671,17 @@ fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
 #[test]
 fn what_hides_from_a_dead_host_is_found_by_the_next_one() {
     let place = Place::new();
+    let is_open = protection::is_off();
     let hide = |name: &str, folder: &str, program: &str| {
         let file = place.path(name).display().to_string();
+        let bare = if is_open && program.starts_with("\"/bin/") {
+            "%ENV = ();"
+        } else {
+            ""
+        };
         format!(
             "perl -MPOSIX -e 'exit if fork; setsid; exit if fork; open F, \">\", \"{file}.new\"; \
-             print F $$; close F; rename \"{file}.new\", \"{file}\"; chdir \"{folder}\"; \
+             print F $$; close F; rename \"{file}.new\", \"{file}\"; chdir \"{folder}\"; {bare} \
              exec {program}' >/dev/null 2>&1 </dev/null\n"
         )
     };
