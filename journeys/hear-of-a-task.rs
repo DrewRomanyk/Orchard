@@ -1,4 +1,4 @@
-// Guards data: each moment is told once
+// Guards tap, data: each moment is told once, and a draft whose reason is over takes no yes
 //! A kind hears what happens to a task of something that it knows, and what it proposes waits for the
 //! owner as long as its reason counts. The kind and the workers are stand-ins.
 

@@ -141,11 +141,13 @@ export function changesOf(folder, from, to) {
   const pairs = [...changed.keys(), ...more].map(file => ({ file, before: at(from, file), now: at(to, file) }));
   return pairs.map(({ file, before, now }) => {
     const lines = [before, now].map(text => text.split("\n").map(line => line.trim()));
-    const [tests, leftOut] = [TEST, LEFT_OUT].map(pattern => lines.map(its => its.filter(line => pattern.test(line)).length));
+    const tests = lines.map(its => its.filter(line => TEST.test(line)).length), leftOut = lines.map(its => its.filter(line => LEFT_OUT.test(line)));
+    // Each line that was not there before counts, or one that goes away would hide another one that comes, and nobody would see that a condition got wider.
+    for (const line of leftOut[0]) if (leftOut[1].includes(line)) leftOut[1].splice(leftOut[1].indexOf(line), 1);
     // What the Host shows or hands on of something new reaches somebody, also if the file that does it decides nothing.
     const others = pairs.filter(one => one.file !== file && /^crates\/[^/]+\/src\/(?!.*\/tests\.rs$)/.test(one.file)).map(one => one.now);
     const [was, is] = changed.get(file) ?? [], mayRun = was !== is && ![was, is].includes("000000");
-    const testsGone = Math.max(tests[0] - tests[1], leftOut[1] - leftOut[0], 0);
+    const testsGone = Math.max(tests[0] - tests[1], leftOut[1].length, 0);
     return { file, isNew: was === "000000" || !changed.has(file), decides: mayRun || decisive(file, before) !== decisive(file, withoutNew(file, before, now, others)), testsGone, lost: lostIn(file, before, now, testsGone > 0) };
   });
 }

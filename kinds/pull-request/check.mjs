@@ -1,4 +1,4 @@
-// Guards leaves, rights: no token shows or goes to another server, and no action without asking first
+// Guards leaves, rights, data: no token shows or goes to another server, no action without asking first, and a lost answer does nothing twice
 // Plays the cases against a GitHub that answers like the real one: only what a request asks for.
 // `orchard check-kind` gives each recorded answer whole, so it cannot notice a field that the program forgot to ask for.
 import assert from "node:assert/strict";
