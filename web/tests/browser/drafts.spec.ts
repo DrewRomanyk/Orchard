@@ -1,3 +1,4 @@
+// Guards tap, rights, data: a draft is read before it goes to the Lead, and goes once
 import type { Page } from "@playwright/test";
 import type { Draft } from "../../src/api/types.ts";
 import { connected, drafted } from "../../mock/story.ts";
@@ -89,13 +90,170 @@ test("the owner's words go beside the draft, and are not those for another task"
   await expect(wish(page)).toHaveValue("Ring only by day");
 });
 
+test("a draft without words can interrupt the Lead at work", async ({ page, orchard }) => {
+  leave(orchard.mock, { projectId: "prj-orchard" });
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  await expect(chip(page)).toBeVisible();
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  orchard.mock.nextIn("prj-orchard");
+  await expect(page.getByText("You chose Interrupt for another run.")).toBeVisible();
+  await page.getByRole("button", { name: "Interrupt this one" }).click();
+  await send(page).click();
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=/);
+  const [sent, ...more] = sentTo(orchard, "/api/projects/prj-orchard/lead/messages");
+  expect(more).toEqual([]);
+  expect(sent).toMatchObject({ draft: 1, interrupt: true });
+  expect(sent).not.toHaveProperty("text");
+});
+
+test("what the owner chose for their words goes with them when they take the draft out", async ({ page, orchard }) => {
+  leave(orchard.mock, { projectId: "prj-orchard" });
+  const chosen = (name: string) => expect(page.getByRole("radio", { name })).toBeChecked();
+  const kept = () => page.evaluate(() => Object.keys(localStorage).filter((name) => name.endsWith(" way")).map((name) => name.replace(/^.*words\.1 /, "")));
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  await wish(page).fill("Stop, this first");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await page.getByRole("button", { name: "Do not send the draft" }).click();
+  await expect(chip(page)).toHaveCount(0);
+  await expect(wish(page)).toHaveValue("Stop, this first");
+  await chosen("Interrupt");
+  expect(await kept()).toEqual(["new task way"]);
+  // Without words of theirs there is nothing that it could go with.
+  await wish(page).fill("");
+  await page.getByRole("radio", { name: "Queue" }).check();
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new?draft=1`);
+  await expect(chip(page)).toBeVisible();
+  await chosen("Queue");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await page.getByRole("button", { name: "Do not send the draft" }).click();
+  await expect(chip(page)).toHaveCount(0);
+  await chosen("Queue");
+  expect(await kept()).toEqual([]);
+});
+
+test("a choice does not outlive a draft that somebody else used", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  leave(mock, { projectId: "prj-orchard" });
+  const kept = () => page.evaluate(() => Object.keys(localStorage).filter((name) => name.endsWith(" way")).length);
+  const used = () => { mock.world.drafts = []; mock.changed(); };
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  expect(await kept()).toBe(1);
+  used();
+  await expect(page.locator("h1")).toHaveText("This draft is not here any more");
+  await expect.poll(kept).toBe(0);
+
+  leave(mock, { projectId: "prj-orchard", number: 2 });
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new?draft=2`);
+  await wish(page).fill("Stop, this first");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  used();
+  await expect(chip(page)).toContainText("which is not here any more");
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(page.locator("h1")).toHaveText("Home");
+  await page.goBack();
+  await page.getByRole("button", { name: "Throw it away" }).click();
+  await expect.poll(kept).toBe(0);
+});
+
+test("a choice that an earlier version kept is asked about, because nobody knows for which run it was", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/new");
+  await wish(page).fill("Stop, this first");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await page.evaluate(() => {
+    const name = Object.keys(localStorage).find((name) => name.endsWith(" way"))!;
+    localStorage.setItem(name, JSON.stringify({ ...JSON.parse(localStorage.getItem(name)!), value: "interrupt" }));
+  });
+  await page.reload();
+  await expect(wish(page)).toHaveValue("Stop, this first");
+  await expect(page.getByText("You chose Interrupt for another run.")).toBeVisible();
+  await page.getByRole("button", { name: "Interrupt this one" }).click();
+  await send(page).click();
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=/);
+  expect(sentTo(orchard, "/api/projects/prj-orchard/lead/messages")).toEqual([expect.objectContaining({ text: "Stop, this first", interrupt: true })]);
+});
+
 test("the key that sends also sends a draft without words", async ({ page, orchard }) => {
   test.skip(test.info().project.name === "phone", "A finger types a new line.");
   leave(orchard.mock, { projectId: "prj-pack" });
   await orchard.open("projects/prj-pack/new?draft=1");
+  // What the key does before that has a test of its own.
+  await expect(send(page)).toBeEnabled();
   await wish(page).press("Enter");
   await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
   expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ draft: 1 })]);
+});
+
+for (const [what, words, late] of [["a draft without words", "", "/api/accounts"], ["words", "Only by day", "/api/projects/prj-pack/lead/messages"]] as const) {
+  test(`the key that sends says so if it came before ${what} could go out, and the next one sends`, async ({ page, orchard }) => {
+    test.skip(test.info().project.name === "phone", "A finger types a new line.");
+    const { mock } = orchard, { handle } = mock;
+    leave(mock, { projectId: "prj-pack" });
+    let come = () => {};
+    const held = new Promise<void>((done) => (come = done));
+    mock.handle = async (req, res) => {
+      if (req.method === "GET" && req.url === late) await held;
+      return handle.call(mock, req, res);
+    };
+    await orchard.open("projects/prj-pack/new?draft=1");
+    const lost = page.getByText("Send was off when you pressed Enter, so nothing was sent.");
+    await expect(chip(page)).toBeVisible();
+    await expect(send(page)).toBeDisabled();
+    await wish(page).fill(words);
+    await expect(lost).toHaveCount(0);
+    await wish(page).press("Enter");
+    await expect(lost).toBeVisible();
+    come();
+    await expect(send(page)).toBeEnabled();
+    // Who answers can be read only now, so it does not go out by itself, and the page still says so.
+    await page.waitForTimeout(1000);
+    await expect(lost).toBeVisible();
+    expect(sentTo(orchard, PACK)).toEqual([]);
+    await audit(page);
+    // It is about what stood there, so it goes with the next letter.
+    await wish(page).press("End");
+    await page.keyboard.type("!");
+    await expect(lost).toHaveCount(0);
+    await page.keyboard.press("Backspace");
+    await expect(wish(page)).toHaveValue(words);
+    await expect(lost).toHaveCount(0);
+    await page.keyboard.type("!");
+    await wish(page).press("Enter");
+    await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+    expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ draft: 1, text: `${words}!` })]);
+  });
+}
+
+test("a key that came too early is not spoken of at another draft, or once the owner sent with a tap", async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "A finger types a new line.");
+  const { mock } = orchard, { handle } = mock;
+  leave(mock, { projectId: "prj-pack" });
+  leave(mock, { projectId: "prj-pack", title: "Ring only by day" });
+  let come = () => {}, answer = () => {};
+  const held = new Promise<void>((done) => (come = done)), sent = new Promise<void>((done) => (answer = done));
+  mock.handle = async (req, res) => {
+    if (req.method === "GET" && req.url === "/api/accounts") await held;
+    if (req.method === "POST" && req.url === PACK) await sent;
+    return handle.call(mock, req, res);
+  };
+  await orchard.open("projects/prj-pack/new?draft=1");
+  const lost = page.getByText("Send was off when you pressed Enter, so nothing was sent.");
+  await expect(chip(page)).toContainText(TITLE);
+  await wish(page).press("Enter");
+  await expect(lost).toBeVisible();
+  await page.evaluate(() => { location.hash = "#/projects/prj-pack/new?draft=2"; });
+  await expect(chip(page)).toContainText("Ring only by day");
+  await expect(lost).toHaveCount(0);
+  await wish(page).press("Enter");
+  await expect(lost).toBeVisible();
+  come();
+  await send(page).click();
+  // Its answer is not here yet, so the page and its empty field still stand there.
+  await expect(send(page)).toBeDisabled();
+  await expect(lost).toHaveCount(0);
+  answer();
+  await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+  expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ draft: 2 })]);
 });
 
 test("a draft can begin a new project, or go to a project without a Lead", async ({ page, orchard }) => {
@@ -119,7 +277,7 @@ test("a draft can begin a new project, or go to a project without a Lead", async
 test("a draft with a disguised heading says so instead of nothing", async ({ page, orchard }) => {
   leave(orchard.mock, { design: "## Mon\\u{200d}ey\n\nBuy a server.", mentions: { under: [], somewhere: [], unclear: true } });
   await orchard.open("projects/prj-orchard/new?draft=1");
-  await expect(about(page)).toContainText("Some headings of its design cannot be read for certain.");
+  await expect(about(page)).toContainText("Some headings of its brief cannot be read for certain.");
   await expect(about(page)).not.toContainText("It says something under");
   await expect(about(page)).not.toContainText("It speaks of");
   await audit(page);
@@ -278,12 +436,12 @@ const answers = (mock: Mock, wordForWord: boolean, earlier = false) => {
   mock.proposes({ drafts: [{ ...draft, earlier }], tasks: [{ ...first!, ...(wordForWord ? { draft: 1, design: draft.design! } : { design: draft.design!.replace("Nothing more than now.", "Buy a server.") }) }, ...others] });
 };
 
-test("a list says that a design is the draft, word for word", async ({ page, orchard }) => {
+test("a list says that a brief is the draft, word for word", async ({ page, orchard }) => {
   answers(orchard.mock, true);
   await orchard.open("projects/prj-orchard/proposal");
   const [first] = orchard.mock.world.proposals[0]!.tasks;
   const line = page.getByRole("region", { name: first!.title });
-  await expect(line).toContainText("Its design is the draft of Claude Code, word for word.");
+  await expect(line).toContainText("Its brief is the draft of Claude Code, word for word.");
   await expect(page.getByRole("group", { name: "What differs from the draft" })).toHaveCount(0);
   await audit(page);
   await line.getByRole("link", { name: "the draft" }).click();
@@ -295,7 +453,7 @@ test("a list shows what the Lead changed in the draft before the owner accepts i
   await orchard.open("projects/prj-orchard/proposal");
   const [first] = orchard.mock.world.proposals[0]!.tasks;
   const differs = page.getByRole("region", { name: first!.title }).getByRole("group", { name: "What differs from the draft" });
-  await expect(differs).toContainText("Its design differs from the draft of Claude Code:");
+  await expect(differs).toContainText("Its brief differs from the draft of Claude Code:");
   // It opens only at the task that is most like it. At the others it waits.
   await expect(page.getByRole("group", { name: "What differs from the draft" })).toHaveCount(1);
   await expect(page.getByText(/^Compare with “/)).toHaveCount(orchard.mock.world.proposals[0]!.tasks.length - 1);
@@ -309,7 +467,7 @@ test("a list also shows a draft that came with an earlier message, because a Lea
   await orchard.open("projects/prj-orchard/proposal");
   const [first] = orchard.mock.world.proposals[0]!.tasks;
   const line = page.getByRole("region", { name: first!.title });
-  await expect(line).toContainText("You gave the Lead the draft of Claude Code with another message. No design here is that one word for word.");
+  await expect(line).toContainText("You gave the Lead the draft of Claude Code with another message. No brief here is that one word for word.");
   const differs = line.getByRole("group", { name: "What differs from the draft" });
   await expect(differs).toHaveCount(0);
   await line.getByText(/^Compare with “/).click();

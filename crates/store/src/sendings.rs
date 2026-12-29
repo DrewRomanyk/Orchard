@@ -584,6 +584,11 @@ async fn try_again(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<(
     Ok(())
 }
 
+/// How the owner's tap on "Finish" is written down. `shown` is the try before it.
+fn goes_on_with(task: &str, shown: (&str, i64)) -> String {
+    json(&("send on", task, shown))
+}
+
 fn tried_again(old: SendingView) -> SendingView {
     SendingView {
         state: SendingState::Sending,
@@ -928,7 +933,7 @@ impl Store {
         shown: (&str, i64),
     ) -> Result<Tapped<SendingView>> {
         let space = tap.space;
-        let what = json(&("send on", task, shown));
+        let what = goes_on_with(task, shown);
         let mut tx = self.write().await?;
         // Of a complete initiative too, like the first tap.
         let old = sending(&mut tx, space, task).await?;
@@ -970,6 +975,21 @@ impl Store {
             allowed: None,
             ..tried_again(old)
         }))
+    }
+
+    /// Whether a tap of the owner began this try, and not a right of theirs. One that a right sent first
+    /// can go on with a tap.
+    pub async fn is_by_tap(&self, space: &str, task: &str, now: (&str, i64)) -> Result<bool> {
+        let (id, tries) = now;
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM commands
+                WHERE space=?1 AND (request=?2 OR about=?2 AND what=?3))",
+        )
+        .bind(space)
+        .bind(id)
+        .bind(goes_on_with(task, (id, tries - 1)))
+        .fetch_one(&self.0)
+        .await
     }
 
     /// The owner leaves one as it is that did not get to the end. `was` is what is known of it, and

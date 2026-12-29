@@ -322,7 +322,7 @@ pub struct Tap<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotTheirs {
-    /// Approve the design or accept the result instead.
+    /// Approve the brief or accept the result instead.
     OrchardKnows,
     /// There is no accepted result that it could be about.
     NotAccepted,

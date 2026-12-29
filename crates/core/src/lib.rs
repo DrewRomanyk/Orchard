@@ -126,6 +126,9 @@ pub enum Trigger {
     /// The owner answered the question that the last run ended with, and let the phase go on with
     /// the same tap.
     Answered,
+    /// The owner ended the last run a moment ago, so that the same agent goes on with their words. See
+    /// decision 003. Whatever they say after that tap ends its right, also that starts need a person.
+    Interrupted,
 }
 
 impl Trigger {
@@ -133,13 +136,16 @@ impl Trigger {
     fn is_the_owners(self) -> bool {
         matches!(
             self,
-            Self::OwnerRequest | Self::ApprovedStart | Self::Answered
+            Self::OwnerRequest | Self::ApprovedStart | Self::Answered | Self::Interrupted
         )
     }
 
     /// Words that go to a worker who is there start nobody.
     fn starts_by_itself(self) -> bool {
-        !matches!(self, Self::OwnerRequest | Self::ChosenComment)
+        !matches!(
+            self,
+            Self::OwnerRequest | Self::ChosenComment | Self::Interrupted
+        )
     }
 }
 
@@ -217,7 +223,10 @@ impl RoutePolicy {
             (ExecutionRoute::Plugin, trigger) if !trigger.is_the_owners() => Disposition::Inbox,
             (_, trigger)
                 if self.budget == Budget::NotSet
-                    && !matches!(trigger, Trigger::OwnerRequest | Trigger::Answered) =>
+                    && !matches!(
+                        trigger,
+                        Trigger::OwnerRequest | Trigger::Answered | Trigger::Interrupted
+                    ) =>
             {
                 Disposition::Inbox
             }
@@ -238,13 +247,14 @@ impl RoutePolicy {
                 | Trigger::Awaited
                 | Trigger::AfterLimit,
             ) if !(self.balanced && may_start_itself) => Disposition::Inbox,
-            // The first three are the owner's own request, only the last two are from before. So Ask
+            // The first four are the owner's own request, only the last two are from before. So Ask
             // me does not count for them, and a Claude plan takes them as well.
             (
                 _,
                 Trigger::OwnerRequest
                 | Trigger::ApprovedStart
                 | Trigger::Answered
+                | Trigger::Interrupted
                 | Trigger::Replacement
                 | Trigger::ChosenComment
                 | Trigger::LeadQuestion
@@ -329,7 +339,11 @@ mod tests {
         };
         let plans = PLANS.map(ExecutionRoute::PersonalSubscription);
         for route in plans.into_iter().chain([ExecutionRoute::Plugin]) {
-            for trigger in [Trigger::ApprovedStart, Trigger::Answered] {
+            for trigger in [
+                Trigger::ApprovedStart,
+                Trigger::Answered,
+                Trigger::Interrupted,
+            ] {
                 let yes = Disposition::EligibleForDispatch;
                 assert_eq!(on(route, Budget::Left, trigger), yes, "{route:?}");
                 assert_eq!(on(route, Budget::Spent, trigger), Disposition::Block);
@@ -356,6 +370,7 @@ mod tests {
             Trigger::AfterLimit,
             Trigger::ApprovedStart,
             Trigger::Answered,
+            Trigger::Interrupted,
         ];
         let routes = [
             ExecutionRoute::PersonalSubscription(Subscription::Claude),
@@ -381,7 +396,7 @@ mod tests {
                     let paused = policy.evaluate(trigger, Pace::Paused);
                     assert_eq!(paused, expected, "{route:?} {budget:?} {trigger:?}");
                     let expected = match trigger {
-                        Trigger::ChosenComment => before,
+                        Trigger::ChosenComment | Trigger::Interrupted => before,
                         _ => expected,
                     };
                     let kept = policy.evaluate(trigger, Pace::NeedsPerson);

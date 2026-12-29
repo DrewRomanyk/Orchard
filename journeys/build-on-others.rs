@@ -1,3 +1,4 @@
+// Guards rights, tap, data: no phase starts before what it waits for, and no work is lost on the way
 //! One task builds on another one, from waiting to a complete initiative. The real program, git and
 //! the owner's repository. The agents follow scripts, and the owner merges by hand, as they would.
 
@@ -2948,6 +2949,63 @@ fn a_slow_repository_holds_up_only_what_waits_for_it() {
     until_it_starts(&orchard, "Doors starts", &doors);
 }
 
+/// The page keeps Start off until it is known which commit the work starts at. It loads everything again with each
+/// message, so one that says nothing new would have slow repositories read for ever.
+#[test]
+fn a_page_hears_of_a_commit_from_a_slow_repository_and_only_if_it_is_new() {
+    let place = Place::new();
+    place.before_git("");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    orchard.stop();
+    let (slow, asked) = (place.path("slow"), place.path("asked"));
+    before_fetch(
+        &place,
+        &project,
+        &format!(
+            "echo >> '{}'; while [ -e '{}' ]; do sleep 0.1; done",
+            asked.display(),
+            slow.display()
+        ),
+    );
+    std::fs::write(&slow, "").unwrap();
+    // This one has not read it yet.
+    let orchard = Orchard::start(&place);
+    let base = || phase(&orchard.task(&task), "Implement")["baseCommit"].clone();
+    assert_eq!(base(), Value::Null);
+    let news = orchard.events();
+    let its = format!("\"projects\":[\"{project}\"]");
+    let hears = || news.try_iter().any(|line| line.contains(&its));
+    std::fs::remove_file(&slow).unwrap();
+    until("the page is told to look again", hears);
+    let first = place.git(&["rev-parse", "main"]);
+    assert_eq!(base(), first);
+
+    // The next read takes as long. Until it ends, what was known is shown.
+    let read_again = || {
+        std::fs::write(&slow, "").unwrap();
+        let _ = std::fs::remove_file(&asked);
+        until("git is asked again", || {
+            assert_eq!(base(), first);
+            asked.exists()
+        });
+    };
+    read_again();
+    hears();
+    std::fs::remove_file(&slow).unwrap();
+    // The answer comes once that read has ended.
+    assert_eq!(base(), first);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(!hears(), "nothing is new");
+
+    read_again();
+    place.add_to_main("bells.txt", "At night nothing rings.\n");
+    std::fs::remove_file(&slow).unwrap();
+    until("the page is told of the new commit", hears);
+    assert_eq!(base(), place.git(&["rev-parse", "main"]));
+}
+
 /// Bells waits until Alarms is merged, and it is. Each read of the repository of Alarms takes longer
 /// than a start waits for it.
 struct Slow {
@@ -3205,7 +3263,7 @@ fn what_the_owner_approved_starts_one_after_the_other() {
     let shown = orchard.tap(&format!("/api/tasks/{chimes}/design"), &new);
     assert_eq!(shown["startsItself"]["holds"], false);
     let ended = |why: &str| format!("It does not start by itself any more, because {why}.");
-    assert_eq!(says(&chimes), ended("its design changed"));
+    assert_eq!(says(&chimes), ended("its brief changed"));
     let mut again = approval(&shown);
     again["startsItself"] = by_itself(&chimes, &names[..1]);
     let shown = orchard.tap(&format!("/api/tasks/{chimes}/approve"), &again);
@@ -3239,7 +3297,7 @@ fn what_the_owner_approved_starts_one_after_the_other() {
         let mut items = items.filter(|item| item["taskId"] == task && item["kind"] == "start");
         items.next().map(|item| text(&item["detail"]).to_owned())
     };
-    assert_eq!(starts(&doors).as_deref(), Some("Design r1 is approved."));
+    assert_eq!(starts(&doors).as_deref(), Some("Brief r1 is approved."));
     let away = place.path("away");
     std::fs::rename(place.repo(), &away).unwrap();
     let shown = orchard.task(&doors);

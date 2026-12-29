@@ -917,6 +917,7 @@ pub(crate) async fn hand_over(
         Asker::News => Trigger::Awaited,
         Asker::Limit => Trigger::AfterLimit,
         Asker::Answer => Trigger::Answered,
+        Asker::Interrupt => Trigger::Interrupted,
         Asker::Approval => Trigger::ApprovedStart,
     };
     let policy = dispatch(
@@ -945,7 +946,7 @@ pub(crate) async fn hand_over(
     ) {
         return Ok(Next::Refused(Refusal::Outdated));
     }
-    let automatic = !matches!(asker, Asker::Owner | Asker::Answer);
+    let automatic = !matches!(asker, Asker::Owner | Asker::Answer | Asker::Interrupt);
     let handed = follow(tx, old, facts, order, automatic).await?;
     Ok(Next::Handed(handed))
 }
@@ -992,7 +993,7 @@ pub(crate) async fn follow(
             ..old.clone()
         },
         after: after.map_or(0, |(number, _)| number),
-        files: facts.files.or(facts.base).unwrap_or(started_from),
+        files: (facts.files.or(facts.base).or(facts.begins_again)).unwrap_or(started_from),
     };
     insert_worker(tx, &handed, order, automatic).await?;
     Ok(handed)

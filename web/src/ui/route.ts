@@ -23,6 +23,8 @@ export function href(path: string[], params: Params = {}): string {
 /** What stands for a project that is not there yet, where one could choose another. */
 export const NEW = "new";
 
+/** Where the owner says what they want to reach in a project, or in a new one. */
+export const initiativeAt = (project: string): string => href(project === NEW ? ["new-initiative"] : ["projects", project, "new-initiative"]);
 /** Where the owner says what a project needs, or what a new one should be. `draft` is the number of what a connected tool wrote. */
 export const promptAt = (project: string, draft?: number): string => href(project === NEW ? [NEW] : ["projects", project, "new"], { draft });
 

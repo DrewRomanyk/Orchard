@@ -1,3 +1,4 @@
+// Guards rights, tap: what goes on after a limit, and who pays, stands there before the tap
 import type { Page } from "@playwright/test";
 import type { AfterLimit } from "../../src/api/types.ts";
 import type { Mock } from "../../mock/server.ts";

@@ -1,3 +1,4 @@
+// Guards rights, tap, data: what is done outside is done once
 //! What is done outside is done once for what somebody saw, and rules stop where the owner has to look
 //! again. The kind, its program and the workers are stand-ins.
 
@@ -1753,23 +1754,38 @@ async fn news_that_rested_is_named_also_if_the_turn_went_away() -> Result<()> {
     Ok(())
 }
 
-/// Taking a dropped task up again brings back what was there, so the page names its news before.
+/// Whoever takes a dropped task up again, or brings a phase back that they went on without, starts nothing with
+/// it. So the page does not name its news, and ending the setting changes nothing about that.
 #[tokio::test]
-async fn news_of_a_dropped_task_is_named() -> Result<()> {
-    for chosen in [false, true] {
+async fn news_of_what_the_owner_put_aside_is_not_named() -> Result<()> {
+    for (dropped, ends_before) in [(true, true), (true, false), (false, true), (false, false)] {
+        let how = format!("dropped {dropped}, the setting ends first {ends_before}");
         let post = Post::open().await?;
         let (desk, store) = (&post.desk, &post.desk.store);
         let rests = NewsRests::begin(&post, true).await?;
-        desk.drop(&rests.task).await?;
-        assert_eq!(store.to_continue("home").await?, []);
-        let named = rests.setting_ends(desk, chosen).await?;
-        assert_eq!(
-            named.iter().map(|one| one.dropped).collect::<Vec<_>>(),
-            [true]
-        );
-        desk.take_up(&rests.task).await?;
-        let goes = store.to_continue("home").await?.len();
-        assert_eq!(goes, usize::from(chosen));
+        let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
+        reads.bind(&rests.task).execute(&desk.raw).await?;
+        if dropped {
+            desk.drop(&rests.task).await?;
+        } else {
+            let task = store.task("home", &rests.task).await?.unwrap();
+            let rest = task.rest.expect("the rest only reads");
+            done(store.leave_out(tap(), &rests.task, &rest).await?);
+        }
+        if ends_before {
+            assert_eq!(rests.setting_ends(desk, true).await?, [], "{how}");
+        }
+        if dropped {
+            desk.take_up(&rests.task).await?;
+        } else {
+            let task = store.task("home", &rests.task).await?.unwrap();
+            let left_out = task.left_out.unwrap().id;
+            done(store.bring_back(tap(), &rests.task, &left_out).await?);
+        }
+        if !ends_before {
+            assert_eq!(rests.setting_ends(desk, true).await?, [], "{how}");
+        }
+        assert_eq!(store.to_continue("home").await?, [], "{how}");
     }
     Ok(())
 }
@@ -1868,27 +1884,6 @@ async fn news_of_a_later_phase_names_nobody_else() -> Result<()> {
     Ok(())
 }
 
-/// The owner goes on without the phase that rested, and brings it back after the setting ended.
-#[tokio::test]
-async fn news_of_a_phase_that_was_left_out_is_named() -> Result<()> {
-    for of_phase in [true, false] {
-        let post = Post::open().await?;
-        let (desk, store) = (&post.desk, &post.desk.store);
-        let rests = NewsRests::begin(&post, of_phase).await?;
-        let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
-        reads.bind(&rests.task).execute(&desk.raw).await?;
-        let task = store.task("home", &rests.task).await?.unwrap();
-        let rest = task.rest.expect("the rest only reads");
-        done(store.leave_out(tap(), &rests.task, &rest).await?);
-        assert_eq!(rests.setting_ends(desk, false).await?.len(), 1);
-        let task = store.task("home", &rests.task).await?.unwrap();
-        let left_out = task.left_out.unwrap().id;
-        done(store.bring_back(tap(), &rests.task, &left_out).await?);
-        assert_eq!(store.to_continue("home").await?, []);
-    }
-    Ok(())
-}
-
 /// An archived project comes back, and nobody would name it then if its turn is away.
 #[tokio::test]
 async fn news_in_an_archived_project_is_named() -> Result<()> {
@@ -1907,5 +1902,56 @@ async fn news_in_an_archived_project_is_named() -> Result<()> {
     done(store.go_on(tap(), &desk.project, pause, &[]).await?);
     desk.accept(&rests.task, 0).await?;
     assert_eq!(store.to_continue("home").await?, []);
+    Ok(())
+}
+
+/// What the task itself wrote outside is no news for its next agent, also once the task was put aside.
+#[tokio::test]
+async fn a_task_that_is_taken_up_again_does_not_hear_its_own_words() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let worker = done(post.desk.start(&post.task, 0).await?).worker;
+    let draft = post.wants(&worker).await?;
+    let on = [WaitsFor {
+        artifact: post.ids.artifact.clone(),
+        events: vec!["remarked".into()],
+        reading: post.reading().await?,
+    }];
+    let saving = Saving {
+        after: 0,
+        files: "a",
+        note: "",
+        handled: &[],
+    };
+    let began = store.wait_for(&worker, saving, &on, 7, 1).await?;
+    assert_eq!(began, Waiting::Began);
+    store.confirm_stopped(&worker).await?;
+    // The owner sends the draft of that agent, which writes an entry.
+    let id = done(post.taps(post.reading().await?, Some(&draft)).await?);
+    let end = ActionEnd {
+        state: ActionState::Did,
+        says: "",
+        version: None,
+        entry: Some("r1"),
+        made: None,
+    };
+    assert!(store.end_action("home", &id, end, 1).await?);
+    // Somebody else writes one too.
+    let both = signed(1).remark("r1", "drew", "It is ready");
+    post.see(&both.remark("r2", "ana", "Thank you")).await?;
+    let heard = async || -> Result<Vec<i64>> {
+        let news = store.news_of_task("home", &post.task).await?.remove(0);
+        Ok(news
+            .waiting
+            .iter()
+            .chain(&news.held)
+            .map(|one| one.id)
+            .collect())
+    };
+    let before = heard().await?;
+    assert_eq!(before.len(), 1, "only what the other one wrote");
+    post.desk.drop(&post.task).await?;
+    post.desk.take_up(&post.task).await?;
+    assert_eq!(heard().await?, before);
     Ok(())
 }

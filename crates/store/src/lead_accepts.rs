@@ -139,6 +139,44 @@ pub(crate) async fn to_owner(
     Ok(given.rows_affected())
 }
 
+/// The owner has these results of a task, although their setting would offer them to the Lead once their checks
+/// have ended.
+pub(crate) async fn not_offered(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    why: &str,
+) -> Result<()> {
+    let results: Vec<(String, String)> = sqlx::query_as(
+        "SELECT r.id, r.phase FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
+        JOIN counting_settings c ON c.space=p.space AND c.task=p.task
+        JOIN who_accepts w ON w.space=p.space AND w.project=p.project AND w.number=c.number
+        WHERE r.space=?1 AND p.task=?2 AND r.at>w.set_at AND r.decision IS NULL AND r.superseded=0
+        AND NOT EXISTS (SELECT 1 FROM result_offers o WHERE o.space=r.space AND o.result=r.id)",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (result, phase) in results {
+        let Some(setting) = for_lead(tx, space, &phase).await? else {
+            continue;
+        };
+        sqlx::query(
+            "INSERT INTO result_offers(space,result,setting,touched,checks,deadline,owner_because)
+            VALUES (?,?,?,?,'[]',unixepoch(),?)",
+        )
+        .bind(space)
+        .bind(result)
+        .bind(setting.number)
+        .bind(kept(&Touched::default()))
+        .bind(why)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
 fn kept(touched: &Touched) -> String {
     json(&(
         &touched.steering,

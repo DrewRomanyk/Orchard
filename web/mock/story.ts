@@ -3,7 +3,7 @@ import type {
   Project, Proposal, Ranked, Reader, Run, Task, Untouched,
 } from "../src/api/types.ts";
 import { everyWay } from "./proof.ts";
-import { CANNOT } from "./fates.ts";
+import { CANNOT, CANNOT_GO_ON } from "./fates.ts";
 import type { KeptThread } from "./threads.ts";
 
 // A made-up evening of building Orchard with Orchard. Only the mock uses it.
@@ -188,7 +188,7 @@ export function story(now = Date.now()): World {
       reach: "Only the folder that Orchard gives it, for a task a copy of the project. No network, and none of your other tools.",
     },
     {
-      id: "acc-google", name: "Antigravity", kind: "antigravity", cannot: CANNOT, available: false, why: "Signed out. Open Antigravity and sign in.",
+      id: "acc-google", name: "Antigravity", kind: "antigravity", cannot: CANNOT_GO_ON, available: false, why: "Signed out. Open Antigravity and sign in.",
       budget: "not_set", starts: "balanced", pays: "Your Google plan.", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
       runsAs: "Orchard cannot tell who is signed in to Antigravity, so it runs as whoever that is then.",
     },
@@ -436,7 +436,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     ],
   });
   log("t-aside-build", 58, [
-    ["orchard", "Started from 08cba06 with design r2."],
+    ["orchard", "Started from 08cba06 with brief r2."],
     ["said", "I will write the edits first, then record them, then clean the folder."],
     ["edited", "crates/runner/src/aside.rs"],
     ["ran", "cargo test --locked -p orchard-runner aside"],
@@ -481,7 +481,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     ],
   });
   log("t-late-build", 95, [
-    ["orchard", "Started from save 3 with design r1."],
+    ["orchard", "Started from save 3 with brief r1."],
     ["said", "The first worker already refuses old saves. The restart case is missing."],
     ["ran", "cargo test --locked --test recovery"],
     ["edited", "crates/store/src/saves.rs"],
@@ -523,7 +523,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     ],
   });
   log("t-drafts-build", 80, [
-    ["orchard", "Started from 66714c6 with design r1."],
+    ["orchard", "Started from 66714c6 with brief r1."],
     ["said", "Drafts have no marker yet. I will read it from the skill’s first lines."],
     ["edited", "scripts/pack-engineering.py"],
     ["ran", "uv run scripts/pack-engineering.py --check"],
@@ -575,7 +575,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
       phase("t-replay", "Review", "blocked"),
     ],
   });
-  log("t-replay-build", 74, [["orchard", "Started from 97d003d with design r3."], ["said", "Five stops work. There is a sixth point the design does not name."]]);
+  log("t-replay-build", 74, [["orchard", "Started from 97d003d with brief r3."], ["said", "Five stops work. There is a sixth point the design does not name."]]);
   changes.set("t-replay-build", []);
 
   // 5. Ready to start.
@@ -612,7 +612,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
       phase("t-names", "Review", "blocked"),
     ],
   });
-  log("t-names-build", 21, [["orchard", "Started from 08cba06 with design r1."], ["said", "Names work. Cutting long titles needs a rule."]]);
+  log("t-names-build", 21, [["orchard", "Started from 08cba06 with brief r1."], ["said", "Names work. Cutting long titles needs a rule."]]);
 
   // 7. Working now, with the first phase accepted.
   add({
@@ -635,9 +635,9 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
       }),
     ],
   });
-  log("t-pays-build", 300, [["orchard", "Started from 99e3a26 with design r1."], ["orchard", "Save 3: Name the plan beside every start"]]);
+  log("t-pays-build", 300, [["orchard", "Started from 99e3a26 with brief r1."], ["orchard", "Save 3: Name the plan beside every start"]]);
   log("t-pays-review", 12, [
-    ["orchard", "Started from d3385f6 with design r1. This phase only reads."],
+    ["orchard", "Started from d3385f6 with brief r1. This phase only reads."],
     ["said", "I will check every place that can start a worker."],
     ["ran", "rg \"start\" crates/host/src"],
     ["said", "Three places start a worker. Two name the plan. Reading the third."],
@@ -648,7 +648,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
     id: "t-guide", title: "Write the first-run guide", age: 25,
     outcome: "Someone new gets from an empty folder to a first accepted result without help.",
     revisions: ["# First-run guide\n\n## Outcome\n\nSomeone new reaches a first accepted result alone.\n\n## Scope\n\n- In: signing in, adding a project, one task\n- Out: writing packs\n\n## Acceptance\n\n1. Given an empty folder, when a new person follows the guide, then they accept a result within 20 minutes.\n"],
-    phases: [phase("t-guide", "Build", "blocked", { blockedBy: "The design is not approved yet." }), phase("t-guide", "Review", "blocked")],
+    phases: [phase("t-guide", "Build", "blocked", { blockedBy: "The brief is not approved yet." }), phase("t-guide", "Review", "blocked")],
   });
 
   // 9. Finished, with a question the Lead settled.
@@ -720,7 +720,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
       phase("t-council", "Review", "blocked"),
     ],
   });
-  log("t-council-build", 40, [["orchard", "Started from 4e1f0aa with design r1."]]);
+  log("t-council-build", 40, [["orchard", "Started from 4e1f0aa with brief r1."]]);
 
   logs.set("lead prj-orchard", [
     { n: 1, run: 3, at: ago(556), kind: "orchard", text: "Took the question about journeys with the same name." },

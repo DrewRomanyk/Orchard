@@ -1,3 +1,4 @@
+// Guards rights, tap, data: what the owner keeps for a person is never done without one, and only they give it back
 //! The owner keeps an action for a person, in the whole space, a project or an initiative. Whatever they
 //! allowed before then rests, and only they give it back. Each case runs over real connections to one
 //! SQLite file. The Host, its Leads and workers are stand-ins. What each of the other actions does about it
@@ -791,7 +792,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
     ),
     (
         ByItself::No("the owner's own tap, a moment later"),
-        &["send_tapped"],
+        &["send_tapped", "start_interrupted"],
     ),
     (
         ByItself::No("checks of the project that the owner set up, inside Orchard"),
@@ -815,6 +816,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "stopped_sending",
             "forget_by_use",
             "person_is_unknown",
+            "end_interrupt",
         ],
     ),
     (
@@ -848,6 +850,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "keep_proposals",
             "leave_draft",
             "reply_to_owner",
+            "interrupt_is_over",
         ],
     ),
     (
@@ -859,6 +862,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "forget_reads",
             "renew_reader",
             "looked",
+            "saw_flag",
             "stands",
             "report",
             "cannot_read",

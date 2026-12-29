@@ -1,3 +1,4 @@
+// Guards rights, tap, data: a wait never lets a step start too early, and what was approved starts once
 //! What a step waits for is kept, said once, and never lets it start too early. Each case runs over
 //! real connections to one SQLite file. The repository, the flag service and workers are stand-ins.
 
@@ -614,7 +615,7 @@ async fn a_change_ends_what_would_start_by_itself() -> Result<()> {
     let why = [
         (taken_back, "you took that back"),
         (dropped, "it was dropped"),
-        (design, "its design changed"),
+        (design, "its brief changed"),
         (waits, "its flag or what it waits for changed"),
         (
             account,
@@ -2555,7 +2556,7 @@ async fn data_from_before_opens_unchanged_also_after_a_stop_in_the_middle() -> R
     assert_eq!(desk.news(&mut seen).await?, ["“Begun” is accepted."]);
     desk.approve(&designed).await?;
     let news = desk.news(&mut seen).await?;
-    assert_eq!(news, ["The design of “Designed” is approved."]);
+    assert_eq!(news, ["The brief of “Designed” is approved."]);
     desk.take_back(&accepted).await?;
     let news = desk.news(&mut seen).await?;
     assert_eq!(news, ["“Accepted” is not accepted any more."]);

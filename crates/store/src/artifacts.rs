@@ -767,11 +767,7 @@ async fn tell(
         {
             continue;
         }
-        let named = link.awaits(&one.event);
-        let how = match named {
-            true => How::Wake,
-            false => link.how(&one.event).unwrap_or(suggests),
-        };
+        let how = link.how(&one.event, suggests);
         if how != How::Observe {
             let wakes = how == How::Wake && !older;
             let free = one.closed || action.is_some();

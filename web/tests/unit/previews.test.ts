@@ -1,3 +1,4 @@
+// Guards nothing
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { StartPreview } from "../../src/api/types.ts";
@@ -35,4 +36,15 @@ test("the mock refuses to try what the Host refuses, in its words", () => {
   previews.is("ended");
   assert.deepEqual(tap(previews, { requestId: "tap-2" }), ["outdated", "Another result was tried since."]);
   assert.equal(tap(previews, { requestId: "tap-2", newest: "tap-1" }), undefined);
+});
+
+test("only what runs can open, so a test that did not wait for its tap says so itself", () => {
+  const previews = new Previews();
+  assert.throws(() => previews.is("open"), /Nothing runs that could be open/);
+  tap(previews);
+  previews.is("open");
+  assert.equal(previews.one?.state, "open");
+  previews.is("ended");
+  assert.throws(() => previews.is("open"), /Nothing runs that could be open/);
+  assert.equal(previews.one?.state, "ended");
 });

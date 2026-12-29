@@ -20,6 +20,7 @@ mod home;
 mod host;
 mod identities;
 mod initiatives;
+mod interrupts;
 mod kinds;
 mod lead_accepts;
 mod lead_marks;
@@ -27,6 +28,7 @@ mod leads;
 mod left_out;
 mod limits;
 mod needs_person;
+mod optional;
 mod overrides;
 mod own_words;
 mod pauses;
@@ -96,6 +98,7 @@ pub use host::{
 };
 pub use identities::Identity;
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
+pub use interrupts::{EditsTo, Interrupt, InterruptView, Interrupted, Interrupting, Over, Until};
 pub use kinds::{ChosenPerson, KindYes};
 pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use lead_marks::{Mark, MarkKind, MarkedLead};
@@ -106,6 +109,7 @@ pub use limits::{
     ReachedLimit, ToGoOn, WhyAsks,
 };
 pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
+pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords};
 pub use pauses::{PauseShown, PauseView, Paused, Running};
@@ -129,7 +133,7 @@ pub use results::{
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{
     AtPlace, FlagBefore, FlagMove, Looked, MayMove, MoveView, RolloutEnd, RolloutTap, RolloutView,
-    WaitingFlag, Way, asks,
+    RolloutsOf, WaitingFlag, Way, asks,
 };
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{
@@ -218,7 +222,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 70; // needs a person
+pub const VERSION: i64 = 73; // needs a person
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -824,6 +828,19 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         AND sql NOT LIKE '%given_drafts%')";
     if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
         tx.execute("DROP VIEW open_drafts").await?;
+    }
+    // Whatever build made these. One that is as the schema has it stays. An older one can be the beginning
+    // of the one of now, so its end has to be the same too.
+    let made: Vec<(String, String)> = sqlx::query_as(
+        "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
+        AND name IN ('steps_off','phase_facts','task_results')",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for (view, made) in made {
+        if !include_str!("schema.sql").contains(&made) {
+            tx.execute(&*format!("DROP VIEW {view}")).await?;
+        }
     }
     // Also for this version. One from before there were numbers can have used the data since.
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))

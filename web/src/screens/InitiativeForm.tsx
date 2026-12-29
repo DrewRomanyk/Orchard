@@ -4,7 +4,7 @@ import type { ChangeInitiative, Initiative, InitiativeSummary, NewInitiative, Pr
 import { Button } from "../components/button.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Day, Fields, useEdit } from "../ui/form.tsx";
-import { Act, Create, Facts, Field, Missing, More, Title, Unsure, WaitPage } from "../ui/parts.tsx";
+import { Act, Create, Facts, Field, More, Title, Unsure, WaitPage } from "../ui/parts.tsx";
 import { cameBack, go, href } from "../ui/route.ts";
 import { useNothingShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useRead, useSent, useUnsure } from "../ui/use.ts";
@@ -22,15 +22,15 @@ export interface Aim {
 
 const EMPTY: Aim = { name: "", goal: "", reachedWhen: "", wantedBy: "" };
 const aimOf = ({ name, goal, reachedWhen, wantedBy = "" }: InitiativeSummary): Aim => ({ name, goal, reachedWhen, wantedBy });
-const trimmed = ({ name, goal, reachedWhen, wantedBy }: Aim): Aim => ({ name: name.trim(), goal: goal.trim(), reachedWhen: reachedWhen.trim(), wantedBy });
+export const trimmed = ({ name, goal, reachedWhen, wantedBy }: Aim): Aim => ({ name: name.trim(), goal: goal.trim(), reachedWhen: reachedWhen.trim(), wantedBy });
 export const sentAim = ({ wantedBy, ...aim }: Aim) => ({ ...aim, ...(wantedBy && { wantedBy }) });
 
 /** What the owner says about one that is not there yet. Until they name it, it is called after their words. */
 export type Intent = Partial<Aim>;
 /** What is undefined goes back to what Orchard chooses. */
-type Said = { [K in keyof Aim]?: string | undefined };
+export type Said = { [K in keyof Aim]?: string | undefined };
 /** `from` is what they want it for, such as a task. It is called after that if they say nothing more. */
-const meant = (intent: Intent, from = ""): Aim => ({ ...EMPTY, ...intent, name: intent.name ?? (guess(intent.goal ?? "", true) || guess(from)) });
+export const meant = (intent: Intent, from = ""): Aim => ({ ...EMPTY, ...intent, name: intent.name ?? (guess(intent.goal ?? "", true) || guess(from)) });
 /** All of it as it is sent, or undefined if they said nothing. */
 export const aimMeant = (intent: Intent | undefined): Aim | undefined => (intent && Object.values(intent).some((text) => text.trim()) ? trimmed(meant(intent)) : undefined);
 
@@ -41,21 +41,23 @@ const over = (what: string, text: string, most: number) => {
   const long = [...text].length;
   return long > most ? `${what} has ${long} characters. At most ${most} are possible.` : undefined;
 };
+/** Where what it is about is also the message to the Lead, which could be longer. */
+export const tooLong = ({ goal }: Aim): string | undefined => {
+  const long = over("What you wrote", goal, TEXT);
+  return long && `${long.slice(0, -1)}, because it is also the goal of the initiative.`;
+};
 /** Why it cannot be made or saved like this. */
 export const wrongAim = ({ name, goal, reachedWhen }: Aim): string | undefined =>
   !name ? "Give the initiative a name."
   : over("The name", name, NAME) ?? over("What it is about", goal, TEXT) ?? over("How one sees that it is reached", reachedWhen, TEXT);
 
-/** What the line above the page says already is not said again: `back` leads somewhere else than that. */
-function Page({ to, back, title, name, children }: { to?: string; back?: ReactNode; title: ReactNode; name: string; children: ReactNode }) {
+function Page({ to, back, title, name, children }: { to: string; back: ReactNode; title: ReactNode; name: string; children: ReactNode }) {
   return (
     <div className="grid max-w-3xl grid-cols-[minmax(0,1fr)] content-start gap-5 px-4 pt-5 pb-16 font-sans text-base sm:px-6">
-      {back ? (
-        <div className="grid gap-1">
-          <p className="text-sm"><a className="text-primary" href={to}>{back}</a></p>
-          <Title name={name} className="font-sans text-xl font-bold tracking-normal">{title}</Title>
-        </div>
-      ) : <Title name={name} className="sr-only">{title}</Title>}
+      <div className="grid gap-1">
+        <p className="text-sm"><a className="text-primary" href={to}>{back}</a></p>
+        <Title name={name} className="font-sans text-xl font-bold tracking-normal">{title}</Title>
+      </div>
       {children}
     </div>
   );
@@ -66,14 +68,25 @@ const [ABOUT, WANTED] = ["What is it about?", "Wanted by"];
 /** What stands at a name that Orchard may still guess. */
 export const guessed = (by: boolean, name: string) => (by ? (name ? "Orchard guessed it. You can change it here, and any time later." : "Orchard guesses it from what you write. You can change it here, and any time later.") : "You can change it any time later.");
 
-/** The same wherever an initiative is made or changed. What nobody has to say waits behind "More". */
-function AimFields({ aim, set, begins, empty = false }: { aim: Aim; set: (next: Said) => void; /** What the owner wrote about one that is not there yet. Its name is a guess at first. */ begins?: Intent; /** What it is for is known without words. */ empty?: boolean }) {
+interface Aiming { aim: Aim; set: (next: Said) => void; /** What the owner wrote about one that is not there yet. Its name is a guess at first. */ begins?: Intent }
+
+/** The same wherever an initiative is made or changed. */
+function AimFields({ empty = false, ...of }: Aiming & { /** What it is for is known without words. */ empty?: boolean }) {
   return (
     <>
       <Field label={ABOUT} hint={`What will be better once all of it is done.${empty ? " You can also leave this empty." : ""}`}>
-        {(ids) => <textarea {...ids} rows={3} value={aim.goal} onChange={(e) => set({ goal: e.target.value })} />}
+        {(ids) => <textarea {...ids} rows={3} value={of.aim.goal} onChange={(e) => of.set({ goal: e.target.value })} />}
       </Field>
-      <Field label="Name" {...(begins && { hint: guessed(begins.name === undefined, aim.name) })}>
+      <BesideIt {...of} />
+    </>
+  );
+}
+
+/** All but what it is about. What nobody has to say waits behind "More". */
+export function BesideIt({ aim, set, begins, label = "Name" }: Aiming & { /** Where something else has a name too. */ label?: string }) {
+  return (
+    <>
+      <Field label={label} {...(begins && { hint: guessed(begins.name === undefined, aim.name) })}>
         {(ids) => <input {...ids} value={aim.name} autoComplete="off" onChange={(e) => set({ name: e.target.value })} onBlur={() => { if (begins && !aim.name.trim()) set({ name: undefined }); }} />}
       </Field>
       <More title="More, if you like" open={aim.reachedWhen !== "" || aim.wantedBy !== ""}>{() => (
@@ -95,30 +108,14 @@ export const IntentFields = ({ intent = {}, set }: { intent: Intent | undefined;
   <AimFields begins={intent} aim={meant(intent)} set={(part) => set(kept({ ...intent, ...part }))} />;
 
 /** Nothing is left of it once all is empty again. Then its name is a guess again too. */
-const kept = (intent: Said): Intent | undefined => {
+export const kept = (intent: Said): Intent | undefined => {
   const said = Object.fromEntries(Object.entries(intent).filter(([, text]) => text !== undefined));
   return Object.values(said).some(Boolean) ? said : undefined;
 };
 
-export function NewInitiativePage({ projectId }: { projectId: string }) {
-  return (
-    <WaitPage of={useRead(paths.read.projects)} name="project">
-      {(projects) => {
-        const project = projects.find((p) => p.id === projectId);
-        return project ? <NewOne project={project} /> : <Missing title="This project does not exist" />;
-      }}
-    </WaitPage>
-  );
-}
-
-const NewOne = ({ project }: { project: Project }) => (
-  <Page name="New initiative" title="New initiative">
-    <NewInitiativeForm project={project} next={({ id }) => go(href(["initiatives", id]))} />
-  </Page>
-);
-
 /**
- * Wherever the owner makes one. What they write is the same everywhere, until it is sent. `from` is what they want it for, if that
+ * Where the owner makes one on the way to something else, so it starts nothing. Else they say what they want in the prompt of
+ * `AskInitiative.tsx`. What they write is the same everywhere, until it is sent. `from` is what they want it for, if that
  * is known. `next` is what happens if the owner is still there, and `done` happens in any case.
  */
 export function NewInitiativeForm({ project, from = "", next, done }: { project: Project; from?: string; next?: (made: Initiative) => void; done?: (made: Initiative) => void }) {

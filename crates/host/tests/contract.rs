@@ -1,3 +1,4 @@
+// Guards tap: the page shows what the Host really sent, and the Host reads what a tap says
 //! The types written for the page describe the JSON that the Host really sends and reads.
 //!
 //! `web/src/api/fixtures/host` has one file of samples for each type the Host sends, and the
@@ -53,10 +54,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         path: s("/code/bells"),
     };
     add("NewFolder", vec![json(&free)]);
-    let begun = Begun {
+    let begun = [None, Some(s("i-1"))].map(|initiative_id| Begun {
         project_id: s("project-1"),
-    };
-    add("Begun", vec![json(&begun)]);
+        initiative_id,
+    });
+    add("Begun", begun.iter().map(json).collect());
     add(
         "Repository",
         [None, Some("next")]
@@ -147,6 +149,21 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         all(KeptAt::ALL, |level| json(&kept_for_person(level))),
     );
     add("WouldGoOn", vec![json(&would_go_on())]);
+    let parts = all(OptionalPart::ALL, |part| {
+        json(&Optional {
+            part,
+            advice: None,
+            fixed: None,
+            ..optional()
+        })
+    });
+    add("Optional", [vec![json(&optional())], parts].concat());
+    add("OptionalAdvice", vec![json(&optional_advice())]);
+    let alone = OffStep {
+        part_of: None,
+        ..off_step()
+    };
+    add("OffStep", vec![json(&off_step()), json(&alone)]);
     let quiet = Rollout {
         share: None,
         was: None,
@@ -202,7 +219,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let starts = full.starts_itself.unwrap();
     let over = StartsItself {
         holds: false,
-        says: s("It does not start by itself any more, because its design changed."),
+        says: s("It does not start by itself any more, because its brief changed."),
         stuck: None,
         asks: None,
         ..full_task().starts_itself.unwrap()
@@ -512,7 +529,9 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "Pack",
         all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),
     );
-    add("Workflow", vec![json(&pack().workflows[0])]);
+    let mut plain = pack().workflows.remove(0);
+    plain.optional = None;
+    add("Workflow", vec![json(&pack().workflows[0]), json(&plain)]);
     add("SkillText", vec![json(&skill_text())]);
     add("Bundles", vec![json(&bundles())]);
     add("Refused", bundles().refused.iter().map(json).collect());
@@ -891,6 +910,7 @@ const PARTS: &[&str] = &[
     "CheckNews",
     "Fate",
     "Cannot",
+    "Interrupted",
     "ReviewThen",
     "Preparing",
     "Unseen",
@@ -1022,6 +1042,8 @@ fn the_host_reads_what_the_client_sends() {
             "StartReview" => reads::<StartReview>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),
             "Approval" => reads::<Approval>(name, &body, required),
+            "ChosenOptional" => reads::<ChosenOptional>(name, &body, required),
+            "LineOptional" => reads::<LineOptional>(name, &body, required),
             "LetMove" => reads::<LetMove>(name, &body, required),
             "ReadPlan" => reads::<ReadPlan>(name, &body, required),
             "MoveRollout" => reads::<MoveRollout>(name, &body, required),

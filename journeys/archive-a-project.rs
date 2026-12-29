@@ -1,3 +1,4 @@
+// Guards rights, data: nothing starts in an archived project, and nothing of it is lost
 //! The owner archives a project and brings it back. Nothing of it is deleted, and until
 //! it is back nothing in it starts or changes. Each case runs over real connections to one SQLite
 //! file. The Host, its Lead and workers are stand-ins.
@@ -15,10 +16,10 @@ use cuts::cut_short;
 use desk::*;
 use orchard_core::{artifact::Values, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    ActionEnd, ActionState, ActionWords, Agent, Archiving, Asks, Ending, Finished, Given,
-    KindProposes, Left, MadeArtifact, NewDraft, NewSending, PauseShown, Process, Progress,
-    Receiver, Refusal, Running, Saving, SeenArchiving, SendingState, SetAside, Stood, Store,
-    TakingUp, Tap, Tapped, There, UpstreamView, Worker,
+    ActionEnd, ActionState, ActionWords, Agent, Aim, Archiving, Asks, Begin, Ending, Finished,
+    Given, In, KindProposes, Left, MadeArtifact, NewDraft, NewProject, NewSending, PauseShown,
+    Process, Progress, Receiver, Refusal, Running, Saving, SeenArchiving, SendingState, SetAside,
+    Stood, Store, TakingUp, Tap, Tapped, There, UpstreamView, Word, Worker,
 };
 use sqlx::Result;
 
@@ -356,7 +357,7 @@ const STILL: &[(&str, &str)] = &[
     ("allow_reader", "about a connected tool"),
     ("take_back_reader", "about a connected tool"),
     ("start_thread", "a thread belongs to no project"),
-    ("write_in_thread", "a thread belongs to no project"),
+    ("tell_thread", "a thread belongs to no project"),
     (
         "change_words",
         "in a thread, and see `change-your-words` for the others",
@@ -726,6 +727,62 @@ async fn rows(desk: &Desk) -> Result<Vec<String>> {
         all.extend(sqlx::query_scalar(&found).fetch_all(&desk.raw).await?);
     }
     Ok(all)
+}
+
+/// The tap that began a project has the owner's words in it, and they go with the project too.
+#[tokio::test]
+async fn a_deleted_project_takes_along_what_the_owner_said_when_it_began() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let secret = Aim {
+        name: "Secret nights",
+        goal: "Secret goal",
+        reached_when: "",
+        wanted_by: None,
+    };
+    for (id, aim) in [("plain", None), ("reached", Some(secret))] {
+        let begin = || Begin {
+            place: In::New {
+                project: NewProject {
+                    name: "Secret kitchen",
+                    repo: "/code/kitchen",
+                    git: "/code/kitchen/.git",
+                    base: "main",
+                    checks: &[],
+                    how_to_try: None,
+                },
+                folder: "/code/kitchen",
+            },
+            word: Word {
+                aim,
+                ..Word::from("Secret words")
+            },
+            base: "base",
+            order: order(),
+        };
+        let begun = done(desk.store.begin_with_lead(named(id), begin()).await?);
+        let Tapped::Repeat(made) = desk.store.begin_with_lead(named(id), begin()).await? else {
+            panic!("the same tap made it twice");
+        };
+        let found = desk.store.begun("home", made).await?;
+        assert_eq!(found, (begun.project.clone(), begun.initiative.clone()));
+        assert_eq!(begun.initiative.is_some(), aim.is_some());
+
+        desk.in_project(&begun.project, async |desk| desk.archive().await)
+            .await?;
+        desk.all_stopped().await?;
+        let shown = desk.store.archived_projects("home").await?.remove(0);
+        let delete =
+            (desk.store).delete_project(tap(), &shown.id, shown.pause, &shown.name, 0, &[]);
+        done(delete.await?);
+        let taps: Vec<String> = sqlx::query_scalar("SELECT what FROM commands")
+            .fetch_all(&desk.raw)
+            .await?;
+        assert!(!taps.iter().any(|what| what.contains("Secret")), "{taps:?}");
+        // The ID stays, so that a late tap begins nothing anew.
+        let late = desk.store.begin_with_lead(named(id), begin()).await?;
+        assert_eq!(late, Tapped::Refused(Refusal::Conflict));
+    }
+    Ok(())
 }
 
 /// The owner deletes an archived project by its name. Nothing of another one goes with it.

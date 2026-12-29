@@ -1,3 +1,4 @@
+// Guards rights, tap: what the owner keeps for a person, what loosening it would start, and that nothing starts unasked
 import type { Page } from "@playwright/test";
 import { dock } from "../browser/orchard.ts";
 import { expect, test, toApprove } from "./orchard.ts";

@@ -1,3 +1,4 @@
+// Guards rights, tap, data: news arrive once, words of others are no fact, and a tap sends what was shown
 //! What happens to a thing outside reaches the agent that works on it: once, in time, and never as a
 //! fact if somebody else wrote it. The kind and its readings are made up, and a worker process is
 //! killed for real. That a program runs only after a yes, alone and with a limit on what it says, is
@@ -18,9 +19,9 @@ use orchard_core::{
     phase::Status,
 };
 use orchard_store::{
-    About, Kept, LinkIds, Linked, NeedsAt, PauseShown, Progress, Reach::HostOnly, Refusal,
-    Replaced, Running, Saving, Seen, SendingState, Stood, Tapped, ToContinue, Waiting, WaitsFor,
-    Worker,
+    About, Dropping, Kept, LinkIds, Linked, NeedsAt, PauseShown, Progress, Reach::HostOnly,
+    Refusal, Replaced, Running, Saving, Seen, SendingState, Stood, TakingUp, Tapped, ToContinue,
+    Waiting, WaitsFor, Worker,
 };
 use outside::{Letter, Remark, followed, letter, letters, link, see, tap, task_of};
 use sqlx::Result;
@@ -1851,5 +1852,36 @@ async fn an_agent_at_its_limit_is_named_before_starts_need_no_person() -> Result
     sqlx::query(over).execute(&raw).await?;
     assert_eq!(desk.to_continue("home").await?, []);
     assert!(desk.go_on(&worker).await?.is_err(), "nobody chose it");
+    Ok(())
+}
+
+/// Only the tasks that made a change hear that it arrived, also once one of the others is taken up again.
+#[tokio::test]
+async fn a_task_that_is_taken_up_again_does_not_hear_of_the_change_of_another() -> Result<()> {
+    let (desk, _raw, ids) = merged("c1").await?;
+    let worker = desk.start("home", "read", HostOnly).await?.unwrap();
+    let other = task_of(&desk, "home", "read").await?;
+    let known = desk.artifact("home", &ids.artifact).await?.unwrap();
+    link(&desk, "home", letter(&known.artifact.theirs, &other)).await?;
+    assert_eq!(desk.see(&ids, 2, &with(Contains::No)).await?, 0);
+    let known = desk.artifact("home", &ids.artifact).await?.unwrap();
+    let began = desk.wait(&worker, (&ids, known.artifact.reading), &[ARRIVED], 2);
+    assert_eq!(began.await?, Waiting::Began);
+    desk.confirm_stopped(&worker).await?;
+    assert_eq!(desk.see(&ids, 3, &with(Contains::Yes)).await?, 1);
+    assert_eq!(desk.queues("read").await?, (0, 0));
+    let view = desk.task("home", &other).await?.unwrap().summary;
+    let publication = view.publication.map_or(0, |one| one.number);
+    let shown = Dropping {
+        publication,
+        ..Dropping::default()
+    };
+    done(desk.drop_task(tap("home"), &other, shown).await?);
+    let shown = TakingUp {
+        publication,
+        ..TakingUp::default()
+    };
+    done(desk.take_up(tap("home"), &other, shown).await?);
+    assert_eq!(desk.queues("read").await?, (0, 0));
     Ok(())
 }

@@ -147,6 +147,10 @@ impl Reader for Both {
         all
     }
 
+    fn limit(&self) -> Option<Ending> {
+        self.reader.limit()
+    }
+
     fn end(&mut self, exit: Exit) -> Ending {
         self.reader.end(exit)
     }

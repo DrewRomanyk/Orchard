@@ -686,15 +686,16 @@ pub(crate) async fn is_as_seen(
         return Ok(false);
     }
     for (phase, generation) in seen.phases {
-        let now: Option<i64> = sqlx::query_scalar(
-            "SELECT coalesce(generation,0) FROM phase_facts WHERE space=? AND task=? AND phase=?",
+        // Also one that this tap switches on. Whether it is one of the task that may start is what
+        // `add` asks, once that is done.
+        let now: i64 = sqlx::query_scalar(
+            "SELECT coalesce(max(generation),0) FROM workers WHERE space=? AND phase=?",
         )
         .bind(space)
-        .bind(task)
         .bind(phase)
-        .fetch_optional(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
-        if now != Some(*generation) {
+        if now != *generation {
             return Ok(false);
         }
     }
@@ -966,7 +967,8 @@ async fn select(
         FROM beforehand b JOIN accounts a ON a.space=b.space AND a.id=b.account
         JOIN plans p ON p.space=b.space AND p.task=b.task
         LEFT JOIN phases c ON c.space=b.space AND c.task=b.task AND c.position=(SELECT max(l.position)
-            FROM phases l WHERE l.space=b.space AND l.task=b.task AND l.read_only=0)
+            FROM phases l WHERE l.space=b.space AND l.task=b.task AND l.read_only=0
+            AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=l.space AND x.phase=l.id))
         WHERE b.space=?1 AND (?2 IS NULL OR b.task=?2) AND {which} ORDER BY b.number"
     );
     let rows = sqlx::query(&sql).bind(space).bind(task);
@@ -979,8 +981,8 @@ async fn select(
         let phases: Vec<(String, u32, i64, bool, bool)> = sqlx::query_as(
             "SELECT p.id, p.position, b.follows, EXISTS (SELECT 1 FROM workers w
                 WHERE w.space=p.space AND w.phase=p.id AND w.generation>b.follows) AS begun,
-            ?2=0 OR (SELECT f.accepted OR f.left_out FROM phase_facts f
-                WHERE f.space=p.space AND f.phase=p.id) AS over
+            ?2=0 OR coalesce((SELECT f.accepted OR f.left_out FROM phase_facts f
+                WHERE f.space=p.space AND f.phase=p.id), 1) AS over
             FROM beforehand_phases b JOIN phases p ON p.space=b.space AND p.id=b.phase
             WHERE b.number=?1 ORDER BY p.position",
         )
@@ -1042,6 +1044,7 @@ async fn select(
 
 /// A worker starts on `account`. What was approved for another one does not hold any more, unless this
 /// is the backup that the owner chose for the limit of that one. The next phase starts as approved then.
+/// An agent that goes on after an interrupt is where it was before, so that changes nothing here either.
 pub(crate) async fn started_on(
     tx: &mut SqliteConnection,
     space: &str,
@@ -1052,7 +1055,9 @@ pub(crate) async fn started_on(
         "UPDATE beforehand SET ended='account' WHERE space=?1 AND ended IS NULL AND account<>?3
         AND task=(SELECT task FROM phases WHERE space=?1 AND id=?2)
         AND NOT EXISTS (SELECT 1 FROM after_limits a WHERE a.space=?1 AND a.phase=?2
-            AND a.next=(SELECT max(generation) FROM workers WHERE space=?1 AND phase=?2))",
+            AND a.next=(SELECT max(generation) FROM workers WHERE space=?1 AND phase=?2))
+        AND NOT EXISTS (SELECT 1 FROM interrupts i WHERE i.space=?1 AND i.phase=?2
+            AND i.started=(SELECT max(generation) FROM workers WHERE space=?1 AND phase=?2))",
     )
     .bind(space)
     .bind(phase)

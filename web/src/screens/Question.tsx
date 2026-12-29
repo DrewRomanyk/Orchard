@@ -72,7 +72,7 @@ export function Questions({ request, phase, view, focus = false, correcting, cor
     <section data-questions="" aria-labelledby={`all-${id}`} className="grid scroll-mt-16 grid-cols-[minmax(0,1fr)] gap-5">
       <div>
         <h2 id={`all-${id}`} className="text-title font-semibold">The worker {open > 0 ? "asks" : "asked"} {asked.length} questions</h2>
-        <p className="text-sm text-muted-foreground">{open > 0 && open < asked.length && <>{open} still open. </>}Asked <When at={askedAt} />, about design <button type="button" className="link" onClick={() => view.design({ rev: revision })}>r{revision}</button>{task.design.publication?.number !== publication && ", an earlier approval"}</p>
+        <p className="text-sm text-muted-foreground">{open > 0 && open < asked.length && <>{open} still open. </>}Asked <When at={askedAt} />, about brief <button type="button" className="link" onClick={() => view.design({ rev: revision })}>r{revision}</button>{task.design.publication?.number !== publication && ", an earlier approval"}</p>
       </div>
       {all}
       <Place id={`questions ${phase.id}`} />
@@ -117,7 +117,7 @@ export function Question({ request: r, nth, phase, view, focus = false, begun, c
   const reading = !canAnswer && <Reading asked={r} byLead={reworded} open={open} />;
   const tried = (
     <>
-      <p className="text-sm text-muted-foreground">{asker ? <Agent account={asker} of={[phase.run, ...phase.history].find((run) => run?.generation === r.generation && run.accountId === r.account)} /> : <Inert text={r.account} />} asked it <When at={r.askedAt} />, about design <button type="button" className="link" onClick={() => view.design({ rev: r.revision })}>r{r.revision}</button>.</p>
+      <p className="text-sm text-muted-foreground">{asker ? <Agent account={asker} of={[phase.run, ...phase.history].find((run) => run?.generation === r.generation && run.accountId === r.account)} /> : <Inert text={r.account} />} asked it <When at={r.askedAt} />, about brief <button type="button" className="link" onClick={() => view.design({ rev: r.revision })}>r{r.revision}</button>.</p>
       <Said by="The worker’s goal"><Doc text={own.goal} top={5} /></Said>
       {own.attempts.length > 0 && <Said by="What the worker says it tried"><ul>{own.attempts.map((a, i) => <li key={i}><Prose text={a} /></li>)}</ul></Said>}
     </>
@@ -127,7 +127,7 @@ export function Question({ request: r, nth, phase, view, focus = false, begun, c
     <article className={`grid grid-cols-[minmax(0,1fr)] gap-4 ${one ? "" : "scroll-mt-16 border-t border-border pt-4"}`} aria-labelledby={`q-${r.id}`}>
       {one && (!current || r.state !== "open") && (
         <p className="text-sm text-muted-foreground">
-          {(r.state === "open" ? requestWord : askedWord)[r.kind]} <When at={r.askedAt} />, about design{" "}
+          {(r.state === "open" ? requestWord : askedWord)[r.kind]} <When at={r.askedAt} />, about brief{" "}
           <button type="button" className="link" onClick={() => view.design({ rev: r.revision })}>r{r.revision}</button>{!current && ", an earlier approval"}
         </p>
       )}
@@ -167,7 +167,7 @@ export function Question({ request: r, nth, phase, view, focus = false, begun, c
       )}
 
       {r.state === "open" && dropped && <p className="note">Nobody had answered this before the task was dropped.</p>}
-      {open && !current && <p className="note">The design was approved again after this was asked, so it cannot be answered any more.</p>}
+      {open && !current && <p className="note">The brief was approved again after this was asked, so it cannot be answered any more.</p>}
       {open && r.with === "lead" && <WithLead request={r} nth={nth} done={done} />}
       {r.state === "closed" && <p className="note"><b>Closed without an answer.</b> <Inert text={r.closedBecause ?? ""} /></p>}
       {r.answer && <Answered request={r} />}

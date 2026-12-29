@@ -1,3 +1,4 @@
+// Guards rights, tap, data: only the owner ends work, for what was on screen, all or nothing
 //! Only the owner ends work: they drop a task or complete an initiative, for exactly what was on
 //! screen, and it is over once every worker is confirmed stopped. Each case runs over real
 //! connections to one SQLite file. The Host, the repository and workers are stand-ins.
@@ -23,11 +24,11 @@ use orchard_core::{
 };
 use orchard_store::{
     About, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice, Completing, Decide,
-    Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown, LeadStarted, Linked,
-    LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView, NotNow,
-    OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving, Shown,
-    Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict,
-    Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
+    Dropping, Ending, FoundSending, GoesOn, InitiativeView, Interrupting, LeadShown, LeadStarted,
+    Linked, LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView,
+    NotNow, OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving,
+    Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView,
+    Verdict, Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
 };
 use sqlx::Result;
 use writers::writers;
@@ -207,6 +208,8 @@ async fn a_task_is_written_into_an_open_initiative_of_its_project_or_not_at_all(
         snapshot: "{}",
         phases: std::slice::from_ref(&phase),
         initiative,
+        optional: &[],
+        advice: &[],
     };
     let before = store.tasks("home").await?.len();
     for (initiative, why) in [
@@ -350,6 +353,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         outdates: &[],
         left_out: None,
         starts: None,
+        optional: &[],
         rollouts: &[],
     };
     let approved = desk.store.approve(tap(), &task, approve).await?;
@@ -384,7 +388,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
     desk.take_up(&task).await?;
     assert_eq!(
         desk.news(&mut seen).await?,
-        ["The design of “A” is approved."]
+        ["The brief of “A” is approved."]
     );
     let phases = desk.phases(&task).await?;
     assert_eq!((phases[0].1, phases[1].1), (Status::Done, Status::Stopped));
@@ -1113,6 +1117,17 @@ const STILL: &[(&str, &str)] = &[
     ("talk_for_lead", "about the Lead's own run"),
     ("reply_to_owner", "a word to the owner"),
     ("write_to_lead", "a word to the project's Lead"),
+    ("interrupt_lead", "a word to the project's Lead"),
+    ("interrupt_thread", "about a thread, which has no task"),
+    ("end_interrupt", "only ends a right to go on"),
+    (
+        "interrupt_is_over",
+        "gives what an ended Lead had to the owner",
+    ),
+    (
+        "start_interrupted",
+        "the drop ends that right, see `interrupt-an-agent`",
+    ),
     (
         "begin_with_lead",
         "the first word to a Lead that it chooses",
@@ -1232,6 +1247,10 @@ const STILL: &[(&str, &str)] = &[
     ("move_on", "the drop ended what it would move"),
     ("may_still_move", "the drop ended what it would move"),
     ("tap_rollout", "the drop ended what it is about"),
+    (
+        "saw_flag",
+        "the drop ended what it is about, see `open-step-by-step`",
+    ),
 ];
 
 /// The work on a task as it goes to `tide/timer`.
@@ -1359,6 +1378,12 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     };
     let said = store.note(tap(), &of_undecided, "Softer", 1, none).await?;
     check("note", said == Tapped::Refused(NO)).await?;
+    let now = Interrupting {
+        policy: order.policy,
+        signed_in: None,
+    };
+    let said = store.interrupt_with_note(tap(), &of_undecided, "Softer", 1, none, now);
+    check("interrupt_with_note", said.await? == Tapped::Refused(NO)).await?;
     let change = NewWords {
         of: OwnWords::Note {
             phase: &of_undecided,
@@ -1404,6 +1429,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         outdates: std::slice::from_ref(&result),
         left_out: None,
         starts: None,
+        optional: &[],
         rollouts: &[],
     };
     let said = store.approve(tap(), &undecided, approve).await?;
@@ -1661,17 +1687,40 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let writers: BTreeSet<_> = writers.difference(&first.into()).cloned().collect();
     assert_eq!(known, writers);
 
-    // Taken up again, everything is what it was.
+    // Taken up again, everything is what it was, but nothing goes on without the owner, see taken-up-again.rs.
     for task in [&undecided, &asks, &half] {
         desk.take_up(task).await?;
     }
-    assert_eq!(desk.work().await?, before);
-    let _ = of_asks;
+    let (mut before, mut now) = (before, desk.work().await?);
+    // One row of each says so, and every other row is as before.
+    for (table, says) in [("news_waits", &of_half), ("requests", &question)] {
+        let (before, now) = (before.remove(table).unwrap(), now.remove(table).unwrap());
+        assert_eq!(before.len(), now.len());
+        let changed: Vec<_> = (before.iter().zip(&now))
+            .filter(|(before, now)| before != now)
+            .collect();
+        assert_eq!(changed.len(), 1, "{table}: {changed:?}");
+        assert!(changed[0].1.contains(&format!("\"{says}\"")), "{table}");
+        assert!(
+            changed[0].1.contains("You dropped the task meanwhile."),
+            "{table}"
+        );
+    }
+    assert_eq!(now, before);
+    assert_eq!(store.to_continue("home").await?, []);
     done(desk.decide(store, tap(), &result).await?);
     let answered = store
         .interpret(&lead, choice, "The design", order.policy)
         .await?;
-    assert!(matches!(answered, Answered::Recorded(_)), "{answered:?}");
+    assert_eq!(
+        answered,
+        Answered::Refused(orchard_core::question::Refused::NotWithLead)
+    );
+    let mine = Choice {
+        version: 2,
+        ..choice
+    };
+    done(store.answer(tap(), &[mine], none).await?);
     Ok(())
 }
 

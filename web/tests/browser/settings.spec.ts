@@ -1,3 +1,4 @@
+// Guards nothing
 import { audit, expect, test } from "./orchard.ts";
 
 const LIGHT = "rgb(255, 255, 255)", DARK = "rgb(20, 32, 27)";

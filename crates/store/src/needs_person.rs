@@ -17,7 +17,7 @@ use crate::{
     beforehand::{self, note_rests, set_rested, take_back},
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
-    leads, limits,
+    interrupts, leads, limits,
     projects::stored_policy,
     rollouts::{WaitingFlag, pause_these, waiting},
     values::{from_json, json},
@@ -339,6 +339,7 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         if action == Action::Start {
+            interrupts::need_person(&mut tx, space, now).await?;
             note_rests(&mut tx, space).await?;
         }
         tap.record(&mut tx, &what, &number.to_string(), project.as_deref())
