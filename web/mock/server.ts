@@ -44,6 +44,9 @@ const LOG_PAGE = 500;
 const TALK = 100;
 
 const outdated = (message: string) => new Refused("outdated", message);
+/** The starts of a tap, or of an answer, in one word to compare. */
+const startsIn = (all: T.SeenStart[]) => all.map(({ phaseId, approval }) => `${phaseId} ${approval}`).sort().join();
+
 /** A question's words, as they were before the Lead changed them. */
 const asked = ({ goal, situation, ask, safeDefault, recommendation, attempts, options }: T.HelpRequest): T.HelpRequest["original"] =>
   structuredClone({ goal, situation, ask, safeDefault, attempts, options, ...(recommendation === undefined ? {} : { recommendation }) });
@@ -111,6 +114,8 @@ export class Mock {
   readonly left = new Map<string, Partial<T.WhatIsLeft>>([
     ["acc-codex", { limits: [{ name: "Five hours", left: 73 }, { name: "Weekly", left: 42 }] }],
   ]);
+  /** A real agent needs a moment to end after the owner interrupted it. */
+  endsSlowly = false;
   /** What the owner chose for the limits of the accounts. */
   readonly limits = new Limits();
   /** Drops every connection after its change was made, so the answer never arrives. */
@@ -346,6 +351,7 @@ export class Mock {
     const last = this.#talk(projectId).at(-1);
     if (!last || !body.working && last.marks?.some(({ what }) => what === "refreshed")) throw outdated("This has changed since the page showed it.");
     if (body.working) this.#stopLead(this.project(projectId), { generation: body.generation });
+    fates.goesNotOn(lead.run, "You refreshed the Lead.");
     this.#mark(projectId, { what: "refreshed", ...(body.working && { ended: body.generation }) });
     this.changed([], [projectId]);
   }
@@ -459,6 +465,7 @@ export class Mock {
     if (body.draft !== undefined) this.#draft(body.draft);
     if (text === "") throw new Refused("invalid", "The message is empty.");
     if (text !== undefined && text.length > LONGEST_MESSAGE) throw new Refused("invalid", `The message has ${text.length} characters. At most ${LONGEST_MESSAGE} are possible.`);
+    this.#mayInterrupt({ ...body, ...(text !== undefined && { text }) }, body.accountId);
     if (text === undefined && body.thread) throw new Refused("invalid", "Say what the Lead should do with the thread.");
     if (body.initiative !== undefined && body.newInitiative) throw new Refused("invalid", "Name an initiative, or a new one. Not both.");
     if (body.newInitiative) this.#aim(body.newInitiative);
@@ -495,16 +502,27 @@ export class Mock {
       if (thread) this.changed([], [], [thread.id]);
     }
     lead.had = 0;
+    if (body.interrupt) {
+      this.#leadRests(projectId, "");
+      lead.status = "stopped";
+      fates.interrupts(lead.run!);
+      this.#log(`lead ${projectId}`, "orchard", "You interrupted it.");
+      this.#later(2, () => this.goesOnIn(projectId));
+    }
     if (!working) {
       lead.status = "working";
       lead.run = { generation: body.generation + 1, accountId: lead.accountId, startedAt: iso(), ownLogins: false, publication: 0, revision: 0, ...(lead.asks && { asks: lead.asks }) };
       this.#log(`lead ${projectId}`, "orchard", "Started for your message.");
-      const { generation } = lead.run;
-      const goesOn = () => lead.run?.generation === generation && lead.status === "working";
-      this.#later(3, () => goesOn() && this.leadReads(projectId));
-      this.#later(9, () => goesOn() && this.leadReplies(projectId, "I looked at the open tasks. Nothing there speaks against it."));
+      this.#leadAnswers(projectId, lead);
     }
     this.changed([], [projectId]);
+  }
+
+  #leadAnswers(projectId: string, lead: T.Lead): void {
+    const { generation } = lead.run!;
+    const goesOn = () => lead.run?.generation === generation && lead.status === "working";
+    this.#later(3, () => goesOn() && this.leadReads(projectId));
+    this.#later(9, () => goesOn() && this.leadReplies(projectId, "I looked at the open tasks. Nothing there speaks against it."));
   }
 
   #startThread(body: T.StartThread): string {
@@ -539,19 +557,83 @@ export class Mock {
       if (no) throw new Refused(...no);
     }
     else if (part === "stop") {
-      if (one.run.generation !== body.generation || one.status !== "working") throw outdated("This worker already ended.");
-      this.threads.ends(one, "stopped", "You stopped it.");
+      if (one.run.generation !== body.generation) throw outdated("This worker already ended.");
+      if (!fates.goesNotOn(one.run, "You stopped it.")) {
+        if (one.status !== "working") throw outdated("This worker already ended.");
+        this.threads.ends(one, "stopped", "You stopped it.");
+      }
       this.#log(one.id, "orchard", "You stopped it.");
     } else {
       const no = this.threads.text(body.text);
       if (no) throw new Refused(...no);
       if (!body.working) this.#maySend(body);
+      this.#mayInterrupt(body, one.run.accountId);
       const not = this.threads.write(one, body, !body.working && one.reads ? this.#readAt(one.reads.folder) : undefined);
       if (not) throw new Refused(...not);
       if (!body.working) this.#answersIn(one);
+      if (body.interrupt) {
+        this.threads.interrupts(one);
+        this.#log(one.id, "orchard", "You interrupted it.");
+        this.#later(2, () => this.goesOnIn(one.id));
+      }
     }
     this.changed([], [], [one.id]);
     return one.id;
+  }
+
+  /** An agent that cannot go on is not stopped for nothing. */
+  #mayInterrupt({ interrupt, text, working }: { interrupt?: boolean; text?: string; working: boolean }, accountId: string): void {
+    if (!interrupt) return;
+    if (text === undefined) throw new Refused("invalid", "Write what the agent should do instead. To end it without that, stop it.");
+    if (!working) throw outdated("No agent is at work here now.");
+    const why = this.#account(accountId).cannot.interrupt;
+    if (why !== undefined) throw new Refused("blocked", why);
+  }
+
+  /** The end of the run that the owner interrupted is certain, so its agent goes on. The same for a thread, a Lead and a phase. */
+  goesOnIn(id: string): void {
+    const lead = this.world.projects.find((project) => project.id === id)?.lead;
+    const run = this.threads.get(id)?.run ?? (lead ? lead.run : this.phase(id)[0].run);
+    if (run?.interrupted?.goesOn) this.nextIn(id);
+  }
+
+  /** Another run of the same agent, as after an interrupt, or as a Lead begins one for a question. */
+  nextIn(id: string): void {
+    const one = this.threads.get(id);
+    if (one) {
+      this.threads.goesOn(one);
+      this.#answersIn(one);
+      return this.changed([], [], [id]);
+    }
+    const next = (run: T.Run): T.Run => ({ generation: run.generation + 1, accountId: run.accountId, startedAt: iso(), ownLogins: false, publication: run.publication, revision: run.revision, agent: fates.SAME, ...(run.asks && { asks: run.asks }) });
+    const lead = this.world.projects.find((project) => project.id === id)?.lead;
+    if (lead) {
+      if (!lead.run) return;
+      Object.assign(lead, { status: "working", run: next(lead.run) });
+      this.#leadAnswers(id, lead);
+      return this.changed([], [id]);
+    }
+    const [phase, task] = this.phase(id);
+    const { run } = phase;
+    if (!run) return;
+    phase.history.unshift(run);
+    this.#keepWhoWrote(phase);
+    this.#begin(phase, task, this.#account(run.accountId));
+    if (run.interrupted?.goesOn) {
+      delete run.interrupted;
+      if (run.setAside?.goesAlong) run.setAside = { ref: run.setAside.ref, files: run.setAside.files, takenBy: phase.run!.generation };
+    }
+    phase.run!.agent = fates.SAME;
+    this.changed([task.id], [task.projectId]);
+  }
+
+  /** Nothing goes on after an interrupt: why. */
+  goesNotOnIn(id: string, why: string): void {
+    const one = this.threads.get(id);
+    const lead = this.world.projects.find((project) => project.id === id)?.lead;
+    if (one ? fates.goesNotOn(one.run, why) : lead && fates.goesNotOn(lead.run, why)) return this.changed([], lead ? [id] : [], one ? [id] : []);
+    const [phase, task] = this.phase(id);
+    if (fates.goesNotOn(phase.run, why)) this.changed([task.id], [task.projectId]);
   }
 
   /** In development the agent reads and answers. A test does both by hand. */
@@ -634,6 +716,8 @@ export class Mock {
           add({ ...at, section: "working", kind: "waiting", title: name, detail: "Its checks run.", at: phase.result!.at });
         } else if (phase.status === "result") {
           add({ ...at, section: phase.result!.offer?.with === "lead" ? "waiting" : "needs_you", kind: "result", title: name, detail: phase.result!.summary, at: phase.result!.at });
+        } else if (phase.run?.interrupted?.goesOn) {
+          add({ ...at, section: "working", kind: "waiting", title: name, detail: "You interrupted it. It goes on with your words as soon as its end is confirmed.", at: phase.run.endedAt ?? phase.run.startedAt });
         } else if (phase.status === "stopped" && phase.afterLimit?.next === "goes_on" && !phase.afterLimit.stuck) {
           add({ ...at, section: "waiting", kind: "waiting", title: name, detail: this.#goesOnAfterLimit(task, phase.afterLimit), at: phase.run?.endedAt ?? task.updatedAt });
         } else if (phase.status === "stopped" && phase.asksAt !== undefined) {
@@ -775,7 +859,36 @@ export class Mock {
     const running: T.Pausing["running"] = mine.flatMap((task) => task.phaseDetails.filter((phase) => phase.status === "working")
       .map((phase) => ({ phaseId: phase.id, generation: phase.run!.generation, name: phase.name, projectId, taskId: task.id, title: task.title })));
     if (lead?.status === "working" && lead.run) running.push({ phaseId: `lead-${projectId}`, generation: lead.run.generation, name: "Lead", projectId });
-    const starts = !paused ? [] : mine.filter((task) => this.#held(task)).flatMap((task): T.Pausing["starts"] => {
+    const held = !paused ? [] : mine.filter((task) => this.#held(task));
+    const { starts, goesOn } = this.#then(held);
+    for (const task of held) for (const { id, name, status, afterLimit } of task.phaseDetails) {
+      if (status !== "stopped" || afterLimit?.next !== "goes_on") continue;
+      const detail = afterLimit.at === undefined ? undefined : "The limit has to reset first.";
+      goesOn.push({ taskId: task.id, title: task.title, phaseId: id, name, accountId: afterLimit.accountId, afterLimit: true, ...(detail && { detail }) });
+    }
+    return { newest: this.#pauses.get(projectId) ?? 0, running, starts, goesOn };
+  }
+
+  /** What only the budget of this account holds, as it is once that is allowed. */
+  #allowing(account: T.Account): T.Allowing {
+    const { budget } = account;
+    if (budget !== "not_set" && budget !== "spent") return { starts: [], goesOn: [] };
+    account.budget = "no_limit";
+    try {
+      const { starts, goesOn } = this.#then(this.world.tasks.filter((task) => !this.#held(task)));
+      const answers = (phaseId: string) => this.world.tasks.some(({ phaseDetails }) => phaseDetails.some(({ id, goesOn }) => id === phaseId && goesOn?.holds));
+      return {
+        starts: starts.filter((one) => one.accountId === account.id && (budget === "spent" || !answers(one.phaseId))),
+        goesOn: goesOn.filter((one) => one.accountId === account.id),
+      };
+    } finally {
+      account.budget = budget;
+    }
+  }
+
+  /** What of these tasks starts or goes on by itself as soon as nothing holds it. */
+  #then(tasks: T.Task[]): T.Allowing {
+    const starts = tasks.flatMap((task): T.StartsThen[] => {
       const answered = task.phaseDetails.find((p) => p.goesOn?.holds);
       if (answered) {
         const { accountId, number } = answered.goesOn!;
@@ -787,17 +900,12 @@ export class Mock {
       const detail = this.#cannotStart(this.#account(accountId), asks);
       return [{ taskId: task.id, title: task.title, phaseId: phase.id, name: phase.name, accountId, approval: number, at, ...(detail && { detail }) }];
     });
-    const goesOn = !paused ? [] : mine.filter((task) => this.#held(task)).flatMap((task) => this.#heard(task).map((phase): T.GoesOnThen => {
+    const goesOn = tasks.flatMap((task) => this.#heard(task).map((phase): T.GoesOnThen => {
       const { accountId, asks } = phase.run!;
       const detail = this.#cannotStart(this.#account(accountId), asks);
       return { taskId: task.id, title: task.title, phaseId: phase.id, name: phase.name, accountId, ...(detail && { detail }) };
     }));
-    if (paused) for (const task of mine.filter((task) => this.#held(task))) for (const { id, name, status, afterLimit } of task.phaseDetails) {
-      if (status !== "stopped" || afterLimit?.next !== "goes_on") continue;
-      const detail = afterLimit.at === undefined ? undefined : "The limit has to reset first.";
-      goesOn.push({ taskId: task.id, title: task.title, phaseId: id, name, accountId: afterLimit.accountId, afterLimit: true, ...(detail && { detail }) });
-    }
-    return { newest: this.#pauses.get(projectId) ?? 0, running, starts, goesOn };
+    return { starts, goesOn };
   }
 
   /** The phases whose news came and whose account lets them go on without a tap. */
@@ -974,8 +1082,7 @@ export class Mock {
 
   #goOn(projectId: string, { pause, starts }: T.GoOn): void {
     this.#samePause(projectId, pause);
-    const seen = (all: { phaseId: string; approval: number }[]) => all.map(({ phaseId, approval }) => `${phaseId} ${approval}`).sort().join();
-    if (seen(this.#pausing(projectId).starts) !== seen(starts)) throw outdated("What would start now has changed. Look at it again.");
+    if (startsIn(this.#pausing(projectId).starts) !== startsIn(starts)) throw outdated("What would start now has changed. Look at it again.");
     delete this.project(projectId).paused;
     const wake = () => this.world.tasks.filter((task) => task.projectId === projectId).forEach((task) => this.startApproved(task));
     this.#later(1, wake);
@@ -1143,6 +1250,7 @@ export class Mock {
     if (kind === "inbox") return this.#inbox();
     if (kind === "accounts" && part === "models") return this.#models(this.#account(id));
     if (kind === "accounts" && part === "left") return this.#left(this.#account(id).id);
+    if (kind === "accounts" && part === "budget") return this.#allowing(this.#account(id));
     if (kind === "accounts" && part === "at-work") return this.#atWork([this.#account(id).id]);
     if (kind === "plugins" && part === "at-work") return this.#atWork(w.accounts.filter((one) => one.plugin === id).map((one) => one.id));
     if (kind === "accounts") return w.accounts.map((one) => this.#shown(one));
@@ -1416,9 +1524,12 @@ export class Mock {
     }
     if (kind === "accounts" && part === "budget") {
       const account = this.#account(id);
-      const { budget, was } = body as T.SetBudget;
+      const { budget, was, starts = [] } = body as T.SetBudget;
       if (!repeat && was !== account.budget) throw outdated("The budget was changed after this was shown.");
+      const then = this.#allowing(account);
+      if (!repeat && budget === "no_limit" && startsIn(then.starts) !== startsIn(starts)) throw outdated("What would start now has changed. Look at it again.");
       if (!repeat) account.budget = budget;
+      if (!repeat && budget === "no_limit" && then.starts.length + then.goesOn.length > 0) this.#later(1, () => this.world.tasks.forEach((task) => this.startApproved(task)));
       if (!repeat && budget === "not_set") this.limits.ends(account.id, "What you chose for this limit ended, because you turned off automatic starts for an account in your choice.");
       this.changed();
       return account;
@@ -1488,7 +1599,7 @@ export class Mock {
     }
     const number = this.#takenBack;
     const account: T.Account = {
-      id, name: one.name, kind: "codex", cannot: fates.CANNOT, available: one.room === undefined, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id, signedIn: `confirmed-${number}`, confirmedAt: one.confirmedAt!,
+      id, name: one.name, kind: "codex", cannot: fates.CANNOT_GO_ON, available: one.room === undefined, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id, signedIn: `confirmed-${number}`, confirmedAt: one.confirmedAt!,
       ...(one.room && { why: NO_START }),
       risk: { number, says: "T3 Code closes the agent's thread, but can't prove that every program it started has ended." },
     };
@@ -2668,6 +2779,7 @@ export class Mock {
 
   #stopLead(project: T.Project, body: { generation: number }): void {
     const lead = found(project.lead);
+    if (lead.run?.generation === body.generation && fates.goesNotOn(lead.run, "You stopped it.")) return this.changed([], [project.id]);
     if (lead.run?.generation !== body.generation || lead.status !== "working") throw outdated("The Lead already finished.");
     this.#leadRests(project.id, "You stopped it.");
     lead.status = "stopped";
@@ -2956,6 +3068,7 @@ export class Mock {
       return;
     }
     if (what === "stop") {
+      if ((body as { generation: number }).generation === phase.run?.generation && fates.goesNotOn(phase.run, "You stopped it.")) return;
       if (phase.status !== "working" || (body as { generation: number }).generation !== phase.run?.generation) throw outdated("This worker already ended.");
       Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail: "You stopped it." });
       delete phase.run!.lastSign;
@@ -2967,7 +3080,15 @@ export class Mock {
       const b = body as T.Note;
       if (b.publication !== publication) throw outdated("The brief was approved again after this was shown.");
       sameReceiver(phase, b);
+      this.#mayInterrupt(b, phase.run?.accountId ?? "");
       if (phase.status === "result") withdraw(phase);
+      if (b.interrupt) {
+        fates.interrupts(phase.run!);
+        if (this.endsSlowly) delete phase.run!.endedAt;
+        phase.status = "stopped";
+        this.#log(phase.id, "orchard", "You interrupted it.");
+        this.#later(2, () => this.goesOnIn(phase.id));
+      }
       return this.#deliver(task, phase.id, "note", b.text);
     }
     if (what === "branch") {
