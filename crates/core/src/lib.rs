@@ -14,6 +14,7 @@ pub mod lead;
 pub mod limit;
 pub mod loose_words;
 pub mod may_create;
+pub mod merging;
 pub mod moment;
 pub mod needs_person;
 pub mod own_work;

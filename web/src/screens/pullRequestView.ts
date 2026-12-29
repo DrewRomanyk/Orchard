@@ -175,7 +175,7 @@ export const mergeHelps = (artifact: Pick<Artifact, "fields">, data: PrData | un
  * One-line summary of what happens next on a pull request.
  * Leaves out anything the Host has not provided.
  */
-export function prNextStep(artifact: Pick<Artifact, "fields" | "actions" | "rules">, data: PrData | undefined): string | undefined {
+export function prNextStep(artifact: Pick<Artifact, "fields" | "actions" | "rules" | "hold">, data: PrData | undefined): string | undefined {
   const state = prState(artifact);
   if (!state) return undefined;
   const base = typeof fieldOf(artifact, "base") === "string" ? String(fieldOf(artifact, "base")) : undefined;
@@ -192,7 +192,7 @@ export function prNextStep(artifact: Pick<Artifact, "fields" | "actions" | "rule
   if (state === "draft") return "Not ready for review yet.";
   if (fieldOf(artifact, "conflicts") === true) return base ? `Conflicts with ${base}.` : "Has merge conflicts.";
 
-  const parts: string[] = [];
+  const parts: string[] = artifact.hold?.own || artifact.hold?.there !== undefined ? ["On hold"] : [];
 
   if (data && data.checks.length > 0 && !data.cut.includes("checks")) {
     const reqFailed = data.checks.filter((c) => c.state === "failed" && c.required);

@@ -155,6 +155,7 @@ pub fn letters(digest: &str) -> OfKind {
         share: None,
         over: 0,
         draft: None,
+        merge: None,
     }
 }
 

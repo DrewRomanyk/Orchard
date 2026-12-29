@@ -85,6 +85,13 @@ test("prState and prNextStep separate optional check failures, reviewer waits, a
   assert.equal(prState(merged), "merged");
   assert.equal(prNextStep(merged, undefined), "Into next.");
 
+  const open = prArtifact({ state: "open", draft: false, merge: "ready", base: "main" });
+  assert.equal(prNextStep(open, undefined), "Ready to merge into main.");
+  const no = { unknown: false, underWay: false };
+  assert.equal(prNextStep({ ...open, hold: no }, undefined), "Ready to merge into main.");
+  assert.equal(prNextStep({ ...open, hold: { ...no, there: "" } }, undefined), "On hold.");
+  assert.equal(prNextStep({ ...open, hold: { ...no, own: { number: 1, by: "drew", at: "2026-12-28T10:00:00Z" } } }, undefined), "On hold.");
+
   const closed = prArtifact({ state: "closed" });
   assert.equal(prState(closed), "closed");
   assert.equal(prNextStep(closed, undefined), "Not merged.");

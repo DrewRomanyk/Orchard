@@ -318,6 +318,8 @@ impl OwnerDesk for Desk {
         tap remove_override(RemoveOverride) -> Kinds = samples::kinds();
         tap confirm_place(ConfirmPlace) -> Artifact = samples::artifact();
         tap yes_after_draft(YesAfterDraft) -> Artifact = samples::artifact();
+        tap hold_merge(HoldMerge) -> Artifact = samples::artifact();
+        tap end_hold(EndHold) -> Artifact = samples::artifact();
         tap choose_person(ChoosePerson) -> Kinds = samples::kinds();
         tap see_news(SeeNews) -> Artifact = samples::artifact();
         tap look_again(LookAgain) -> Artifact = samples::artifact();

@@ -1,6 +1,7 @@
 // Reads one pull request, with everything that is so now.
 import { checksOf, countedOn, notPassed, ORDER, outcome, partsOf, requirementsOf } from "./checks.mjs";
 import { graphql } from "./github.mjs";
+import { heldBy, LABELS } from "./labels.mjs";
 
 const WHO = "__typename login ... on User { databaseId } ... on Bot { databaseId } ... on Mannequin { databaseId }";
 const PAGE = "pageInfo { hasNextPage endCursor }";
@@ -48,7 +49,7 @@ const ALL = `query($id: ID!) {
     }
     autoMergeRequest { enabledAt }
     mergeQueueEntry { position state }
-    labels(first: 100) { nodes { name } }
+    ${LABELS}
     reviewRequests(first: 100) { totalCount nodes { asCodeOwner requestedReviewer { ... on Actor { login } ... on Team { combinedSlug } } } }
     comments(last: 100) { pageInfo { hasPreviousPage } nodes { fullDatabaseId isMinimized body url createdAt author { ${WHO} } } }
     reviews(last: 100) { pageInfo { hasPreviousPage } nodes { ${REVIEW} body createdAt } }
@@ -230,7 +231,7 @@ async function followed(host, repository, follow) {
 }
 
 /** `room` is how many bytes Orchard takes for this one. */
-export async function look(host, id, room, follow = []) {
+export async function look(host, id, room, follow = [], settings) {
   const { viewer, node: pr, hidden } = await graphql(host, ALL, { id });
   if (!viewer?.id) throw new Error("GitHub did not identify the signed-in account.");
   /** What GitHub did not say is unknown, and never none. */
@@ -256,6 +257,7 @@ export async function look(host, id, room, follow = []) {
   const withoutWord = known("opinions", known("asked", true)) && await withoutApproval(host, id, asked, opinions, pr.headRefOid);
   const checksNow = known("potentialMergeCommit", known("statusCheckRollup", allChecks));
   const { chain, behind, stacked } = await around(host, id, pr);
+  const hold = heldBy(pr, hidden, settings);
 
   const approvals = opinions.filter((review) => review.state === "APPROVED" && mayApprove(review));
   const current = approvals.filter(({ commit }) => commit?.oid === pr.headRefOid).length;
@@ -318,6 +320,8 @@ export async function look(host, id, room, follow = []) {
       head: pr.isCrossRepository ? `${pr.headRepositoryOwner?.login ?? "ghost"}:${pr.headRefName}` : pr.headRefName,
       author: pr.author?.login ?? "ghost",
       labels: known("labels", (pr.labels?.nodes ?? []).map((label) => label.name).join(", ").slice(0, 2000)),
+      on_hold: hold.on,
+      held_by: hold.by,
       merge_methods: methods(pr.repository).join(", "),
     },
     // The fields need some room too.

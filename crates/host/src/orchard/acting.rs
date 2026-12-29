@@ -77,6 +77,7 @@ pub(super) struct Asked {
     pub only_asks: bool,
     pub input: Values,
     pub settings: Values,
+    pub merges: bool,
     pub operation: String,
 }
 
@@ -94,6 +95,7 @@ impl Asked {
             input: &self.input,
             operation: &self.operation,
             settings: &self.settings,
+            merges: self.merges,
         }
     }
 }
@@ -146,8 +148,11 @@ impl Orchard {
         let mut action = as_shown(&there)?;
         let input = sent(&action, &given, &new.version)?;
         self.still_named(artifact, &action, &given).await?;
-        // Only a run that is there before the ask is known to belong to somebody else.
-        if (action.later.iter()).any(|later| later.parts().next().is_some()) {
+        // Only a run that is there before the ask is known to belong to somebody else. And somebody can
+        // have put a merge on hold since the last look.
+        let of_kind = known.of_kind(&there);
+        let merges = store::merges((&known.kind.name, &of_kind), &new.action, &input);
+        if merges || (action.later.iter()).any(|later| later.parts().next().is_some()) {
             // Nothing outside is asked for an archived project either.
             if self.store.only_archived(SPACE, artifact).await? {
                 return Err(refused(store::Refusal::ProjectArchived));
@@ -156,6 +161,9 @@ impl Orchard {
             let now = self.store.artifact(SPACE, artifact).await?;
             there = now.ok_or_else(|| nothing_here("artifact"))?.artifact;
             action = as_shown(&there)?;
+            if merges && let Some(why) = self.on_hold(known, &there).await? {
+                return Err(Refusal::new(Problem::Blocked, why));
+            }
         }
         let draft = match new.again_of.as_deref().or(new.retry_of.as_deref()) {
             Some(previous) => {
@@ -220,6 +228,7 @@ impl Orchard {
             did_it: action.did_it,
             input,
             settings: of_kind.settings,
+            merges,
             operation,
         };
         self.carry_out(known, asked, artifact, turn).await;
@@ -315,7 +324,7 @@ impl Orchard {
                             .map_err(|_| "Orchard could not save the decision.".to_owned())?
                         {
                             return Err(
-                                "The approval or work changed before it could be sent.".into()
+                                "The approval or work changed before it could be sent, or somebody set a hold.".into()
                             );
                         }
                     }
@@ -453,6 +462,8 @@ impl Orchard {
                 only_asks,
                 input: one.input,
                 settings: one.settings,
+                // Nothing is sent any more.
+                merges: false,
                 operation,
             };
             let said = self.ask_kind(known, move |kind, ask| kind.did_it(ask, &asked.of()).0);

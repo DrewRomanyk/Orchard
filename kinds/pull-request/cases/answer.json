@@ -7,7 +7,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "answer",
         "input": { "comment": "line-502", "text": "Thank you!\n\nThe order is fine." },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -60,7 +60,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "answer",
         "input": { "comment": "line-502", "text": "Thank you!\n\nThe order is fine." },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -100,7 +100,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "answer",
         "input": { "comment": "line-502", "text": "Thank you!\n\nThe order is fine." },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -146,7 +146,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "answer",
         "input": { "comment": "review-401", "text": "Thank you!\n\nThe order is fine." },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -186,7 +186,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "answer",
         "input": { "comment": "line-502", "text": "Thank you!\n\nThe order is fine." },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -241,7 +241,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "answer",
         "input": { "comment": "line-502", "text": "Thank you!\n\nThe order is fine." },
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {

@@ -410,7 +410,9 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- `parts` is there if that reading said something about named parts, and `contains` if its kind can say
 -- whether it has the change of a task in it, with an answer for each that was asked. `was_draft` is 1 as
 -- soon as Orchard knows that it is or was a draft, and never 0 again: `draft_yeses` says when rules act
--- there. All times are Unix milliseconds.
+-- there. `held` is 1 while its source says that somebody holds its merge, and `held_version` the last
+-- version that was held there or in Orchard, so nothing merges that by itself. All times are Unix
+-- milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -444,6 +446,8 @@ CREATE TABLE IF NOT EXISTS artifacts (
     parts TEXT CHECK (json_valid(parts)),
     contains TEXT CHECK (json_valid(contains)),
     was_draft INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1)),
+    held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
+    held_version TEXT,
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
@@ -805,9 +809,15 @@ WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND NOT EXISTS (
 OR (x.state = 'asked' AND EXISTS (SELECT 1 FROM action_requests r WHERE r.space = x.space
     AND r.action = x.id AND r.replaced = 0 AND r.state IN ('asked', 'running', 'no_answer')));
 
--- Those that only the owner can bring on.
+-- Those that only the owner can bring on. A merge that somebody holds asks for nothing until that ends.
 CREATE VIEW IF NOT EXISTS actions_for_owner AS
 SELECT x.space, x.id, x.artifact FROM open_actions x WHERE x.state IN ('asks', 'unsure')
+AND NOT (x.state = 'asks' AND EXISTS (SELECT 1 FROM artifact_actions w, json_each(w.does) d
+        WHERE w.space = x.space AND w.id = x.id AND d.value = 'merge')
+    AND EXISTS (SELECT 1 FROM artifacts a WHERE a.space = x.space AND a.id = x.artifact AND (a.held = 1
+        OR EXISTS (SELECT 1 FROM needs_person n JOIN artifacts o ON o.space = n.space AND o.id = n.artifact
+            WHERE n.space = a.space AND n.ended_at IS NULL
+            AND (o.id = a.id OR lower(o.link) = lower(a.link))))))
 UNION ALL
 SELECT r.space, r.action, r.artifact FROM action_requests r
 JOIN artifacts a ON a.space = r.space AND a.id = r.artifact
@@ -2886,6 +2896,8 @@ CREATE TABLE IF NOT EXISTS needs_person (
     by TEXT NOT NULL,
     ended_at INTEGER,
     ended_by TEXT,
+    -- The one change that must not be merged. It is no setting of a place then.
+    artifact TEXT CHECK (artifact IS NULL OR (project IS NULL AND action = 'merge')),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
     FOREIGN KEY (space, initiative, project) REFERENCES initiatives (space, id, project),
     CHECK (initiative IS NULL OR project IS NOT NULL),
@@ -2903,14 +2915,15 @@ CREATE TABLE IF NOT EXISTS opening_needed_person (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS needs_person_once ON needs_person
-    (space, coalesce(project, ''), coalesce(initiative, ''), action) WHERE ended_at IS NULL;
+    (space, coalesce(project, ''), coalesce(initiative, ''), coalesce(artifact, ''), action)
+    WHERE ended_at IS NULL;
 
 CREATE TRIGGER IF NOT EXISTS needs_person_insert AFTER INSERT ON needs_person BEGIN
-    INSERT INTO changes (space, project) VALUES (new.space, coalesce(new.project, ''));
+    INSERT INTO changes (space, project) VALUES (new.space, coalesce(new.artifact, new.project, ''));
 END;
 
 CREATE TRIGGER IF NOT EXISTS needs_person_update AFTER UPDATE ON needs_person BEGIN
-    INSERT INTO changes (space, project) VALUES (new.space, coalesce(new.project, ''));
+    INSERT INTO changes (space, project) VALUES (new.space, coalesce(new.artifact, new.project, ''));
 END;
 
 -- A project shows its initiatives.

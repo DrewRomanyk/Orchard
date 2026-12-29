@@ -161,6 +161,14 @@ const FAULTS = [
   ["parts.json", "checks.mjs", "?? QUEUED", '?? ""'],
   ["parts.json", "look.mjs", "counted.every(isFine) && ", ""],
   ["parts.json", "look.mjs", "=> !required && follow", "=> follow"],
+  ["hold.json", "act.mjs", 'merges || action === "merge"', "merges"],
+  ["hold.json", "act.mjs", "if (merges ||", "if ("],
+  ["hold.json", "act.mjs", "if (on) no(", "if (false) no("],
+  ["hold.json", "act.mjs", "if (on === null) no(", "if (false) no("],
+  ["hold.json", "labels.mjs", '!hidden.has("labels") && pr.labels && shown.length === pr.labels.totalCount', "true"],
+  ["hold.json", "labels.mjs", " && shown.length === pr.labels.totalCount", ""],
+  ["hold.json", "labels.mjs", "` ${words(label).join(\" \")} `.includes(` ${wanted} `)", 'words(label).join(" ").includes(wanted)'],
+  ["hold.json", "labels.mjs", "findLast", "find"],
   ["merge-queue.json", "act.mjs", ".mergeQueueEntry.position}.`, version, asked: true }", ".mergeQueueEntry.position}.`, version }"],
 ];
 
@@ -267,11 +275,14 @@ await fourAtOnce(readdirSync(join(HERE, "cases")).filter((name) => name.endsWith
 for (const action of ["merge", "comment"]) {
   const step = read(`${action}.json`).steps[0];
   step.ask.account = "first";
-  step.outside = step.outside.slice(0, 1);
+  const { outside } = step;
+  step.outside = outside.slice(0, 1);
   const data = step.outside[0].body.data;
   data.viewer = { id: "other" };
   assert.match((await play(step))[0].accountChanged, /account changed/);
   data.viewer.id = "first";
+  // All that it reads before it writes.
+  step.outside = outside.slice(0, -1);
   for (const no of ["Paused.", "You said no.", "The rule changed."]) {
     assert.deepEqual(await play(step, HERE, { no }), [{ refused: no }]);
   }

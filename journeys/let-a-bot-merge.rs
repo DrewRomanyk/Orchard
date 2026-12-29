@@ -115,6 +115,34 @@ impl Doors {
         lines.map(first).collect()
     }
 
+    /// What Mira sets there. The programs read and write the same file, one after another.
+    fn labels(&self, number: u32, labels: &[&str]) {
+        let taken = self.file("bot.json.taken");
+        until("the file for itself", || {
+            fs::create_dir(&taken).map_err(|error| json!(error.to_string()))
+        });
+        let file = self.file("bot.json");
+        let mut all: Value = match fs::read(&file) {
+            Ok(said) => serde_json::from_slice(&said).unwrap(),
+            Err(_) => {
+                let none = json!({"comments": [], "jobs": []});
+                json!({"41": none, "42": none, "43": none, "44": none})
+            }
+        };
+        all[number.to_string()]["labels"] = json!(labels);
+        fs::write(file, all.to_string()).unwrap();
+        fs::remove_dir(taken).unwrap();
+    }
+
+    /// The owner's yes to the merge, as the page would send it now.
+    fn yes(&self, at: &str) -> Value {
+        let now = self.host.get(at);
+        let mut can = now["can"].as_array().unwrap().iter();
+        let merge = can.find(|one| one["name"] == "merge").unwrap();
+        json!({"action": "merge", "input": [], "version": now["version"], "reading": now["reading"],
+            "shown": merge["shown"]})
+    }
+
     fn pause_over(&self) {
         use sqlx::{ConnectOptions, sqlite::SqliteConnectOptions};
         let database = self.file("data").join("private/orchard.db");
@@ -412,4 +440,95 @@ fn losing_the_host_after_the_receipt_before_the_yes_writes_nothing() {
         let outside: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
         assert_eq!(outside["42"]["comments"], json!([]));
     }
+}
+
+const HELD: &str = "the label “Do-Not-Merge”, set by mira";
+
+/// The rule lets the bot merge as soon as it can, and nothing but the hold is in its way.
+#[test]
+fn a_label_or_the_owners_hold_stops_the_bot_until_somebody_taps() {
+    let doors = Doors::demo();
+    let host = &doors.host;
+    doors.labels(42, &["Do-Not-Merge"]);
+    let at = doors.add(42);
+    let look = format!("{at}/look");
+    let there = |now: &Value| now["hold"]["there"].clone();
+    let now = until("held by its label", || {
+        let now = host.get(&at);
+        if there(&now) == HELD {
+            Ok(now)
+        } else {
+            Err(now)
+        }
+    });
+    assert_eq!(now["hold"]["own"], Value::Null, "{now}");
+    let (code, why) = host.refused(&format!("{at}/act"), &doors.yes(&at));
+    assert!(code == 409 && why.contains(HELD), "{code} {why}");
+
+    // The owner holds it too, so it stays as it is when the label goes.
+    let now = host.tap(&format!("{at}/hold"), &json!({}));
+    let own = now["hold"]["own"]["number"].clone();
+    assert!(own.is_i64(), "{now}");
+    doors.labels(42, &[]);
+    let now = host.tap(&look, &json!({}));
+    assert_eq!(there(&now), Value::Null, "{now}");
+    let (code, why) = host.refused(&format!("{at}/act"), &doors.yes(&at));
+    assert!(code == 409 && why.contains("in Orchard"), "{code} {why}");
+
+    // Nobody holds it any more, and still only a tap merges what was on hold.
+    let now = host.tap(&format!("{at}/hold/end"), &json!({"number": own}));
+    assert_eq!(now["hold"]["own"], Value::Null, "{now}");
+    host.tap(&look, &json!({}));
+    sleep(Duration::from_millis(1500));
+    let now = host.tap(&look, &json!({}));
+    assert_eq!(
+        now["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|one| one["name"] == "merge")
+            .unwrap()["value"],
+        "ready",
+        "{now}"
+    );
+    assert_eq!(doors.orders(42), Vec::<String>::new());
+
+    // A label that comes after the last look stops the tap too.
+    doors.labels(42, &["Do-Not-Merge"]);
+    let (code, why) = host.refused(&format!("{at}/act"), &doors.yes(&at));
+    assert!(code == 409 && why.contains(HELD), "{code} {why}");
+    assert_eq!(doors.orders(42), Vec::<String>::new());
+    doors.labels(42, &[]);
+    host.tap(&look, &json!({}));
+    host.tap(&format!("{at}/act"), &doors.yes(&at));
+    assert_eq!(doors.orders(42), ["/merge"]);
+    assert!(doors.host.stop().success());
+}
+
+/// The Host has said yes already. Only the program can still see it.
+#[test]
+fn a_label_in_the_last_moment_stops_the_comment_for_the_bot() {
+    let place = program::Place::new();
+    let (point, hold) = program::Hold::at(&place, "a rule began");
+    let temp = tempfile::tempdir().unwrap();
+    let doors = Doors::with(Orchard::demo_with(temp.path(), Some(&point)));
+    hold.on();
+    let at = doors.add(42);
+    hold.until_there();
+    doors.labels(42, &["Do-Not-Merge"]);
+    hold.go_on();
+    let now = until("an end", || {
+        let now = doors.host.get(&at);
+        let state = &now["actions"][0]["state"];
+        if state == "running" {
+            Err(now)
+        } else {
+            Ok(now)
+        }
+    });
+    let done = &now["actions"][0];
+    assert_eq!(done["state"], "refused", "{now}");
+    assert!(text(&done["says"]).contains(HELD), "{done}");
+    assert_eq!(doors.orders(42), Vec::<String>::new());
+    assert!(doors.host.stop().success());
 }

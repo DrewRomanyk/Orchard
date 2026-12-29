@@ -28,11 +28,11 @@ const core = names => new RegExp(`^crates/core/src/(${names})(\\.rs|/)`), store 
 const SCRIPTS = /^\.github\/|^scripts\/(strict\.test\.mjs$|(?!(callers|first-wrong|near|tidy)\.mjs$|(light|measure\.py|try-linux-sandbox\.sh)$|.*\.test\.mjs$))/;
 const DECIDES = [
   ["data", /^crates\/store\/src\/(schema|host)\.sql$/, store("archives|copy|drops|lib|rebuild"), host("data|orchard/(before_upgrade|go_back|unsaved)")],
-  ["rights", core("accept|artifact|comment|delivery|document|effective|initiative|limit|loose_words|may_create|needs_person|own_work|phase|question|request|review|rollout|stack|touched"),
-    store(["action_rules|archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|checks|commands|contained|drafts|events|home|host|identities|initiatives|kinds|lead_accepts|lead_marks|left_out|limits|needs_person|overrides|own_words",
+  ["rights", core("accept|artifact|comment|delivery|document|effective|initiative|limit|loose_words|may_create|merging|needs_person|own_work|phase|question|request|review|rollout|stack|touched"),
+    store(["action_rules|archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|checks|commands|contained|drafts|events|holds|home|host|identities|initiatives|kinds|lead_accepts|lead_marks|left_out|limits|needs_person|overrides|own_words",
       "projects|proposals|read|readers|requests|requests_outside|results|reviews|rollouts|sendings|sessions|talk|tasks|threads|who_accepts|wishes|words"].join("|")),
     host("bridge|crowd|door|evidence_file|feed|files|guard|lib|link|main|own_parts|owner|panel|proof|reader|room_tools|run_file|schema|secret|server|tools|turns"),
-    host(`orchard/(${["accepts|acting|agents_outside|artifacts|brief|bundles|downloads|drafts|evidence|fits|follow|found|incoming|kinds|kinds_copied|kinds_different|limits|lists|may_create|merges|mod|moments|named_entries|needs_person|newer",
+    host(`orchard/(${["accepts|acting|agents_outside|artifacts|brief|bundles|downloads|drafts|evidence|fits|follow|found|holds|incoming|kinds|kinds_copied|kinds_different|limits|lists|may_create|merges|mod|moments|named_entries|needs_person|newer",
       "owner|plans|projects|readers|reading|review_text|reviews|rollouts|sending|show|threads|tool_logs|trials|upstream|who_may"].join("|")})`),
     /^crates\/runner\/src\/git\//, /^crates\/packs\/src\//, /^extensions\/.+\.(mjs|json)$/,
     // What Orchard reads, sends and merges elsewhere. The panel of a kind stands in a closed frame and only suggests.

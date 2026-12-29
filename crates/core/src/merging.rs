@@ -1,0 +1,254 @@
+//! What a merge needs that nobody taps for, and what stops every merge of one change. See decision 023.
+
+use crate::artifact::{Condition, Value, Values};
+
+/// How a kind says what stands at its source about a merge of one of its artifacts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MergeOf {
+    /// It is `true` while somebody holds it there, such as with a label.
+    pub hold: String,
+    /// What that is and who set it, in words of others.
+    pub held_by: String,
+    /// If one of them holds, its source merges it by itself. No hold of Orchard stops that.
+    pub under_way: Vec<Condition>,
+    /// Without all of them somebody still speaks against it.
+    pub unopposed: Vec<Condition>,
+    /// Exactly this version was checked there, and that ended well.
+    pub checked: Vec<Condition>,
+    /// Its source has no check for it, so only Orchard's own can say something.
+    pub no_checks: Vec<Condition>,
+    /// Somebody who may do that approved exactly this version there.
+    pub reviewed: Vec<Condition>,
+}
+
+/// What Orchard itself knows about exactly this version.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InOrchard {
+    /// The owner holds it.
+    pub held: bool,
+    /// A reviewer found something, or the owner sent it back.
+    pub opposed: bool,
+    /// Every check of its project passed on it.
+    pub checked: bool,
+    /// The owner accepted it, or another agent than its maker reviewed it and found nothing.
+    pub reviewed: bool,
+}
+
+/// Whether somebody holds it at its source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldThere {
+    /// The kind knows no hold.
+    NoSuch,
+    No,
+    Yes,
+    /// The kind can tell, and did not. **That is no "no".**
+    Unknown,
+}
+
+/// Whether something may merge it now that nobody taps for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Merging {
+    /// Nothing here speaks against it, or it is no merge.
+    #[default]
+    Free,
+    Held,
+    /// Nobody can tell whether somebody holds it.
+    HoldUnknown,
+    /// Somebody wants changes first, or nobody can tell.
+    Opposed,
+    Unchecked,
+    Unreviewed,
+}
+
+impl MergeOf {
+    pub fn held(&self, now: &Values) -> HeldThere {
+        match now.get(&self.hold) {
+            Some(Value::YesNo(true)) => HeldThere::Yes,
+            Some(Value::YesNo(false)) => HeldThere::No,
+            _ => HeldThere::Unknown,
+        }
+    }
+
+    /// Its source goes on with a merge that was asked for before.
+    pub fn is_under_way(&self, now: &Values) -> bool {
+        self.under_way
+            .iter()
+            .any(|one| one.holds(now) == Some(true))
+    }
+}
+
+/// The same for a kind that may not have said anything about merges.
+pub fn held_there(kind: Option<&MergeOf>, now: &Values) -> HeldThere {
+    kind.map_or(HeldThere::NoSuch, |kind| kind.held(now))
+}
+
+impl Merging {
+    /// `now` is empty if nobody could read it. What nobody knows is never a yes.
+    pub fn of(kind: Option<&MergeOf>, now: &Values, here: InOrchard) -> Self {
+        let all = |of: fn(&MergeOf) -> &Vec<Condition>| {
+            let conditions = kind.map(of).filter(|all| !all.is_empty());
+            conditions.is_some_and(|all| all.iter().all(|one| one.holds(now) == Some(true)))
+        };
+        match held_there(kind, now) {
+            _ if here.held => return Self::Held,
+            HeldThere::Yes => return Self::Held,
+            HeldThere::Unknown => return Self::HoldUnknown,
+            HeldThere::No | HeldThere::NoSuch => {}
+        }
+        let against = kind.is_some_and(|kind| !kind.unopposed.is_empty());
+        if here.opposed || against && !all(|kind| &kind.unopposed) {
+            return Self::Opposed;
+        }
+        let only_here = kind.is_none() || all(|kind| &kind.no_checks);
+        if !(all(|kind| &kind.checked) || only_here && here.checked) {
+            return Self::Unchecked;
+        }
+        match all(|kind| &kind.reviewed) || here.reviewed {
+            true => Self::Free,
+            false => Self::Unreviewed,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::artifact::{Of, Test};
+
+    fn field(name: &str, test: Test) -> Condition {
+        Condition {
+            of: Of::Field(name.into()),
+            test,
+        }
+    }
+
+    fn kind() -> MergeOf {
+        let yes = |name| vec![field(name, Test::Is(Value::YesNo(true)))];
+        MergeOf {
+            hold: "on_hold".into(),
+            held_by: "held_by".into(),
+            under_way: yes("in_queue"),
+            unopposed: vec![field("against", Test::AtMost(0.0))],
+            checked: yes("green"),
+            no_checks: vec![field("checks", Test::Is(Value::Text("none".into())))],
+            reviewed: vec![field("approvals", Test::AtLeast(1.0))],
+        }
+    }
+
+    /// Everything at its source is as it should be.
+    fn good() -> Values {
+        let all = [
+            ("on_hold", Value::YesNo(false)),
+            ("against", Value::Number(0.0)),
+            ("green", Value::YesNo(true)),
+            ("checks", Value::Text("passed".into())),
+            ("approvals", Value::Number(1.0)),
+        ];
+        all.map(|(name, value)| (name.to_owned(), value)).into()
+    }
+
+    fn with(name: &str, value: Option<Value>) -> Values {
+        let mut all = good();
+        match value {
+            Some(value) => all.insert(name.into(), value),
+            None => all.remove(name),
+        };
+        all
+    }
+
+    const NOTHING: InOrchard = InOrchard {
+        held: false,
+        opposed: false,
+        checked: false,
+        reviewed: false,
+    };
+    const ALL: InOrchard = InOrchard {
+        held: false,
+        opposed: false,
+        checked: true,
+        reviewed: true,
+    };
+
+    #[test]
+    fn everything_at_its_source_is_enough() {
+        assert_eq!(Merging::of(Some(&kind()), &good(), NOTHING), Merging::Free);
+    }
+
+    #[test]
+    fn a_hold_stops_it_wherever_it_was_set() {
+        let mine = InOrchard { held: true, ..ALL };
+        assert_eq!(Merging::of(Some(&kind()), &good(), mine), Merging::Held);
+        assert_eq!(Merging::of(None, &good(), mine), Merging::Held);
+        let label = with("on_hold", Some(Value::YesNo(true)));
+        assert_eq!(Merging::of(Some(&kind()), &label, ALL), Merging::Held);
+        // Orchard's own is known also if nobody can read the other.
+        let unread = Values::new();
+        assert_eq!(Merging::of(Some(&kind()), &unread, mine), Merging::Held);
+    }
+
+    #[test]
+    fn what_nobody_knows_is_never_a_yes() {
+        let of = |name| Merging::of(Some(&kind()), &with(name, None), NOTHING);
+        assert_eq!(of("on_hold"), Merging::HoldUnknown);
+        assert_eq!(of("against"), Merging::Opposed);
+        assert_eq!(of("green"), Merging::Unchecked);
+        assert_eq!(of("approvals"), Merging::Unreviewed);
+        let unread = Merging::of(Some(&kind()), &Values::new(), ALL);
+        assert_eq!(unread, Merging::HoldUnknown);
+    }
+
+    #[test]
+    fn whoever_wants_changes_is_heard_whatever_orchard_knows() {
+        let against = with("against", Some(Value::Number(1.0)));
+        assert_eq!(Merging::of(Some(&kind()), &against, ALL), Merging::Opposed);
+        let here = InOrchard {
+            opposed: true,
+            ..ALL
+        };
+        assert_eq!(Merging::of(Some(&kind()), &good(), here), Merging::Opposed);
+        assert_eq!(Merging::of(None, &good(), here), Merging::Opposed);
+    }
+
+    #[test]
+    fn orchards_own_checks_count_only_where_its_source_has_none() {
+        let mut now = with("green", Some(Value::YesNo(false)));
+        assert_eq!(Merging::of(Some(&kind()), &now, ALL), Merging::Unchecked);
+        now.insert("checks".into(), Value::Text("none".into()));
+        assert_eq!(Merging::of(Some(&kind()), &now, ALL), Merging::Free);
+        assert_eq!(
+            Merging::of(Some(&kind()), &now, NOTHING),
+            Merging::Unchecked
+        );
+    }
+
+    #[test]
+    fn a_review_in_orchard_is_one_too() {
+        let now = with("approvals", Some(Value::Number(0.0)));
+        assert_eq!(Merging::of(Some(&kind()), &now, ALL), Merging::Free);
+        let without = InOrchard {
+            reviewed: false,
+            ..ALL
+        };
+        assert_eq!(
+            Merging::of(Some(&kind()), &now, without),
+            Merging::Unreviewed
+        );
+    }
+
+    #[test]
+    fn a_kind_that_says_nothing_about_merges_needs_all_of_it_in_orchard() {
+        assert_eq!(Merging::of(None, &good(), NOTHING), Merging::Unchecked);
+        let checked = InOrchard {
+            reviewed: false,
+            ..ALL
+        };
+        assert_eq!(Merging::of(None, &good(), checked), Merging::Unreviewed);
+        assert_eq!(Merging::of(None, &good(), ALL), Merging::Free);
+    }
+
+    #[test]
+    fn one_that_its_source_merges_already_is_told() {
+        assert!(!kind().is_under_way(&good()));
+        assert!(kind().is_under_way(&with("in_queue", Some(Value::YesNo(true)))));
+    }
+}

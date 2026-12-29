@@ -171,6 +171,7 @@ fn steps(who: Who, every_hours: Option<i64>) -> Choice {
 const GOOD: Standing = Standing {
     confirmed: true,
     drafted: Drafted::No,
+    merging: Merging::Free,
     paused: false,
     rests: false,
     unplaced: false,
@@ -223,6 +224,20 @@ fn by_itself_it_goes_once_for_a_version_and_only_if_all_is_known() {
                 ..GOOD
             },
             No::Paused,
+        ),
+        (
+            Standing {
+                merging: Merging::Held,
+                ..GOOD
+            },
+            No::Merging(Merging::Held),
+        ),
+        (
+            Standing {
+                merging: Merging::Unreviewed,
+                ..GOOD
+            },
+            No::Merging(Merging::Unreviewed),
         ),
         (
             Standing {

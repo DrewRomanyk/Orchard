@@ -163,6 +163,8 @@ struct Action {
     operation: String,
     account: Option<String>,
     settings: Option<Json>,
+    #[serde(default)]
+    merges: bool,
 }
 
 #[derive(Deserialize)]
@@ -530,6 +532,10 @@ impl<'a> Play<'a> {
                     && self.kind.asks_before.contains(&act.action);
                 ensure(act.account.is_none() || hears_account, || {
                     "only act hears of the account, and only if kind.json says asksBefore".into()
+                })?;
+                let hears_merge = matches!(question, Question::Act(_)) && self.kind.merge.is_some();
+                ensure(!act.merges || hears_merge, || {
+                    "only act hears that it merges, and only if kind.json has merge".into()
                 })?;
                 let input = values_of(&act.input)?;
                 check_input(&action.inputs, &input)?;

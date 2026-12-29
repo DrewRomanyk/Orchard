@@ -234,6 +234,11 @@ impl Known {
         Some(format!("That works only if {only_if}."))
     }
 
+    /// Whether this merges, with what the owner said already.
+    pub fn merges(&self, kind: (&str, &OfKind), action: &Effective) -> bool {
+        orchard_store::merges(kind, &action.name, &said_by_owner(action))
+    }
+
     /// Whether it is or was a draft, so that the owner's rules rest there.
     pub fn drafted(&self, there: &ArtifactView) -> Drafted {
         let nothing = Values::new();
@@ -305,6 +310,7 @@ impl Known {
                 .collect(),
             events: events.collect(),
             draft: self.kind.draft.clone(),
+            merge: self.kind.merge.clone(),
             sets: (self.kind.actions.iter())
                 .map(|one| (one.name.clone(), one.sets.clone()))
                 .collect(),

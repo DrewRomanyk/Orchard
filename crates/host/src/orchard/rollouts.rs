@@ -940,6 +940,7 @@ impl Orchard {
             let (Some(known), Some(action)) = (known, action_of(&action)) else {
                 return Ok(());
             };
+            let merges = store::merges((&known.kind.name, &of_kind), &action.name, &input);
             let asked = Asked {
                 id: Some(id),
                 last: Last::Rollout,
@@ -951,6 +952,7 @@ impl Orchard {
                 only_asks: false,
                 input,
                 settings: of_kind.settings.clone(),
+                merges,
                 operation: operation.clone(),
             };
             self.carry_out(known, asked, &one.flag, turn).await;

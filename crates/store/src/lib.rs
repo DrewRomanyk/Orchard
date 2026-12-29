@@ -18,6 +18,7 @@ mod drafts;
 mod drops;
 mod events;
 mod favorites;
+mod holds;
 mod home;
 mod host;
 mod identities;
@@ -93,6 +94,7 @@ pub use drafts::{
 };
 pub use drops::{Dropping, TakingUp};
 pub use favorites::Favorite;
+pub use holds::{HoldView, merges};
 pub use home::{Ranks, Step};
 pub use host::{
     Begun, Call, FeedbackView, Given, Handling, MOST_FEEDBACK, Made, NextCheck, Owed, Reported,
@@ -619,6 +621,17 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1))",
         ),
         ("results", "draft_kept_by", "INTEGER"),
+        (
+            "artifacts",
+            "held",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1))",
+        ),
+        ("artifacts", "held_version", "TEXT"),
+        (
+            "needs_person",
+            "artifact",
+            "TEXT CHECK (artifact IS NULL OR (project IS NULL AND action = 'merge'))",
+        ),
         ("sendings", "merge", "INTEGER"),
         (
             "artifact_actions",
@@ -773,6 +786,16 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 )
                 .await?;
             }
+            if (table, column) == ("needs_person", "artifact") {
+                // They take a hold for a setting of the whole space.
+                for old in [
+                    "DROP INDEX IF EXISTS needs_person_once",
+                    "DROP TRIGGER IF EXISTS needs_person_insert",
+                    "DROP TRIGGER IF EXISTS needs_person_update",
+                ] {
+                    tx.execute(old).await?;
+                }
+            }
             if column == "given" {
                 own_words::given_before(&mut tx, table).await?;
             }
@@ -835,6 +858,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         AND sql NOT LIKE '%given_drafts%')";
     if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
         tx.execute("DROP VIEW open_drafts").await?;
+    }
+    let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='actions_for_owner'
+        AND sql NOT LIKE '%held%')";
+    if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
+        tx.execute("DROP VIEW actions_for_owner").await?;
     }
     // Also for this version. One from before there were numbers can have used the data since.
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))

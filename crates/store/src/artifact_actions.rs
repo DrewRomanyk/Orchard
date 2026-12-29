@@ -12,6 +12,7 @@ use crate::{
     artifacts::{OfKind, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::{DraftYes, is_overtaken, keep_yes},
+    holds::stops_tap,
     leads::may_act,
     overrides::counts,
     requests_outside::{self, AskedView, Bound, COLUMNS, answered, begin, held, settle},
@@ -373,6 +374,11 @@ impl Store {
         let over = counts(&mut tx, tap.space, &kind).await?.unwrap_or(0);
         if gone || version != new.version || new.reading > reading || over != new.kind.over {
             return Ok(Refusal::Outdated.into());
+        }
+        let what_it_does = (new.action, new.input);
+        let here = (tap.space, new.artifact);
+        if let Some(no) = stops_tap(&mut tx, here, (&kind, new.kind), what_it_does).await? {
+            return Ok(no.into());
         }
         let is_yes = (new.kind.draft.as_ref()).is_some_and(|draft| draft.ends == new.runs);
         if is_yes && is_overtaken(&mut tx, tap.space, new.artifact).await? {

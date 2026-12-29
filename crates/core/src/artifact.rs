@@ -7,6 +7,7 @@ use std::{
 
 use crate::{
     effective::{Again, Part, PartState},
+    merging::Merging,
     request::{Last, Unmet, unmet},
     wait::and,
 };
@@ -705,6 +706,8 @@ pub struct Standing {
     /// The owner linked it or confirmed the link.
     pub confirmed: bool,
     pub drafted: Drafted,
+    /// What speaks against it, if this merges.
+    pub merging: Merging,
     pub paused: bool,
     /// The files of its kind changed since the owner chose.
     pub rests: bool,
@@ -740,6 +743,8 @@ pub enum No {
     NotConfirmed,
     /// Nothing acts at a draft, nor at one that was a draft before the owner's yes to what is there.
     Draft(Drafted),
+    /// It would merge, and that needs more than the rule, or somebody holds it.
+    Merging(Merging),
     Paused,
     Rests,
     Unplaced,
@@ -819,6 +824,10 @@ impl Choice {
             (!theirs, No::NotTheirs),
             (!standing.confirmed, No::NotConfirmed),
             (standing.drafted != Drafted::No, No::Draft(standing.drafted)),
+            (
+                standing.merging != Merging::Free,
+                No::Merging(standing.merging),
+            ),
             (standing.paused, No::Paused),
             (standing.unplaced, No::Unplaced),
             (standing.rests, No::Rests),

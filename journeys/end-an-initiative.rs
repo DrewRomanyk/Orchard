@@ -1201,6 +1201,8 @@ const STILL: &[(&str, &str)] = &[
         "say_yes_after_draft",
         "about a thing outside, which has no task",
     ),
+    ("hold_merge", "about a thing outside, which has no task"),
+    ("end_hold", "about a thing outside, which has no task"),
     ("choose_person", "about people"),
     ("begin_look", "about a thing outside, which has no task"),
     ("keep_look", "what is new there waits, and nobody gets it"),

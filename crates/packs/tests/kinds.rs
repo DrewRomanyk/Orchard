@@ -108,6 +108,54 @@ fn a_kind_that_the_contract_refuses_does_not_load() {
     assert!(tried > 10);
 }
 
+#[test]
+fn a_kind_can_say_what_stands_in_the_way_of_a_merge() {
+    let folder = example();
+    let merge = json!({"hold": "held", "heldBy": "by",
+        "unopposed": [{"field": "percent", "atMost": 0}],
+        "checked": [{"field": "held", "is": false}],
+        "reviewed": [{"field": "percent", "atLeast": 0}]});
+    change(&folder, "kind.json", |kind| {
+        let fields = kind["fields"].as_array_mut().unwrap();
+        fields.push(json!({"name": "held", "title": "Held", "type": "yes_no"}));
+        fields.push(json!({"name": "by", "title": "By", "type": "text"}));
+        kind["merge"] = merge;
+    });
+    let read = Kind::load(folder.path()).unwrap().merge.unwrap();
+    assert_eq!((&*read.hold, &*read.held_by), ("held", "by"));
+    let all = [&read.unopposed, &read.checked, &read.reviewed];
+    assert_eq!(all.map(Vec::len), [1; 3]);
+    assert_eq!((read.under_way.len(), read.no_checks.len()), (0, 0));
+    // Whoever writes a text could then say that it was reviewed.
+    let others = json!([{"field": "by", "is": "kim"}]);
+    let wrong = [
+        ("hold", json!("by"), "yes_no"),
+        ("heldBy", json!("held"), "is no text"),
+        ("checked", json!([]), "one in reviewed"),
+        ("reviewed", json!([]), "one in reviewed"),
+        ("reviewed", others, "words of others"),
+        (
+            "underWay",
+            json!([{"field": "none", "is": true}]),
+            "not there",
+        ),
+    ];
+    for (name, value, why) in wrong {
+        let mut before = Value::Null;
+        change(&folder, "kind.json", |kind| {
+            before = kind["merge"].clone();
+            kind["merge"][name] = value;
+        });
+        let said = Kind::load(folder.path()).unwrap_err().to_string();
+        assert!(said.contains(why), "{name}: {said}");
+        change(&folder, "kind.json", |kind| kind["merge"] = before);
+    }
+    let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
+    let merge = |kind| Kind::load(&own.join(kind)).unwrap().merge;
+    assert_eq!(merge("pull-request").unwrap().hold, "on_hold");
+    assert!(merge("flag-file").is_none());
+}
+
 /// Without that it would be refused for its draft, whatever that says.
 #[test]
 fn a_kind_can_say_what_a_draft_is_and_which_action_ends_it() {
@@ -260,6 +308,7 @@ fn only_a_program_that_never_started_did_surely_nothing() {
         input: &input,
         operation: "op-1",
         settings: &Values::new(),
+        merges: false,
     };
     fs::write(folder.path().join("main.mjs"), "process.exit(3)").unwrap();
     let kind = Kind::load(folder.path()).unwrap();
@@ -664,6 +713,7 @@ fn only_an_action_with_a_later_outcome_can_say_that_it_only_asked() {
         input: &input,
         operation: "op-1",
         settings: &Values::new(),
+        merges: false,
     };
     change(&folder, "kind.json", |kind| {
         kind["command"] = json!(["node", "./main.cjs"]);
@@ -975,6 +1025,7 @@ fn no_text_of_a_program_gets_through_with_a_secret_in_it() {
         input: &input,
         operation: "op-1",
         settings: &Values::new(),
+        merges: false,
     };
     let hide = |text: &str| text.replace("made-up-secret", "(a token)");
     let (_, log) = asked(|ask| kind.act(Ask { hide: &hide, ..ask }, &act));
@@ -994,6 +1045,7 @@ fn heard(kind: &Kind, over: Option<&str>) -> Vec<String> {
         input: &action.sent(&percent, "1").unwrap(),
         operation: "op-1",
         settings: &here.settings,
+        merges: false,
     };
     let at = AtMoment {
         id: "moment-1",
@@ -1090,6 +1142,7 @@ fn a_kind_cannot_report_success_without_asking() {
         input: &Values::new(),
         operation: "op-1",
         settings: &Values::new(),
+        merges: false,
     };
     let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("never asked")));
     assert!(matches!(acted,Acted::Refused(why) if why.contains("never asked")));
@@ -1112,6 +1165,7 @@ fn a_program_that_ends_before_it_asked_says_how_it_ended() {
         input: &Values::new(),
         operation: "op-1",
         settings: &Values::new(),
+        merges: false,
     };
     let (acted, _) = asked(|ask| kind.act_checked(ask, &act, None, &mut || panic!("it asked")));
     let Acted::Refused(why) = acted else {

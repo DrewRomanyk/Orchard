@@ -1761,6 +1761,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "YesAfterDraft",
             json!({"requestId": "1", "version": "9c1d", "byItself": [acts_then()]}),
         ),
+        ("HoldMerge", json!({"requestId": "1"})),
+        ("EndHold", json!({"requestId": "1", "number": 7})),
         ("TakeBackKind", json!({"requestId": "1", "at": AT})),
         (
             "ChoosePerson",
@@ -3139,6 +3141,16 @@ pub fn artifact() -> Artifact {
         after_draft: Some(AfterDraft {
             still: true,
             by_itself: vec![acts_then()],
+        }),
+        hold: Some(MergeHold {
+            unknown: false,
+            under_way: true,
+            own: Some(OwnHold {
+                number: 7,
+                by: s("Kim"),
+                at: s(AT),
+            }),
+            there: Some(s("the label “hold”, set by lee")),
         }),
     }
 }

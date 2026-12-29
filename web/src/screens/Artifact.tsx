@@ -3,7 +3,7 @@ import { cn } from "cn";
 import { together } from "../api/host.ts";
 import { NEW_TASK } from "../api/kept.ts";
 import * as paths from "../api/paths.ts";
-import type { Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, ConfirmPlace, HandleNews, How, KeptForPerson, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink, YesAfterDraft } from "../api/types.ts";
+import type { Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, ConfirmPlace, HandleNews, HoldMerge, How, KeptForPerson, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink, YesAfterDraft } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
@@ -29,6 +29,7 @@ import { inPull } from "./Drop.tsx";
 import { Note, takesNotes } from "./Note.tsx";
 import { addWords } from "./ToLead.tsx";
 import { ContainsIt } from "./Contains.tsx";
+import { OnHold } from "./OnHold.tsx";
 import { OpenLink } from "./OpenLink.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { activeBot, mergeHelps, nextIsWrong, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
@@ -108,6 +109,10 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
   const lead = useRead(paths.read.projects).value?.find((one) => one.id === task.projectId)?.lead;
   const newest = useSeen(artifact);
   const lookAgain = () => void look.send<Artifact, LookAgain>(`${paths.artifact(artifact.id)}/look`, {}, { say: "Orchard looked again", shows: paths.read.artifact(artifact.id) });
+  const holding = useChange("artifact");
+  const { hold } = artifact;
+  // This only takes away, so nothing on screen has to be right for it.
+  const holdIt = () => void holding.send<Artifact, HoldMerge>(`${paths.artifact(artifact.id)}/hold`, {}, { say: "On hold. Nothing merges it now.", shows: paths.read.artifact(artifact.id), focus: "on-hold" });
   const busy = question !== undefined || link !== undefined || choosing !== undefined;
   const of = (name: string) => can.find((one) => one.name === name);
   const asks: Asks = {
@@ -211,6 +216,7 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
               <DropdownMenuTrigger ref={menu} render={<Button variant="ghost" size="icon" aria-label={`More actions for ${plain(title)}`} title="More actions" />}><MoreHorizontal /></DropdownMenuTrigger>
               <DropdownMenuContent align="end" finalFocus={() => !document.getElementById("leave-artifact")}>
                 {later && <DropdownMenuItem onClick={() => ask({ action: later, input: starts(later, artifact.fields), from: "you" })}><span><Inert text={later.title} />…</span></DropdownMenuItem>}
+                {hold && !hold.own && <DropdownMenuItem disabled={holding.busy} onClick={holdIt}>Hold the merge</DropdownMenuItem>}
                 <DropdownMenuItem onClick={beginTask}>Begin another task about this</DropdownMenuItem>
                 {kind && <DropdownMenuItem onClick={() => go(href(["kinds", kind.id]))}>Artifact type settings</DropdownMenuItem>}
                 {here && (
@@ -301,6 +307,7 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
       {kind?.agreedAt === undefined && <KindRests kind={kind} name={artifact.kind} id={artifact.kindId} />}
       {artifact.placeBefore !== undefined && artifact.place !== undefined && <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />}
       {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
+      {hold && <OnHold artifact={artifact} hold={hold} />}
       {wasDraft && <WasDraft artifact={artifact} acts={wasDraft.byItself} primary={!asksFirst} />}
       {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} kind={kind} ask={ask} open={open} />)}
       {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} kind={kind} action={of(one.action)} ask={ask} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} primary={!movedOrConfirm && unsure.length === 0 && i === 0} />)}

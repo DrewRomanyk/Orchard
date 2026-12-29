@@ -9,6 +9,7 @@ use orchard_core::{
         Standing, Test, Value, Values, Who, condition_says, needs, says,
     },
     effective::{Again as OfCoreAgain, Place, Where},
+    merging::Merging,
     needs_person::{Action, Does},
     request::in_the_way,
 };
@@ -695,6 +696,7 @@ impl Orchard {
             fault::point("a rule began");
             (Some(id), version, input, Last::Already)
         };
+        let merges = store::merges((&known.kind.name, &of_kind), what.action, &input);
         let asked = Asked {
             id,
             last,
@@ -706,6 +708,7 @@ impl Orchard {
             only_asks: action.only_asks(),
             input,
             settings: of_kind.settings,
+            merges,
             operation,
         };
         self.carry_out(known, asked, what.artifact, turn).await;
@@ -750,11 +753,33 @@ fn of_draft(drafted: Drafted) -> Option<&'static str> {
     }
 }
 
+/// Why nobody but the owner merges it now, and if it is on hold not even they.
+fn of_merge(merging: Merging) -> Option<&'static str> {
+    match merging {
+        Merging::Free => None,
+        Merging::Held => Some("It is on hold, so nothing merges it."),
+        Merging::HoldUnknown => {
+            Some("Nobody can tell now whether somebody holds this merge, so nothing merges it.")
+        }
+        Merging::Opposed => Some(
+            "Somebody still wants changes in it, or nobody can tell. So nothing merges it by itself.",
+        ),
+        Merging::Unchecked => Some(
+            "It merges by itself only once exactly what is there now has passed its checks, where it is or in Orchard.",
+        ),
+        Merging::Unreviewed => Some(
+            "It merges by itself only once somebody has reviewed exactly what is there now, where it is or in Orchard.",
+        ),
+    }
+}
+
 /// Why a rule does nothing here now, although all of its conditions may hold.
 fn rests(choice: &Choice, standing: Standing) -> Option<String> {
     let by_itself = choice.who == Who::ByItself;
     let hours = choice.every_hours.unwrap_or(0);
     let why = if let Some(why) = of_draft(standing.drafted) {
+        why
+    } else if let Some(why) = of_merge(standing.merging) {
         why
     } else if standing.unplaced {
         UNPLACED

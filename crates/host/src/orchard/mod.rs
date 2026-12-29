@@ -30,6 +30,7 @@ mod follow;
 mod found;
 pub mod go_back;
 mod held_room;
+mod holds;
 mod incoming;
 mod kinds;
 mod kinds_copied;

@@ -38,6 +38,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 - A deployment as an artifact that says which changes it contains
 - [A flag that opens step by step](decisions/020-rollout.md) by the schedule in the design. So far only with files as the flag and its numbers.
 - "Always needs a person" for the space, a project or an initiative, by action. Whatever was allowed before then waits for a tap ([021](decisions/021-needs-a-person.md)).
+- A hold on the merge of one change, in Orchard or as a label at the pull request. And nothing merges by itself that was not checked and reviewed as it is ([023](decisions/023-hold-a-merge.md)).
 
 ## Not proven
 

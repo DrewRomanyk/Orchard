@@ -7,7 +7,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "make_ready",
         "input": {},
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -54,7 +54,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "make_ready",
         "input": {},
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -94,7 +94,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "make_ready",
         "input": {},
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -134,7 +134,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "make_ready",
         "input": {},
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -181,7 +181,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "make_ready",
         "input": {},
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -225,7 +225,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "make_ready",
         "input": {},
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -269,7 +269,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "make_ready",
         "input": {},
-        "operation": "op-7"
+        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {

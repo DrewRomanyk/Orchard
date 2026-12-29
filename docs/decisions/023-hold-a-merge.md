@@ -1,0 +1,44 @@
+# 023 · A hold on one merge, and what a merge by itself needs
+
+**Decided by the owner** ([many changes](../proposals/many-changes.md#the-way-of-one-change)): something can hold back the merge of one change, with a button in Orchard or a label at the pull request. The page says what holds and who set it. Whoever takes a hold away starts nothing that nobody approved. How it is built stands below.
+
+## What holds
+
+- **The owner, in Orchard:** a row for that one change in the table of [what always needs a person](021-needs-a-person.md). It is a question of its own and no fourth level there, because it stops more: also the owner's own tap. A setting asks for a person, a hold says "not now" to everybody.
+- **Anybody who may set a label where it is.** The kind says in each reading whether somebody does. For a pull request that is a label with one of the owner's words in it: `hold`, `do not merge`, `don't merge` and `dnm` to begin with, and others for each repository if they like.
+- **A hold is about the change, not about its commit.** A later commit is on hold too. If two kinds know the same link, a hold at one of them counts for both.
+
+**Unknown is no "no".** If GitHub does not answer, or shows only a part of the labels, nothing merges, whoever wants it.
+
+## When it is asked
+
+1. In the transaction that writes a merge down, by a rule, by an agent with the right to it, or by the owner's tap. A look right before that says what is there now.
+2. Once more in the store when the program has everything ready.
+3. The program reads the labels itself as the last thing before it merges, or before it writes the comment that has a bot merge.
+
+What counts as a merge is what [021](021-needs-a-person.md#what-counts-as-a-merge-and-as-a-flag) counts as one, so a comment with `/merge` is on hold too.
+
+**Two gaps stay open.** A label that somebody sets in the moment between the last question and the merge comes too late: GitHub compares the commit, and knows no such condition for a label. And once a merge waits in GitHub's own line, or GitHub merges by itself, Orchard has no part in it. The page says so beside the hold.
+
+## The end of a hold merges nothing
+
+The version that was there while it was on hold is remembered, also one that came unseen during that time. A rule asks the owner for that one instead of acting. From the next version on it acts again. While something is on hold, nobody is asked about its merge, so Home stays quiet.
+
+A hold is set at once, also from an old page, because it only takes away. Its end names it by its number, so an old page ends no newer one.
+
+## What a merge needs that nobody taps for
+
+The conditions of a rule are the owner's. These come on top, and no rule can leave them out:
+
+| It needs | It stands at its source | Or in Orchard |
+|---|---|---|
+| Nobody against it | No reviewer whose wish for changes still counts | No review of these files that found something, unless the owner accepted them all the same, and nothing that was sent back |
+| Checked | All checks ended for exactly this commit, and none failed | Only if the source has no check at all: every check of the project passed on these files |
+| Reviewed | Somebody who may write there approved exactly this commit | An agent whose step is a review found nothing in these files, or the owner accepted them |
+
+- **What Orchard knows counts for a commit that Orchard sent,** because that has exactly the files of the result. Somebody else's commit on top has none of it.
+- **What an agent says about its own work counts for nothing,** and neither does a Lead's yes to a result.
+- A kind that says nothing about merges gets no merge by itself, except with both from Orchard.
+- The owner's own tap needs none of this but the hold. They see what is missing before they tap.
+
+The rule is in [core](../../crates/core/src/merging.rs) and what it is asked about in the [store](../../crates/store/src/holds.rs).

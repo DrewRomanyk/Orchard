@@ -9,6 +9,7 @@ use orchard_core::{
         Value, Values, Who,
     },
     effective::Again,
+    merging::Merging,
     needs_person::{Action, Does, strictest},
     request::Unmet,
 };
@@ -21,6 +22,7 @@ use crate::{
     artifacts::{CanAct, OfKind, to_json, value_of, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
     drafted::HAS_YES,
+    holds::{merges, merging, stops_tap, was_held},
     leads::may_act,
     needs_person::{About, NeedsPerson, held},
     overrides::{self, BY_ITSELF},
@@ -632,13 +634,14 @@ impl Store {
             if is_over(&mut tx, space, task, rule.choice.who).await? {
                 continue;
             }
-            let standing = standing(&mut tx, place, &rule, &there, kind, now).await?;
+            let says = rule.choice.says_already();
+            let of = (&rule, &says);
+            let standing = standing(&mut tx, place, of, &there, kind, now).await?;
             let next_try = match standing.last.and_then(|last| last.next_in) {
                 Some(0) => requests_outside::due(&mut tx, (space, artifact, action), now).await?,
                 _ => None,
             };
             let here = (space, artifact, action.as_str());
-            let says = rule.choice.says_already();
             all.push(RuleHere {
                 needs: needs(&mut tx, here, (task, &says), (&there.kind, kind)).await?,
                 asked_owner: asked_owner(&mut tx, here, &there.reading.version).await?,
@@ -860,7 +863,7 @@ impl Store {
                     now,
                 )
                 .await?;
-                return Ok(Err("You chose that this needs a person here."));
+                return Ok(Err("This waits for you now."));
             }
             let reason = match checked.map_err(|not| not.why) {
                 Ok((rule, there, given))
@@ -898,6 +901,12 @@ impl Store {
                 Err(NotNow::Rule(No::Draft(_))) => {
                     "It is a draft, or it was one and you did not say yes to what is there now."
                 }
+                Err(NotNow::Rule(No::Merging(Merging::Held | Merging::HoldUnknown))) => {
+                    "Somebody holds this merge, or nobody can tell."
+                }
+                Err(NotNow::Rule(No::Merging(_))) => {
+                    "Exactly this commit is not checked and reviewed any more."
+                }
                 Err(NotNow::Held(_)) => "Another request is in the way.",
                 _ => "The rule, approval or work changed before it could be sent.",
             };
@@ -917,8 +926,8 @@ impl Store {
         now: i64,
     ) -> Result<bool> {
         self.before_request(async |tx| {
-            let row: Option<(String, String, String)> = sqlx::query_as(
-                "SELECT a.id,a.kind,x.action FROM artifact_actions x
+            let row: Option<(String, String, String, String)> = sqlx::query_as(
+                "SELECT a.id,a.kind,x.action,x.input FROM artifact_actions x
                 JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
                 WHERE x.space=? AND x.id=? AND x.operation=? AND x.state='running'
                 AND x.rule IS NULL AND x.digest=? AND x.version=a.version AND a.gone=0",
@@ -929,9 +938,17 @@ impl Store {
             .bind(&kind.digest)
             .fetch_optional(&mut *tx)
             .await?;
-            let Some((artifact, name, action)) = row else {
+            let Some((artifact, name, action, input)) = row else {
                 return Ok(false);
             };
+            let says = values(&input)?;
+            let what = (&*action, &says);
+            if stops_tap(tx, (space, &artifact), (&name, kind), what)
+                .await?
+                .is_some()
+            {
+                return Ok(false);
+            }
             if !kind_allowed(tx, space, &artifact, &kind.digest).await?
                 || overrides::counts(tx, space, &name).await?.unwrap_or(0) != kind.over
                 || crate::artifact_actions::only_archived(&mut *tx, space, &artifact).await?
@@ -1356,7 +1373,11 @@ async fn allowed(
     if wanted.what.draft.is_none() && asked_owner(tx, here, &there.reading.version).await? {
         return Ok(Err(NotNow::AskedOwner.into()));
     }
-    let standing = standing(tx, place, &rule, &there, wanted.kind, now).await?;
+    let says = match wanted.what.draft {
+        None => rule.choice.says_already(),
+        Some(_) => wants.clone(),
+    };
+    let standing = standing(tx, place, (&rule, &says), &there, wanted.kind, now).await?;
     let outcome = wanted.kind.later(place.action);
     let part = outcome.and_then(|one| one.later.part.as_deref());
     let fields = &there.reading.fields;
@@ -1379,6 +1400,20 @@ async fn allowed(
                 input,
             }),
             why: NotNow::NeedsPerson(Box::new(needs)),
+        }));
+    }
+    if merges(of_kind, place.action, &input)
+        && was_held(tx, space, place.artifact, &there.reading.version).await?
+    {
+        return Ok(Err(Not {
+            instead: Some(Instead {
+                why:
+                    "Its merge was on hold. Now that nobody holds it any more, this waits for you."
+                        .into(),
+                version: there.reading.version,
+                input,
+            }),
+            why: NotNow::AskedOwner,
         }));
     }
     if wanted.what.draft.is_none() && took_it_back(tx, here, &there.reading.version).await? {
@@ -1643,7 +1678,7 @@ async fn counts(
 async fn standing(
     tx: &mut SqliteConnection,
     place: Place<'_>,
-    rule: &RuleView,
+    (rule, says): (&RuleView, &Values),
     there: &Now,
     kind: &OfKind,
     now: i64,
@@ -1695,6 +1730,14 @@ async fn standing(
             there.was_draft,
             there.draft_yes,
         ),
+        merging: merging(
+            tx,
+            (space, artifact),
+            (&there.kind, kind),
+            (action, says),
+            (&there.reading.version, &there.reading.fields),
+        )
+        .await?,
         paused,
         rests: (kind.acts.get(action)).is_none_or(|act| act.digest != rule.digest),
         unplaced: (kind.acts.get(action)).is_some_and(|act| act.may_differ),

@@ -122,6 +122,14 @@ pub(super) fn refused(why: No) -> Refusal {
             Problem::Invalid,
             "The thread begins with this message, so it stays. You can change it.",
         ),
+        No::Held => (
+            Problem::Blocked,
+            "Somebody holds this merge, so nothing was merged. Take the hold away first.",
+        ),
+        No::HoldUnknown => (
+            Problem::Blocked,
+            "Nobody can tell now whether somebody holds this merge, so nothing was merged. Look at it again.",
+        ),
         No::StillUnsure => (
             Problem::Blocked,
             "Nobody knows whether this happened before. Say so first, or try it again there.",
@@ -935,6 +943,14 @@ impl OwnerDesk for Orchard {
         yes: YesAfterDraft,
     ) -> Reply<Artifact> {
         self.say_yes_after_draft(owner, artifact, yes).await
+    }
+
+    async fn hold_merge(&self, owner: &str, artifact: &str, new: HoldMerge) -> Reply<Artifact> {
+        self.hold_by_owner(owner, artifact, new).await
+    }
+
+    async fn end_hold(&self, owner: &str, artifact: &str, end: EndHold) -> Reply<Artifact> {
+        self.end_hold_by_owner(owner, artifact, end).await
     }
 
     async fn let_move(&self, owner: &str, task: &str, new: LetMove) -> Reply<Task> {

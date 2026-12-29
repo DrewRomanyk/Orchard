@@ -17,6 +17,7 @@ use orchard_core::{
         ValueTitles, Values, When, check_input,
     },
     effective::{Later, MINUTES, OfKind, Part, PartState, Ready},
+    merging::MergeOf,
     moment::{moment, moment_of},
 };
 use serde::Deserialize;
@@ -128,6 +129,8 @@ pub struct Kind {
     /// It can say whether one contains a change that was made elsewhere.
     pub contains: bool,
     pub draft: Option<DraftOf>,
+    /// How it tells what stands in the way of a merge.
+    pub merge: Option<MergeOf>,
     /// Each is a number, and it can say how that was between two moments.
     pub measures: bool,
     /// How it gives something to a part of the people.
@@ -288,6 +291,8 @@ pub struct Act<'a> {
     pub input: &'a Values,
     pub operation: &'a str,
     pub settings: &'a Values,
+    /// It takes the work in, also if that is only a comment for a bot.
+    pub merges: bool,
 }
 
 /// A new artifact out of a commit that Orchard has pushed already.
@@ -363,6 +368,7 @@ struct KindFile {
     #[serde(default)]
     contains: bool,
     draft: Option<DraftFile>,
+    merge: Option<MergeFile>,
     #[serde(default)]
     measures: bool,
     share: Option<ShareFile>,
@@ -385,6 +391,21 @@ struct KindFile {
 struct DraftFile {
     field: String,
     ends: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MergeFile {
+    hold: String,
+    held_by: String,
+    #[serde(default)]
+    under_way: Vec<ConditionFile>,
+    #[serde(default)]
+    unopposed: Vec<ConditionFile>,
+    checked: Vec<ConditionFile>,
+    #[serde(default)]
+    no_checks: Vec<ConditionFile>,
+    reviewed: Vec<ConditionFile>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -757,6 +778,7 @@ impl Kind {
         }
         let draft = file.draft.map(|one| draft(one, &fields, &actions));
         let draft = draft.transpose()?;
+        let merge = file.merge.map(|one| merge(one, &fields)).transpose()?;
         let share = file.share.map(|one| by_share(one, &fields, &actions));
         let share = share.transpose()?;
         // A schedule moves a share by itself, and only the owner ends a draft.
@@ -803,6 +825,7 @@ impl Kind {
             parts: file.parts,
             contains: file.contains,
             draft,
+            merge,
             measures: file.measures,
             share,
             steps,
@@ -978,6 +1001,10 @@ impl Kind {
         decide: &mut dyn FnMut() -> Result<(), String>,
     ) -> (Acted, String) {
         let mut body = self.action_body(act, "act");
+        // The others have no hold to look for.
+        if act.merges && self.merge.is_some() {
+            body["merges"] = json!(true);
+        }
         if let Some(account) = account {
             body["account"] = json!(account);
         }
@@ -2051,6 +2078,33 @@ fn draft(file: DraftFile, fields: &[Titled], actions: &[KindAction]) -> Result<D
     Ok(DraftOf {
         field: file.field,
         ends: file.ends,
+    })
+}
+
+fn merge(file: MergeFile, fields: &[Titled]) -> Result<MergeOf, String> {
+    let has = |name: &String, of: &[Type]| {
+        let mut fields = fields.iter().map(|one| &one.field);
+        fields.any(|one| one.name == *name && of.contains(&one.of))
+    };
+    ensure(has(&file.hold, &[Type::YesNo]), || {
+        "merge.hold names a field that is not there, or that is no yes_no".into()
+    })?;
+    ensure(has(&file.held_by, &[Type::Text, Type::LongText]), || {
+        "merge.heldBy names a field that is not there, or that is no text".into()
+    })?;
+    // Without a condition everything would count as checked or reviewed.
+    ensure(
+        !file.checked.is_empty() && !file.reviewed.is_empty(),
+        || "merge needs a condition in checked and one in reviewed".into(),
+    )?;
+    Ok(MergeOf {
+        hold: file.hold,
+        held_by: file.held_by,
+        under_way: conditions("merge.underWay", file.under_way, fields)?,
+        unopposed: conditions("merge.unopposed", file.unopposed, fields)?,
+        checked: conditions("merge.checked", file.checked, fields)?,
+        no_checks: conditions("merge.noChecks", file.no_checks, fields)?,
+        reviewed: conditions("merge.reviewed", file.reviewed, fields)?,
     })
 }
 

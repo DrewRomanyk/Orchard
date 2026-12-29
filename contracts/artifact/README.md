@@ -34,6 +34,7 @@ switch-file/
 | `parts` | Optional: `{"title":"Check","outcomes":{"failure":"failed","timed_out":"ran out of time"}}`. The kind can follow a [named part](#the-parts-of-a-reading), such as one automatic check. `outcomes` are its words for how a part can end, 32 at most. |
 | `contains` | Optional, `true`. The kind can say whether one [contains a change](#whether-it-contains-a-change) that was made elsewhere, such as whether what runs somewhere has a merge in it. |
 | `draft` | Optional: `{"field":"draft","ends":"make_ready"}`. One of these can be [a draft](#drafts). `field` is a `yes_no` that is true for a draft, and `ends` the action that makes it none any more. |
+| `merge` | Optional: one of these can be merged, and the kind says what stands in the way. See [A merge](#a-merge). |
 | `measures` | Optional, `true`. Each one is a number that its source kept, and the kind can say [how it was over a time](#a-number-over-a-time). |
 | `share` | Optional. How the kind gives something [to a share of the people](#a-share-of-the-people), and to nobody. |
 | `moments` | Which [moments](#moments) of a task the program wants to hear |
@@ -181,6 +182,27 @@ An entry that is about an older version than the present one does not end a wait
 - Orchard remembers that something was a draft. Once it is none any more, rules act there only after the owner's yes to exactly that version. The action in `ends` is such a yes if the owner taps it, and it names what will happen by itself from then on. If somebody else ends the draft, or the version is another one later, the owner says yes on the page.
 - So no rule can do what `ends` names, and nobody but the owner does it. It cannot be an action of [`share`](#a-share-of-the-people) either, because a schedule moves that by itself. It has the field in its [`sets`](#actions).
 - Something that Orchard opened as a draft counts as one for every kind, also for one without `draft`.
+
+## A merge
+
+Some things take the work of somebody in, and nobody can take that back. With `merge` the kind says how Orchard can tell what stands in the way ([decision 023](../../docs/decisions/023-hold-a-merge.md)).
+
+```json
+"merge": {
+  "hold": "on_hold", "heldBy": "held_by",
+  "underWay": [{"field":"in_queue","is":true}],
+  "unopposed": [{"field":"changes_requested","atMost":0}],
+  "checked": [{"field":"checks_ended_well","is":true}],
+  "noChecks": [{"field":"checks","is":"none"}],
+  "reviewed": [{"field":"approvals","atLeast":1}]
+}
+```
+
+- **`hold` names a `yes_no` field.** While it is `true`, nothing merges, also no tap of the owner. **`null` or no value is no "no":** say it in each reading, or nothing merges either. `heldBy` names a text field with what holds it and who set that. Orchard shows it as words of others.
+- **The program asks its source for a hold once more as the last thing before it merges,** and refuses if there is one or if it cannot tell. `"merges": true` in `act` says that this one merges. Another action can too, such as a comment that a bot waits for.
+- The conditions of `checked` and `reviewed` have to be about exactly the version of the reading, so their fields are `perVersion`. An older approval counts for nothing. All of `unopposed`, `checked` and `reviewed` have to hold before anything merges by itself. If those of `noChecks` hold, the checks that Orchard ran on this version count, and its own reviews always do.
+- If one of `underWay` holds, the source goes on without Orchard, and the page says that a hold there stops nothing.
+- Which actions merge is what [021](../../docs/decisions/021-needs-a-person.md#what-counts-as-a-merge-and-as-a-flag) says. Without `merge`, one of them happens by itself only for a version that Orchard sent, checked and reviewed. A hold of the owner in Orchard works for every kind.
 
 ## Whether it contains a change
 

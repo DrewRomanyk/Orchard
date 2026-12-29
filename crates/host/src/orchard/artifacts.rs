@@ -779,6 +779,7 @@ impl Orchard {
             }
         }
         let rules = self.rules_at(known, there).await?;
+        let (hold, stops) = self.merge_hold(known, there, &whole.actions).await?;
         Ok(Artifact {
             summary,
             entries: (whole.entries.iter())
@@ -789,8 +790,16 @@ impl Orchard {
                 .map(|one| news(known, there, one))
                 .collect(),
             can: known.map_or_else(Vec::new, |known| {
-                actions(known, known.actions_at(&whole.artifact))
+                let of_kind = known.of_kind(there);
+                let mut all = known.actions_at(there);
+                for one in &mut all {
+                    if stops.is_some() && known.merges((&known.kind.name, &of_kind), one) {
+                        one.rests = one.rests.take().or_else(|| stops.clone());
+                    }
+                }
+                actions(known, all)
             }),
+            hold,
             actions: actions_here(known, there, &whole.actions),
             after_draft: match known {
                 Some(known) => self.after_draft(known, there, &rules).await?,

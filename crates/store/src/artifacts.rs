@@ -10,6 +10,7 @@ use orchard_core::{
     },
     delivery::NEWS,
     effective::Where,
+    merging::MergeOf,
     own_work::{Own, gave, whose},
 };
 use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
@@ -21,6 +22,7 @@ use crate::{
     artifact_links::{self, Link, LinkView, UNREADABLE},
     contained::{self, STILL_WANTED},
     drafted::{HAS_YES, ReadAs, keep_drafted},
+    holds::read_hold,
     overrides::BY_ITSELF,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
     values::{from_json, json},
@@ -41,6 +43,8 @@ pub struct OfKind {
     pub fields: Vec<Field>,
     pub events: Vec<OfEvent>,
     pub draft: Option<DraftOf>,
+    /// What it says about a merge, if it can merge something.
+    pub merge: Option<MergeOf>,
     /// The fields that each action of the kind says it changes itself.
     pub sets: BTreeMap<String, Vec<String>>,
     /// What anybody can do, by the name that the owner and agents know. Nothing else goes by a rule.
@@ -593,6 +597,7 @@ async fn keep_reading(
         first,
     };
     keep_drafted(tx, (space, id), read).await?;
+    read_hold(tx, (space, id), kind, &reading.fields).await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;

@@ -122,7 +122,7 @@ async fn holders(
         FROM needs_person n
         LEFT JOIN projects j ON j.space=n.space AND j.id=n.project
         LEFT JOIN initiatives i ON i.space=n.space AND i.id=n.initiative
-        WHERE n.space=?1 AND n.action=?2 AND n.ended_at IS NULL AND (n.project IS NULL
+        WHERE n.space=?1 AND n.action=?2 AND n.ended_at IS NULL AND n.artifact IS NULL AND (n.project IS NULL
             OR n.initiative IS NULL AND (n.project IN ({project})
                 OR n.project IN (SELECT project FROM tasks WHERE space=?1 AND id IN ({tasks})))
             OR n.initiative IN (SELECT initiative FROM members
@@ -207,7 +207,7 @@ impl Store {
                 FROM needs_person n
                 LEFT JOIN projects j ON j.space=n.space AND j.id=n.project
                 LEFT JOIN initiatives i ON i.space=n.space AND i.id=n.initiative
-                WHERE n.space=?1 AND n.action=?2 AND n.ended_at IS NULL
+                WHERE n.space=?1 AND n.action=?2 AND n.ended_at IS NULL AND n.artifact IS NULL
                 AND (n.project IS NULL OR n.initiative IS NULL AND n.project IS ?3
                     OR n.initiative IS NOT NULL AND n.initiative IS ?4)",
             )
@@ -316,7 +316,7 @@ impl Store {
         };
         let there: Option<i64> = sqlx::query_scalar(
             "SELECT number FROM needs_person WHERE space=? AND project IS ? AND initiative IS ?
-            AND action=? AND ended_at IS NULL",
+            AND action=? AND ended_at IS NULL AND artifact IS NULL",
         )
         .bind(space)
         .bind(&project)
@@ -397,7 +397,7 @@ impl Store {
         let turn = tick(&mut tx).await?;
         let ended = sqlx::query(
             "UPDATE needs_person SET ended_at=?, ended_by=? WHERE space=? AND number=?
-            AND project IS ? AND initiative IS ? AND ended_at IS NULL",
+            AND project IS ? AND initiative IS ? AND ended_at IS NULL AND artifact IS NULL",
         )
         .bind(turn)
         .bind(tap.owner)
@@ -749,7 +749,7 @@ async fn kept(
 
 async fn action_of(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Option<Action>> {
     let name: Option<String> = sqlx::query_scalar(
-        "SELECT action FROM needs_person WHERE space=? AND number=? AND ended_at IS NULL",
+        "SELECT action FROM needs_person WHERE space=? AND number=? AND ended_at IS NULL AND artifact IS NULL",
     )
     .bind(space)
     .bind(number)

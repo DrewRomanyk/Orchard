@@ -496,6 +496,28 @@ sent! {
         /// It is a draft, or was one and the owner did not say yes to what is there now. No rule acts
         /// until then.
         after_draft: AfterDraft,
+        /// Absent if nothing here merges it, or if it is merged already.
+        hold: MergeHold,
+    }
+
+    /// What stops every merge of this one, also one that the owner taps. `KindAction.rests` says it too.
+    struct MergeHold {
+        /// Nobody can tell now whether somebody holds it where it is. Nothing merges then.
+        unknown: bool,
+        /// It is being merged: its source does that by itself now, or Orchard asked for it. No hold in
+        /// Orchard stops that any more.
+        under_way: bool,
+        ;
+        /// The owner set it in Orchard.
+        own: OwnHold,
+        /// What holds it where it is and who set that, in words of others. Empty if its kind does not say.
+        there: String,
+    }
+
+    struct OwnHold {
+        number: i64,
+        by: String,
+        at: String,
     }
 
     struct AfterDraft {
@@ -888,6 +910,16 @@ received! {
         /// `AfterDraft.by_itself` as on screen. If something else can happen by itself then, the Host
         /// refuses. Absent like an empty list.
         by_itself: Option<Vec<ActsThen>>,
+    }
+
+    /// Nothing merges it from then on, also no tap. It counts from an old page too.
+    struct HoldMerge { request_id: RequestId, }
+
+    /// This merges nothing: what is there now waits for a tap.
+    struct EndHold {
+        request_id: RequestId,
+        /// `OwnHold.number` on screen.
+        number: i64,
     }
 
     /// It also takes back the yes.
