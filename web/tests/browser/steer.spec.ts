@@ -6,6 +6,9 @@ import { audit, expect, type Orchard, SEND, sendAs, test, tray, usually } from "
 // The owner writes to an agent at work and it goes on. The Host keeps the words, tells the agent that something waits, and says
 // what became of that.
 
+// While the service worker takes the page over, a request can go past `page.route`, and then its answer is not lost.
+test.use({ serviceWorkers: "block" });
+
 const PLACES = {
   "a thread": { at: "threads/h3", field: "Write back", id: "h3" },
   "the Lead": { at: "projects/prj-orchard/lead", field: "Write to the Lead", id: "prj-orchard" },
