@@ -418,6 +418,7 @@ impl World {
             proposal: None,
             again_of,
             names: &[],
+            tasks: &[],
             retry_of: None,
         };
         (self.desk.store)
@@ -1445,6 +1446,7 @@ async fn whoever_comes_at_the_same_moment_only_one_asks() -> Result<()> {
                     proposal: None,
                     again_of: None,
                     names: &[],
+                    tasks: &[],
                     retry_of: None,
                 };
                 Ok(match store.begin_action(tap(), new, now).await? {

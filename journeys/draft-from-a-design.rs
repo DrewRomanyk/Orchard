@@ -711,3 +711,23 @@ fn accepting_while_it_leaves_sends_nothing_else() {
     assert_eq!(sent["resultId"], json!(accepted(&orchard.task(&task))));
     assert_eq!(desk.asked("create").len(), 1);
 }
+
+/// Between Orchard's look at the draft and the push there are more looks, which can take minutes.
+#[test]
+fn no_repair_goes_onto_one_that_became_ready_before_the_push() {
+    let (desk, orchard, project, hold) = held("create pushes");
+    let task = drafts(&orchard, &project, "Alarms");
+    let first = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+    send_back(&orchard, &task, "Quieter.");
+    hold.on();
+    orchard.resume(&task, "Implement");
+    result(&orchard, &task);
+    hold.until_there();
+    at_github(&desk, |one| one["draft"] = false.into());
+    hold.go_on();
+    until("the task says why", || {
+        let now = orchard.task(&task).to_string();
+        now.contains("is no draft any more, and nobody accepted this commit yet")
+    });
+    assert_eq!(desk.head(text(&first["branch"])), first["commit"]);
+}

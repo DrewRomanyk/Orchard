@@ -11,7 +11,7 @@ use crate::{
     artifact_links::{About, LinkedBy, NewLink, link},
     artifacts::{OfKind, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
-    drafted::{DraftYes, is_overtaken, keep_yes},
+    drafted::{DraftYes, is_overtaken, keep_yes, names_all},
     leads::may_act,
     overrides::counts,
     requests_outside::{self, AskedView, Bound, COLUMNS, answered, begin, held, settle},
@@ -135,6 +135,8 @@ pub struct NewAction<'a> {
     pub again_of: Option<&'a str>,
     /// What the owner read that their rules do here from then on, if it ends a draft.
     pub names: &'a [String],
+    /// The tasks whose rules those are.
+    pub tasks: &'a [String],
     pub retry_of: Option<&'a str>,
 }
 
@@ -374,7 +376,10 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         let is_yes = new.kind.ends_draft(new.runs);
-        if is_yes && is_overtaken(&mut tx, tap.space, new.artifact).await? {
+        if is_yes
+            && (is_overtaken(&mut tx, tap.space, new.artifact).await?
+                || !names_all(&mut tx, tap.space, new.artifact, new.tasks).await?)
+        {
             return Ok(Refusal::Outdated.into());
         }
         let open: Vec<(String, Option<i64>)> = sqlx::query_as(
@@ -483,6 +488,7 @@ impl Store {
                 version: new.version,
                 again,
                 names: new.names,
+                tasks: new.tasks,
                 kind: new.kind,
             };
             keep_yes(&mut tx, tap, yes, Some(&id), now).await?;

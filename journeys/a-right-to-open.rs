@@ -10,14 +10,15 @@ mod outside;
 use desk::*;
 use orchard_core::{
     artifact::{Asker, Choice, Condition, Drafted, No, Of, Test, Value, Values, Who},
+    effective::Later,
     may_create::{Bound, Right},
 };
 use orchard_store::{
-    ActionEnd, ActionState, ActionWords, Allowed, Approve, ByRule, Decide, DraftRight, DraftYes,
-    FoundSending, LeadStarted, LinkView, LinkedSending, NewAction, NewRule, NewSending, NewWish,
-    NotNow, OfKind, Old, Refusal, RulePlace, RulesFor, Running, SeenArchiving, SendingState, Stood,
-    Stops, Store, Tapped, There, ToActFor, ToCreate, Undoes, UpstreamView, Verdict, WishState,
-    WishView, Wished, Worker,
+    ActionEnd, ActionState, ActionWords, Allowed, Approve, ByRule, ComesLater, Decide, DraftRight,
+    DraftYes, FoundSending, LeadStarted, LinkView, LinkedSending, NewAction, NewRule, NewSending,
+    NewWish, NotNow, OfKind, Old, Refusal, RulePlace, RulesFor, Running, SeenArchiving,
+    SendingState, Stood, Stops, Store, Tapped, There, ToActFor, ToCreate, Undoes, UpstreamView,
+    Verdict, WishState, WishView, Wished, Worker,
 };
 use sqlx::Result;
 
@@ -547,6 +548,7 @@ async fn the_right_does_nothing_with_what_is_there_already() -> Result<()> {
         proposal: None,
         again_of: None,
         names: &[],
+        tasks: &[],
         retry_of: None,
     };
     done(store.begin_action(tap(), new, 1).await?);
@@ -774,6 +776,19 @@ impl Office {
         self.desk.store.begin_by_rule("home", wanted, 9).await
     }
 
+    /// A look at this time finds the commit that was sent, which was a draft at least once.
+    async fn sees(&self, id: &str, kind: &OfKind, link: &str, at: i64, draft: bool) -> Result<()> {
+        let mut look = outside::Letter::default().look();
+        (look.link, look.reading.version) = (Some(link.into()), "sent".into());
+        look.reading.fields.extend([
+            ("unfinished".to_owned(), Value::YesNo(draft)),
+            ("ever_unfinished".to_owned(), Value::YesNo(true)),
+            ("unfinished_again".to_owned(), Value::Number(0.0)),
+        ]);
+        outside::see_as(&self.desk.store, ("home", id), at, kind, &look).await?;
+        Ok(())
+    }
+
     /// The owner says yes to this commit after it was a draft.
     async fn says_yes(&self, id: &str, commit: &str) -> Result<Tapped<()>> {
         let there = self.desk.store.artifact("home", id).await?.unwrap();
@@ -783,11 +798,31 @@ impl Office {
 
     /// The same with how often it was a draft again on screen.
     async fn says_yes_to(&self, id: &str, commit: &str, again: i64) -> Result<Tapped<()>> {
+        self.says_yes_for(id, commit, again, &self.tasks_at(id).await?)
+            .await
+    }
+
+    /// Those whose rules act there.
+    async fn tasks_at(&self, id: &str) -> Result<Vec<String>> {
+        let there = self.desk.store.artifact("home", id).await?.unwrap();
+        let links = there.artifact.links.into_iter().filter(|one| one.confirmed);
+        Ok(links.map(|one| one.task).collect())
+    }
+
+    /// They read only what the rules of these tasks do.
+    async fn says_yes_for(
+        &self,
+        id: &str,
+        commit: &str,
+        again: i64,
+        tasks: &[String],
+    ) -> Result<Tapped<()>> {
         let yes = DraftYes {
             artifact: id,
             version: commit,
             again,
             names: &["Print it".into()],
+            tasks,
             kind: &kind(),
         };
         self.desk.store.say_yes_after_draft(tap(), yes, 9).await
@@ -795,6 +830,20 @@ impl Office {
 
     /// The owner makes it ready with the commit on screen.
     async fn finishes(&self, id: &str) -> Result<Tapped<String>> {
+        self.finishes_as(id, &kind()).await
+    }
+
+    async fn finishes_as(&self, id: &str, kind: &OfKind) -> Result<Tapped<String>> {
+        self.finishes_for(id, kind, &self.tasks_at(id).await?).await
+    }
+
+    /// They read only what the rules of these tasks do.
+    async fn finishes_for(
+        &self,
+        id: &str,
+        kind: &OfKind,
+        tasks: &[String],
+    ) -> Result<Tapped<String>> {
         let there = self.desk.store.artifact("home", id).await?.unwrap();
         let none = Values::new();
         let new = NewAction {
@@ -806,12 +855,13 @@ impl Office {
             version: &there.artifact.version,
             reading: there.artifact.reading,
             shown: "files",
-            kind: &kind(),
+            kind,
             words: &words(),
             operation: &outside::request(),
             proposal: None,
             again_of: None,
             names: &["Print it".into()],
+            tasks,
             retry_of: None,
         };
         self.desk.store.begin_action(tap(), new, 9).await
@@ -1219,7 +1269,8 @@ const WITHOUT_DRAFTS: &str = "DROP TRIGGER drafts_marked_insert; DROP TRIGGER dr
     DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_new_design;
     DROP TRIGGER draft_yes_brought_back; DROP TRIGGER draft_yes_dropped;
     DROP TRIGGER draft_yes_of_other_version; DROP TRIGGER draft_yes_not_done;
-    DROP VIEW artifacts_of_tasks; DROP VIEW artifacts_sent_as_drafts; DROP VIEW drafts_sent;
+    DROP TRIGGER draft_yes_not_happened; DROP VIEW artifacts_of_tasks; DROP VIEW linked_or_sent;
+    DROP VIEW artifacts_sent_as_drafts; DROP VIEW drafts_sent;
     DROP TABLE draft_yeses; DROP TABLE drafts_known; ALTER TABLE artifacts DROP COLUMN was_draft;
     ALTER TABLE artifacts DROP COLUMN drafted_again;
     PRAGMA user_version = 65;";
@@ -1587,6 +1638,9 @@ async fn the_tap_that_ends_the_draft_is_the_yes_if_it_happened() -> Result<()> {
     let other = "UPDATE draft_yeses SET by='workflow' WHERE ended IS NULL";
     sqlx::query(other).execute(raw).await?;
     office.nothing_acts("no owner said that").await?;
+    let other = "UPDATE draft_yeses SET by='owner', version='another' WHERE ended IS NULL";
+    sqlx::query(other).execute(raw).await?;
+    office.nothing_acts("that was to another commit").await?;
     Ok(())
 }
 
@@ -1773,6 +1827,37 @@ async fn a_draft_whose_answer_got_lost_is_one() -> Result<()> {
         done(office.says_yes(&id, commit).await?);
         assert_eq!(office.acts().await?, [other]);
     }
+    Ok(())
+}
+
+/// While the answer of a draft is lost, each new pull request there can be it, but none that Orchard knows.
+#[tokio::test]
+async fn what_the_owner_opened_is_not_the_lost_draft() -> Result<()> {
+    let (office, task, other) = with_a_rule().await?;
+    let store = &office.desk.store;
+    office.loses_the_answer(&task, 5).await?;
+    let usual = office.accepted("Usual").await?;
+    let new = NewSending {
+        commit: "usual".into(),
+        ..sending(&office.desk.result(&usual).await?.unwrap())
+    };
+    let sent = done(store.send(tap(), &usual, &new, (None, None)).await?);
+    let state = SendingState::Opened {
+        number: 8,
+        as_sent: true,
+        draft: false,
+        stood: Stood::Open,
+        merged_as: None,
+        by_us: true,
+    };
+    let there = There {
+        branch: Some(true),
+        request: Some(true),
+    };
+    store.sent("home", (&sent.id, 1), &state, there).await?;
+    let id = office.adds(&other, KIND, "8", EIGHT).await?;
+    office.reads(&id, EIGHT, "usual", Some(false)).await?;
+    assert_eq!(office.acts().await?, [other]);
     Ok(())
 }
 
@@ -2214,5 +2299,155 @@ async fn no_rule_does_what_ends_a_draft() -> Result<()> {
     };
     let begun = store.begin_by_rule("home", wanted, 9).await?;
     assert_eq!(begun, Allowed::No(NotNow::Rule(No::OnlyOwner)));
+    Ok(())
+}
+
+/// The kind only asks for the end of a draft, and what came of it is known later.
+fn asks_to_finish() -> OfKind {
+    let mut kind = kind();
+    let finish = kind.acts.get_mut("finish").expect("it can end a draft");
+    finish.later = Some(ComesLater {
+        later: Later {
+            part: None,
+            also: vec![],
+            happened: vec![Condition {
+                of: Of::Field("unfinished".into()),
+                test: Test::Is(Value::YesNo(false)),
+            }],
+            instead: vec![],
+            failed: vec![],
+            minutes: 1,
+            flaky: vec![],
+            real: vec![],
+        },
+        holds: false,
+    });
+    kind
+}
+
+#[tokio::test]
+async fn a_request_to_end_the_draft_that_came_to_nothing_is_no_yes() -> Result<()> {
+    let (office, task, _) = with_a_rule().await?;
+    let store = &office.desk.store;
+    let (_, id) = office.has_a_draft(&task).await?;
+    let kind = asks_to_finish();
+    let looks = async |at, draft| office.sees(&id, &kind, ADDRESS, at, draft).await;
+    looks(6000, true).await?;
+    let ends = done(office.finishes_as(&id, &kind).await?);
+    office.ends(&ends, ActionState::Asked).await?;
+    // Its time is over, and it still is a draft.
+    looks(7000, true).await?;
+    looks(3_700_000, true).await?;
+    done(store.settle_action(tap(), &ends, false, 9_000_000).await?);
+    // Somebody else ends it now.
+    looks(9_100_000, false).await?;
+    office
+        .nothing_acts("what the owner asked for did not happen")
+        .await
+}
+
+/// Two kinds know the same pull request, each for a task of its own.
+#[tokio::test]
+async fn opening_the_work_again_ends_the_yes_under_every_kind() -> Result<()> {
+    let (office, task, other) = with_a_rule().await?;
+    let mine = office.adds(&task, KIND, "8", EIGHT).await?;
+    let twin = office.adds(&other, OTHER_KIND, "eight", EIGHT).await?;
+    let first = office.hands_in(&task, "one").await?;
+    for id in [&mine, &twin] {
+        office.reads_all(id, EIGHT, "theirs", WAS_ONE).await?;
+        done(office.says_yes(id, "theirs").await?);
+    }
+    assert_eq!(office.acts().await?.len(), 2);
+    office.send_back(&first, "one").await?;
+    office.nothing_acts("the work is open again").await
+}
+
+/// The tap is for the commit on screen, so Orchard adds none while it is at work. What was on its way before
+/// it refuses the tap.
+#[tokio::test]
+async fn a_repair_and_the_tap_that_ends_the_draft_wait_for_each_other() -> Result<()> {
+    for how in ["renamed", "only asks for it", "under another kind"] {
+        let (office, task, other) = with_a_rule().await?;
+        let (first, mine) = office.has_a_draft(&task).await?;
+        let store = &office.desk.store;
+        let later = how == "only asks for it";
+        let kind = if later { asks_to_finish() } else { kind() };
+        let (id, link) = match how {
+            "under another kind" => {
+                let twin = office.adds(&other, OTHER_KIND, "seven", ADDRESS).await?;
+                (twin, ADDRESS)
+            }
+            _ => (mine, RENAMED),
+        };
+        office.sees(&id, &kind, link, 6000, true).await?;
+        office.send_back(&first, "one").await?;
+        let ends = done(office.finishes_as(&id, &kind).await?);
+        if later {
+            office.ends(&ends, ActionState::Asked).await?;
+        }
+        let second = office.hands_in(&task, "two").await?;
+        let of = office.due(&task).await?.expect("the repair is due");
+        let new = NewSending {
+            commit: "sent-2".into(),
+            ..a_draft(&second, "two", Some(7))
+        };
+        let sends = async || store.send_by_rule("home", &of, &new, (None, HOW), 5).await;
+        assert_eq!(sends().await?, None, "{how}");
+        if later {
+            // Its time is over, and nobody knows what comes of it.
+            office.sees(&id, &kind, link, 7000, true).await?;
+            office.sees(&id, &kind, link, 3_700_000, true).await?;
+            assert_eq!(sends().await?, None);
+            done(store.settle_action(tap(), &ends, false, 9).await?);
+        } else {
+            office.ends(&ends, ActionState::Refused).await?;
+        }
+        let sent = sends().await?.expect("the tap came to nothing");
+        let refused = office.finishes_as(&id, &kind).await?;
+        assert_eq!(refused, Tapped::Refused(Refusal::Outdated));
+
+        // It stopped before it left, so the tap counts again. Then nothing goes on beside that.
+        let half = SendingState::Half {
+            why: "No answer.".into(),
+            seen: String::new(),
+        };
+        let nothing = There {
+            branch: Some(false),
+            request: Some(false),
+        };
+        let shown = (&*sent.id, 1);
+        store.sent("home", shown, &half, nothing).await?;
+        let ends = done(office.finishes_as(&id, &kind).await?);
+        let goes_on = async || store.send_on_by_rule("home", &task, shown).await;
+        assert_eq!(goes_on().await?, None, "{how}");
+        office.ends(&ends, ActionState::Refused).await?;
+        assert!(goes_on().await?.is_some(), "{how}");
+    }
+    Ok(())
+}
+
+/// Orchard links what it sent in the moment between what the owner read and their yes.
+#[tokio::test]
+async fn a_yes_names_the_rules_of_every_task_that_has_it_by_then() -> Result<()> {
+    let (office, task, other) = with_a_rule().await?;
+    office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    let sent = office.is_open(&of, "one").await?;
+    // The owner was faster than Orchard and added it for another task.
+    let id = office.adds(&other, KIND, "7", ADDRESS).await?;
+    for draft in [true, false] {
+        office.reads(&id, ADDRESS, "sent", Some(draft)).await?;
+        let read = [other.clone()];
+        if draft {
+            office.is_linked(&sent).await?;
+            let ends = office.finishes_for(&id, &kind(), &read).await?;
+            assert_eq!(ends, Tapped::Refused(Refusal::Outdated));
+        } else {
+            let yes = office.says_yes_for(&id, "sent", 0, &read).await?;
+            assert_eq!(yes, Tapped::Refused(Refusal::Outdated));
+            done(office.says_yes(&id, "sent").await?);
+            assert_eq!(office.acts().await?.len(), 2);
+        }
+    }
     Ok(())
 }

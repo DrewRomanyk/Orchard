@@ -783,6 +783,13 @@ CREATE TABLE IF NOT EXISTS action_requests (
 CREATE UNIQUE INDEX IF NOT EXISTS one_request ON action_requests (space, artifact, name)
     WHERE replaced = 0;
 
+-- One that ends a draft only by asking for it keeps its state, so its yes ends here if nothing came of it.
+CREATE TRIGGER IF NOT EXISTS draft_yes_not_happened AFTER UPDATE OF state ON action_requests
+WHEN new.state = 'failed' BEGIN
+    UPDATE draft_yeses SET ended = 'not_done'
+    WHERE space = new.space AND action = new.action AND ended IS NULL;
+END;
+
 -- Its end is a reading of its own too, or an agent could wait for one that it saw before.
 CREATE TRIGGER IF NOT EXISTS request_ended AFTER UPDATE OF state ON action_requests
 WHEN new.state IN ('happened', 'failed', 'no_answer') AND old.state NOT IN ('sending', new.state) BEGIN
@@ -2935,12 +2942,19 @@ BEGIN
         (SELECT id FROM artifacts_sent_as_drafts WHERE space = new.space AND task = new.task);
 END;
 
--- What a task has outside. An artifact that is no longer linked counts too, because another task can have it.
-CREATE VIEW IF NOT EXISTS artifacts_of_tasks AS
+CREATE VIEW IF NOT EXISTS linked_or_sent AS
 SELECT space, task, artifact FROM artifact_links
 UNION SELECT space, task, id FROM artifacts_sent_as_drafts
 UNION SELECT a.space, s.task, a.id FROM artifacts a JOIN sendings s ON s.space = a.space
     AND s.commit_id = a.version AND a.version <> '';
+
+-- What a task has outside. An artifact that is no longer linked counts too, because another task can have it,
+-- and so does the same pull request under another kind.
+CREATE VIEW IF NOT EXISTS artifacts_of_tasks AS
+SELECT space, task, artifact FROM linked_or_sent
+UNION SELECT t.space, t.task, b.id FROM linked_or_sent t
+    JOIN artifacts a ON a.space = t.space AND a.id = t.artifact AND a.link IS NOT NULL
+    JOIN artifacts b ON b.space = a.space AND lower(b.link) = lower(a.link);
 
 -- The owner opened the work again, so their yes was to something else than what comes now.
 CREATE TRIGGER IF NOT EXISTS draft_yes_sent_back AFTER UPDATE OF decision, superseded ON results

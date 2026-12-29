@@ -10,7 +10,7 @@ use crate::{
     artifact_links::{About, Linked, LinkedBy, NewLink, link, stands_at},
     board::{Board, tick},
     commands::{Refusal, Tap, Tapped, Touches},
-    drafted::HAS_YES,
+    drafted::{HAS_YES, is_ending},
     read::upstream,
     requests_outside::holds,
     tasks::project_of,
@@ -881,10 +881,14 @@ impl Store {
         if !follows {
             return Ok(None);
         }
-        if let Some(onto) = new.onto
-            && holds(&mut tx, space, (&new.host, &new.repository, onto)).await?
-        {
-            return Ok(None);
+        if let Some(onto) = new.onto {
+            let place = (&*new.host, &*new.repository, onto);
+            let artifact = earlier.as_ref().and_then(|old| old.artifact.as_deref());
+            if holds(&mut tx, space, place).await?
+                || is_ending(&mut tx, space, place, artifact).await?
+            {
+                return Ok(None);
+            }
         }
         let Some(rule) = wishes::right_for(&mut tx, space, of).await? else {
             return Ok(None);
@@ -942,6 +946,12 @@ impl Store {
             || !still_so(&mut tx, space, (&project, task), (&old.what, old.of_design)).await?
         {
             return Ok(None);
+        }
+        if let Some(onto) = old.what.onto {
+            let place = (&*old.what.host, &*old.what.repository, onto);
+            if is_ending(&mut tx, space, place, old.artifact.as_deref()).await? {
+                return Ok(None);
+            }
         }
         try_again(&mut tx, space, &old.id).await?;
         tx.commit().await?;
