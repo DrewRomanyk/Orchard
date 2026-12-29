@@ -50,7 +50,7 @@ impl Orchard {
             return Ok(());
         }
         let account = self.account_of(&self.last_run_of(phase).await?).await?;
-        if let Some(why) = self.show_account(&account).cannot.interrupt {
+        if let Some(why) = self.account_on_page(&account.id).await?.cannot.interrupt {
             return Err(Refusal::new(Problem::Blocked, why));
         }
         self.ask_before_start(&account.id).await

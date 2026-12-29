@@ -244,7 +244,7 @@ impl Store {
             route_question(&mut tx, worker, &project, &id, lead_policy).await?;
             ids.push(id);
         }
-        close_run(&mut tx, worker, Ending::Asked, "", None).await?;
+        close_run(&mut tx, worker, Ending::Asked).await?;
         tx.commit().await?;
         Ok(Asked::New(ids))
     }

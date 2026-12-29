@@ -17,6 +17,20 @@
     "wentAhead": false
   },
   {
+    "afterLimit": {
+      "accountId": "codex",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "at": "2026-12-27T14:00:00Z",
+      "generation": 2,
+      "guessed": true,
+      "next": "goes_on",
+      "step": "reset",
+      "stuck": "Codex did not answer."
+    },
+    "asksAt": "2026-12-21T22:20:00Z",
     "baseCommit": "c0",
     "baseMoved": false,
     "baseProblem": "Each has commits that the other has not.",
@@ -135,6 +149,7 @@
     "history": [
       {
         "accountId": "codex",
+        "atLimit": true,
         "closing": true,
         "detail": "Usage limit reached until 23:08",
         "endedAt": "2026-12-21T22:20:00Z",
@@ -166,6 +181,7 @@
       "checks_passed",
       "independent_review"
     ],
+    "limitIsOver": true,
     "name": "Build",
     "newerBase": "c9",
     "partOf": "Build",

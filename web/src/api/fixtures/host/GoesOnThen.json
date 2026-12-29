@@ -8,6 +8,7 @@
   },
   {
     "accountId": "codex",
+    "afterLimit": true,
     "detail": "Codex did not answer.",
     "name": "Build",
     "phaseId": "p-2",

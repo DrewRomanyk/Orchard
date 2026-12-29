@@ -36,6 +36,7 @@ mod kinds;
 mod kinds_copied;
 mod kinds_different;
 mod lead;
+mod limits;
 mod lists;
 mod may_create;
 mod merges;
@@ -224,6 +225,8 @@ pub struct Parts {
     unconfirmed: Mutex<BTreeMap<String, tokio::time::Instant>>,
     /// The runs that the owner interrupted, as long as somebody waits for their end.
     interrupted: Mutex<HashSet<runs::Key>>,
+    /// Phases that were to go on after a limit, and what the tools said against it, see [`limits`].
+    asked_in_vain: Mutex<BTreeMap<String, limits::InVain>>,
     /// Something changed, so a phase may start by itself now.
     maybe_free: Notify,
     /// Set once the Host listens.
@@ -435,6 +438,7 @@ impl Orchard {
             stuck: Mutex::default(),
             unconfirmed: Mutex::default(),
             interrupted: Mutex::default(),
+            asked_in_vain: Mutex::default(),
             maybe_free: Notify::new(),
             outside: OnceLock::new(),
             news: Notify::new(),

@@ -351,7 +351,7 @@ async fn begin(
         return Ok(Err(Over::SignedIn));
     }
     // It can have found the limit with its last words.
-    if limits(&mut *tx, space).await?.contains_key(&one.account) {
+    if limits(&mut *tx, space, 0).await?.contains_key(&one.account) {
         return Ok(Err(Over::Limit));
     }
     let start = match &one.is_for {
@@ -482,7 +482,7 @@ pub(crate) async fn give(
         Some(Disposition::Inbox) => return Ok(Err(Refusal::Handoff(Blocked::Paused))),
         Some(Disposition::Block) | None => return Ok(Err(Refusal::Handoff(Blocked::Denied))),
     }
-    if limits(&mut *tx, space).await?.contains_key(&account) {
+    if limits(&mut *tx, space, 0).await?.contains_key(&account) {
         return Ok(Err(Refusal::AtLimit));
     }
     let people = (signed_in.as_deref(), now.signed_in);

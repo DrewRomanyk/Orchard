@@ -7,6 +7,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     interrupts::{self, Over},
     leads::{Which, hand_up},
+    limits,
     plugins::Yes,
     values::{PhaseFacts, first, json, one_line},
     workers::Worker,
@@ -189,6 +190,7 @@ impl Store {
         let mut tx = self.write().await?;
         run.execute(&mut *tx).await?;
         started_for(&mut tx, worker, signed_in).await?;
+        limits::runs_for(&mut tx, worker, signed_in).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -259,8 +261,12 @@ impl Store {
         detail: &str,
         limited_until: Option<i64>,
     ) -> Result<bool> {
-        self.end_run_for(worker, ending, None, detail, limited_until)
-            .await
+        let mut limit = None;
+        if let Some(until) = limited_until {
+            let end = self.at_the_end(worker).await?;
+            limit = Some(limits::ReachedLimit { until, end });
+        }
+        self.end_run_for(worker, ending, None, detail, limit).await
     }
 
     /// The same with the reason, if the Host knows one. A run that the owner stopped or that was fenced
@@ -271,10 +277,10 @@ impl Store {
         ending: Ending,
         reason: Option<Reason>,
         detail: &str,
-        limited_until: Option<i64>,
+        limit: Option<limits::ReachedLimit>,
     ) -> Result<bool> {
         let mut tx = self.write().await?;
-        let ended = close_run_for(&mut tx, worker, ending, reason, detail, limited_until).await?;
+        let ended = close_run_for(&mut tx, worker, ending, reason, detail, limit).await?;
         tx.commit().await?;
         Ok(ended)
     }
@@ -424,10 +430,8 @@ pub(crate) async fn close_run(
     tx: &mut SqliteConnection,
     worker: &Worker,
     ending: Ending,
-    detail: &str,
-    limited_until: Option<i64>,
 ) -> Result<bool> {
-    close_run_for(tx, worker, ending, None, detail, limited_until).await
+    close_run_for(tx, worker, ending, None, "", None).await
 }
 
 async fn close_run_for(
@@ -436,7 +440,7 @@ async fn close_run_for(
     ending: Ending,
     reason: Option<Reason>,
     detail: &str,
-    limited_until: Option<i64>,
+    limit: Option<limits::ReachedLimit>,
 ) -> Result<bool> {
     let was_active = fence(tx, worker).await?;
     let reason = reason.filter(|reason| was_active || *reason != Reason::NoResult);
@@ -452,7 +456,7 @@ async fn close_run_for(
     .bind(ending.name())
     .bind(reason.map(Reason::name))
     .bind(one_line(detail))
-    .bind(limited_until)
+    .bind(limit.map(|limit| limit.until))
     .bind(&worker.space)
     .bind(&worker.phase)
     .bind(worker.generation)
@@ -460,6 +464,9 @@ async fn close_run_for(
     .await?;
     if ended.rows_affected() == 0 {
         return Ok(false);
+    }
+    if let Some(limit) = limit {
+        limits::reached(tx, worker, limit).await?;
     }
     let facts = PhaseFacts::read(tx, &worker.space, &worker.phase).await?;
     // The end of an older run says nothing about questions the next Lead has.

@@ -10,13 +10,14 @@ use desk::*;
 use orchard_core::{
     Budget,
     handoff::Blocked,
+    limit::Step,
     same_agent::{Agent, Why},
 };
 use orchard_store::{
-    Approve, Away, Dropping, Ending, FateState, Finds, Handed, InterruptView, Interrupted,
-    Interrupting, LeadStarted, Left, NewDraft, NewWords, Now, Order, Over, OwnWords, PauseShown,
-    Process, Progress, Reach, Receiver, Refusal, RunView, Running, Saving, SetAside, Store,
-    TalkShown, Tap, Tapped, Undoes, Until, Word, Worker,
+    Approve, Asks, Away, Dropping, Ending, FateState, Finds, Handed, InterruptView, Interrupted,
+    Interrupting, KnownAs, LeadStarted, Left, NewDraft, NewLimitChoice, NewWords, Now, Order, Over,
+    OwnWords, PauseShown, Process, Progress, Reach, Receiver, Refusal, RunView, Running, Saving,
+    SetAside, StartsShown, Store, TalkShown, Tap, Tapped, Undoes, Until, Word, Worker,
 };
 use sqlx::Result;
 
@@ -597,9 +598,20 @@ async fn the_tap_covers_this_account_and_this_person_only() -> Result<()> {
         assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Refused));
         scene.nothing_started(Over::Refused, "spent").await?;
 
-        // It found the limit with its last words.
+        // It found the limit with its last words. The owner stopped it, so what they chose for a limit
+        // does not start it after the reset either.
         let scene = Scene::begin(kind).await?;
         let store = &scene.desk.store;
+        let reset = NewLimitChoice {
+            step: Step::Reset,
+            onto: "codex",
+            asks: &Asks::NOTHING,
+            person: Some("drew"),
+            onto_person: Some("drew"),
+            known: KnownAs::default(),
+        };
+        let first = StartsShown::default();
+        done((store.choose_at_limit(tap(), "codex", first, Some(reset))).await?);
         scene.interrupts().await?;
         let until = Some(4_102_444_800);
         store
@@ -608,6 +620,10 @@ async fn the_tap_covers_this_account_and_this_person_only() -> Result<()> {
         scene.is_over(None).await?;
         assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Limit));
         scene.nothing_started(Over::Limit, "limit").await?;
+        let follows: i64 = sqlx::query_scalar("SELECT count(*) FROM after_limits")
+            .fetch_one(&scene.desk.raw)
+            .await?;
+        assert_eq!(follows, 0, "{kind:?}: nor after the reset");
     }
 
     // Whoever comes back the next day does not expect that an agent starts by itself.
