@@ -206,8 +206,12 @@ test("the words that a tap on a time was refused can move the rows, so the next 
   await styled(page, 'li:has([data-thread="h1"]):not(:has(li)) { margin-top: 200px; }');
   await page.setViewportSize({ width: page.viewportSize()!.width, height: Math.ceil((await one.boundingBox())!.y) + 60 });
   await one.evaluate((el) => el.scrollIntoView({ block: "end" }));
-  if (test.info().project.name === "phone") await one.locator("xpath=ancestor::li[1]").locator('[data-more="thread.h1"]').click();
-  else await one.click({ button: "right" });
+  // `click` would scroll the row up as soon as anything is in its way, such as the drawer that still comes in, and then there is room below it.
+  if (test.info().project.name === "phone") await tapRow(one.locator("xpath=ancestor::li[1]").locator('[data-more="thread.h1"]'));
+  else {
+    const { x, y } = await middle(one);
+    await page.mouse.click(x, y, { button: "right" });
+  }
   await tapRow(page.getByRole("menuitem", { name: "Snooze…" }));
   await expect(choices(page)).toBeVisible();
   await choices(page).evaluate((el) => Promise.all(el.getAnimations().map(({ finished }) => finished)));
