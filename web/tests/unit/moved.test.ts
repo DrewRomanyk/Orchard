@@ -29,6 +29,7 @@ const element = {
 };
 
 let vite: ViteDevServer;
+let isNew: typeof import("../../src/ui/moved.ts").isNew;
 let isMoved: () => boolean;
 let time = 10_000;
 before(async () => {
@@ -53,7 +54,8 @@ before(async () => {
     transform: (code, file) => (!file.endsWith("/moved.ts") ? undefined
       : `const { useRef, useEffect, useLayoutEffect, useHost } = globalThis.standIns;\n${code.replace(/^import .* from "(react|\.\/use\.ts)";$/gm, "")}`),
   });
-  const { useMoved } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
+  const { useMoved, ...its } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
+  isNew = its.isNew;
   isMoved = useMoved({ current: element as unknown as HTMLElement });
 });
 before(() => { performance.now = () => time; });
@@ -132,4 +134,28 @@ test("a button that comes into the bar over the page takes no tap for a moment, 
   alone();
   assert.equal(isMoved(), true);
   t.mock.timers.tick(500);
+});
+
+test("a key asks only whether the button is new or does something else, and not whether it moved", (t) => {
+  still(t);
+  const key = () => isNew(element as unknown as HTMLElement);
+  page.news();
+  button.y = 40;
+  assert.equal(key(), false, "it is aimed at no place");
+  assert.equal(isMoved(), true, "a tap is");
+  page.news();
+  button.says = "Queue";
+  assert.equal(key(), true, "also before the next frame");
+  page.news();
+  button.y = 100;
+  assert.equal(key(), true, "that it moves besides makes it no older");
+  t.mock.timers.tick(499);
+  assert.equal(key(), true);
+  t.mock.timers.tick(1);
+  assert.equal(key(), false);
+  button.inBar = true;
+  alone();
+  assert.equal(key(), true, "it came just now");
+  t.mock.timers.tick(500);
+  assert.equal(key(), false);
 });

@@ -22,8 +22,6 @@ function standOf(el: HTMLElement): Stand | undefined {
 
 /** Scrolling changes only where it is on the screen. What the browser scrolls to keep the view still changes only the other. */
 const hasMoved = (was: Stand, now: Stand) =>
-  // In the bar at the bottom a button can also stay where it is and do something else from now on.
-  was.says !== now.says ||
   Math.hypot(was.x - now.x, was.y - now.y) > NEAR && Math.hypot(was.left - now.left, was.top - now.top) > NEAR;
 
 /** Whether the owner's own tap or key is being handled. What follows from it at once is no surprise. */
@@ -40,9 +38,21 @@ let went = -Infinity;
 /** For whatever holds buttons and goes as one, such as the bar at the bottom. Call it while the page draws that. */
 export const goes = () => { if (!owns) went = performance.now(); };
 
+const NEW = "new";
+/**
+ * Whether this button came a moment ago or does something else since then. A key asks only this: it is aimed at no place, but
+ * nobody has read yet who gets the words now.
+ */
+export function isNew(button: HTMLElement): boolean {
+  looks.get(button)?.(); // The key can come before the next frame.
+  return button.dataset.moved === NEW;
+}
+const looks = new WeakMap<HTMLElement, () => void>();
+
 /** It stands at the button itself, so that nothing is drawn again for it, and the tests can wait as a person does. */
-const rests = (el: HTMLElement) => {
-  el.dataset.moved = "";
+const rests = (el: HTMLElement, isNew: boolean) => {
+  if (isNew) el.dataset.moved = NEW;
+  else el.dataset.moved ??= "";
   return setTimeout(() => delete el.dataset.moved, SETTLES);
 };
 
@@ -60,12 +70,16 @@ export function useMoved(button: RefObject<HTMLElement | null>): () => boolean {
     const [was, el] = [before.current, button.current];
     before.current = undefined;
     const now = was && el && standOf(el);
-    if (!now || !hasMoved(was, now)) return;
+    if (!now) return;
+    // In the bar at the bottom a button can also stay where it is and do something else from now on.
+    const isOther = was.says !== now.says;
+    if (!isOther && !hasMoved(was, now)) return;
     clearTimeout(rest.current);
-    rest.current = rests(el);
+    rest.current = rests(el, isOther);
   });
   useLayoutEffect(() => {
-    if (!owns && button.current && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words]"))) rest.current = rests(button.current);
+    if (button.current) looks.set(button.current, look.current);
+    if (!owns && button.current && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words]"))) rest.current = rests(button.current, true);
     return goes;
   }, [button]);
   useEffect(() => {
