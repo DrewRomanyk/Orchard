@@ -1,3 +1,4 @@
+// Guards tap: a tap starts exactly the model that its button names
 import type { Page } from "@playwright/test";
 
 import type { Mock } from "../../mock/server.ts";

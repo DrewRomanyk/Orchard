@@ -1,3 +1,4 @@
+// Guards rights, leaves, data: signing in again and out, and words that outlive an update
 import type { Page } from "@playwright/test";
 import { audit, expect, test } from "./orchard.ts";
 

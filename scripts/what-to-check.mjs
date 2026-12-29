@@ -54,14 +54,15 @@ const TABLE = [
   [/^journeys\//, { killed: true, contracts: true, rust: ["orchard-store", "orchard-host"] }],
 
   [/^scripts\/(check-contracts\.py(\.lock)?|bundle_\w+\.py)$/, { contracts: true }],
+  [/^scripts\/try(\.test)?\.mjs$/, { join: true }],
   // The runners' own tests use these too.
   [/^scripts\/runner_\w+\.py$/, { contracts: true, runners: true }],
   [/^scripts\/tidy(\.test)?\.mjs$/, { tidy: true }],
-  [/^scripts\/((merge|lane)(\.test)?\.mjs|(strict|quick|chance|first-wrong|chance-issues|what-ran|rust-files)\.mjs|divide\.mjs|weights\.json|light|github\/.+)$|^\.github\//, { join: true }],
+  [/^scripts\/((merge|lane)(\.test)?\.mjs|(strict|guards|quick|chance|first-wrong|chance-issues|what-ran|rust-files)\.mjs|divide\.mjs|weights\.json|light|github\/.+)$|^\.github\//, { join: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
   [/^scripts\/callers(\.test)?\.mjs$/, { callers: true }],
   // Its tests always run.
-  [/^scripts\/(check-repo\.mjs|(budget|nearest)(\.test)?\.mjs|(first-wrong|chance|quick|strict)\.test\.mjs|near\.mjs|measure\.py)$/, {}],
+  [/^scripts\/(check-repo\.mjs|(budget|nearest)(\.test)?\.mjs|(first-wrong|chance|quick|strict|guards)\.test\.mjs|near\.mjs|measure\.py)$/, {}],
 
   [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],
@@ -150,7 +151,7 @@ const REACHED = [
   [/^(T3 Code|Omnigent) plugin: /, need => need.runners || need.contracts],
   [/^Skill pack$/, need => need.pack],
   [/^Script: (callers|tidy)$/, (need, name) => need[name]],
-  [/^Script: merge$/, need => need.join],
+  [/^Script: (merge|try)$/, need => need.join],
   [/^Web$/, need => need.web],
   // These start the real Host.
   [/^Browser: test:host/, need => need.browser.includes("host") || need.rust.includes("orchard-host")],

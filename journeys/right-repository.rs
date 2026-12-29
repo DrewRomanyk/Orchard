@@ -1,3 +1,4 @@
+// Guards rights, tap, leaves: work goes only to the repository that the owner saw
 //! A folder can say that it belongs to any repository on this computer. The owner sees which one
 //! before they connect it, and Orchard never uses another one after that.
 #![cfg_attr(on_a_mac_too, doc = "Folders behind links, and names in two spellings")]
@@ -6,7 +7,6 @@ mod program;
 
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Command, Stdio},
     time::SystemTime,
@@ -309,12 +309,10 @@ fn the_owner_tests_exactly_the_result_they_see_and_that_decides_nothing() {
     );
     fs::create_dir(folder.join(".hooks")).unwrap();
     let hook = folder.join(".hooks/post-checkout");
-    fs::write(&hook, "#!/bin/sh\ntouch the-owners-ran\n").unwrap();
-    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&hook, "#!/bin/sh\ntouch the-owners-ran\n");
     // Git runs both when it looks for changes.
     for name in ["post-index-change", "monitor"] {
-        fs::copy(&hook, folder.join(".hooks").join(name)).unwrap();
-        fs::write(folder.join(".hooks").join(name), "#!/bin/sh\n").unwrap();
+        write_program(&folder.join(".hooks").join(name), "#!/bin/sh\n");
     }
     fs::write(folder.join("README.md"), "Bells\n").unwrap();
     git(&folder, &["add", "."]);

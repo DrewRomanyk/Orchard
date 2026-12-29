@@ -1,3 +1,4 @@
+// Guards rights, tap, data: who may trigger an action that the owner changed, and what was sent stays what it was
 //! What is different for one owner at a kind that somebody else wrote: other names, fixed words, an action
 //! that takes the place of another one, and who may trigger it, everywhere or at one place. Through the
 //! real Host, with the tickets of a made-up company.

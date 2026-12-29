@@ -1,3 +1,4 @@
+# Guards rights, room, data: a run starts only on the account that the owner confirmed, in its closed room, and once
 """Who can work through the plugin, what its closed room holds, and how the owner signs in. Omnigent,
 Codex and the sign-in to it are made up, so nothing here is real and nothing starts.
 

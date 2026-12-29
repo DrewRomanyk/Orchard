@@ -102,13 +102,14 @@ function DesignAsks({ view, phase }: { view: TaskView; phase: Phase | undefined 
   const { task } = view;
   const { latest, publication } = task.design;
   const [draft] = useDraft<{ after: number }>(`design ${task.id}`);
+  const switches = publication?.revision === latest.number && !draft;
   // It has the bar only because the owner went there, and this waits all the same.
   const waits = publication && phase && ["asks", "result", "stopped"].includes(phase.status) ? phase : undefined;
   return (
     <>
       <div>
-        <p className="font-semibold">{draft ? `Your edit of r${draft.after} is not saved yet` : `r${latest.number} of the design waits for your yes`}</p>
-        <p className="text-muted-foreground">{publication ? `The work goes on with r${publication.revision} until then.` : "No work starts before that."} <Button variant="link" className="h-auto px-0" onClick={() => leadTo("design")}>Read it below</Button></p>
+        <p className="font-semibold">{draft ? `Your edit of r${draft.after} is not saved yet` : switches ? "You are changing the optional parts of this task" : `r${latest.number} of the design waits for your yes`}</p>
+        <p className="text-muted-foreground">{switches ? "Nothing changes until you approve it." : publication ? `The work goes on with r${publication.revision} until then.` : "No work starts before that."} <Button variant="link" className="h-auto px-0" onClick={() => leadTo("design")}>{switches ? "See it below" : "Read it below"}</Button></p>
       </div>
       {waits && <ul className={ROWS}><li className={LINE}><a className={LINK} href={href(["tasks", task.id], { phase: waits.id })}><Inert text={waits.name} /></a><span className="text-sm text-muted-foreground">Waits for you too</span></li></ul>}
     </>

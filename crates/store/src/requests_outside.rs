@@ -972,10 +972,7 @@ async fn tell(
     .await?;
     let suggests = How::of_own(event).unwrap_or(How::Batch);
     for link in open_links(tx, space, artifact).await? {
-        let how = match link.awaits(event) {
-            true => How::Wake,
-            false => link.how(event).unwrap_or(suggests),
-        };
+        let how = link.how(event, suggests);
         if how != How::Observe {
             hand_on(tx, space, &link, seq, true, how == How::Wake).await?;
         }

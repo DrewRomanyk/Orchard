@@ -219,7 +219,8 @@ impl Store {
         Ok(found)
     }
 
-    /// `None` if the owner never interrupted this run, or if the same agent went on with it.
+    /// `None` if the owner never interrupted this run, if the same agent went on with it, or if its step is
+    /// off now.
     pub async fn interrupt(&self, worker: &Worker) -> Result<Option<Interrupt>> {
         read(&mut *self.0.acquire().await?, worker).await
     }
@@ -597,8 +598,10 @@ async fn read(tx: &mut SqliteConnection, worker: &Worker) -> Result<Option<Inter
     let Some(row) = row else {
         return Ok(None);
     };
-    let facts = PhaseFacts::read(tx, &worker.space, &worker.phase).await?;
-    let facts = facts.expect("a run always has its phase");
+    // A step that the owner switched off has none. The approval that did it ended the right.
+    let Some(facts) = PhaseFacts::read(tx, &worker.space, &worker.phase).await? else {
+        return Ok(None);
+    };
     Ok(Some(Interrupt {
         worker: worker.clone(),
         is_for: facts.is_for,

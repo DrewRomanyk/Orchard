@@ -1,3 +1,4 @@
+// Guards rights, tap, data: after a limit it goes on once, and only as the owner chose
 //! What the owner chose for the limit of an account happens once, or they are asked. See the section
 //! about it in decision 003. The workers are stand-ins, and the tests move the time by hand.
 
@@ -1150,6 +1151,40 @@ async fn it_does_not_go_on_with_work_that_changed_or_was_taken_over() -> Result<
     desk.time_goes_by().await?;
     assert_eq!(desk.go_on().await?, []);
     assert_eq!(desk.phases(&taken).await?[0].2, 2);
+    Ok(())
+}
+
+/// "Verify is back. Nothing has started."
+#[tokio::test]
+async fn it_does_not_go_on_with_a_phase_that_the_owner_went_on_without() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(reset())).await?);
+    let task = desk.ready("One").await?;
+    desk.by_hand("UPDATE phases SET read_only=1 WHERE position>1")
+        .await?;
+    desk.accept(&task, 0).await?;
+    let worker = done(desk.start(&task, 1).await?).worker;
+    desk.store.runs_for(&worker, "drew").await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    desk.time_goes_by().await?;
+    let ready = desk.store.to_go_on("home").await?;
+    assert_eq!(ready.len(), 1);
+    let rest = desk.store.task("home", &task).await?.unwrap().rest.unwrap();
+    done(desk.store.leave_out(tap(), &task, &rest).await?);
+    let left = desk.store.task("home", &task).await?.unwrap().left_out;
+    let left = left.unwrap().id;
+    let back = desk.store.bring_back(tap(), &task, &left);
+    done(back.await?);
+    assert_eq!(desk.go_on().await?, []);
+    let late = desk.go_on_as(&ready[0], BOTH).await?;
+    assert_eq!(late, Err(Refusal::Outdated));
+    let view = desk.store.task("home", &task).await?.unwrap();
+    let after = view.summary.phases[1].after_limit.clone();
+    assert_eq!(
+        after.map(|after| after.next),
+        asks(WhyAsks::Changed),
+        "it asks the owner"
+    );
     Ok(())
 }
 
