@@ -1676,17 +1676,40 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let writers: BTreeSet<_> = writers().difference(&first.into()).cloned().collect();
     assert_eq!(known, writers);
 
-    // Taken up again, everything is what it was.
+    // Taken up again, everything is what it was, but nothing goes on without the owner, see taken-up-again.rs.
     for task in [&undecided, &asks, &half] {
         desk.take_up(task).await?;
     }
-    assert_eq!(desk.work().await?, before);
-    let _ = of_asks;
+    let (mut before, mut now) = (before, desk.work().await?);
+    // One row of each says so, and every other row is as before.
+    for (table, says) in [("news_waits", &of_half), ("requests", &question)] {
+        let (before, now) = (before.remove(table).unwrap(), now.remove(table).unwrap());
+        assert_eq!(before.len(), now.len());
+        let changed: Vec<_> = (before.iter().zip(&now))
+            .filter(|(before, now)| before != now)
+            .collect();
+        assert_eq!(changed.len(), 1, "{table}: {changed:?}");
+        assert!(changed[0].1.contains(&format!("\"{says}\"")), "{table}");
+        assert!(
+            changed[0].1.contains("You dropped the task meanwhile."),
+            "{table}"
+        );
+    }
+    assert_eq!(now, before);
+    assert_eq!(store.to_continue("home").await?, []);
     done(desk.decide(store, tap(), &result).await?);
     let answered = store
         .interpret(&lead, choice, "The design", order.policy)
         .await?;
-    assert!(matches!(answered, Answered::Recorded(_)), "{answered:?}");
+    assert_eq!(
+        answered,
+        Answered::Refused(orchard_core::question::Refused::NotWithLead)
+    );
+    let mine = Choice {
+        version: 2,
+        ..choice
+    };
+    done(store.answer(tap(), &[mine], none).await?);
     Ok(())
 }
 

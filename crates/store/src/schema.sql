@@ -1371,7 +1371,7 @@ AND r.publication = (SELECT max(b.number) FROM publications b
 AND NOT EXISTS (SELECT 1 FROM drops x WHERE x.space = q.space AND x.task = q.task
     AND x.taken_up IS NULL);
 
--- What a Lead was asked about tasks that are dropped now. It gets them once they are taken up.
+-- What a Lead was asked about tasks that are dropped now. Once they are taken up, it gets what it had read.
 CREATE VIEW IF NOT EXISTS resting_questions AS
 SELECT e.space, e.seq FROM events e JOIN requests r ON r.space = e.space AND r.id = e.artifact
 JOIN drops d ON d.space = r.space AND d.task = r.task AND d.taken_up IS NULL
