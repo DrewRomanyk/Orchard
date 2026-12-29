@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import type { Read } from "../api/host.ts";
 import type { About, Account, Paused, Run, WriteInThread, WriteToLead } from "../api/types.ts";
@@ -13,6 +13,7 @@ import { Limit } from "../screens/Limit.tsx";
 import { Through } from "../screens/Plugins.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, When } from "../ui/parts.tsx";
+import { usePlace } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useSending, useUnsure, VoiceContext, type Change } from "../ui/use.ts";
 import { tooLong } from "../ui/words.ts";
@@ -120,6 +121,10 @@ export const notesOf = (id: string, account: Account | undefined, paused?: Pause
 export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, above, undo, ways, waits = false, draft = false, children }: {
   above?: ReactNode; ways?: ReactNode; undo?: () => void; waits?: boolean; draft?: boolean; id: string; label: string; placeholder: string; written: Pick<Written, "text"> & { told: unknown; set: (text: string | undefined) => void }; busy: boolean; tap: RefObject<HTMLButtonElement | null>; tools: ReactNode; children: ReactNode;
 }) {
+  const { hash } = usePlace();
+  // The key does not send later by itself: who answers and what that costs may not have been on the page yet. So the page says that it did nothing.
+  const [lost, lose] = useState<{ text: string; hash: string }>();
+  const isLost = lost?.text === text && lost.hash === hash && !busy && told === undefined;
   return (
     <div data-slot="words" className="grid grid-cols-[minmax(0,1fr)] gap-1 rounded-lg border border-input bg-popover p-1.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
       {above}
@@ -128,11 +133,15 @@ export function Field({ id, label, placeholder, written: { text, set, told }, bu
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || matchMedia("(pointer: coarse)").matches) return;
           event.preventDefault();
-          if ((text.trim() || draft) && !event.repeat) tap.current?.click();
+          if (!text.trim() && !draft || event.repeat) return;
+          const goes = tap.current?.getAttribute("aria-disabled") === "false";
+          lose(goes ? undefined : { text, hash });
+          if (goes) tap.current!.click();
         }} />
       {told !== undefined && !busy && <p className="px-2 text-sm touch:pb-2">It is not known whether this arrived. If you send it again, it does not arrive twice. <button type="button" className="link" onClick={undo}>Change it</button></p>}
+      {isLost && <p role="status" className="px-2 text-sm">Send was off when you pressed Enter, so nothing was sent.</p>}
       {ways}
-      <div className="flex flex-wrap items-end gap-2 [&_.act]:ml-auto [&_.act]:justify-items-end">
+      <div className="flex flex-wrap items-end gap-2 [&_.act]:ml-auto [&_.act]:justify-items-end" onClickCapture={() => lose(undefined)}>
         <div className="flex min-w-0 flex-1 basis-40 flex-wrap items-center gap-x-2 text-sm text-muted-foreground"><In value={{ id, ready: waits || told !== undefined || text.trim() !== "" }}>{tools}</In></div>
         {children}
       </div>

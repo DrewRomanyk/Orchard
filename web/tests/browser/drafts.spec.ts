@@ -93,10 +93,47 @@ test("the key that sends also sends a draft without words", async ({ page, orcha
   test.skip(test.info().project.name === "phone", "A finger types a new line.");
   leave(orchard.mock, { projectId: "prj-pack" });
   await orchard.open("projects/prj-pack/new?draft=1");
+  // What the key does before that has a test of its own.
+  await expect(send(page)).toBeEnabled();
   await wish(page).press("Enter");
   await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
   expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ draft: 1 })]);
 });
+
+for (const [what, words, late] of [["a draft without words", "", "/api/accounts"], ["words", "Only by day", "/api/projects/prj-pack/lead/messages"]] as const) {
+  test(`the key that sends says so if it came before ${what} could go out, and the next one sends`, async ({ page, orchard }) => {
+    test.skip(test.info().project.name === "phone", "A finger types a new line.");
+    const { mock } = orchard, { handle } = mock;
+    leave(mock, { projectId: "prj-pack" });
+    let come = () => {};
+    const held = new Promise<void>((done) => (come = done));
+    mock.handle = async (req, res) => {
+      if (req.method === "GET" && req.url === late) await held;
+      return handle.call(mock, req, res);
+    };
+    await orchard.open("projects/prj-pack/new?draft=1");
+    const lost = page.getByText("Send was off when you pressed Enter, so nothing was sent.");
+    await expect(chip(page)).toBeVisible();
+    await expect(send(page)).toBeDisabled();
+    await wish(page).fill(words);
+    await expect(lost).toHaveCount(0);
+    await wish(page).press("Enter");
+    await expect(lost).toBeVisible();
+    come();
+    await expect(send(page)).toBeEnabled();
+    // Who answers can be read only now, so it does not go out by itself, and the page still says so.
+    await expect(lost).toBeVisible();
+    await audit(page);
+    expect(sentTo(orchard, PACK)).toEqual([]);
+    // It is about what stood there, so it goes with the next letter.
+    await wish(page).press("End");
+    await page.keyboard.type("!");
+    await expect(lost).toHaveCount(0);
+    await wish(page).press("Enter");
+    await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+    expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ draft: 1, text: `${words}!` })]);
+  });
+}
 
 test("a draft can begin a new project, or go to a project without a Lead", async ({ page, orchard }) => {
   leave(orchard.mock);
