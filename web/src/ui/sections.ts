@@ -6,10 +6,10 @@ const HEADING = "summary, [data-slot=collapsible-trigger]";
 const TAKES = "a[href], button, summary, input, select, textarea, label, iframe, [role^=menuitem], [role=option], [role=tab]";
 
 const at = (x: number, y: number, what: string) => document.elementFromPoint(x, y)?.closest(what);
-/** Neither hidden nor behind something that came over the page. */
+/** Neither hidden, nor out of the window, nor behind something that came over the page. Some of it is enough, because it is often pushed over the edge. */
 const isSeen = (el: Element) => {
   const { x, y, width, height } = el.getBoundingClientRect();
-  return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  return [1, height / 2, height - 1].some((down) => el.contains(document.elementFromPoint(x + width / 2, y + down)));
 };
 
 /**

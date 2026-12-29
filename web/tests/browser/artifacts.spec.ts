@@ -1218,7 +1218,7 @@ test("a press on the heading of a section counts once, and only while the owner 
     await lift();
     await page.evaluate(() => (window as unknown as { heard: Promise<void> }).heard);
   };
-  const moves = (away: boolean) => section.evaluate((el, away) => { el.style.marginTop = away ? "60px" : ""; }, away);
+  const moves = (away: boolean | number) => section.evaluate((el, away) => { el.style.marginTop = away ? `${Number(away) > 1 ? away : 60}px` : ""; }, away);
 
   // The browser gives the click to the heading, and only then does something move it.
   await page.evaluate(() => document.addEventListener("click", () => { document.querySelectorAll("details").forEach((el) => { el.style.marginTop = "60px"; }); }, { once: true }));
@@ -1228,16 +1228,19 @@ test("a press on the heading of a section counts once, and only while the owner 
   await heading.click();
   await expect(section).not.toHaveAttribute("open");
 
-  for (const over of ["a", "button", "summary", "input", "select", "textarea", "label", "menuitemradio", "option", "tab"]) {
+  // Of the frame of a panel, which is a page elsewhere, this one hears only what a finger does.
+  for (const over of ["a", "button", "summary", "input", "select", "textarea", "label", "menuitemradio", "option", "tab", ...(test.info().project.name === "phone" ? ["iframe"] : [])]) {
     await press(heading, async ({ x, y }) => {
       await moves(true);
       await page.evaluate(({ x, y, over }) => {
         const role = /^(menu|option|tab)/.test(over);
-        const el = document.body.appendChild(document.createElement(role ? "div" : over));
+        const panel = document.querySelector('iframe[title="Panel by orchard/flag-file"]')!;
+        const el = document.body.appendChild(over === "iframe" ? panel.cloneNode() as HTMLElement : document.createElement(role ? "div" : over));
         if (role) el.role = over;
         if (over === "a") el.setAttribute("href", "#/tasks/t-pays?panel=artifact.t-pays.art-flag");
         Object.assign(el.style, { position: "fixed", zIndex: "99", left: `${x - 10}px`, top: `${y - 10}px`, width: "20px", height: "20px" });
         el.id = "over";
+        if (over === "iframe") return new Promise<void>((done) => el.addEventListener("load", () => setTimeout(done), { once: true }));
       }, { x, y, over });
     });
     await expect(section, `${over} takes the tap itself`).not.toHaveAttribute("open");
@@ -1252,6 +1255,16 @@ test("a press on the heading of a section counts once, and only while the owner 
   }));
   await expect(section, "something covers the page").not.toHaveAttribute("open");
   await page.evaluate(() => document.getElementById("over")!.remove());
+
+  const below = await heading.evaluate((el) => innerHeight - el.getBoundingClientRect().top);
+  await press(heading, () => moves(below + 5));
+  await expect(section, "the heading is out of the window").not.toHaveAttribute("open");
+  await moves(false);
+  await press(heading, () => moves(below - 8));
+  await expect(section, "some of it can still be seen").toHaveAttribute("open");
+  await moves(false);
+  await heading.click();
+  await expect(section).not.toHaveAttribute("open");
 
   await press(heading, () => heading.evaluate((el) => el.toggleAttribute("hidden", true)));
   await expect(section, "the heading is gone").not.toHaveAttribute("open");
