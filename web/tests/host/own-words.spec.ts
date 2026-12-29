@@ -98,6 +98,9 @@ for (const lost of [false, true]) test(`an agent that is interrupted goes on onc
 
   // It answers only if it got these words, and it knows what it kept before them.
   await expect(talk.getByText("The import, then.")).toBeVisible();
+  // What it did folds under "Worked" only when it has ended. Until then the last "Worked" is that of the run before.
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+  await expect(talk.getByText(/^Worked/)).toHaveCount(2);
   await talk.getByText(/^Worked/).last().click();
   await expect(talk).toContainText(/I remember: .*the bells/);
   await expect(mine(page, "Look at the import first")).toHaveCount(1);
