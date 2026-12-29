@@ -20,9 +20,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: "traced 1", many: 20, debug: "pw:protocol", block: "" }
-          - { name: "traced 2", many: 20, debug: "pw:protocol", block: "" }
-          - { name: "worker blocked", many: 40, debug: "", block: "yes" }
+          - { name: "clearing held", debug: "", block: "", held: "yes", args: 'optional.spec -g "a phase that the owner leaves out never starts|news about what can be left out stops|a task that is left out of the Lead" --project=desktop --repeat-each 4 --workers 1' }
+          - { name: "clearing held and worker blocked", debug: "", block: "yes", held: "yes", args: 'optional.spec -g "a phase that the owner leaves out never starts|news about what can be left out stops|a task that is left out of the Lead" --project=desktop --repeat-each 4 --workers 1' }
+          - { name: "repaired and traced", debug: "pw:protocol", block: "", held: "", args: "optional.spec --project=desktop --repeat-each 20 --workers 2" }
+          - { name: "repaired", debug: "", block: "", held: "", args: "optional.spec fresh.spec --repeat-each 20 --workers 2" }
+          - { name: "what is near", debug: "", block: "", held: "", args: "optional.spec decisions.spec ask.spec accounts.spec settings.spec new-task.spec routes.spec notices.spec app.spec fresh.spec --repeat-each 2 --workers 2" }
     steps:
       - name: Fetch exactly this commit
         env:
@@ -40,7 +42,8 @@ jobs:
         run: exec mise exec -- pnpm --dir web install --frozen-lockfile
       - name: Play
         env:
-          MANY: ${{ matrix.many }}
+          ARGS: ${{ matrix.args }}
+          HELD: ${{ matrix.held }}
           DEBUG: ${{ matrix.debug }}
           BLOCK: ${{ matrix.block }}
           TOLD: ${{ runner.temp }}/told.txt
@@ -49,8 +52,13 @@ jobs:
           [ -z "$BLOCK" ] || echo 'test.use({ serviceWorkers: "block" });' >> web/tests/browser/optional.spec.ts
           [ -n "$DEBUG" ] || unset DEBUG
           DEBUG= mise exec -- pnpm --dir web built
+          if [ -n "$HELD" ]; then
+            core=$(find web/node_modules/.pnpm -path "*playwright-core/lib/coreBundle.js" | head -1)
+            sed -i 's/return script\.restore(\(.*\), \${mode !== "initial"});/return new Promise((done) => setTimeout(done, 5500)).then(() => script.restore(\1, ${mode !== "initial"}));/' "$core"
+            grep -c "setTimeout(done, 5500)" "$core"
+          fi
           ended=0
-          env -u CI -u GITHUB_ACTIONS ORCHARD_PAGE_IS_BUILT=1 mise exec -- pnpm --dir web test:browser optional.spec --project=desktop --retries 0 --workers 2 --repeat-each "$MANY" --reporter list 2>&1 | cut -c1-420 > "$TOLD" || ended=$?
+          env -u CI -u GITHUB_ACTIONS ORCHARD_PAGE_IS_BUILT=1 bash -c "exec mise exec -- pnpm --dir web test:browser $ARGS --retries 0 --reporter list" 2>&1 | cut -c1-420 > "$TOLD" || ended=$?
           grep -vE "pw:protocol" "$TOLD" || true
           gzip "$TOLD"
           exit "$ended"
