@@ -136,6 +136,7 @@ const played: string[] = [];
 async function strictly(page: Page, again: boolean, mock: Mock, dist: string | undefined, use: (url: string) => Promise<void>): Promise<void> {
   const info = test.info(), before = again ? [...played] : [];
   played.push(info.titlePath.join(" › "));
+  await slowed(page);
   const { url, server } = await serve(mock, dist);
   const leave = again ? staysAsItWas(page) : undefined;
   tapsLikeAPerson(page);

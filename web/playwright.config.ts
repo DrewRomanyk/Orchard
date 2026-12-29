@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { defineConfig } from "@playwright/test";
+import { WORKERS } from "./tests/slowed.ts";
 
 const chrome = [
   "/Applications/Google Chrome.app",
@@ -15,6 +16,7 @@ export default defineConfig({
   testDir: "tests/browser",
   outputDir: "test-results",
   fullyParallel: true,
+  ...(WORKERS && { workers: WORKERS }),
   forbidOnly: Boolean(process.env.CI),
   timeout: 20_000,
   expect: { timeout: 4_000 },
