@@ -493,21 +493,18 @@ CREATE TABLE IF NOT EXISTS artifacts (
     source_at INTEGER,
     -- Since when its source gives only older states.
     older_since INTEGER,
-    -- Nobody knows that this version is the newest one.
-    unclear INTEGER NOT NULL DEFAULT 0 CHECK (unclear IN (0, 1)),
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
     CHECK (gone = 0 OR why IS NOT NULL)
 ) STRICT;
 
--- The reading with which each version came, so that everybody knows which one an agent saw.
+-- Each version that was ever read, so that an old one is known when it comes back.
 CREATE TABLE IF NOT EXISTS artifact_versions (
     space TEXT NOT NULL,
     artifact TEXT NOT NULL,
-    reading INTEGER NOT NULL,
     version TEXT NOT NULL,
-    PRIMARY KEY (space, artifact, reading),
+    PRIMARY KEY (space, artifact, version),
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id)
 ) STRICT;
 
@@ -560,8 +557,7 @@ CREATE TABLE IF NOT EXISTS artifact_news (
     place TEXT,
     reply_to TEXT,
     edited INTEGER NOT NULL CHECK (edited IN (0, 1)),
-    -- The entry is about an older version, or nobody knows if this version is the newest. The first ends no
-    -- wait, and the second only of who saw this version.
+    -- The entry is about an older version, so it ends no wait.
     older INTEGER NOT NULL CHECK (older IN (0, 1)),
     action TEXT,
     request TEXT CHECK (json_valid(request)),

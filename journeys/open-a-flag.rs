@@ -638,8 +638,7 @@ fn agrees_to_a_flag_that_can_hang(shop: &Shop, host: &Orchard) -> &'static str {
     KIND
 }
 
-/// A number whose program also says when its source last changed it, as the file `changed` has it. It
-/// writes down each time that it was asked to measure.
+/// A number whose program also says when its source last changed it, as the file `changed` has it.
 fn agrees_to_a_number_with_a_time(shop: &Shop, host: &Orchard) -> &'static str {
     const KIND: &str = "cafe/dated-number";
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds/number-file");
@@ -653,12 +652,11 @@ fn agrees_to_a_number_with_a_time(shop: &Shop, host: &Orchard) -> &'static str {
     fs::write(folder.join("kind.json"), kind.to_string()).unwrap();
     let program = r#"
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 const input = readFileSync(0, "utf8");
 const changedAt = readFileSync(CHANGED, "utf8");
 const said = execFileSync("node", ["./main.mjs"], { input, encoding: "utf8" }).trim().split("\n").map(JSON.parse);
 for (const line of said) {
-  if (line.reading?.measured) appendFileSync(CHANGED + ".measured", `${changedAt}\n`);
   console.log(JSON.stringify(line.reading ? { ...line, reading: { ...line.reading, changedAt } } : line));
 }
 "#;
@@ -678,8 +676,7 @@ fn a_number_from_an_older_answer_opens_no_flag_further() {
     let shop = Shop::new();
     let changed = |day: &str| {
         let time = format!("2026-12-{day}T08:00:00Z");
-        fs::write(shop.path("changed"), &time).unwrap();
-        time
+        fs::write(shop.path("changed"), time).unwrap();
     };
     changed("02");
     let host = shop.host();
@@ -695,27 +692,14 @@ fn a_number_from_an_older_answer_opens_no_flag_further() {
     shop.passes(HOUR, 0.01);
     until_share(&shop, &host, &task, 10);
 
-    let old = changed("01");
+    // It says unknown as well until the first answer about this step.
+    let number = |is: &str| until_seen(&host, &task, |one| one["numbers"][0]["is"] == is);
+    shop.passes(HOUR, 0.01);
+    number("good");
+
+    changed("01");
     shop.passes(DAY, 0.01);
-    let measured = |times: usize| {
-        let end = Instant::now() + Duration::from_secs(60);
-        loop {
-            let all = fs::read_to_string(shop.path("changed.measured")).unwrap_or_default();
-            if all.lines().filter(|line| **line == old).count() >= times {
-                return;
-            }
-            let now = rollout(&host, &task);
-            assert!(Instant::now() < end, "nobody asks for the number: {now}");
-            sleep(Duration::from_millis(50));
-        }
-    };
-    // The second answer is about the whole day. Nobody asks again before that one was dealt with.
-    for times in 1..=3 {
-        measured(times);
-        if times < 3 {
-            shop.passes(HOUR, 0.01);
-        }
-    }
+    number("unknown");
     assert_eq!(shop.flag(), (true, 10), "{}", rollout(&host, &task));
 
     changed("03");

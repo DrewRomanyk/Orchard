@@ -726,11 +726,6 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("artifacts", "source_at", "INTEGER"),
         ("artifacts", "older_since", "INTEGER"),
         (
-            "artifacts",
-            "unclear",
-            "INTEGER NOT NULL DEFAULT 0 CHECK (unclear IN (0, 1))",
-        ),
-        (
             "workers",
             "undone_after",
             "INTEGER CHECK (undone_after >= generation)",
@@ -844,13 +839,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
     identities::fill(&mut tx).await?;
-    // An agent can wait since before anybody wrote them down. The news says how far back the version of now goes.
+    // Nobody wrote them down before 73. The news has those that told something.
     tx.execute(
-        "INSERT INTO artifact_versions(space,artifact,reading,version)
-        SELECT space, id, 1+coalesce((SELECT max(n.reading) FROM artifact_news n
-            WHERE n.space=a.space AND n.artifact=a.id AND n.version<>a.version),0), version
-        FROM artifacts a WHERE digest<>'' AND NOT EXISTS
-            (SELECT 1 FROM artifact_versions v WHERE v.space=a.space AND v.artifact=a.id)",
+        "INSERT OR IGNORE INTO artifact_versions(space,artifact,version)
+        SELECT space, id, version FROM artifacts WHERE digest<>''
+        UNION SELECT space, artifact, version FROM artifact_news",
     )
     .await?;
     if never_said_where_undone {

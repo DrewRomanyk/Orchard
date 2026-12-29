@@ -377,23 +377,31 @@ impl Store {
             why_since: before.try_get("why_since")?,
             row: before,
         };
-        let refused = match seen {
-            Seen::Reading(now_read)
-                if before.digest == kind.digest && before.is_after(now_read)? =>
-            {
-                // A wait on it ends first, or it would go on without the news that nobody gets.
-                !before.only_older_for_long(now)?
-                    || artifact_links::is_waited_for(&mut tx, space, id).await?
+        let older = match seen {
+            // Other files of the type can mean another time and another version.
+            Seen::Reading(look) if before.digest == kind.digest => {
+                let known = Known {
+                    version: before.version.clone(),
+                    source_at: before.row.try_get("source_at")?,
+                    versions: versions(&mut tx, space, id).await?,
+                    ..Known::default()
+                };
+                known.is_after(&look.reading, &kind.fields)
             }
             _ => false,
         };
+        // A wait on it ends first, or it would go on without the news that nobody gets.
+        let refused = older
+            && (!before.only_older_for_long(now)?
+                || artifact_links::is_waited_for(&mut tx, space, id).await?);
         let seen = match refused {
             true => Seen::Unknown(OLDER, None),
             false => seen,
         };
         let (reading, all, own) = match seen {
             Seen::Reading(now_read) => {
-                keep_reading(&mut tx, space, id, &before, kind, now_read, now).await?
+                let is = (&before, older);
+                keep_reading(&mut tx, space, id, is, kind, now_read, now).await?
             }
             Seen::Unknown(why, not_before) => {
                 let not_before = not_before.map(|at| at.min(now + LONGEST_REST));
@@ -502,18 +510,11 @@ struct Before {
     why_since: Option<i64>,
 }
 
-const OLDER: &str = "Its source answered with an older state than before, so the last one stays.";
+const OLDER: &str = "Its source answered with a state from before, so the last one stays.";
 
 impl Before {
-    fn is_after(&self, look: &Look) -> Result<bool> {
-        let known = Known {
-            source_at: self.row.try_get("source_at")?,
-            ..Known::default()
-        };
-        Ok(known.is_after(&look.reading))
-    }
-
-    /// The clock of the source went back, and its state is taken without news.
+    /// Then its clock went back, or somebody pushed an earlier version again and nothing says when. Its
+    /// state is taken without news.
     fn only_older_for_long(&self, now: i64) -> Result<bool> {
         let since: Option<i64> = self.row.try_get("older_since")?;
         Ok(since.is_some_and(|since| since + UNREADABLE <= now))
@@ -532,7 +533,7 @@ async fn keep_reading(
     tx: &mut SqliteConnection,
     space: &str,
     id: &str,
-    before: &Before,
+    (before, older): (&Before, bool),
     kind: &OfKind,
     look: &Look,
     now: i64,
@@ -540,20 +541,19 @@ async fn keep_reading(
     let Before { row, number, .. } = before;
     // One that was gone at each look so far has a number, but nobody ever read it.
     let first = before.digest.is_empty();
-    let unclear: bool = row.try_get("unclear")?;
     let known = match first {
         true => None,
         false => Some(Known {
             version: before.version.clone(),
             source_at: row.try_get("source_at")?,
-            unclear,
+            versions: BTreeSet::new(),
             fields: before.known.clone(),
             entries: texts(tx, space, id).await?,
             none_of_more: row.try_get("none_of_more")?,
         }),
     };
     let other_files = !first && before.digest != kind.digest;
-    let anew = other_files || !first && before.is_after(look)?;
+    let anew = other_files || older;
     let events: Vec<Event> = kind.events.iter().map(|one| one.event.clone()).collect();
     let reading = &look.reading;
     let (next, mut news) = Known::compare(known.as_ref(), anew, &kind.fields, &events, reading);
@@ -573,14 +573,13 @@ async fn keep_reading(
         news.extend(turned);
     }
     let contains = contained::to_text(now_has.as_deref());
-    let moved = before.version != reading.version;
     let same = *number > 0
         && !before.gone
         && !entries
         && row.try_get::<&str, _>("title")? == look.title
         && row.try_get::<Option<&str>, _>("link")? == look.link.as_deref()
         && row.try_get::<Option<&str>, _>("acts_as")? == look.acts_as.as_deref()
-        && !moved
+        && before.version == reading.version
         && row.try_get::<&str, _>("fields")? == fields
         && row.try_get::<bool, _>("more")? == reading.more
         && row.try_get::<bool, _>("none_of_more")? == next.none_of_more
@@ -594,7 +593,7 @@ async fn keep_reading(
         known=?7, more=?8, data=?9, digest=?10, read_at=?11, not_before=NULL, gone=0, why=NULL,
         why_since=NULL, changed_at=iif(reading=?4,changed_at,?11),
         began_again=iif(?12,?11,began_again), none_of_more=?13, place=?16, place_before=?17,
-        parts=?18, contains=?19, source_at=?20, older_since=NULL, unclear=?21
+        parts=?18, contains=?19, source_at=?20, older_since=NULL
         WHERE space=?14 AND id=?15",
     )
     .bind(&look.title)
@@ -617,55 +616,26 @@ async fn keep_reading(
     .bind(parts)
     .bind(contains)
     .bind(next.source_at)
-    .bind(next.unclear)
     .execute(&mut *tx)
     .await?;
-    if first || moved {
-        sqlx::query(
-            "INSERT INTO artifact_versions(space,artifact,reading,version) VALUES (?,?,?,?)",
-        )
+    sqlx::query("INSERT OR IGNORE INTO artifact_versions(space,artifact,version) VALUES (?,?,?)")
         .bind(space)
         .bind(id)
-        .bind(number)
         .bind(&reading.version)
         .execute(&mut *tx)
         .await?;
-    }
-    if unclear && !next.unclear && !moved {
-        artifact_links::counts_now(tx, (space, id), &reading.version, kind).await?;
-    }
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;
-    let mut new = vec![];
-    for one in news {
-        // An old state that comes back tells nothing twice.
-        if one.unclear && moved && was_told(tx, (space, id), &reading.version, &one).await? {
-            continue;
-        }
-        new.push(one);
-    }
-    Ok((number, new, own))
+    Ok((number, news, own))
 }
 
-/// The same about the same version.
-async fn was_told(
-    tx: &mut SqliteConnection,
-    (space, id): (&str, &str),
-    version: &str,
-    one: &News,
-) -> Result<bool> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM artifact_news WHERE space=? AND artifact=? AND event=?
-            AND version=? AND is_now IS ?)",
-    )
-    .bind(space)
-    .bind(id)
-    .bind(&one.event)
-    .bind(version)
-    .bind(one.is.as_ref().map(value_json))
-    .fetch_one(tx)
-    .await
+/// Each version that was ever read.
+async fn versions(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<BTreeSet<String>> {
+    let all =
+        sqlx::query_scalar("SELECT version FROM artifact_versions WHERE space=? AND artifact=?");
+    let all: Vec<String> = all.bind(space).bind(id).fetch_all(tx).await?;
+    Ok(all.into_iter().collect())
 }
 
 /// What Orchard did since the last reading, in that order. Each counts for one reading only.
@@ -818,7 +788,7 @@ async fn tell(
     .bind(id)
     .fetch_one(&mut *tx)
     .await?;
-    let older = one.unclear || entry.is_some_and(|entry| entry.older);
+    let older = entry.is_some_and(|entry| entry.older);
     sqlx::query(
         "INSERT INTO artifact_news(space,seq,artifact,event,says,reading,version,at,closed,was,
             is_now,edited,older,action,entry,sort,text,about,by_id,by_name,written_at,link,place,reply_to)
@@ -854,9 +824,7 @@ async fn tell(
         }
         let how = link.how(&one.event, suggests);
         if how != How::Observe {
-            let counts = !older
-                || one.unclear && artifact_links::saw(tx, space, link, id, since.0.1).await?;
-            let wakes = how == How::Wake && counts;
+            let wakes = how == How::Wake && !older;
             let free = one.closed || action.is_some();
             artifact_links::hand_on(tx, space, link, seq, free, wakes).await?;
         }

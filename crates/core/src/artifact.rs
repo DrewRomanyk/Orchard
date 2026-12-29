@@ -364,9 +364,8 @@ pub struct Known {
     pub version: String,
     /// The last time that its source gave for a change of it.
     pub source_at: Option<i64>,
-    /// This version came after another one, and nobody knows if it is the newer one. That stays so until
-    /// its source gives a later time.
-    pub unclear: bool,
+    /// Each version that was ever there.
+    pub versions: BTreeSet<String>,
     /// The last value of each field that anybody knew.
     pub fields: Values,
     /// The text of every entry that was ever read.
@@ -383,9 +382,6 @@ pub struct News {
     pub was: Option<Value>,
     pub is: Option<Value>,
     pub entry: Option<OfEntry>,
-    /// It is about one version only, and nobody knows if that one is the newest. It wakes only who saw
-    /// this version when they began to wait.
-    pub unclear: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -397,15 +393,18 @@ pub struct OfEntry {
 }
 
 impl Known {
-    /// Whether its source now says how it was before this. That is no push back to an earlier version,
-    /// because a change that brings an old version again is a new change.
-    pub fn is_after(&self, now: &Reading) -> bool {
-        matches!((self.source_at, now.source_at), (Some(last), Some(at)) if at < last)
-    }
-
-    /// Two changes can have the same time, so that alone orders nothing.
-    fn is_surely_before(&self, now: &Reading) -> bool {
-        matches!((self.source_at, now.source_at), (Some(last), Some(at)) if last < at)
+    /// Whether its source now says how it was before this. A push back to an earlier version is a new
+    /// change with a later time. If the times say nothing, a version that was there already is an old one,
+    /// but only where a field is about one version: a text or a switch really goes back and forth.
+    pub fn is_after(&self, now: &Reading, fields: &[Field]) -> bool {
+        match (self.source_at, now.source_at) {
+            (Some(last), Some(at)) if at != last => at < last,
+            _ => {
+                now.version != self.version
+                    && self.versions.contains(&now.version)
+                    && fields.iter().any(|field| field.per_version)
+            }
+        }
     }
 
     /// The next one to remember, and what is different. Without one before, the reading is only the
@@ -420,12 +419,14 @@ impl Known {
         let compared = before.filter(|_| !anew);
         let of_old = |name: &str| compared.and_then(|known| known.fields.get(name));
         let moved = before.is_some_and(|known| known.version != now.version);
-        let unclear =
-            before.is_some_and(|known| (moved || known.unclear) && !known.is_surely_before(now));
+        let mut versions = before
+            .map(|known| known.versions.clone())
+            .unwrap_or_default();
+        versions.insert(now.version.clone());
         let mut next = Self {
             version: now.version.clone(),
             source_at: now.source_at.or(compared.and_then(|known| known.source_at)),
-            unclear,
+            versions,
             fields: Values::new(),
             entries: before
                 .map(|known| known.entries.clone())
@@ -466,8 +467,6 @@ impl Known {
                     was,
                     is: Some(value),
                     entry: None,
-                    unclear: unclear
-                        && (fields.iter()).any(|field| field.name == name && field.per_version),
                 })
             };
             let one = match &event.when {
@@ -494,7 +493,6 @@ impl Known {
                                 edited: text.is_some(),
                                 older: (entry.about.as_ref()).is_some_and(|v| *v != now.version),
                             }),
-                            unclear: false,
                         })
                     }));
                     None
@@ -520,7 +518,6 @@ impl News {
             was: None,
             is: None,
             entry: None,
-            unclear: false,
         }
     }
 }

@@ -671,7 +671,8 @@ impl<'a> Play<'a> {
                         shown.measured |= look.measured.is_some();
                         shown.not_measured |= look.measured.is_none();
                     }
-                    if (known.as_ref()).is_some_and(|known| known.is_after(&look.reading)) {
+                    let is_after = |known: &Known| known.is_after(&look.reading, &self.fields);
+                    if known.as_ref().is_some_and(is_after) {
                         continue;
                     }
                     let mut contains = look.contains.take().unwrap_or_default();

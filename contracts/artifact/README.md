@@ -116,10 +116,10 @@ A source with several copies of its data can answer with an older state after a 
 |---|---|
 | **Earlier than before** | It refuses the whole answer. The last reading stays, nothing is news, no wait ends and nothing is done by itself until the next right answer. The page says why. If its older answers go on for an hour and nothing newer comes, the clock of the source went back. Then Orchard takes the state as a first reading, which wakes nobody. A wait on it ends before that with “could not be read for an hour”. |
 | Later than before | It is a new state, also if somebody pushed an earlier commit again. |
-| **Missing, or the same time with another version** | Nobody can say which one is newer. It becomes the reading all the same. For as long as it is there, news about a `perVersion` field ends only the wait of an agent that saw this version when it began to wait. So "the checks passed" lets no agent go on for another version than the one it knows. An old state that comes back tells it no second time. Once the source gives a later time for this version, it is the newest one, and what was told of it counts for everybody. News about other fields and about the `version` itself is as always, because a text or a switch can really go back and forth. |
+| **Missing, or the same time with another version** | Nobody can say which one is newer. A version that was already there before counts as an old answer, like an earlier time. One that nobody saw yet is new. So a push back to an earlier commit shows up only after that hour, and without news. This holds for a type with a `perVersion` field. Others are read as they come, because a text or a switch can really go back and forth. |
 | The same time and the same version | It is the state now. **Nobody notices an older state here,** such as checks that passed before they were started again, if the source does not move its time with them. |
 
-**So give `changedAt` if a field is `perVersion` and the source has it.** Otherwise an agent that waits since before a new version came hears nothing of that one's checks until its deadline.
+**So give `changedAt` if a field is `perVersion` and the source has it.** Otherwise an old answer that names a version which no look ever saw counts as a new one.
 
 **Orchard sees what is different between two looks, and nothing in between.** If a switch goes off and on again within a minute, nobody hears of it. If that matters, make it an entry, because those stay.
 
@@ -144,7 +144,7 @@ For a step from a field, that field has to mean the same thing each time. If it 
 
 A **closed** field can hold no words of others, so it goes to an agent as a fact, also if a stranger caused it. The others are words of others. `null`, or no value, says that nobody knows it now. Then the last known value stays for the comparison, so a source that fails for a moment makes no news. If "there is none" is news as well, give the field a value for it, such as `none`.
 
-`perVersion` is for what is about one version, such as a test. With a new version it starts as unknown, so a test that fails again is news again. Whether that ends a wait [depends on `changedAt`](#an-old-answer).
+`perVersion` is for what is about one version, such as a test. With a new version it starts as unknown, so a test that fails again is news again. It also means that [an old version is no news](#an-old-answer).
 
 A closed field can decide whether an action happens by itself, so let it say no more than you know. `approvals` counts only those of people who may approve, and not of everybody who has an account.
 
