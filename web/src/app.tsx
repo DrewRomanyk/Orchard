@@ -11,6 +11,7 @@ import { TopBar, Where } from "./frame/TopBar.tsx";
 import { Walk } from "./frame/Walk.tsx";
 import { wayComes, whereIs } from "./frame/where.ts";
 import { JustArchived } from "./screens/Archived.tsx";
+import { MenuArea } from "./screens/ThingMenu.tsx";
 import { SignIn } from "./screens/SignIn.tsx";
 import { Place } from "./ui/parts.tsx";
 import { go, NEW, promptAt, usePlace } from "./ui/route.ts";
@@ -84,11 +85,11 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
         event.preventDefault();
         (full ? document.querySelector<HTMLElement>("[data-panel]") : document.getElementById("main"))?.focus();
       }}>Skip to the page</a>
-      <div className={`grid min-h-dvh max-sm:grid-rows-[auto_1fr] ${panel && room ? "grid-cols-[var(--side)_minmax(0,1fr)_var(--panel)]" : "grid-cols-[var(--side)_minmax(0,1fr)]"}`}>
+      <MenuArea><div className={`grid min-h-dvh max-sm:grid-rows-[auto_1fr] ${panel && room ? "grid-cols-[var(--side)_minmax(0,1fr)_var(--panel)]" : "grid-cols-[var(--side)_minmax(0,1fr)]"}`}>
         {wide
           // Not sticky: the browser would scroll the page for what has the focus in there.
           ? <div data-frame="" className="fixed inset-y-0 left-0 w-(--side) border-r border-border">{folded ? <Rail {...frame} onFold={fold} /> : <Sidebar {...frame} folds={folds} onFold={fold} />}</div>
-          : <TopBar place={place} steps={steps} searching={searching} needs={work.needs} target={target} onSearch={search}><Sidebar {...frame} folds={folds} /></TopBar>}
+          : <TopBar place={place} steps={steps} searching={searching} needs={work.needs} target={target} onSearch={search}><MenuArea near="drawer"><Sidebar {...frame} folds={folds} /></MenuArea></TopBar>}
         {/* As high as the window at least. A page that fills it takes with `grow` whatever is left below what stands above it. */}
         <div inert={full} className={`stage col-start-2 flex flex-col ${full ? "invisible" : ""}`}>
           {(wide || !panel) && <Where steps={steps} up={!wide} comes={wayComes(path, work)} />}
@@ -98,7 +99,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
           <main id="main" tabIndex={-1} className="flex grow flex-col *:shrink-0">{children}</main>
         </div>
         {panel && room && <SidePanel panel={panel} walk={walk} above={full && <><Offline /><Old /></>} />}
-      </div>
+      </div></MenuArea>
       <Search open={searching} setOpen={setSearching} work={work} target={target} />
       <JustArchived />
       <div className="warning"><Place id={FRAME} /></div>
@@ -164,14 +165,15 @@ function Needs({ count, say }: { count: number | undefined; say: (text: string) 
 }
 
 function Offline() {
-  const { online, heardAt } = useStatus();
+  const { online, heardAt, failedAt } = useStatus();
   const clock = useClock();
   return (
     <div role="status">
-      {!online && heardAt && (
+      {/* A page that still loads for the first time has lost nothing, however long that takes. */}
+      {!online && (heardAt ?? failedAt) && (
         <div className="offline">
-          <b>Orchard is not answering.</b> This is how things were at {clock(heardAt)}. You can read, but nothing can be
-          sent or kept to send later. It reconnects by itself.
+          <b>Orchard is not answering.</b> {heardAt ? `This is how things were at ${clock(heardAt)}.` : "Not everything here has loaded."}{" "}
+          You can read, but nothing can be sent or kept to send later. It reconnects by itself.
         </div>
       )}
     </div>

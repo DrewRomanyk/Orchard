@@ -168,6 +168,7 @@ test("a decided or replaced result has no link any more, and only one that waits
   await expect(go(page)).toHaveText("Try it");
   await part(page).getByRole("button", { name: "I read what changed" }).click();
   await go(page).click();
+  await expect(stop(page)).toBeVisible();
   mock.previewIs("open");
   await expect(link(page)).toBeVisible();
 
@@ -286,6 +287,7 @@ test("a tap on Stop never decides about the result, however late it comes", asyn
   mock.phase("t-late-build")[0].checks.forEach((check) => { check.state = "pass"; });
   await orchard.open("tasks/t-late");
   await go(page).click();
+  await expect(stop(page)).toBeVisible();
   mock.previewIs("open");
   await expect(link(page)).toBeVisible();
   // Also while a picture that one of these taps opened covers the page.
@@ -353,6 +355,7 @@ test("the page takes the link away before the Host has noticed that nobody waits
   await orchard.open("tasks/t-late?phase=t-late-build");
   const [phase] = mock.phase("t-late-build");
   await go(page).click();
+  await expect(stop(page)).toBeVisible();
   mock.previewIs("open");
   await expect(link(page)).toBeVisible();
   const first = phase.result!;

@@ -168,12 +168,16 @@ const endedWord: Record<NonNullable<Run["ending"]>, string> = {
  */
 export const isStopping = ({ ending, closing }: Run) => ending === "stopped" && closing === true;
 
+/** Whether something went wrong. A plan that is used up is no failure of the work. */
+export const hasFailed = ({ ending, atLimit }: Run) => ending === "failed" && !atLimit;
+
 /** Completes "The last worker …". */
-export const howItEnded = (run: Run) => (isStopping(run) ? "was told to stop" : run.ending ? endedWord[run.ending] : "ended");
+export const howItEnded = (run: Run) => (isStopping(run) ? "was told to stop" : run.atLimit ? "reached the limit of its account" : run.ending ? endedWord[run.ending] : "ended");
 
 export function runWord(run: Run): string {
   if (!run.endedAt) return "Working now";
   if (isStopping(run)) return "Told to stop";
+  if (run.atLimit) return "Reached the limit of its account";
   return run.ending ? endingWord[run.ending] : "Ended";
 }
 

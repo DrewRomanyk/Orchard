@@ -137,12 +137,19 @@ fn rest(events: &Receiver<Event>) -> (Vec<(LineKind, String)>, Ended) {
 }
 
 fn until(events: &Receiver<Event>, text: &str) {
+    if let Err(ended) = reaches(events, text) {
+        panic!("Ended early: {ended:?}");
+    }
+}
+
+/// Or how it ended before that.
+fn reaches(events: &Receiver<Event>, text: &str) -> Result<(), Ended> {
     loop {
         match events
             .recv_timeout(20 * SECOND)
             .expect("The line did not arrive")
         {
-            Event::Line(line) if line.text.contains(text) => return,
+            Event::Line(line) if line.text.contains(text) => return Ok(()),
             Event::Line(_)
             | Event::Sign
             | Event::Answered(_)
@@ -150,7 +157,7 @@ fn until(events: &Receiver<Event>, text: &str) {
             | Event::AsksFor(_)
             | Event::Heard(_)
             | Event::Shortened => {}
-            Event::Ended(ended) => panic!("Ended early: {ended:?}"),
+            Event::Ended(ended) => return Err(ended),
         }
     }
 }
@@ -1022,4 +1029,44 @@ fn a_test_keeps_its_program_when_cargo_replaces_it() {
     assert!(!ended.exists());
     let (_, _another) = own_program::folder(&all).unwrap();
     assert!(used.exists());
+}
+
+/// Other threads start programs all the time meanwhile, and each of them has open what this process
+/// has open, until it runs. A long `PATH` makes that last, and a long text makes the writing last.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_program_that_a_test_wrote_starts_also_while_others_start() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use common::written_program::write_program;
+
+    /// Also if this test fails, or the others would go on for ever.
+    struct Enough<'a>(&'a AtomicBool);
+    impl Drop for Enough<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("program");
+    let text = format!("#!/bin/sh\nexit 0\n{}", "#".repeat(4 << 20));
+    let path = "/none:".repeat(15_000) + "/usr/bin:/bin";
+    let enough = AtomicBool::new(false);
+    std::thread::scope(|all| {
+        let _enough = Enough(&enough);
+        for _ in 0..4 {
+            all.spawn(|| {
+                while !enough.load(Ordering::Relaxed) {
+                    let started = Command::new("true").env("PATH", &path).status();
+                    assert!(started.unwrap().success());
+                }
+            });
+        }
+        for _ in 0..20 {
+            write_program(&program, &text);
+            let started = Command::new(&program).status();
+            assert!(started.expect("it starts").success());
+        }
+    });
 }
