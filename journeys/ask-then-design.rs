@@ -352,6 +352,37 @@ fn a_crash_loses_and_doubles_nothing() {
 }
 
 /// The agent ends without a design, and the owner has every way on.
+/// The whole Host lets it go on by itself, as the owner chose for the limit of its account. Nothing is
+/// approved then, so it has to know the yes to the brief.
+#[test]
+fn a_designer_goes_on_after_the_limit_of_its_account() {
+    let (place, orchard, id) = begin(&format!(
+        "== run 1\ncall get_brief {{}}\nlimit 3600\n== run 2\n{THEN_DESIGNS}"
+    ));
+    let choice = json!({
+        "requestId": new_id(), "number": 0, "holds": false,
+        "then": { "step": "reset", "accountId": STAND_IN },
+    });
+    orchard.tap("/api/accounts/stand-in/at-limit", &choice);
+    let (path, body) = accept(&orchard, &orchard.task(&id), true);
+    orchard.tap(&path, &body);
+    let task = orchard.until(&id, DESIGNS, |one| {
+        one["status"] == "stopped" && one.get("handoffBlocked").is_none()
+    });
+    let next = &phase(&task, DESIGNS)["afterLimit"];
+    assert_eq!(next["next"], "goes_on", "{task:#}");
+    place.sql(
+        "UPDATE runs SET limited_until=limited_until-7200,
+        ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-2 hours') WHERE limited_until>0",
+    );
+    // Orchard looks at every change for what may start.
+    orchard.add_task(text(&task["projectId"]), "Wakes it");
+    let done = orchard.until_status(&id, DESIGNS, "done");
+    assert_eq!((ran(&done, DESIGNS), ran(&done, BUILDS)), (2, 0));
+    assert_eq!(phase(&done, BUILDS)["status"], "blocked");
+    orchard.stop();
+}
+
 #[test]
 fn a_designer_that_fails_leaves_the_owner_every_way_on() {
     let (place, orchard, id) = begin("call get_brief {}\ncrash 3");

@@ -13,16 +13,22 @@ pub struct WhatIsLeft {
     pub limits: Vec<LeftOf>,
     /// It said something else that can matter, and Orchard does not know what that means.
     pub more: bool,
+    /// The same, but only what could be yet another limit. That one was reached is none.
+    pub unsure: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeftOf {
     /// The models that share this limit, in the tool's words. `None` if the tool makes no groups.
     pub of: Option<String>,
+    /// Its place among the groups. Two of them can have the same words.
+    pub group: usize,
     /// Such as "Weekly".
     pub name: String,
     /// In whole percent, rounded down.
     pub left: u8,
+    /// Nothing at all is left, while `left` is also 0 for a last half percent.
+    pub used_up: bool,
     /// In minutes from one start to the next. `None` if the tool does not say.
     pub lasts: Option<u32>,
     /// Seconds since 1970, UTC. `None` if the tool does not say.
@@ -36,10 +42,30 @@ pub const LIMIT: Duration = Duration::from_secs(19);
 const MOST: usize = 30;
 
 impl WhatIsLeft {
-    fn new(mut limits: Vec<LeftOf>, more: bool) -> Option<Self> {
-        let more = more || limits.len() > MOST;
+    fn new(mut limits: Vec<LeftOf>, unsure: bool, reached: bool) -> Option<Self> {
+        let unsure = unsure || limits.len() > MOST;
         limits.truncate(MOST);
-        (!limits.is_empty()).then_some(Self { limits, more })
+        (!limits.is_empty()).then_some(Self {
+            limits,
+            more: unsure || reached,
+            unsure,
+        })
+    }
+
+    /// When work can go on after a run hit a limit a moment before this was read. `None` if nothing here
+    /// is used up, if one that is does not say when it resets, and if they are for different models or
+    /// there can be another limit, because then nobody knows which of them it was.
+    pub fn resets_after(&self, now: i64) -> Option<i64> {
+        if self.unsure {
+            return None;
+        }
+        let used_up: Vec<_> = self.limits.iter().filter(|one| one.used_up).collect();
+        let first = used_up.first()?;
+        if used_up.iter().any(|one| one.group != first.group) {
+            return None;
+        }
+        let resets = used_up.iter().map(|one| one.resets.filter(|at| *at > now));
+        resets.collect::<Option<Vec<_>>>()?.into_iter().max()
     }
 }
 
@@ -53,7 +79,7 @@ pub fn of_antigravity(out: &str) -> Option<WhatIsLeft> {
     let data = said.pointer("/command/data")?.as_object()?;
     let mut more = has_others(data, &["description", "groups"]);
     let mut limits = Vec::new();
-    for group in data.get("groups")?.as_array()? {
+    for (place, group) in data.get("groups")?.as_array()?.iter().enumerate() {
         let group = group.as_object()?;
         more |= has_others(group, &["name", "description", "buckets"]);
         let of = Some(words(group.get("name"))?);
@@ -79,10 +105,13 @@ pub fn of_antigravity(out: &str) -> Option<WhatIsLeft> {
                     continue;
                 }
             };
+            let share = share.as_f64()? * 100.0;
             limits.push(LeftOf {
                 of: of.clone(),
+                group: place,
                 name,
-                left: percent(share.as_f64()? * 100.0)?,
+                left: percent(share)?,
+                used_up: share <= 0.0,
                 lasts: known,
                 resets: limit
                     .get("reset_time")
@@ -91,7 +120,7 @@ pub fn of_antigravity(out: &str) -> Option<WhatIsLeft> {
             });
         }
     }
-    WhatIsLeft::new(limits, more)
+    WhatIsLeft::new(limits, more, false)
 }
 
 /// From the answer of its app server to `account/rateLimits/read`. `None` as above.
@@ -107,7 +136,8 @@ pub fn of_codex(answer: &Value) -> Option<WhatIsLeft> {
     ];
     // It can forbid the use for reasons that no share shows.
     let forbidden = answer.get("ordinaryUsageAllowed") == Some(&Value::Bool(false));
-    let mut more = has_others(answer, &known) || forbidden;
+    let mut more = has_others(answer, &known);
+    let mut reached = forbidden;
     let groups: Vec<_> = match answer.get("rateLimitsByLimitId") {
         Some(Value::Object(groups)) if !groups.is_empty() => {
             groups.iter().map(|(id, group)| (&**id, group)).collect()
@@ -118,7 +148,7 @@ pub fn of_codex(answer: &Value) -> Option<WhatIsLeft> {
     };
     let is_alone = groups.len() == 1;
     let mut limits = Vec::new();
-    for (id, group) in groups {
+    for (place, (id, group)) in groups.into_iter().enumerate() {
         let group = group.as_object()?;
         let known = [
             "limitId",
@@ -135,9 +165,14 @@ pub fn of_codex(answer: &Value) -> Option<WhatIsLeft> {
         let is_there = |field: &str| group.get(field).is_some_and(|value| !value.is_null());
         more |= has_others(group, &known)
             || is_there("individualLimit")
-            || is_there("rateLimitReachedType")
             || !(is_there("primary") || is_there("secondary"))
             || group.get("spendControlReached") == Some(&Value::Bool(true));
+        if is_there("rateLimitReachedType") {
+            reached = true;
+            // Every other value is about credits or about the limit of a whole company.
+            let which = group.get("rateLimitReachedType").and_then(Value::as_str);
+            more |= which != Some("rate_limit_reached");
+        }
         let id = Some(one_line(id, 80)).filter(|id| !is_alone && !id.is_empty());
         let of = words(group.get("limitName")).or(id);
         for window in ["primary", "secondary"] {
@@ -150,10 +185,13 @@ pub fn of_codex(answer: &Value) -> Option<WhatIsLeft> {
             let lasts = window.get("windowDurationMins").and_then(Value::as_i64);
             let lasts = lasts.and_then(|minutes| u32::try_from(minutes).ok());
             let lasts = lasts.filter(|minutes| *minutes > 0);
+            let share = 100.0 - window.get("usedPercent")?.as_f64()?;
             limits.push(LeftOf {
                 of: of.clone(),
+                group: place,
                 name: lasting(lasts),
-                left: percent(100.0 - window.get("usedPercent")?.as_f64()?)?,
+                left: percent(share)?,
+                used_up: share <= 0.0,
                 lasts,
                 resets: window
                     .get("resetsAt")
@@ -162,7 +200,7 @@ pub fn of_codex(answer: &Value) -> Option<WhatIsLeft> {
             });
         }
     }
-    WhatIsLeft::new(limits, more)
+    WhatIsLeft::new(limits, more, reached)
 }
 
 /// The end of the year 9999.
@@ -450,6 +488,97 @@ mod tests {
             let found = of_codex(&codex_answer(&json!({ "codex": group }))).unwrap();
             assert_eq!(short(&found)[0], "-: Limit 88 - 1800000000");
         }
+    }
+
+    #[test]
+    fn a_limit_that_is_used_up_says_when_work_can_go_on() {
+        let one = |of: &str, left, resets| LeftOf {
+            of: (!of.is_empty()).then(|| of.into()),
+            group: usize::from(of == "B"),
+            name: "Weekly".into(),
+            left,
+            used_up: left == 0,
+            lasts: None,
+            resets,
+        };
+        let read = |limits: &[LeftOf], unsure| WhatIsLeft {
+            limits: limits.to_vec(),
+            more: true,
+            unsure,
+        };
+        let at = |limits: &[LeftOf]| read(limits, false).resets_after(100);
+        assert_eq!(at(&[one("", 0, Some(101)), one("", 40, None)]), Some(101));
+        // Both have to be over.
+        assert_eq!(
+            at(&[one("A", 0, Some(300)), one("A", 0, Some(200))]),
+            Some(300)
+        );
+        assert_eq!(
+            at(&[one("A", 0, Some(300)), one("B", 1, Some(400))]),
+            Some(300)
+        );
+        for unknown in [
+            vec![one("", 1, Some(200))],
+            vec![one("", 0, None)],
+            vec![one("", 0, Some(100))],
+            vec![one("A", 0, Some(300)), one("A", 0, None)],
+            vec![one("A", 0, Some(300)), one("A", 0, Some(99))],
+            vec![one("A", 0, Some(300)), one("B", 0, Some(300))],
+        ] {
+            assert_eq!(at(&unknown), None, "{unknown:?}");
+        }
+        // It can be the limit that this one does not know.
+        let known = one("", 0, Some(101));
+        assert_eq!(read(&[known], true).resets_after(100), None);
+    }
+
+    /// The last half percent is no limit that a run reached, and what Orchard cannot read could be one.
+    #[test]
+    fn only_a_limit_that_is_read_whole_says_when() {
+        let codex = |used: f64, field: &str, value: Value| {
+            let mut group = codex_group(&json!(used));
+            group[field] = value;
+            let found = of_codex(&codex_answer(&json!({ "codex": group }))).unwrap();
+            (found.limits[0].left, found.resets_after(100), found.more)
+        };
+        let resets = Some(1_800_000_000);
+        let reached = "rateLimitReachedType";
+        assert_eq!(codex(100.0, reached, json!(null)), (0, resets, false));
+        let plain = json!("rate_limit_reached");
+        assert_eq!(codex(100.0, reached, plain), (0, resets, true));
+        assert_eq!(codex(99.6, reached, json!(null)), (0, None, false));
+        for (field, value) in [
+            (reached, json!("workspace_owner_credits_depleted")),
+            ("individualLimit", json!({ "limit": "1" })),
+            ("spendControlReached", json!(true)),
+            ("later", json!(1)),
+        ] {
+            assert_eq!(codex(100.0, field, value), (0, None, true), "{field}");
+        }
+        let google = |share, name: &str| {
+            let mut group = json!({ "name": "A", "buckets": [weekly(&json!(share))] });
+            group[name] = json!("made-up");
+            agy(&json!([group])).unwrap().resets_after(100)
+        };
+        assert_eq!(google(0.0, "description"), Some(1_798_508_542));
+        assert_eq!(google(0.004, "description"), None);
+        assert_eq!(google(0.0, "later"), None);
+        // Two groups with the same words are still two.
+        let twin = |resets: i64| {
+            let mut group = codex_group(&json!(100.0));
+            group["limitName"] = json!("Same");
+            group["primary"]["resetsAt"] = json!(resets);
+            group
+        };
+        let groups = json!({ "a": twin(1_800_000_000), "b": twin(1_800_009_000) });
+        assert_eq!(
+            of_codex(&codex_answer(&groups)).unwrap().resets_after(100),
+            None
+        );
+        let bucket = weekly(&json!(0.0));
+        let twins =
+            json!([{ "name": "A", "buckets": [bucket] }, { "name": "A", "buckets": [bucket] }]);
+        assert_eq!(agy(&twins).unwrap().resets_after(100), None);
     }
 
     #[test]

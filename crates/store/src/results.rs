@@ -318,7 +318,7 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         }
-        close_run(&mut tx, worker, Ending::Finished, "", None).await?;
+        close_run(&mut tx, worker, Ending::Finished).await?;
         tx.commit().await?;
         Ok(Finished::Proposed(id))
     }

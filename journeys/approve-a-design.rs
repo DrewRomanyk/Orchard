@@ -8,6 +8,7 @@ use std::{os::unix::process::ExitStatusExt, path::Path};
 
 use desk::*;
 use orchard_core::{
+    limit::Step,
     phase::{Blocker, Status},
     point::Stage,
     question::Kind,
@@ -15,9 +16,9 @@ use orchard_core::{
 };
 use orchard_store::{
     AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, Designed, Ending, Finding,
-    FindingAnswer, Finished, Handed, NewPhase, NewTask, Optional, Order, Part, PauseShown,
-    Published, Refusal, Saving, Shown, StartsByItself, StartsShown, Store, Tap, Tapped, TaskView,
-    Undoes, Weight, Wording, Worker,
+    FindingAnswer, Finished, Handed, KnownAs, NewLimitChoice, NewPhase, NewTask, NextAfterLimit,
+    Optional, Order, Part, PauseShown, Published, Refusal, Saving, Shown, StartsByItself,
+    StartsShown, Store, Tap, Tapped, TaskView, Undoes, Weight, WhyAsks, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -344,6 +345,15 @@ async fn nobody_builds_because_a_brief_was_accepted() -> Result<()> {
     let designs = work.begins(DESIGN).await?;
     assert_eq!(designs, no(NOT_APPROVED), "nobody accepted the brief");
     work.is_never_built().await?;
+    let designer = work.id(DESIGN).await?;
+    work.never(
+        &format!(
+            "INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
+            VALUES ('home','{designer}',1,'active',0,0)"
+        ),
+        "the brief of this task is not accepted",
+    )
+    .await;
 
     done(work.accepts(tap(), &[]).await?);
     assert_eq!(work.status(DESIGN).await?, Status::Ready);
@@ -570,6 +580,83 @@ async fn an_agent_that_fails_or_ends_without_a_design_is_no_dead_end() -> Result
     assert_eq!(wrote, [true, false]);
     done(work.approves(tap(), 3).await?);
     assert_eq!(work.status(BUILD).await?, Status::Ready);
+    Ok(())
+}
+
+/// The owner lets this account go on after its reset. `with` happens between the limit and the reset, and
+/// then they see what follows.
+async fn after_the_limit_of_a_designer(work: &Work, with: Option<&str>) -> Result<NextAfterLimit> {
+    let store = &work.desk.store;
+    let known = KnownAs {
+        own: Some("drew"),
+        onto: Some("drew"),
+    };
+    let reset = NewLimitChoice {
+        step: Step::Reset,
+        onto: "codex",
+        asks: &Asks::NOTHING,
+        person: Some("drew"),
+        onto_person: Some("drew"),
+        known,
+    };
+    let raw = &work.desk.raw;
+    let balanced = sqlx::query("UPDATE accounts SET balanced=1");
+    balanced.execute(raw).await?;
+    let never = StartsShown::default();
+    done(
+        store
+            .choose_at_limit(tap(), "codex", never, Some(reset))
+            .await?,
+    );
+    let designer = done(work.desk.start(&work.task, DESIGN).await?);
+    store.runs_for(&designer.worker, "drew").await?;
+    // What it wrote itself is no other brief.
+    work.designs(&designer, 1, "v1").await?;
+    let soon = sqlx::query_scalar("SELECT unixepoch()+1800");
+    let soon: i64 = soon.fetch_one(raw).await?;
+    store
+        .end_run(&designer.worker, Ending::Failed, "Limit", Some(soon))
+        .await?;
+    store.confirm_stopped(&designer.worker).await?;
+    if let Some(text) = with {
+        done(store.revise(tap(), &work.task, text, 2).await?);
+    }
+    let later = sqlx::query(
+        "UPDATE runs SET limited_until=limited_until-7200,
+        ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-2 hours')",
+    );
+    later.execute(raw).await?;
+    let after = work.view().await?.summary.phases[DESIGN]
+        .after_limit
+        .clone();
+    Ok(after.unwrap().next)
+}
+
+/// No design is approved then, so it goes on for the yes to its brief, and only for that one.
+#[tokio::test]
+async fn a_designer_at_its_limit_goes_on_for_the_same_brief() -> Result<()> {
+    let work = Work::accepted().await?;
+    let next = after_the_limit_of_a_designer(&work, None).await?;
+    assert!(matches!(next, NextAfterLimit::GoesOn(_)), "{next:?}");
+    let store = &work.desk.store;
+    let ready = store.to_go_on("home").await?;
+    assert_eq!(ready.len(), 1);
+    let order = |publication| Order {
+        publication,
+        ..order()
+    };
+    let known = ready[0].known.as_deref();
+    let wrong = store.go_on_after_limit("home", &ready[0], order(0), known);
+    assert_eq!(wrong.await?, Err(Refusal::Outdated));
+    let started = store.go_on_after_limit("home", &ready[0], order(1), known);
+    let worker = started.await?.expect("it may go on").worker;
+    assert_eq!(worker.generation, 2);
+    work.is_never_built().await?;
+
+    let work = Work::accepted().await?;
+    let next = after_the_limit_of_a_designer(&work, Some("Another brief")).await?;
+    assert_eq!(next, NextAfterLimit::Asks(WhyAsks::Changed));
+    assert_eq!(work.desk.store.to_go_on("home").await?, []);
     Ok(())
 }
 
@@ -850,6 +937,46 @@ async fn a_design_stays_with_the_brief_it_was_written_for() -> Result<()> {
     Ok(())
 }
 
+/// Somebody writes the next version while it is read, and others merge something before it is built.
+#[tokio::test]
+async fn a_review_is_about_one_version_and_building_begins_at_its_own_commit() -> Result<()> {
+    let steps = [
+        ("Draft the design", true, false),
+        ("Review the design", true, true),
+        ("Implement", false, false),
+    ];
+    let work = Work::of(&steps, &[], &[]).await?;
+    let store = &work.desk.store;
+    let raw = &work.desk.raw;
+    done(work.accepts(tap(), &[]).await?);
+    let designer = done(work.desk.start(&work.task, 0).await?);
+    work.designs(&designer, 1, "v1").await?;
+    work.hands_in(&designer).await?;
+    let reviewer = done(work.desk.start(&work.task, 1).await?);
+    done(store.revise_design(tap(), &work.task, "v2", 2).await?);
+    let clear = store.finish(&reviewer.worker, saving(0), "", &[], Some(Word::Clear));
+    assert!(matches!(clear.await?, Finished::Proposed(_)));
+    store.confirm_stopped(&reviewer.worker).await?;
+    let about: Vec<i64> = sqlx::query_scalar("SELECT revision FROM design_reviews")
+        .fetch_all(raw)
+        .await?;
+    assert_eq!(about, [2]);
+
+    done(work.approves(tap(), 3).await?);
+    let build = work.id(2).await?;
+    done(
+        store
+            .start(tap(), &build, "newer", &[], &[], order())
+            .await?,
+    );
+    let began: String = sqlx::query_scalar("SELECT task_began FROM phase_facts WHERE phase=?")
+        .bind(&build)
+        .fetch_one(raw)
+        .await?;
+    assert_eq!(began, "newer");
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_database_keeps_brief_design_and_task_apart() -> Result<()> {
     let work = Work::designed().await?;
@@ -871,6 +998,15 @@ async fn the_database_keeps_brief_design_and_task_apart() -> Result<()> {
         work.never(&change, "only an agent of its own task").await;
     }
 
+    // The brief has one yes, and no design is approved.
+    for (yes, designs) in [(2, 1), (1, 0)] {
+        let change = format!(
+            "INSERT INTO beforehand(space,task,at,by,account,publication,revision,plan,designs)
+            VALUES ('home','TASK',1,'drew','codex',{yes},1,0,{designs})"
+        );
+        work.never(&change, "without the yes that it comes with")
+            .await;
+    }
     sqlx::query(
         "INSERT INTO beforehand(space,task,at,by,account,publication,revision,plan,designs)
         VALUES ('home',?1,1,'drew','codex',1,1,0,1), ('home',?2,1,'drew','codex',1,1,0,0)",
@@ -949,7 +1085,7 @@ async fn task_at_work(desk: &Desk) -> Result<String> {
 /// The last number that a start was given in the older data. The rows of the newest ones are gone.
 const LAST_START: i64 = 40;
 
-/// `beforehand` as every Orchard before number 70 had it.
+/// `beforehand` as every Orchard before number 71 had it.
 async fn with_older_starts(file: &Path, made: &str, index: &str, number: i64) -> Result<()> {
     let table = made.lines().filter(|line| !line.contains("designs"));
     let table = table

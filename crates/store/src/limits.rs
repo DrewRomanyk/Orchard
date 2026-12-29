@@ -1,0 +1,900 @@
+//! What the owner chose for the time when an account reaches its limit, and what follows after a run on
+//! a task that ended there. See [`orchard_core::limit`].
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use orchard_core::{
+    Disposition, Pace, Trigger,
+    handoff::{Asker, Blocked},
+    limit::{
+        Account, Asks as AsksOwner, Ended, Over, RESETS, Starts, Step, after, backup, may_choose,
+        starts,
+    },
+    phase::Status,
+};
+use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
+
+use crate::{
+    Store,
+    beforehand::StartsShown,
+    board::tick,
+    commands::{Refusal, Tap, Tapped, Touches},
+    pauses::{For, pace},
+    projects::{budget_named, kind_named, stored_policy},
+    read::limits,
+    values::{PhaseFacts, json},
+    workers::{Asks, Handed, Next, Order, Worker, hand_over, startable},
+};
+
+/// What the owner allows from now on. Everything in it was on screen.
+#[derive(Clone, Copy, Debug)]
+pub struct NewLimitChoice<'a> {
+    pub step: Step,
+    /// Where it goes on: the account itself, or the backup.
+    pub onto: &'a str,
+    pub asks: &'a Asks,
+    /// Who is signed in to each of the two, see [`crate::ByItself::signed_in`].
+    pub person: Option<&'a str>,
+    pub onto_person: Option<&'a str>,
+    /// The same, right after both tools were asked for it.
+    pub known: KnownAs<&'a str>,
+}
+
+/// Who is signed in to the account that reached its limit, and where the work goes on, as far as their
+/// tools say it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KnownAs<T> {
+    pub own: Option<T>,
+    pub onto: Option<T>,
+}
+
+impl KnownAs<String> {
+    pub fn as_deref(&self) -> KnownAs<&str> {
+        KnownAs {
+            own: self.own.as_deref(),
+            onto: self.onto.as_deref(),
+        }
+    }
+}
+
+/// The limit that a run ended at.
+#[derive(Clone, Copy, Debug)]
+pub struct ReachedLimit {
+    /// When it resets, in Unix seconds, or [`crate::NO_RESET`].
+    pub until: i64,
+    pub end: AtEnd,
+}
+
+/// What held when the agent of a run ended. Its end can be written down much later, and nothing that the
+/// owner allows or changes until then counts for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AtEnd {
+    /// What they chose for the limit of its account.
+    pub choice: Option<i64>,
+    /// The version of its task's plan.
+    pub plan: i64,
+    /// In Unix milliseconds, to compare with a reset.
+    pub at: i64,
+    /// The last time of the one clock before it. Whatever the owner taps after this has a later one, also
+    /// if the computer's clock is set back.
+    pub order: i64,
+}
+
+/// What the owner agreed to about a run that a choice for a limit started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgreedAtLimit {
+    pub choice: i64,
+    /// Who was signed in there, see [`KnownAs::onto`].
+    pub known: Option<String>,
+    pub ended: Option<Over>,
+}
+
+/// The newest one of an account, also if it counts no more.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LimitChoiceView {
+    pub number: i64,
+    pub step: Step,
+    pub onto: String,
+    pub asks: Asks,
+    pub person: Option<String>,
+    pub onto_person: Option<String>,
+    /// In Unix milliseconds.
+    pub at: i64,
+    pub by: String,
+    pub ended: Option<Over>,
+}
+
+/// What follows after the newest run of a phase, if that ended at a limit while a choice held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AfterLimitView {
+    pub generation: i64,
+    pub step: Step,
+    /// Where it goes on, or would have.
+    pub account: String,
+    pub asks: Asks,
+    pub next: NextAfterLimit,
+    /// Nobody said when a limit resets that it waits for, so the moment in `next` is only the earliest one.
+    pub guessed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NextAfterLimit {
+    /// By itself, not before this moment in Unix seconds. 0 is now.
+    GoesOn(i64),
+    /// The owner taps there.
+    Taps,
+    Asks(WhyAsks),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WhyAsks {
+    /// They tapped "Ask me instead".
+    Wanted,
+    Over(Over),
+    Rule(AsksOwner),
+    /// The design, the task or the work before this step is another one since.
+    Changed,
+}
+
+/// A phase that goes on by itself after a limit, at once or at a moment that is still to come.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToGoOn {
+    pub task: String,
+    pub phase: String,
+    /// The run that ended at the limit.
+    pub generation: i64,
+    pub choice: i64,
+    pub step: Step,
+    /// The one that reached its limit.
+    pub own: String,
+    /// Where it goes on.
+    pub account: String,
+    pub asks: Asks,
+    /// Who was signed in to the two when the owner chose this.
+    pub known: KnownAs<String>,
+    /// See [`NextAfterLimit::GoesOn`].
+    pub at: i64,
+    /// That moment is still to come.
+    pub waits: bool,
+}
+
+/// A tool can round its time down, so the first moments after it can still be too early.
+pub(crate) const SETTLES: i64 = 60;
+
+impl Store {
+    /// The owner chooses what follows at the limit of this account, or with `None` that they are asked.
+    /// `shown` is the choice that was on screen. It counts for runs that end after this.
+    pub async fn choose_at_limit(
+        &self,
+        tap: Tap<'_>,
+        account: &str,
+        shown: StartsShown,
+        new: Option<NewLimitChoice<'_>>,
+    ) -> Result<Tapped<()>> {
+        let told = new.map(|new| {
+            let who = (new.person, new.onto_person);
+            (new.step.name(), new.onto, new.asks, who)
+        });
+        let what = json(&("at limit", account, (shown.number, shown.holds), told));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
+            return Ok(earlier.into());
+        }
+        let Some(from) = read_account(&mut tx, tap.space, account).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let newest = choices(&mut tx, tap.space).await?.remove(account);
+        let now = newest.map_or(StartsShown::default(), |one| StartsShown {
+            number: one.number,
+            holds: one.ended.is_none(),
+        });
+        if now != shown {
+            return Ok(Refusal::Outdated.into());
+        }
+        let ended = sqlx::query(
+            "UPDATE limit_choices SET ended='taken_back' WHERE number=? AND ended IS NULL",
+        );
+        ended.bind(now.number).execute(&mut *tx).await?;
+        if let Some(new) = new {
+            if may_choose(from).is_err() {
+                return Ok(Refusal::Handoff(Blocked::Denied).into());
+            }
+            let fits = match new.step {
+                Step::Backup => {
+                    let Some(to) = read_account(&mut tx, tap.space, new.onto).await? else {
+                        return Ok(Refusal::Missing.into());
+                    };
+                    new.onto != account && backup(from, to).is_ok()
+                }
+                Step::Lighter => new.onto == account && new.asks.model.is_some(),
+                Step::Reset => new.onto == account && *new.asks == Asks::NOTHING,
+            };
+            if !fits {
+                return Ok(Refusal::Handoff(Blocked::Denied).into());
+            }
+            let at = tick(&mut tx).await?;
+            sqlx::query(
+                "INSERT INTO limit_choices(space,account,step,onto,model,effort,person,onto_person,
+                    known_as,onto_known_as,at,by)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            )
+            .bind(tap.space)
+            .bind(account)
+            .bind(new.step.name())
+            .bind(new.onto)
+            .bind(&new.asks.model)
+            .bind(&new.asks.effort)
+            .bind(new.person)
+            .bind(new.onto_person)
+            .bind(new.known.own)
+            .bind(new.known.onto)
+            .bind(at)
+            .bind(tap.owner)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tap.record(&mut tx, &what, account, None).await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// What holds now for a run whose agent ends at this moment.
+    pub async fn at_the_end(&self, worker: &Worker) -> Result<AtEnd> {
+        let (choice, plan, at, order) = sqlx::query_as(
+            "SELECT (SELECT number FROM limit_choices c WHERE c.space=r.space AND c.account=r.account
+                    AND c.ended IS NULL),
+                coalesce((SELECT version FROM plans v JOIN phases p USING(space,task)
+                    WHERE p.space=r.space AND p.id=r.phase), 0),
+                CAST(unixepoch('subsec')*1000 AS INTEGER), coalesce((SELECT last FROM clock), 0)
+            FROM runs r WHERE r.space=? AND r.phase=? AND r.generation=?",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_one(&self.0)
+        .await?;
+        Ok(AtEnd {
+            choice,
+            plan,
+            at,
+            order,
+        })
+    }
+
+    /// If the owner's choice for a limit started this run.
+    pub async fn agreed_at_limit(&self, worker: &Worker) -> Result<Option<AgreedAtLimit>> {
+        let row = sqlx::query(
+            "SELECT c.number, c.onto_known_as, c.ended FROM after_limits a
+            JOIN limit_choices c ON c.number=a.choice
+            WHERE a.space=? AND a.phase=? AND a.next=?",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .fetch_optional(&self.0)
+        .await?;
+        let read = |row: SqliteRow| {
+            Ok(AgreedAtLimit {
+                choice: row.try_get("number")?,
+                known: row.try_get("onto_known_as")?,
+                ended: over_of(&row)?,
+            })
+        };
+        row.map(read).transpose()
+    }
+
+    /// Something that the owner agreed to is not so any more, so this choice counts no more.
+    pub async fn limit_choice_is_over(&self, choice: i64, why: Over) -> Result<()> {
+        let mut tx = self.write().await?;
+        end(&mut tx, choice, why).await?;
+        tx.commit().await
+    }
+
+    /// The tool of this run's account said who is signed in when it was asked for it. The same as
+    /// [`Store::runs_for`], for the tools that say it only then.
+    pub async fn runs_known_as(&self, worker: &Worker, known: &str) -> Result<()> {
+        let mut tx = self.write().await?;
+        sqlx::query(
+            "UPDATE limit_choices SET ended='person' WHERE space=?1 AND ended IS NULL AND EXISTS
+                (SELECT 1 FROM runs r WHERE r.space=?1 AND r.phase=?2 AND r.generation=?3
+                AND (r.account=limit_choices.account AND limit_choices.known_as IS NOT ?4
+                    OR r.account=limit_choices.onto AND limit_choices.onto_known_as IS NOT ?4))",
+        )
+        .bind(&worker.space)
+        .bind(&worker.phase)
+        .bind(worker.generation)
+        .bind(known)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await
+    }
+
+    /// The moments after `since` at which a limit resets for work that ended there, or at which such work
+    /// goes on by itself, each with its task. In Unix seconds, the first one first. Nobody else tells the
+    /// Host of them. The limits of all runs on the account count, also of a thread, because the page waits for
+    /// the longest one. A pause changes nothing: an open page says what goes on once it ends.
+    pub async fn moments_after_limits(
+        &self,
+        space: &str,
+        since: i64,
+    ) -> Result<Vec<(i64, String)>> {
+        let mut tx = self.0.begin().await?;
+        let resets: Vec<(i64, String)> = sqlx::query_as(
+            "WITH hits AS (SELECT account, iif(limited_until>0
+                    AND datetime(limited_until,'unixepoch') IS NOT NULL,
+                    limited_until, unixepoch(ended_at)+3600) AS at
+                FROM runs WHERE space=?1 AND limited_until IS NOT NULL)
+            SELECT DISTINCT h.at, p.task FROM hits h
+            JOIN runs r ON r.space=?1 AND r.account=h.account AND r.limited_until IS NOT NULL
+            JOIN phases p ON p.space=r.space AND p.id=r.phase
+            WHERE h.at>?2 AND p.task IS NOT NULL",
+        )
+        .bind(space)
+        .bind(since)
+        .fetch_all(&mut *tx)
+        .await?;
+        let all = read(&mut tx, space, None, None).await?.into_iter();
+        let goes_on = all.filter_map(|one| match one.next() {
+            NextAfterLimit::GoesOn(at) if at > since => Some((at, one.task)),
+            _ => None,
+        });
+        let all: BTreeSet<_> = goes_on.chain(resets).collect();
+        Ok(all.into_iter().collect())
+    }
+
+    /// After this run the owner is asked, whatever they chose for its account.
+    pub async fn ask_after_limit(
+        &self,
+        tap: Tap<'_>,
+        phase: &str,
+        generation: i64,
+    ) -> Result<Tapped<()>> {
+        let what = json(&("ask after limit", phase, generation));
+        let mut tx = self.write().await?;
+        if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
+            return Ok(earlier.into());
+        }
+        let Some(facts) = PhaseFacts::read(&mut tx, tap.space, phase).await? else {
+            return Ok(Refusal::Missing.into());
+        };
+        let asked = sqlx::query(
+            "UPDATE after_limits SET asked_by=? WHERE space=? AND phase=? AND generation=?
+            AND next IS NULL AND asked_by IS NULL AND asks IS NULL",
+        )
+        .bind(tap.owner)
+        .bind(tap.space)
+        .bind(phase)
+        .bind(generation)
+        .execute(&mut *tx)
+        .await?;
+        if asked.rows_affected() == 0 || facts.generation != generation {
+            return Ok(Refusal::Outdated.into());
+        }
+        tap.record(&mut tx, &what, phase, facts.is_for.project())
+            .await?;
+        tx.commit().await?;
+        Ok(Tapped::Done(()))
+    }
+
+    /// The phases that go on by themselves now, because the owner chose that for the limit. The Host
+    /// continues each with [`Store::go_on_after_limit`], which looks at everything again.
+    pub async fn to_go_on(&self, space: &str) -> Result<Vec<ToGoOn>> {
+        let mut tx = self.0.begin().await?;
+        let mut all = due(&mut tx, space, None).await?;
+        all.retain(|one| !one.waits);
+        Ok(all)
+    }
+
+    /// The same phases of this project that wait only for the end of its pause, or for a moment after
+    /// that. The page names them before the tap that ends it.
+    pub async fn goes_on_after_pause(&self, space: &str, project: &str) -> Result<Vec<ToGoOn>> {
+        let mut tx = self.0.begin().await?;
+        let mut all = vec![];
+        for one in due(&mut tx, space, Some(project)).await? {
+            let policy = stored_policy(&mut tx, space, &one.account).await?;
+            let may = policy.map(|policy| policy.evaluate(Trigger::AfterLimit, Pace::Runs));
+            if may == Some(Disposition::EligibleForDispatch) {
+                all.push(one);
+            }
+        }
+        Ok(all)
+    }
+
+    /// Start the run that follows `one`, and mark that as used in the same step. `known` is who is
+    /// signed in to the two accounts now, asked as for the choice.
+    pub async fn go_on_after_limit(
+        &self,
+        space: &str,
+        one: &ToGoOn,
+        order: Order<'_>,
+        known: KnownAs<&str>,
+    ) -> Result<std::result::Result<Handed, Refusal>> {
+        let phase = &*one.phase;
+        let mut tx = self.write().await?;
+        let found = read(&mut tx, space, None, Some(phase)).await?;
+        let Some(row) = found.into_iter().next() else {
+            return Ok(Err(Refusal::Outdated));
+        };
+        let same = (row.generation, row.choice) == (one.generation, one.choice)
+            && (&*row.account, &row.asks) == (order.account, order.asks);
+        if !same {
+            return Ok(Err(Refusal::Outdated));
+        }
+        if pace(&mut tx, space, For::Phase(phase)).await? == Pace::Paused {
+            return Ok(Err(Refusal::Handoff(Blocked::Paused)));
+        }
+        let now = seconds(&mut tx).await?;
+        match row.next() {
+            NextAfterLimit::GoesOn(at) if at <= now => {}
+            _ => return Ok(Err(Refusal::Outdated)),
+        }
+        if row.known.as_deref() != known {
+            end(&mut tx, row.choice, Over::Person).await?;
+            tx.commit().await?;
+            return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
+        }
+        // The other checks are about where it goes on.
+        let own = read_account(&mut tx, space, &row.own).await?;
+        if own.is_none_or(|own| may_choose(own).is_err()) {
+            return Ok(Err(Refusal::Handoff(Blocked::Denied)));
+        }
+        let facts = match startable(&mut tx, space, phase, &order).await? {
+            Ok(facts) => facts,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        // First, because the start asks whether it is such a one.
+        sqlx::query(
+            "UPDATE after_limits SET next=generation+1 WHERE space=? AND phase=? AND generation=?",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(row.generation)
+        .execute(&mut *tx)
+        .await?;
+        let old = Worker {
+            space: space.into(),
+            phase: phase.into(),
+            generation: row.generation,
+        };
+        Ok(
+            match hand_over(&mut tx, &old, Asker::Limit, &order, facts).await? {
+                Next::Handed(handed) => {
+                    tx.commit().await?;
+                    Ok(handed)
+                }
+                Next::Blocked(why) => Err(Refusal::Handoff(why)),
+                Next::NotFenced => Err(Refusal::Outdated),
+                Next::Refused(refusal) => Err(refusal),
+            },
+        )
+    }
+}
+
+async fn seconds(tx: &mut SqliteConnection) -> Result<i64> {
+    sqlx::query_scalar("SELECT unixepoch()").fetch_one(tx).await
+}
+
+async fn end(tx: &mut SqliteConnection, choice: i64, why: Over) -> Result<()> {
+    sqlx::query("UPDATE limit_choices SET ended=? WHERE number=? AND ended IS NULL")
+        .bind(why.name())
+        .bind(choice)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// A run on this account works for `signed_in`. What the owner chose while somebody else was signed in
+/// counts no more, also once that person is back.
+pub(crate) async fn runs_for(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    signed_in: &str,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE limit_choices SET ended='person' WHERE space=?1 AND ended IS NULL AND EXISTS
+            (SELECT 1 FROM runs r WHERE r.space=?1 AND r.phase=?2 AND r.generation=?3
+            AND (r.account=limit_choices.account AND limit_choices.person IS NOT ?4
+                OR r.account=limit_choices.onto AND limit_choices.onto_person IS NOT ?4))",
+    )
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .bind(signed_in)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+async fn read_account(
+    tx: &mut SqliteConnection,
+    space: &str,
+    account: &str,
+) -> Result<Option<Account>> {
+    let row: Option<(String, bool, bool, String, bool)> = sqlx::query_as(
+        "SELECT kind, by_use IS NOT NULL, EXISTS (SELECT 1 FROM plugin_accounts p
+            WHERE p.space=a.space AND p.account=a.id), budget, balanced
+        FROM accounts a WHERE space=? AND id=?",
+    )
+    .bind(space)
+    .bind(account)
+    .fetch_optional(tx)
+    .await?;
+    Ok(row.map(|(kind, by_use, plugin, budget, balanced)| Account {
+        kind: kind_named(&kind),
+        by_use,
+        plugin,
+        budget: budget_named(&budget),
+        balanced,
+    }))
+}
+
+/// The newest choice of each account that ever had one.
+pub(crate) async fn choices(
+    tx: &mut SqliteConnection,
+    space: &str,
+) -> Result<BTreeMap<String, LimitChoiceView>> {
+    let rows = sqlx::query(
+        "SELECT *, model AS asked_model, effort AS asked_effort FROM limit_choices
+        WHERE number IN (SELECT max(number) FROM limit_choices WHERE space=? GROUP BY account)",
+    )
+    .bind(space)
+    .fetch_all(tx)
+    .await?;
+    let read = |row: &SqliteRow| {
+        let one = LimitChoiceView {
+            number: row.try_get("number")?,
+            step: step_of(row, "step")?.expect("the table has a step"),
+            onto: row.try_get("onto")?,
+            asks: Asks::from(row)?,
+            person: row.try_get("person")?,
+            onto_person: row.try_get("onto_person")?,
+            at: row.try_get("at")?,
+            by: row.try_get("by")?,
+            ended: over_of(row)?,
+        };
+        Ok((row.try_get("account")?, one))
+    };
+    rows.iter().map(read).collect()
+}
+
+/// The schema allows no other words. If one appears anyway, the strictest answer holds.
+fn step_of(row: &SqliteRow, column: &str) -> Result<Option<Step>> {
+    let name: Option<&str> = row.try_get(column)?;
+    Ok(name.map(|name| Step::named(name).unwrap_or(Step::Reset)))
+}
+
+fn over_of(row: &SqliteRow) -> Result<Option<Over>> {
+    let name: Option<&str> = row.try_get("ended")?;
+    Ok(name.map(|name| Over::named(name).unwrap_or(Over::TakenBack)))
+}
+
+/// A run ended at the limit of its account. If a choice held there then and still does, write down which
+/// one, and whether it can follow at all. That never changes again: otherwise a phase that said "it asks
+/// you" could start by itself hours later.
+///
+/// A run that went to a lighter model or a backup because of a limit is asked about whatever holds at the
+/// account where it ended, so the choice that sent it there stands beside it.
+pub(crate) async fn reached(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    limit: ReachedLimit,
+) -> Result<()> {
+    let Worker {
+        space,
+        phase,
+        generation,
+    } = worker;
+    let came_by = sqlx::query(
+        "SELECT a.choice, c.step FROM after_limits a JOIN limit_choices c ON c.number=a.choice
+        WHERE a.space=? AND a.phase=? AND a.next=?",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(generation)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (sent_by, came_by) = match came_by {
+        Some(row) => (Some(row.try_get("choice")?), step_of(&row, "step")?),
+        None => (None, None),
+    };
+    let stepped = came_by.is_some_and(|step| step != Step::Reset);
+    let fruitless = fruitless(tx, worker).await?;
+    // Then the owner is asked, and what holds now changes nothing about that.
+    let insists = stepped || fruitless >= RESETS;
+    let choice: Option<i64> = if insists { sent_by } else { limit.end.choice };
+    // A time that no calendar has is none, as for the limit of the account.
+    let row = sqlx::query(
+        "SELECT c.number, c.step, c.onto, c.model, r.asked_model IS c.model OR r.asked_model IS NULL
+                AND EXISTS (SELECT 1 FROM run_models m WHERE m.space=r.space AND m.phase=r.phase
+                    AND m.generation=r.generation AND m.model=c.model) AS had_it,
+            iif(r.limited_until>0 AND datetime(r.limited_until,'unixepoch') IS NOT NULL,
+                r.limited_until, NULL) AS resets
+        FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
+        JOIN limit_choices c ON c.space=r.space AND c.number=?4
+        WHERE r.space=?1 AND r.phase=?2 AND r.generation=?3 AND p.task IS NOT NULL
+        AND r.limited_until IS NOT NULL AND r.ending='failed'
+        AND (?5 OR c.account=r.account AND c.ended IS NULL AND r.signed_in IS c.person)",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(generation)
+    .bind(choice)
+    .bind(insists)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(row) = row else { return Ok(()) };
+    let step = step_of(&row, "step")?.expect("the table has a step");
+    let onto: String = row.try_get("onto")?;
+    let model: Option<String> = row.try_get("model")?;
+    let next_is_limited = match step {
+        Step::Reset => false,
+        Step::Lighter => (busy_model(tx, space, &onto, model.as_deref(), 0).await?).is_some(),
+        Step::Backup => limits(&mut *tx, space, 0).await?.contains_key(&onto),
+    };
+    let asks = after(Ended {
+        step,
+        resets: row.try_get("resets")?,
+        at: limit.end.at / 1000,
+        came_by,
+        fruitless,
+        had_it: step == Step::Lighter && row.try_get("had_it")?,
+        next_is_limited,
+    });
+    sqlx::query(
+        "INSERT INTO after_limits(space,phase,generation,choice,at,plan,asks) VALUES (?,?,?,?,?,?,?)",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(generation)
+    .bind(row.try_get::<i64, _>("number")?)
+    .bind(limit.end.order)
+    .bind(limit.end.plan)
+    .bind(asks.err().map(AsksOwner::name))
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// How many runs in a row, up to this one, went on after a reset and saved nothing.
+async fn fruitless(tx: &mut SqliteConnection, worker: &Worker) -> Result<usize> {
+    let runs: Vec<(bool, bool)> = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM after_limits b JOIN limit_choices m ON m.number=b.choice
+                WHERE b.space=r.space AND b.phase=r.phase AND b.next=r.generation AND m.step='reset'),
+            EXISTS (SELECT 1 FROM saves s WHERE s.space=r.space AND s.phase=r.phase
+                AND s.generation=r.generation)
+        FROM runs r WHERE r.space=? AND r.phase=? AND r.generation<=?
+        ORDER BY r.generation DESC LIMIT 10",
+    )
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .fetch_all(tx)
+    .await?;
+    let in_vain = |(by_reset, saved): &&(bool, bool)| *by_reset && !*saved;
+    Ok(runs.iter().take_while(in_vain).count())
+}
+
+/// Until when runs with this model of the account ended at a limit, or 0. The account itself is at its
+/// limit then anyway. One counts for `more` seconds after its end.
+async fn busy_model(
+    tx: &mut SqliteConnection,
+    space: &str,
+    account: &str,
+    model: Option<&str>,
+    more: i64,
+) -> Result<Option<(i64, bool)>> {
+    let until: Option<(i64, bool)> = sqlx::query_as(
+        "SELECT iif(limited_until>0 AND datetime(limited_until,'unixepoch') IS NOT NULL,
+            limited_until, unixepoch(ended_at)+3600) AS until,
+            limited_until<=0 OR datetime(limited_until,'unixepoch') IS NULL AS guessed
+        FROM runs r WHERE space=?1 AND account=?2 AND limited_until IS NOT NULL
+        -- What the tool took by itself can be the same model.
+        AND (asked_model IS ?3 OR asked_model IS NULL AND EXISTS (SELECT 1 FROM run_models m
+            WHERE m.space=r.space AND m.phase=r.phase AND m.generation=r.generation AND m.model=?3))
+        ORDER BY until DESC, guessed LIMIT 1",
+    )
+    .bind(space)
+    .bind(account)
+    .bind(model)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let now = seconds(tx).await?;
+    Ok(until.filter(|(until, _)| until.saturating_add(more) > now))
+}
+
+/// One row of `after_limits` whose phase had no other worker since.
+struct Waiting {
+    task: String,
+    phase: String,
+    generation: i64,
+    choice: i64,
+    step: Step,
+    own: String,
+    account: String,
+    asks: Asks,
+    known: KnownAs<String>,
+    asked: bool,
+    over: Option<Over>,
+    rule: Option<AsksOwner>,
+    /// The task was dropped since, its design or its plan is another one, a newer design waits for the
+    /// owner, or earlier work was opened again.
+    changed: bool,
+    /// It goes on at a Claude plan.
+    taps: bool,
+    at: i64,
+    guessed: bool,
+}
+
+impl Waiting {
+    fn next(&self) -> NextAfterLimit {
+        let asks = NextAfterLimit::Asks;
+        match (self.over, self.rule) {
+            _ if self.asked => asks(WhyAsks::Wanted),
+            (_, Some(why)) => asks(WhyAsks::Rule(why)),
+            (Some(why), _) => asks(WhyAsks::Over(why)),
+            _ if self.changed => asks(WhyAsks::Changed),
+            _ if self.taps => NextAfterLimit::Taps,
+            _ => NextAfterLimit::GoesOn(self.at),
+        }
+    }
+}
+
+/// All that ended at a limit and that nobody followed yet, of one task, of one phase or of all.
+async fn read(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+    phase: Option<&str>,
+) -> Result<Vec<Waiting>> {
+    let rows = sqlx::query(
+        "SELECT p.task, a.phase, a.generation, a.choice, c.step, c.account AS own, c.onto,
+            c.ended, c.known_as, c.onto_known_as, a.asks,
+            a.asked_by IS NOT NULL AS asked, r.limited_until,
+            iif(c.step='reset', r.asked_model, c.model) AS asked_model,
+            iif(c.step='reset', r.asked_effort, c.effort) AS asked_effort,
+            p.redo_after>=a.generation
+                OR a.plan<>coalesce((SELECT version FROM plans v WHERE v.space=p.space AND v.task=p.task), 0)
+                -- The versions of an agent that designs are no other brief for it.
+                OR (SELECT max(n.number) FROM revisions n WHERE n.space=p.space AND n.task=p.task
+                        AND (p.designs=0 OR NOT EXISTS (SELECT 1 FROM design_versions v
+                            WHERE v.space=n.space AND v.task=n.task AND v.revision=n.number)))
+                    > (SELECT b.revision FROM step_yeses b WHERE b.space=p.space AND b.phase=p.id
+                        ORDER BY b.number DESC LIMIT 1)
+                OR r.publication<>(SELECT max(b.number) FROM step_yeses b
+                    WHERE b.space=p.space AND b.phase=p.id) OR EXISTS (SELECT 1 FROM drops d WHERE d.space=p.space
+                AND d.task=p.task AND d.at>a.at) AS changed
+        FROM after_limits a JOIN limit_choices c ON c.number=a.choice
+        JOIN runs r ON r.space=a.space AND r.phase=a.phase AND r.generation=a.generation
+        JOIN phases p ON p.space=a.space AND p.id=a.phase
+        WHERE a.space=?1 AND a.next IS NULL AND (?2 IS NULL OR p.task=?2)
+        AND (?3 IS NULL OR p.id=?3) AND NOT EXISTS (SELECT 1 FROM workers n
+            WHERE n.space=a.space AND n.phase=a.phase AND n.generation>a.generation)
+        ORDER BY a.at",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(phase)
+    .fetch_all(&mut *tx)
+    .await?;
+    if rows.is_empty() {
+        return Ok(vec![]);
+    }
+    // What was found a moment ago has to settle too.
+    let busy = limits(&mut *tx, space, SETTLES).await?;
+    let mut all = vec![];
+    for row in &rows {
+        let step = step_of(row, "step")?.expect("the table has a step");
+        let account: String = row.try_get("onto")?;
+        let asks = Asks::from(row)?;
+        // Another run can have found a later time, or that the limit is there again.
+        let busy = match step {
+            Step::Lighter => {
+                busy_model(tx, space, &account, asks.model.as_deref(), SETTLES).await?
+            }
+            Step::Reset | Step::Backup => {
+                (busy.get(&account)).map(|limit| (limit.until_at, limit.guessed))
+            }
+        };
+        let (busy, guessed) = busy.unwrap_or_default();
+        let resets = match step {
+            Step::Reset => row.try_get::<Option<i64>, _>("limited_until")?.unwrap_or(0),
+            Step::Lighter | Step::Backup => 0,
+        };
+        let to = read_account(tx, space, &account).await?;
+        let taps = to.is_none_or(|to| starts(to) == Starts::WithATap);
+        let rule: Option<&str> = row.try_get("asks")?;
+        all.push(Waiting {
+            task: row.try_get("task")?,
+            phase: row.try_get("phase")?,
+            generation: row.try_get("generation")?,
+            choice: row.try_get("choice")?,
+            step,
+            own: row.try_get("own")?,
+            account,
+            asks,
+            known: KnownAs {
+                own: row.try_get("known_as")?,
+                onto: row.try_get("onto_known_as")?,
+            },
+            asked: row.try_get("asked")?,
+            over: over_of(row)?,
+            rule: rule.map(|rule| AsksOwner::named(rule).unwrap_or(AsksOwner::NoTime)),
+            changed: row.try_get("changed")?,
+            taps,
+            at: match resets.max(busy) {
+                0 => 0,
+                until => until.saturating_add(SETTLES),
+            },
+            guessed: guessed && busy > resets,
+        });
+    }
+    Ok(all)
+}
+
+/// Everything that goes on by itself, now or later. With `paused` only what the pause of this project
+/// holds, else only what no pause does.
+async fn due(tx: &mut SqliteConnection, space: &str, paused: Option<&str>) -> Result<Vec<ToGoOn>> {
+    let now = seconds(tx).await?;
+    let mut all = vec![];
+    for one in read(tx, space, None, None).await? {
+        let NextAfterLimit::GoesOn(at) = one.next() else {
+            continue;
+        };
+        let held: Option<String> =
+            sqlx::query_scalar("SELECT project FROM held_tasks WHERE space=? AND task=?")
+                .bind(space)
+                .bind(&one.task)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let facts = PhaseFacts::read(tx, space, &one.phase).await?;
+        let rests = facts.is_some_and(|facts| can_follow(facts.status));
+        let touches = Touches::Phase(&one.phase);
+        if held.as_deref() != paused || !rests || touches.refused(tx, space).await?.is_some() {
+            continue;
+        }
+        all.push(ToGoOn {
+            task: one.task,
+            phase: one.phase,
+            generation: one.generation,
+            choice: one.choice,
+            step: one.step,
+            own: one.own,
+            account: one.account,
+            asks: one.asks,
+            known: one.known,
+            at,
+            waits: at > now,
+        });
+    }
+    Ok(all)
+}
+
+fn can_follow(status: Status) -> bool {
+    matches!(status, Status::Stopped | Status::Continue)
+}
+
+/// By phase, for the page. Only [`can_follow`] says whether it still matters there.
+pub(crate) async fn views(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: Option<&str>,
+) -> Result<BTreeMap<String, AfterLimitView>> {
+    let all = read(tx, space, task, None).await?.into_iter();
+    let view = |one: Waiting| {
+        let view = AfterLimitView {
+            generation: one.generation,
+            step: one.step,
+            next: one.next(),
+            guessed: one.guessed,
+            account: one.account,
+            asks: one.asks,
+        };
+        (one.phase, view)
+    };
+    Ok(all.map(view).collect())
+}
+
+/// `status` is the one of its phase.
+pub(crate) fn view(status: Status, view: Option<AfterLimitView>) -> Option<AfterLimitView> {
+    view.filter(|_| can_follow(status))
+}
