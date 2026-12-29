@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { failedGuard, failuresIn, hasNameless, hasPassed, howItEnded, HOWS, isCleared, isGuarding, readKey, saysCause, STEPS, TIMES, titleOf, whatCloses } from "./failed-once.mjs";
+import { failedGuard, failuresIn, hasNameless, hasPassed, howItEnded, HOWS, isNamed, screensOf, isGuarding, readKey, saysCause, STEPS, TIMES, titleOf, whatCloses } from "./failed-once.mjs";
 import { hasFailed, MOST, roundOf, wrongWith } from "./repeat-at-rest.mjs";
 import { AT_GITHUB } from "./what-ran.mjs";
 
@@ -21,7 +21,7 @@ const status = (context, state, minute = 10) => ({ context, state, description: 
 const run = (number, is = "passed", { minute = 20 + number, commit = "b", how = HOWS[0], ...more } = {}) => ({ run_number: number, is, isOurs: true, created_at: at(minute), display_title: titleOf({ commit, how, key: KEY }), html_url: `run/${number}`, ...more });
 /** One failure at `b` on one computer and a pass on the other, repeated at rest. The commits are a, b, c, and so on, in the order of `main`. */
 const hub = (more = {}) => ({
-  unread: () => [], reals: () => [], isEnded: () => false, isClearedIn: () => false, triesOf: () => [at(10)], isAbout: () => true, failures: () => [record("b")], earlier: () => [], causesOf: () => [], hasPassedSince: () => false, isBefore: (one, other) => one <= other,
+  unread: () => [], reals: () => [], isEnded: () => false, isNamedIn: () => false, triesOf: () => [at(10)], isAbout: () => true, failures: () => [record("b")], earlier: () => [], causesOf: () => [], hasPassedSince: () => false, isBefore: (one, other) => one <= other,
   statusesOf: () => [status("Linux", "failure"), status(AT_GITHUB, "success")], testsOf: () => [LINE], repeats: () => [run(1)], howItEnded: one => one.is, ...more,
 });
 /** One that failed again when a check tried it. */
@@ -130,9 +130,18 @@ test("a failure that was more than chance counts too, and one break counts once"
   assert.equal(why(next), "");
   assert.equal(why({ ...next, reals: () => [{ ...nameless, commit: "b" }, real("a", { by: AT_GITHUB })] }), "", "also the other way round");
   assert.match(why({ ...next, isEnded: () => true }), HIDES);
-  assert.match(why({ ...next, reals: () => [real("b"), nameless] }), HIDES);
+  assert.equal(why({ ...next, reals: () => [real("b"), nameless] }), "", "also if the other computer saw it");
+  for (const by of ["Linux", AT_GITHUB]) assert.match(why({ ...next, reals: () => [real("b"), nameless], isEnded: one => one.by === by }), HIDES, `and ${by} passed in between`);
   assert.match(why({ ...next, failures: () => [record("b", { by: AT_GITHUB })], reals: () => [nameless] }), HIDES);
-  assert.equal(why({ ...next, reals: () => [real("b"), nameless], isClearedIn: (one, other) => one.commit === "a" && other.key === KEY }), "", "its log says that this one passed");
+  assert.equal(why({ ...next, reals: () => [real("b"), nameless], isEnded: () => true, isNamedIn: (one, other) => one.commit === "a" && other.key === KEY }), "", "its log names this one");
+  // A repeat knows only the key, so the whole run that found it says which test it is.
+  const repeated = { reals: () => [nameless], repeats: () => [run(1, "failed")] };
+  assert.match(why(repeated), HIDES);
+  assert.doesNotMatch(why({ ...repeated, isNamedIn: (one, other) => other.name === record("b").name && Boolean(other.step) }), HIDES);
+  // Two tries without names are one break too, as long as nothing passed between them.
+  const twice = { failures: () => [], reals: () => [{ ...nameless, created_at: at(9) }, { ...nameless, created_at: at(5) }] };
+  assert.equal(why(twice), "");
+  assert.match(why({ ...twice, isEnded: () => true }), HIDES);
   // Whether the one with a name passed in between, wherever it stands.
   const isEnded = (one, other) => one.key === KEY && one.commit === "a" && other.commit === "b";
   assert.match(why({ ...next, isEnded }), HIDES);
@@ -175,12 +184,22 @@ test("a red step without all of its names may hide one, and one that plays no te
     [false, "FAIL  Rust: build the tests"], [false, "FAIL  Web: build the page"], [false, "FAIL  Rust: lint"], [false, "FAIL  Format"], [false, "FAIL  Repository"], [true, "FAIL  A step from before"], [false, "passed  Web  a"]]) assert.equal(hasNameless(lines), isIt, String(lines));
 });
 
-test("a red log clears a test of the page only with a line for each screen", () => {
-  const one = { file: "web/tests/browser/a.spec.ts", name: "a › b", step: "Browser: test:browser", project: "phone" }, line = (is, screen) => `${is}  Browser: test:browser  [${screen}] › tests/browser/a.spec.ts:2:1 › a › b`;
-  assert.equal(isCleared([line("passed", "phone"), line("passed", "desktop")], one), true);
-  assert.equal(isCleared([line("passed", "phone"), line("skipped", "desktop")], one), true);
-  for (const lines of [[line("passed", "phone")], [line("skipped", "phone"), line("passed", "desktop")], [line("passed", "phone"), line("failed", "desktop")]]) assert.equal(isCleared(lines, one), false, String(lines));
-  assert.equal(isCleared(["passed  Rust: the tests  one-tap it_works"], { file: "journeys/one-tap.rs", program: "one-tap", name: "it_works", step: "Rust: the tests" }), true);
+test("a red log hides nothing of a test that it names, and one of the page needs a line for each of its screens", () => {
+  const one = { file: "web/tests/browser/a.spec.ts", name: "a › b", step: "Browser: test:browser", project: "phone" }, line = (is, screen, file = "a") => `${is}  Browser: test:browser  [${screen}] › tests/browser/${file}.spec.ts:2:1 › a › b`;
+  for (const is of ["passed", "skipped", "failed"]) assert.equal(isNamed([line("passed", "phone"), line(is, "desktop")], one), true, is);
+  for (const lines of [[line("passed", "phone")], [line("passed", "desktop")], [line("passed", "phone"), line("not tried", "desktop")], []]) assert.equal(isNamed(lines, one), false, String(lines));
+  // Safari's engine plays one file of them too, in another step, and nobody reads its lines.
+  const artifacts = [line("passed", "phone", "artifacts"), line("passed", "desktop", "artifacts")], its = { ...one, file: "web/tests/browser/artifacts.spec.ts" };
+  assert.deepEqual([isNamed(artifacts, its), isNamed([...artifacts, "1 of 2 named  Browser: test:panel"], its), isNamed([...artifacts, "FAIL  Browser: test:panel --grep @mac"], its)], [true, false, false]);
+  assert.equal(isNamed([line("passed", "phone"), line("passed", "desktop"), "FAIL  Browser: test:panel"], one), true);
+  // A panel has other screens.
+  assert.equal(isNamed(["passed  Browser: test:panel  [chrome] › tests/panel/a.spec.ts:2:1 › a › b"], { ...one, file: "web/tests/panel/a.spec.ts", step: "Browser: test:panel", project: "chrome" }), false);
+  const rust = { file: "journeys/one-tap.rs", program: "one-tap", name: "it_works", step: "Rust: the tests" };
+  assert.deepEqual(["passed", "failed", "not tried"].map(is => isNamed([`${is}  Rust: the tests  one-tap it_works`], rust)), [true, true, false]);
+  // What plays on one screen only is what the page's own settings say.
+  const phone = /\{ name: "phone",[^]*?\n {4}\{|\{ name: "phone",[^]*?\n {2}\]/.exec(readFileSync(new URL("../web/playwright.config.ts", import.meta.url), "utf8"))[0];
+  assert.deepEqual([/testIgnore: (.+?),/.exec(phone)[1], /grepInvert: \/(.+?)\/ /.exec(phone)[1]], ['"notices.spec.ts"', "a change during the tap \\(keyboard\\)"]);
+  assert.deepEqual([{ file: "web/tests/browser/notices.spec.ts", name: "a" }, { ...one, name: "a change during the tap (keyboard)" }, one].map(one => screensOf(one).length), [1, 1, 2]);
 });
 
 test("a log names each test that failed, whatever kind it is", () => {

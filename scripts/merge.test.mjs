@@ -849,6 +849,17 @@ test("one break counts once, and it is over once the test passed on the same com
   course(NAMELESS, [[a, true, PART], [b, false, GOOD], [c, "by chance", RED], [c, false, GOOD, HUB]], recordAt(c));
   course(undefined, [[a, "by chance", RED], [a, true, [...PART, ...GOOD]], [a, false, GOOD, HUB]], recordAt(a));
   course(NAMELESS, [[a, true, [...PART, ...GOOD]], [a, true, PART, HUB], [b, false, GOOD], [b, false, GOOD, HUB], [c, true, RED]]);
+  // A break that lasts closes nothing by itself, whatever else passed in it, and on both computers.
+  const ALL = [...PART, "passed  Web  x", ...GOOD], BOTH = [[a, true, ALL], [a, true, ALL, HUB], [b, true, ALL], [b, true, ALL, HUB]];
+  course(undefined, [[a, true, ALL], [b, true, ALL], [c, true, ALL]]);
+  course(undefined, BOTH);
+  course(NAMELESS, [...BOTH, [c, false, GOOD], [c, true, ALL, HUB]]);
+  // Only what passed in between, and neither of both names, can have failed twice.
+  course(NAMELESS, [[a, true, PART], [b, true, ALL], [c, true, PART]]);
+  course(undefined, [[a, true, PART], [b, true, ALL], [c, true, ALL]]);
+  course(undefined, [[a, true, ALL], [b, true, ALL], [c, true, PART]]);
+  // What such a run names as failed counts by itself.
+  course(undefined, [[a, true, [...PART, ...RED]], [b, true, [...PART, ...RED]]]);
   const on = (is, screen) => page("loud", screen).replace("failed", is);
   course(NAMELESS, [[a, true, [...PART, on("passed", "phone")]], [b, false, GOOD], [c, true, [page("loud")]]]);
   course(undefined, [[a, true, [...PART, on("passed", "phone"), on("passed", "desktop")]], [b, false, GOOD], [c, true, [page("loud")]]]);

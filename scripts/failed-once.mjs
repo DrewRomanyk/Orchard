@@ -89,9 +89,19 @@ export function hasPassed(tests, one) {
   return tests.some(line => line.startsWith(`passed  ${step}  [${project}] › ${file.replace(/^web\//, "")}:`) && line.replace(/^.*?:\d+:\d+ › /, "") === name);
 }
 
-/** Whether a red log that does not name all that failed still says that this test did not. One of the page counts as one on all screens, so it needs a line for each. */
-export const isCleared = (tests, one) => hasPassed(tests, one)
-  && PROJECTS.every(project => hasPassed(tests.map(line => line.replace(/^skipped {2}/, "passed  ")), { ...one, project }));
+/** The screens on which a test of the page plays, as web/playwright.config.ts says. */
+export const screensOf = ({ file, name }) => file.endsWith("/notices.spec.ts") || name.includes("a change during the tap (keyboard)") ? ["desktop"] : PROJECTS;
+/**
+ * Whether a red log that does not name all that failed still names this test, however it ended. Then it hides nothing of it, because one that it
+ * names as failed counts by itself. One of the page counts as one on all screens, so each needs a line.
+ */
+export function isNamed(tests, one) {
+  const all = tests.map(line => line.replace(/^(skipped|failed) {2}/, "passed  "));
+  if (!one.file?.startsWith("web/")) return hasPassed(all, one);
+  // This file also plays in Safari's engine, whose lines nobody reads.
+  const isInSafari = one.file.endsWith("/artifacts.spec.ts") && tests.some(line => /^(FAIL|\d+ of \d+ named) {2}Browser: test:panel/.test(line));
+  return !isInSafari && screensOf(one).every(project => hasPassed(all, { ...one, project }));
+}
 
 /** How a repeat ended. `jobs` has one for each of its attempts, because one that is started again would hide what the first one found. */
 export function howItEnded({ status, conclusion, run_attempt: attempt }, jobs) {
@@ -155,11 +165,18 @@ export function whatCloses(hub) {
     // Where only the other computer saw it before, a pass on this one also shows that this is a new one.
     return last.length === 0 || last.some(other => hub.isEnded(other, one) || own.length === 0 && hub.isEnded({ ...other, by: one.by, created_at: "" }, one));
   });
-  // Without a name it may be any test that its log does not name among those that passed. That says nothing of a single failure, but it can hide
-  // the second one, unless the other is of the same break.
-  const seen = [...chance, ...red, ...breaks], isAnother = (one, other) => one.commit === other.commit ? one.by === other.by && (chance.includes(other) ? hub.triesOf(other) : [other.created_at]).some(at => at !== one.created_at)
-    : !breaks.includes(other) || one.by !== other.by || (isOlder(one, other) ? hub.isEnded({ ...other, commit: one.commit, created_at: one.created_at }, other) : hub.isEnded(other, one));
-  const isHiding = one => seen.some(other => !hub.isClearedIn(one, other) && isAnother(one, other));
+  const seen = [...chance, ...red, ...breaks];
+  // Without all names it may be any test that its log does not name. That says nothing of a single failure, but it can hide the second one, unless
+  // the other is of the same break. A break ends with a pass on either of their computers.
+  const isEndedBetween = (older, later, one) => [older.by, later.by].some(by => hub.isEnded({ ...one, status: older.status, commit: older.commit, by, created_at: by === older.by ? older.created_at : "" }, later));
+  const isAnother = (one, other) => {
+    if (one.commit === other.commit && one.by !== other.by) return false;
+    if (chance.includes(other) && one.commit === other.commit) return hub.triesOf(other).some(at => at !== one.created_at);
+    return !real.includes(other) || (isOlder(one, other) ? isEndedBetween(one, other, other) : isOlder(other, one) && isEndedBetween(other, one, other));
+  };
+  // What a repeat found has only the key of its test. The whole run that found it first knows the rest.
+  const whole = other => other.step ? other : { ...[...chance, ...real].find(one => one.key === other.key), ...other };
+  const isHiding = one => seen.some(other => other.key && !hub.isNamedIn(one, whole(other)) && isAnother(one, other)) || real.some(other => !other.key && isAnother(one, other));
   const hidden = real.filter(one => !one.key && isHiding(one)).map(({ commit, by }) => ({ at: commit, why: `"${by}" is red there, nobody can read which tests that were, and one of them may have failed at another commit too. If that stays so for some minutes, the keeper of ${TRUNK} decides with the lead` }));
   return [...hub.unread(), ...hidden, ...[...new Set(seen.flatMap(one => one.key ?? []))].flatMap((key) => {
     const at = (some, commit) => some.filter(one => one.key === key && one.commit === commit), closes = (commit, why, isOpen = false) => why ? [{ key, at: commit, why, isOpen }] : [];
@@ -289,6 +306,12 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     // A tag can be called like the branch, and the workflow at it can be anything. So the run has to come from a state of `main` itself.
     return all.map(run => ({ ...run, isOurs: run.event === "workflow_dispatch" && run.path === PATH && run.head_branch === TRUNK && states.has(run.head_sha) }));
   });
+  /** Of two runs without all names nobody knows the test. It can only be one that passed here and that neither of them names. */
+  const hasPassedThere = (tests, older, later) => {
+    if (older.name) return hasPassed(tests, older);
+    const known = new Set([older, later].flatMap(one => readTests(one.status, one.commit) ?? []).map(line => line.replace(/^\w+ {2}/, "")));
+    return tests.some(line => line.startsWith("passed  ") && !known.has(line.slice("passed  ".length)));
+  };
   const ended = new Map();
   return {
     failures: () => records().is.failures,
@@ -300,10 +323,10 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     isEnded: (older, later) => records().is.said.some(({ oid, results }) => isBefore(older.commit, oid) && isBefore(oid, later.commit) && results.some((one) => {
       if (one.context !== older.by || oid === older.commit && one.created_at <= older.created_at || oid === later.commit && one.created_at >= later.created_at) return false;
       if (one.state !== "failure") return one.state === "success" && one.description?.startsWith(PASSED_THE_WHOLE);
-      return one.description?.startsWith(ONLY_BY_CHANCE) || (readTests(one, oid) ?? []).length > 0 && (older.name ? hasPassed(readTests(one, oid), older) : readTests(one, oid).some(line => line.startsWith("passed  ")));
+      return one.description?.startsWith(ONLY_BY_CHANCE) || hasPassedThere(readTests(one, oid) ?? [], older, later);
     })),
-    /** Whether the log of a real failure without a name says that this test did not fail in that run. */
-    isClearedIn: ({ commit, status }, one) => isCleared(readTests(status, commit) ?? [], one),
+    /** Whether the log of a real failure without a name still names this test. */
+    isNamedIn: ({ commit, status }, one) => isNamed(readTests(status, commit) ?? [], one),
     /** Where it failed by what its issue remembers. */
     earlier: key => issues().is.filter(one => one.about.key === key).flatMap(one => one.about.commits).filter(at => isBefore(start, at) && isBefore(at, ORIGINS)),
     causesOf: (key, failed) => mergedSince(failed.reduce((first, at) => isBefore(at, first) ? at : first)).filter(one => saysCause(one.body, key) && strictYes(one.number).some(text => saysCause(text, key))).map(one => one.commit),
@@ -316,7 +339,7 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     triesOf: (one) => {
       const its = records().is.said.find(({ oid }) => oid === one.commit).results.filter(status => status.context === one.by && status.state === "failure");
       // One that does not name all that failed may hide it.
-      const mayHaveFailedIn = tests => !tests || hasNameless(tests) && !isCleared(tests, one) || failuresIn(tests).some(other => isSame(other, one));
+      const mayHaveFailedIn = tests => !tests || hasNameless(tests) && !isNamed(tests, one) || failuresIn(tests).some(other => isSame(other, one));
       return its.filter(status => mayHaveFailedIn(readTests(status, one.commit))).map(status => status.created_at);
     },
     testsOf: readTests,
