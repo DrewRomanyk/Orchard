@@ -522,8 +522,10 @@ test("a message from another device brings no Interrupt now under a tap that was
   orchard.mock.changed([], [], [one.id]);
   const now = mine(page, "And then the docs").getByRole("button", { name: "Interrupt now" });
   await expect(now).toBeEnabled();
-  const at = (await now.boundingBox())!;
   const isPhone = test.info().project.name === "phone";
+  // There the tray has no room for both.
+  if (isPhone) await now.scrollIntoViewIfNeeded();
+  const at = (await now.boundingBox())!;
   const [x, y] = isPhone ? [at.x + at.width / 2, at.y + at.height / 2] : [was.x + was.width / 2, was.y + was.height / 2];
   expect(at.x < x && x < at.x + at.width && at.y < y && y < at.y + at.height, "it stands where Change it stood").toBe(true);
   await page.mouse.click(x, y);
