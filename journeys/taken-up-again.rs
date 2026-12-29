@@ -456,17 +456,25 @@ async fn a_phase_that_was_left_out_starts_no_agent_and_loses_no_news() -> Result
 /// A later phase waits for news while the owner goes back to what comes before it: they open that work again and
 /// accept it anew, or approve another design and start nothing with it.
 async fn goes_back_with(way: Returns) -> Result<()> {
-    for (event, comes) in EVENTS
-        .iter()
-        .flat_map(|event| COMES.map(|when| (*event, when)))
-    {
-        println!("{event} {comes:?} {way:?}");
+    let cases = EVENTS.iter().flat_map(|event| {
+        COMES
+            .iter()
+            .flat_map(move |when| [false, true].map(|own| (*event, *when, own)))
+    });
+    // The letter can belong to the whole task or to the later phase itself, and then nobody else gets its news.
+    for (event, comes, own) in cases {
+        println!("{event} {comes:?} {way:?}, its own: {own}");
         let desk = free().await?;
         let store = &desk.store;
         let task = desk.ready("A").await?;
         let result = desk.accept(&task, 0).await?;
         let waits = Waits::for_event(&desk, task, 1, event).await?;
         let task = &waits.task;
+        if own {
+            let link = sqlx::query("UPDATE artifact_links SET phase=? WHERE id=?");
+            let link = link.bind(&waits.phase).bind(&waits.letter.link);
+            link.execute(&desk.raw).await?;
+        }
         if comes == Comes::Before {
             waits.news_comes(store).await?;
             host_looks(store).await?;
@@ -516,7 +524,11 @@ async fn goes_back_with(way: Returns) -> Result<()> {
             // The desk starts only what the first approval allows.
             Returns::ApprovedAgain => waits.is_shown(store).await?,
             // The agent that did the earlier work anew had it on the way.
-            _ => waits.is_told(&desk, comes != Comes::Afterwards).await?,
+            _ => {
+                waits
+                    .is_told(&desk, !own && comes != Comes::Afterwards)
+                    .await?
+            }
         }
     }
     Ok(())
