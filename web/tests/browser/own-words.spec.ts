@@ -1,7 +1,8 @@
 // Guards tap, data: a tap at the place of Send never lands on Stop, and what was sent is never asked for again
 import type { Locator, Page } from "@playwright/test";
+import { amid } from "./typing.ts";
 import { CANNOT_GO_ON } from "../../mock/fates.ts";
-import { amid, audit, expect, more, NOTHING_SENT, type Orchard, presses, rested, sidebar, slowly, test } from "./orchard.ts";
+import { audit, expect, more, NOTHING_SENT, type Orchard, presses, rested, sidebar, slowly, test } from "./orchard.ts";
 
 // What the owner can do with their words while an agent works: one choice, wherever they write to one.
 
