@@ -5,6 +5,9 @@ import { basename, dirname, join, relative } from "node:path";
 /** `mod name;` with the attributes above it. Those with a body stand in the same file. */
 const MOD = /^[ \t]*((?:#\[(?:"[^"\n]*"|[^"\]])*\]\s*|\/\/[^\n]*\n\s*)*)(?:pub(?:\([^)]*\))? )?mod (?:r#)?(\w+);/gm;
 
+/** What stands at the top about whether the whole file is compiled. */
+export const topOf = (text) => text.match(/^#!\[\s*cfg\([^\]]*\]/gm)?.join("\n") ?? "";
+
 /**
  * Each file that a program or library is made of, by its path from `root`. `module` is its place, such as
  * `orchard::brief`, `chain` has the files from the first one down to it, and `gates` the attributes on that way.
@@ -16,7 +19,8 @@ export function modulesOf(root, start) {
     if (files.has(name) || !existsSync(path)) return;
     chain = [...chain, name];
     files.set(name, { module, chain, gates });
-    for (const [, above, child] of readFileSync(path, "utf8").matchAll(MOD)) {
+    const text = readFileSync(path, "utf8"), top = topOf(text);
+    for (const [, above, child] of text.matchAll(MOD)) {
       const given = /#\[path = "([^"]+)"\]/.exec(above)?.[1];
       const places = given ? [join(dirname(path), given)] : [join(folder, child + ".rs"), join(folder, child, "mod.rs")];
       const found = places.find(place => existsSync(place));
@@ -25,7 +29,7 @@ export function modulesOf(root, start) {
       if (!found) continue;
       // Only a crate's first file and `mod.rs` have their modules beside them.
       const own = given || basename(found) === "mod.rs" ? dirname(found) : join(folder, child);
-      add(found, module ? `${module}::${child}` : child, own, chain, gates + above.replaceAll(/^[ \t]*\/\/.*\n/gm, ""));
+      add(found, module ? `${module}::${child}` : child, own, chain, `${gates}${top && top + "\n"}${above.replaceAll(/^[ \t]*\/\/.*\n/gm, "")}`);
     }
   };
   add(start, "", dirname(start), [], "");

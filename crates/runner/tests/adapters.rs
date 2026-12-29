@@ -586,6 +586,7 @@ fn antigravity_refuses_a_project_that_could_run_code_in_it() {
     tool.prepare(&assignment).unwrap();
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Links, and folders with two names")]
 #[test]
 fn a_link_out_of_the_project_is_refused_where_a_tool_reads_instructions() {
     let dir = tempfile::tempdir().unwrap();

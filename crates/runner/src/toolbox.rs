@@ -793,6 +793,7 @@ mod tests {
     }
 
     /// The agent tool itself looks for programs on this path, outside every sandbox.
+    #[cfg_attr(on_a_mac_too, doc = "Links, and folders with two names")]
     #[test]
     fn a_project_cannot_add_a_folder_of_its_own() {
         let (home, project) = (home(), tempfile::tempdir().unwrap());
@@ -812,6 +813,7 @@ mod tests {
         assert_eq!(plain().for_project(at, home.path()), plain(), "a link");
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Links, and folders with two names")]
     #[test]
     fn a_link_to_another_folder_pins_nothing() {
         let (home, project) = (home(), tempfile::tempdir().unwrap());
