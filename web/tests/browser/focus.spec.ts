@@ -607,22 +607,35 @@ for (const [whose, panel, field] of [["a thread", "thread.h2", "#in-thread-h2"],
     await expect(page.locator("#in-thread-h1")).toHaveValue("");
   });
 
-for (const taps of [false, true]) test(`a page that has room again ${taps ? "leaves the keyboard alone if the owner tapped somewhere meanwhile" : "gives the keyboard back to the field that they wrote in"}`, async ({ page, orchard }) => {
+test("a page that has room again gives the keyboard back to the field that they wrote in", async ({ page, orchard }) => {
   test.skip(phone(), "There is one field at a time.");
-  await orchard.open("tasks/t-pays?show=log&phase=t-pays-review&panel=thread.h1");
-  // Unlike that of a thread, this field takes no keyboard by itself.
-  const mine = page.locator("#main").getByRole("textbox", { name: "Tell the worker something" }), beside = page.locator("#main #in-thread-h1");
+  await orchard.open("threads/h1?panel=thread.h2");
+  const mine = page.locator("#main #in-thread-h1");
   await mine.click();
   const size = page.viewportSize()!;
   await page.setViewportSize({ width: 700, height: 800 });
-  await expect(beside).toBeVisible();
-  await page.waitForTimeout(300);
-  if (taps) await page.locator("#main h1").click();
+  await expect(page.locator("#main #in-thread-h2")).toBeVisible();
   await page.setViewportSize(size);
-  await expect(mine).toBeVisible();
-  if (!taps) return expect(mine).toBeFocused();
+  await expect(mine).toBeFocused();
+  await expect(page.locator("#in-thread-h2")).toBeVisible();
+});
+
+test("a field that comes back later does not take the keyboard", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-pays-review");
+  await orchard.open("tasks/t-pays?panel=talk.t-pays.t-pays-review");
+  const field = page.getByRole("textbox", { name: "Tell the worker something" });
+  await field.click();
+  phase.run!.endedAt = new Date().toISOString();
+  mock.changed(["t-pays"]);
+  await expect(field).toHaveCount(0);
+  await page.waitForTimeout(100);
+  delete phase.run!.endedAt;
+  mock.changed(["t-pays"]);
+  await expect(field).toBeVisible();
+  // Nothing shows that something does not come.
   await page.waitForTimeout(300);
-  await expect(mine).not.toBeFocused();
+  await expect(field).not.toBeFocused();
 });
 
 test("a thread that the owner opens after that takes the keyboard as ever", async ({ page, orchard }) => {
