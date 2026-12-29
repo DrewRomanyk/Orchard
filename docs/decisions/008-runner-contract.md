@@ -149,11 +149,11 @@ What [the trials](006-who-runs-agents.md) showed. **Omnigent** was tried with `c
 
 ### Words to an agent at work
 
-What each tool could do, looked up on 2026-12-27. Orchard starts every tool once, with all that it gets, so today none of it is used: the words wait in Orchard until the agent asks for them with `take_messages`.
+What each tool could do, looked up on 2026-12-27. Orchard starts every tool once, with all that it gets, so without an interrupt the words wait in Orchard until the agent asks for them with `take_messages`.
 
 | | Steer: read at the next step | Interrupt, and go on in the same conversation | Says that it got them |
 |---|---|---|---|
-| Codex 0.179.0, `exec`, as Orchard runs it | No | Only by ending it and going on with `resume` | No |
+| Codex 0.179.0, `exec`, as Orchard runs it | No | By ending it and going on with `resume`. **This is what Orchard does.** | No |
 | Codex 0.179.0, `app-server` | `turn/steer`. **Tried:** a word sent during a command was read right after it. With another turn, or after the end, it is refused. | `turn/interrupt`. **Tried:** the turn ended as `interrupted`, and the next one knew all that was said. | It repeats the message as an item of the turn |
 | Claude Code 2.1.354 | With `--input-format stream-json`. Only read. | An `interrupt` request on the same input. Only read. | `--replay-user-messages`. Only read. |
 | Antigravity 1.6.4 | No. A message before the result is an error. Only read. | A signal, and a new process with `--conversation`. Only read. | No |
@@ -161,7 +161,8 @@ What each tool could do, looked up on 2026-12-27. Orchard starts every tool once
 | A plugin | `hint` only says that a message waits | Not in the contract | `taken`, for the hint |
 
 - **Whatever a tool cannot do stays visible with the reason.** `cannot` of an account has it, and Orchard never does another thing in its place.
-- **Interrupting comes next, and steering after that.** An interruption ends the run as a stop does, proves it, and lets [the same agent go on](003-dispatch.md#the-same-agent-goes-on) with the words, on the right of that one tap. Steering needs a tool that Orchard can write to for as long as it runs, so a start changes for each of them. For a plugin it becomes one more optional call.
+- **An interrupt ends the process and starts another one,** also where a tool could end only the turn. So the end is proven in the way that every end is, and it works with each tool that can go on in a conversation: Codex, Claude Code and the stand-in ([the rules](003-dispatch.md#the-owner-interrupts-an-agent)). The price is a start, and whatever command ran is cut off. Antigravity and plugins say why they cannot.
+- **Steering comes next.** It needs a tool that Orchard can write to for as long as it runs, so a start changes for each of them. For a plugin it becomes one more optional call.
 
 ## 5. Moving the built-in runner
 

@@ -678,7 +678,7 @@ async fn a_step_that_is_on_again_starts_no_agent_and_loses_no_news() -> Result<(
             let went = store.continue_awaited(&run, order()).await?;
             assert_eq!(went.unwrap_err(), Refusal::Outdated);
             let wait = store.news_waits("home", Some(&task)).await?.remove(0);
-            let why = "You approved the design without this phase meanwhile.";
+            let why = "You approved the brief without this phase meanwhile.";
             assert_eq!(wait.why.as_deref(), Some(why));
 
             let news = store.news_of_task("home", &task).await?.remove(0);
@@ -805,7 +805,7 @@ async fn a_failed_check_goes_back_to_the_last_step_that_is_on_and_changes_files(
         commit: "built",
         name: "tests",
     };
-    let attempt = desk.store.start_check(on).await?.unwrap();
+    let attempt = desk.store.start_check(on, &build).await?.unwrap();
     (desk.store.end_check(on, attempt, CheckState::Fail, "no")).await?;
     let view = desk.store.task("home", &task).await?.unwrap();
     let next = &view.summary.phases[0].tries.next;

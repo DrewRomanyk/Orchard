@@ -258,7 +258,7 @@ impl Trial {
                 commit: &next.commit,
                 name: &next.name,
             };
-            let attempt = store.start_check(on).await?.unwrap();
+            let attempt = store.start_check(on, &next.phase).await?.unwrap();
             store.end_check(on, attempt, state, "").await?;
         }
         Ok(())
@@ -666,13 +666,13 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
             PAID,
             &[],
             CheckState::Pass,
-            "The design says something under Money.",
+            "The brief says something under Money.",
         ),
         (
             DISGUISED,
             &[],
             CheckState::Pass,
-            "A heading of the design cannot be read for certain. It holds a hidden character, a \
+            "A heading of the brief cannot be read for certain. It holds a hidden character, a \
              letter that is not a plain one, such as an umlaut, or marks that hide a word.",
         ),
     ] {

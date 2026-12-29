@@ -148,6 +148,8 @@ desk! {
         feedback(project: &str) -> Vec<Feedback>;
         /// What pausing the project or going on would be about now.
         pausing(project: &str) -> Pausing;
+        /// What allowing the account without a limit would let start now.
+        allowing(account: &str) -> Allowing;
         /// What archiving the project would be about now.
         archiving(project: &str) -> Archiving;
         /// Those that the owner can bring back, the newest first.
@@ -273,6 +275,8 @@ desk! {
         set_starts(owner: &str, account: &str, set: SetStarts) -> Account;
         /// What follows once a run on a task ended at the limit of this account.
         set_at_limit(owner: &str, account: &str, set: SetAtLimit) -> Account;
+        /// How much of its limit the owner keeps, so that nothing new starts by itself below it.
+        set_keeps(owner: &str, account: &str, set: SetKeeps) -> Account;
         /// Whether a run on it may give its place away without a proof that all of it has ended.
         accept_risk(owner: &str, account: &str, risk: AcceptRisk) -> Account;
         /// The owner looked for the agent of one run, whose end nobody can confirm. The next one may start.

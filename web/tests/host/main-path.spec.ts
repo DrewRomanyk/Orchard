@@ -39,7 +39,9 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   const task = new URL(page.url().replace("#/", "")).pathname;
   await page.goto(`${orchard.url}#/accounts`);
   const standIn = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Stand-in", exact: true }) });
-  await standIn.getByRole("button", { name: "Allow without a limit" }).click();
+  await expect(standIn).toContainText("One agent starts as soon as you tap, because you approved that before:");
+  await expect(standIn).toContainText("Implement of Quiet hours, on Stand-in");
+  await standIn.getByRole("button", { name: "Allow without a limit and start 1 agent" }).click();
   await page.goto(`${orchard.url}#${task}`);
 
   const card = page.getByRole("article", { name: "Which clock counts?" });
@@ -75,8 +77,8 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   // What the task is for is part of what the owner agreed to.
   await page.goto(`${orchard.url}#${task}?show=design`);
   const design = page.getByRole("main");
-  await design.getByRole("button", { name: "Edit the design" }).click();
-  const words = design.getByRole("textbox", { name: "Design" });
+  await design.getByRole("button", { name: "Edit the brief" }).click();
+  const words = design.getByRole("textbox", { name: "Brief" });
   await words.fill((await words.inputValue()).replace("## Outcome\n", "## Outcome\n\nIn the morning it rings again.\n"));
   await design.getByRole("button", { name: "Save as a new revision" }).click();
   await expect(design).toContainText("A protected section changed: Outcome.");

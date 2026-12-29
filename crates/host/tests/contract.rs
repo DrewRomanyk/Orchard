@@ -205,7 +205,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let starts = full.starts_itself.unwrap();
     let over = StartsItself {
         holds: false,
-        says: s("It does not start by itself any more, because its design changed."),
+        says: s("It does not start by itself any more, because its brief changed."),
         stuck: None,
         asks: None,
         ..full_task().starts_itself.unwrap()
@@ -244,6 +244,8 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     choices.extend([json(&over), json(&samples::limit_choice(None, false))]);
     add("LimitChoice", choices);
+    let keeps = [true, false].map(|can| json(&samples::keeps_rest(can)));
+    add("KeepsRest", keeps.into());
     add("Tries", vec![json(&tried), json(&first)]);
     add("Try", vec![json(&tried.all[0]), json(&at_work)]);
     add("FailedCheck", vec![json(&tried.all[0].failed[0])]);
@@ -399,6 +401,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         })],
     );
     add("Pausing", vec![json(&pausing())]);
+    add("Allowing", vec![json(&allowing())]);
     add("Archiving", vec![json(&archiving())]);
     add("OpenRequest", vec![json(&archiving().pull_requests[0])]);
     add("TaskTitle", vec![json(&archiving().half_sent[0])]);
@@ -894,6 +897,7 @@ const PARTS: &[&str] = &[
     "CheckNews",
     "Fate",
     "Cannot",
+    "Interrupted",
     "ReviewThen",
     "Preparing",
     "Unseen",
@@ -1078,6 +1082,7 @@ fn the_host_reads_what_the_client_sends() {
             "AcceptLost" => reads::<AcceptLost>(name, &body, required),
             "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
             "SetAtLimit" => reads::<SetAtLimit>(name, &body, required),
+            "SetKeeps" => reads::<SetKeeps>(name, &body, required),
             "SetStarts" => reads::<SetStarts>(name, &body, required),
             "SetFavorite" => reads::<SetFavorite>(name, &body, required),
             "SetBudget" => reads::<SetBudget>(name, &body, required),

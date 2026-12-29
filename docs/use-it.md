@@ -18,12 +18,13 @@ The details behind the [five steps in the README](../README.md#use-it-on-a-proje
 
 ## A task
 
-- **The agents work by the design,** so read it before you approve it. A new one can be a form with hints such as "What may change". Put your own words in their place. Beside the approval the page names the parts that still have the hints.
+- **The agents work by the brief,** so read it before you approve it. A new one can be a form with hints such as "What may change". Put your own words in their place. Beside the approval the page names the parts that still have the hints.
 - **Nothing starts before you tap,** unless you allowed it before, as below. Each run uses up your plan or costs money.
   - You approved beforehand that a phase starts by itself. That also covers new tries after a failed check or an agent that ended without a result. The page offers 3, and you can choose fewer.
   - You let a project's Lead start for a question.
   - You let an account start work by itself. An agent on it that waited for news then goes on when the news comes. If you also chose people whose comments may go along, the agent gets their words without a tap.
-  - You chose for an account what follows [when its limit is reached](decisions/003-dispatch.md#when-the-limit-of-a-plan-is-reached): the work goes on at the reset, with a lighter model, or on a backup account. A Claude plan as the backup still waits for your tap. At first the work waits for the reset, and then Orchard asks you.
+  - You chose for an account what follows [when its limit is reached](decisions/003-dispatch.md#when-the-limit-of-a-plan-is-reached): the work goes on at the reset, with a lighter model, or on a backup account. A Claude plan as the backup still waits for your tap. At first the work waits for the reset, and then Orchard asks you. If nobody knows when that is, it asks at once.
+- **You can keep some of an account's limit for yourself,** in Settings under Agents and plans. With less than that left, nothing of the above starts there by itself, except a lighter model that you chose for a reached limit. What runs goes on, and you can still tap.
 - Accepting adds the branch `orchard/<task>-<phase>` and changes nothing else in your repository. Sending it to GitHub as a pull request is [a tap or a right of its own](decisions/014-publishing.md).
 
 ## Like an app

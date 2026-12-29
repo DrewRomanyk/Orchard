@@ -46,7 +46,8 @@ test("a new task is one prompt, and after it one sees the Lead at work on it", a
   await expect(projectChoice(page)).toHaveAccessibleName("Project: Engineering pack");
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.type("Say in one line when a council is worth it");
-  // What it costs is known, so it does not stand in the way.
+  // One word says whose plan it uses, and the whole sentence does not stand in the way.
+  await expect(send(page)).toHaveAccessibleDescription(/(^| )Claude plan( |$)/);
   await expect(page.getByText(/^(Paid by|On your)/)).toHaveCount(0);
   await page.getByRole("button", { name: /^Who answers: Claude Code/ }).click();
   await expect(page.getByRole("dialog").getByText(/^Paid by: Your Claude plan/)).toBeVisible();
@@ -73,6 +74,21 @@ test("what is written stays for whichever project one picks", async ({ page, orc
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=/);
   expect(sentTo(orchard, PACK)).toEqual([]);
   expect(sentTo(orchard, "/api/projects/prj-orchard/lead/messages")).toEqual([expect.objectContaining({ text: "Ring only by day", working: true })]);
+});
+
+test("Interrupt is chosen for the Lead of one project, and never for that of another one", async ({ page, orchard }) => {
+  const [one, other] = ["prj-orchard", "prj-pack"].map((id) => orchard.mock.project(id).lead!);
+  Object.assign(other!, { accountId: one!.accountId, status: "working", run: { ...one!.run! } });
+  await orchard.open("projects/prj-orchard/new");
+  await wish(page).fill("Ring only by day");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await pickProject(page, "Engineering pack");
+  await expect(page.getByText("You chose Interrupt for another run.")).toBeVisible();
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "let it wait" }).click();
+  await send(page).click();
+  await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+  expect(sentTo(orchard, PACK)).toEqual([expect.not.objectContaining({ interrupt: true })]);
 });
 
 test("a project without a Lead gets one with the tap that sends, on the model that the owner chose at the field", async ({ page, orchard }) => {
