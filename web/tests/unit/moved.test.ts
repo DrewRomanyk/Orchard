@@ -373,7 +373,7 @@ test("a click with the time of a press belongs to that one, in whatever order th
   still(t);
   /** A press that goes up at that time, and its click. */
   const tap = (at: number, on: object, pointerId = 1) => { down("finger", "accept", on, { pointerId }); fires("pointerup", { pointerId, timeStamp: at }); };
-  const comes = (at: number) => { fires("click", { detail: 1, timeStamp: at }); return meant.isMeant(element as unknown as HTMLElement, "finger", "accept"); };
+  const comes = (at: number, pointerId = 1) => { fires("click", { detail: 1, timeStamp: at, pointerId }); return meant.isMeant(element as unknown as HTMLElement, "finger", "accept"); };
   for (const at of [-99, -98, -97]) tap(at, {});
   assert.deepEqual([comes(-99), comes(-98), comes(-97)], [false, false, false], "three taps before the first click");
   tap(-89, element);
@@ -381,7 +381,7 @@ test("a click with the time of a press belongs to that one, in whatever order th
   assert.deepEqual([comes(-89), comes(-88)], [true, false], "the first one tapped the button, and the second something else");
   tap(-79, {}, 2);
   tap(-78, element);
-  assert.deepEqual([comes(-78), comes(-79)], [true, false], "the finger went up first, and the mouse clicks first");
+  assert.deepEqual([comes(-78), comes(-79, 2)], [true, false], "the finger went up first, and the mouse clicks first");
   tap(-69, {});
   assert.deepEqual([comes(-69), comes(-69)], [false, false], "a label clicks twice");
   for (let at = -59; at < -50; at++) tap(at, {});
@@ -394,6 +394,11 @@ test("where a click has a time of its own, each of several taps is refused all t
   still(t);
   for (let i = 0; i < 3; i++) { down("finger", "accept", {}); up("finger"); }
   assert.deepEqual([clicks("finger"), clicks("finger"), clicks("finger"), clicks("finger")], [false, false, false, true]);
+  // Safari names another pointer too, and a time of its own can be the one of a later press.
+  for (let i = 0; i < 3; i++) { down("finger", "accept", {}, { pointerId: 0 }); fires("pointerup", { pointerId: 0, timeStamp: i - 9 }); }
+  fires("click", { detail: 1, timeStamp: -7, pointerId: 1 });
+  assert.equal(isOn(), false);
+  assert.deepEqual([clicks("finger"), clicks("finger")], [false, false]);
 });
 
 test("a finger of which nobody heard that it went up refuses one tap", (t) => {
