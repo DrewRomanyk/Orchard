@@ -66,8 +66,9 @@ export function judge({ code, log, runs, failures = [] }) {
   const [, byChance] = /^The verdict: FAILED: ([1-3] tests?) passed in all tries, and still counts$/m.exec(verdict) ?? [], names = wrong.map(one => one.name).join(", ");
   const held = failures.filter(one => one.is === "held");
   const safety = held.some(one => guardsSomething(root, one)) || byChance && new Set(held.map(keyOf)).size !== Number(byChance[0]);
-  const failed = `${verdict ? "Red, and real" : "Failed"}: ${names}`;
-  const title = safety ? `${SAFETY_FAILED}. ${byChance ? byChance + " passed in all tries" : failed}` : byChance ? `${ONLY_BY_CHANCE}: ${byChance} passed in all tries` : failed;
+  const failure = `${verdict ? "Red, and real" : "Failed"}: ${names}`;
+  const title = byChance ? `${safety ? SAFETY_FAILED + "." : ONLY_BY_CHANCE + ":"} ${byChance} passed in all tries`
+    : safety ? `${SAFETY_FAILED}. ${failure}` : failure;
   return { state: "failure", title, text: [verdict, ...parts, left].filter(Boolean).join("\n\n") };
 }
 
