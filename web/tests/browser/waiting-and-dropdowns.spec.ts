@@ -66,6 +66,7 @@ test("the sidebar groups threads into Working, Waiting, Snoozed and Settled, fol
   // Chips use the agreed state words ("Working" and "Waiting"), never "At work".
   await closeDrawer(page);
   waiting.isEnding = true;
+  orchard.mock.changed([], [], [waiting.id]);
   const said = orchard.mock.world.leadTalk.get("prj-orchard")!;
   said.push({ ...said.at(-1)!, n: 3, at: new Date().toISOString(), text: `${orchard.url}#/threads/${working.id}\n\n${orchard.url}#/threads/${waiting.id}` });
   await orchard.open("projects/prj-orchard/lead");
@@ -119,7 +120,7 @@ test("every replaced dropdown uses Orchard's shared menu with the same choices, 
 
   await form.getByRole("button", { name: "For: Everywhere" }).click();
   await tapRow(page.getByRole("menuitemradio", { name: "Another repository…" }));
-  await form.getByLabel("Repository").fill("github.example/orchard/orchard");
+  await form.getByRole("textbox", { name: "Repository" }).fill("github.example/orchard/orchard");
   await form.getByRole("button", { name: /^Who may:/ }).click();
   await tapRow(page.getByRole("menuitemradio", { name: "You and the Lead" }));
   await form.getByRole("button", { name: "How: Not fixed" }).click();
