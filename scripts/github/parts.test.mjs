@@ -11,11 +11,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share } from "../divide.mjs";
 import { TRUNK } from "../trunk.mjs";
 import { AT_GITHUB, coveredBy, FAILED, hasRepeated, WHOLES } from "../what-ran.mjs";
-import { failedOf, gaps, PAGE, partsOf, result } from "./parts.mjs";
+import { failedOf, forCheck, gaps, PAGE, partsOf, result } from "./parts.mjs";
 
 const SHA = "a".repeat(40), OLD = "b".repeat(40);
 const NAMES = ["Web: build the page", "Repository", "Format", "Rust: build the tests", "Rust: the nearest tests and the guards", "Browser: test:browser, the guards", "Browser: test:host",
-  "Rust: new and changed tests, 5 times", "Rust: build the Host for the page"];
+  "Rust: new and changed tests, 5 times", "Rust: build the Host for the page", "Rust: Orchard as a service"];
 const RUST = NAMES[4], AGAIN = NAMES[7], PAGES = NAMES[5];
 const plan = { commit: SHA, since: OLD, guarded: ["rights"], steps: NAMES.map(name => ({ name, kind: kindOf(name), seconds: name === RUST ? 4000 : 0 })) };
 const TESTS = Array.from({ length: 10 }, (_, at) => `journeys/a.rs test_${at}`);
@@ -247,7 +247,7 @@ test("a test that this computer could not try takes away the word of its area, a
 test("a step that nobody placed stops the check, and so does an unknown part", () => {
   assert.throws(() => kindOf("Something new"), /Name it in scripts\/divide\.mjs/);
   for (const text of ["", "rust:0/3", "rust:4/3", "rust:1", "all", "Rust"]) assert.throws(() => readPart(text), /There is no part/);
-  assert.equal(PARTS.length, 7);
+  assert.equal(PARTS.length, 8);
 });
 
 const flow = readFileSync(new URL("../../.github/workflows/github.yml", import.meta.url), "utf8").replaceAll(/^ *#.*$/gm, "");
@@ -541,6 +541,21 @@ test("every part compares with the trunk that the plan saw", () => {
   }
   assert.match(readFileSync(new URL("parts.mjs", import.meta.url), "utf8"), /Object\.entries\(\{ \.\.\.partsOf\(said\), trunk \}\)/);
   for (const name of Object.keys(jobs)) assert.equal(stepsOf(name).filter(step => step === anchored.fetch).length, 1 - (name === "plan"), name);
+});
+
+test("only the part of Orchard as a service gets a systemd of its own, behind the build", () => {
+  assert.match(jobs.behind, /\n {4}env:\n {6}PART: \$\{\{ matrix\.part \}\}\n/);
+  assert.match(flow, /^ {8}run: exec scripts\/github\/ready\.sh room "\$\{PART:-\}"$/m);
+  assert.deepEqual(partsOf(plan).behind.at(-1), "service");
+  const ready = readFileSync(new URL("ready.sh", import.meta.url), "utf8"), begins = 'if [ "${2:-}" = service ]; then\n';
+  assert.equal(ready.split(/enable-linger|systemctl/).length, 3);
+  assert(ready.indexOf(begins) > 0 && ready.indexOf(begins) < ready.search(/enable-linger|systemctl/));
+});
+
+test("only a computer that GitHub throws away is called one, and check.mjs gets no other word of the job", () => {
+  const job = { HOME: "/x", CI: "true", GITHUB_TOKEN: "secret", GH_TOKEN: "secret", RUNNER_TEMP: "/tmp" };
+  assert.deepEqual(forCheck({ ...job, RUNNER_ENVIRONMENT: "github-hosted" }), { HOME: "/x", ORCHARD_AT_GITHUB: "1" });
+  for (const is of [{}, { RUNNER_ENVIRONMENT: "self-hosted" }]) assert.deepEqual(forCheck({ ...job, ...is }), { HOME: "/x" });
 });
 
 test("ready.sh changes no computer that stays", () => {

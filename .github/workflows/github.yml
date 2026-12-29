@@ -116,7 +116,7 @@ jobs:
         name: Tools and the room
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: exec scripts/github/ready.sh room
+        run: exec scripts/github/ready.sh room "${PART:-}"
       - &web
         name: Packages of the page
         run: exec mise exec -- pnpm --dir web install --frozen-lockfile

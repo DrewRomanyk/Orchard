@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, relative } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { failedByThemselves, failedTests } from "./what-ran.mjs";
 
 let root, atMetadata, before;
 beforeEach(() => {
@@ -233,6 +234,7 @@ test("whoever stops it reads which ones still ran, and nothing of them goes on",
   assert.equal(status, 1);
   assert.match(said, /^so far\nIt still ran after [\d.]+ s, when SIGTERM came\.$/m);
   assert.match(said, /^SIGTERM stopped this\. 1 never began\. These still ran:\n {4}one hangs$/m);
+  assert.deepEqual([failedTests(said), failedByThemselves(said)], [["hangs"], []], "a signal is no failure of the test");
   assert.match(said, /^test result: FAILED\. 0 passed; 1 failed/m);
   assert.equal(JSON.parse(readFileSync(join(root, "report"), "utf8")).isWhole, false);
   // It has its signal by now, but on a busy computer it can need a moment to go. Left alone it says that it came to its end.
@@ -285,6 +287,20 @@ test("the shares of several computers have each test once, and say of all of the
   // One that found no time for its repeats is named and did not run.
   run({ one: { a: "true" } }, "--only", source("one"), "--part", "1/1", "--until", "0", "--write", report);
   assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).share, { all: [all[0]], ran: [], late: [all[0]], untried: [] });
+});
+
+test("the tests with #[ignore] run only for whoever asks for them, and then nothing else does", () => {
+  const programs = { one: { a: "false", asleep: "echo here" } }, report = join(root, "written.json");
+  const { status, said } = run(programs, "--by-hand", "--only", source("one"), "--write", report, "--verbose");
+  assert.equal(status, 0, said);
+  assert.match(said, /^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured/m);
+  assert.match(said, /^---- one asleep stdout ----$/m);
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).files[source("one")], { ran: 1, untried: 0, wrong: 0, failed: [] });
+  assert.match(run({ one: { a: "true", asleep: "[ \"$4\" = --ignored ]" } }, "--by-hand").said, /ok\. 1 passed/, "or the program would leave it out");
+  const red = run({ one: { a: "true", asleep: "echo 'Not tried: no systemd'; false" } }, "--by-hand");
+  assert.equal(red.status, 1);
+  assert.match(red.said, /Not tried: no systemd/);
+  assert.equal(run({ one: { a: "true", b: "true" } }, "--only", `${source("one")} b`, "--by-hand").status, 1, "none of them has the name");
 });
 
 test("what another computer built runs here without Cargo", () => {
