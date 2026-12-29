@@ -602,11 +602,13 @@ test("a check takes more computers for the pages only if GitHub says that no oth
       const its = asJob("plan", { event: pullOf(OWN), here, env, programs: { git: `echo ${OLD}` } });
       assert.equal(its.status, 0, its.said);
       // The last job counts them again, from what the plan put down.
-      const told = good({ ...large, othersWait: env.OTHERS_WAIT !== "no" }), joined = asJob("join", { event: pullOf(OWN), its: JSON.parse(its.kept), told });
+      const { began, ...kept } = JSON.parse(its.kept), joined = asJob("join", { event: pullOf(OWN), its: kept, told: good(kept) });
+      assert.deepEqual(kept, { ...large, othersWait: env.OTHERS_WAIT !== "no", hasMany: env.PLACES !== "6" });
       assert.match(joined.asked.join("\n"), /state=success/, joined.said);
       return JSON.parse(/^alone=(.+)$/m.exec(its.output)[1]).filter(one => one.startsWith("pages")).length;
     };
-    assert.deepEqual([parts({ OTHERS_WAIT: "no" }), parts({ OTHERS_WAIT: "yes" }), parts({ OTHERS_WAIT: "" }), parts({})], [5, 3, 3, 3]);
+    const each = more => ["no", "yes", "", undefined].map(OTHERS_WAIT => parts({ ...more, ...(OTHERS_WAIT !== undefined && { OTHERS_WAIT }) }));
+    assert.deepEqual([each({ PLACES: "6" }), each({ PLACES: "20" }), each({})], [[5, 3, 3, 3], [5, 4, 4, 4], [5, 4, 4, 4]]);
   } finally {
     rmSync(copy, { recursive: true });
   }
