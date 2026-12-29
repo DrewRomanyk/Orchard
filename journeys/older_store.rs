@@ -115,6 +115,7 @@ impl Host {
             newest: 1,
             publication: 0,
             plan: 0,
+            accepted: 0,
             closes: &[],
             stops: &[],
             outdates: &[],

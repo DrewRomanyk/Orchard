@@ -109,7 +109,7 @@ function DesignAsks({ at, view, phase }: { at: TextAt; view: TaskView; phase: Ph
   // It has the bar only because the owner went there, and this waits all the same.
   // Whoever wrote the design themselves waits for no agent, unless they told it something since.
   const own = at === "design" && !yes ? task.designing?.versions.findLast(({ forBrief }) => forBrief) : undefined;
-  const without = phase?.designs && own && !own.wrote && phase.status !== "asks" && !task.startsItself?.holds && !phase.goesOn?.holds && !phase.waiting.some((one) => one.at > own.at);
+  const without = phase?.designs && own && !own.wrote && phase.status !== "asks" && !isGoingOn(phase.run) && !task.startsItself?.holds && !phase.goesOn?.holds && !phase.waiting.some((one) => one.at > own.at);
   const waits = !without && (yes || task.designing) && phase && phase.id !== task.designing?.reviewAgain && ["asks", "result", "stopped", ...(task.designing && !yes ? ["ready", "continue"] : [])].includes(phase.status) ? phase : undefined;
   return (
     <>

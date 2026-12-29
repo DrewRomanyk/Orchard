@@ -567,7 +567,7 @@ fn a_designer_that_fails_leaves_the_owner_every_way_on() {
         asked
     };
     assert_eq!(asked(), [json!(["stopped", null])]);
-    let by_hand = json!({ "after": 1, "text": "Quiet from ten.", "isDesign": true });
+    let by_hand = json!({ "after": 1, "text": "Quiet from ten.", "isDesign": true, "accepted": 1 });
     let task = orchard.tap(&format!("/api/tasks/{id}/design"), &by_hand);
     assert_eq!(task["designing"]["versions"].as_array().unwrap().len(), 1);
     // Nobody waits for the agent now, unless the owner tells it something after all.
@@ -629,7 +629,8 @@ fn what_was_designed_first_is_sent_with_only_its_own_changes() {
         let (path, body) = accept(&orchard, &task, false);
         orchard.tap(&path, &body);
         if by_hand {
-            let mine = json!({ "after": 1, "text": "Quiet from ten.", "isDesign": true });
+            let mine =
+                json!({ "after": 1, "text": "Quiet from ten.", "isDesign": true, "accepted": 1 });
             orchard.tap(&format!("/api/tasks/{id}/design"), &mine);
         } else {
             orchard.start_phase(&id, DESIGNS);

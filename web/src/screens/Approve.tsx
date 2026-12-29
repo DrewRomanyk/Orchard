@@ -14,7 +14,7 @@ import { accountName, count, list, stillTemplate } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
 import { Starting, starting, startingFacts, startingNames, unfinished, useStarting, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
-import { approved as approvedOf, designChanged, isHeld, LEFT_OUT, leftOut, olderOf, undecided } from "./facts.ts";
+import { approved as approvedOf, designChanged, DESIGNS, isHeld, LEFT_OUT, leftOut, olderOf, undecided, yesFor } from "./facts.ts";
 import { OPTIONAL_CHANGED, Switches } from "./Optional.tsx";
 import { isOver, isReady, Plans, readPlans } from "./MovedFlag.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -58,7 +58,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const untouched = revision === latest.number ? task.design.untouched : undefined;
   const asks = new Map(task.requests.map((r) => [r.id, r]));
   const now = {
-    revision, newest: latest.number, text: latest.text, publication: approvedOf(task), plan: task.plan.version,
+    revision, newest: latest.number, text: latest.text, publication: approvedOf(task), accepted: designing ? yesFor(task, DESIGNS) : undefined, plan: task.plan.version,
     sections: edit && [edit.protectedSections, edit.otherSections],
     ...startingFacts(task, project, accounts, itself.usual, itself.agent.takes, phases),
     // Before the first approval the task has none of its own.
@@ -79,7 +79,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const begins = starts && !later;
   // The agent beside the tap is there at once, and does not take the place of a list under the finger.
   const shown = useShown(known && (itself.sure || !begins) ? now : undefined, {
-    revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, plan: "what this task waits for", sections: "which sections differ",
+    revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, accepted: designChanged, plan: "what this task waits for", sections: "which sections differ",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined, takes: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, optional: OPTIONAL_CHANGED, found: "what the review found",
@@ -100,7 +100,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
-      revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
+      revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, ...(was.accepted && { accepted: was.accepted.number }), plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
       // One of the version before says nothing about whether this one was reviewed.
       ...(was.found?.of.revision === was.revision && { review: was.found.review.resultId }),

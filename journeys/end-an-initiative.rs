@@ -349,6 +349,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         newest: 1,
         publication: 1,
         plan: 0,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates: &[],
@@ -1069,7 +1070,7 @@ const STILL: &[(&str, &str)] = &[
     ("hold_task", "only holds more back"),
     ("choose_lead", "about a project"),
     ("choose_agent", "about a project"),
-    ("lead_is_not_offered", "about the questions of other tasks"),
+    ("lead_does_not_start", "about the questions of other tasks"),
     ("set_budget", "about an account"),
     (
         "allow",
@@ -1079,6 +1080,7 @@ const STILL: &[(&str, &str)] = &[
     ("set_balanced", "about an account"),
     ("set_starts", "about an account"),
     ("choose_at_limit", "about an account"),
+    ("set_keeps", "about an account"),
     ("limit_choice_is_over", "about an account"),
     ("runs_known_as", "about an account"),
     ("ask_after_limit", "refused, see at-a-limit.rs"),
@@ -1438,7 +1440,9 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("send_back_and_go_on", said == Tapped::Refused(NO)).await?;
     let said = store.revise(tap(), &undecided, "Another", 1).await?;
     check("revise", said == Tapped::Refused(NO)).await?;
-    let said = store.revise_design(tap(), &undecided, "Another", 1).await?;
+    let said = store
+        .revise_design(tap(), &undecided, "Another", 1, 0)
+        .await?;
     check("revise_design", said == Tapped::Refused(NO)).await?;
     let brief = AcceptBrief {
         revision: 1,
@@ -1457,6 +1461,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         newest: 1,
         publication: 1,
         plan: 0,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates: std::slice::from_ref(&result),
@@ -1676,6 +1681,8 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     .await?;
     let said = store.start_lead("home", &desk.project, "base", order.policy, order.reach);
     check("start_lead", said.await? == LeadStarted::NothingWaits).await?;
+    let said = store.start_no_lead("home", &desk.project).await?;
+    check("start_no_lead", said == LeadStarted::NothingWaits).await?;
     check(
         "next_check",
         store.next_check("home", &desk.project).await?.is_none(),
@@ -1898,7 +1905,10 @@ async fn a_question_of_a_dropped_task_stays_with_a_lead_that_cannot_start() -> R
     desk.drop(&dropped).await?;
     let before = store.request("home", &question).await?.unwrap();
     assert!(before.with_lead);
-    store.lead_is_not_offered("home", &desk.project).await?;
+    let why = orchard_core::lead::Skip::NotOffered;
+    store
+        .lead_does_not_start("home", &desk.project, why)
+        .await?;
     assert_eq!(store.request("home", &question).await?, Some(before));
     assert!(!store.request("home", &other).await?.unwrap().with_lead);
     Ok(())

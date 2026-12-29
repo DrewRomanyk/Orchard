@@ -83,6 +83,8 @@ pub struct AccountView {
     pub limit: Option<AtLimit>,
     /// What the owner chose for its limit last. `None` if they never did.
     pub at_limit: Option<LimitChoiceView>,
+    /// The percent of its limit that the owner keeps, see [`orchard_core::limit::rest`].
+    pub keeps: Option<u8>,
 }
 
 /// What a tap on such an account rests on.
@@ -995,12 +997,13 @@ impl Store {
             Option<String>,
             i64,
             Option<String>,
+            Option<u8>,
         );
         let mut tx = self.0.begin().await?;
         let mut limits = limits(&mut *tx, space, 0).await?;
         let mut chosen = choices(&mut tx, space).await?;
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id,name,kind,budget,balanced,by_use,choice,plugin FROM accounts a
+            "SELECT id,name,kind,budget,balanced,by_use,choice,plugin,keeps FROM accounts a
             LEFT JOIN plugin_accounts p ON p.space=a.space AND p.account=a.id
             WHERE a.space=? ORDER BY id",
         )
@@ -1010,7 +1013,7 @@ impl Store {
         let rows = rows.into_iter();
         Ok(rows
             .map(
-                |(id, name, kind, budget, balanced, by_use, number, plugin)| AccountView {
+                |(id, name, kind, budget, balanced, by_use, number, plugin, keeps)| AccountView {
                     limit: limits.remove(&id),
                     at_limit: chosen.remove(&id),
                     id,
@@ -1020,6 +1023,7 @@ impl Store {
                     balanced,
                     by_use: by_use.map(|mark| PaidByUse { mark, number }),
                     plugin,
+                    keeps,
                 },
             )
             .collect())

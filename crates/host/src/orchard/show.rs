@@ -2717,14 +2717,18 @@ fn item(task: &store::TaskSummary) -> InboxItem {
 fn does_without(task: &store::TaskSummary, phase: &store::PhaseSummary) -> bool {
     let written = task.designing.as_ref().and_then(store::Designing::current);
     let by_owner = written.filter(|(_, one)| one.wrote.is_none());
-    let rests = matches!(
-        phase.status,
-        Status::Ready | Status::Continue | Status::Stopped
-    );
+    let interrupt = phase.run.as_ref().and_then(|run| run.interrupt.as_ref());
+    let goes_on = interrupt == Some(&store::InterruptView::GoesOn) || is_about_to(task, &phase.id);
     phase.designs
-        && rests
-        && !is_about_to(task, &phase.id)
-        && by_owner.is_some_and(|(_, one)| phase.told_last.as_ref().is_none_or(|at| *at < one.at))
+        && by_owner.is_some_and(|(_, one)| {
+            rests(phase.status, goes_on, phase.told_last.as_deref(), &one.at)
+        })
+}
+
+/// `goes_on`: it starts by itself in a moment, so nobody is asked anyway, or has to know why it cannot.
+fn rests(status: Status, goes_on: bool, told: Option<&str>, written: &str) -> bool {
+    let waits = matches!(status, Status::Ready | Status::Continue | Status::Stopped);
+    waits && !goes_on && told.is_none_or(|told| told < written)
 }
 
 /// The two yeses of a task in which an agent designs, each only while it is the owner's turn.
@@ -3469,6 +3473,21 @@ mod tests {
             ),
         ] {
             assert_eq!(after_yes(None, way), then, "{way:?}");
+        }
+    }
+
+    #[test]
+    fn an_agent_that_the_owner_did_without_rests_unless_it_goes_on_or_hears_more() {
+        let (early, written, late) = ("2026-12-29T07:00", "2026-12-29T07:05", "2026-12-29T07:10");
+        for status in [Status::Ready, Status::Continue, Status::Stopped] {
+            assert!(rests(status, false, None, written));
+            assert!(rests(status, false, Some(early), written));
+            assert!(!rests(status, false, Some(late), written));
+            // The owner interrupted it, and it goes on in a moment.
+            assert!(!rests(status, true, Some(early), written));
+        }
+        for status in [Status::Asks, Status::Working, Status::Done] {
+            assert!(!rests(status, false, None, written));
         }
     }
 

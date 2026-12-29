@@ -760,17 +760,24 @@ enum Started {
     NobodyKnown,
 }
 
+/// What an agent that goes on hears first.
+fn goes_on_with(standing: &Standing, began_step: bool) -> &'static str {
+    match (&standing.is_for, standing.interrupts) {
+        (_, true) if standing.designs => INTERRUPTED_DESIGN,
+        (_, false) if standing.designs => DESIGN_GOES_ON,
+        (RunFor::Task { .. }, true) if standing.read_only => INTERRUPTED_READING,
+        (RunFor::Task { .. }, true) => INTERRUPTED,
+        (RunFor::Lead { .. }, true) => INTERRUPTED_LEAD,
+        (RunFor::Thread, true) => INTERRUPTED_THREAD,
+        (_, false) if began_step => GOES_ON,
+        (_, false) => NEXT_STEP,
+    }
+}
+
 fn talking(assignment: Assignment, talk: &Talk, standing: &Standing) -> Assignment {
-    let task = match (&standing.is_for, talk.goes_on, standing.interrupts) {
-        (_, true, true) if standing.designs => INTERRUPTED_DESIGN,
-        (_, true, false) if standing.designs => DESIGN_GOES_ON,
-        (RunFor::Task { .. }, true, true) if standing.read_only => INTERRUPTED_READING,
-        (RunFor::Task { .. }, true, true) => INTERRUPTED,
-        (RunFor::Lead { .. }, true, true) => INTERRUPTED_LEAD,
-        (RunFor::Thread, true, true) => INTERRUPTED_THREAD,
-        (_, true, false) if talk.began_step => GOES_ON,
-        (_, true, false) => NEXT_STEP,
-        (_, false, _) => &assignment.task,
+    let task = match talk.goes_on {
+        true => goes_on_with(standing, talk.began_step),
+        false => &assignment.task,
     };
     Assignment {
         task: task.into(),
@@ -2541,5 +2548,44 @@ fn a_signed_out_tool_is_told_with_its_own_command() {
     assert_eq!(
         helps("an account of a plugin"),
         "The tool is signed out. Sign in where the plugin gets its agents, then try again."
+    );
+}
+
+/// Whoever designs has fewer tools than a worker, so no other words may reach them.
+#[test]
+fn whoever_designs_goes_on_with_words_about_their_own_tools() {
+    let standing = |designs, review, interrupts| Standing {
+        is_for: RunFor::Task {
+            project: "bells".into(),
+            task: "ring".into(),
+        },
+        account: "stand-in".into(),
+        read_only: true,
+        publication: 1,
+        designs,
+        review,
+        after: 0,
+        files: "base".into(),
+        has_saved: false,
+        automatic: false,
+        asks: orchard_store::Asks::default(),
+        before: None,
+        reads: None,
+        interrupts,
+    };
+    for (review, began_step) in [(false, false), (false, true), (true, false), (true, true)] {
+        for (interrupts, words) in [(true, INTERRUPTED_DESIGN), (false, DESIGN_GOES_ON)] {
+            assert_eq!(
+                goes_on_with(&standing(true, review, interrupts), began_step),
+                words
+            );
+            for tool in ["wait_for", "attach_evidence", "propose_action"] {
+                assert!(!words.contains(tool), "{tool}: {words}");
+            }
+        }
+    }
+    assert_eq!(
+        goes_on_with(&standing(false, true, true), true),
+        INTERRUPTED_READING
     );
 }

@@ -142,6 +142,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/accounts/:id/budget SetBudget → Account
  * POST   /api/accounts/:id/starts SetStarts → Account   Only one that is paid by use
  * POST   /api/accounts/:id/at-limit SetAtLimit → Account   What follows once a run on a task ended at its limit
+ * POST   /api/accounts/:id/keeps SetKeeps → Account   How much of its limit you keep. Below it nothing new starts by itself
  * POST   /api/accounts/:id/ask   AskTool → ToolAnswer  Asks the tool now. Takes up to half a minute.
  * GET    /api/packs                        Pack[]      Also those of bundles
  * GET    /api/packs/:pack/skills/:skill   SkillText

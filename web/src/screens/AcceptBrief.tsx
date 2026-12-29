@@ -11,12 +11,10 @@ import { useChange } from "../ui/use.ts";
 import { accountName, count, list, stillTemplate } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
 import { Starting, starting, startingFacts, startingNames, unfinished, useStarting, whyNotStarting } from "./ByItself.tsx";
-import { designChanged, isHeld, yesFor } from "./facts.ts";
+import { designChanged, DESIGNS, isHeld, yesFor } from "./facts.ts";
 import { Unread } from "./OlderChecks.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
-
-const DESIGNS = { designs: true } as const;
 
 /** The yes to the newest brief: agents may read the repository, ask and design. It lets nobody build. */
 export function AcceptBrief({ view, off, write }: { view: TaskView; off: string | false; write: (() => void) | undefined }) {

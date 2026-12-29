@@ -25,6 +25,9 @@ export function approved(task: Task): Approved | undefined {
   return publication && { number: publication.number, revision: publication.revision, ...(task.designing && { design: nameOf(task, publication.revision) }) };
 }
 
+/** Any step that designs, because all of them work from the same yes. */
+export const DESIGNS = { designs: true } as const;
+
 /** The yes that the work of this step rests on. An agent that designs has the one to the brief, because nobody approved a design yet. */
 export function yesFor(task: Task, phase: Pick<Phase, "designs">): Approved | undefined {
   if (!phase.designs) return approved(task);

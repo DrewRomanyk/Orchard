@@ -392,6 +392,7 @@ const STILL: &[(&str, &str)] = &[
     ),
     ("set_starts", "about an account"),
     ("choose_at_limit", "about an account"),
+    ("set_keeps", "about an account"),
     (
         "tap_rollout",
         "off is possible at any time, and nothing goes up, see `open-step-by-step`",

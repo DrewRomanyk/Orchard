@@ -2235,6 +2235,8 @@ sent! {
         limit: UsageLimit,
         /// Absent for one that this Orchard was started without.
         at_limit: LimitChoice,
+        /// Absent as `at_limit` is.
+        keeps: KeepsRest,
         /// The plugin that starts its agents. `reach` is then to be read before each start, and not
         /// as a small note. Only what the owner approved or answered starts by itself.
         plugin: Id,
@@ -2257,6 +2259,16 @@ sent! {
         /// Present if the tool does not say who is signed in. The owner has to read it before
         /// anything starts on it, by a tap or by itself.
         runs_as: String,
+    }
+
+    /// How much of the account's limit the owner keeps for themselves. Below it nothing new starts by itself,
+    /// also not what they approved beforehand. What runs goes on, and their own taps still start something.
+    struct KeepsRest {
+        ;
+        /// Absent if they keep nothing. `SetKeeps` sends it back.
+        percent: u8,
+        /// Why they can keep nothing here, in a sentence.
+        locked: String,
     }
 
     /// What the owner chose for the moment when a run on a task ends at the limit of this account. Without
@@ -3471,6 +3483,8 @@ received! {
         after: i64,
         /// Present for a design in a task that has [`Designing`]. Otherwise this is a brief.
         is_design: Option<bool>,
+        /// With `is_design`: `Designing.accepted.number` when the owner began to write.
+        accepted: Option<i64>,
     }
 
     /// The owner's yes to a brief. It lets agents design, and approves nothing.
@@ -3501,6 +3515,8 @@ received! {
         newest: i64,
         /// The publication number on screen, or 0.
         publication: i64,
+        /// `Designing.accepted.number` on screen. Absent where nobody designs.
+        accepted: Option<i64>,
         /// `Task.plan.version` on screen. The flag and the waits are approved with the design.
         plan: i64,
         closes: Vec<SeenRequest>,
@@ -4272,6 +4288,14 @@ received! {
         holds: bool,
         /// Absent if the owner wants to be asked.
         then: Option<ThenAtLimit>,
+    }
+
+    struct SetKeeps {
+        request_id: RequestId,
+        /// From 1 to 99. Absent if the owner keeps nothing.
+        percent: Option<u8>,
+        /// `KeepsRest.percent` on screen before the change.
+        was: Option<u8>,
     }
 
     struct ThenAtLimit {

@@ -1434,6 +1434,13 @@ pub fn limit_choice(step: Option<LimitStep>, holds: bool) -> LimitChoice {
     }
 }
 
+pub fn keeps_rest(can: bool) -> KeepsRest {
+    KeepsRest {
+        percent: can.then_some(20),
+        locked: (!can).then(|| s("Its plugin does not tell Orchard what is left.")),
+    }
+}
+
 pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: bool) -> Account {
     Account {
         id: s("codex"),
@@ -1447,6 +1454,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         starts,
         at_limit: (available || starts == Starts::Balanced)
             .then(|| limit_choice(available.then_some(LimitStep::Backup), available)),
+        keeps: (available || starts == Starts::Balanced).then(|| keeps_rest(available)),
         cannot: Cannot {
             steer: s("It takes no words while it works."),
             interrupt: (!available).then(|| s("Orchard cannot let this tool go on yet.")),
@@ -1962,6 +1970,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
                 "signedIn": "somebody-1", "theirs": "somebody-2"}}),
         ),
         (
+            "SetKeeps",
+            json!({"requestId": "1", "percent": 20, "was": 10}),
+        ),
+        (
             "NewProject",
             json!({"requestId": "1", "name": "n", "repo": "/r", "git": "/r/.git", "base": "main",
             "checks": [{"name": "test", "command": ["true"]}],
@@ -2037,7 +2049,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "NewRevision",
-            json!({"requestId": "1", "text": "# d", "after": 1, "isDesign": true}),
+            json!({"requestId": "1", "text": "# d", "after": 1, "isDesign": true, "accepted": 1}),
         ),
         (
             "AcceptBrief",
@@ -2048,7 +2060,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Approval",
-            json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
+            json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "review": "r2", "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},

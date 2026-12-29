@@ -269,6 +269,9 @@ function Editor({ task, at, draft, setDraft, saved, view }: {
   const behind = latest.number > draft.after;
   const before = useRead(behind && draft.after > 0 ? paths.read.revision(task.id, draft.after) : undefined);
   const start = !behind ? latest.text : draft.after === 0 ? designing?.template : before.value?.text;
+  // It stays the owner's text, but Orchard would keep it as a design for the other brief.
+  const accepted = at === "design" ? designing?.accepted : undefined;
+  const another = accepted !== undefined && accepted.number !== draft.accepted;
   const same = draft.text === start;
   // One from before there was an end can still be corrected, but not grow.
   const long = tooLong(`The ${word}`, draft.text, Math.max(LONGEST_DESIGN, latest.text.length));
@@ -283,6 +286,12 @@ function Editor({ task, at, draft, setDraft, saved, view }: {
           <button type="button" className="link" onClick={() => setDraft({ ...draft, after: latest.number })}>I included what I need. Save mine after {named(latest.number)}</button>
         </div>
       )}
+      {another && (
+        <div className="note" role="status">
+          <p>You accepted brief {named(accepted.revision)} after you began this design. It is saved as a design for that one.</p>
+          <button type="button" className="link" onClick={() => setDraft({ ...draft, accepted: accepted.number })}>My text fits brief {named(accepted.revision)}</button>
+        </div>
+      )}
       <Field label={word === "design" ? "Design" : "Brief"} hint={`Plain text with # headings and - lists. Links and pictures stay as text.${at === "brief" && designing ? "" : ` ${ONLY_YOU}`}`}>
         {(ids) => <textarea {...ids} className="design-text" rows={26} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />}
       </Field>
@@ -290,8 +299,8 @@ function Editor({ task, at, draft, setDraft, saved, view }: {
         <Button variant="outline" onClick={() => (same || leaving ? setDraft(undefined) : setLeaving(true))}>
           {leaving && !same ? "Yes, throw my edit away" : same ? "Stop editing" : "Discard my edit"}
         </Button>
-        <Act look="go" change={change} shown={shown} off={same ? draft.after === 0 ? "Nothing is written yet." : "Nothing changed yet." : behind ? "First look at the newer revision above." : long}
-          onAct={(was) => void change.send<Task, NewRevision>(paths.task(task.id) + "/design", { text: draft.text, after: was.all, ...(word === "design" && { isDesign: true }) }, {
+        <Act look="go" change={change} shown={shown} off={same ? draft.after === 0 ? "Nothing is written yet." : "Nothing changed yet." : behind ? "First look at the newer revision above." : another ? "First look at the brief that you accepted since." : long}
+          onAct={(was) => void change.send<Task, NewRevision>(paths.task(task.id) + "/design", { text: draft.text, after: was.all, ...(word === "design" && { isDesign: true, ...(draft.accepted !== undefined && { accepted: draft.accepted }) }) }, {
             say: `Saved as a new ${word === "design" ? "version" : "revision"}. It is not ${at === "brief" ? "accepted" : "approved"} yet.`, shows: paths.read.task(task.id), sent: key, focus: at,
             // Whatever the owner typed meanwhile goes on from the revision that was just saved.
             done: (next) => {
