@@ -694,7 +694,7 @@ impl Orchard {
         Err(outdated("What your message is about changed."))
     }
 
-    async fn lead_phase(&self, project: &str) -> Reply<String> {
+    pub(super) async fn lead_phase(&self, project: &str) -> Reply<String> {
         let lead = self.project_view(project).await?.lead;
         Ok(lead.ok_or_else(|| nothing_here("Lead"))?.phase)
     }
@@ -2095,8 +2095,7 @@ impl OwnerDesk for Orchard {
         project: &str,
         with: InterruptWith,
     ) -> Reply<Vec<LeadMessage>> {
-        let phase = self.lead_phase(project).await?;
-        self.interrupt_with(owner, OwnWords::Lead(project), &phase, &with)
+        self.interrupt_with(owner, OwnWords::Lead(project), &with)
             .await?;
         self.talk_of(project, LogPart::default()).await
     }
@@ -2606,7 +2605,7 @@ impl OwnerDesk for Orchard {
             was,
             generation,
         };
-        self.interrupt_with(owner, of, phase, &with).await?;
+        self.interrupt_with(owner, of, &with).await?;
         self.full_task(&task).await
     }
 
@@ -2964,8 +2963,7 @@ impl OwnerDesk for Orchard {
         thread: &str,
         with: InterruptWith,
     ) -> Reply<Thread> {
-        let phase = self.thread_view(thread).await?.phase;
-        self.interrupt_with(owner, OwnWords::Thread(thread), &phase, &with)
+        self.interrupt_with(owner, OwnWords::Thread(thread), &with)
             .await?;
         self.show_thread(thread).await
     }

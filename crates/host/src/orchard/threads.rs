@@ -261,19 +261,32 @@ impl Orchard {
         Ok(())
     }
 
-    /// The agent at work in this `phase` ends and goes on with words that wait for it already.
+    /// The agent at work there ends and goes on with words that wait for it already.
     pub(super) async fn interrupt_with(
         &self,
         owner: &str,
         of: OwnWords<'_>,
-        phase: &str,
         with: &InterruptWith,
     ) -> Reply<()> {
         let message = number_of(of, &with.message)?;
         let tap = tap(owner, &with.request_id);
-        self.can_interrupt(tap, phase).await?;
+        // One that was made gets its answer, also if its Lead or its account is gone since.
+        let phase = match self.store.was_made(tap).await? {
+            true => None,
+            false => Some(match of {
+                OwnWords::Lead(project) => self.lead_phase(project).await?,
+                OwnWords::Thread(thread) => self.thread_view(thread).await?.phase,
+                OwnWords::Note { phase, .. } => phase.to_owned(),
+            }),
+        };
+        if let Some(phase) = &phase {
+            self.can_interrupt(tap, phase).await?;
+        }
         let _turn = self.owner_turn.lock().await;
-        let pays = self.pays_now(phase).await?;
+        let pays = match &phase {
+            Some(phase) => self.pays_now(phase).await?,
+            None => interrupts::Pays::nobody(),
+        };
         let words = store::WaitingWords {
             of,
             message,
