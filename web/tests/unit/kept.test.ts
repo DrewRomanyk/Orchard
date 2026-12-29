@@ -1,113 +1,185 @@
 // Guards rights, data: somebody else reads nothing of what was kept, and no window loses what another one wrote
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keptIn, type Kept, type Whose } from "../../src/api/kept.ts";
+import { keptIn, type Kept, type Parts, type Whose } from "../../src/api/kept.ts";
 import { storage } from "./storage.ts";
 
 const drew = { owner: "Drew", demo: false };
 /** In no session. */
-const written = (value: unknown) => ({ value });
-const found = (kept: Kept, whose: Whose = drew) => [...kept.read(whose)].map(([key, { value }]) => [key, value]);
+const parts = (all: Record<string, unknown>): Parts => new Map(Object.entries(all).map(([key, value]) => [key, { value }]));
+/** Words for a new task, with what belongs to them. */
+const task = (value: string, more: Record<string, unknown> = {}) => parts({ "new task": value, ...more });
+const none = parts({});
+const found = (kept: Kept, whose: Whose = drew) => Object.fromEntries([...kept.read(whose)].map(([key, { value }]) => [key, value]));
+/** Windows of one browser. */
+const windows = (box = storage()) => Array.from({ length: 4 }, () => keptIn(() => box)) as [Kept, Kept, Kept, Kept];
 
-test("what was kept is read again, whatever it is", () => {
+test("what was kept is read again, whatever it is, and all that belongs to the same words is one record", () => {
   const box = storage();
   const kept = keptIn(() => box);
-  kept.write(drew, "new task", written("Ring only by day"));
-  assert.equal(kept.holds(drew, "new task", written("Ring only by day")), true);
-  kept.write(drew, "new task start", written({ name: "Bells" }));
-  assert.deepEqual(found(keptIn(() => box)), [["new task", "Ring only by day"], ["new task start", { name: "Bells" }]]);
+  const all = { "new task": "Ring only by day", "new task start": { name: "Bells" }, "new task sent": { text: "x" }, "new task begun": { requestId: "tap-1" }, "new task in": "prj-1" };
+  kept.write(drew, "new task", parts(all));
+  assert.equal(kept.holds(drew, "new task", parts(all)), true);
+  assert.deepEqual([...box.all.keys()], ["orchard.words.2 new task"]);
+  assert.deepEqual(found(keptIn(() => box)), all);
+  kept.write(drew, "new task", parts({ "new task start": { name: "Bells" } }));
+  assert.deepEqual(found(keptIn(() => box)), { "new task start": { name: "Bells" } }, "a choice needs no words");
 });
 
 test("somebody else reads nothing of it, and it is gone then", () => {
+  for (const name of ["orchard.words.1 new task", "orchard.words.2 new task"]) {
+    const box = storage();
+    box.setItem(name, '{"owner":"Drew","value":"Ring only by day"}');
+    const kept = keptIn(() => box);
+    assert.equal(kept.read({ owner: "Kim", demo: false }).size, 0);
+    assert.equal(kept.read(drew).size, 0);
+    assert.equal(box.all.size, 0);
+  }
+});
+
+test("what somebody else left before the update goes, also beside newer words", () => {
   const box = storage();
-  const kept = keptIn(() => box);
-  kept.write(drew, "new task", written("Ring only by day"));
-  assert.equal(kept.read({ owner: "Kim", demo: false }).size, 0);
-  assert.equal(kept.read(drew).size, 0);
-  assert.equal(box.all.size, 0);
+  keptIn(() => box).write(drew, "new task", task("Paint"));
+  box.setItem("orchard.words.1 new task", '{"owner":"Kim","value":"Private."}');
+  assert.deepEqual(found(keptIn(() => box)), { "new task": "Paint" });
+  assert.deepEqual([...box.all.keys()], ["orchard.words.2 new task"]);
 });
 
 test("a demo at the same address has words of its own", () => {
   const box = storage();
   const both = keptIn(() => box);
-  both.write(drew, "new task", written("Mine"));
-  both.write({ ...drew, demo: true }, "new task", written("Tried"));
-  assert.deepEqual(found(both), [["new task", "Mine"]]);
+  both.write(drew, "new task", task("Mine"));
+  both.write({ ...drew, demo: true }, "new task", task("Tried"));
+  assert.deepEqual(found(both), { "new task": "Mine" });
   both.forget({ demo: true }, () => true);
-  assert.deepEqual(found(both), [["new task", "Mine"]]);
+  assert.deepEqual(found(both), { "new task": "Mine" });
 });
 
 test("a window that puts its words away leaves what another one wrote since", () => {
   const box = storage();
-  const [one, two] = [keptIn(() => box), keptIn(() => box)];
-  one.write(drew, "new task", written("First"));
+  const [one, two, reader] = windows(box);
+  one.write(drew, "new task", task("First"));
   two.read(drew);
-  two.write(drew, "new task", written("First and more"));
-  one.drop(drew, "new task");
-  assert.deepEqual(found(keptIn(() => box)), [["new task", "First and more"]]);
-  two.drop(drew, "new task");
+  two.write(drew, "new task", task("First and more"));
+  one.write(drew, "new task", none);
+  assert.deepEqual(found(reader), { "new task": "First and more" });
+  two.write(drew, "new task", none);
   assert.equal(box.all.size, 0);
 });
 
 test("a window overwrites nothing that it never read, and knows that its own words are not kept", () => {
-  const box = storage();
-  const [one, two, reader] = [keptIn(() => box), keptIn(() => box), keptIn(() => box)];
-  one.write(drew, "new task", written("First"));
-  two.write(drew, "new task", written("Second"));
-  assert.deepEqual([one.holds(drew, "new task", written("First")), two.holds(drew, "new task", written("Second"))], [true, false]);
-  two.drop(drew, "new task");
-  assert.deepEqual(found(reader), [["new task", "First"]]);
+  const [one, two, reader] = windows();
+  one.write(drew, "new task", task("First"));
+  two.write(drew, "new task", task("Second"));
+  assert.deepEqual([one.holds(drew, "new task", task("First")), two.holds(drew, "new task", task("Second"))], [true, false]);
+  two.write(drew, "new task", none);
+  assert.deepEqual(found(reader), { "new task": "First" });
 
   // Two reads that there is something, but has words of its own and does not show it.
   two.read(drew, () => true);
-  two.write(drew, "new task", written("Second"));
-  assert.equal(two.holds(drew, "new task", written("Second")), false);
+  two.write(drew, "new task", task("Second"));
+  assert.equal(two.holds(drew, "new task", task("Second")), false);
 
-  one.drop(drew, "new task");
-  two.write(drew, "new task", written("Second and more"));
-  assert.equal(two.holds(drew, "new task", written("Second and more")), true, "there is room again");
+  one.write(drew, "new task", none);
+  two.write(drew, "new task", task("Second and more"));
+  assert.equal(two.holds(drew, "new task", task("Second and more")), true, "there is room again");
+});
+
+test("nothing is added to what another window keeps: neither words to a choice, nor a tap to words", () => {
+  const [one, two, reader] = windows();
+  one.write(drew, "new task", parts({ "new task start": { name: "Tower", folder: "/tower" } }));
+  two.write(drew, "new task", task("Paint"));
+  assert.equal(two.holds(drew, "new task", task("Paint")), false);
+  const tapped = task("Paint", { "new task sent": { text: "Paint" } });
+  two.write(drew, "new task", tapped);
+  assert.equal(two.holds(drew, "new task", tapped), false);
+  assert.deepEqual(found(reader), { "new task start": { name: "Tower", folder: "/tower" } });
 });
 
 test("whoever wrote the words is told that they changed, and whoever only read them loses nothing", () => {
-  const box = storage();
-  const [writer, reader, changes] = [keptIn(() => box), keptIn(() => box), keptIn(() => box)];
-  writer.write(drew, "new task", written("First"));
+  const [writer, reader, changes] = windows();
+  writer.write(drew, "new task", task("First"));
   for (const one of [reader, changes]) one.read(drew);
-  changes.write(drew, "new task", written("Another"));
-  assert.deepEqual([writer, reader, changes].map((one) => one.holds(drew, "new task", written("First"))), [false, true, false]);
+  changes.write(drew, "new task", task("Another"));
+  assert.deepEqual([writer, reader, changes].map((one) => one.holds(drew, "new task", task("First"))), [false, true, false]);
 });
 
 test("words that a window changed and put back as it read them are no longer safe if another one changed them", () => {
-  const box = storage();
-  const [one, two] = [keptIn(() => box), keptIn(() => box)];
-  one.write(drew, "new task", written("First"));
+  const [one, two, reader] = windows();
+  one.write(drew, "new task", task("First"));
   two.read(drew);
-  one.write(drew, "new task", written("Second"));
-  assert.equal(two.holds(drew, "new task", written("First")), true, "it only read them");
-  two.write(drew, "new task", written("First!"));
-  two.write(drew, "new task", written("First"));
-  assert.equal(two.holds(drew, "new task", written("First")), false);
-  assert.deepEqual(found(keptIn(() => box)), [["new task", "Second"]]);
+  one.write(drew, "new task", task("Second"));
+  assert.equal(two.holds(drew, "new task", task("First")), true, "it only read them");
+  two.write(drew, "new task", task("First!"));
+  two.write(drew, "new task", task("First"));
+  assert.equal(two.holds(drew, "new task", task("First")), false);
+  assert.deepEqual(found(reader), { "new task": "Second" });
 });
 
-test("what no longer fits takes the older words along when it is put away", () => {
+test("the project of the same words is that of whoever said it last, and it is no writing", () => {
   const box = storage();
-  let full = false;
-  const kept = keptIn(() => ({ ...box, setItem: (name, value) => { if (full) throw new DOMException("full", "QuotaExceededError"); box.setItem(name, value); }, length: box.length }));
-  kept.write(drew, "answer q-1", written("At ten."));
-  full = true;
-  kept.write(drew, "answer q-1", written("At ten, but not on Sundays."));
-  assert.equal(kept.holds(drew, "answer q-1", written("At ten, but not on Sundays.")), false);
-  kept.drop(drew, "answer q-1");
+  const [one, two, reader] = windows(box);
+  const at = (project: string) => task("Paint", { "new task in": project });
+  one.write(drew, "new task", at("prj-1"));
+  two.read(drew);
+  two.write(drew, "new task", at("prj-2"));
+  assert.deepEqual(found(reader)["new task in"], "prj-2");
+  assert.deepEqual([one, two].map((kept, i) => kept.holds(drew, "new task", at(`prj-${i + 1}`))), [true, true]);
+  one.write(drew, "new task", at("prj-3"));
+  assert.deepEqual(found(reader)["new task in"], "prj-3");
+  one.write(drew, "new task", task("Paint it", { "new task in": "prj-3" }));
+  two.write(drew, "new task", at("prj-2"));
+  assert.deepEqual(found(reader), { "new task": "Paint it", "new task in": "prj-3" }, "that one still shows the older words");
+  assert.equal(two.holds(drew, "new task", at("prj-2")), true, "it still only read them");
+  one.write(drew, "new task", none);
+  two.write(drew, "new task", at("prj-1"));
+  assert.equal(box.all.size, 0, "what was thrown away stays away");
+});
+
+test("a project alone is nothing to keep", () => {
+  const box = storage();
+  const kept = keptIn(() => box);
+  kept.write(drew, "new task", parts({ "new task in": "prj-1" }));
   assert.equal(box.all.size, 0);
+  kept.write(drew, "new task", task("Paint", { "new task in": "prj-1" }));
+  kept.write(drew, "new task", parts({ "new task in": "prj-1" }));
+  assert.equal(box.all.size, 0);
+  box.setItem("orchard.words.2 new task", '{"owner":"Drew","in":"prj-1"}');
+  assert.deepEqual([kept.read(drew).size, box.all.size], [0, 0]);
+});
+
+test("what finds no room is kept in no part and told, also a project, until there is some again", () => {
+  let room = true;
+  const box = storage(() => room);
+  const [kept, other, reader] = windows(box);
+  const [words, tapped] = [task("Paint", { "new task in": "prj-1" }), task("Paint", { "new task in": "prj-1", "new task sent": { text: "Paint" } })];
+  kept.write(drew, "new task", words);
+  room = false;
+  kept.write(drew, "new task", task("Paint", { "new task in": "prj-2" }));
+  assert.equal(kept.holds(drew, "new task", task("Paint", { "new task in": "prj-2" })), false);
+  kept.write(drew, "new task", tapped);
+  assert.equal(kept.holds(drew, "new task", tapped), false);
+  assert.deepEqual(found(reader), { "new task": "Paint", "new task in": "prj-1" });
+  room = true;
+  kept.write(drew, "new task", words);
+  other.read(drew);
+  other.write(drew, "new task", task("Paint", { "new task in": "prj-3" }));
+  room = false;
+  kept.write(drew, "new task", task("Paint", { "new task in": "prj-2" }));
+  assert.equal(kept.holds(drew, "new task", task("Paint", { "new task in": "prj-2" })), false, "also if another window said one since");
+  room = true;
+  kept.write(drew, "new task", tapped);
+  assert.equal(kept.holds(drew, "new task", tapped), true);
+  room = false;
+  kept.write(drew, "new task", none);
+  assert.equal(box.all.size, 0, "what no longer fits takes the older words along when it is put away");
 });
 
 test("signing out takes only the words", () => {
   const box = storage();
   box.setItem("orchard.page-key", "k");
   const kept = keptIn(() => box);
-  kept.write(drew, "new task", written("Ring only by day"));
-  kept.write(drew, "new task in", written("prj-1"));
+  kept.write(drew, "new task", task("Ring only by day", { "new task in": "prj-1" }));
   kept.forget(drew, () => true);
   assert.deepEqual([...box.all.keys()], ["orchard.page-key"]);
 });
@@ -115,42 +187,66 @@ test("signing out takes only the words", () => {
 test("words know in which session they were written last and what belongs to them, and what goes is asked of each", () => {
   const box = storage();
   const kept = keptIn(() => box);
-  kept.write(drew, "new task", { value: "First", began: 1, mark: "1" });
-  kept.write(drew, "answer q-1", { value: "At ten.", began: 1, mark: "2" });
-  kept.write({ ...drew, demo: true }, "new task", { value: "Tried", began: 1 });
-  kept.write(drew, "new task", { value: "First and more", began: 2, mark: "3" });
-  box.setItem("orchard.words.1 new task in", '{"owner":"Drew","value":"prj-1"}');
-  const all = [{ value: "First and more", began: 2, mark: "3" }, { value: "At ten.", began: 1, mark: "2" }, { value: "prj-1", began: undefined, mark: undefined }];
-  assert.deepEqual([...kept.read(drew).values()], all);
+  const [words, answer] = [new Map([["new task", { value: "First", began: 2, mark: "3" }], ["new task start", { value: 1, began: 2, mark: "4" }]]), new Map([["answer q-1", { value: "At ten.", began: 1, mark: "2" }]])];
+  kept.write(drew, "new task", words);
+  kept.write(drew, "answer q-1", answer);
+  kept.write({ ...drew, demo: true }, "new task", new Map([["new task", { value: "Tried", began: 1 }]]));
+  assert.deepEqual(kept.read(drew), new Map([...words, ...answer]));
+  box.setItem("orchard.words.1 new initiative", '{"owner":"Drew","value":"from before"}');
   const asked: unknown[] = [];
-  kept.forget(drew, (one) => { asked.push(one); return one.began === 1; });
-  assert.deepEqual(asked, all);
-  assert.deepEqual([...box.all.keys()], ["orchard.words.1 new task", "orchard.demo-words.1 new task", "orchard.words.1 new task in"]);
+  kept.forget(drew, (one) => { asked.push(one.began); return one.began === 1; });
+  assert.deepEqual(asked, [undefined, 2, 1]);
+  assert.deepEqual([...box.all.keys()], ["orchard.words.2 new task", "orchard.demo-words.2 new task", "orchard.words.1 new initiative"]);
 });
 
-test("the same words of another window are still the other one's, and only what may go over them does", () => {
-  const box = storage();
-  const [one, two] = [keptIn(() => box), keptIn(() => box)];
-  one.write(drew, "new task in", { value: "prj-1", mark: "1" });
+test("the same words of another window are still the other one's", () => {
+  const [one, two, reader] = windows();
+  const by = (mark: string): Parts => new Map([["new task", { value: "Paint", mark }]]);
+  one.write(drew, "new task", by("1"));
   two.read(drew);
-  two.write(drew, "new task in", { value: "prj-1", mark: "2" });
-  assert.deepEqual([one.holds(drew, "new task in", { value: "prj-1", mark: "1" }), two.holds(drew, "new task in", { value: "prj-1", mark: "2" })], [false, true]);
-  one.drop(drew, "new task in");
-  assert.deepEqual(found(keptIn(() => box)), [["new task in", "prj-1"]]);
-  one.write(drew, "new task in", written("prj-2"));
-  assert.equal(one.holds(drew, "new task in", written("prj-2")), false);
-  one.write(drew, "new task in", written("prj-2"), true);
-  assert.deepEqual(found(keptIn(() => box)), [["new task in", "prj-2"]]);
+  two.write(drew, "new task", by("2"));
+  assert.deepEqual([one.holds(drew, "new task", by("1")), two.holds(drew, "new task", by("2"))], [false, true]);
+  one.write(drew, "new task", none);
+  assert.deepEqual(found(reader), { "new task": "Paint" });
+});
+
+test("what a page from before the update left part by part becomes one record, and waits if newer words stand there", () => {
+  /** How much fits. */
+  let most = Infinity;
+  const size = () => [...box.all].reduce((sum, one) => sum + one.join("").length, 0);
+  const box: ReturnType<typeof storage> = storage((name, value) => size() + name.length + value.length <= most);
+  const old = { "new task": "Paint", "new task start": { name: "Tower" }, "new task in": "prj-1", "answer q-1": "At ten." };
+  const leave = () => { for (const [key, value] of Object.entries(old)) box.setItem(`orchard.words.1 ${key}`, JSON.stringify({ owner: "Drew", value })); };
+  leave();
+  most = size();
+  assert.deepEqual(found(keptIn(() => box)), old, "one record needs no more room than its parts did");
+  most = Infinity;
+  assert.deepEqual([...box.all.keys()], ["orchard.words.2 new task", "orchard.words.2 answer q-1"]);
+
+  leave();
+  const kept = keptIn(() => box);
+  assert.deepEqual(found(kept), old);
+  assert.equal(box.all.size, 6);
+  kept.write(drew, "new task", none);
+  assert.deepEqual(found(keptIn(() => box)), old, "they come when there is room for them");
+
+  box.all.clear();
+  leave();
+  const full = keptIn(() => ({ ...box, length: box.length, setItem: (name, value) => { if (name.includes("words.2")) throw new DOMException("full", "QuotaExceededError"); box.setItem(name, value); } }));
+  assert.deepEqual(found(full), {});
+  assert.deepEqual([...box.all.keys()].sort(), Object.keys(old).map((key) => `orchard.words.1 ${key}`).sort(), "nothing is lost if there is none");
 });
 
 test("a browser that stores nothing, or something odd, is no failure", () => {
-  const none = keptIn(() => { throw new Error("SecurityError"); });
-  none.write(drew, "new task", written("x"));
-  assert.equal(none.holds(drew, "new task", written("x")), false);
-  assert.equal(none.read(drew).size, 0);
-  none.drop(drew, "new task");
-  none.forget(drew, () => true);
-  const box = storage();
-  for (const odd of ["", "{", "null", "[]", '{"owner":"Drew"}']) box.setItem(`orchard.words.1 ${odd}`, odd);
-  assert.equal(keptIn(() => box).read(drew).size, 0);
+  const nowhere = keptIn(() => { throw new Error("SecurityError"); });
+  nowhere.write(drew, "new task", task("x"));
+  assert.equal(nowhere.holds(drew, "new task", task("x")), false);
+  assert.equal(nowhere.read(drew).size, 0);
+  nowhere.write(drew, "new task", none);
+  nowhere.forget(drew, () => true);
+  for (const version of [1, 2]) {
+    const box = storage();
+    for (const odd of ["", "{", "null", "[]", "3", '{"owner":"Drew"}', '{"owner":"Drew","beside":3}', '{"owner":"Drew","beside":{"start":null}}']) box.setItem(`orchard.words.${version} ${odd}`, odd);
+    assert.deepEqual([keptIn(() => box).read(drew).size, box.all.size], [0, 0]);
+  }
 });

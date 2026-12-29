@@ -1,5 +1,5 @@
 import { eventReader } from "./events.ts";
-import { ANSWER, isTap, isWish, keptNowhere, NEW_TASK, startOf, WISH_IN, wordsOf, type Kept, type Whose, type Written } from "./kept.ts";
+import { ANSWER, inOf, isTap, isWish, keptNowhere, partsOf, startOf, WISH_IN, wordsOf, type Kept, type Parts, type Whose, type Written } from "./kept.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
 import type { Command, LogLine, Refusal, Session } from "./types.ts";
@@ -230,44 +230,31 @@ export class Host {
   }
 
   setDraft(key: string, value: unknown): void {
-    const [whose, kept] = [this.#whose, this.#keptAt(key)];
-    if (value === undefined) {
-      this.#drafts.delete(key);
-      if (whose) kept?.drop(whose, key);
-    } else {
-      const was = this.#drafts.get(key);
-      // The same tap once more took nothing else along.
-      const again = isTap(key) && was !== undefined && JSON.stringify(was.value) === JSON.stringify(value);
-      const written = { value, began: whose?.began, mark: again ? was.mark : Math.random().toString(36).slice(2) };
-      this.#drafts.set(key, written);
-      this.#store(key, written);
-      if (!again) this.#claim(key, written);
-    }
+    const words = wordsOf(key);
+    if (value === undefined) this.#drafts.delete(key);
+    else this.#put(key, words, value);
+    if (this.#whose) this.#keptAt(key)?.write(this.#whose, words, this.#parts(words));
     this.#tell();
   }
 
   /**
-   * Whoever writes words goes on with what was chosen for them, and a tap sends both. So these are written again with the same
-   * mark: another window that wrote them before does not take them away any more, and what arrived takes only them. Words go for
-   * the project that their window shows, also if another one only looked at them at its own.
+   * Whoever writes words goes on with what was chosen for them, and a tap sends both. So these get the same mark, and what
+   * arrived takes only them. All of it is of the session in which the owner wrote or chose any of it last. A page says by itself
+   * for which project words are, so that alone does not make them those of another session.
    */
-  #claim(key: string, by: Written): void {
-    const words = wordsOf(key);
-    if (key !== words && !isTap(key)) return;
-    for (const one of [key === words ? `${words} in` : words, startOf(words)]) {
-      const was = this.#drafts.get(one);
-      if (!was) continue;
-      const claimed = { ...by, value: was.value };
-      this.#drafts.set(one, claimed);
-      this.#store(one, claimed);
-    }
+  #put(key: string, words: string, value: unknown): void {
+    const [was, rest] = [this.#drafts.get(key), [...this.#parts(words)].filter(([one]) => one !== key)];
+    // The same tap once more took nothing else along.
+    const again = isTap(key) && was !== undefined && JSON.stringify(was.value) === JSON.stringify(value);
+    const mark = again ? was.mark : Math.random().toString(36).slice(2);
+    const began = key === inOf(words) && rest[0] ? rest[0][1].began : this.#whose?.began;
+    const takes = again ? [] : key === words ? [startOf(words)] : isTap(key) ? [words, startOf(words)] : [];
+    for (const [one, part] of rest) this.#drafts.set(one, { value: part.value, began, mark: takes.includes(one) ? mark : part.mark });
+    this.#drafts.set(key, { value, began, mark });
   }
 
-  /** Where words go belongs to them, so the window whose words are there also says that over what another one said. */
-  #store(key: string, written: Written): void {
-    const [whose, kept, words] = [this.#whose, this.#keptAt(key), this.#drafts.get(NEW_TASK)];
-    if (whose) kept?.write(whose, key, written, key === WISH_IN && words !== undefined && kept.stands(whose, NEW_TASK, words));
-  }
+  /** What the page has of all that belongs to these words. */
+  #parts = (words: string): Parts => new Map(partsOf(words).flatMap((key) => { const one = this.#drafts.get(key); return one ? [[key, one] as const] : []; }));
 
   /** Whether this went out with that tap, and nobody wrote it anew since. Undefined if both are from before there were marks. */
   wentWith(key: string, tap: string): boolean | undefined {
@@ -302,11 +289,10 @@ export class Host {
   /** Whether loading the page again would lose anything. Closing the tab also takes the begun answers, and a browser does not say which of the two comes. */
   hasDrafts(): boolean {
     const whose = this.#whose;
-    return [...this.#drafts].some(([key, written]) => {
-      const kept = this.#keptAt(key);
-      if (!whose || !kept) return key !== WISH_IN;
-      // Another window may choose for which project a new task is. That is no loss, but it is one if there was no room for it.
-      return key === WISH_IN ? kept.noRoom(whose, key) : !kept.holds(whose, key, written);
+    return [...this.#drafts.keys()].some((key) => {
+      const [words, kept] = [wordsOf(key), this.#keptAt(key)];
+      // Without words it does not matter for which project they are.
+      return key !== WISH_IN && (!whose || !kept?.holds(whose, words, this.#parts(words)));
     });
   }
 
@@ -459,7 +445,7 @@ export class Host {
   }
 
   #forget({ began = 0, demo }: Left): void {
-    const goes = (one: Written) => (one.began ?? 0) <= began;
+    const goes = (one: Pick<Written, "began">) => (one.began ?? 0) <= began;
     if (this.#whose?.demo === demo) for (const [key, one] of this.#drafts) if (goes(one)) this.#drafts.delete(key);
     for (const kept of [this.#words, this.#answers]) kept.forget({ demo }, goes);
     this.#tell();
@@ -828,7 +814,7 @@ export class Host {
     // What is kept of a real one stays while a demo runs in its place. What another owner left goes as soon as it is read.
     if (this.#whose?.owner !== owner || this.#whose.demo !== whose.demo) this.#drafts.clear();
     this.#whose = whose;
-    const has = (name: string) => this.#drafts.has(name);
+    const has = (words: string) => [...this.#parts(words).keys()].some((key) => key !== inOf(words));
     for (const [name, written] of [...this.#words.read(whose, has), ...this.#answers.read(whose, has)]) this.#drafts.set(name, written);
     // Loading a page again that cannot keep its key would only sign the owner out.
     const old = (this.#old || this.#status.phase.kind === "signed_in") && this.#keep.read() === key;

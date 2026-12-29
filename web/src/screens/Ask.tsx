@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
+import { useEffect, type ComponentProps, type ReactNode } from "react";
 import { cn } from "cn";
 import { NEW_TASK, WISH_IN } from "../api/kept.ts";
 import * as paths from "../api/paths.ts";
@@ -101,16 +101,7 @@ function Ask({ where, projects, draft: has }: { where: Where; projects: Project[
   // The way to a new task leads back here for as long as it is not sent.
   const [, keepIn] = useDraft<string>(WISH_IN);
   const writes = number === undefined && wish.text !== "";
-  // A tap whose end nobody knows can lead to its project. That says nothing about where the words are for that stand here then,
-  // which can be those of another window, until the owner writes on.
-  const led = useRef<{ to: string; text: string }>(undefined);
-  const stays = led.current?.to === here && led.current?.text === wish.text;
-  useEffect(() => {
-    if (number !== undefined) return;
-    led.current = under !== undefined ? { to: under, text: wish.text } : stays ? led.current : undefined;
-    if (!writes) keepIn(undefined);
-    else if (led.current === undefined) keepIn(here);
-  }, [number, writes, here, under, keepIn, stays]);
+  useEffect(() => { if (number === undefined) keepIn(writes ? here : undefined); }, [number, writes, here, keepIn]);
   const pick = (to: string) => { goTo(to); focusOn(to === NEW ? WISH : PROJECT); };
   return (
     <>

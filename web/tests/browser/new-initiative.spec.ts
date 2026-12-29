@@ -309,9 +309,10 @@ test("a tap that arrived leaves alone what another window began meanwhile", asyn
   mock.loseAnswers = mock.loseNews = true;
   await send(page).click();
   await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  // Another window that shows this tap lets go of it before it writes there.
   await page.evaluate(() => {
     const place = Object.keys(localStorage).find((key) => key.endsWith(" new initiative"))!;
-    localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" }, mark: "of another window" }));
+    localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" }, mark: "of another window", beside: undefined }));
   });
   mock.loseAnswers = mock.loseNews = false;
   mock.changed([], ["prj-orchard"]);

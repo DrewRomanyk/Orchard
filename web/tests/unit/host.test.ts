@@ -872,14 +872,13 @@ test("the page waits with loading again while the owner is writing, and says so"
 });
 
 /** What one browser keeps of the owner's words. */
-function words(): Kept & { all: Map<string, unknown> } {
-  const all = new Map<string, unknown>();
-  const stands: Kept["stands"] = (_, key, { value }) => all.get(key) === value;
-  return {
-    all, read: () => new Map([...all].map(([key, value]) => [key, { value }])), write: (_, key, { value }) => void all.set(key, value), holds: stands, stands, noRoom: () => false,
-    drop: (_, key) => void all.delete(key), forget: () => all.clear(),
-  };
+function words(): Kept & { all: Map<string, string> } {
+  const box = storage();
+  return { ...keptIn(() => box), all: box.all };
 }
+
+/** What a page that is loaded now finds there. */
+const foundIn = (box: ReturnType<typeof storage>) => Object.fromEntries([...keptIn(() => box).read({ owner: "Drew", demo: false })].map(([key, { value }]) => [key, value]));
 
 test("words for a new task are there for the next page, so nothing waits for them", async () => {
   let renewed = 0;
@@ -929,7 +928,7 @@ test("what the owner began to answer is there after a reload of the tab, and not
   assert.equal(host.hasDrafts(), false);
   host.setDraft("note", "half a sen");
   assert.equal(host.hasDrafts(), true);
-  assert.deepEqual([...kept.all.keys()], ["answer q-1"]);
+  assert.deepEqual([...kept.all.keys()], ["orchard.words.2 answer q-1"]);
   assert.equal(elsewhere.all.size, 0, "another tab may answer it differently");
 
   const { host: next } = await open({ answers: kept });
@@ -959,7 +958,7 @@ test("they also go if this tab does not know yet who is signed in, and only thos
   const box = storage();
   const kept = keptIn(() => box);
   const tabs = tab();
-  for (const whose of [mine, tried]) kept.write(whose, "answer q-1", { value: { about: "x", text: "Private." }, began: 1 });
+  for (const whose of [mine, tried]) kept.write(whose, "answer q-1", new Map([["answer q-1", { value: { about: "x", text: "Private." }, began: 1 }]]));
   const host = new Host({ fetch: () => new Promise(() => {}), answers: kept, tabs });
   void host.open();
   tabs.onmessage!(ended("tried", true));
@@ -1050,7 +1049,7 @@ test("a page that was not there when the owner signed out hears it from the Host
   const { wire, shared, kept, write, another, hosts: [here] } = await twoWindows();
   write();
   shared.setItem("orchard.words.1 new task in", '{"owner":"Drew","value":"from before the update"}');
-  shared.setItem("orchard.words.1 new task start", '{"owner":"Drew","value":"from a session that ended by itself","began":0.5}');
+  shared.setItem("orchard.words.2 new initiative", '{"owner":"Drew","value":"from a session that ended by itself","began":0.5}');
   Object.assign(wire, { signedOut: true, left: true });
   const [tabs, said] = [tab(), [] as unknown[]];
   tabs.postMessage = (data) => said.push(data);
@@ -1295,12 +1294,12 @@ test("what one window sends leaves what was chosen for the words that another on
   await settled();
   there.setDraft("new task", "Paint the bells");
   for (const key of Object.keys(sent)) here.setDraft(key, undefined);
-  const left = () => Object.fromEntries([...keptIn(() => shared).read({ owner: "Drew", demo: false })].map(([key, { value }]) => [key, value]));
-  const others = { ...sent, "new task": "Paint the bells" } as Partial<typeof sent>;
+  const others: Partial<typeof sent> = { ...sent, "new task": "Paint the bells" };
+  assert.deepEqual(foundIn(shared), others);
+  // It showed the tap too, so it also finds out that it arrived.
+  sentAway(there, "new task", tappedOf("new task"));
   delete others["new task begun"];
-  assert.deepEqual(left(), others);
-  there.setDraft("new task", "Paint the bells");
-  assert.deepEqual(left(), others);
+  assert.deepEqual(foundIn(shared), others);
 });
 
 test("a window that only looks at another project keeps nobody from writing on", async () => {
@@ -1313,7 +1312,7 @@ test("a window that only looks at another project keeps nobody from writing on",
   there.setDraft("new task in", "prj-2");
   here.setDraft("new task", "Paint the bells");
   assert.equal(here.hasDrafts(), false);
-  const kept = () => Object.fromEntries([...keptIn(() => shared).read({ owner: "Drew", demo: false })].map(([key, { value }]) => [key, value]));
+  const kept = () => foundIn(shared);
   assert.deepEqual(kept(), { "new task": "Paint the bells", "new task in": "prj-1" });
   // Whose words are not kept does not say where the others go either.
   there.setDraft("new task", "Ring");
@@ -1322,7 +1321,7 @@ test("a window that only looks at another project keeps nobody from writing on",
 
 test("the project that is chosen last for words that are kept is kept too, whoever opened them meanwhile", async () => {
   const { hosts: [here], another, shared } = await twoWindows();
-  const goesFor = () => keptIn(() => shared).read({ owner: "Drew", demo: false }).get("new task in")?.value;
+  const goesFor = () => foundIn(shared)["new task in"];
   const show = (host: Host, project: string) => host.setDraft("new task in", project); // As the page does it by itself too.
   here.setDraft("new task", "Paint");
   show(here, "prj-1");
@@ -1335,30 +1334,96 @@ test("the project that is chosen last for words that are kept is kept too, whoev
   here.setDraft("new task", "Paint the bells");
   show(there, "prj-3");
   assert.deepEqual([goesFor(), here.hasDrafts()], ["prj-2", false], "that one still shows the older words");
-  // What another window chose for the words beside that is not written over.
+  // What is chosen there for the older words does not get to the newer ones.
   there.setDraft("new task start", { name: "Bells" });
+  assert.deepEqual([foundIn(shared)["new task start"], there.hasDrafts()], [undefined, true]);
   here.setDraft("new task start", { name: "Tower" });
-  assert.deepEqual(keptIn(() => shared).read({ owner: "Drew", demo: false }).get("new task start")?.value, { name: "Bells" });
-  assert.deepEqual([here.hasDrafts(), there.draft("new task start")], [true, { name: "Bells" }]);
+  assert.deepEqual([foundIn(shared)["new task start"], here.hasDrafts()], [{ name: "Tower" }, false]);
 });
 
-test("a project that found no room is told as lost until there is some again", async () => {
+test("what found no room is told as lost until there is some again, or nothing of it is left", async () => {
   let room = true;
-  const box = storage((name) => room || !name.endsWith(" in"));
+  const box = storage(() => room);
   const { host } = await open({ words: keptIn(() => box) });
-  room = false;
   host.setDraft("new task", "Paint");
-  assert.equal(host.hasDrafts(), false);
+  room = false;
   host.setDraft("new task in", "prj-1");
   assert.equal(host.hasDrafts(), true);
   room = true;
   host.setDraft("new task", "Paint the bells");
-  assert.deepEqual([host.hasDrafts(), box.all.size], [false, 2]);
+  assert.deepEqual([host.hasDrafts(), box.all.size], [false, 1]);
   room = false;
-  host.setDraft("new task in", "prj-2");
-  assert.equal(host.hasDrafts(), true);
-  for (const key of ["new task", "new task in"]) host.setDraft(key, undefined);
-  assert.equal(host.hasDrafts(), false);
+  for (const end of [() => host.setDraft("new task", undefined), () => host.signOut()]) {
+    host.setDraft("new task", "Paint it");
+    host.setDraft("new task in", "prj-2");
+    assert.equal(host.hasDrafts(), true);
+    await end();
+    assert.deepEqual([host.hasDrafts(), box.all.size], [false, 0]);
+  }
+});
+
+test("a tap is kept with its words and its project or not at all, whichever window made room for it", async () => {
+  const { hosts: [here, there], another, shared } = await twoWindows();
+  for (const [host, words, project] of [[here, "Paint", "prj-1"], [there, "Ring", "prj-2"]] as const) {
+    host.setDraft("new task", words);
+    host.setDraft("new task in", project);
+    host.setDraft("new task start", { name: words });
+  }
+  const tap = { body: { text: "Ring", project: { name: "Ring", folder: "/ring" } } };
+  const all = { "new task": "Ring", "new task in": "prj-2", "new task start": { name: "Ring" }, "new task begun": tap };
+  there.setDraft("new task begun", tap);
+  assert.deepEqual([foundIn(shared), there.hasDrafts()], [{ "new task": "Paint", "new task in": "prj-1", "new task start": { name: "Paint" } }, true]);
+  there.setDraft("new task begun", undefined);
+  for (const key of ["new task", "new task in", "new task start"]) here.setDraft(key, undefined);
+  there.setDraft("new task begun", tap);
+  assert.deepEqual([foundIn(shared), there.hasDrafts()], [all, false]);
+  const later = another();
+  await later.open();
+  await settled();
+  sentAway(later, "new task", tappedOf("new task"));
+  assert.equal(shared.all.size, 0);
+});
+
+test("a tap or letting go of it that finds no room leaves what was there before whole, and is told", async () => {
+  let most = Infinity;
+  const box = storage((name, value) => name.length + value.length <= most);
+  const { host } = await open({ words: keptIn(() => box) });
+  const full = () => { most = [...box.all].flat().join("").length; };
+  host.setDraft("new task", "Paint");
+  const words = foundIn(box);
+  full();
+  const tap = { body: { text: "Paint", project: { name: "Tower", folder: `/${"tower/".repeat(40)}` } } };
+  host.setDraft("new task begun", tap);
+  assert.deepEqual([foundIn(box), host.hasDrafts()], [words, true]);
+  most = Infinity;
+  host.setDraft("new task begun", { ...tap });
+  assert.deepEqual([foundIn(box), host.hasDrafts()], [{ ...words, "new task begun": tap }, false]);
+  most = 100;
+  letGo(host, "new task");
+  assert.deepEqual([foundIn(box), host.hasDrafts()], [{ ...words, "new task begun": tap }, true]);
+});
+
+test("a new project that one window began before there were words is not sent with those of another", async () => {
+  const { hosts: [here, there], shared } = await twoWindows();
+  const project = { name: "Tower", folder: "/tower" };
+  there.setDraft("new task start", project);
+  here.setDraft("new task", "Paint");
+  assert.deepEqual([here.hasDrafts(), there.hasDrafts()], [true, false]);
+  here.setDraft(toldOf("new task"), { project: "prj-1", told: { text: "Paint" } });
+  sentAway(here, "new task", toldOf("new task"));
+  assert.deepEqual([foundIn(shared), here.hasDrafts()], [{ "new task start": project }, false]);
+});
+
+test("words that are thrown away take their project along, also if another window that shows them said it", async () => {
+  const { hosts: [here], another, shared } = await twoWindows();
+  here.setDraft("new task", "Paint");
+  here.setDraft("new task in", "prj-1");
+  const there = another();
+  await there.open();
+  await settled();
+  there.setDraft("new task in", "prj-2");
+  here.setDraft("new task", undefined);
+  assert.equal(shared.all.size, 0);
 });
 
 test("words that found no room stay those of their session, whatever is chosen in the next one", async () => {
@@ -1379,23 +1444,39 @@ test("words that found no room stay those of their session, whatever is chosen i
   hear();
   await settled();
   there.setDraft("new task in", "prj-2");
-  assert.deepEqual([there.draft("new task"), kept()[0]], [undefined, 1]);
+  assert.deepEqual([there.draft("new task"), kept()[0]], [undefined, 0]);
 });
 
-test("what was chosen for words that the owner goes on with in the next session stays with them", async () => {
-  const { wire, hosts: [here], over, shared } = await twoWindows();
-  for (const [key, value] of [["new task", "Paint"], ["new task start", { name: "Tower" }], ["new task begun", { requestId: "tap-1" }]] as const) here.setDraft(key, value);
+test("a page that has a project without words finds the words of another window when the owner is back", async () => {
+  const { wire, hosts: [here, there], over } = await twoWindows();
+  here.setDraft("new task in", "prj-1");
+  there.setDraft("new task", "Paint");
+  there.setDraft("new task in", "prj-2");
   over(false);
   await settled();
   Object.assign(wire, { signedOut: false, key: "another" });
-  const tabs = tab();
-  const next = new Host({ keep: wire.keep, fetch: wire.fetch, wait: () => new Promise((done) => setImmediate(done)), tabs, words: keptIn(() => shared) });
-  await next.signIn("code");
+  await here.signIn("code");
   await settled();
-  next.setDraft("new task", "Paint it");
-  tabs.onmessage!(ended());
-  assert.deepEqual(["new task", "new task start", "new task begun"].map((key) => next.draft(key)), ["Paint it", { name: "Tower" }, undefined]);
-  assert.equal(shared.all.size, 2);
+  assert.deepEqual([here.draft("new task"), here.draft("new task in")], ["Paint", "prj-2"]);
+});
+
+test("whoever goes on with words in the next session, or chooses something for them there, keeps all of it", async () => {
+  for (const [key, value] of [["new task", "Paint it"], ["new task start", { name: "Bells" }]] as const) {
+    const { wire, hosts: [here], over, shared } = await twoWindows();
+    const all = { "new task": "Paint", "new task start": { name: "Tower" }, "new task begun": { requestId: "tap-1" } };
+    for (const [key, value] of Object.entries(all)) here.setDraft(key, value);
+    over(false);
+    await settled();
+    Object.assign(wire, { signedOut: false, key: "another" });
+    const tabs = tab();
+    const next = new Host({ keep: wire.keep, fetch: wire.fetch, wait: () => new Promise((done) => setImmediate(done)), tabs, words: keptIn(() => shared) });
+    await next.signIn("code");
+    await settled();
+    next.setDraft(key, value);
+    tabs.onmessage!(ended());
+    assert.deepEqual(foundIn(shared), { ...all, [key]: value });
+    assert.deepEqual(Object.keys(all).map((key) => next.draft(key)), Object.values({ ...all, [key]: value }));
+  }
 });
 
 for (const said of [{ signedIn: false, left: true }, { signedIn: true, owner: "Drew" }]) {
@@ -1471,7 +1552,7 @@ test("a word about a sign-out takes what is older, however many sessions lie bet
   assert.equal(there.draft("note"), "Private.");
   said.splice(0, said.length, ...late);
   hear();
-  assert.deepEqual([keptIn(() => shared).read({ owner: "Drew", demo: false }).get("new task")?.value, there.draft("note"), there.draft("answer q-2")], ["Newer.", undefined, undefined]);
+  assert.deepEqual([foundIn(shared)["new task"], there.draft("note"), there.draft("answer q-2")], ["Newer.", undefined, undefined]);
   over(false);
   await settled();
 });
@@ -1484,7 +1565,7 @@ test("words for a new initiative are kept, sent and taken away as those for a ta
   };
   write(here, "Calm nights");
   write(there, "Fewer bells");
-  assert.deepEqual([here.hasDrafts(), there.hasDrafts(), shared.all.size], [false, true, 2]);
+  assert.deepEqual([here.hasDrafts(), there.hasDrafts(), shared.all.size], [false, true, 1]);
   here.setDraft(toldOf("new initiative"), { project: "prj-1", told: { text: "Calm nights" } });
   const later = another();
   await later.open();
@@ -1493,7 +1574,7 @@ test("words for a new initiative are kept, sent and taken away as those for a ta
   sentAway(later, "new initiative", toldOf("new initiative"));
   assert.equal(shared.all.size, 0);
   write(there, "Fewer bells");
-  assert.deepEqual([there.hasDrafts(), shared.all.size], [false, 2]);
+  assert.deepEqual([there.hasDrafts(), shared.all.size], [false, 1]);
   await here.signOut();
   hear();
   assert.deepEqual([there.stillHas(), shared.all.size], [false, 0]);
@@ -1508,7 +1589,7 @@ test("coming back to a new task brings nothing back that another window threw aw
   await settled();
   for (const key of ["new task", "new task in"]) there.setDraft(key, undefined);
   here.setDraft("new task in", "prj-1"); // As the page does it by itself.
-  assert.deepEqual([...shared.all.keys()], ["orchard.words.1 new task in"]);
+  assert.equal(shared.all.size, 0);
 });
 
 test("a page that finds a tap whose end was unknown takes away what it sent, and not the same words that another window wrote", async () => {
@@ -1565,8 +1646,7 @@ test("a tap from before the update leaves other words alone, which another windo
     await host.open();
     await settled();
     sentAway(host, what, `${what} ${end}`);
-    const found = Object.fromEntries([...keptIn(() => shared).read({ owner: "Drew", demo: false })].map(([key, { value }]) => [key, value]));
-    assert.deepEqual(found, there === "Fewer bells" ? left : {}, `${what} ${how}`);
+    assert.deepEqual(foundIn(shared), there === "Fewer bells" ? left : {}, `${what} ${how}`);
   }
 });
 
@@ -1600,7 +1680,7 @@ test("what another window threw away does not come back when this one writes som
   assert.equal(there.draft("new task"), "Thrown away.");
   for (const key of ["new task", "new task in"]) here.setDraft(key, undefined);
   there.setDraft("new task with draft 3", "Another one");
-  assert.deepEqual([...shared.all.keys()], ["orchard.words.1 new task with draft 3"]);
+  assert.deepEqual([...shared.all.keys()], ["orchard.words.2 new task with draft 3"]);
 });
 
 test("what is not waited for, and says again and again that the page is signed out, is asked for less and less often", async () => {
@@ -1643,8 +1723,7 @@ test("once another window made room, the next letter keeps the whole task, also 
   for (const key of ["new task", "new task in", "new task start"]) here.setDraft(key, undefined);
   assert.equal(shared.all.size, 0);
   there.setDraft("new task", "prj-2!");
-  const found = keptIn(() => shared).read({ owner: "Drew", demo: false });
-  assert.deepEqual(new Map([...found].map(([key, { value }]) => [key, value])), new Map<string, unknown>([["new task", "prj-2!"], ["new task in", "prj-2"], ["new task start", { name: "prj-2" }]]));
+  assert.deepEqual(foundIn(shared), { "new task": "prj-2!", "new task in": "prj-2", "new task start": { name: "prj-2" } });
   assert.equal(there.hasDrafts(), false);
 });
 
@@ -1669,7 +1748,7 @@ test("a late word about an older session takes nothing that was written in a new
 test("signing out of a demo takes nothing from a page of the real one, and its own words", async () => {
   const { wire, hosts: [here], shared, kept, said, write, over } = await twoWindows();
   write();
-  keptIn(() => shared).write({ owner: "Drew", demo: true }, "new task", { value: "Tried.", began: 2 });
+  keptIn(() => shared).write({ owner: "Drew", demo: true }, "new task", new Map([["new task", { value: "Tried.", began: 2 }]]));
   assert.equal(kept()[0], 2);
   // Another program runs at the same address now, and another window signed in and out there.
   wire.keep.write("tried");
@@ -1723,8 +1802,7 @@ test("a page whose words another window keeps out waits with loading again, and 
   const box = storage();
   const { wire, host } = await open({ words: keptIn(() => box), renew: () => void renewed++ });
   const other = keptIn(() => box);
-  other.write({ owner: "Drew", demo: false }, "new task", { value: "First" });
-  other.write({ owner: "Drew", demo: false }, "new task in", { value: "prj-1" });
+  other.write({ owner: "Drew", demo: false }, "new task", new Map([["new task", { value: "First" }], ["new task in", { value: "prj-1" }]]));
   host.setDraft("new task in", "prj-2");
   assert.equal(host.hasDrafts(), false);
   host.setDraft("new task", "Second");

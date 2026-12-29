@@ -200,12 +200,13 @@ test("a second window that was open before keeps the words of the first one, and
 });
 
 for (const [where, begins] of [["to begin with a Lead", true], ["to a Lead that is there", false]] as const) {
-  test(`what another window sends ${where} takes nothing along that was written here`, async ({ page, orchard }) => {
+  test(`what another window sends ${where} takes nothing along that was written here, and it says that its own would be lost`, async ({ page, orchard }) => {
     const { mock } = orchard;
     if (begins) delete mock.project("prj-pack").lead;
     await orchard.open("new");
     const other = await page.context().newPage();
     await other.goto(`${orchard.url}#/projects/prj-pack/new`);
+    await expect(wish(other)).toHaveValue("");
     await wish(page).fill("Ring only by day");
     await page.getByLabel("Name", { exact: true }).fill("Bells");
     await wish(other).fill("Paint the tower");
@@ -213,17 +214,42 @@ for (const [where, begins] of [["to begin with a Lead", true], ["to a Lead that 
     if (begins) await takes(other, /^Codex/);
     await send(other).click();
     await expect(other.getByText("It is not known whether this arrived.")).toBeVisible();
-    // This one alone finds now what the other one sent, beside its own words.
-    await other.close();
+    // The browser keeps the words that were there first, and nothing of the other ones beside them.
+    const asked = other.waitForEvent("dialog").then((dialog) => dialog.accept());
+    await other.close({ runBeforeUnload: true });
+    await asked;
     mock.loseAnswers = mock.loseNews = false;
-    await page.goto(`${orchard.url}?again#/projects/prj-pack/new`);
-    await expect(talk(page).getByText("Paint the tower")).toBeVisible();
-    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("orchard.words.1 new task in")!).value), "the other words still go for a new project").toBe("new");
-    await page.goto(`${orchard.url}#/new`);
+    await page.goto(`${orchard.url}?again#/work`);
+    await expect(page.locator("h1")).toHaveText("All work");
+    await page.keyboard.press("Alt+KeyN");
     await expect(wish(page)).toHaveValue("Ring only by day");
     await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Bells");
   });
 }
+
+test("a tap whose words found no room before is there after a reload, for the project that it went to", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard/new");
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/projects/prj-pack/new`);
+  await expect(wish(other)).toHaveValue("");
+  await wish(page).fill("Ring only by day");
+  await wish(other).fill("Paint the tower");
+  await wish(page).fill("");
+  mock.loseAnswers = mock.loseNews = true;
+  await send(other).click();
+  await expect(other.getByText("It is not known whether this arrived.")).toBeVisible();
+  // Reading the conversation again would tell.
+  const { leadTalk } = mock.world;
+  leadTalk.set("prj-pack", leadTalk.get("prj-pack")!.slice(0, -1));
+  mock.loseAnswers = mock.loseNews = false;
+  await other.goto(`${orchard.url}?again#/work`);
+  await expect(other.locator("h1")).toHaveText("All work");
+  await other.keyboard.press("Alt+KeyN");
+  await expect(projectChoice(other)).toHaveAccessibleName("Project: Engineering pack");
+  await expect(wish(other)).toHaveValue("Paint the tower");
+  await other.close();
+});
 
 test("what the owner writes after a refusal is for the project that they are in", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack/new");
@@ -231,7 +257,7 @@ test("what the owner writes after a refusal is for the project that they are in"
   await page.route(`**${PACK}`, (route) => (route.request().method() === "POST" ? route.fulfill({ status: 409, json: { error: "blocked", message: "Not now." } }) : route.fallback()));
   await send(page).click();
   await expect(page.getByText("Not now.")).toBeVisible();
-  const goesFor = () => page.evaluate(() => JSON.parse(localStorage.getItem("orchard.words.1 new task in") ?? "{}").value);
+  const goesFor = () => page.evaluate(() => JSON.parse(localStorage.getItem("orchard.words.2 new task") ?? "{}").in);
   await wish(page).fill("");
   expect(await goesFor()).toBeUndefined();
   await wish(page).fill("Paint the tower");
