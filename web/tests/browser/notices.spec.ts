@@ -1,4 +1,4 @@
-// Guards leaves: what a notification shows, and to whom
+// Guards leaves, data: what a notification shows, to whom, and once
 import type { Page } from "@playwright/test";
 import { audit, expect, test, type Orchard } from "./orchard.ts";
 
