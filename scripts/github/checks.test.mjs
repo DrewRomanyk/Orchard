@@ -60,6 +60,28 @@ test("a quick check says whether the Mac's part matters, and its words fit into 
   assert(!hasRepeated({ state: "failure", description: title }) && !hasRepeated(undefined));
 });
 
+test("a quick check without a single test passed only if it says itself that the change needs none", () => {
+  const SAYS = "No test is needed for this change, and each of its 2 steps passed.", steps = [["pass", "Repository", "checked"], ["pass", "Format", ""]];
+  const of = ({ code = 0, says = SAYS, rows = steps, runs = "the quick check", asked = "the quick check", left } = {}) => judge({ code, runs: asked, log: report(rows, { runs, left }).replace("\n\nLeft out", `\n\n${says}\n\nLeft out`) });
+  const { state, title, text } = of();
+  assert.deepEqual([state, title], ["success", "Passed the quick check: 0 tests, because this change needs none. Without the Mac's part"]);
+  assert(hasRepeated({ state, description: title }) && text.includes(SAYS), text);
+  for (const [name, one] of Object.entries({
+    "nobody says so": { says: "" },
+    "a step is missing": { rows: steps.slice(1) },
+    "there is a step more": { rows: [...steps, ["pass", "Web", ""]] },
+    "no step ran": { rows: [], says: SAYS.replace("2", "0") },
+    "a step did not run": { rows: [steps[0], ["not run", "Format", ""]] },
+    "it ended badly all the same": { code: 1 },
+    "a test failed": { rows: [["pass", "Repository", "pass 0\nfail 1"], steps[1]] },
+    "a test was skipped": { rows: [["pass", "Repository", "pass 0\nfail 0\nskipped 1"], steps[1]] },
+    "it was the whole": { runs: "the whole", asked: "the whole" },
+    "a step said it and not the check": { says: "", rows: [["pass", "Repository", SAYS], steps[1]] },
+  })) assert.equal(of(one).state, "failure", name);
+  for (const code of [75, 76, 137, null]) assert.equal(of({ code }).state, "error", "cut or replaced");
+  assert.equal(judge({ code: 0, runs: "the quick check", log: "" }).state, "failure", "an empty log");
+});
+
 test("a quick check that repeated only some of its new tests does not say that it did, and one of a strict change names what it ran all of", () => {
   const more = { runs: "the quick check", left: "The Mac's part, which this change needs. Because of a.mjs. On a Mac: x" }, many = ["pass", "Web", "pass 12345\nfail 0\nskipped 123"];
   const of = (code, line, ...rows) => judge({ code, runs: "the quick check", log: report(rows, more).replace("\n\nLeft out", `\n\n${line}\n\nLeft out`) });
@@ -410,7 +432,6 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "a branch of the owner", code: 0, ...pull, event: asked() },
     { name: "a branch of somebody else on the list, written in other letters", code: 0, ...pull, event: asked({ sender: { id: 8, login: "Second-One" } }), more: by({ id: 8, login: "SECOND-one" }) },
     { name: "a rerun by somebody else on the list", code: 0, ...pull, event: asked(), more: by(OWNER, "second-one") },
-    { name: "a repository that is still private", code: 0, ...pull, event: asked({ repository: { ...OPEN, private: true } }) },
     { name: "a fork", ...pull, event: asked({ sender: STRANGER }, FORK), more: by(STRANGER) },
     { name: "a fork that the owner gave a label", ...pull, event: asked({}, FORK) },
     { name: "a fork that calls itself as this repository", ...pull, event: asked({}, { ...FORK, full_name: OPEN.full_name }) },
@@ -439,13 +460,20 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "a list with a name alone", event: pushed, list: `${LIST}Owner\n` },
     { name: "a list that nobody can read", event: pushed, list: null },
   ]) {
-    const { code = 1, list = LIST, more } = one, given = { ...one, code, list, more: { ...by(OWNER), ...more } };
-    // Nobody asks whether it is public, so that answer is never needed.
+    const { list = LIST, more } = one, isPull = one.kind === "pull_request";
+    // While the repository is private a pull request is allowed or refused for what it is. That is no reason to stop, and nothing is counted.
+    if (isPull) cases.push({ ...one, code: one.code ?? 1, list, more: { ...by(OWNER), ...more }, http: "404", name: `${one.name}, in a private repository with a list,`, event: { ...one.event, repository: { ...one.event.repository, private: true } } });
+    // Once it is public none is allowed, whoever it is of.
+    const code = isPull ? 1 : one.code ?? 1, given = { ...one, code, list, more: { ...by(OWNER), ...more } };
+    // What the event says is enough here, so an answer of GitHub is never needed.
     cases.push({ ...given, http: "000", name: `${one.name}, with a list,`, counts: code !== 0 });
     if (code !== 0) cases.push({ ...given, http: "000", name: `${one.name}, with a list, and it is the second time,`, before: true, counts: true, stops: true });
   }
   cases.push(
-    { name: "a stranger in a private repository, with a list,", code: 1, http: "404", ...pull, list: LIST, event: asked({ repository: { ...OPEN, private: true }, sender: STRANGER }), more: by(STRANGER) },
+    // It waited while the repository was opened, or somebody starts it again.
+    ...[["200", "is public by now"], ["429", "is private or not, which nobody can tell"], ["000", "does not answer"]].map(([http, what]) => (
+      { name: `a pull request of the owner from before the opening, where the repository ${what}, with a list,`, code: 1, http, ...pull, list: LIST, event: asked({ repository: { ...OPEN, private: true } }), more: by(OWNER) })),
+    { name: "a pull request where nobody knows whether the repository is public, with a list,", code: 1, http: "404", ...pull, list: LIST, event: asked({ repository: { ...OPEN, private: undefined } }), more: by(OWNER), counts: true },
     { name: "the owner after one refusal, with a list,", code: 0, http: "000", list: LIST, event: pushed, more: by(OWNER), before: true, counts: true },
     { name: "a full disk, with a list,", code: 1, http: "000", list: LIST, event: pushed, more: { ...by(OWNER), LIGHT_LEAST_FREE: "1000000" } },
     { name: "a fork where nobody can count it, with a list,", code: 1, http: "000", ...pull, list: LIST, event: asked({}, FORK), more: by(OWNER), isClosed: true, stops: true },

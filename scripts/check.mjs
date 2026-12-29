@@ -32,10 +32,10 @@ import { nearest, touched } from "./nearest.mjs";
 import { EVERY_TIME, GUARDS_OF_PAGE, guardsOf, SLOW, testsOfHost } from "./quick.mjs";
 import { byHow, changedPageTests, changedRustTests, eachChanged, repeatsOfJoining, testsOfPages, worth } from "./repeat.mjs";
 import { testsWith } from "./rust-files.mjs";
-import { changedFiles, EVERY_KIND, EVERY_SPEC, MACS_PART, reaches, reachesAll, reachesProgram, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
+import { changedFiles, EVERY_KIND, EVERY_SPEC, MACS_PART, needsNoTest, reaches, reachesAll, reachesProgram, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
 import { AREAS, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
-import { failedTests, ofFailed, saidBy } from "./what-ran.mjs";
+import { failedTests, ofFailed, saidBy, saysNoTest } from "./what-ran.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 const ON_A_MAC = "mise exec -- node scripts/check.mjs --mac";
@@ -902,6 +902,8 @@ function end(failures) {
   for (const one of steps) console.log(`${one.is.padEnd(7)} ${one.took ?? " ".repeat(8)}  ${one.name}`);
   sayKept();
   if (flags.quick) sayLate();
+  // Without this line github/checks.mjs takes a check without a single test for one that lost what its tests said.
+  if (testless && steps.length === testless && steps.every(one => one.is === "pass")) console.log(`\n${saysNoTest(testless)}`);
   if (flags.write) write(what, failures);
   const wrong = steps.filter(one => one.is === "FAIL" && one.wrong);
   if (wrong.length > 0) console.log(`\nWrong:\n${wrong.map(one => `  ${one.name}: ${one.wrong}`).join("\n")}`);
@@ -927,6 +929,9 @@ function write(what, failures) {
 function sayLeftOut() {
   if (leftOut.length > 0) console.log(`\nLeft out, so this is not the whole suite:\n${leftOut.map(what => "  " + what).join("\n")}`);
 }
+
+/** How many steps a quick check planned, if nothing with tests reads what changed, as with most documents, and none of the steps has a test. A change of no file was refused above. */
+const testless = flags.quick && needsNoTest(need) && steps.every(one => ["Repository", "Format"].includes(one.name)) && steps.length;
 
 if (flags.list) {
   for (const { name, command } of steps) console.log(`would run  ${name}: ${command.join(" ")}`);
