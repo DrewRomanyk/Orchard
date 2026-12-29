@@ -145,6 +145,24 @@ test("a click that comes with the press of another button does not take a thread
   await expect(page.getByText(SETTLED)).toHaveCount(0);
 });
 
+test("the mouse can go down on the button of the menu and settle a thread by being let go on that row", async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "A finger taps twice.");
+  await page.setViewportSize({ width: 300, height: 700 });
+  await orchard.open("threads/h1");
+  await stood(page);
+  await page.getByRole("button", { name: "More about this thread" }).hover();
+  await page.mouse.down();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await menu.evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
+  // The menu takes nothing that is let go right after it opened.
+  await page.waitForTimeout(400);
+  await page.getByRole("menuitem", { name: "Settle", exact: true }).hover();
+  await page.mouse.up();
+  await expect(page.getByText(SETTLED)).toBeVisible();
+  expect(awayOf(orchard).map(({ away }) => away)).toEqual([true]);
+});
+
 test("a finger on a time to snooze until does not take back what was snoozed elsewhere meanwhile", async ({ page, orchard }) => {
   await orchard.open("threads/h1");
   const back = choices(page).getByRole("button", { name: "Take it back now" });
@@ -167,7 +185,7 @@ test("a finger on a time to snooze until does not take back what was snoozed els
   expect(await back.evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), at), "it is under the finger").toBe(true);
   await lift();
   // A mouse taps only where it went down as well.
-  if (test.info().project.name === "phone") await expect(page.getByRole("alert")).toContainText(CHANGED);
+  if (test.info().project.name === "phone") await expect(choices(page).getByRole("alert"), "the choice does not cover it").toContainText(CHANGED);
   else await page.waitForTimeout(300);
   expect(awayOf(orchard)).toEqual([]);
   expect(orchard.mock.thread("h1").away).toBeDefined();

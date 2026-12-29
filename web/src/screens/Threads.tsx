@@ -239,7 +239,7 @@ function Tools({ thread, newest }: { thread: Thread; newest: number }) {
           <DropdownMenuTrigger ref={menu} id="more-thread" render={<Button variant="ghost" size="icon" aria-label="More about this thread" />}><Dots /></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => snooze(true)}>{snoozes}…</DropdownMenuItem>
-            <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={({ currentTarget }) => put(currentTarget, !settled)}>{settle}</DropdownMenuItem>
+            <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => put(undefined, !settled)}>{settle}</DropdownMenuItem>
             <DropdownMenuItem className={IN_MENU} onClick={() => afterMenu(turn)}>Turn into a task</DropdownMenuItem>
             <DropdownMenuItem onClick={() => afterMenu(`log.${id}`)}>The log of its runs</DropdownMenuItem>
           </DropdownMenuContent>
@@ -274,10 +274,10 @@ function usePutAway({ id, status, place, run: { generation } }: Thread, newest: 
     // Nobody aims at anything else where nothing was before.
     from.current = performance.now() + (from.current === undefined ? 0 : SETTLES);
   }, [id, place, newest, generation, working]);
-  /** Whether it was sent. */
-  const put = (on: Element, away: boolean, until?: Date) => {
-    if (beganBefore(from.current!) || !beganOn(on)) {
-      troubles.set({ text: "The thread had just changed, so nothing was sent.", places: ["thread-tools"], focus: false, at: paths.thread(id) });
+  /** Whether it was sent. A row of the menu names no button, because the menu asks where the tap began, and lets a mouse slide there from its own button. */
+  const put = (on: Element | undefined, away: boolean, until?: Date) => {
+    if (beganBefore(from.current!) || on && !beganOn(on)) {
+      troubles.set({ text: "The thread had just changed, so nothing was sent.", places: ["thread-until", "thread-tools"], focus: false, at: paths.thread(id) });
       return false;
     }
     const say = !away ? "The thread is back" : until ? `Snoozed. It comes back at ${clock(until)}, or with the next answer` : "Settled. It comes back with the next message";
@@ -334,6 +334,8 @@ function Until({ place, until, put }: { place: Thread["place"]; until: string | 
           {tried && over && <p id={`${id}-wrong`} role="alert" className="text-sm text-destructive">This time is over already.</p>}
         </div>
       )}
+      {/* At the end, so that nothing moves under a finger. */}
+      <Place id="thread-until" />
     </div>
   );
 }
