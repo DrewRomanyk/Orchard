@@ -164,7 +164,7 @@ test("Enter right after the page could first say who becomes the Lead sends noth
   await expect(wish(page)).toHaveValue("Ring by day");
   await expect(send(page)).toBeDisabled();
   await rested(send(page));
-  await sendAtOnce(page, "Your ChatGPT plan");
+  await sendAtOnce(page, "On your ChatGPT plan");
   come();
   await heldBack(page, orchard.sent);
 });
