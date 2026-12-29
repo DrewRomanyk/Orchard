@@ -3,7 +3,7 @@
 //
 // On a computer of the owner it stays for a week beside the log of the last check, and at GitHub it becomes a file of the run. Everybody
 // can read that one, so nothing of a test against a real Host goes there: its trace has a key and the paths of the computer.
-import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const DAY = 86_400_000, MB = 1 << 20;
@@ -17,16 +17,19 @@ export const isPlayed = step => PLAYED.test(step);
 /** What Playwright writes itself. A test can attach any other file, and web/playwright.config.ts keeps those out of the trace. */
 const KINDS = [/^error-context\.md$/, /^test-failed-\d+\.png$/, /^trace\.zip$/];
 
+/** A name that is no UTF-8 comes like this, and as a path it can lead to something else that really has this sign in its name. */
+const isLost = one => one.name.includes("\ufffd");
 /** Every file below a folder. It follows no link. */
 function filesIn(folder, below = "") {
   return readdirSync(join(folder, below), { withFileTypes: true }).flatMap((one) => {
     const name = join(below, one.name);
+    if (isLost(one)) throw new Error(`Nobody can read the name of something in ${join(folder, below)}.`);
     return one.isDirectory() ? filesIn(folder, name) : one.isFile() ? [name] : [];
   });
 }
-const foldersIn = folder => readdirSync(folder, { withFileTypes: true }).filter(one => one.isDirectory()).map(one => one.name).sort();
+const foldersIn = folder => readdirSync(folder, { withFileTypes: true }).filter(one => one.isDirectory() && !isLost(one)).map(one => one.name).sort();
 /** What Playwright wrote for one step: a folder for each test, and in it the files themselves. What lies anywhere else a test put there. */
-const ofPlaywright = folder => foldersIn(folder).flatMap(test => readdirSync(join(folder, test), { withFileTypes: true }).filter(one => one.isFile() && KINDS.some(kind => kind.test(one.name))).map(one => join(test, one.name)));
+const ofPlaywright = folder => foldersIn(folder).flatMap(test => readdirSync(join(folder, test), { withFileTypes: true }).filter(one => one.isFile() && !isLost(one) && KINDS.some(kind => kind.test(one.name))).map(one => join(test, one.name)));
 
 /**
  * Copies what failed tests left from `web/test-results` to a new folder. `isPublic` refuses what is not certain to be played data. The small files
@@ -43,13 +46,13 @@ export function take(from, to, { isPublic = false, most = MOST.one } = {}) {
   let taken = 0, size = 0;
   for (const one of files) {
     if (size + one.size > most) break;
-    if (one.isElsewhere) continue;
     const copy = join(to, one.file);
+    if (one.isElsewhere || lstatSync(copy, { throwIfNoEntry: false })) continue;
     try {
       mkdirSync(dirname(copy), { recursive: true });
-      copyFileSync(join(from, one.file), copy, constants.COPYFILE_EXCL);
-    } catch (error) {
-      if (error.code !== "EEXIST") rmSync(copy, { force: true });
+      copyFileSync(join(from, one.file), copy);
+    } catch {
+      rmSync(copy, { force: true });
       continue;
     }
     size += one.size;

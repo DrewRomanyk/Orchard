@@ -503,7 +503,9 @@ test("in both workflows the pictures come behind the result, take little time an
   assert.equal(flow.match(/continue-on-error/g).length, 2);
   const own = readFileSync(new URL("../../.github/workflows/check.yml", import.meta.url), "utf8"), steps = own.slice(own.indexOf("    steps:\n")).split(/^ {6}- /m).slice(1);
   assert.deepEqual(steps.slice(-3).map(step => /^name: (.+)$/m.exec(step)[1]), ["Check", "Result", "Pictures and traces of failed page tests"]);
-  lines(steps.at(-1), "if: ${{ !cancelled() && env.KIND == 'check' }}", "run: exec mise exec -- node scripts/github/checks.mjs kept");
+  // Where fetching failed, an earlier commit can still stand on this computer. The step that fetches is skipped if there is nothing to check.
+  lines(steps.at(-1), "if: ${{ !cancelled() && steps.fetch.outcome == 'success' }}", "run: exec mise exec -- node scripts/github/checks.mjs kept");
+  assert.match(steps[1], /^name: Fetch exactly this commit\n {8}id: fetch\n {8}if: env\.KIND == 'check'\n(?![\s\S]*continue-on-error)/);
   assert.doesNotMatch(steps.at(-1), /GH_TOKEN/);
   assert.equal(own.match(/continue-on-error/g).length, 1);
 });

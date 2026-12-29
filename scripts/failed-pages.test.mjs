@@ -1,7 +1,7 @@
 // Guards leaves: what others can read after a check, and what is taken away on the computer that ran it
 // node --test scripts/failed-pages.test.mjs
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -188,6 +188,29 @@ test("a folder that can be somebody else's is never removed, and where nobody ca
     chmodSync(home, 0o700);
   }
   assert.deepEqual(readdirSync(home), before, "and nothing was copied first");
+}));
+
+test("a name that nobody can read leads to nothing else", { skip: process.platform !== "linux" && "A Mac has no such names" }, () => inside(({ root, from, home, to, write, all }) => {
+  /** A folder whose name is no UTF-8, and beside it a link with the name that it seems to have. */
+  const lost = (at, how) => {
+    mkdirSync(Buffer.concat([Buffer.from(`${at}/`), Buffer.from([0xff])]), { mode: how });
+    symlinkSync(join(root, "elsewhere"), join(at, "\ufffd"));
+  };
+  for (const file of ["a/test-failed-1.png", "elsewhere/test-failed-2.png"]) write(file.startsWith("a/") ? `test-results/${PAGES}/${file}` : file);
+  lost(join(from, PAGES));
+  assert.deepEqual([take(from, to).taken, all("to")], [1, [`${PAGES}/a/test-failed-1.png`]]);
+  chmodSync(join(root, "elsewhere"), 0o500);
+  run(from, home, 1);
+  const [first] = readdirSync(home);
+  lost(join(home, first));
+  // It counts as the largest, and goes only as far as it can.
+  assert.equal(run(from, home, 2, { one: 100, all: MOST.one + 200 }).taken, 1);
+  assert.equal(readdirSync(home).includes(first), true, "there is room for one of the largest and this one");
+  const its = run(from, home, 4, { now: NOW + 1, all: MOST.one + 10 });
+  assert(!existsSync(join(home, first)) || its.stuck.includes(first), "and here there is not");
+  run(from, home, 3, { now: NOW + 8 * DAY });
+  assert.deepEqual([lstatSync(join(root, "elsewhere")).mode & 0o777, all("elsewhere")], [0o500, ["test-failed-2.png"]]);
+  chmodSync(join(root, "elsewhere"), 0o700);
 }));
 
 test("only a new folder is marked and cleared, never one that stands there already", () => inside(({ root, from, home, write, all }) => {
