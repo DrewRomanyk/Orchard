@@ -1202,21 +1202,22 @@ async fn an_account_from_before_keeps_nothing() -> Result<()> {
     done(desk.store.set_keeps(tap(), "codex", Some(20), None).await?);
     let known = async |desk: &Desk| -> Result<_> {
         let all = desk.store.accounts("home").await?;
-        let one = all.into_iter().find(|one| one.id == "codex").unwrap();
-        Ok((one.keeps, one.balanced, one.at_limit.map(|one| one.number)))
+        Ok(all.into_iter().find(|one| one.id == "codex").unwrap())
     };
-    let (kept, starts, choice) = known(&desk).await?;
-    assert_eq!((kept, choice.is_some()), (Some(20), true));
+    let mut before = known(&desk).await?;
+    assert_eq!(before.keeps.take(), Some(20));
+    let holds = before.at_limit.as_ref().map(|one| one.ended);
+    assert_eq!(holds, Some(None), "the choice holds");
     // One of its own knows the tables as they are now.
     let mut own = (SqliteConnectOptions::new().filename(&desk.file))
         .connect()
         .await?;
-    let before = "ALTER TABLE accounts DROP COLUMN keeps; PRAGMA user_version = 69;";
-    sqlx::raw_sql(before).execute(&mut own).await?;
+    let older = "ALTER TABLE accounts DROP COLUMN keeps; PRAGMA user_version = 69;";
+    sqlx::raw_sql(older).execute(&mut own).await?;
     own.close().await?;
     desk.restart().await?;
-    assert_eq!(known(&desk).await?, (None, starts, choice));
+    assert_eq!(known(&desk).await?, before);
     done(desk.store.set_keeps(tap(), "codex", Some(30), None).await?);
-    assert_eq!(known(&desk).await?.0, Some(30));
+    assert_eq!(known(&desk).await?.keeps, Some(30));
     Ok(())
 }
