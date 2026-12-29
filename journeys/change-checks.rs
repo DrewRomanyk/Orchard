@@ -527,17 +527,18 @@ async fn a_second_approval_keeps_the_checks_of_the_first() -> Result<()> {
 }
 
 /// The owner drops the task after the Host looked what comes next, and before that starts. Another task
-/// on the same commit lends it neither its place nor its name.
+/// on the same commit needs another command under that name, so it lends neither its place nor its title.
 #[tokio::test]
 async fn a_check_starts_only_for_a_task_in_use_that_needs_it() -> Result<()> {
-    let desk = Desk::open(&[]).await?;
-    let without = desk.approved("Without checks").await?;
-    desk.propose(&without, 0, "base", "base").await?;
-    desk.change(&[check("test", "new")], &[]).await?;
+    let old = [check("test", "old")];
+    let desk = Desk::open(&old).await?;
+    let another = desk.approved("Another command").await?;
+    desk.propose(&another, 0, "base", "base").await?;
+    desk.change(&[check("test", "new")], &old).await?;
     let task = desk.approved("Dropped").await?;
     desk.propose(&task, 0, "base", "base").await?;
     let (other, build) = (
-        desk.phase(&without, 0).await?.id,
+        desk.phase(&another, 0).await?.id,
         desk.phase(&task, 0).await?.id,
     );
     let next = async || desk.one.next_check("home", &desk.project).await;
@@ -562,6 +563,19 @@ async fn a_check_starts_only_for_a_task_in_use_that_needs_it() -> Result<()> {
     let next = next().await?.unwrap();
     assert_eq!(next.phase, desk.phase(&needs, 0).await?.id);
     assert_eq!(desk.one.start_check(on, &next.phase).await?, Some(1));
+
+    // One that ran when the project was archived starts over once it is back.
+    let shown = desk.one.archiving("home", &desk.project).await?;
+    let seen = SeenArchiving {
+        newest: shown.newest,
+        stops: &[],
+        open_tasks: shown.open_tasks,
+        pull_requests: &[],
+        waited_for_by: &[],
+    };
+    done(desk.one.archive_project(tap(), &desk.project, seen).await?);
+    assert_eq!(desk.one.start_check(on, &next.phase).await?, None);
+    assert_eq!(desk.one.next_check("home", &desk.project).await?, None);
     Ok(())
 }
 
