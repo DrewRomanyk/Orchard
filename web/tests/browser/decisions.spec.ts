@@ -1989,6 +1989,35 @@ test("a finger that was down before does not accept, also if the page is busy as
   await expect.poll(() => accepted(orchard).length).toBe(1);
 });
 
+test("three taps on a page that hangs count for what lay over Accept then", async ({ page, orchard }) => {
+  test.skip(test.info().project.name !== "phone", "Only fingers go up again before the first click comes.");
+  const one = COMES["a worker that hands in its result"]!;
+  one.before(orchard);
+  one.change(orchard);
+  await orchard.open(one.at);
+  const now = dock(page).getByRole("button", { name: "Accept", exact: true });
+  await expect(now).toBeEnabled();
+  await expect(now).not.toHaveAttribute("data-moved");
+  const { x, y, width, height } = (await now.boundingBox())!;
+  await page.evaluate(({ x, y, width, height }) => {
+    const over = document.body.appendChild(document.createElement("button"));
+    Object.assign(over.style, { position: "fixed", zIndex: "99", left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` });
+    over.addEventListener("click", () => over.remove());
+    setTimeout(() => { for (const from = performance.now(); performance.now() - from < 1800;); }, 50);
+  }, { x, y, width, height });
+  await page.waitForTimeout(100);
+  const cdp = await page.context().newCDPSession(page);
+  const sent: Promise<unknown>[] = [];
+  for (let i = 0; i < 3; i++) {
+    const touchPoints = [{ x: x + width / 2, y: y + height / 2 }];
+    sent.push(cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints }), cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }));
+    await page.waitForTimeout(420);
+  }
+  await Promise.all(sent);
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  expect(accepted(orchard)).toEqual([]);
+});
+
 test("a tap meant for the page does not accept, also if the owner pressed a key as the news came", async ({ page, orchard }) => {
   const one = COMES["a worker that hands in its result"]!;
   await whereItComes(page, orchard, one);

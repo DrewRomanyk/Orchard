@@ -40,11 +40,13 @@ interface Press { on: EventTarget | null; button?: HTMLElement; stand?: Stand | 
 /** What is down now, a finger or the mouse. Each by itself, because one can rest somewhere while another one taps. */
 const fingers = new Map<number, Press>();
 /**
- * The last two that went up and have not clicked yet. The click that comes next belongs to the newer one. Safari names another
- * pointer in it than the one that tapped, so nobody can go by that, nor by the time: on a busy page it comes seconds late.
- * One that never clicks, such as the right button of a mouse, costs a screen reader one tap that is refused.
+ * What went up, and when. On a page that is busy several can go up before the first of their clicks comes, seconds late. A
+ * click has the time of the press that made it, and where a browser says another one, it belongs to the newest without a click.
+ * Safari names another pointer in it than the one that tapped, so nobody can go by that.
  */
-const lifted: Press[] = [];
+let lifted: { press: Press; at: number; pointer: number; clicked?: true }[] = [];
+/** Nobody taps more often than this before the first click comes. */
+const WAIT = 20;
 /** The keys that press a button, while they are down. */
 const keys = new Map<string, Press>();
 /** What goes down now, so that a button can add to it what it is. */
@@ -70,10 +72,10 @@ export function followPresses(host: Pick<Host, "subscribe">): void {
   for (const kind of ["click", "keydown", "input"]) addEventListener(kind, own, true);
   addEventListener("pointerdown", ({ target, pointerId }) => { fingers.set(pointerId, last = { on: target }); }, true);
   addEventListener("pointercancel", ({ pointerId }) => { fingers.delete(pointerId); }, true);
-  addEventListener("pointerup", ({ pointerId }) => {
+  addEventListener("pointerup", ({ pointerId, timeStamp }) => {
     // One that went down where the page could not see it, such as in a closed frame, meant nothing here.
-    lifted.push(fingers.get(pointerId) ?? { on: null });
-    lifted.splice(0, lifted.length - 2);
+    lifted.push({ press: fingers.get(pointerId) ?? { on: null }, at: timeStamp, pointer: pointerId });
+    lifted = lifted.slice(-WAIT);
     fingers.delete(pointerId);
   }, true);
   addEventListener("keydown", ({ target, key: name, repeat }) => {
@@ -85,11 +87,20 @@ export function followPresses(host: Pick<Host, "subscribe">): void {
     clicks(name);
     keys.delete(name);
   }, true);
-  addEventListener("click", ({ detail, isTrusted }) => {
+  addEventListener("click", ({ detail, isTrusted, timeStamp }) => {
+    began = undefined;
+    if (detail === 0) return;
+    const surely = lifted.findLast(({ at }) => at === timeStamp);
+    const its = surely ?? lifted.findLast(({ clicked }) => !clicked);
     // While everything that went down is still down, none of it can click.
-    began = detail === 0 ? undefined : lifted.at(-1) ?? (fingers.size ? { on: null } : undefined);
+    began = its?.press ?? (fingers.size ? { on: null } : undefined);
     // One that the page makes itself leaves the browser's own to come.
-    if (detail && isTrusted) lifted.pop();
+    if (!isTrusted) return;
+    // That one went up and nobody heard of it, or it goes up as one that nobody saw go down.
+    if (!its) return fingers.clear();
+    its.clicked = true;
+    // What the same pointer did before never clicks any more, such as with the right button. Another one's click can still come.
+    if (surely) lifted = lifted.filter((one) => one.pointer !== surely.pointer || one.at >= surely.at);
   }, true);
   // Before any button hears of it, because this is there first.
   host.subscribe((news) => { if (news) owns = false; });

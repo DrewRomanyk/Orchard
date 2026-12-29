@@ -18,7 +18,12 @@ const page = {
   own: () => fires("input"),
 };
 const listeners: Record<string, ((event: object) => void)[]> = {};
-const fires = (kind: string, event: object = {}) => listeners[kind]?.forEach((hears) => hears({ isTrusted: true, ...event }));
+/** Each event has a time of its own, unless a test says that a click has the one of its press. */
+let stamps = 0;
+const fires = (kind: string, event: object = {}) => {
+  const all = { isTrusted: true, timeStamp: ++stamps, ...event };
+  listeners[kind]?.forEach((hears) => hears(all));
+};
 const button = { y: 100, scrolled: 0, says: "Accept", inBar: false, dataset: {} as Record<string, string> };
 /** Two buttons are drawn one after the other: this ends the one there is, and another one comes in its place. */
 let replace = () => {};
@@ -97,7 +102,7 @@ beforeEach(() => {
   // Whatever the owner did in the test before is over.
   for (const pointerId of [1, 2]) fires("pointercancel", { pointerId });
   // And whatever went up has had its click.
-  for (let i = 0; i < 2; i++) fires("click", { detail: 1 });
+  for (let i = 0; i < 20; i++) fires("click", { detail: 1 });
   page.news();
   page.drawn();
 });
@@ -362,8 +367,41 @@ test("the click of a finger can come long after it went up, because the page is 
   up("finger");
   fires("click", { detail: 1, isTrusted: false });
   assert.equal(clicks("finger"), false, "a click that the page made was not the one of the finger");
-  for (let i = 0; i < 5; i++) { down("finger", "accept", {}); up("finger"); }
-  assert.deepEqual([clicks("finger"), clicks("finger"), clicks("finger")], [false, false, true], "a mouse whose right button never clicks refuses a screen reader two taps at most");
+});
+
+test("a click with the time of a press belongs to that one, in whatever order they come", (t) => {
+  still(t);
+  /** A press that goes up at that time, and its click. */
+  const tap = (at: number, on: object, pointerId = 1) => { down("finger", "accept", on, { pointerId }); fires("pointerup", { pointerId, timeStamp: at }); };
+  const comes = (at: number) => { fires("click", { detail: 1, timeStamp: at }); return meant.isMeant(element as unknown as HTMLElement, "finger", "accept"); };
+  for (const at of [-99, -98, -97]) tap(at, {});
+  assert.deepEqual([comes(-99), comes(-98), comes(-97)], [false, false, false], "three taps before the first click");
+  tap(-89, element);
+  tap(-88, {});
+  assert.deepEqual([comes(-89), comes(-88)], [true, false], "the first one tapped the button, and the second something else");
+  tap(-79, {}, 2);
+  tap(-78, element);
+  assert.deepEqual([comes(-78), comes(-79)], [true, false], "the finger went up first, and the mouse clicks first");
+  tap(-69, {});
+  assert.deepEqual([comes(-69), comes(-69)], [false, false], "a label clicks twice");
+  for (let at = -59; at < -50; at++) tap(at, {});
+  tap(-50, element);
+  assert.equal(comes(-50), true);
+  assert.equal(clicks("finger"), true, "a screen reader is not refused for what the right button did before");
+});
+
+test("where a click has a time of its own, each of several taps is refused all the same", (t) => {
+  still(t);
+  for (let i = 0; i < 3; i++) { down("finger", "accept", {}); up("finger"); }
+  assert.deepEqual([clicks("finger"), clicks("finger"), clicks("finger"), clicks("finger")], [false, false, false, true]);
+});
+
+test("a finger of which nobody heard that it went up refuses one tap", (t) => {
+  still(t);
+  down("finger", "accept", {});
+  assert.equal(clicks("finger"), false);
+  assert.equal(clicks("finger"), true, "a screen reader");
+  assert.equal(ends("finger"), false, "it is up only now");
 });
 
 test("a button that is no answer by itself takes a tap that began on it, a key and a screen reader", (t) => {
