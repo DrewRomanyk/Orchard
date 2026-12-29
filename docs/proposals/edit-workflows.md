@@ -20,14 +20,14 @@ The pages of the workflows show phases, steps and who accepts. This says what is
 - An update of a pack never overwrites an own copy. The page says that a newer one is there and shows the difference.
 - Going back to an older Orchard ends every action by itself, as it does today.
 
-**What is there already.** The branch `workflows/own` (9ebec780d) has the table, the editor, copies for each project, and steps that the Lead puts together. It was put off, is older than phases with steps, and its last Rust build failed. Take its rules and tests for step 1 and write the rest anew. Do not merge it.
+**What was tried before.** An earlier branch, `workflows/own`, which is not in this repository, has the table, the editor, copies for each project, and steps that the Lead puts together. It was put off, is older than phases with steps, and its last Rust build failed. Take its rules and tests for step 1 and write the rest anew. Do not merge it.
 
 **Order and size.** The ceilings come first, as a pull request of their own. They need no editor and only take away, and nothing more should merge by itself before they exist. Step 0 is medium, 1 large, 2 medium, 3 large. Each is useful alone. Steps 0 and 3 need a security review, because they decide what happens without a tap.
 
 ## Decided
 
-"Round four" is `docs/proposals/rethink/agreed.md` on the branch `design/rethink`. The lead of version 6 took these answers from Drew's words on 2026-12-28.
+Taken on 2026-12-28 from what the owner had said.
 
-1. **A copy counts for all projects, and a project can have its own.** Source: round four, point 2, where everything else is "customizable per workflow/project/space within ceilings".
-2. **The Lead may put together its own steps for one task, and only suggests them.** The owner sees the difference at the approval. Source: Drew on 2026-12-25, "nah you give a prompt to project lead and it uses the workflow templates if it wants to, or YOLOs its own", and round four, point 2: a lower level "can only tighten".
-3. **Only the owner may allow an action that no level names,** once or for this task. Source: round four, point 2, locked.
+1. **A copy counts for all projects, and a project can have its own.**
+2. **The Lead may put together its own steps for one task, and only suggests them.** The owner sees the difference at the approval. A lower level only takes away.
+3. **Only the owner may allow an action that no level names,** once or for this task.
