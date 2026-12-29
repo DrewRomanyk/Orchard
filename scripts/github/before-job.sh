@@ -19,7 +19,7 @@ end() {
   [ "$name" = systemd ] || [ "$PPID" -le 1 ] || kill -KILL "$PPID"
 }
 trap end EXIT
-allowed=DrewRomanyk/Orchard
+allowed=Zulbi-Labs/Orchard
 service=orchard-checks.service
 home=$HOME/.local/share/orchard-checks
 # The branch that every change merges into, as in scripts/trunk.mjs. A push of any other runs nothing where the list below is.
