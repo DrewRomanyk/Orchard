@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { logOf, plain } from "./github/logs.mjs";
 import { outside } from "./lane.mjs";
 import { TRUNK } from "./trunk.mjs";
 import { count, failedTests, last, whyFailed } from "./what-ran.mjs";
@@ -190,10 +191,10 @@ export function makesRoom(runs, checks, now = Date.now()) {
 const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard/tries");
 const ask = (command, args) => execFileSync(command, args, { cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
 /** GitHub does not always answer, and one bad answer in 20 minutes must not lose a try. */
-async function textOf(...args) {
+async function answered(question, isLog = false) {
   for (let left = 4, minutes = LIMIT; ;) {
     try {
-      return ask("gh", ["api", ...args]);
+      return question();
     } catch (error) {
       const said = error.stderr ?? "";
       // All agents share one number of questions in an hour.
@@ -202,13 +203,13 @@ async function textOf(...args) {
         continue;
       }
       // A log comes a moment after its job has ended.
-      if (left-- === 0 || /HTTP 4(0[014]|22)/.test(said) && !args[0].endsWith("/logs")) throw error;
+      if (left-- === 0 || /HTTP 4(0[014]|22)/.test(said) && !isLog) throw error;
       await pause(10_000);
     }
   }
 }
 async function api(...args) {
-  const text = await textOf(...args);
+  const text = await answered(() => ask("gh", ["api", ...args]));
   return text.trim() === "" ? undefined : JSON.parse(text);
 }
 const A = "repos/{owner}/{repo}/actions";
@@ -383,7 +384,7 @@ async function main() {
     run = await wait(id);
     if (!run) console.log("It lost its place, most likely to a check, and waits for one again.");
   }
-  const { jobs: [job] } = await api(`${A}/runs/${run.id}/jobs`), log = await textOf(`${A}/jobs/${job.id}/logs`), file = join(cache, `${run.id}.log`);
+  const { jobs: [job] } = await api(`${A}/runs/${run.id}/jobs`), log = await answered(() => logOf(words => ask("gh", words), job.id), true), file = join(cache, `${run.id}.log`);
   writeFileSync(file, log);
   // The last line of one that was cut can be the words of a test.
   const ended = job.conclusion === "success" ? endOf(log) : undefined, { code, text } = sayEnd(ended, commit), seconds = (one, other) => (Date.parse(other) - Date.parse(one)) / 1000;
@@ -392,7 +393,8 @@ async function main() {
   end(code, `${text}${wrong}\n\nIn ${sayTime((Date.now() - began) / 1000)}, of which waiting ${sayTime(seconds(new Date(began), job.started_at))}, tools ${sayTime(job.steps.filter(step => step.name !== "Try").reduce((sum, step) => sum + (seconds(step.started_at, step.completed_at) || 0), 0))}${took.map(one => `, ${one}`).join("")}. All of it: ${file}`);
 }
 function end(code, text) {
-  console.log(text);
+  // The words of a try come out of JSON, where the log had such characters only by their number.
+  console.log(plain(text));
   process.exitCode = code;
 }
 
