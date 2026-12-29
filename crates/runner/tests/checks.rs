@@ -133,11 +133,11 @@ fn said(output: &Output) -> String {
     out.into_owned() + &String::from_utf8_lossy(&output.stderr)
 }
 
-/// Starts a check with one process that got away and waits until the outer half has seen it. Its
-/// parent stays for a second, because the outer half only looks five times a second.
+/// Starts a check with one process that got away and waits until the outer half has seen it, which
+/// finds it by its parent. So that one stays as long as the check, however late the look comes.
 fn with_one_away(bench: &Bench, attempt: &Attempt, seconds: u32) -> (Child, String) {
-    let (script, away) = escape(seconds, "sleep 60");
-    let script = script.replace(".unref()", ".unref();setTimeout(()=>{},1000)");
+    let (script, away) = escape(seconds, "exit 1");
+    let script = script.replace(".unref()", ".unref();setTimeout(()=>{},60000)");
     let child = bench.check(attempt, &script).spawn().unwrap();
     wait_for("it gets away", || alive(&away));
     let id = Command::new("/usr/bin/pgrep")
