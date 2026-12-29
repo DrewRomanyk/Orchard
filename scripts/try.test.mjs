@@ -103,32 +103,34 @@ test("a try begins only if every check that runs can still have all that it may 
   // As GitHub lists a check that builds nothing.
   const small = is => [["Plan", "completed", "success"], ["lint", is], ["small", "completed", "success"], ["Build", "completed", "skipped"], ["matrix.part", "completed", "skipped"]].map(([name, status, conclusion]) => ({ ...job(name, status), conclusion }));
   assert.deepEqual([wants(small("in_progress")), wants(small("completed"))], [1, 0]);
-  assert.match(freePlace([1, 2, 3, 4].map(at => tried(at, at, "queued")), []).why, /^all 4 places/);
-  assert.equal(triesOf(placesOf()), 4);
+  assert.match(freePlace([1, 2, 3, 4, 5].map(at => tried(at, at, "queued")), []).why, /^all 5 places/);
+  assert.equal(triesOf(placesOf()), 5);
 });
 
 test("the variable of the repository says how many places there are, within 6 and 60, and without a number it is 20", () => {
   const said = [["6", 6], ["8", 8], [" 20\n", 20], ["60", 60], ["5", 6], ["0", 6], ["61", 60], ["999999999", 60], ["9".repeat(400), 20], ["", 20], [undefined, 20], [null, 20], ["-7", 20], ["6.5", 20], ["1e1", 20], ["0x10", 20], ["many", 20], ["7; x", 20], ["Infinity", 20]];
   for (const [text, places] of said) assert.equal(placesOf(text), places, String(text));
-  assert.deepEqual([6, 9, 10, 19, 20, 60].map(triesOf), [1, 1, 2, 3, 4, 12]);
+  assert.deepEqual([6, 12, 19, 20, 23, 24, 60].map(triesOf), [4, 4, 4, 5, 5, 6, 15], "a quarter, and never fewer than four");
 });
 
 test("with few places a try begins only where no check wants them, and goes as soon as a job of one waits", () => {
   const now = Date.parse("2026-12-29T00:01:00Z"), free = (runs, checks, ofMain = 0, places = 6) => freePlace(runs, checks, ofMain, now, places), room = (runs, checks, ofMain = 0, places = 6) => makesRoom(runs, checks, ofMain, now, places);
   const begins = [job("Plan")], ends = many => Array.from({ length: many }, (_, at) => job(`rust:${at}/9`)), waits = [...ends(5), job("rust:6/9", "queued")];
   assert.deepEqual(free([], []), { place: "1" });
-  assert.match(free([tried(5, 1)], []).why, /^the only place for a try is taken$/);
-  // Whoever has an older script can still ask for a second place.
-  assert.equal(free([tried(5, 3)], []).by, "tries");
+  assert.deepEqual([free([5, 6, 7].map(at => tried(at, at - 4)), []), free([5, 6, 7, 8].map(at => tried(at, at - 4)), []).why], [{ place: "4" }, "all 4 places for tries are taken"]);
+  // Some that began when there were more places.
+  assert.equal(free([5, 6, 7, 8].map(at => tried(at, at)), []).by, "tries");
   assert.match(free([check()], [begins]).why, new RegExp(`^1 check may want ${ofACheck(6)} of GitHub's 6 computers$`));
   assert.deepEqual([free([check()], [ends(5)]), free([check()], [ends(6)]).isFull, free([], [], 2), free([check()], [ends(4)], 2).by], [{ place: "1" }, true, { place: "1" }, "checks"]);
   assert.deepEqual([room([tried(5, 1)], [waits]), room([tried(5, 1)], [ends(5)]), room([tried(5, 1)], [], 2)], [5, undefined, undefined], "beside a single check too");
   // With 13 two tries leave 11, and a check whose short jobs still play when its build ends wants more.
   assert.equal(room([tried(5, 1), tried(6, 2)], [[...ends(11), job("rust:5/5", "queued")]], 0, 13), 6);
-  // With 60 there are twelve, one with two digits, and none goes beside a few checks.
-  const all = Array.from({ length: 12 }, (_, at) => tried(at + 1, at + 1));
-  assert.deepEqual([free(all.slice(0, -1), [begins, begins], 0, 60), free(all, [], 0, 60).why, free(all.slice(0, 5), Array(5).fill(begins), 0, 60).by], [{ place: "12" }, "all 12 places for tries are taken", "checks"]);
-  assert.deepEqual([2, 3].map(many => room(all, Array(many).fill(waits), 0, 60)), [undefined, 12]);
+  // With 60 there are fifteen, one with two digits, and none goes beside a few checks.
+  const all = Array.from({ length: 15 }, (_, at) => tried(at + 1, at + 1));
+  assert.deepEqual([free(all.slice(0, -1), [begins, begins], 0, 60), free(all, [], 0, 60).why, free(all.slice(0, 5), Array(5).fill(begins), 0, 60).by], [{ place: "15" }, "all 15 places for tries are taken", "checks"]);
+  assert.deepEqual([2, 3].map(many => room(all, Array(many).fill(waits), 0, 60)), [undefined, 15]);
+  // All four go for a single check, one after the other.
+  assert.deepEqual([4, 3, 2, 1].map(many => room([5, 6, 7, 8].slice(0, many).map(at => tried(at, at - 4)), [waits])), [8, 7, 6, 5]);
 });
 
 test("each try that checks put off is counted once, also if it stood behind another one or was killed", () => {
@@ -208,8 +210,8 @@ test("there are only as many places for everybody as the variable says, and no c
   const names = [...flow.matchAll(/^ {6}- name: (.+)$/gm)].map(([, name]) => name);
   assert.deepEqual(names, ["Fetch", "A place that there is", "Tools", "Try"]);
   assert.match(flow, /- name: A place that there is\n {8}env:\n {10}PLACE: \$\{\{ inputs\.place \}\}\n {10}PLACES: \$\{\{ vars\.PLACES \}\}\n {8}run: exec node "\$RUNNER_TEMP\/own\/scripts\/places\.mjs"\n/);
-  const no = /^There (is 1 place|are \d+ places) for tries, so none plays in ".*"\. A branch from before/, yes = /^$/;
-  for (const [place, places, says] of [["0", "20", no], ["5", "20", no], ["2", "6", no], ["13", "1000", no], ["1 ", "20", no], ["01", "20", no], ["", "20", no], [undefined, "20", no], ["5", undefined, no], ["1\n::add-mask::x", "20", no], ["1", "6", yes], ["4", "20", yes], ["4", undefined, yes], ["4", "many", yes], ["12", "60", yes]]) {
+  const no = /^There are \d+ places for tries, so none plays in ".*"\. If somebody set a lower number/, yes = /^$/;
+  for (const [place, places, says] of [["0", "20", no], ["6", "20", no], ["5", "6", no], ["16", "1000", no], ["1 ", "20", no], ["01", "20", no], ["", "20", no], [undefined, "20", no], ["6", undefined, no], ["1\n::add-mask::x", "20", no], ["4", "6", yes], ["5", "20", yes], ["5", undefined, yes], ["5", "many", yes], ["15", "60", yes]]) {
     const { status, stdout, stderr } = spawnSync(process.execPath, [join(ROOT, "scripts/places.mjs")], { encoding: "utf8", env: { ...(place !== undefined && { PLACE: place }), ...(places !== undefined && { PLACES: places }) } }), said = stdout + stderr;
     assert.deepEqual([status, said.split("\n").length], says === no ? [2, 2] : [0, 1], `${place} of ${places}: ${said}`);
     assert.match(said.trim(), says, `${place} of ${places}`);

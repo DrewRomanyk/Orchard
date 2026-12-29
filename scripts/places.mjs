@@ -16,8 +16,8 @@ export const MANY = 12;
 export const ofACheck = places => places >= MANY ? 18 : 14;
 /** How many jobs the whole of `main` has at once in each of its two matrices: what is left if a check has enough to be quick, or as few as there can be. */
 export const ofAMatrix = places => Math.max(1, Math.floor((places - MANY) / 2));
-/** How many tries of single tests may run at once, see try.mjs. */
-export const triesOf = places => Math.max(1, Math.floor(places / 5));
+/** How many tries of single tests may run at once, see try.mjs. Four also where there are few places, because one only begins where no check wants them, and goes for a check that waits. */
+export const triesOf = places => Math.max(4, Math.floor(places / 4));
 /** The names of these places, which try.yml takes for its groups. */
 export const eachOf = many => Array.from({ length: many }, (_, at) => String(at + 1));
 
@@ -26,7 +26,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { PLACE = "", PLACES } = process.env, most = triesOf(placesOf(PLACES));
   if (!eachOf(most).includes(PLACE)) {
     // Quoted, because a line of its own could be an order to the runner.
-    console.log(`There ${most === 1 ? "is 1 place" : `are ${most} places`} for tries, so none plays in ${JSON.stringify(PLACE)}. A branch from before scripts/places.mjs counts four: merge main into it.`);
+    console.log(`There are ${most} places for tries, so none plays in ${JSON.stringify(PLACE)}. If somebody set a lower number of places meanwhile, start it again.`);
     process.exitCode = 2;
   }
 }

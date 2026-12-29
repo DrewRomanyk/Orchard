@@ -180,7 +180,7 @@ const isShort = (checks, now) => checks.flat().some(job => job.status === "queue
 export function freePlace(runs, checks, ofMain = 0, now = Date.now(), places = placesOf()) {
   if (isShort(checks, now)) return { by: "checks", isFull: true, why: "a job of a check waits for a computer" };
   const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), most = triesOf(places), place = eachOf(most).find(one => !taken.includes(one));
-  if (tries.length >= most || !place) return { by: "tries", why: most === 1 ? "the only place for a try is taken" : `all ${most} places for tries are taken` };
+  if (tries.length >= most || !place) return { by: "tries", why: `all ${most} places for tries are taken` };
   const need = checks.reduce((sum, jobs) => sum + wants(jobs, places), ofMain);
   return need + tries.length < places ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + tries.length >= places, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""} may want ${need} of GitHub's ${places} computers` };
 }
