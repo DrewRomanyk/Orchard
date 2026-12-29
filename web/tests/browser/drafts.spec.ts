@@ -122,9 +122,10 @@ for (const [what, words, late] of [["a draft without words", "", "/api/accounts"
     come();
     await expect(send(page)).toBeEnabled();
     // Who answers can be read only now, so it does not go out by itself, and the page still says so.
+    await page.waitForTimeout(1000);
     await expect(lost).toBeVisible();
-    await audit(page);
     expect(sentTo(orchard, PACK)).toEqual([]);
+    await audit(page);
     // It is about what stood there, so it goes with the next letter.
     await wish(page).press("End");
     await page.keyboard.type("!");
