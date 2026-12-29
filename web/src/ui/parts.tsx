@@ -30,7 +30,7 @@ const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destru
  * few seconds, for something that can take long. `second` is for a button beside another one with the same `shown` and
  * `change`: that one already says what changed and what the Host refused. `hush` keeps the reason for a screen reader, where nobody has to be told, and "all" does so also with what holds for every button.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given }: {
+export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given, beside }: {
   children: ReactNode;
   shown: Shown<T>;
   onAct: (was: T) => void;
@@ -48,6 +48,8 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   hush?: boolean | "all";
   className?: string;
   button?: RefObject<HTMLButtonElement | null>;
+  /** The other half of this button, such as a menu with more ways to do it. It works also while this half is off. */
+  beside?: ReactNode;
 }) {
   const { online } = useStatus();
   const id = useId();
@@ -97,7 +99,8 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
     <div className="act">
       {!second && <Place id={change.place} />}
       {!second && changed.length > 0 && <Changed shown={shown} then={button} about={own} why={id} />}
-      {also.length ? <div className="flex max-w-full flex-wrap gap-1.5">{all.map(draw)}</div> : all.map(draw)}
+      {also.length ? <div className="flex max-w-full flex-wrap gap-1.5">{all.map(draw)}</div>
+        : beside ? <div className="flex max-w-full gap-px [&>:first-child]:rounded-r-none">{all.map(draw)}{beside}</div> : all.map(draw)}
       {reason ? <span className={hush === "all" || hush && reason === off ? "sr-only" : "hint"} id={id}>{reason}</span>
         : missed && <span className="hint" role="status">The page had just changed here, so nothing was sent.</span>}
       {!second && change.busy && <Sending text={sending} late={late} />}

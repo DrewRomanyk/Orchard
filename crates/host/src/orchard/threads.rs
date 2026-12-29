@@ -38,6 +38,16 @@ fn about_a_thread(refusal: Refusal) -> Refusal {
     Refusal::new(Problem::Blocked, why)
 }
 
+/// The number of the owner's message by its name on the page.
+fn number_of(of: OwnWords<'_>, message: &str) -> Reply<i64> {
+    let named = match of {
+        OwnWords::Note { .. } => message.strip_prefix('m'),
+        _ => Some(message),
+    };
+    let number = named.and_then(|named| named.parse().ok());
+    number.ok_or_else(|| super::nothing_here("message"))
+}
+
 impl Orchard {
     pub(super) async fn all_threads(&self) -> Reply<Vec<Thread>> {
         let threads = self.store.threads(SPACE).await?;
@@ -237,13 +247,7 @@ impl Orchard {
                 fits("The message", text.trim(), LONGEST_MESSAGE)?;
             }
         }
-        let named = match of {
-            OwnWords::Note { .. } => change.message.strip_prefix('m'),
-            _ => Some(&*change.message),
-        };
-        let Some(message) = named.and_then(|named| named.parse().ok()) else {
-            return Err(super::nothing_here("message"));
-        };
+        let message = number_of(of, &change.message)?;
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &change.request_id);
         let change = store::NewWords {
@@ -253,6 +257,31 @@ impl Orchard {
             says: change.text.as_deref(),
         };
         did(self.store.change_words(tap, change).await?)?;
+        self.changed();
+        Ok(())
+    }
+
+    /// The agent at work in this `phase` ends and goes on with words that wait for it already.
+    pub(super) async fn interrupt_with(
+        &self,
+        owner: &str,
+        of: OwnWords<'_>,
+        phase: &str,
+        with: &InterruptWith,
+    ) -> Reply<()> {
+        let message = number_of(of, &with.message)?;
+        let tap = tap(owner, &with.request_id);
+        self.can_interrupt(tap, phase).await?;
+        let _turn = self.owner_turn.lock().await;
+        let pays = self.pays_now(phase).await?;
+        let words = store::WaitingWords {
+            of,
+            message,
+            was: &with.was,
+            generation: with.generation,
+        };
+        let done = (self.store).interrupt_with_waiting(tap, words, pays.now());
+        self.end_interrupted(did(done.await?)?).await?;
         self.changed();
         Ok(())
     }
