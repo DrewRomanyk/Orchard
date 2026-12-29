@@ -362,7 +362,7 @@ test("Enter right after Back brought another project without a Lead sends nothin
   await heldBack(page, orchard.sent);
 });
 
-test("Enter right after “Change it” brought words of another window sends nothing, and typing makes nobody wait", async ({ page, orchard }) => {
+for (const [what, now] of [["words", "Ring\n\nby day"], ["another goal", "by day"]] as const) test(`Enter right after “Change it” brought ${what} of another window sends nothing, and typing makes nobody wait`, async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack/new-initiative");
   const field = page.locator("[data-slot=words] textarea");
   await field.fill("by day");
@@ -374,7 +374,11 @@ test("Enter right after “Change it” brought words of another window sends no
   await send(page).click();
   const change = page.getByRole("button", { name: "Change it" });
   await expect(change).toBeVisible();
-  await theirs.fill("Ring");
+  if (what === "words") await theirs.fill("Ring");
+  else {
+    await other.getByText("More, if you like").click();
+    await other.getByLabel("Reached when").fill("Nobody hears a bell.");
+  }
   await other.close();
   const tried = orchard.sent().length;
   await page.unroute(/\/lead\/messages$/);
@@ -384,7 +388,7 @@ test("Enter right after “Change it” brought words of another window sends no
     [...document.querySelectorAll("button")].find((one) => one.textContent === "Change it")!.click();
     const field = document.querySelector<HTMLTextAreaElement>("[data-slot=words] textarea")!;
     const press = () => {
-      if (!field.value.startsWith("Ring") || field.disabled) return void requestAnimationFrame(press);
+      if (field.disabled) return void requestAnimationFrame(press);
       document.body.dataset.pressed = `Send off: ${[...document.querySelectorAll("button")].find((one) => one.textContent === "Send")!.getAttribute("aria-disabled")}`;
       field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     };
@@ -392,7 +396,7 @@ test("Enter right after “Change it” brought words of another window sends no
   });
   await expect(page.locator("body")).toHaveAttribute("data-pressed", "Send off: false");
   await expect(page.getByText(TOO_NEW)).toBeVisible();
-  await expect(field).toHaveValue("Ring\n\nby day");
+  await expect(field).toHaveValue(now);
   expect(orchard.sent()).toHaveLength(tried);
   await rested(send(page));
   await field.press("End");
