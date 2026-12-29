@@ -416,6 +416,18 @@ pub(crate) async fn close_run(
     close_run_for(tx, worker, ending, None, "", None).await
 }
 
+/// The end of a run of which nothing began, so nothing has to be waited for. Its log says it too.
+pub(crate) async fn end_unbegun(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+    detail: &str,
+) -> Result<()> {
+    if close_run_for(tx, worker, Ending::Stopped, None, detail, None).await? {
+        add_lines(tx, worker, &[(LogKind::Orchard, detail).into()]).await?;
+    }
+    Ok(())
+}
+
 /// See [`Store::end_run_for`].
 pub(crate) async fn close_run_for(
     tx: &mut SqliteConnection,
