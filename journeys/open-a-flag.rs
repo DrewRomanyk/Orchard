@@ -664,7 +664,7 @@ fn builds_and_merges(shop: &Shop, host: &Orchard, task: &str, menu: &str, runs: 
     // As if a pull request had been merged, so that a place can be asked about its commit.
     shop.place.merged(task, &commit);
     shop.place.sql(&format!(
-        "UPDATE sendings SET result=(SELECT r.id FROM results r JOIN phases p ON p.space=r.space
+        "UPDATE sendings SET commit_id='{commit}', result=(SELECT r.id FROM results r JOIN phases p ON p.space=r.space
             AND p.id=r.phase WHERE p.task='{task}' AND r.decision='accepted' AND r.superseded=0
             ORDER BY p.position DESC LIMIT 1) WHERE id='{commit}'"
     ));
@@ -688,9 +688,15 @@ fn until_end(host: &Orchard, task: &str, says: &str) -> Value {
 fn is_out_of_the_code(shop: &Shop, host: &Orchard, task: &str) -> String {
     builds_and_merges(shop, host, task, "if on(menu)", true);
     shop.passes(HOUR, 0.01);
-    until_share(shop, host, task, 10);
+    // The time of a step begins with the look that saw it, and not with the file.
+    let seen = |share: &str| {
+        until_seen(host, task, |one| {
+            one["share"] == share && one["moves"][0]["seen"] == true
+        })
+    };
+    seen("10%");
     shop.passes(DAY, 0.01);
-    until_share(shop, host, task, 100);
+    seen("100%");
     shop.passes(DAY, 0.01);
     let waits = until_end(host, task, "The design leaves it there for 14 days.");
     assert_eq!(waits["state"], "done", "{waits}");

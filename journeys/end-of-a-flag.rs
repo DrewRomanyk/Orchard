@@ -710,6 +710,7 @@ async fn a_tap_deletes_only_what_the_card_showed() -> Result<()> {
         "a place says no",
         "a place cannot tell",
         "a new place",
+        "a new place whose kind is gone",
         "the code names it again",
         "somebody reads it",
         "nobody knows who reads it",
@@ -735,6 +736,14 @@ async fn a_tap_deletes_only_what_the_card_showed() -> Result<()> {
                 let id = in_task(&shop.desk, "staging", &shop.task).await?;
                 let said = [(commit, Contains::Yes)].into();
                 shop.places.insert("staging", (id, said));
+                let before = shop.view("menu").await?.shown;
+                assert_ne!(before, shown, "nobody has looked there yet");
+            }
+            "a new place whose kind is gone" => {
+                let id = in_task(&shop.desk, "staging", &shop.task).await?;
+                shop.places.insert("staging", (id, BTreeMap::new()));
+                shop.runs("staging", &commit, Contains::Yes).await?;
+                shop.places.remove("staging");
             }
             "the code names it again" => shop.names = vec!["src/again.rs".into()],
             "somebody reads it" => shop.reads = Some(3.0),
@@ -852,10 +861,10 @@ async fn only_a_tap_of_the_owner_deletes() -> Result<()> {
         ("agent", "proposed_by='call'"),
         ("lead", "proposed_by='call'"),
         ("rule", "rule=1"),
-        ("kind", "moment='m'"),
+        ("kind", "moment=1"),
         ("owner", "proposed_by='call'"),
         ("owner", "rule=1"),
-        ("owner", "moment='m'"),
+        ("owner", "moment=1"),
         ("owner", "decided_by=NULL"),
     ]
     .into_iter()

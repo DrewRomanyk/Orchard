@@ -45,8 +45,8 @@ export function EndOf({ task, of, end, heading, ...opens }: { task: Task; of: Ro
           {places.map((one) => {
             const Icon = PLACE_ICON[one.is];
             return (
-              <li key={one.artifactId} className="flex flex-wrap items-baseline justify-between gap-x-4">
-                <a href={opens.to(one.artifactId)} onClick={(event) => tapped(event, one.artifactId, opens.open)} className="text-foreground"><Inert text={one.title} /></a>
+              <li key={one.artifactId} className="flex flex-wrap items-center justify-between gap-x-4">
+                <a href={opens.to(one.artifactId)} onClick={(event) => tapped(event, one.artifactId, opens.open)} className="text-foreground touch:inline-flex touch:min-h-touch touch:items-center"><Inert text={one.title} /></a>
                 <span className="flex items-center gap-1">{Icon && <Icon className={one.is === "runs" ? "size-4 text-done" : "size-4"} />}<b className="font-semibold">{IS[one.is]}</b></span>
               </li>
             );

@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import type { FlagEnd } from "../../src/api/types.ts";
-import { audit, expect, part, test } from "./orchard.ts";
+import { audit, dock, expect, part, test } from "./orchard.ts";
 
 const card = (page: Page, name: string): Locator => part(page, "Rollout").getByRole("region", { name });
 const TASK = "t-index";
@@ -91,6 +91,8 @@ test("deleting takes a second tap that says what goes for good, and the page nev
   await flag.getByRole("button", { name: "Delete it for good" }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/rollouts/o-who-pays/end", body: { does: "delete", shown: "e7" } });
   await expect(flag).toContainText("The last try did not delete it.");
+  // The card says something else now, so it is read before the next tap.
+  await flag.getByRole("button", { name: "I read what changed" }).click();
   orchard.mock.deleting = "did";
   await flag.getByRole("button", { name: "Delete the flag…" }).click();
   await flag.getByRole("button", { name: "Delete it for good" }).click();
@@ -107,7 +109,7 @@ test("what the Host refuses because it changed stands at the card, and nothing c
   // The page has not heard of it yet.
   task.rollouts[0]!.end!.shown = "e9";
   await flag.getByRole("button", { name: "Delete it for good" }).click();
-  await expect(page.getByText("This has changed since the page showed it. Look at it again.")).toBeVisible();
+  await expect(flag.getByRole("alert")).toContainText("This has changed since the page showed it.");
   await expect(flag).not.toContainText("The flag is gone");
 });
 
@@ -140,9 +142,10 @@ test("a flag that Orchard only watched has no way to delete it here", async ({ p
 });
 
 test("the change that takes a flag out says before the yes that going back takes a new one", async ({ page, orchard }) => {
-  const task = orchard.mock.task(TASK);
+  const task = orchard.mock.task("t-late");
   const says = "This takes the flag “who-pays” out of the code. From then on the flag turns nothing off any more, and going back takes a new change.";
   task.takesOut = [says];
-  await orchard.open(`tasks/${TASK}`);
-  await expect(page.getByRole("main").getByText(says).first()).toBeVisible();
+  await orchard.open("tasks/t-late");
+  await expect(page.getByRole("main").getByText(says)).toBeVisible();
+  await expect(dock(page).getByRole("button", { name: /^Accept/ })).toBeVisible();
 });

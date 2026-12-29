@@ -30,7 +30,7 @@ function Steps({ steps, flag, still, end }: { steps: RolloutStep[]; flag: string
   return (
     <ol aria-label={`Steps of ${flag}`} className="flex w-full list-none flex-wrap gap-x-1 gap-y-2 text-xs">
       {steps.map(({ share, lasts, is }, i) => (
-        <li key={i} aria-current={is === "now" ? "step" : undefined} className="min-w-12 flex-1">
+        <li key={i} aria-current={is === "now" ? "step" : undefined} className={cn("flex-1", goes.length ? "min-w-9" : "min-w-12")}>
           <span aria-hidden="true" className={cn("mb-1 block h-1.25 rounded-full forced-colors:border", barOf(is, still))} />
           <span className={cn("block wrap-anywhere", is === "now" ? "font-semibold text-foreground" : "text-muted-foreground")}>{share}</span>
           <span className="block wrap-anywhere text-muted-foreground">{lasts}</span>
@@ -38,7 +38,7 @@ function Steps({ steps, flag, still, end }: { steps: RolloutStep[]; flag: string
         </li>
       ))}
       {goes.map(({ name, is, line }) => (
-        <li key={name} aria-current={is === "now" ? "step" : undefined} className={cn("min-w-20 flex-1", line && "ml-1 border-l border-input pl-2")}>
+        <li key={name} aria-current={is === "now" ? "step" : undefined} className={cn("flex-1", line ? "ml-1 min-w-14 border-l border-input pl-2" : "min-w-12")}>
           <span aria-hidden="true" className={cn("mb-1 block h-1.25 rounded-full forced-colors:border", barOf(is, end?.asks === true || end?.wrong === true))} />
           <span className={cn("block wrap-anywhere", is === "now" ? "font-semibold text-foreground" : "text-muted-foreground")}>{name}</span>
           <span className="sr-only">, {SAYS[is]}</span>
