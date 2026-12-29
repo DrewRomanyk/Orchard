@@ -289,22 +289,24 @@ test("a pull request that has another open one in it does not take that along", 
   works("merge", "1");
 });
 
+/** #1 takes in another commit, and `more` is what somebody does by hand before that is a commit. */
+function merged(onto, other, more = () => {}, check = GREEN) {
+  git("checkout", "--quiet", "--detach", onto);
+  spawnSync("git", ["merge", "--quiet", "--no-ff", "--no-commit", other], { cwd: repo });
+  more();
+  git("add", ".");
+  git("commit", "--quiet", "-m", "Merge trunk");
+  git("push", "--quiet", "--force", "origin", "HEAD:refs/heads/part");
+  const headRefOid = git("rev-parse", "HEAD");
+  git("checkout", "--quiet", "--detach", "origin/trunk");
+  edit(one => one.headRefOid = headRefOid);
+  says(headRefOid, "success", check);
+  return headRefOid;
+}
+
 test("a review counts after trunk was merged in without a conflict, and after nothing else", () => {
   const read = pull(undefined, { isRead: false }), moved = trunk({ "b.txt": "b\n" });
   review(read);
-  const merged = (onto, message, more = () => {}) => {
-    git("checkout", "--quiet", "--detach", onto);
-    git("merge", "--quiet", "--no-ff", "--no-commit", message);
-    more();
-    git("add", ".");
-    git("commit", "--quiet", "-m", "Merge trunk");
-    git("push", "--quiet", "--force", "origin", "HEAD:refs/heads/part");
-    const headRefOid = git("rev-parse", "HEAD");
-    git("checkout", "--quiet", "--detach", "origin/trunk");
-    edit(one => one.headRefOid = headRefOid);
-    says(headRefOid, "success", GREEN);
-    return headRefOid;
-  };
   merged(read, moved, () => write(join(repo, "a.txt"), "something else\n"));
   refuses(/^The last review of #1 read \w{7}, and more than trunk came after that\. Somebody has to read \w{7}\.$/m);
   // Another branch is no trunk.
@@ -361,7 +363,7 @@ test("a word in the text or in any review makes a change strict, and none makes 
   works("merge", "1");
 });
 
-test("a change of what starts an agent also needs the Mac's part on the same commit", () => {
+test("a change of what starts an agent also needs the Mac's part", () => {
   const head = pull({ "crates/host/src/orchard/runs.rs": "fn a() {}\n" }, { check: STRICT.replace("data", "start") });
   review(head, { kind: "Strict review", strict: "Strict: start" });
   refuses(/^#1 can alter how an agent starts, and no Mac ran its part at \w{7}\. On a Mac: node scripts\/merge\.mjs mac 1$/m);
@@ -374,6 +376,55 @@ test("a change of what starts an agent also needs the Mac's part on the same com
   says(head, "success", "Passed the Mac's part: 5 tests, 1 skipped, in 22 min", { context: "Mac" });
   says(head, "pending", "The Mac's part runs", { context: "Mac" });
   works("merge", "1");
+});
+
+test("the Mac's part counts after trunk was merged in without a conflict, and after nothing else", () => {
+  const runs = "crates/host/src/orchard/runs.rs", check = STRICT.replace("data", "start"), PASSED = "Passed the Mac's part: 5 tests, 1 skipped, in 22 min";
+  const ran = pull({ [runs]: "fn a() {}\n", "shared.txt": "mine\n" }, { check, isRead: false });
+  const ofMac = (at, state, description) => says(at, state, description, { context: "Mac" });
+  const again = (...how) => {
+    const head = merged(...how);
+    review(head, { kind: "Strict review", strict: "Strict: start" });
+    return head;
+  };
+  ofMac(ran, "success", PASSED);
+  const moved = trunk({ "b.txt": "b\n" }), none = /and no Mac ran its part at \w{7}\. On a Mac: /;
+  // A line that is of neither side, in a file of the change, in one of trunk and in a new one.
+  for (const file of [runs, "b.txt", "new.txt"]) {
+    again(ran, moved, () => write(join(repo, file), "fn smuggled() {}\n"), check);
+    refuses(none);
+  }
+  const other = commit({ "c.txt": "c\n" }, { onto: "origin/trunk", branch: "other" });
+  again(ran, other, undefined, check);
+  refuses(none);
+  // One more commit after a clean merge, and the other way round.
+  const clean = again(ran, moved, undefined, check), more = commit({ [runs]: "fn b() {}\n" }, { onto: clean, branch: "part" });
+  edit(one => one.headRefOid = more);
+  says(more, "success", check);
+  review(more, { kind: "Strict review", strict: "Strict: start" });
+  refuses(none);
+  again(more, trunk({ "d.txt": "d\n" }), undefined, check);
+  refuses(none);
+  // Trunk came in twice.
+  const last = again(clean, git("rev-parse", "origin/trunk"), undefined, check);
+  // A later no counts, and one that only runs is none.
+  ofMac(clean, "failure", "Failed: Rust: the Mac's part");
+  refuses(new RegExp(`the Mac's part did not pass at ${clean.slice(0, 7)}: Failed: Rust`));
+  ofMac(clean, "success", PASSED);
+  ofMac(last, "error", "No result: somebody stopped it");
+  refuses(new RegExp(`the Mac's part did not pass at ${last.slice(0, 7)}: No result`));
+  change(now => now.statuses = now.statuses.filter(one => one.context !== "Mac" || one.sha === ran));
+  ofMac(last, "pending", "The Mac's part runs");
+  // A conflict that somebody solved needs a new one, whatever they made of it.
+  const against = trunk({ "shared.txt": "theirs\n" });
+  for (const solved of ["mine\n", "theirs\n", "both\n"]) {
+    again(last, against, () => write(join(repo, "shared.txt"), solved), check);
+    refuses(none);
+  }
+  edit(one => one.headRefOid = last);
+  git("push", "--quiet", "--force", "origin", `${last}:refs/heads/part`, `${git("rev-parse", `${against}^`)}:refs/heads/trunk`);
+  git("fetch", "--quiet", "origin", "+refs/heads/trunk:refs/remotes/origin/trunk");
+  assert.match(works("merge", "1"), new RegExp(`The Mac's part passed at ${ran.slice(0, 7)}, and only trunk came after that\\.`));
 });
 
 test("after an hour of a red trunk only a repair merges, and one that contains the fault", () => {
