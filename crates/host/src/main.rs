@@ -336,6 +336,7 @@ fn serve(mut serve: Serve) -> Result<(), Stop> {
         );
     }
     // The system gives the folder back when this process ends, and with it every thread that is left.
+    // The guards do not wait for that lock, so what comes now cannot wait for itself.
     std::mem::forget(data);
     outcome
 }

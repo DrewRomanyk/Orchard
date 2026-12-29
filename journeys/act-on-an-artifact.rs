@@ -1094,22 +1094,34 @@ fn a_guard_starts_nothing_for_a_host_that_closes() {
     let data = place.data();
     let ran = place.path("ran");
     let guarded = || {
-        std::process::Command::new(env!("CARGO_BIN_EXE_orchard"))
+        let mut guard = std::process::Command::new(env!("CARGO_BIN_EXE_orchard"))
             .args(["guard-own", &std::process::id().to_string()])
             .arg(data.join("programs.lock"))
             .args(["/bin/sh", "sh", "-c", "echo > \"$0\""])
             .arg(&ran)
-            .status()
-            .unwrap()
+            .spawn()
+            .unwrap();
+        let began = std::time::Instant::now();
+        loop {
+            if let Some(ended) = guard.try_wait().unwrap() {
+                return ended;
+            }
+            if began.elapsed().as_secs() >= 20 {
+                guard.kill().unwrap();
+                panic!("it waits for a Host that waits for it");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     };
     let folder = DataFolder::open(&data).unwrap();
     assert!(guarded().success());
     fs::remove_file(&ran).unwrap();
     assert_eq!(folder.end_programs(), None);
-    drop(folder);
+    // The Host still has the folder, as while it removes the one of a demo.
     let refused = guarded();
     assert_eq!(refused.signal(), Some(9), "{refused}");
     assert!(!ran.exists());
+    drop(folder);
     // The next Host takes that back.
     let _next = DataFolder::open(&data).unwrap();
     assert!(guarded().success());

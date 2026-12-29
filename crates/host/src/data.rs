@@ -89,7 +89,7 @@ impl DataFolder {
                 "What an earlier Orchard started has still not ended ({}). Orchard uses {} only \
                  after that, because both could change the same files. Orchard never ends what it \
                  did not start itself, so only you can. Look at what that process runs. End that \
-                 first and then the process, and start again.",
+                 first and then the process, if need be with kill -9, and start again.",
                 who(&programs),
                 path.display()
             )));
@@ -110,7 +110,12 @@ impl DataFolder {
         let _ = own::close(&self.programs);
         let limit = fault::limit("last programs", LAST_PROGRAMS);
         match have_ended(&self.programs, limit, || {}) {
-            Ok(true) => None,
+            // What still comes, such as the end of a demo, may try to start one. That is refused and
+            // must not wait for us.
+            Ok(true) => {
+                let _ = self.programs.unlock();
+                None
+            }
             _ => Some(who(&self.path.join("programs.lock"))),
         }
     }
