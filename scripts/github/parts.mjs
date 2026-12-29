@@ -21,7 +21,7 @@ import { verdict } from "../chance.mjs";
 import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
 import { outside } from "../lane.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
-import { TRUNK } from "../trunk.mjs";
+import { ORIGINS } from "../trunk.mjs";
 import { AT_GITHUB, hidden, ONLY_BY_CHANCE, saysNoTest, TEST, testsIn } from "../what-ran.mjs";
 import { choose, judge } from "./checks.mjs";
 
@@ -176,7 +176,7 @@ async function plan() {
   const said = { ...JSON.parse(readFileSync(PLAN, "utf8")), began: Date.now() };
   writeFileSync(PLAN, JSON.stringify(said));
   // The trunk as it is now, for all parts, because it can move until they begin.
-  const trunk = execFileSync("git", ["rev-parse", `origin/${TRUNK}`], { cwd: root, encoding: "utf8" }).trim();
+  const trunk = execFileSync("git", ["rev-parse", ORIGINS], { cwd: root, encoding: "utf8" }).trim();
   for (const [name, value] of Object.entries({ ...partsOf(said), trunk })) {
     console.log(`${name}: ${JSON.stringify(value)}`);
     appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${JSON.stringify(value)}\n`);
