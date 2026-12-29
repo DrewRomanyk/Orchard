@@ -224,6 +224,13 @@ test("the job leaves what failed by chance on next for merge.mjs, and lists what
   const failed = { tests: [{ file: "a.rs", name: "it --> breaks" }], unnamed: [] }, red = say({ failed }, "exit 1");
   assert.match(red.asked, /repos\/a\/b\/check-runs\n[^]*name=Failed tests\n-f\nhead_sha=\w{40}\n-f\nconclusion=neutral\n[^]*<!-- failed \{.*it --\\u003e breaks.*\} -->\n/);
   assert.doesNotMatch(say({ failed, state: "success" }, "exit 1").asked, /check-runs/);
+  // Whoever made the change that broke main repairs it, so a red one names what came since the last good one.
+  const good = execFileSync("git", ["rev-list", "--first-parent", "-n", "3", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim().split("\n").at(-1), status = JSON.stringify([{ context: "Linux", state: "success", description: "Passed the whole: 5 tests" }]);
+  const after = (answer, event) => (env.GITHUB_EVENT_NAME = event, say({}, `:;; */statuses\\?*) ${answer}`).stdout), answers = `case "$2" in *${good}*) echo '${status}' ;; *) echo '[]' ;; esac`;
+  assert.match(after(answers, "push"), new RegExp(`\\nMerged since ${good.slice(0, 7)}, the last commit that passed the whole:\\n(  .+\\n){2}Which of them it is: node scripts/on-trunk\\.mjs since `));
+  assert.match(after("echo '[]'", "push"), /None of the last 50 commits of main passed the whole/);
+  assert.match(after("exit 1", "push"), /Nobody could read what was merged since main last passed the whole/);
+  assert.doesNotMatch(after(answers, "pull_request"), /Merged since/);
 }));
 
 test("the list of what failed in a quick check says what no name of a test explains", () => {

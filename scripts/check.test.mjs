@@ -113,7 +113,7 @@ function run(ends, ...args) {
  * tests that Playwright knows, without which it fails as where nothing is installed, and `times` what this computer keeps.
  */
 function runWith({ times = {}, lists, ...more }, ends, ...args) {
-  const isQuick = args.includes("--quick"), plan = root + "-plan.json", result = root + "-result.json", log = root + "-began";
+  const isQuick = args.includes("--quick") || args.includes("--changed"), plan = root + "-plan.json", result = root + "-result.json", log = root + "-began";
   writeFileSync(log, "");
   writeFileSync(plan, JSON.stringify(ends));
   rmSync(root + "-home", { recursive: true, force: true });
@@ -831,6 +831,30 @@ test("the end names what is really wrong, and every test of node that failed", (
     assert.match(said, /^ {2}Script: merge: not ok 1 - one {2}why$/m);
     assert.equal(said.includes("on purpose"), more.length > 0, "all of it only for who asks");
     assert.match(said, /^The verdict: FAILED: 3 tests failed where none can run again\. \d+ steps? failed without the name of a test\nFailed where no test can run again:\n(?: {2}(?:Rust: the tests › one wrong|Script: merge › (?:one|two))\n){3}/m);
+  }
+});
+
+test("a quick check puts down which tests failed, and what failed or never ran without the name of one", () => {
+  const file = "journeys/one-tap.rs", put = `${root}-put.json`, STEP = "Rust: the nearest tests and the guards", rust = (more = {}) => ["rust-tests.mjs --at-once", 1, { isWhole: true, files: { [file]: { ran: 1, failed: ["it_breaks"] } }, share: { all: ["a"], ran: ["a"], late: [], untried: [] }, ...more }, "---- one-tap it_breaks stdout ----\npanicked at a.rs:1:1:\nleft\n"];
+  appendFileSync(join(root, file), "\n");
+  const of = (ends, ...args) => {
+    rmSync(put, { force: true });
+    const { status, said } = runWith(args.includes("--part") ? { PROCESSORS: "4" } : {}, ends, "--quick", "HEAD", ...args, put);
+    assert.equal(status, 1, said);
+    return JSON.parse(readFileSync(put, "utf8"));
+  };
+  try {
+    const names = one => one.map(({ file, name, step }) => [file, name, step]), whole = of([rust()], "--write");
+    assert.deepEqual([names(whole.again), whole.unnamed], [[[file, "it_breaks", STEP]], []]);
+    assert.deepEqual(of([rust({ isWhole: false })], "--write").unnamed, [STEP], "nobody knows what else failed");
+    assert.deepEqual(of([rust(), ["check-repo", 1]], "--write").unnamed, ["Repository"]);
+    // The same of one part, for the last job at GitHub.
+    const its = more => of([rust(more)], "--part", "rust:1/1", "--tell").steps.find(one => one.name === STEP), named = its();
+    assert.deepEqual([named.is, named.isNamed, names(named.failures)], ["FAIL", true, [[file, "it_breaks", STEP]]]);
+    assert.equal(its({ isWhole: false }).isNamed, false);
+  } finally {
+    git("checkout", "--quiet", ".");
+    rmSync(put, { force: true });
   }
 });
 

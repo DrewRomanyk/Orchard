@@ -334,7 +334,7 @@ test("the tests that failed are named once, and whatever has no name of a test i
     return failedOf({ plan, told, commit: SHA });
   };
   const fails = (step, ...failures) => Object.assign(step, { is: "FAIL", isNamed: true, failures });
-  assert.deepEqual(of(at => (fails(at(RUST), one), fails(at(AGAIN), one), fails(at(PAGES), other, { ...other, project: "desktop" }))), { tests: [{ ...one, project: undefined }, other, { ...other, project: "desktop" }], unnamed: [] });
+  assert.deepEqual(of(at => (fails(at(RUST), one), fails(at(AGAIN), { ...one }), fails(at(PAGES), other, { ...other, project: "desktop" }))), { tests: [{ ...one, project: undefined }, other, { ...other, project: "desktop" }], unnamed: [] });
   assert.deepEqual(of(at => (fails(at(RUST), one), at(AGAIN).is = "not run")).unnamed, [], "a repeat never runs once something failed");
   assert.deepEqual(of(at => (fails(at(RUST), one), at("Browser: test:host").is = "not run")).unnamed, ["Browser: test:host"]);
   assert.deepEqual(of(at => fails(at(RUST), one).isNamed = false).unnamed, [RUST]);

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { AREAS, areasOf, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, isOrdinary, saidStrict, toGuard, whyStrict } from "./strict.mjs";
+import { AREAS, areasOf, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, isOrdinary, safetyOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const of = (file, { decides = true, testsGone = 0 } = {}) => areasOf([{ file, decides, testsGone }]).join(",");
@@ -104,6 +104,14 @@ test("whoever takes away a test of an area or keeps it from running is strict as
       git("checkout", "--quiet", ".");
     }
   });
+});
+
+test("a test counts as a safety test by its mark, by the table, or because nobody gave its file a place", () => {
+  const none = "// Guards nothing\n#[test]\nfn a() {}\n", words = (file, text = none) => safetyOf(file, text, "a")?.words;
+  assert.deepEqual([words("journeys/new.rs"), words("journeys/new.rs", none.replace("nothing", "tap: x")), words("journeys/new.rs", "")], [undefined, ["tap"], undefined]);
+  assert.deepEqual([words("journeys/go-back.rs"), words("web/tests/host/tries.spec.ts")], [["data"], ["start"]], "whatever they say themselves");
+  // Tests inside of a crate have no marks.
+  assert.deepEqual([words("crates/store/src/favorites.rs"), words("crates/core/src/tries.rs"), words("crates/core/src/brand_new.rs")], [undefined, ["start"], AREAS]);
 });
 
 test("whoever takes a mark away is strict in its area, and whoever adds one or sorts a file is not", () => {

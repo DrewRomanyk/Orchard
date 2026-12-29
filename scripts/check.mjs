@@ -1000,7 +1000,7 @@ function tell(what) {
   writeFileSync(flags.tell, JSON.stringify({
     commit: head, since, part: flags.part, what, everyStep, guarded, leftOut, isStopped: Boolean(stopped),
     steps: [...steps, ...dropped.map(one => ({ ...one, is: one.isEmpty ? "none" : "no time" }))].map(({ name, is, took, said = "", command, share, isPlaywright, all, last, failures = [], isNamed }) =>
-      ({ name, is, took, said, command: command.join(" "), share: share ?? (all && { all, ran: [] }), isRepeat: Boolean(last), isPlaywright, isNamed: Boolean(isNamed), failures: failures.map(({ file, name, project, first }) => ({ file, name, project, step: name, first: clean(first, 300) })) })),
+      ({ name, is, took, said, command: command.join(" "), share: share ?? (all && { all, ran: [] }), isRepeat: Boolean(last), isPlaywright, isNamed: Boolean(isNamed), failures: failures.map(({ file, name, project, step, first }) => ({ file, name, project, step, first: clean(first, 300) })) })),
     late: late.map(({ step, test, file, name }) => ({ step: step.name, key: test ? keyOfPage(test) : name && `${file} ${name}` })),
     repeated: brings,
   }));
