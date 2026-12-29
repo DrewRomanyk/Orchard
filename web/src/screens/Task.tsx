@@ -182,7 +182,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
     <div className="grid grow grid-cols-[minmax(0,1fr)] bg-background font-sans text-base">
       <div className="@container min-w-0">
         <div className="flex min-h-full flex-col [--gutter:1rem] @2xl:[--gutter:2rem]">
-          <TaskBar task={task} view={view} phase={named ?? phase} edits={(reading === "brief" ? brief : draft) !== undefined} design={{ word: textAt(task, reading).word, exact, turn: () => view.design({ at: reading, ...(rev !== undefined && { rev }), ...(!exact && { read: "exact" }) }) }} />
+          <TaskBar task={task} view={view} phase={named ?? phase} edits={(reading === "brief" ? brief : draft) !== undefined} design={{ word: textAt(task, reading).word, written: textAt(task, reading).newest !== undefined, exact, turn: () => view.design({ at: reading, ...(rev !== undefined && { rev }), ...(!exact && { read: "exact" }) }) }} />
           <div className="mx-auto grid w-full max-w-232 grid-cols-[minmax(0,1fr)] gap-5 px-(--gutter) pt-4 pb-10 @2xl:pt-7">
             <Head task={task} accounts={accounts} />
             <Timeline task={task} phases={phasesOf(task, project)} accounts={accounts} parts={parts} />
@@ -220,6 +220,8 @@ function saysOf(task: Task, at: TextAt) {
   const { newest, yes } = textAt(task, at);
   const done = at === "brief" ? "accepted" : "approved";
   if (!newest) return "Nobody wrote it yet";
+  const built = task.design.publication;
+  if (at === "brief" && built && yes && yes.revision !== newest.number) return `You never accepted ${nameOf(task, newest.number)}. ${nameOf(task, built.revision)} was made from ${nameOf(task, yes.revision)}`;
   const [last, has] = [newest.number, yes?.revision].map((n) => n !== undefined && nameOf(task, n));
   return !yes ? `${last}, not ${done} yet` : yes.revision !== newest.number ? `${last} waits for your yes, ${has} counts` : <>{has}, {done} by you <When at={yes.at} /></>;
 }

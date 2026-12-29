@@ -6,6 +6,7 @@ import { Inert } from "../text/Text.tsx";
 import { More, Quote } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
+import { textAt } from "../ui/design.ts";
 import { count, withoutOf } from "../ui/words.ts";
 import { StartsItself } from "./ByItself.tsx";
 
@@ -28,7 +29,7 @@ const POINT: Record<Point, [before: string, after: string]> = {
   flag_some: ["The flag of ", " is on for some people"], flag_everyone: ["The flag of ", " is on for everyone"], done: ["", " is done"],
 };
 
-const stepOf = (wait: Wait) => (wait.step === "designing" ? "Writing the brief" : wait.step === "merging" ? "Merging" : wait.phase ?? "A phase");
+const stepOf = (wait: Wait, task: Task) => (wait.step === "designing" ? `Writing the ${textAt(task, "design").word}` : wait.step === "merging" ? "Merging" : wait.phase ?? "A phase");
 
 /** Each wait of a task with its reason. What still holds it back comes first. A task that is merged is at no step, so nothing holds it back, whatever came of the others. */
 export function WaitList({ task }: { task: Task }) {
@@ -54,7 +55,7 @@ export function WaitList({ task }: { task: Task }) {
         <More title={`${count(there.length, "thing")} that it waited for ${there.length === 1 ? "is" : "are"} there`}>{() => (
           <ul className={rows}>{there.map((wait, i) => {
             const [before, after] = POINT[wait.until];
-            return row(wait, i, <>{before}{named(wait)}{after}<Inert text={without(wait)} />. <Inert text={stepOf(wait)} /> waited for it.</>);
+            return row(wait, i, <>{before}{named(wait)}{after}<Inert text={without(wait)} />. <Inert text={stepOf(wait, task)} /> waited for it.</>);
           })}</ul>
         )}</More>
       )}
@@ -62,7 +63,7 @@ export function WaitList({ task }: { task: Task }) {
         <More title={`${count(over.length, "thing")} that it does not wait for any more`}>{() => (
           <ul className={rows}>{over.map((wait, i) => {
             const [before, after] = POINT[wait.until];
-            return row(wait, i, <><Inert text={stepOf(wait)} /> no longer waits until {before.toLowerCase()}{named(wait)}{after}.</>);
+            return row(wait, i, <><Inert text={stepOf(wait, task)} /> no longer waits until {before.toLowerCase()}{named(wait)}{after}.</>);
           })}</ul>
         )}</More>
       )}

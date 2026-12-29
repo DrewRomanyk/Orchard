@@ -1304,6 +1304,7 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
         questions: full.then_some(3),
         why: full.then(|| s("The test passed.")),
         step: full.then(|| latest_step(LogKind::Ran)),
+        is_design: full.then_some(true),
     }
 }
 

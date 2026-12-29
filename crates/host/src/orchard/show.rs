@@ -1394,7 +1394,7 @@ pub fn message(message: &store::MessageView) -> Message {
         }
         DESIGN => (
             MessageKind::Design,
-            format!("The owner approved the brief again. Approval {text} is the current one."),
+            format!("The owner approved another version. Approval {text} is the current one."),
         ),
         QUESTION => (MessageKind::Question, text.clone()),
         _ if message.outdated => (MessageKind::Note, format!("{text}\n\n{OUTDATED}")),
@@ -1551,7 +1551,7 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
             note: said(lead).1,
         }),
         closed_because: request.closed_by.map(|_| {
-            "You approved the brief again. If it still matters, the next worker asks again.".into()
+            "Your next yes closed it. If it still matters, the next worker asks again.".into()
         }),
         original: request.original.as_ref().map(|own| Original {
             goal: own.wording.goal.clone(),
@@ -2673,7 +2673,23 @@ fn item(task: &store::TaskSummary) -> InboxItem {
         questions: None,
         why: None,
         step: None,
+        is_design: None,
     }
+}
+
+/// Whether the owner wrote the newest design themselves, and nobody told its agent anything since. Then
+/// nobody waits for that agent, however it stands.
+fn does_without(task: &store::TaskSummary, phase: &store::PhaseSummary) -> bool {
+    let written = task.designing.as_ref().and_then(store::Designing::current);
+    let by_owner = written.filter(|(_, one)| one.wrote.is_none());
+    let rests = matches!(
+        phase.status,
+        Status::Ready | Status::Continue | Status::Stopped
+    );
+    phase.designs
+        && rests
+        && !is_about_to(task, &phase.id)
+        && by_owner.is_some_and(|(_, one)| phase.told_last.as_ref().is_none_or(|at| *at < one.at))
 }
 
 /// The two yeses of a task in which an agent designs, each only while it is the owner's turn.
@@ -2722,6 +2738,7 @@ fn about_design(task: &store::TaskSummary, now: &store::Designing) -> Vec<InboxI
         id: format!("{}:design", task.id),
         section: Section::NeedsYou,
         kind: InboxKind::ApproveDesign,
+        is_design: Some(true),
         detail: match approved {
             None => {
                 format!("Design v{n} is ready to read. Nothing is built before you approve it.")
@@ -3041,6 +3058,9 @@ fn phase_item(
     around: &Around,
 ) -> Option<InboxItem> {
     let phase = &task.phases[position];
+    if does_without(task, phase) {
+        return None;
+    }
     let run = phase.run.as_ref();
     let base = InboxItem {
         id: phase.id.clone(),

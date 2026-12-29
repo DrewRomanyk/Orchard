@@ -101,9 +101,9 @@ export function whyFinal(request: HelpRequest, phase: Phase, task: Task): string
   const older = phase.yes !== request.publication;
   // The work rests on the approved design by now, and no agent designs any more.
   if (phase.designs && task.design.publication) return "You approved a design since, so this can no longer be corrected here.";
-  const what = phase.designs || !task.designing ? "The brief" : "The design";
-  if (phase.status !== "done") return older ? `${what} has a newer approval, so this can no longer be corrected here. Leave the worker a note instead.` : undefined;
-  return older ? `${phase.name} is accepted and ${what.toLowerCase()} has a newer approval, so this can no longer be corrected here. To change it, reopen ${phase.name} and say what should change.`
+  const newer = phase.designs ? "you accepted another brief since" : `the ${task.designing ? "design" : "brief"} has a newer approval`;
+  if (phase.status !== "done") return older ? `${newer[0]!.toUpperCase()}${newer.slice(1)}, so this can no longer be corrected here. Leave the worker a note instead.` : undefined;
+  return older ? `${phase.name} is accepted and ${newer}, so this can no longer be corrected here. To change it, reopen ${phase.name} and say what should change.`
     : `${phase.name} is accepted, so this answer is final for now. To correct it, reopen ${phase.name} first.`;
 }
 

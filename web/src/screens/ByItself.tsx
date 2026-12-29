@@ -176,7 +176,7 @@ export function StartsItself({ task, accounts }: { task: Task; accounts: Account
           // Only the stand-in has no model.
           ...(now.asks || accounts?.some((one) => one.id === now.accountId && one.kind !== "stand_in")
             ? [["Model", <><InWords asks={now.asks ?? {}} name={accountName(accounts, now.accountId)} />{now.asks?.model === undefined && goesOn && ". An agent that goes on keeps its model."}</>] as [string, ReactNode]] : []),
-          ["Approved", <>by you, <When at={now.at} /></>],
+          [task.phaseDetails.some(({ id, designs }) => designs && now.phaseIds.includes(id)) ? "Accepted" : "Approved", <>by you, <When at={now.at} /></>],
         ]} />
       )}</More>
     </section>

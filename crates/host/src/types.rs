@@ -1824,6 +1824,9 @@ sent! {
         why: String,
         /// What the worker said or did last, while it is at work.
         step: LatestStep,
+        /// The yes is to a design, and not to the brief of a task where nobody designs. Only with
+        /// `approve_design`.
+        is_design: bool,
     }
 
     /// The first line of it, cut if it is long. `kind` is `said`, `ran` or `edited`.

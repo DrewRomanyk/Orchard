@@ -7,7 +7,7 @@ import { updateWords } from "../ui/kinds.ts";
 import { Quote } from "../ui/parts.tsx";
 import { useClock } from "../ui/settings.ts";
 import { useMinute, useRead } from "../ui/use.ts";
-import { count, howLong, stateWord, withoutOf } from "../ui/words.ts";
+import { count, howLong, itemWord, withoutOf } from "../ui/words.ts";
 import { onItsWay } from "./pullRequestView.ts";
 import { Wrong } from "./Wrong.tsx";
 import type { ReactNode } from "react";
@@ -36,7 +36,7 @@ export function saysOf({ line, item, list: waits, thread, draft, initiative }: W
     const about = item.kind === "question" || item.kind === "action" ? <>{item.questions !== undefined && `${count(item.questions, "question")}: `}<Inert text={item.title} /></>
       : item.kind === "news" ? <News item={item} />
       : item.kind === "result" || item.kind === "to_open" || item.kind === "to_settle" ? <Inert text={item.detail} />
-      : item.kind === "accept_brief" || item.kind === "approve_design" ? stateWord[item.kind]
+      : item.kind === "accept_brief" || item.kind === "approve_design" ? itemWord(item)
       : item.kind === "branch" ? <>The result of <Inert text={name} /> is not in your repository</>
       : item.kind === "pull_request" ? "It stopped halfway"
       : item.kind === "rollout" ? <Inert text={item.detail} />

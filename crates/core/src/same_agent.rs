@@ -72,7 +72,7 @@ const WHY: [(Why, &str, &str); 13] = [
         "has_undone",
         "the last one still had work in mind that is undone now",
     ),
-    (Why::NewDesign, "new_design", "a new brief was approved"),
+    (Why::NewDesign, "new_design", "another version was approved"),
     (Why::OtherAccount, "other_account", "the account is another"),
     (
         Why::OtherPerson,

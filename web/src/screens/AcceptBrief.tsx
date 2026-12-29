@@ -90,7 +90,7 @@ export function AcceptBrief({ view, off, write }: { view: TaskView; off: string 
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={steps} of={itself} />}
       <p className="text-muted-foreground">{agent && begins ? <Inert text={agent.name} /> : "The agent"} reads the repository, asks you what is not clear, and writes only the design. Building starts after you approve that.</p>
       {isUntouched && <p id="untouched" className="note"><Inert text={stillTemplate(isUntouched)} /></p>}
-      <Decide about={<span>Brief r{brief.number}</span>} next={<Follows view={view} />}>
+      <Decide about={<span>Brief r{brief.number}</span>} next={<Follows view={view} brief />}>
         {write && <Button variant="outline" onClick={write}>Edit the brief</Button>}
         {starts ? <Ways of={{ now: "Accept and start", later: "Accept, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}
       </Decide>

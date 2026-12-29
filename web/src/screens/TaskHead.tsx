@@ -7,7 +7,7 @@ import { Inert } from "../text/Text.tsx";
 import { Title } from "../ui/parts.tsx";
 import { TaskName } from "../ui/project.tsx";
 import { useRead } from "../ui/use.ts";
-import { count, stateWord } from "../ui/words.ts";
+import { count, itemWord, stateWord } from "../ui/words.ts";
 import { newerIn } from "../ui/design.ts";
 import { type At, nextIn, wayOf } from "../ui/way.ts";
 import { goesOnWithOlder } from "./facts.ts";
@@ -26,7 +26,7 @@ const aboutOf = (task: Task, items: InboxItem[] | undefined) => items?.filter((i
 
 /** The step below says which phase that is about, unless there is more than one. */
 const wordOf = (task: Task, state: State, about: Parameters<typeof inWords>[2]) =>
-  (state === "working" || !isQuiet(state) && state !== "to_open" && task.phaseDetails.length > 0 ? stateWord[state] : inWords(task, state, about));
+  (state === "approve_design" && task.designing ? itemWord({ kind: state, isDesign: true }) : state === "working" || !isQuiet(state) && state !== "to_open" && task.phaseDetails.length > 0 ? stateWord[state] : inWords(task, state, about));
 
 /** The worker that the top of the page names: the last one, unless what stands below names it, as the field does while it works, or whoever goes on. */
 function namedOnTop(task: Task): Run | undefined {
@@ -70,9 +70,14 @@ const THEN: Record<Exclude<At, object>, string> = {
   brief: "you accept a brief", design: "you approve a design", ok: "you decide", "pull-request": "it goes out as a pull request", reviewers: "it is checked and reviewed there", merged: "it is merged",
 };
 
-/** The step after the one that the owner decides about now. The rest of the way stands on top of the page. */
-export function Follows({ view: { task, project } }: { view: Pick<TaskView, "task" | "project"> }) {
-  const [next] = nextIn(wayOf(task, project));
+/**
+ * The step after the one that the owner decides about now. The rest of the way stands on top of the page. Somebody designs after
+ * a `brief`, also after a newer one, however far the task is with the one before.
+ */
+export function Follows({ view: { task, project }, brief = false }: { view: Pick<TaskView, "task" | "project">; brief?: boolean }) {
+  const way = wayOf(task, project);
+  const designs = brief ? way.find(({ at }) => typeof at !== "string" && task.phaseDetails.some(({ id, designs }) => designs && id === at.phase)) : undefined;
+  const next = designs ?? nextIn(way)[0];
   return next && <>Then {next.at === "design" && !task.designing ? "you approve a brief" : typeof next.at === "string" ? THEN[next.at] : <Inert text={next.word} />}</>;
 }
 
