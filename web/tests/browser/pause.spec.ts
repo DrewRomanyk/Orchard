@@ -129,6 +129,14 @@ test("what waits for room on the disk ends with the pause, and the page says so 
   // It is not among those of whom the owner says whether they finish.
   await expect(ask).toContainText("2 are at work now.");
   await audit(page);
+  // There was room before the tap, so the page said something that does not hold any more.
+  mock.noRoom.delete("t-logs-build");
+  mock.changed(["t-logs"]);
+  await expect(changed(ask)).toContainText("what the pause ends");
+  await expect(ask.getByRole("button", { name: "Pause", exact: true })).toHaveAttribute("aria-disabled", "true");
+  waits();
+  await expect(ask).toContainText("2 are at work now.");
+  await ask.getByRole("button", { name: "I read what changed" }).click();
   await ask.getByRole("button", { name: "Pause", exact: true }).click();
   await expect(card(page)).toContainText("Still at work: Review of Show who pays before every start and the Lead.");
 
@@ -138,6 +146,9 @@ test("what waits for room on the disk ends with the pause, and the page says so 
   mock.changed(["t-logs"], ["prj-orchard"]);
   await page.goto(`${orchard.url}#/tasks/t-logs`);
   await expect(page.getByRole("region", { name: "This task goes on" })).toContainText("What waits for room on the disk did not begin, so it ends.");
+  mock.noRoom.delete("t-logs-build");
+  mock.changed(["t-logs"]);
+  await expect(changed(page.getByRole("region", { name: "This task goes on" }))).toContainText("what waits for room on the disk");
 });
 
 test("going on lists what starts, and a list that changed shows at the same place", async ({ page, orchard }) => {

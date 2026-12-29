@@ -524,16 +524,6 @@ pub struct AtWork {
     pub name: String,
 }
 
-impl AtWork {
-    pub(crate) fn worker(&self, space: &str) -> Worker {
-        Worker {
-            space: space.into(),
-            phase: self.phase.clone(),
-            generation: self.generation,
-        }
-    }
-}
-
 /// Every worker that is at work, the Leads and threads last, also one whose agent the Host still prepares.
 pub(crate) async fn at_work<'e>(
     db: impl Executor<'e, Database = Sqlite>,
@@ -570,14 +560,13 @@ pub(crate) async fn end_waiting(
     space: &str,
     of: Of<'_>,
     waits: &[(String, i64)],
-) -> Result<Vec<AtWork>> {
-    let mut ended = at_work(&mut *tx, space, of).await?;
-    ended.retain(|one| {
+) -> Result<Vec<Worker>> {
+    let mut ended = vec![];
+    for one in at_work(&mut *tx, space, of).await? {
         let mut waits = waits.iter();
-        waits.any(|(phase, generation)| (phase, *generation) == (&one.phase, one.generation))
-    });
-    for one in &ended {
-        cut_off(tx, space, Of::Phase(&one.phase)).await?;
+        if waits.any(|(phase, generation)| (phase, *generation) == (&one.phase, one.generation)) {
+            ended.extend(cut_off(tx, space, Of::Phase(&one.phase)).await?);
+        }
     }
     Ok(ended)
 }

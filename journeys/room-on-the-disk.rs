@@ -425,6 +425,41 @@ fn a_pause_ends_what_waits_and_a_tap_in_the_pause_starts_it() {
     assert_eq!(phase(&done, BUILD)["run"]["generation"], 3);
 }
 
+/// At the pause it was still at work on its folder, so nobody knew that it would have to wait.
+#[test]
+fn what_has_to_wait_only_after_the_pause_does_not_begin_in_it() {
+    let world = World::new(PLENTY);
+    let [fills, disk, there] = ["fills", "disk", "there"].map(|name| world.place.path(name));
+    world.place.before_git(&format!(
+        "if [ -e '{fills}' ]; then case \"$*\" in *read-tree*--reset*) /bin/rm '{fills}'; : > \
+         '{there}'; while [ ! -e '{go}' ]; do sleep 0.1; done; echo '{LITTLE} 500000' > \
+         '{disk}.new'; /bin/mv '{disk}.new' '{disk}'; exit 128;; esac; fi",
+        go = world.place.path("go").display(),
+        fills = fills.display(),
+        disk = disk.display(),
+        there = there.display(),
+    ));
+    let host = world.host();
+    let project = world.project();
+    let task = host.add_task(&project, "Quiet hours");
+    fs::write(&fills, "").unwrap();
+    host.start_phase(&task, BUILD);
+    until("its folder is being made", || there.exists());
+    let path = format!("/api/projects/{project}/pause");
+    host.tap(&path, &json!({ "newest": 0 }));
+    let now = host.task(&task);
+    assert_eq!(phase(&now, BUILD)["status"], "working", "it may finish");
+    world.go();
+    let ended = host.until_status(&task, BUILD, "stopped");
+    let says = "Stopped because you paused its project.";
+    assert_eq!(phase(&ended, BUILD)["run"]["detail"], says);
+    world.free(PLENTY);
+    stays("no room starts it", || {
+        world.runs() == 1 && phase(&host.task(&task), BUILD)["status"] == "stopped"
+    });
+    assert!(all(&world.data("private/waits")).is_empty());
+}
+
 /// Orchard dies between the pause and the end of what waited.
 #[test]
 fn a_crash_right_after_the_pause_brings_nothing_back() {

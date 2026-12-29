@@ -8,7 +8,7 @@ mod desk;
 use desk::*;
 use orchard_core::{AccountKind, Budget, RunFor, handoff::Blocked};
 use orchard_store::{
-    Aim, Asks, Away, Became, Began, Ending, Finds, Folder, FolderRead, Handed, LeadSaid,
+    Aim, Asks, Away, Became, Began, Begins, Ending, Finds, Folder, FolderRead, Handed, LeadSaid,
     LeadStatus, NO_RESET, NewFolder, Order, Process, Progress, Reach, ReadAt, Refusal, Reported,
     Role, Saving, TalkShown, TalkState, TalkView, Tapped, ThreadForLead, ThreadPlace, ThreadView,
     UpTo, WishedIn, Word, Worker,
@@ -630,7 +630,7 @@ async fn the_time_of_a_run_begins_when_it_does() -> Result<()> {
     let (_, worker) = desk.begin("Why?", order()).await?;
     let long_ago = "UPDATE runs SET started_at='2026-01-01T00:00:00.000Z'";
     sqlx::query(long_ago).execute(&desk.raw).await?;
-    assert!(store.begins_now(&worker).await?);
+    assert_eq!(store.begins_now(&worker).await?, Begins::Now);
     assert_eq!(store.hand_up_overdue("home").await?, []);
 
     let process = Process {
@@ -639,7 +639,11 @@ async fn the_time_of_a_run_begins_when_it_does() -> Result<()> {
     };
     assert!(store.record_process(&worker, &process).await?);
     sqlx::query(long_ago).execute(&desk.raw).await?;
-    assert!(!store.begins_now(&worker).await?, "its agent may run");
+    assert_eq!(
+        store.begins_now(&worker).await?,
+        Begins::No,
+        "its agent may run"
+    );
     assert_eq!(store.hand_up_overdue("home").await?, [worker]);
     Ok(())
 }

@@ -9,15 +9,18 @@ mod desk;
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod outside;
 
+use std::time::Duration;
+
 use cuts::cut_short;
 use desk::*;
 use orchard_core::{AccountKind, Budget, RoutePolicy, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    Answered, Asks, ByItself, Choice, Ending, Handed, LeadShown, LeadStarted, Order, PauseShown,
-    PauseView, Refusal, Running, Saving, Shown, StartsByItself, StartsShown, Store, TalkShown, Tap,
-    Tapped, ToStart, Word, Worker,
+    Answered, Asks, Begins, ByItself, Choice, Ending, Handed, LeadShown, LeadStarted, Order,
+    PauseShown, PauseView, Refusal, Running, Saving, Shown, StartsByItself, StartsShown, Store,
+    TalkShown, Tap, Tapped, ToStart, Word, Worker,
 };
 use sqlx::Result;
+use tokio::time::sleep;
 
 const PAUSED: Refusal = Refusal::Handoff(Blocked::Paused);
 const OLD: Tapped<()> = Tapped::Refused(Refusal::Outdated);
@@ -339,8 +342,7 @@ async fn workers_finish_or_stop_as_the_owner_chose_with_the_tap() -> Result<()> 
     Ok(())
 }
 
-/// The Host says which ones did not begin. Only those that still stand there end, and what the Lead among
-/// them had goes to the owner.
+/// The Host says which ones did not begin. Only those that still stand there end.
 #[tokio::test]
 async fn what_did_not_begin_ends_with_the_pause_and_the_rest_finishes() -> Result<()> {
     let desk = Desk::open().await?;
@@ -369,6 +371,60 @@ async fn what_did_not_begin_ends_with_the_pause_and_the_rest_finishes() -> Resul
     let all = [shown(&works), shown(&waits)];
     let held = desk.store.hold_task(tap(), &a, sees, &all).await?;
     assert_eq!(done(held), [works]);
+    Ok(())
+}
+
+/// The Host learns only after the pause that a run has to wait before anything of it is made. So it asks
+/// once more before that begins. What the owner started in the pause goes on.
+#[tokio::test]
+async fn what_waits_only_after_the_pause_does_not_begin_in_it() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    // It starts only when the owner gives it a question.
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), false, None, None);
+    done(lead.await?);
+    let task = desk.ready("Paused").await?;
+    let early = done(desk.start(&task, 0).await?).worker;
+    // An answer that the owner gave the Lead by hand.
+    let question = desk.ask(&desk.ready("Asks").await?).await?;
+    let lead = done(desk.give(&question, 0, 0).await?).unwrap().worker;
+    // Two times in one millisecond would be the same.
+    sleep(Duration::from_millis(5)).await;
+    assert_eq!(store.begins_now(&early).await?, Begins::Now, "no pause yet");
+    assert_eq!(store.begins_now(&lead).await?, Begins::Now, "no pause yet");
+    sleep(Duration::from_millis(5)).await;
+    done(desk.pause(Running::MayFinish).await?);
+    assert_eq!(desk.with(&question).await?, LEAD, "it is at work");
+    let end = async |worker: &Worker| -> Result<()> {
+        assert_eq!(store.begins_now(worker).await?, Begins::Paused);
+        assert!(!store.admit(worker, "token").await?);
+        assert_eq!(store.begins_now(worker).await?, Begins::No, "it is over");
+        store.end_run(worker, Ending::Stopped, "", None).await?;
+        store.confirm_stopped(worker).await?;
+        Ok(())
+    };
+    end(&early).await?;
+    end(&lead).await?;
+    assert_eq!(desk.phases(&task).await?[0].1, Status::Stopped);
+    assert_eq!(desk.with(&question).await?, held_back());
+
+    sleep(Duration::from_millis(5)).await;
+    let version = store.request("home", &question).await?.unwrap().version;
+    let shown = LeadShown {
+        generation: lead.generation,
+        ..LeadShown::default()
+    };
+    let mut in_pause = order();
+    in_pause.pause.number = desk.stands().await?.number;
+    let give = store.ask_lead(tap(), &question, version, shown, "base", in_pause);
+    let lead = done(give.await?).unwrap().worker;
+    let late = done(desk.start(&task, 0).await?).worker;
+    for worker in [&lead, &late] {
+        assert_eq!(store.begins_now(worker).await?, Begins::Now, "in the pause");
+    }
+    done(desk.hold(&task).await?);
+    end(&late).await?;
+    assert_eq!(store.begins_now(&lead).await?, Begins::Now);
     Ok(())
 }
 

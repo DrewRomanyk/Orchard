@@ -131,13 +131,7 @@ impl Store {
             hand_up(&mut tx, space, project, Which::All, Skip::Paused).await?;
         }
         if let Running::MayFinishBut(waits) = running {
-            let of = Of::Project(project);
-            let has_lead = |one: &AtWork| one.task.is_none();
-            let ended = end_waiting(&mut tx, space, of, waits).await?;
-            if ended.iter().any(has_lead) {
-                hand_up(&mut tx, space, project, Which::All, Skip::Paused).await?;
-            }
-            stopped = ended.iter().map(|one| one.worker(space)).collect();
+            stopped = end_waiting(&mut tx, space, Of::Project(project), waits).await?;
         }
         hand_up_held(&mut tx, space, project).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
@@ -255,8 +249,7 @@ impl Store {
         hand_up_held(&mut tx, space, &project).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
-        let ended = ended.iter().map(|one| one.worker(space));
-        Ok(Tapped::Done(ended.collect()))
+        Ok(Tapped::Done(ended))
     }
 }
 
@@ -281,6 +274,36 @@ pub(crate) async fn pace(tx: &mut SqliteConnection, space: &str, start: For<'_>)
         true => Pace::Paused,
         false => Pace::Runs,
     })
+}
+
+/// Ends this worker, of which nothing began yet, if a pause came after the tap that started it. The pause
+/// itself ends only those of which the Host knew by then that they wait. True if it did.
+pub(crate) async fn end_if_paused_since(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+) -> Result<bool> {
+    // A tap in the pause lets its task go on. Nothing says that of a Lead, so there the time counts.
+    let project: Option<String> = sqlx::query_scalar(
+        "SELECT p.project FROM workers w JOIN runs r USING(space,phase,generation)
+            JOIN phases p ON p.space=w.space AND p.id=w.phase
+        WHERE w.space=? AND w.phase=? AND w.generation=? AND w.state='active' AND r.ending IS NULL
+        AND CASE WHEN p.task IS NULL
+            THEN EXISTS (SELECT 1 FROM pauses x WHERE x.space=p.space AND x.project=p.project
+                AND x.ended_at IS NULL AND unixepoch(r.started_at,'subsec')*1000 < x.at)
+            ELSE EXISTS (SELECT 1 FROM held_tasks h WHERE h.space=p.space AND h.task=p.task) END",
+    )
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(project) = project else {
+        return Ok(false);
+    };
+    cut_off(tx, &worker.space, Of::Phase(&worker.phase)).await?;
+    // The pause left what the owner gave this Lead, because it was at work.
+    hand_up_held(tx, &worker.space, &project).await?;
+    Ok(true)
 }
 
 /// The projects that are paused now, the oldest pause first.

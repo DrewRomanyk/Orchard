@@ -86,8 +86,9 @@ function PauseIt({ project, cancel }: { project: Project; cancel: () => void }) 
   const stops = stop && working.length > 0;
   const shown = useShown(now && { newest: now.newest, running: now.running }, {
     newest: "whether this project was paused",
-    // One that ended takes nothing from what the owner read, and whoever may finish needs no list.
-    running: (was, now) => (stops && now.some((worker) => !was.some((seen) => oneWorker(seen) === oneWorker(worker))) ? "who is at work" : undefined),
+    // One that ended takes nothing from what the owner read, and whoever may finish needs no list. But one that they read
+    // would end can have begun.
+    running: (was, now) => (was.some((seen) => seen.waits && now.some((worker) => oneWorker(worker) === oneWorker(seen) && !worker.waits)) ? "what the pause ends" : stops && now.some((worker) => !was.some((seen) => oneWorker(seen) === oneWorker(worker))) ? "who is at work" : undefined),
   });
   return (
     <section ref={box} className={cardVariants()} aria-labelledby="pausing">
@@ -227,7 +228,9 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
   const heard = useRead(held ? paths.read.pausing(project.id) : undefined).value?.goesOn.filter(({ taskId }) => taskId === task.id);
   // Before the Host says whether such a phase goes on by itself, nobody can say that nothing starts.
   const waited = task.phaseDetails.some(({ waitsFor }) => waitsFor?.ended !== undefined);
-  const shown = useShown({ pause: paused.number, pace: task.pace, goes: held && goes, back: held && back, heard }, {
+  const waits = !held && task.phases.some(({ noRoom }) => noRoom !== undefined);
+  const shown = useShown({ pause: paused.number, pace: task.pace, goes: held && goes, back: held && back, heard, waits }, {
+    waits: "what waits for room on the disk",
     heard: (was, now) => (was && now && now.some(({ phaseId }) => !was.some((one) => one.phaseId === phaseId)) ? "what goes on then" : undefined),
     pause: "the pause", pace: "what you said about this task while its project is paused", goes: "what goes on after your answer", back: "what goes back by itself",
   });
@@ -246,7 +249,7 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
         void change.send<Task, InPause>(paths.task(task.id) + (held ? "/go-on" : "/hold"), { pause, pace }, {
           say: held ? "This task resumed" : "This task is held again", shows: paths.read.task(task.id), focus: "task-paused",
         })}>{held ? "Resume this task" : "Hold it again"}</Act>
-      {!held && <p className="text-muted-foreground">Holding it stops nothing that runs. Nothing else of it starts by itself then.{task.phases.some(({ noRoom }) => noRoom !== undefined) && " What waits for room on the disk did not begin, so it ends."}</p>}
+      {!held && <p className="text-muted-foreground">Holding it stops nothing that runs. Nothing else of it starts by itself then.{waits && " What waits for room on the disk did not begin, so it ends."}</p>}
     </section>
   );
 }
