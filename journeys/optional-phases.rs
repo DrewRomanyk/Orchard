@@ -5,10 +5,12 @@
 mod desk;
 
 use desk::*;
-use orchard_core::{phase::Status, point::Point, question::State, tries::Next, wait::Step};
+use orchard_core::{
+    may_create::Bound, phase::Status, point::Point, question::State, tries::Next, wait::Step,
+};
 use orchard_store::{
-    Advice, Approve, ByItself, CheckOn, CheckState, Chosen, Decide, Finished, Fixed, Handed,
-    NewPhase, NewProject, NewSending, NewTask, NewWait, Optional, Order, Part, PauseShown,
+    Advice, Approve, ByItself, CheckOn, CheckState, Chosen, Decide, DraftRight, Finished, Fixed,
+    Handed, NewPhase, NewProject, NewSending, NewTask, NewWait, Optional, Order, Part, PauseShown,
     Published, Saving, Shown, StartsShown, Tapped, Undoes, UpstreamView, Verdict,
 };
 use sqlx::Result;
@@ -74,6 +76,7 @@ async fn approves_with(
             starts_from: &from,
             tries: 0,
         }),
+        drafts: None,
         optional: chosen,
         rollouts: &[],
     };
@@ -92,6 +95,7 @@ fn first(chosen: &[Chosen]) -> Approve<'_> {
         outdates: &[],
         left_out: None,
         starts: None,
+        drafts: None,
         optional: chosen,
         rollouts: &[],
     }
@@ -429,6 +433,37 @@ async fn a_task_ends_with_its_last_step_that_is_on() -> Result<()> {
     let ends = sqlx::query_scalar::<_, String>("SELECT result FROM task_results WHERE task=?");
     assert_eq!(ends.bind(&task).fetch_one(&desk.raw).await?, result);
     assert_eq!(on_and_off(&desk, &task).await?.0, ["Build"]);
+    Ok(())
+}
+
+/// The right to a draft is about the last step that is on and changes files, whatever is off behind it.
+#[tokio::test]
+async fn a_draft_opens_after_the_last_step_that_is_on() -> Result<()> {
+    for rollout in [false, true] {
+        let desk = Desk::open().await?;
+        let task = task(&desk, "Times").await?;
+        let last = "UPDATE phases SET part_of='Rollout' WHERE task=? AND name='Report'";
+        sqlx::query(last).bind(&task).execute(&desk.raw).await?;
+        let choice = chosen(rollout, false);
+        let bound = Bound::default();
+        let right = DraftRight {
+            bound: &bound,
+            kind: "letter",
+            digest: "digest",
+            says: "As a draft",
+        };
+        let shown = Approve {
+            drafts: Some(right),
+            ..first(&choice)
+        };
+        done(desk.store.approve(tap(), &task, shown).await?);
+        let (build, _) = begins(&desk, &task, "Build").await?;
+        let result = ends(&desk, &build, "built", false).await?;
+        let due = desk.store.to_create("home").await?;
+        let due: Vec<_> = due.into_iter().map(|one| one.result).collect();
+        let expected = if rollout { vec![] } else { vec![result] };
+        assert_eq!(due, expected, "with the rollout: {rollout}");
+    }
     Ok(())
 }
 
@@ -808,6 +843,7 @@ async fn what_was_sent_or_merged_gets_no_further_step_after_another_approval() -
             outdates: &[],
             left_out: view.left_out.as_ref().map(|one| &*one.id),
             starts: None,
+            drafts: None,
             optional: &off,
             rollouts: &[],
         };

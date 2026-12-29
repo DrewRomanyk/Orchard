@@ -9,6 +9,7 @@ use std::{os::unix::process::ExitStatusExt, path::Path, slice};
 use desk::*;
 use orchard_core::{
     limit::Step,
+    may_create::Bound,
     phase::{Blocker, Status},
     point::Stage,
     question::Kind,
@@ -16,8 +17,8 @@ use orchard_core::{
     wait,
 };
 use orchard_store::{
-    AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, Designed, Ending, Finding,
-    FindingAnswer, Finished, Handed, KnownAs, MayMove, NewLimitChoice, NewPhase, NewTask,
+    AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, Designed, DraftRight, Ending,
+    Finding, FindingAnswer, Finished, Handed, KnownAs, MayMove, NewLimitChoice, NewPhase, NewTask,
     NextAfterLimit, Optional, Order, Part, PauseShown, Published, Refusal, Saving, Shown,
     StartsByItself, StartsShown, Store, Tap, Tapped, TaskView, Undoes, Weight, WhyAsks, Wording,
     Worker,
@@ -174,6 +175,16 @@ impl Work {
 
     /// The owner approves `revision`, with everything else as it is now.
     async fn approves(&self, tap: Tap<'_>, revision: i64) -> Result<Tapped<Published>> {
+        self.allows(tap, revision, None).await
+    }
+
+    /// The same, and a draft may open by itself with `drafts`.
+    async fn allows(
+        &self,
+        tap: Tap<'_>,
+        revision: i64,
+        drafts: Option<DraftRight<'_>>,
+    ) -> Result<Tapped<Published>> {
         let view = self.view().await?;
         let shown = Approve {
             revision,
@@ -189,6 +200,7 @@ impl Work {
             outdates: &[],
             left_out: None,
             starts: None,
+            drafts,
             optional: &[],
             rollouts: &[],
         };
@@ -964,6 +976,41 @@ async fn a_task_whose_design_the_owner_wrote_is_done_like_any_other() -> Result<
     desk.merged(&work.task, true).await?;
     assert_eq!(desk.plan(&work.task).await?.stage, Stage::Done);
     assert_eq!(desk.phases(&waiter).await?[0].1, Status::Ready);
+    Ok(())
+}
+
+/// Building begins at its own commit and not at the one that the designer read, so only what differs from
+/// that is worth a draft.
+#[tokio::test]
+async fn a_draft_opens_only_for_what_was_built_after_the_design() -> Result<()> {
+    for (built, opens) in [("newer", false), ("built", true)] {
+        let work = Work::designed().await?;
+        let (desk, bound) = (&work.desk, Bound::default());
+        let right = DraftRight {
+            bound: &bound,
+            kind: "letter",
+            digest: "digest",
+            says: "As a draft",
+        };
+        done(work.allows(tap(), 2, Some(right)).await?);
+        assert!(
+            desk.store.to_create("home").await?.is_empty(),
+            "a design is no work"
+        );
+        let build = work.id(BUILD).await?;
+        let order = Order {
+            publication: 1,
+            ..order()
+        };
+        let policy = order.policy;
+        let start = desk.store.start(tap(), &build, "newer", &[], &[], order);
+        let handed = done(start.await?);
+        desk.store.lease(&handed.worker, policy).await?;
+        let result = desk.propose_with(&handed, built).await?;
+        let due = desk.store.to_create("home").await?;
+        let due: Vec<_> = due.into_iter().map(|one| one.result).collect();
+        assert_eq!(due, if opens { vec![result] } else { vec![] }, "{built}");
+    }
     Ok(())
 }
 
