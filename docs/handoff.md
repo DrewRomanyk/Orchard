@@ -59,6 +59,8 @@ The issues and pull requests have the work. For now only the owner and their age
 3. A design made together with an agent, and reviewed by agents
 4. Interrupting and steering an agent
 
+**After version 6:** the [roadmap](roadmap.md) has the aim and the stages.
+
 ### Open questions for the owner
 
 None holds up the work. Decisions [004](decisions/004-host-access.md), [008](decisions/008-runner-contract.md), [011](decisions/011-changing-checks.md), [012](decisions/012-who-decides.md#open-for-drew), [013](decisions/013-far-workers.md#open-for-drew), [014](decisions/014-publishing.md#questions-for-drew), [016](decisions/016-review-of-others.md#choices-for-drew-to-confirm) and [017](decisions/017-threads.md) have parts that the owner did not confirm yet. [Decided for the owner](decided-for-the-owner.md) lists what was picked meanwhile.
