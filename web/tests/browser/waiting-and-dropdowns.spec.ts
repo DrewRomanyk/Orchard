@@ -1,3 +1,4 @@
+// Guards leaves: an external artifact opens only the exact address shown
 import type { Page } from "@playwright/test";
 import { audit, expect, part, sidebar, tapRow, test } from "./orchard.ts";
 
@@ -118,11 +119,11 @@ test("every replaced dropdown uses Orchard's shared menu with the same choices, 
   await form.getByLabel("Repository").fill("github.example/orchard/orchard");
   await form.getByRole("button", { name: /^Who may:/ }).click();
   await tapRow(page.getByRole("menuitemradio", { name: "You and the Lead" }));
-  await form.getByRole("button", { name: "Merge method: Not fixed" }).click();
-  await tapRow(page.getByRole("menuitemradio", { name: "One commit (squash)" }));
+  await form.getByRole("button", { name: "How: Not fixed" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "As one commit" }));
   await form.getByRole("button", { name: "Delete branch: Not fixed" }).click();
   await tapRow(page.getByRole("menuitemradio", { name: "Yes" }));
-  await expect(form.getByRole("region", { name: "What would change" })).toContainText("squash");
+  await expect(form.getByRole("region", { name: "What would change" })).toContainText("as one commit");
   await audit(page);
   await form.getByRole("button", { name: "Save" }).click();
   await expect.poll(() => orchard.sent().filter(({ path }) => path.endsWith("/override")).length).toBe(1);
@@ -138,8 +139,8 @@ test("every replaced dropdown uses Orchard's shared menu with the same choices, 
   await page.goto(`${orchard.url}#/tasks/t-pays?panel=artifact.t-pays.art-pull`);
   await page.getByText("What the task hears", { exact: true }).click();
   await expect(page.locator("select, datalist")).toHaveCount(0);
-  await page.getByRole("button", { name: "A check failed: Wakes a waiting agent" }).click();
-  await tapRow(page.getByRole("menuitemradio", { name: "Quietly, only on this page" }));
+  await page.getByRole("button", { name: "An automatic check failed: Ends a wait" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Only on this page" }));
   await audit(page);
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => orchard.sent().filter(({ path }) => path === "/api/links/link-pull").length).toBe(1);
