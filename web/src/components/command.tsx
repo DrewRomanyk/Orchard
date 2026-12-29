@@ -1,6 +1,7 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { cn } from "cn";
 import { Inert, OneLine } from "../text/Text.tsx";
+import { beganOn } from "../ui/moved.ts";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Button } from "./button.tsx";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "./dialog.tsx";
@@ -130,15 +131,15 @@ function Inside({ title, placeholder, groups, empty, onPick, close, decides = fa
     const timer = setTimeout(() => delete own.dataset["moved"], SETTLES);
     return () => clearTimeout(timer);
   }, [query, stands, opened]);
-  const pick = (item: Found, taps: number) => {
+  const pick = (item: Found, { detail: taps, currentTarget }: { detail: number; currentTarget: Element }) => {
     // The second tap of a double tap was meant for what stood here before. A key was not.
     if (off && !item.opens || item.off !== undefined || decides && taps > 1) return;
-    const early = decides && (taps > 0 ? list.current?.dataset["moved"] !== undefined : blind.current && performance.now() - came.current < SETTLES);
+    const early = decides && (taps > 0 ? list.current?.dataset["moved"] !== undefined || !beganOn(currentTarget) : blind.current && performance.now() - came.current < SETTLES);
     miss(early);
     if (!early) onPick(item);
   };
   const draw = (item: Found) => (
-    <Autocomplete.Item key={item.id} value={item} aria-disabled={off && !item.opens || item.off !== undefined || undefined} aria-current={item.on || undefined} className={cn(row, (off && !item.opens || item.off !== undefined) && "text-muted-foreground", item.off !== undefined && "items-start")} onClick={(event) => pick(item, event.detail)}>
+    <Autocomplete.Item key={item.id} value={item} aria-disabled={off && !item.opens || item.off !== undefined || undefined} aria-current={item.on || undefined} className={cn(row, (off && !item.opens || item.off !== undefined) && "text-muted-foreground", item.off !== undefined && "items-start")} onClick={(event) => pick(item, event)}>
       {item.icon}
       {item.before}{item.before && " "}
       <span className="grid min-w-0 grid-cols-[minmax(0,1fr)]"><OneLine text={item.label} />{item.off && <> <span className="text-sm wrap-anywhere"><Inert text={item.off} /></span></>}</span>{" "}
