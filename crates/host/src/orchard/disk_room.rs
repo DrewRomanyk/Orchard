@@ -461,7 +461,7 @@ impl Orchard {
             let one = &mut all[at];
             // Whatever comes of it, it is looked at once.
             one.kept.stays = true;
-            if self.forget_read_copy(&one.folder, &one.copy).await? {
+            if self.forget_read_copy(&one.folder, &one.copy).await? != Went::No {
                 all.remove(at);
             }
         }
@@ -487,8 +487,10 @@ impl Orchard {
             if !self.places.is_inside(&copy) || !is_folder(&copy) {
                 continue;
             }
-            let there = copy.clone();
-            let size = blocking(move || Size::of(&there)).await?.ok();
+            let (orchard, there) = (self.clone(), copy.clone());
+            let goes_on = move || !orchard.is_closing();
+            let size = blocking(move || Size::of_while(&there, goes_on)).await?;
+            let size = size.ok();
             let (bytes, unused) = size.map_or((0, Duration::ZERO), |size| {
                 (size.bytes, ago(size.touched, SystemTime::now()))
             });
@@ -512,12 +514,11 @@ impl Orchard {
         asked.is_some_and(|at| at.elapsed() < fault::limit("just asked", JUST_ASKED))
     }
 
-    /// False if it has to stay.
     pub(super) async fn forget_read_copy(
         &self,
         folder: &orchard_store::Folder,
         copy: &Path,
-    ) -> Reply<bool> {
+    ) -> Reply<Went> {
         let project = self.open_copy(copy.to_owned(), None).await?;
         let (path, git) = (PathBuf::from(&folder.path), PathBuf::from(&folder.git));
         let is_there = blocking(move || {
@@ -528,28 +529,54 @@ impl Orchard {
         });
         // Also if the owner moved the repository or their disk is not there now.
         if !matches!(is_there.await?, Ok(true)) {
-            return Ok(false);
+            return Ok(Went::No);
         }
         fault::point("read copy compared");
         // Nobody gets this copy as long as this is held. Whoever waited here could be too late: the
         // owner's git asks nobody. It is looked at again the next time.
         let Ok(mut copies) = self.copies.try_lock() else {
-            return Ok(false);
+            return Ok(Went::No);
         };
         let used = self.store.folders_used(SPACE).await?;
         let in_use = |one: &orchard_store::FolderUsed| one.folder.git == folder.git && one.in_use;
         if used.iter().any(in_use) || self.was_just_asked(&folder.git) {
-            return Ok(false);
+            return Ok(Went::No);
         }
         copies.remove(copy);
         let place = copy.to_owned();
         let old = blocking(move || move_away(&place)).await??;
         drop(copies);
         fault::point("read copy moved away");
-        if let Some(old) = old {
-            blocking(move || orchard_runner::remove(&old)).await??;
+        match old {
+            Some(old) => blocking(move || Went::once_removed(&old)).await,
+            None => Ok(Went::Yes),
         }
-        Ok(true)
+    }
+}
+
+/// What came of clearing something.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Went {
+    Yes,
+    /// Nobody finds it any more, but it still takes room until a later clean-up removes it.
+    Later,
+    No,
+}
+
+impl Went {
+    /// `old` was moved away to be removed. Blocks.
+    pub fn once_removed(old: &Path) -> Self {
+        let removed = match fault::fails("old removed") {
+            true => Err("It was to fail.".into()),
+            false => orchard_runner::remove(old).map_err(|error| error.to_string()),
+        };
+        match removed {
+            Ok(()) => Self::Yes,
+            Err(why) => {
+                eprintln!("Something that was cleared still takes room: {why}");
+                Self::Later
+            }
+        }
     }
 }
 

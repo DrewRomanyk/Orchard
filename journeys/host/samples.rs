@@ -909,6 +909,7 @@ pub fn storage() -> Storage {
         folder: s("/home/owner/.local/share/orchard"),
         is_measuring: false,
         is_clearing: false,
+        could_not_measure: false,
         disk: Some(DiskNow {
             free: 210_000_000_000,
             whole: 500_000_000_000,
@@ -928,6 +929,7 @@ pub fn storage() -> Storage {
         cleared: Some(Cleared {
             at: s(AT),
             bytes: 1_200_000_000,
+            later: 1,
             stayed: 1,
         }),
     }

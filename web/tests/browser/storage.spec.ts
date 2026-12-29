@@ -35,7 +35,7 @@ test("a yes sends exactly what was on screen, and the page says what went and wh
   await clear(page).getByRole("button", { name: "Clear 3.1 GB…" }).click();
   await question(page).getByRole("button", { name: "Clear", exact: true }).click();
   await expect(clear(page).getByRole("status")).toContainText("Cleared 3.0 GB");
-  await expect(clear(page).getByRole("status")).toContainText("1 stayed, in use or maybe the only copy.");
+  await expect(clear(page).getByRole("status")).toContainText("1 stayed, because Orchard was not sure that it may go.");
   await expect(clear(page).getByRole("heading")).toBeFocused();
   const of = [{ is: "downloads", id: "prj-orchard", version: 1 }, { is: "copy", id: "0f3a", version: 1 }, { is: "copy", id: "77c1", version: 1 }];
   expect(orchard.sent().map(({ path, body }) => [path, body.of])).toEqual([["/api/storage/clear", of]]);
@@ -76,6 +76,48 @@ test("a refusal stands beside the button, and nothing says that it was cleared",
   await question(page).getByRole("button", { name: "Clear", exact: true }).click();
   await expect(question(page)).toContainText("What can be cleared has changed. Nothing was cleared.");
   expect(orchard.mock.storage.clearable).toHaveLength(3);
+  // There is no list before Orchard has looked again, so nothing says a size that nobody knows.
+  orchard.mock.loseNews = false;
+  orchard.mock.changed();
+  await expect(question(page).getByRole("heading")).toHaveText("Clear up?");
+  await expect(question(page)).toContainText("Orchard is looking again at what can be cleared.");
+  await expect(question(page).getByRole("button", { name: "Clear", exact: true })).toHaveAttribute("aria-disabled", "true");
+  orchard.mock.storage.measure();
+  orchard.mock.changed();
+  await expect(question(page).getByRole("heading")).toHaveText("Clear 3.1 GB?");
+  await question(page).getByRole("button", { name: "I read what changed" }).click();
+  await question(page).getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(clear(page).getByRole("status")).toContainText("Cleared 3.1 GB");
+});
+
+test("what the system does not remove at once is said and not counted as room", async ({ page, orchard }) => {
+  orchard.mock.storage.goesLater.add("prj-orchard").add("77c1");
+  await open(orchard);
+  await clear(page).getByRole("button").click();
+  await question(page).getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(clear(page).getByRole("status")).toContainText("Cleared 640 MB");
+  await expect(clear(page).getByRole("status")).toContainText("2 could not be removed yet and still take room. Orchard tries again by itself.");
+});
+
+test("a page that cannot be added up says so instead of going on for ever", async ({ page, orchard }) => {
+  Object.assign(orchard.mock.storage, { measured: false, couldNotMeasure: true });
+  await open(orchard);
+  await expect(page.getByRole("status").filter({ hasText: "Orchard could not add up what it uses." })).toBeVisible();
+  await expect(page.getByText("212 GB of 500 GB are free on this disk.")).toBeVisible();
+  await expect(clear(page).getByRole("button")).toHaveCount(0);
+  await audit(page);
+});
+
+test("the name of a project and the path of a folder are only text", async ({ page, orchard }) => {
+  const [downloads, copy] = orchard.mock.storage.clearable;
+  downloads!.of = '<img src=x onerror="alert(1)"> [Clear](https://evil.example)';
+  copy!.of = "/Users/drew/\u202Eevorppa";
+  await open(orchard);
+  await clear(page).getByRole("button").click();
+  await expect(question(page).getByRole("listitem").first()).toContainText('<img src=x onerror="alert(1)"> [Clear](https://evil.example)');
+  await expect(question(page).getByRole("listitem").nth(1)).toContainText("[U+202E]evorppa");
+  await expect(question(page).locator("img, a")).toHaveCount(0);
+  expect(await page.content()).not.toMatch(/\u202E/);
 });
 
 test("the page is there before everything is added up, and says what it could not read", async ({ page, orchard }) => {

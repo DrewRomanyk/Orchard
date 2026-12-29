@@ -1194,6 +1194,10 @@ fn a_tap_clears_what_can_be_made_again_and_nothing_else() {
         fs::create_dir_all(prepared.join(file).parent().unwrap()).unwrap();
         fs::write(prepared.join(file), text).unwrap();
     }
+    // As pnpm can do it. This one stays there, so clearing makes no room of it.
+    let elsewhere = world.place.path("elsewhere");
+    fs::write(&elsewhere, vec![7; 5_000_000]).unwrap();
+    fs::hard_link(&elsewhere, prepared.join("bun/linked")).unwrap();
     let stays_there = [
         "prepared/by-hand/large",
         "kept/p99-1/only-here.txt",
@@ -1250,7 +1254,8 @@ fn a_tap_clears_what_can_be_made_again_and_nothing_else() {
     let shown = storage(&world);
     assert!(!copy.exists() && !prepared.join("bun").exists());
     assert_eq!(shown["cleared"]["stayed"], 0);
-    assert!(shown["cleared"]["bytes"].as_i64().unwrap() > 3_000_000);
+    let freed = shown["cleared"]["bytes"].as_i64().unwrap();
+    assert!((3_000_000..5_000_000).contains(&freed), "{freed}");
     assert_eq!(clearable(&shown), Vec::<String>::new());
     for name in stays_there {
         assert!(world.data(name).exists(), "{name} is gone");
@@ -1299,6 +1304,148 @@ fn what_a_tap_must_not_clear_stays_and_is_counted() {
     assert_eq!(shown["cleared"]["bytes"], 0);
     assert!(own.join("by-hand").exists() && own.join("bun").exists());
     assert_eq!(all(&world.data("private/folders")).len(), 1);
+}
+
+/// Downloads that a command of Orchard's brings back.
+fn prepare(world: &World, project: &str) -> PathBuf {
+    let own = world.data("prepared").join(project);
+    fs::create_dir_all(own.join("orchard")).unwrap();
+    fs::write(own.join("orchard/bun.lock"), "0".repeat(40)).unwrap();
+    fs::create_dir_all(own.join("bun")).unwrap();
+    fs::write(own.join("bun/large"), vec![7; 3_000_000]).unwrap();
+    own
+}
+
+/// The owner's yes is for what was on screen, also in the moment between it and the clearing.
+#[test]
+fn what_changes_after_the_tap_stays_and_the_same_tap_counts_once() {
+    let mut world = World::new(PLENTY);
+    world.place.script("thread", ANSWERS);
+    let project = world.project();
+    read_a_folder(&world);
+    world.stop();
+    let own = prepare(&world, &project);
+    let copy = all(&world.data("private/folders")).remove(0);
+    let (at, hold) = Hold::at(&world.place, "clearing began");
+    let limits = format!("{LIMITS}|just asked=0");
+    world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_HOLD_AT", &at)]);
+    let shown = storage(&world);
+    let mut once = all_of(&shown);
+    assert_eq!(once["of"].as_array().unwrap().len(), 2);
+    once["requestId"] = new_id().into();
+    hold.on();
+    world.host().tap(CLEAR, &once);
+    hold.until_there();
+    assert_eq!(world.host().tap(CLEAR, &once)["isClearing"], true);
+    fs::write(own.join("bun/new"), "One more").unwrap();
+    fs::write(copy.join("new"), "One more").unwrap();
+    hold.go_on();
+    let cleared = &storage(&world)["cleared"];
+    assert_eq!(
+        (&cleared["stayed"], &cleared["bytes"]),
+        (&json!(2), &json!(0))
+    );
+    assert!(own.join("bun/large").exists() && copy.join("HEAD").exists());
+}
+
+/// Reading all of it can take minutes. What began before a tap knows less than what comes after it.
+#[test]
+fn a_list_from_before_a_tap_never_comes_back() {
+    let mut world = World::new(PLENTY);
+    let project = world.project();
+    let own = prepare(&world, &project);
+    world.stop();
+    let (at, hold) = Hold::at(&world.place, "storage measured");
+    let limits = format!("{LIMITS}|storage measured=1000");
+    world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_HOLD_AT", &at)]);
+    let now = || world.host().get("/api/storage");
+    let is_read_again = || {
+        hold.on();
+        until("it is read again", || {
+            now();
+            hold.is_there()
+        });
+    };
+
+    // It changes while it is read, and the tap finds that out.
+    let old = storage(&world);
+    is_read_again();
+    fs::write(own.join("bun/new"), "One more").unwrap();
+    assert_eq!(world.host().refused(CLEAR, &all_of(&old)).0, 409);
+    assert!(now()["measured"].is_null());
+    hold.go_on();
+    until("there is a list again", || now()["measured"].is_object());
+    let shown = now();
+    assert!(all_of(&shown) != all_of(&old), "{shown}");
+
+    // It goes while it is read.
+    is_read_again();
+    world.host().tap(CLEAR, &all_of(&shown));
+    until("it is gone", || !own.join("bun").exists());
+    stays(
+        "the older reading is not done, so nothing is said yet",
+        || now()["isClearing"] == true && now()["cleared"].is_null(),
+    );
+    hold.go_on();
+    until("it is said", || now()["cleared"].is_object());
+    assert_eq!(all_of(&now()), json!({ "of": [] }));
+}
+
+#[test]
+fn what_cannot_be_read_is_said_and_tried_again_only_later() {
+    let mut world = World::new(PLENTY);
+    world.stop();
+    let fail = world.place.path("fail");
+    let at = format!("measure storage={}", fail.display());
+    fs::write(&fail, "").unwrap();
+    let limits = format!("{LIMITS}|storage measured=2000");
+    world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_FAIL_AT", &at)]);
+    let now = || world.host().get("/api/storage");
+    until("it is said", || now()["couldNotMeasure"] == true);
+    stays("it began again at once", || {
+        now()["couldNotMeasure"] == true && now()["isMeasuring"] == false
+    });
+    assert!(now()["disk"].is_object() && now()["measured"].is_null());
+    let read = storage(&world);
+    assert_eq!(read["couldNotMeasure"], false);
+}
+
+/// The room is not there yet, so the page does not say so, and nobody has to ask for it again.
+#[test]
+fn what_the_system_does_not_remove_at_once_goes_later_and_is_counted() {
+    let mut world = World::new(PLENTY);
+    world.place.script("thread", ANSWERS);
+    let project = world.project();
+    read_a_folder(&world);
+    world.stop();
+    let own = prepare(&world, &project);
+    let fail = world.place.path("fail");
+    let at = format!("old removed={}", fail.display());
+    let limits = format!("{LIMITS}|just asked=0");
+    world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_FAIL_AT", &at)]);
+    let shown = storage(&world);
+    let of = shown["measured"]["clearable"].as_array().unwrap();
+    for is in ["downloads", "copy"] {
+        let one = of.iter().find(|one| one["is"] == is).unwrap();
+        fs::write(&fail, "").unwrap();
+        let this = json!({ "is": is, "id": one["id"], "version": one["version"] });
+        world.host().tap(CLEAR, &json!({ "of": [this] }));
+        let cleared = &storage(&world)["cleared"];
+        let counts = ["bytes", "later", "stayed"].map(|name| cleared[name].as_i64().unwrap());
+        assert_eq!(counts, [0, 1, 0], "{is}");
+    }
+    assert!(!own.join("bun").exists());
+    let halves = |world: &World| {
+        let both = [world.data("prepared"), world.data("private/folders")];
+        let all = both.iter().flat_map(|folder| all(folder));
+        all.filter(|one| one.to_string_lossy().ends_with(".old"))
+            .count()
+    };
+    assert_eq!(halves(&world), 2);
+    world.stop();
+    let limits = format!("{LIMITS}|clean up=300");
+    world.start(&[("ORCHARD_LIMITS", &limits)]);
+    until("the rest is removed", || halves(&world) == 0);
 }
 
 /// Somebody else has the copies just as one was compared. If Orchard waited for its turn, the owner could

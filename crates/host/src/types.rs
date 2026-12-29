@@ -514,10 +514,12 @@ sent! {
         /// The next answer says something newer.
         is_measuring: bool,
         is_clearing: bool,
+        /// It could not be read the last time. Orchard tries again when somebody looks some minutes later.
+        could_not_measure: bool,
         ;
         /// Absent if the system does not say.
         disk: DiskNow,
-        /// Absent until all of it was read once.
+        /// Absent until all of it was read, and once that failed or a tap found that it is not true any more.
         measured: Measured,
         /// What the last tap cleared since Orchard started.
         cleared: Cleared,
@@ -548,6 +550,7 @@ sent! {
         id: Id,
         /// The project, or the path of the folder that threads read. Not Orchard's words, so inert text.
         of: String,
+        /// What the disk has again without it.
         bytes: i64,
         /// Another one once something in it changed.
         version: i64,
@@ -556,7 +559,10 @@ sent! {
     struct Cleared {
         at: String,
         bytes: i64,
-        /// How many stayed, because somebody uses them or they may be the only copy.
+        /// How many are cleared and still take room, because the system did not remove them. Orchard
+        /// tries that again by itself.
+        later: i64,
+        /// How many stayed, because somebody uses them, they changed or they may be the only copy.
         stayed: i64,
     }
 

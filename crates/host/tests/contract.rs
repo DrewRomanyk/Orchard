@@ -377,6 +377,11 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         cleared: None,
         ..storage()
     };
+    let failed = Storage {
+        is_measuring: false,
+        could_not_measure: true,
+        ..asked.clone()
+    };
     let one = |is| json(&clearable(is));
     let now = storage();
     add("DiskNow", vec![json(&now.disk)]);
@@ -387,7 +392,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     );
     add("Clearable", all(Clears::ALL, one));
     add("Cleared", vec![json(&now.cleared)]);
-    add("Storage", vec![json(&asked), json(&now)]);
+    add("Storage", vec![json(&asked), json(&failed), json(&now)]);
     add("Paused", vec![json(&paused())]);
     add("WaitsThere", vec![json(&waits_there())]);
     let mut running = pausing().running;

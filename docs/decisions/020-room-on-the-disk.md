@@ -60,9 +60,9 @@ What Orchard keeps in its data folder:
 
 **The page "Storage" in Settings**
 
-- **It says how much Orchard uses and for what,** as sizes on the disk. A file with several names counts once. All of the data folder is in it, also what the owner put there. It is read again when somebody looks and it is older than five minutes, and only one reading runs at a time.
-- **One button clears the downloads and the copies of folders that threads read,** whatever their age, because only these can be made again. Before the yes the page names each of them. They go the same way as by age, with every look that this has: a copy that is in use, was asked for within the hour or can be the only one of some commits stays, and so do downloads with anything beside them that no command of Orchard's put there.
-- **The yes is for the list on screen.** If one of them changed or is gone since, nothing goes. What Orchard finds out only while it clears stays by itself, and the page says how many stayed.
+- **It says how much Orchard uses and for what,** as sizes on the disk. A file with several names counts once. All of the data folder is in it, also what the owner put there. It is read again when somebody looks and it is older than five minutes, also if that failed, and then the page says so. Only one reading runs at a time, so no older one replaces a newer one.
+- **One button clears the downloads and the copies of folders that threads read,** whatever their age, because only these can be made again. Before the yes the page names each of them, with what the disk has again without it: a file that has a name elsewhere too, as pnpm can give it, frees nothing. They go the same way as by age, with every look that this has: a copy that is in use, was asked for within the hour or can be the only one of some commits stays, and so do downloads with anything beside them that no command of Orchard's put there.
+- **The yes is for the list on screen.** If one of them changed or is gone since, nothing goes. What Orchard finds out only while it clears stays by itself, and the page says how many stayed. It also says how many the system did not remove at once. Those are gone for everybody, and each clean-up tries them again.
 - **What the last yes cleared is kept in memory.** If Orchard ends in the middle, the next one finishes what was moved away, and the rest stays.
 
 **Left out:** changing the limits. Each has its reason in `room.rs`, and nobody asked for others.

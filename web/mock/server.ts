@@ -1295,7 +1295,10 @@ export class Mock {
     }
     if (kind === "storage") {
       const no = repeat ? undefined : this.storage.begin(body as unknown as T.ClearStorage);
-      if (no) throw new Refused(...no);
+      if (no) {
+        if (no[0] === "outdated") this.changed();
+        throw new Refused(...no);
+      }
       if (!repeat && !this.clearsForEver) setTimeout(() => { this.storage.end(iso()); this.changed(); }, 400);
       return this.storage.now(iso());
     }

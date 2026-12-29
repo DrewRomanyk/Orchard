@@ -14,7 +14,7 @@ import { sayBytes } from "../ui/words.ts";
 
 const USES: Record<StorageOf, [name: string, about: string]> = {
   projects: ["Projects and threads", "What was saved. Goes only when you delete the project."],
-  working: ["Work in progress", "The folders of runs and checks. Each goes once it ended and its edits are saved."],
+  working: ["Work in progress", "What runs and checks need while they work. Each goes by itself once it ended and its edits are saved."],
   record: ["Threads, logs and evidence", "The record of the work. It stays."],
   kept: ["Kept folders", "Work that could not be saved. Only you delete these."],
   downloads: ["Prepared downloads", "For checks that need something from the internet."],
@@ -28,11 +28,12 @@ const sum = (all: { bytes: number }[]) => all.reduce((sum, { bytes }) => sum + b
 export function StorageSection() {
   return (
     <Wait of={useRead(paths.read.storage)} what="storage">
-      {({ folder, isMeasuring, isClearing, disk, measured, cleared }) => (
+      {({ folder, isMeasuring, isClearing, couldNotMeasure, disk, measured, cleared }) => (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
           <div className="grid gap-1">
             {measured
               ? <p className="text-lg font-semibold">Orchard uses {measured.isShort && "at least "}{sayBytes(sum(measured.uses))}</p>
+              : couldNotMeasure ? <p role="status" className="text-lg font-semibold">Orchard could not add up what it uses. Look here again in a few minutes, and it tries once more.</p>
               : <p role="status" aria-busy="true" className="text-lg font-semibold">Adding up what Orchard uses…</p>}
             {disk && <p className="text-sm text-muted-foreground">{sayBytes(disk.free)} of {sayBytes(disk.whole)} are free on this disk. Work waits when less than {sayBytes(disk.reserve)} would stay free.</p>}
             <p className="text-sm wrap-anywhere text-muted-foreground">In <code><Inert text={folder} /></code>{measured && <>, <When at={measured.at} /></>}{measured && isMeasuring && ", adding up again"}</p>
@@ -70,13 +71,23 @@ function Clear({ all, isClearing, cleared }: { all: Clearable[] | undefined; isC
       <p role="status" className="text-sm empty:hidden">
         {isClearing ? "Clearing up…" : <>
           {all?.length === 0 && "Nothing can be cleared now. "}
-          {cleared && <>{cleared.bytes > 0 ? <>Cleared {sayBytes(cleared.bytes)}, <When at={cleared.at} />.</> : "Nothing was cleared."}{cleared.stayed > 0 && ` ${cleared.stayed} stayed, in use or maybe the only copy.`}</>}
+          {cleared && <Went of={cleared} />}
         </>}
       </p>
       <Question open={open} close={() => setOpen(false)} className="w-112">
         <ClearIt all={all} done={() => setOpen(false)} />
       </Question>
     </section>
+  );
+}
+
+function Went({ of: { at, bytes, later, stayed } }: { of: Cleared }) {
+  return (
+    <>
+      {bytes > 0 || later + stayed === 0 ? <>Cleared {sayBytes(bytes)}, <When at={at} />.</> : later === 0 && "Nothing was cleared."}
+      {later > 0 && ` ${later} could not be removed yet and still ${later === 1 ? "takes" : "take"} room. Orchard tries again by itself.`}
+      {stayed > 0 && ` ${stayed} stayed, because Orchard was not sure that ${stayed === 1 ? "it" : "they"} may go.`}
+    </>
   );
 }
 
@@ -89,8 +100,8 @@ function ClearIt({ all, done }: { all: Clearable[] | undefined; done: () => void
   return (
     <>
       <DialogHeader>
-        <QuestionTitle>Clear {sayBytes(sum(all ?? []))}?</QuestionTitle>
-        <QuestionText>Only this goes, because it can be made again. What is in use stays.</QuestionText>
+        <QuestionTitle>Clear {all ? sayBytes(sum(all)) : "up"}?</QuestionTitle>
+        <QuestionText>{all ? "Only this goes, because it can be made again. What is in use stays." : "Orchard is looking again at what can be cleared."}</QuestionText>
       </DialogHeader>
       {downloads.length > 0 && <Part name="Prepared downloads of" says="Before a check needs them, run the command in the project’s settings again." all={downloads} />}
       {copies.length > 0 && <Part name="Copies of these folders" says="Your folders stay as they are. A thread that reads there waits until Orchard made the copy again. A copy stays if it has commits that are on no branch there." all={copies} />}

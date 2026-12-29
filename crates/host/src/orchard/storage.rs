@@ -6,13 +6,16 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Mutex,
-    time::{Duration, UNIX_EPOCH},
+    time::Duration,
 };
 
 use orchard_runner::{Size, Tally};
 use tokio::time::Instant;
 
-use super::{Orchard, Reply, SPACE, blocking, downloads, lock, owner::outdated, places::Places};
+use super::{
+    Orchard, Reply, SPACE, blocking, disk_room::Went, downloads, fault, lock, owner::outdated,
+    places::Places,
+};
 use crate::types::{
     ClearStorage, ClearThis, Clearable, Cleared, Clears, DiskNow, Measured, Problem, Refusal,
     Storage, StorageOf, StorageUse,
@@ -27,12 +30,18 @@ pub struct Known {
     now: Mutex<Now>,
     /// Whoever compares what is on screen holds it.
     turn: tokio::sync::Mutex<()>,
+    /// Whoever measures holds it until their result stands in `now`, so no older one comes after it.
+    measures: tokio::sync::Mutex<()>,
 }
 
 #[derive(Default)]
 struct Now {
-    measured: Option<(Measured, Instant)>,
+    measured: Option<Measured>,
+    /// When all of it was measured last, whatever came of it.
+    tried: Option<Instant>,
     is_measuring: bool,
+    /// The one that goes on now began before something changed.
+    is_late: bool,
     /// The tap whose clearing goes on, or was the last.
     clears: Option<String>,
     is_clearing: bool,
@@ -43,10 +52,15 @@ impl Orchard {
     /// Answers at once with what was measured last. The page hears when there is something newer.
     pub(super) fn storage_now(&self) -> Storage {
         let mut now = lock(&self.storage.now);
-        let is_old = (now.measured.as_ref()).is_none_or(|(_, at)| at.elapsed() >= HOLDS);
+        let holds = fault::limit("storage measured", HOLDS);
+        let is_old = now.tried.is_none_or(|at| at.elapsed() >= holds);
         if is_old && !now.is_measuring && !now.is_clearing {
             now.is_measuring = true;
-            self.spawn(|orchard| async move { orchard.measure_storage().await });
+            self.spawn(|orchard| async move {
+                orchard
+                    .measure_storage(|now| now.is_measuring = false)
+                    .await;
+            });
         }
         Storage {
             folder: self.places.root().display().to_string(),
@@ -57,27 +71,41 @@ impl Orchard {
                 whole: number(disk.whole),
                 reserve: number(disk.reserve()),
             }),
-            measured: now.measured.as_ref().map(|(measured, _)| measured.clone()),
+            could_not_measure: now.tried.is_some() && now.measured.is_none() && !now.is_measuring,
+            measured: now.measured.clone(),
             cleared: now.cleared.clone(),
         }
     }
 
-    async fn measure_storage(&self) {
+    /// `done` changes the rest at the same moment. Nothing changes if Orchard closes.
+    async fn measure_storage(&self, done: impl FnOnce(&mut Now) + Send) {
+        let one_at_a_time = self.storage.measures.lock().await;
         let measured = self.storage_measured().await;
+        fault::point("storage measured");
+        let measured = match measured {
+            Ok(None) => return,
+            Ok(measured) => measured,
+            // An older one would still name what is gone.
+            Err(why) => {
+                eprintln!("What Orchard keeps was not measured: {}", why.message);
+                None
+            }
+        };
         {
             let mut now = lock(&self.storage.now);
-            now.is_measuring = false;
-            match measured {
-                Ok(Some(measured)) => now.measured = Some((measured, Instant::now())),
-                // Orchard closes.
-                Ok(None) => return,
-                Err(why) => eprintln!("What Orchard keeps was not measured: {}", why.message),
-            }
+            done(&mut now);
+            let is_late = std::mem::take(&mut now.is_late);
+            now.measured = measured.filter(|_| !is_late);
+            now.tried = (!is_late).then(Instant::now);
         }
+        drop(one_at_a_time);
         self.everything_changed();
     }
 
     async fn storage_measured(&self) -> Reply<Option<Measured>> {
+        if fault::fails("measure storage") {
+            return Err(Refusal::new(Problem::Failed, "It was to fail."));
+        }
         let orchard = self.clone();
         let sizes = blocking(move || {
             let goes_on = || !orchard.is_closing();
@@ -87,6 +115,9 @@ impl Orchard {
             return Ok(None);
         };
         let mut clearable = self.clearable().await?;
+        if self.is_closing() {
+            return Ok(None);
+        }
         clearable.sort_by_key(|one| std::cmp::Reverse(one.bytes));
         Ok(Some(Measured {
             at: self.store.now().await?,
@@ -97,10 +128,10 @@ impl Orchard {
     }
 
     /// What nobody uses and what can be had again. Whether a copy may be the only one is compared only
-    /// once it is to go, because that reads all of it.
+    /// once it is to go, because that reads all of it. Not all of it if Orchard closes.
     async fn clearable(&self) -> Reply<Vec<Clearable>> {
-        let places = self.places.clone();
-        let downloads = blocking(move || downloads::clearable(&places)).await?;
+        let orchard = self.clone();
+        let downloads = blocking(move || orchard.clearable_downloads()).await?;
         let projects = self.store.projects(SPACE).await?.into_iter();
         let archived = self.store.archived_projects(SPACE).await?.into_iter();
         let mut names: BTreeMap<_, _> = projects.map(|one| (one.id, one.name)).collect();
@@ -108,7 +139,7 @@ impl Orchard {
         let downloads = downloads.into_iter().map(|(id, size)| Clearable {
             is: Clears::Downloads,
             of: names.remove(&id).unwrap_or_else(|| id.clone()),
-            bytes: number(size.bytes),
+            bytes: number(size.freed),
             version: version(size),
             id,
         });
@@ -119,7 +150,7 @@ impl Orchard {
                     is: Clears::Copy,
                     id: id_of(&one.copy),
                     of: one.folder.path,
-                    bytes: number(size.bytes),
+                    bytes: number(size.freed),
                     version: version(size),
                 });
             }
@@ -149,7 +180,11 @@ impl Orchard {
         };
         if clear.of.is_empty() || !clear.of.iter().all(same) {
             // The page needs the present list to decide again.
-            lock(&self.storage.now).measured = None;
+            {
+                let mut now = lock(&self.storage.now);
+                (now.measured, now.tried) = (None, None);
+                now.is_late = now.is_measuring;
+            }
             self.everything_changed();
             return Err(outdated(
                 "What can be cleared has changed. Nothing was cleared.",
@@ -165,7 +200,8 @@ impl Orchard {
     }
 
     async fn clear(&self, all: Vec<ClearThis>) {
-        let (mut bytes, mut stayed) = (0, 0);
+        fault::point("clearing began");
+        let (mut bytes, mut later, mut stayed) = (0, 0, 0);
         for one in all {
             let gone = match self.is_closing() {
                 true => return,
@@ -175,52 +211,59 @@ impl Orchard {
                 },
             };
             match gone {
-                Ok(Some(gone)) => bytes += number(gone),
-                Ok(None) => stayed += 1,
+                Ok((Went::Yes, freed)) => bytes += number(freed),
+                Ok((Went::Later, _)) => later += 1,
+                Ok((Went::No, _)) => stayed += 1,
                 Err(why) => {
                     eprintln!("Something could not be cleared: {}", why.message);
                     stayed += 1;
                 }
             }
         }
-        let measured = self.storage_measured().await;
-        let at = self.store.now().await;
-        {
-            let mut now = lock(&self.storage.now);
-            now.is_clearing = false;
-            now.cleared = at.ok().map(|at| Cleared { at, bytes, stayed });
-            // Else the list would still have what is gone.
-            now.measured = (measured.ok().flatten()).map(|measured| (measured, Instant::now()));
-        }
-        self.everything_changed();
         // Something can have waited for exactly this room.
         self.start_what_waits_for_room();
+        let at = self.store.now().await.ok();
+        let cleared = at.map(|at| Cleared {
+            at,
+            bytes,
+            later,
+            stayed,
+        });
+        let done = |now: &mut Now| (now.is_clearing, now.cleared) = (false, cleared);
+        self.measure_storage(done).await;
     }
 
-    /// How much went. `None` if it stays.
-    async fn clear_downloads(&self, id: &str, was: i64) -> Reply<Option<u64>> {
+    fn clearable_downloads(&self) -> Vec<(String, Size)> {
+        downloads::clearable(&self.places, || !self.is_closing())
+    }
+
+    /// Also how much the disk has again if they went.
+    async fn clear_downloads(&self, id: &str, was: i64) -> Reply<(Went, u64)> {
         let (orchard, id) = (self.clone(), id.to_owned());
         blocking(move || {
-            let all = downloads::clearable(&orchard.places).into_iter();
+            let all = orchard.clearable_downloads().into_iter();
             let mut found = all.filter(|(its, size)| *its == id && version(*size) == was);
-            let (id, size) = found.next()?;
+            let Some((id, size)) = found.next() else {
+                return (Went::No, 0);
+            };
             let folder = orchard.places.prepared(&id);
-            downloads::clear_one(&folder, &size, &orchard.disk_room.downloads).then_some(size.bytes)
+            let went = downloads::clear_one(&folder, &size, &orchard.disk_room.downloads);
+            (went, size.freed)
         })
         .await
     }
 
-    async fn clear_copy(&self, id: &str, was: i64) -> Reply<Option<u64>> {
+    async fn clear_copy(&self, id: &str, was: i64) -> Reply<(Went, u64)> {
         let all = self.read_copies().await?.into_iter();
         let mut found = all.filter(|one| !one.kept.stays && id_of(&one.copy) == id);
         let Some(one) = found.next() else {
-            return Ok(None);
+            return Ok((Went::No, 0));
         };
         let Some(size) = one.size.filter(|size| version(*size) == was) else {
-            return Ok(None);
+            return Ok((Went::No, 0));
         };
-        let gone = self.forget_read_copy(&one.folder, &one.copy).await?;
-        Ok(gone.then_some(size.bytes))
+        let went = self.forget_read_copy(&one.folder, &one.copy).await?;
+        Ok((went, size.freed))
     }
 }
 
@@ -230,10 +273,10 @@ fn id_of(copy: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
-/// Changes whenever something in there does.
+/// Another one whenever something in there changed. A page reads it as a number of JavaScript, which
+/// is exact for 53 bits.
 fn version(size: Size) -> i64 {
-    let since = size.touched.duration_since(UNIX_EPOCH);
-    number(since.map_or(0, |since| since.as_millis() as u64))
+    number(size.state >> 11)
 }
 
 fn number(bytes: u64) -> i64 {
@@ -246,8 +289,10 @@ fn use_of(name: &str, is_private: bool) -> StorageOf {
     match (is_private, name) {
         (true, "projects" | "notes" | "threads.git") => StorageOf::Projects,
         (false, "work" | "scratch" | "readable" | "checks")
-        | (true, "runs" | "plugin-notes" | "waits") => StorageOf::Working,
-        (true, "evidence" | "tool-logs" | "conversations") => StorageOf::Record,
+        | (true, "runs" | "plugin-notes" | "waits" | "tool-logs" | "conversations") => {
+            StorageOf::Working
+        }
+        (true, "evidence") => StorageOf::Record,
         (true, name) if name.starts_with("orchard.db") => StorageOf::Record,
         (false, "kept") => StorageOf::Kept,
         (false, "prepared") => StorageOf::Downloads,
@@ -323,5 +368,11 @@ mod tests {
         let expected = expected.zip([8, 6, 7, 5, 4, 3, 2, 1]);
         assert_eq!(found, expected.collect::<Vec<_>>());
         assert_eq!(sizes(&places, || false).map(|_| ()), None);
+
+        // And none of the other half goes on when Orchard closes.
+        write("prepared/p2/orchard/bun.lock", 1);
+        write("prepared/p2/bun/file", 1);
+        assert_eq!(downloads::clearable(&places, || true).len(), 1);
+        assert!(downloads::clearable(&places, || false).is_empty());
     }
 }
