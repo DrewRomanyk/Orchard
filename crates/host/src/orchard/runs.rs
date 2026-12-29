@@ -45,7 +45,7 @@ use super::{
     lock, places,
     reading::{PART, Reading},
     runner, sentence,
-    steering::{Ear, Told},
+    steering::{Ear, Hearing},
 };
 use crate::{
     RunFile, Tool,
@@ -276,7 +276,7 @@ pub(super) struct Watched {
     /// Its agent ended, and this held then.
     ended: Option<AtEnd>,
     /// That words of the owner wait for it.
-    pub(super) told: Told,
+    pub(super) told: Hearing,
 }
 
 /// Its agent may still be working, but nobody can tell.
@@ -350,7 +350,7 @@ impl Live {
             only_news: false,
             is_shortened: false,
             ended: None,
-            told: Told::default(),
+            told: Hearing::default(),
         };
         lock(&self.0).insert(key(worker), run);
         told

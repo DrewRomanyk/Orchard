@@ -38,7 +38,7 @@ pub(super) enum Ear {
 }
 
 #[derive(Default)]
-pub(super) struct Told {
+pub(super) struct Hearing {
     ear: Ear,
     /// The last time that it was told, in Unix milliseconds, and by which tap.
     last: Option<(i64, String)>,
@@ -46,7 +46,7 @@ pub(super) struct Told {
     not: Option<String>,
 }
 
-impl Told {
+impl Hearing {
     fn on_page(&self) -> Hears {
         Hears {
             why_not: match &self.ear {
