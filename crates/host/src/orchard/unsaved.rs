@@ -312,6 +312,13 @@ fn is_kind(name: &str, place: &str) -> bool {
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
 }
 
+/// Of two ways back in one second, the later one leaves its Git copies in `projects-2`. Something like
+/// `projects-old` is not from Orchard, and must not stand in for a copy that is.
+fn is_moved(name: &str, kind: &str) -> bool {
+    let number = name.strip_prefix(kind).map(|rest| rest.strip_prefix('-'));
+    name == kind || number.flatten().is_some_and(|n| n.parse::<u32>().is_ok())
+}
+
 fn entries(folder: &Path, is_one: impl Fn(&str) -> bool) -> Vec<PathBuf> {
     let all = fs::read_dir(folder).into_iter().flatten().flatten();
     let all = all.filter(|one| is_one(&one.file_name().to_string_lossy()));
@@ -328,19 +335,22 @@ fn reference(run: &str) -> String {
 
 /// The Git copies with such edits that the data of now does not know. A task shows those that it knows.
 fn saved_in_git(private: &Path, name: &str, is_known: bool) -> Vec<PathBuf> {
-    let now = saved_there(private, name);
+    let now = saved_there(private, name, |one, kind| one == kind);
     let mut newer: Vec<_> = all_newer(private)
         .iter()
-        .flat_map(|one| saved_there(&one.join("private"), name))
+        .flat_map(|one| saved_there(&one.join("private"), name, is_moved))
         .collect();
     newer.retain(|(_, commit)| !now.iter().any(|(_, known)| known == commit));
     let now = now.into_iter().filter(|_| !is_known);
     now.chain(newer).map(|(copy, _)| copy).collect()
 }
 
-/// Each Git copy in this private folder that has the name, and its commit there. Of two ways back in one
-/// second, the later one leaves its copies in `projects-2`.
-fn saved_there(private: &Path, name: &str) -> Vec<(PathBuf, String)> {
+/// Each Git copy in this private folder that has the name, and its commit there.
+fn saved_there(
+    private: &Path,
+    name: &str,
+    is_kind: fn(&str, &str) -> bool,
+) -> Vec<(PathBuf, String)> {
     let of = |kind: &'static str| entries(private, move |name| is_kind(name, kind));
     let all = ["projects", "notes"].into_iter().flat_map(of);
     let all = all.flat_map(|kind| entries(&kind, |_| true));

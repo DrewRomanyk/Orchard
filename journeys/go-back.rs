@@ -595,6 +595,16 @@ fn work_that_one_copy_kept_and_another_one_saved_is_named() {
         orchard.stop();
         if is_same_second {
             another_went_back_in_every_second(&place);
+            // Somebody's own backups know the edits by name, and do not have them.
+            let saved = lock.with_extension("");
+            let commit = fs::read_to_string(place.data().join(&saved)).unwrap();
+            let saved = saved.strip_prefix("private/projects").unwrap();
+            let earlier = newer(&place).pop_first().unwrap().join("private");
+            for private in [place.data().join("private"), earlier] {
+                let backup = private.join("projects-old").join(saved);
+                fs::create_dir_all(backup.parent().unwrap()).unwrap();
+                fs::write(backup, &commit).unwrap();
+            }
         }
         let said = says_going_back(&place, older);
         is_saved(&said, "Mine.txt");
