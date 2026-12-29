@@ -1,0 +1,56 @@
+[
+  {
+    "at": "2026-12-21T22:20:00Z",
+    "clearable": [
+      {
+        "bytes": 1200000000,
+        "id": "p1",
+        "is": "downloads",
+        "of": "Tide",
+        "version": 1797000000000
+      },
+      {
+        "bytes": 1200000000,
+        "id": "p1",
+        "is": "copy",
+        "of": "Tide",
+        "version": 1797000000000
+      }
+    ],
+    "isShort": false,
+    "uses": [
+      {
+        "bytes": 1000000,
+        "is": "projects"
+      },
+      {
+        "bytes": 1000000,
+        "is": "working"
+      },
+      {
+        "bytes": 1000000,
+        "is": "record"
+      },
+      {
+        "bytes": 1000000,
+        "is": "kept"
+      },
+      {
+        "bytes": 1000000,
+        "is": "downloads"
+      },
+      {
+        "bytes": 1000000,
+        "is": "copies"
+      },
+      {
+        "bytes": 1000000,
+        "is": "before"
+      },
+      {
+        "bytes": 1000000,
+        "is": "other"
+      }
+    ]
+  }
+]

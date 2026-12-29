@@ -52,7 +52,7 @@ pub struct DiskRoom {
     /// Finished runs whose folders could not go yet.
     untidy: Mutex<Vec<Worker>>,
     /// A check that copies downloads holds this, and whoever clears some holds it alone.
-    downloads: RwLock<()>,
+    pub(super) downloads: RwLock<()>,
     /// When a thread asked last for the copy of a folder, by where the branches of that are.
     asked: Mutex<HashMap<String, Instant>>,
 }
@@ -469,7 +469,7 @@ impl Orchard {
 
     /// Those of which somebody knows what they are copies of: a thread, or only the copy itself. Such a
     /// one is there after a first message that was refused, and after going back to older data.
-    async fn read_copies(&self) -> Reply<Vec<ReadCopy>> {
+    pub(super) async fn read_copies(&self) -> Reply<Vec<ReadCopy>> {
         let used = self.store.folders_used(SPACE).await?;
         let places = self.places.clone();
         let mut known: Vec<_> = (used.into_iter())
@@ -488,7 +488,7 @@ impl Orchard {
                 continue;
             }
             let there = copy.clone();
-            let size = blocking(move || Size::of(&there)).await?;
+            let size = blocking(move || Size::of(&there)).await?.ok();
             let (bytes, unused) = size.map_or((0, Duration::ZERO), |size| {
                 (size.bytes, ago(size.touched, SystemTime::now()))
             });
@@ -497,7 +497,12 @@ impl Orchard {
                 unused,
                 stays: in_use || self.was_just_asked(&folder.git),
             };
-            all.push(ReadCopy { folder, copy, kept });
+            all.push(ReadCopy {
+                folder,
+                copy,
+                size,
+                kept,
+            });
         }
         Ok(all)
     }
@@ -508,7 +513,11 @@ impl Orchard {
     }
 
     /// False if it has to stay.
-    async fn forget_read_copy(&self, folder: &orchard_store::Folder, copy: &Path) -> Reply<bool> {
+    pub(super) async fn forget_read_copy(
+        &self,
+        folder: &orchard_store::Folder,
+        copy: &Path,
+    ) -> Reply<bool> {
         let project = self.open_copy(copy.to_owned(), None).await?;
         let (path, git) = (PathBuf::from(&folder.path), PathBuf::from(&folder.git));
         let is_there = blocking(move || {
@@ -545,10 +554,12 @@ impl Orchard {
 }
 
 /// One copy of a folder that threads read or once could.
-struct ReadCopy {
-    folder: orchard_store::Folder,
-    copy: PathBuf,
-    kept: Kept,
+pub(super) struct ReadCopy {
+    pub folder: orchard_store::Folder,
+    pub copy: PathBuf,
+    /// `None` if a part of it cannot be read.
+    pub size: Option<Size>,
+    pub kept: Kept,
 }
 
 /// In such a copy, what it is a copy of. Its own name is only a hash of that.

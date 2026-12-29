@@ -196,6 +196,8 @@ desk! {
         incoming(project: &str, link: &str) -> Incoming;
         /// The result that the owner tries now, or the last one. One at most.
         previews() -> Vec<Preview>;
+        /// What takes room on the disk, as it was measured last. An old answer is measured again.
+        storage() -> Storage;
 
         add_project(owner: &str, new: NewProject) -> Project;
         /// The first words to the Lead of a project that has none, or that this makes.
@@ -231,6 +233,8 @@ desk! {
         /// Starts the project's program from a result, and answers before its page is there.
         start_preview(owner: &str, phase: &str, start: StartPreview) -> Vec<Preview>;
         stop_preview(owner: &str, stop: StopPreview) -> Vec<Preview>;
+        /// Removes what can be made again, and only what was on screen. It answers before that is done.
+        clear_storage(owner: &str, clear: ClearStorage) -> Storage;
         /// Its new key counts from now on, and the old one goes on finding its tasks.
         set_identity(owner: &str, project: &str, set: SetIdentity) -> Project;
         set_agent(owner: &str, project: &str, set: SetAgent) -> Project;

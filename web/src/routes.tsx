@@ -83,6 +83,7 @@ const ROUTES = [
   route("settings/connected-tools", () => <SettingsPage section="connected-tools" />),
   route("settings/kinds", () => <SettingsPage section="kinds" />),
   route("settings/projects", () => <SettingsPage section="projects" />),
+  route("settings/storage", () => <SettingsPage section="storage" />),
 ];
 
 /** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. `same` leaves out what does not make it another panel. */

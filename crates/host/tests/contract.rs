@@ -370,6 +370,24 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("OpenRequest", vec![json(&archiving().pull_requests[0])]);
     add("TaskTitle", vec![json(&archiving().half_sent[0])]);
     add("ArchivedProject", vec![json(&archived_project())]);
+    let asked = Storage {
+        is_measuring: true,
+        disk: None,
+        measured: None,
+        cleared: None,
+        ..storage()
+    };
+    let one = |is| json(&clearable(is));
+    let now = storage();
+    add("DiskNow", vec![json(&now.disk)]);
+    add("Measured", vec![json(&now.measured)]);
+    add(
+        "StorageUse",
+        all(StorageOf::ALL, |is| json(&StorageUse { is, bytes: 0 })),
+    );
+    add("Clearable", all(Clears::ALL, one));
+    add("Cleared", vec![json(&now.cleared)]);
+    add("Storage", vec![json(&asked), json(&now)]);
     add("Paused", vec![json(&paused())]);
     add("WaitsThere", vec![json(&waits_there())]);
     let mut running = pausing().running;
@@ -856,6 +874,7 @@ const PARTS: &[&str] = &[
     "Became",
     "CameFrom",
     "CheckThen",
+    "ClearThis",
     "CheckNews",
     "Fate",
     "Cannot",
@@ -981,6 +1000,7 @@ fn the_host_reads_what_the_client_sends() {
             "StartPreview" => reads::<StartPreview>(name, &body, required),
             "RenewChecks" => reads::<RenewChecks>(name, &body, required),
             "TryCheck" => reads::<TryCheck>(name, &body, required),
+            "ClearStorage" => reads::<ClearStorage>(name, &body, required),
             "SetLead" => reads::<SetLead>(name, &body, required),
             "SetAgent" => reads::<SetAgent>(name, &body, required),
             "NewTask" => reads::<NewTask>(name, &body, required),

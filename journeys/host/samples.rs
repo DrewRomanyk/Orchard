@@ -893,6 +893,46 @@ pub fn archived_project() -> ArchivedProject {
     }
 }
 
+pub fn clearable(is: Clears) -> Clearable {
+    Clearable {
+        is,
+        id: s("p1"),
+        of: s("Tide"),
+        bytes: 1_200_000_000,
+        version: 1_797_000_000_000,
+    }
+}
+
+pub fn storage() -> Storage {
+    let uses = StorageOf::ALL.iter();
+    Storage {
+        folder: s("/home/owner/.local/share/orchard"),
+        is_measuring: false,
+        is_clearing: false,
+        disk: Some(DiskNow {
+            free: 210_000_000_000,
+            whole: 500_000_000_000,
+            reserve: 10_000_000_000,
+        }),
+        measured: Some(Measured {
+            at: s(AT),
+            uses: uses
+                .map(|is| StorageUse {
+                    is: *is,
+                    bytes: 1_000_000,
+                })
+                .collect(),
+            is_short: false,
+            clearable: vec![clearable(Clears::Downloads), clearable(Clears::Copy)],
+        }),
+        cleared: Some(Cleared {
+            at: s(AT),
+            bytes: 1_200_000_000,
+            stayed: 1,
+        }),
+    }
+}
+
 pub fn accept_by(who: AcceptWho) -> AcceptBy {
     AcceptBy {
         phase: s("Review"),
@@ -1737,6 +1777,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "name": "Claude Code"}),
         ),
         ("TakeBackReader", json!({"requestId": "1"})),
+        (
+            "ClearStorage",
+            json!({"requestId": "1", "of": [{"is": "downloads", "id": "p1", "version": 7}]}),
+        ),
         (
             "LetDraft",
             json!({"requestId": "1", "allow": true, "choice": 0}),

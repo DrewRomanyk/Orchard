@@ -1129,6 +1129,155 @@ fn downloads_that_a_crash_left_set_aside_come_back_to_their_project() {
     assert!(own.join("bun/large").is_file() && own.join("orchard/bun.lock").is_file());
 }
 
+/// What the page shows, once all of it was read.
+fn storage(world: &World) -> Value {
+    let now = || world.host().get("/api/storage");
+    until("it is measured", || {
+        let now = now();
+        now["isMeasuring"] == false && now["isClearing"] == false && now["measured"].is_object()
+    });
+    now()
+}
+
+/// As the page sends what it shows.
+fn all_of(shown: &Value) -> Value {
+    let all = shown["measured"]["clearable"].as_array().unwrap().iter();
+    let all = all.map(|one| json!({ "is": one["is"], "id": one["id"], "version": one["version"] }));
+    json!({ "of": all.collect::<Vec<_>>() })
+}
+
+fn bytes_of(shown: &Value, is: &str) -> i64 {
+    let mut uses = shown["measured"]["uses"].as_array().unwrap().iter();
+    let found = uses.find(|one| one["is"] == is).unwrap();
+    found["bytes"].as_i64().unwrap()
+}
+
+const CLEAR: &str = "/api/storage/clear";
+
+/// The owner taps on what can be made again. Everything else stays, also what they put beside it.
+#[test]
+fn a_tap_clears_what_can_be_made_again_and_nothing_else() {
+    let mut world = World::new(PLENTY);
+    world.place.script("thread", ANSWERS);
+    let project = world.project();
+    read_a_folder(&world);
+    let copy = all(&world.data("private/folders")).remove(0);
+    let prepared = world.data("prepared").join(&project);
+    let large = vec![7; 3_000_000];
+    for (file, text) in [
+        ("orchard/bun.lock", "0".repeat(40).as_bytes()),
+        ("bun/large", &large),
+    ] {
+        fs::create_dir_all(prepared.join(file).parent().unwrap()).unwrap();
+        fs::write(prepared.join(file), text).unwrap();
+    }
+    let stays_there = [
+        "prepared/by-hand/large",
+        "kept/p99-1/only-here.txt",
+        "photos/2026.txt",
+        "private/before/55/orchard.db",
+    ];
+    for file in stays_there.map(|name| world.data(name)) {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, &large).unwrap();
+    }
+    // Somebody asked for the copy within this hour, so it is none of what can go.
+    let shown = storage(&world);
+    let clearable = |shown: &Value| -> Vec<String> {
+        let all = shown["measured"]["clearable"].as_array().unwrap().iter();
+        all.map(|one| format!("{} {}", text(&one["is"]), text(&one["of"])))
+            .collect()
+    };
+    let name = world.host().get("/api/projects")[0]["name"].clone();
+    let downloads = format!("downloads {}", text(&name));
+    assert_eq!(clearable(&shown), [&*downloads]);
+
+    world.stop();
+    let limits = format!("{LIMITS}|just asked=0");
+    world.start(&[("ORCHARD_LIMITS", &limits)]);
+    let shown = storage(&world);
+    let repo = format!("copy {}", world.place.repo().display());
+    assert_eq!(clearable(&shown), [&*downloads, &*repo]);
+    assert_eq!(shown["disk"]["free"], 200_000_000_000_i64);
+    for (is, least) in [
+        ("downloads", 6_000_000),
+        ("kept", 3_000_000),
+        ("before", 3_000_000),
+        ("other", 3_000_000),
+        ("copies", 1),
+        ("projects", 1),
+        ("record", 1),
+    ] {
+        assert!(bytes_of(&shown, is) >= least, "{is}: {shown}");
+    }
+
+    // One of them is another one by now, so nothing goes, and the page gets the present list.
+    fs::write(prepared.join("bun/new"), "One more").unwrap();
+    let (status, why) = world.host().refused(CLEAR, &all_of(&shown));
+    assert_eq!(status, 409, "{why}");
+    let old = shown;
+    let shown = storage(&world);
+    assert!(all_of(&shown) != all_of(&old), "{shown}");
+    assert!(copy.exists() && prepared.join("bun/large").exists());
+
+    let mut once = all_of(&shown);
+    once["requestId"] = new_id().into();
+    let now = world.host().tap(CLEAR, &once);
+    assert_eq!(now["isClearing"], true);
+    let shown = storage(&world);
+    assert!(!copy.exists() && !prepared.join("bun").exists());
+    assert_eq!(shown["cleared"]["stayed"], 0);
+    assert!(shown["cleared"]["bytes"].as_i64().unwrap() > 3_000_000);
+    assert_eq!(clearable(&shown), Vec::<String>::new());
+    for name in stays_there {
+        assert!(world.data(name).exists(), "{name} is gone");
+    }
+    // The same tap after a lost answer clears nothing that came since.
+    let again = world.host().tap(CLEAR, &once);
+    assert_eq!(
+        (&again["isClearing"], &again["cleared"]),
+        (&json!(false), &shown["cleared"])
+    );
+}
+
+/// The list can have a copy whose last commit is nowhere else, because only comparing all of it shows
+/// that. And the owner puts something beside downloads after their tap.
+#[test]
+fn what_a_tap_must_not_clear_stays_and_is_counted() {
+    let mut world = World::new(PLENTY);
+    world.place.script("thread", ANSWERS);
+    let project = world.project();
+    world
+        .place
+        .git(&["commit", "--quiet", "--no-verify", "--message=Lost"]);
+    read_a_folder(&world);
+    world.place.git(&["reset", "--quiet", "--soft", "HEAD~1"]);
+    world.stop();
+    let own = world.data("prepared").join(&project);
+    fs::create_dir_all(own.join("orchard")).unwrap();
+    fs::write(own.join("orchard/bun.lock"), "0".repeat(40)).unwrap();
+    fs::create_dir_all(own.join("bun")).unwrap();
+    let (at, hold) = Hold::at(&world.place, "downloads looked at");
+    let limits = format!("{LIMITS}|just asked=0");
+    world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_HOLD_AT", &at)]);
+    let shown = storage(&world);
+    let all_of_it = all_of(&shown);
+    assert_eq!(all_of_it["of"].as_array().unwrap().len(), 2);
+    hold.on();
+    world.host().tap(CLEAR, &all_of_it);
+    hold.until_there();
+    let (status, why) = world.host().refused(CLEAR, &all_of_it);
+    assert_eq!(status, 503, "{why}");
+    assert_eq!(world.host().get("/api/storage")["isClearing"], true);
+    fs::write(own.join("by-hand"), "Valuable").unwrap();
+    hold.go_on();
+    let shown = storage(&world);
+    assert_eq!(shown["cleared"]["stayed"], 2);
+    assert_eq!(shown["cleared"]["bytes"], 0);
+    assert!(own.join("by-hand").exists() && own.join("bun").exists());
+    assert_eq!(all(&world.data("private/folders")).len(), 1);
+}
+
 /// Somebody else has the copies just as one was compared. If Orchard waited for its turn, the owner could
 /// delete the branch meanwhile.
 #[test]

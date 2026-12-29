@@ -270,25 +270,45 @@ pub(super) fn clear(places: &Places, held: &RwLock<()>, limit: &Limit, now: Syst
         .collect();
     let kept: Vec<_> = found.iter().map(|(.., kept)| *kept).collect();
     for at in limit.over(&kept) {
-        let (folder, size, _) = &found[at];
-        let alone = held.write().unwrap_or_else(PoisonError::into_inner);
-        // A check or the owner can have used it since.
-        if Size::of(folder).ok() != *size {
-            continue;
-        }
-        super::fault::point("downloads looked at");
-        let old = set_aside(folder);
-        super::fault::point("downloads moved away");
-        if matches!(old, Ok(Some(_))) {
-            let notes = own_place(folder).join(NOTES);
-            _ = fs::create_dir_all(&notes).and_then(|()| fs::write(notes.join(CLEARED), ""));
-        }
-        drop(alone);
-        let gone = old.and_then(|old| old.map_or(Ok(()), |old| orchard_runner::remove(&old)));
-        if let Err(error) = gone {
-            eprintln!("Old downloads of a project are still there: {error}");
+        if let (folder, Some(size), _) = &found[at] {
+            clear_one(folder, size, held);
         }
     }
+}
+
+/// Those that a command of Orchard's brings back, by their project. Blocks.
+pub(super) fn clearable(places: &Places) -> Vec<(String, Size)> {
+    let all = places.prepared("any");
+    let all = places.inside(all.parent().unwrap_or(&all)).into_iter();
+    let found = all.filter(|folder| is_folder(folder) && can_come_back(folder));
+    let found = found.filter_map(|folder| {
+        let id = folder.file_name()?.to_str()?.to_owned();
+        let size = Size::of(&folder).ok()?;
+        (!id.starts_with('.')).then_some((id, size))
+    });
+    found.collect()
+}
+
+/// Whether they went. They stay if anybody used them since `size` was looked up. Blocks.
+pub(super) fn clear_one(folder: &Path, size: &Size, held: &RwLock<()>) -> bool {
+    let alone = held.write().unwrap_or_else(PoisonError::into_inner);
+    if Size::of(folder).ok() != Some(*size) {
+        return false;
+    }
+    super::fault::point("downloads looked at");
+    let old = set_aside(folder);
+    super::fault::point("downloads moved away");
+    let went = matches!(old, Ok(Some(_)));
+    if went {
+        let notes = own_place(folder).join(NOTES);
+        _ = fs::create_dir_all(&notes).and_then(|()| fs::write(notes.join(CLEARED), ""));
+    }
+    drop(alone);
+    let gone = old.and_then(|old| old.map_or(Ok(()), |old| orchard_runner::remove(&old)));
+    if let Err(error) = gone {
+        eprintln!("Old downloads of a project are still there: {error}");
+    }
+    went
 }
 
 /// The end of a name that no clean-up takes for something to remove.

@@ -58,4 +58,11 @@ What Orchard keeps in its data folder:
 - Whether a check ran once on a full disk already is kept in memory. After a restart it can run once more by itself, like any check that an ended Orchard left.
 - What a run may still end with is kept in memory if the database has no room for it. If Orchard is closed before there is room, the run counts as lost.
 
-**Left out:** a page that shows and changes this. Settings gets a design of its own first.
+**The page "Storage" in Settings**
+
+- **It says how much Orchard uses and for what,** as sizes on the disk. A file with several names counts once. All of the data folder is in it, also what the owner put there. It is read again when somebody looks and it is older than five minutes, and only one reading runs at a time.
+- **One button clears the downloads and the copies of folders that threads read,** whatever their age, because only these can be made again. Before the yes the page names each of them. They go the same way as by age, with every look that this has: a copy that is in use, was asked for within the hour or can be the only one of some commits stays, and so do downloads with anything beside them that no command of Orchard's put there.
+- **The yes is for the list on screen.** If one of them changed or is gone since, nothing goes. What Orchard finds out only while it clears stays by itself, and the page says how many stayed.
+- **What the last yes cleared is kept in memory.** If Orchard ends in the middle, the next one finishes what was moved away, and the rest stays.
+
+**Left out:** changing the limits. Each has its reason in `room.rs`, and nobody asked for others.

@@ -1,6 +1,7 @@
 //! What takes room on the disk and is needed by nobody any more, and how one finds that out.
 
 use std::{
+    collections::HashSet,
     fs, io,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
@@ -57,6 +58,47 @@ impl Size {
         let changed = UNIX_EPOCH + Duration::from_secs(changed);
         let written = one.modified().unwrap_or(changed);
         self.touched = self.touched.max(changed).max(written);
+    }
+}
+
+/// What several places take of the disk together. A file with a second name in another one counts once.
+#[derive(Default)]
+pub struct Tally {
+    seen: HashSet<(u64, u64)>,
+    /// Something could not be read, so there is more than was counted.
+    pub is_short: bool,
+}
+
+impl Tally {
+    /// Only what no earlier call has counted. No link is followed. `None` if it should not go on.
+    pub fn add(&mut self, place: &Path, goes_on: impl Fn() -> bool) -> Option<u64> {
+        let mut bytes: u64 = 0;
+        let mut open = vec![place.to_owned()];
+        while let Some(one) = open.pop() {
+            let found = match fs::symlink_metadata(&one) {
+                Ok(found) => found,
+                Err(error) => {
+                    self.is_short |= error.kind() != io::ErrorKind::NotFound;
+                    continue;
+                }
+            };
+            let is_folder = found.is_dir();
+            if !is_folder && found.nlink() > 1 && !self.seen.insert((found.dev(), found.ino())) {
+                continue;
+            }
+            bytes = bytes.saturating_add(found.blocks().saturating_mul(512));
+            if !is_folder {
+                continue;
+            }
+            if !goes_on() {
+                return None;
+            }
+            match fs::read_dir(&one) {
+                Ok(entries) => open.extend(entries.flatten().map(|entry| entry.path())),
+                Err(error) => self.is_short |= error.kind() != io::ErrorKind::NotFound,
+            }
+        }
+        Some(bytes)
     }
 }
 
@@ -223,7 +265,7 @@ impl Project {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
 
     use super::*;
 
@@ -277,6 +319,29 @@ mod tests {
         assert!((10_000..200_000).contains(&size.bytes), "{size:?}");
         assert!(size.touched.elapsed().unwrap_or_default() < Duration::from_secs(60));
         assert!(Size::of(&dir.path().join("gone")).is_err());
+    }
+
+    #[test]
+    fn a_file_with_two_names_counts_once_and_what_nobody_can_read_is_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, copy) = (dir.path().join("own"), dir.path().join("copy"));
+        fs::create_dir_all(own.join("deep")).unwrap();
+        fs::create_dir(&copy).unwrap();
+        fs::write(own.join("deep/large"), vec![1; 1024 * 1024]).unwrap();
+        fs::hard_link(own.join("deep/large"), copy.join("large")).unwrap();
+        symlink(&own, copy.join("link")).unwrap();
+        let mut tally = Tally::default();
+        let mut add = |place: &Path| tally.add(place, || true).unwrap();
+        assert!(add(&own) >= 1024 * 1024);
+        assert!(add(&copy) < 100_000);
+        assert_eq!(add(&dir.path().join("gone")), 0);
+        assert!(!tally.is_short);
+        assert_eq!(tally.add(&own, || false), None);
+        let closed = own.join("deep");
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+        let _ = tally.add(&own, || true);
+        fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(tally.is_short);
     }
 
     #[test]
