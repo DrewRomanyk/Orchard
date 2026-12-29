@@ -343,10 +343,16 @@ fn a_worker_that_its_plugin_never_started_asks_nobody() {
     give_to_a_plugin(&place);
     place.sql("UPDATE plugin_runs SET go_at = NULL");
     let orchard = Orchard::start(&place);
-    orchard.until(&task, BUILD, |phase| {
-        phase["status"] == "stopped" && phase["handoffBlocked"].is_null()
+    // Only a run that is over keeps its edits apart. One that waited for the owner would never get there.
+    let view = orchard.until(&task, BUILD, |phase| {
+        phase["run"]["setAside"]["files"] == 1 && phase["handoffBlocked"].is_null()
     });
     assert_eq!(left_runs(&orchard), Vec::<Value>::new());
+    let log = orchard.log_text(phase(&view, BUILD));
+    assert!(!log.contains("T3 Code"), "{log}");
+    place.script("implement", HANDS_IN);
+    orchard.resume(&task, BUILD);
+    orchard.until_status(&task, BUILD, "result");
     orchard.stop();
 }
 
