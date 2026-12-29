@@ -11,12 +11,16 @@ export const hasRoom = folder => (disk => disk.bavail * disk.bsize)(statfsSync(f
 /** Cargo and pnpm warn of each try that fails, and go on. */
 const withoutWarnings = said => said.replaceAll(/^ *(warning: |\[?WARN\b).*$/gm, "");
 /**
- * What failed by the time that this was written, or why nothing did and the run only broke. `why` says what cut the run, if anything did.
- * A test that failed by its name counts whatever cut the run later, also if its step never ended. Of a step without one nobody knows then.
+ * Why a step that failed says nothing of the commit, if so. `cut` says what cut its run, if anything did. A test that failed by its name
+ * counts whatever cut the run later, also if its step never ended. Of a step without one nobody knows then.
  */
+export function whyBroke({ said }, { isFull, cut, isNamed = failedByThemselves(said).length > 0 }) {
+  if (isFull && NO_ROOM.test(ofFailed(said))) return "the disk was full";
+  return isNamed ? undefined : cut ?? (NO_NETWORK.test(withoutWarnings(said)) ? "something did not arrive over the network" : undefined);
+}
+/** What failed by the time that this was written, or why nothing did and the run only broke. `why` says what cut the run, if anything did. */
 function whatFailed(log, isFull, why) {
-  const { steps, first } = failedSoFar(log), isNamed = one => one.name === first?.step || failedByThemselves(one.said).length > 0;
-  const broke = one => isFull && NO_ROOM.test(ofFailed(one.said)) ? "the disk was full" : isNamed(one) ? undefined : why ?? (NO_NETWORK.test(withoutWarnings(one.said)) ? "something did not arrive over the network" : undefined);
+  const { steps, first } = failedSoFar(log), broke = one => whyBroke(one, { isFull, cut: why, ...(one.name === first?.step && { isNamed: true }) });
   const bad = steps.filter(one => !broke(one));
   if (first && !steps.some(one => one.name === first.step)) bad.unshift({ name: first.test, said: "" });
   return { bad, why: steps.map(broke).find(Boolean) ?? why };

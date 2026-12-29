@@ -11,8 +11,8 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSyn
 import { homedir } from "node:os";
 import { join as path } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hasRoom, MACS, macsVerdict } from "../macs-part.mjs";
-import { failedByThemselves, whyFailed } from "../what-ran.mjs";
+import { hasRoom, MACS, macsVerdict, whyBroke } from "../macs-part.mjs";
+import { whyFailed } from "../what-ran.mjs";
 import { cut, forCheck, gaps, joined, quietly } from "./parts.mjs";
 
 const OTHERS = "others";
@@ -23,25 +23,39 @@ export const partsOf = (share, { steps }) => share === OTHERS ? [...new Set(step
 /** What stands behind each result, so that nobody takes it for one of the owner's Mac. */
 export const WHERE = ", on GitHub's Macs";
 
-/** Of a step that was cut nobody knows how it would have ended. But a test that failed before that did fail. */
-const withoutCut = one => !one.isStopped ? one : { ...one, steps: one.steps.map(step => step.is === "FAIL" && failedByThemselves(step.said).length === 0 ? { ...step, is: "not run" } : step) };
 /** How all of it ended, in the words of the owner's Mac. `told` has what each part put down. */
 export function result({ plan, told, commit, seconds }) {
   if (!plan) return { state: "error", says: `No result: no Mac said anything${WHERE}`, bad: [], untried: [], log: "" };
   // The build stands once in it, and each Mac needs its own.
   const wanted = [...new Set(SHARES.flatMap(share => partsOf(share, plan)))], [wrong] = gaps({ plan, told, commit, wanted });
-  const its = told.filter(one => one.commit === commit).map(withoutCut), isRed = its.some(one => one.steps.some(step => step.is === "FAIL")), log = joined({ plan, told: its, seconds, what: MACS });
+  // What only broke did so on one Mac, by what stopped, filled or cut off that one. It excuses nothing on another.
+  const broken = [], its = told.filter(one => one.commit === commit).map(one => ({ ...one, steps: one.steps.map((step) => {
+    const why = step.is === "FAIL" && whyBroke(step, { isFull: one.isFull, cut: one.isStopped ? `${one.part} was stopped` : undefined });
+    if (!why) return step;
+    broken.push({ ...step, why });
+    return { ...step, is: "not run" };
+  }) }));
+  const isRed = its.some(one => one.steps.some(step => step.is === "FAIL")), log = joined({ plan, told: its, seconds, what: MACS });
   // What failed is a failure, also beside a part that is missing.
-  const ended = macsVerdict(log, { code: isRed ? 1 : 0, cut: isRed ? undefined : wrong, isFull: its.some(one => one.isFull), where: WHERE });
+  const ended = macsVerdict(log, { code: isRed ? 1 : 0, cut: isRed ? undefined : broken[0]?.why ?? wrong, where: WHERE });
   // Such a test ends well and only says so. Its name also stands in the log, among what was left out.
   const untried = [...new Set(its.flatMap(one => one.steps).flatMap(one => one.share?.untried ?? []))];
   if (ended.state === "success" && untried.length > 0) ended.says += `. Not tried there: ${untried.length} of them`;
-  return { ...ended, untried, log };
+  return { ...ended, bad: [...ended.bad, ...broken], untried, log };
 }
 
 const { COMMIT: commit, RUNNER_TEMP: temporary = "", GITHUB_REPOSITORY: repository } = process.env, TOLD = path(temporary, "told");
-const read = file => JSON.parse(readFileSync(file, "utf8")), named = (...words) => `${words.join("-").replaceAll(/\W/g, "-")}.json`;
+const read = file => JSON.parse(readFileSync(file, "utf8"));
+const named = (...words) => `${words.join("-").replaceAll(/\W/g, "-")}.json`;
 
+/** What a file has, or nothing. A disk that is full can leave half of one, and then that part is missing. */
+function whole(file) {
+  try {
+    return [read(file)];
+  } catch {
+    return [];
+  }
+}
 /** Runs check.mjs of the commit, in whose copy this stands. No test gets the job's token, nor words such as CI. */
 const check = (...args) => quietly(() => new Promise((done, failed) => {
   const env = { ...forCheck(process.env), ORCHARD_IN_LANE: "1", PLAYWRIGHT_BROWSERS_PATH: path(homedir(), "Library/Caches/ms-playwright") };
@@ -62,13 +76,13 @@ async function play(share) {
     if (isBuild && isGood && share !== SHARES[0]) rmSync(tell);
     if (isGood) continue;
     process.exitCode = 1;
-    if (existsSync(tell) && !hasRoom(TOLD)) writeFileSync(tell, JSON.stringify({ ...read(tell), isFull: true }));
+    if (!hasRoom(TOLD)) for (const has of whole(tell)) writeFileSync(tell, JSON.stringify({ ...has, isFull: true }));
     if (isBuild) return;
   }
 }
 
 async function say() {
-  const files = (existsSync(TOLD) ? readdirSync(TOLD) : []).map(name => ({ isPlan: name.startsWith("plan-"), has: read(path(TOLD, name)) }));
+  const files = (existsSync(TOLD) ? readdirSync(TOLD) : []).flatMap(name => whole(path(TOLD, name)).map(has => ({ isPlan: name.startsWith("plan-"), has })));
   const plans = files.filter(one => one.isPlan).map(one => one.has), told = files.filter(one => !one.isPlan).map(one => one.has), began = Math.min(...plans.map(one => one.began));
   const { state, says, bad, untried, log } = result({ plan: plans[0], told, commit, seconds: plans.length > 0 ? (Date.now() - began) / 1000 : 0 });
   const text = [says, ...(untried.length > 0 ? ["Not tried there. If the change touches what one of these is about, play it on an owner's Mac:", ...untried.map(one => `  ${one}`)] : []), `Commit ${commit}`].join("\n");

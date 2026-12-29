@@ -86,7 +86,7 @@ test("a red one names its test, also beside a part that is missing or was cut", 
   lost.isStopped = true;
   Object.assign(lost.steps[0], { is: "FAIL", said: "it was cut" });
   Object.assign(stepOf(both, "lint"), { is: "FAIL", said: "error: failed to download `a`" });
-  assert.deepEqual(says(both), ["error", "No result: something did not arrive over the network, on GitHub's Macs"]);
+  assert.deepEqual(says(both), ["error", "No result: rust:2/3 was stopped, on GitHub's Macs"]);
   // A step without tests that failed in a part of its own did fail.
   Object.assign(stepOf(both, "lint"), { is: "FAIL", said: "error: it is wrong" });
   assert.deepEqual(says(both), ["failure", "Failed: Rust: lint, on GitHub's Macs"]);
@@ -105,6 +105,17 @@ test("a build that failed on any Mac is told, and one without room on the disk i
     assert.equal(says(its)[0], "failure", "some tests play a full disk");
     build.isFull = true;
     assert.deepEqual(says(its), ["error", "No result: the disk was full, on GitHub's Macs"], share);
+    // It excuses nothing on another Mac, not even a test that plays a full disk.
+    Object.assign(stepOf(its, "pages"), { ...FAILED, said: `No space left on device\n${FAILED.said}` });
+    assert.deepEqual(says(its), ["failure", "Failed: a_guard, on GitHub's Macs"], share);
+  }
+  // Two builds broke, and only one of them by the network.
+  for (const order of [[0, 1], [1, 0]]) {
+    const told = good().filter(one => !["build", "rust:1/3", "rust:2/3"].includes(one.part)), build = good().find(one => one.part === "build");
+    const both = ["error: failed to download `a`", "error: it does not compile"].map(said => ({ ...build, steps: [{ ...build.steps[0], is: "FAIL", said }] }));
+    const { state, bad } = end([...told, ...order.map(at => both[at])]);
+    assert.deepEqual([state, bad.map(one => one.said.includes("compile"))], ["failure", [true, false]]);
+    assert.deepEqual(says([...told, both[0]]), ["error", "No result: something did not arrive over the network, on GitHub's Macs"]);
   }
 });
 
@@ -145,12 +156,13 @@ test("each attempt only reads what it wrote itself, and no job of a change stand
 });
 
 /** Runs mac.mjs with a folder of its own, a `gh` that writes down what it is asked, and a check.mjs of the commit that does `check`. */
-function runs(args, { told = [], its = plan, check = "", gh = "", env = {} } = {}) {
+function runs(args, { told = [], its = plan, check = "", gh = "", env = {}, half } = {}) {
   const root = mkdtempSync(join(tmpdir(), "mac-")), at = name => join(root, name), read = name => existsSync(at(name)) ? readFileSync(at(name), "utf8") : "";
   try {
     for (const name of ["told", "bin", "scripts"]) mkdirSync(at(name));
     if (its) writeFileSync(at("told/plan-others.json"), JSON.stringify(its));
     for (const one of told) writeFileSync(at(`told/${one.part.replaceAll(/\W/g, "-")}.json`), JSON.stringify(one));
+    if (half) writeFileSync(at(`told/${half}`), '{"part": ');
     writeFileSync(at("bin/gh"), `#!/bin/sh\nfor one; do echo "$one"; done >> "${at("asked")}"\n${gh}\n`, { mode: 0o755 });
     writeFileSync(at("scripts/check.mjs"), `const fs = process.getBuiltinModule("node:fs"), args = process.argv.slice(2), value = flag => args[args.indexOf(flag) + 1];
 fs.appendFileSync("played", JSON.stringify({ args, env: Object.keys(process.env) }) + "\\n");
@@ -159,7 +171,7 @@ else fs.writeFileSync(value("--tell"), JSON.stringify({ part: value("--part") })
 ${check}\n`);
     const { status, stdout, stderr } = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: root, encoding: "utf8", timeout: 60_000,
       env: { PATH: [at("bin"), process.env.PATH].join(delimiter), HOME: root, COMMIT: SHA, RUNNER_TEMP: root, GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://github.test", GITHUB_RUN_ID: "100", GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GH_TOKEN: "secret", CI: "true", ...env } });
-    return { status, stdout, stderr, asked: read("asked").split("\n").slice(0, -1), small: read("told/small.json") && JSON.parse(read("told/small.json")), output: read("output"), summary: read("summary"), told: readdirSync(at("told")).sort(), plan: read("told/plan-others.json") && JSON.parse(read("told/plan-others.json")),
+    return { status, stdout, stderr, asked: read("asked").split("\n").slice(0, -1), small: read("told/small.json") && JSON.parse(read("told/small.json")), output: read("output"), summary: read("summary"), told: readdirSync(at("told")).sort(), plan: !half && read("told/plan-others.json") && JSON.parse(read("told/plan-others.json")),
       played: read("played").split("\n").filter(Boolean).map(line => JSON.parse(line)) };
   } finally {
     rmSync(root, { recursive: true });
@@ -177,6 +189,9 @@ test("the last job writes one status to exactly this commit, with its own addres
     assert.deepEqual([ended.status, ended.output, ended.asked[6]], [1, "said=yes\n", `state=${state}`]);
   }
   assert.equal(runs(["say"], { told: [], its: null }).asked[6], "state=error");
+  // A disk that was full can leave half a file, and that hides nothing that another Mac found.
+  for (const [half, state] of [["lint.json", "failure"], ["plan-others.json", "error"]]) assert.equal(runs(["say"], { told: red, half }).asked[6], `state=${state}`);
+  assert.match(runs(["say"], { told: good(), half: "lint.json" }).asked[8], /No result: lint is missing/);
   // What failed stands at the end of the log, however much the others said.
   Object.assign(stepOf(red, "rust:3/3"), { said: `${"x".repeat(300_000)}\n${stepOf(red, "rust:3/3").said}` });
   stepOf(red, "rust:1/3").said = stepOf(red, "rust:1/3").said.replace("\n\nfailures", "\nleft is not right\n\nfailures");
