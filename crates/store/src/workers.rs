@@ -220,7 +220,7 @@ impl Store {
     /// makes sure that none is missing. Here every one of them must still stand.
     ///
     /// Only this, [`Store::start_approved`], [`Store::resume`], [`Store::go_on`],
-    /// [`Store::replace`], the project's Lead and a thread make a worker.
+    /// [`Store::go_on_after_limit`], [`Store::replace`], the project's Lead and a thread make a worker.
     pub async fn start(
         &self,
         tap: Tap<'_>,
@@ -915,6 +915,7 @@ pub(crate) async fn hand_over(
         Asker::Owner => Trigger::OwnerRequest,
         Asker::Host => Trigger::Replacement,
         Asker::News => Trigger::Awaited,
+        Asker::Limit => Trigger::AfterLimit,
         Asker::Answer => Trigger::Answered,
         Asker::Approval => Trigger::ApprovedStart,
     };

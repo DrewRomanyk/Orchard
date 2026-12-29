@@ -149,6 +149,8 @@ export type Account = {
   kept?: KeptAnswer,
   /** Present if only its usage limit is in the way, so the owner may try anyway. */
   limit?: UsageLimit,
+  /** Absent for one that this Orchard was started without. */
+  atLimit?: LimitChoice,
   /**
    * The plugin that starts its agents. `reach` is then to be read before each start, and not
    * as a small note. Only what the owner approved or answered starts by itself.
@@ -265,6 +267,26 @@ export type AddBranch = {
   resultId: string,
   /** The name on the button: `branch` or `otherName` of the `Delivery` on screen. */
   branch: string,
+};
+
+/** The newest run of a phase ended at a limit for which the owner had chosen what follows. */
+export type AfterLimit = {
+  /** Of that run. `AskAtLimit` sends it back. */
+  generation: number,
+  next: NextAtLimit,
+  step: LimitStep,
+  /** Where it goes on. */
+  accountId: string,
+  /** Nobody said when a limit resets that it waits for, so `at` is only the earliest moment. */
+  guessed: boolean,
+  /** What the next run asks for. Absent if that is nothing. */
+  asks?: Asks,
+  /** Not before this moment, only for `goes_on`. Absent if it waits for no time. */
+  at?: string,
+  /** Only for `asks`, a sentence. */
+  says?: string,
+  /** As in `StartsItself`. */
+  stuck?: string,
 };
 
 /** How often a rule asks once more after a failure. */
@@ -716,6 +738,13 @@ export type ArtifactSummary = {
   why?: string,
   /** Since when nobody can read it. */
   whySince?: string,
+};
+
+/** The owner is asked after this run, whatever they chose for the limit of its account. */
+export type AskAtLimit = {
+  requestId: string,
+  /** `AfterLimit.generation` on screen. */
+  generation: number,
 };
 
 /** Nothing of this starts by itself any more. */
@@ -1725,6 +1754,8 @@ export type GoesOnThen = {
   phaseId: string,
   name: string,
   accountId: string,
+  /** True for one that ended at a limit. The others waited for news of something outside. */
+  afterLimit?: boolean,
   /** Why it does not go on at once. */
   detail?: string,
 };
@@ -2475,6 +2506,49 @@ export type LetRuleCount = {
   rule: number,
 };
 
+export type LimitBackup = {
+  accountId: string,
+  /** Nothing goes on by itself there. The owner taps. */
+  taps: boolean,
+  /** Why it cannot be one, in a sentence. */
+  whyNot?: string,
+};
+
+/**
+ * What the owner chose for the moment when a run on a task ends at the limit of this account. Without
+ * a choice that holds nothing follows, and they are asked.
+ */
+export type LimitChoice = {
+  /** Of the newest one, or 0. `SetAtLimit` sends it back with `holds`. */
+  number: number,
+  /**
+   * It ends if one of its accounts, who is signed in there or the named model changes, and it never
+   * comes back.
+   */
+  holds: boolean,
+  /** Every other account. None if `locked`. */
+  backups: Array<LimitBackup>,
+  /** Why the owner can choose nothing here, in a sentence. */
+  locked?: string,
+  step?: LimitStep,
+  /** Where it goes on: the account itself, or the backup. */
+  accountId?: string,
+  /** The model that they named for it. */
+  asks?: Asks,
+  at?: string,
+  /** Why it counts no more, in a sentence. Absent if they took it back. */
+  ended?: string,
+};
+
+/**
+ * What follows when a run on a task ended at the limit of its account.
+ * - `reset`: the same agent goes on when the limit starts again.
+ * - `lighter`: it goes on at once with another model of the same account.
+ * - `backup`: it goes on at once on another account. A new agent begins there, with the brief and
+ * what was saved.
+ */
+export type LimitStep = "reset" | "lighter" | "backup";
+
 /**
  * What a line of the inbox is about, and whose ID it has. `list` and `lead` have the project's,
  * and `draft` the number of the draft.
@@ -2806,6 +2880,13 @@ export type NewsLine = {
  */
 export type NewsState = "held" | "waiting" | "given" | "settled" | "dismissed";
 
+/**
+ * - `goes_on`: by itself, as soon as nothing is in the way of it.
+ * - `taps`: the owner starts it at the account that they chose for this.
+ * - `asks`: the owner decides, whatever they chose. `says` has the reason.
+ */
+export type NextAtLimit = "goes_on" | "taps" | "asks";
+
 export type NextTry = {
   is: TryStep,
   /** In a sentence. For `owner` it says why Orchard does not try again. */
@@ -3106,6 +3187,15 @@ export type Phase = {
   newerBase?: string,
   /** Absent if no answer lets it go on by itself, and once it did. */
   goesOn?: GoesOn,
+  /** Absent as well once another run began, or if the phase waits for something else. */
+  afterLimit?: AfterLimit,
+  /**
+   * When the limit resets that its last run ended at. Until then Orchard does not ask the owner
+   * to go on, but they can.
+   */
+  asksAt?: string,
+  /** Present if that limit has reset since, and only the owner lets it go on. */
+  limitIsOver?: boolean,
   /** Absent if Orchard never sent it back and does not consider that now. */
   tries?: Tries,
   run?: Run,
@@ -4150,6 +4240,8 @@ export type Run = {
   lastSign?: string,
   endedAt?: string,
   ending?: Ending,
+  /** True for one that failed only because its account was at its usage limit. */
+  atLimit?: boolean,
   /** One line, such as "The usage limit is reached until 23:08." */
   detail?: string,
   /** Edits it left after its last save, kept apart. Read them with `changes?of=<ref>`. */
@@ -4506,6 +4598,16 @@ export type SetAgent = {
 export type SetAside = {
   ref: string,
   files: number,
+};
+
+/** What follows at the limit of an account. It counts for runs that end after this tap. */
+export type SetAtLimit = {
+  requestId: string,
+  /** `LimitChoice.number` and `holds` on screen. */
+  number: number,
+  holds: boolean,
+  /** Absent if the owner wants to be asked. */
+  then?: ThenAtLimit,
 };
 
 export type SetBudget = {
@@ -5147,6 +5249,18 @@ export type TheirFile = {
   steers: boolean,
 };
 
+export type ThenAtLimit = {
+  step: LimitStep,
+  /** Where it goes on: the account itself, or the backup. */
+  accountId: string,
+  /** The full name of the model. A lighter one has to be named. */
+  asks?: Asks,
+  /** `Account.signed_in` on screen, of the account that has the limit. */
+  signedIn?: string,
+  /** The same of `account_id`. */
+  theirs?: string,
+};
+
 /**
  * The owner writes, an agent answers, and it goes on. It belongs to no project, and its agent
  * sees none. Only the owner's tap starts a run in it, and each run reads the talk anew.
@@ -5735,12 +5849,13 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", optional: "LineOptional" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
-  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", risk: "Risk", lost: "LostRun", byUse: "PaidByUse" },
+  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", atLimit: "LimitChoice", risk: "Risk", lost: "LostRun", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue" },
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],
   ActionRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit", again: "Again" },
   ActionState: ["asks", "declined", "outdated", "running", "asked", "did", "refused", "unsure", "did_not"],
+  AfterLimit: { next: "NextAtLimit", step: "LimitStep", asks: "Asks" },
   Agent: { asks: "Asks" },
   AgentDoes: ["command", "read", "edit", "search", "call", "plan", "helper", "thought", "other"],
   AgentStep: { does: "AgentDoes", state: "AgentStepState", edits: "AgentEdit", plan: "AgentTodo" },
@@ -5854,6 +5969,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LeavePullRequest: { shown: "SendingShown" },
   LeftOf: { pace: "Pace" },
   LetMove: { rollouts: "ReadPlan" },
+  LimitChoice: { backups: "LimitBackup", step: "LimitStep", asks: "Asks" },
+  LimitStep: ["reset", "lighter", "backup"],
   LineOf: ["item", "initiative", "list", "lead", "thread", "draft"],
   LineOptional: { chosen: "ChosenOptional" },
   LineStart: { kind: "AccountKind", asks: "Asks" },
@@ -5870,6 +5987,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   NewProject: { checks: "CheckCommand", howToTry: "HowToTry" },
   NewWait: { step: "StepKind", until: "Point" },
   NewsState: ["held", "waiting", "given", "settled", "dismissed"],
+  NextAtLimit: ["goes_on", "taps", "asks"],
   NextTry: { is: "TryStep" },
   NotPassed: { state: "CheckState" },
   NumberIs: ["good", "between", "crossed", "unknown"],
@@ -5886,7 +6004,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PartKind: ["extension", "kind", "connector", "runner"],
   PauseProject: { stops: "SeenWorker" },
   Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
-  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
+  Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", afterLimit: "AfterLimit", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],
@@ -5948,6 +6066,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SentPullRequest: { shown: "SendingShown", state: "SendingState", left: "LeftBranch", becomes: "Becomes", stands: "Stands" },
   SetAccepts: { phases: "AcceptBy", was: "SeenSetting" },
   SetAgent: { agent: "Agent", was: "Agent" },
+  SetAtLimit: { then: "ThenAtLimit" },
   SetBudget: { budget: "BudgetChoice", was: "Budget" },
   SetHowToTry: { howToTry: "HowToTry", was: "HowToTry" },
   SetIdentity: { identity: "ProjectIdentity", was: "ProjectIdentity" },
@@ -5986,6 +6105,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TaskStage: ["open", "on_its_way", "done", "dropped"],
   TaskSummary: { phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TheirFile: { was: "FileWas", holds: "FileHolds" },
+  ThenAtLimit: { step: "LimitStep", asks: "Asks" },
   Thread: { status: "LeadStatus", place: "ThreadPlace", run: "Run", became: "Became", handedTo: "HandedTo", reads: "FolderRead" },
   ThreadMessage: { from: "Speaker", state: "TalkState", fate: "Fate", read: "ReadAt" },
   ThreadPlace: ["yours", "working", "snoozed", "settled"],
