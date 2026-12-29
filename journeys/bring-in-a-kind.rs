@@ -259,7 +259,8 @@ fn what_is_no_kind_or_not_orchards_to_replace_is_refused() {
 #[test]
 fn what_the_owner_puts_beside_the_copies_of_a_kind_stays() {
     let mine = Mine::new();
-    let host = Orchard::start(&mine.outside.place);
+    let (program, says) = mine.outside.place.program_that_writes_down_what_it_says();
+    let host = Orchard::start_with(&program, &mine.outside.place, &[]);
     host.tap(KINDS, &mine.named());
     let place = mine.copies()[0].parent().unwrap().to_owned();
     let owners = [place.join("photos-2026"), place.join("0".repeat(63))];
@@ -295,6 +296,12 @@ fn what_the_owner_puts_beside_the_copies_of_a_kind_stays() {
     host.tap(&format!("{KIND}/take-out"), &out(&shown(&host)));
     until("its folder is deleted", || (!place.exists()).then_some(()));
     host.stop();
+    let says = fs::read_to_string(&says).unwrap();
+    for one in &owners {
+        let named = format!("Orchard does not know {}, so it stays.", one.display());
+        assert!(says.contains(&named), "{says}");
+    }
+    assert!(!says.contains("copies.new"), "{says}");
 }
 
 /// Until all of it is there, the files are somebody else's, and a list among them is not Orchard's.

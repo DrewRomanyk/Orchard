@@ -97,15 +97,7 @@ impl World {
 
     /// What it writes on standard error. It is closed again once it certainly cleaned up.
     fn says_while_it_starts(&self, more: &[(&str, &str)]) -> String {
-        let (real, says) = (own(env!("CARGO_BIN_EXE_orchard")), self.place.path("says"));
-        let program = self.place.path("orchard-that-writes-down-what-it-says");
-        let script = format!(
-            "#!/bin/sh\nexec '{}' \"$@\" 2>'{}'\n",
-            real.display(),
-            says.display()
-        );
-        fs::write(&program, script).unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        let (program, says) = self.place.program_that_writes_down_what_it_says();
         let limits = at_once();
         let mut all = vec![("ORCHARD_LIMITS", &*limits)];
         all.extend(more);
@@ -1188,7 +1180,7 @@ fn what_the_owner_puts_into_orchards_own_folders_stays_and_is_named() {
         "checks/2024-05-01",
         "checks/18a5b6c7d8e9f012-notes",
         "private/projects/trial-by-hand",
-        "private/projects/trial-7.git",
+        "private/projects/trial-07.git",
         "private/projects/photos.git",
         "private/projects/.photos.git.12-0.old",
         "private/tool-logs/tax-2023.log",
@@ -1251,6 +1243,39 @@ fn what_the_owner_puts_into_orchards_own_folders_stays_and_is_named() {
         let named = says.matches("Orchard does not know").count();
         assert_eq!(named, owners.len(), "{says}");
     }
+}
+
+/// To name what is strange is only a word to the owner, so what goes wrong there stops nothing and names nothing.
+#[test]
+fn a_log_that_nobody_can_look_up_is_not_taken_for_the_owners() {
+    let mut world = World::new(PLENTY);
+    let host = world.host();
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    let done = host.until_status(&task, BUILD, "result");
+    let phase = text(&phase(&done, BUILD)["id"]).to_owned();
+    until("its folders go", || world.made().is_empty());
+    world.stop();
+    let folder = world.data("private/tool-logs");
+    let log = folder.join(format!("{phase}-1.log"));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&log, "Why").unwrap();
+
+    // Others can open it, such as after a backup was put back.
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    let says = world.says_while_it_starts(&[]);
+    assert!(says.contains("Old logs of tools stay"), "{says}");
+    assert!(!says.contains("does not know"), "{says}");
+
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    world.place.sql(&format!(
+        "UPDATE runs SET asked_effort=CAST(x'ff' AS TEXT) WHERE phase='{phase}'"
+    ));
+    let says = world.says_while_it_starts(&[]);
+    let not_known = format!("Nobody can tell whose {} is", log.display());
+    assert!(says.contains(&not_known), "{says}");
+    assert!(!says.contains("does not know"), "{says}");
+    assert!(log.exists());
 }
 
 /// Its runs are in no table any more, only in the note of what still has to go. So they are not the owner's.

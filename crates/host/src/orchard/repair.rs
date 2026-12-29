@@ -65,7 +65,7 @@ impl Orchard {
             }
         }
         if deleted.is_some() {
-            strangers.extend(self.strange_tool_logs(not_removed).await?);
+            strangers.extend(self.strange_tool_logs(not_removed).await);
         }
         strangers
             .iter()
