@@ -560,32 +560,39 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     const first = await step("run", cutAfter), second = await step("say");
     assert.equal(existsSync(join(repo, "owned")), false);
     const [flags, secrets, temporary] = read("asked").split("\n");
-    assert.deepEqual([flags, secrets], [`--verbose --quick ${ORIGINS} --browser`, ""]);
+    assert.deepEqual([flags, secrets], [`--verbose --quick ${ORIGINS} --browser --write ${temporary}/result.json`, ""]);
     assert(temporary.includes("orchard-from-github-") && !existsSync(temporary), "What the check put into its own folder is gone");
-    // It says the result once, and otherwise only reads the issues.
-    const [status, ...others] = read("said").split("== the end\n").slice(0, -1);
+    // It says the result once and which tests failed, and otherwise only reads the issues.
+    const [status, ...more] = read("said").split("== the end\n").slice(0, -1), isList = one => one.startsWith("api\nrepos/a/b/check-runs\n"), others = more.filter(one => !isList(one));
     assert.deepEqual(others.map(one => one.split("\n").slice(0, 2)), [["api", "repos/{owner}/{repo}/issues?labels=chance&state=all&per_page=100"]]);
-    return { first, second, status, summary: read("summary"), left: read("home/left") };
+    return { first, second, status, lists: more.filter(isList), summary: read("summary"), left: read("home/left") };
   });
 
   test("a check that passed says so at the commit", async () => {
-    const { second, status, summary } = await job(`cat <<'END'\n${quick([GOOD])}\nEND`);
+    const { second, status, summary, lists } = await job(`cat <<'END'\n${quick([GOOD])}\nEND`);
+    assert.deepEqual(lists, []);
     assert.equal(second.code, 0, second.said);
     assert.match(status, /^api\nrepos\/a\/b\/statuses\/\w{40}\n[\s\S]*context=Linux\n-f\nstate=success\n-f\ndescription=Passed the quick check/);
     assert.match(summary, /The Mac's part/);
   });
   test("a check that failed says which test, and ends badly", async () => {
-    const { first, second, status, summary } = await job(`cat <<'END'\n${quick([BAD]).replace("left is not right", "left is not right\n::error::x")}\nEND\nmkdir -p "$TMPDIR/closed/inside"; chmod 0 "$TMPDIR/closed"; exit 1`);
+    const { first, second, status, summary, lists } = await job(`cat <<'END'\n${quick([BAD]).replace("left is not right", "left is not right\n::error::x")}\nEND\nmkdir -p "$TMPDIR/closed/inside"; chmod 0 "$TMPDIR/closed"; exit 1`);
     assert.deepEqual([first.code, second.code], [0, 1]);
     assert.match(status, /state=failure\n-f\ndescription=Failed: Rust: the tests\n/);
     assert.match(summary, /failed: one::breaks/);
+    // It ended before it could say which tests these are.
+    assert.equal(lists.length, 1);
+    assert.match(lists[0], /<!-- failed \{"tests":\[\],"unnamed":\["a check that ended before it could name them"\]\} -->/);
+    const named = await job(`cat <<'END'\n${quick([BAD])}\nEND\necho '{"unnamed":["Web"],"again":[{"file":"a.rs","name":"breaks","step":"Rust","first":"x"}]}' > "$TMPDIR/result.json"; exit 1`);
+    assert.match(named.lists.join(), /name=Failed tests\n[^]*<!-- failed \{"tests":\[\{"file":"a\.rs","name":"breaks","step":"Rust","first":"x"\}\],"unnamed":\["Web"\]\} -->/);
     // The runner takes no order from a test.
     assert.match(second.said, /^::stop-commands::(\S+)\n[\s\S]*\n::error::x\n[\s\S]*\n::\1::\n$/);
   });
   test("a check that a newer one of its branch replaced has no result, also if it says that it passed", async () => {
-    const { second, status } = await job(`cat <<'END'\n${quick([GOOD])}\nEND\necho '{"own":"another","commit":"${"2".repeat(40)}"}' > "$(ls $HOME/.cache/orchard/lane/branch-*.json)"; sleep 30`);
+    const { second, status, lists } = await job(`cat <<'END'\n${quick([GOOD])}\nEND\necho '{"own":"another","commit":"${"2".repeat(40)}"}' > "$(ls $HOME/.cache/orchard/lane/branch-*.json)"; sleep 30`);
     assert.equal(second.code, 1);
     assert.match(status, /state=error\n-f\ndescription=No result: a newer check/);
+    assert.deepEqual(lists, [], "no result is no failure");
   });
   test("a check that GitHub stops has no result, and leaves nothing that runs", async () => {
     const { second, status, left } = await job(`cat <<'END'\n${quick([GOOD])}\nEND\nsleep 97 & echo $! > "$HOME/left"; echo $$ > "$HOME/../runs"; wait`, { cutAfter: "runs" });
