@@ -134,6 +134,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/accounts/:id/left            WhatIsLeft  What is left of its limits. Asks its tool at most once a minute, which takes some seconds.
  * GET    /api/favorites                  Favorite[]  The models that the owner marked, in that order
  * POST   /api/accounts/:id/favorite SetFavorite → Favorite[]  Marks a model or takes the mark away. It permits nothing
+ * GET    /api/accounts/:id/budget          Allowing    What the next one would let start now, if it allows the account without a limit
  * POST   /api/accounts/:id/budget SetBudget → Account
  * POST   /api/accounts/:id/starts SetStarts → Account   Only one that is paid by use
  * POST   /api/accounts/:id/at-limit SetAtLimit → Account   What follows once a run on a task ended at its limit

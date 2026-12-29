@@ -303,6 +303,7 @@ impl OwnerDesk for Desk {
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
         read pausing(project: &str) -> Pausing = samples::pausing();
+        read allowing(account: &str) -> Allowing = samples::allowing();
         read archiving(project: &str) -> Archiving = samples::archiving();
 
         tap take_out_kind(TakeOutKind) -> Kinds = samples::kinds();

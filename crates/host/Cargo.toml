@@ -125,6 +125,10 @@ name = "make-a-kind-yours"
 path = "../../journeys/make-a-kind-yours.rs"
 
 [[test]]
+name = "interrupt-and-go-on"
+path = "../../journeys/interrupt-and-go-on.rs"
+
+[[test]]
 name = "kinds-that-come-along"
 path = "../../journeys/kinds-that-come-along.rs"
 

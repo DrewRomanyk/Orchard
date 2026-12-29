@@ -20,6 +20,7 @@ mod home;
 mod host;
 mod identities;
 mod initiatives;
+mod interrupts;
 mod kinds;
 mod lead_accepts;
 mod lead_marks;
@@ -97,6 +98,7 @@ pub use host::{
 };
 pub use identities::Identity;
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
+pub use interrupts::{EditsTo, Interrupt, InterruptView, Interrupted, Interrupting, Over, Until};
 pub use kinds::{ChosenPerson, KindYes};
 pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use lead_marks::{Mark, MarkKind, MarkedLead};
@@ -127,7 +129,7 @@ pub use results::{
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{
     AtPlace, FlagBefore, FlagMove, Looked, MayMove, MoveView, RolloutEnd, RolloutTap, RolloutView,
-    Way, asks,
+    RolloutsOf, Way, asks,
 };
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{

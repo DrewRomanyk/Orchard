@@ -764,6 +764,52 @@ fn edits_that_find_no_room_are_kept_a_little_later() {
     }
 }
 
+/// What the agent built took the last room. Nobody has to clear anything: that goes, and then its edits
+/// have room.
+#[test]
+fn a_run_that_filled_the_disk_frees_it_by_itself() {
+    let world = World::new(PLENTY);
+    let host = world.host();
+    // Nothing can be written as long as what was built is there.
+    world.place.before_git(&format!(
+        "if [ -n \"$(ls '{}'/*/built/large 2>/dev/null)\" ]; then for one in \"$@\"; do case $one in \
+         read-tree|add|hash-object|write-tree|commit-tree) echo 'fatal: write error: No space left on \
+         device' >&2; exit 128;; esac; done; fi",
+        world.data("work").display()
+    ));
+    let script = "call get_brief {}\nwrite .gitignore built/\nwrite only-here.txt Valuable.\n\
+        write built/large Compiled.\nfinish\n";
+    world.place.script("implement", script);
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    let one = || phase(&host.task(&task), BUILD).clone();
+    until("its edits are kept", || {
+        one()["run"]["setAside"]["files"] == 2
+    });
+    until("the folder goes", || world.made().is_empty());
+    assert!(all(&world.data("kept")).is_empty());
+}
+
+/// Its folder stays, because no save can hold the repository in it. What was built there does not.
+#[test]
+fn a_kept_folder_has_nothing_that_was_only_built() {
+    let world = World::new(PLENTY);
+    let host = world.host();
+    let script = "call get_brief {}\nwrite .gitignore built/\nrun git init --quiet inner\n\
+        write inner/only-here.txt Valuable.\nwrite built/large Compiled.\nfinish\n";
+    world.place.script("implement", script);
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    until("it is kept", || !all(&world.data("kept")).is_empty());
+    let kept = all(&world.data("kept")).remove(0);
+    assert!(kept.join("inner/only-here.txt").is_file());
+    assert!(!kept.join("built/large").exists());
+    let log = || host.log_text(phase(&host.task(&task), BUILD));
+    until("the log says so", || {
+        log().contains("Files that the project ignores can be missing there.")
+    });
+}
+
 /// Room would not change what a rule says no to, so the owner hears the reason and where the folder is.
 #[test]
 fn edits_that_a_rule_refuses_do_not_wait_for_room() {

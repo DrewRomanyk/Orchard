@@ -21,7 +21,7 @@ import { useClock, useSettings } from "../ui/settings.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { lastDay, laterFrom, MORNING, timeOn, TIMES } from "../ui/snooze.ts";
 import { useChange, useDemo, useDraft, useHost, useRead, useSending, useStatus, useUnsure } from "../ui/use.ts";
-import { accountName, clockOnly, tooLong } from "../ui/words.ts";
+import { accountName, clockOnly, isGoingOn, tooLong } from "../ui/words.ts";
 import { NotListed } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { chosenAccount, notReady } from "./facts.ts";
@@ -217,7 +217,7 @@ function Tools({ thread, newest }: { thread: Thread; newest: number }) {
   const [sign, menu] = [useRef<HTMLButtonElement>(null), useRef<HTMLButtonElement>(null)];
   const { busy, put } = usePutAway(thread, newest, "thread-tools");
   // Its answer would only bring the thread back.
-  const works = status === "working";
+  const works = status === "working" || isGoingOn(thread.run);
   const settled = place === "settled";
   const settle = settled ? "Take it back" : "Settle";
   const snoozes = place === "snoozed" ? "Snoozed" : "Snooze";

@@ -163,9 +163,10 @@ export function AgentLine({ does, accounts, of, whyNot, phase, alone = false }: 
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="font-semibold">{does}:</span>
+        {/* On a phone it stands behind the button, beside who pays. Before it, it would take a line of its own and push the button down. */}
+        <span className="font-semibold max-sm:order-1">{does}<span className="max-sm:hidden">:</span></span>
         <ModelPicker accounts={accounts} chosen={agent} onPick={pick} whyNot={whyNot} alone={alone} keeps={keepsUnknown} {...(same && { others: [same] })} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
-        {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}
+        {account && <span className="text-sm text-muted-foreground max-sm:order-2"><PaidBy account={account} /></span>}
       </div>
       {account && <NotListed account={account} asks={agent?.asks} alone={alone} />}
       {account && takes && <IfNew account={account} asks={takes.asks} goesOn={goesOn} />}

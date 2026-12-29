@@ -90,6 +90,89 @@ test("the owner's words go beside the draft, and are not those for another task"
   await expect(wish(page)).toHaveValue("Ring only by day");
 });
 
+test("a draft without words can interrupt the Lead at work", async ({ page, orchard }) => {
+  leave(orchard.mock, { projectId: "prj-orchard" });
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  await expect(chip(page)).toBeVisible();
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  orchard.mock.nextIn("prj-orchard");
+  await expect(page.getByText("You chose Interrupt for another run.")).toBeVisible();
+  await page.getByRole("button", { name: "Interrupt this one" }).click();
+  await send(page).click();
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=/);
+  const [sent, ...more] = sentTo(orchard, "/api/projects/prj-orchard/lead/messages");
+  expect(more).toEqual([]);
+  expect(sent).toMatchObject({ draft: 1, interrupt: true });
+  expect(sent).not.toHaveProperty("text");
+});
+
+test("what the owner chose for their words goes with them when they take the draft out", async ({ page, orchard }) => {
+  leave(orchard.mock, { projectId: "prj-orchard" });
+  const chosen = (name: string) => expect(page.getByRole("radio", { name })).toBeChecked();
+  const kept = () => page.evaluate(() => Object.keys(localStorage).filter((name) => name.endsWith(" way")).map((name) => name.replace(/^.*words\.1 /, "")));
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  await wish(page).fill("Stop, this first");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await page.getByRole("button", { name: "Do not send the draft" }).click();
+  await expect(chip(page)).toHaveCount(0);
+  await expect(wish(page)).toHaveValue("Stop, this first");
+  await chosen("Interrupt");
+  expect(await kept()).toEqual(["new task way"]);
+  // Without words of theirs there is nothing that it could go with.
+  await wish(page).fill("");
+  await page.getByRole("radio", { name: "Queue" }).check();
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new?draft=1`);
+  await expect(chip(page)).toBeVisible();
+  await chosen("Queue");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await page.getByRole("button", { name: "Do not send the draft" }).click();
+  await expect(chip(page)).toHaveCount(0);
+  await chosen("Queue");
+  expect(await kept()).toEqual([]);
+});
+
+test("a choice does not outlive a draft that somebody else used", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  leave(mock, { projectId: "prj-orchard" });
+  const kept = () => page.evaluate(() => Object.keys(localStorage).filter((name) => name.endsWith(" way")).length);
+  const used = () => { mock.world.drafts = []; mock.changed(); };
+  await orchard.open("projects/prj-orchard/new?draft=1");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  expect(await kept()).toBe(1);
+  used();
+  await expect(page.locator("h1")).toHaveText("This draft is not here any more");
+  await expect.poll(kept).toBe(0);
+
+  leave(mock, { projectId: "prj-orchard", number: 2 });
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new?draft=2`);
+  await wish(page).fill("Stop, this first");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  used();
+  await expect(chip(page)).toContainText("which is not here any more");
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(page.locator("h1")).toHaveText("Home");
+  await page.goBack();
+  await page.getByRole("button", { name: "Throw it away" }).click();
+  await expect.poll(kept).toBe(0);
+});
+
+test("a choice that an earlier version kept is asked about, because nobody knows for which run it was", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/new");
+  await wish(page).fill("Stop, this first");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await page.evaluate(() => {
+    const name = Object.keys(localStorage).find((name) => name.endsWith(" way"))!;
+    localStorage.setItem(name, JSON.stringify({ ...JSON.parse(localStorage.getItem(name)!), value: "interrupt" }));
+  });
+  await page.reload();
+  await expect(wish(page)).toHaveValue("Stop, this first");
+  await expect(page.getByText("You chose Interrupt for another run.")).toBeVisible();
+  await page.getByRole("button", { name: "Interrupt this one" }).click();
+  await send(page).click();
+  await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=/);
+  expect(sentTo(orchard, "/api/projects/prj-orchard/lead/messages")).toEqual([expect.objectContaining({ text: "Stop, this first", interrupt: true })]);
+});
+
 test("the key that sends also sends a draft without words", async ({ page, orchard }) => {
   test.skip(test.info().project.name === "phone", "A finger types a new line.");
   leave(orchard.mock, { projectId: "prj-pack" });

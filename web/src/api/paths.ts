@@ -49,6 +49,8 @@ export const read = {
   models: (id: T.Id) => `${account(id)}/models` as Read<T.Models>,
   left: (id: T.Id) => `${account(id)}/left` as Read<T.WhatIsLeft>,
   leftRuns: leftRuns as Read<T.LeftRun[]>,
+  /** What allowing it without a limit would let start now. */
+  allowing: (id: T.Id) => `${account(id)}/budget` as Read<T.Allowing>,
   /** The connected tools, oldest first. */
   readers: readers as Read<T.Reader[]>,
   /** What they wrote down for the owner, oldest first. */

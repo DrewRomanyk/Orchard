@@ -5,6 +5,7 @@ use crate::{
     Store,
     beforehand::started_for,
     commands::{Refusal, Tap, Tapped, Touches},
+    interrupts::{self, Over},
     leads::{Which, hand_up},
     limits,
     values::{PhaseFacts, first, json, one_line},
@@ -234,7 +235,10 @@ impl Store {
             phase: phase.into(),
             generation,
         };
-        if !stop_by_owner(&mut tx, &worker).await? {
+        // One that the owner interrupted has stopped already, and only its going on is left to stop.
+        if !stop_by_owner(&mut tx, &worker).await?
+            && !interrupts::end(&mut tx, &worker, Over::Stopped, "").await?
+        {
             return Ok(Refusal::Outdated.into());
         }
         tap.record(&mut tx, &what, phase, facts.is_for.project())
@@ -449,7 +453,10 @@ async fn close_run_for(
     let facts = PhaseFacts::read(tx, &worker.space, &worker.phase).await?;
     // The end of an older run says nothing about questions the next Lead has.
     let newest = facts.filter(|facts| facts.generation == worker.generation);
-    if let Some(RunFor::Lead { project }) = newest.map(|facts| facts.is_for) {
+    if let Some(RunFor::Lead { project }) = newest.map(|facts| facts.is_for)
+        // The same Lead goes on with them in a moment, or whoever ends that hands them up.
+        && !interrupts::waits(tx, &worker.space, &worker.phase).await?
+    {
         // A normal end leaves the questions that came by themselves meanwhile for the next run.
         let which = match ending {
             Ending::Finished => Which::Its,

@@ -124,7 +124,7 @@ if (process.argv.includes("--with-input")) {
   git("init", "--quiet");
   git("add", ".");
   git("commit", "--quiet", "-m", "Begin");
-  git("update-ref", `refs/remotes/${ORIGINS}`, "HEAD");
+  git("update-ref", ORIGINS, "HEAD");
   write("event.json", JSON.stringify(ofPull("x")));
   write("bin/gh", `#!/bin/sh\nprintf '%s\\n' "$@" >> "${root}/said"\n`);
   mkdirSync(join(root, "temp"));
@@ -231,14 +231,14 @@ test("next gets the whole and a pull request the quick check, with all of an are
   for (const name of ["web/new", "train/$(id)", "train/one --whole", "train/--whole", "a\ntrain/one"]) {
     assert.deepEqual(choose(ofPull(name)), { branch: name, runs: "the quick check", flags: ["--quick", ORIGINS, "--browser"] });
   }
-  for (const [ref, is] of [["next", "origin/next"], ["main", "origin/main"], ["--whole", ORIGINS], [undefined, ORIGINS]]) assert.equal(choose({ ...PRIVATE, pull_request: { ...ofPull("x").pull_request, base: { ref } } }).flags[1], is);
+  for (const [ref, is] of [["next", "refs/remotes/origin/next"], ["main", "refs/remotes/origin/main"], ["--whole", ORIGINS], [undefined, ORIGINS]]) assert.equal(choose({ ...PRIVATE, pull_request: { ...ofPull("x").pull_request, base: { ref } } }).flags[1], is);
 });
 
 test("only trunk.mjs says what every change merges into, and the workflow begins for that one", () => {
   const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8"), named = event => new RegExp(`^ {2}${event}:\\n {4}branches: \\[(.+)\\]$`, "m").exec(text)[1].split(", ");
   // `next` was the one of the repository before this.
   for (const event of ["pull_request", "push"]) assert.deepEqual(named(event), ["next", TRUNK], event);
-  assert(text.includes(` +refs/heads/${TRUNK}:refs/remotes/${ORIGINS} `));
+  assert(text.includes(` +refs/heads/${TRUNK}:${ORIGINS} `));
   const others = execFileSync("git", ["ls-files", "scripts/*.mjs"], { cwd: ROOT, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(ROOT, file)) && !/\.test\.mjs$|\/trunk\.mjs$/.test(file));
   assert(others.length > 20);
   assert.deepEqual(others.filter(file => /origin\/(next|main)\b|heads\/(next|main)\b/.test(readFileSync(join(ROOT, file), "utf8").replaceAll(/^\s*\/\/.*$/gm, ""))), []);
@@ -581,7 +581,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     git("init", "--quiet");
     git("add", ".");
     git("commit", "--quiet", "-m", "Begin");
-    git("update-ref", `refs/remotes/${ORIGINS}`, "HEAD");
+    git("update-ref", ORIGINS, "HEAD");
     write("event.json", JSON.stringify(ofPull(branch)));
     write("bin/gh", `#!/bin/sh\n{ printf '%s\\n' "$@"; echo "== the end"; } >> "${root}/said"\n`);
     write("bin/mise", `#!/bin/bash\ncase "$*" in *check.mjs*) shift 4; printf '%s\\n' "$*" "$GH_TOKEN$GITHUB_SHA$CI$RUNNER_TEMP" "$TMPDIR" > "${root}/asked"; . "${root}/check" ;; esac\n`);

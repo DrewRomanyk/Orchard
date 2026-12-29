@@ -22,6 +22,10 @@
     "endedAt": "2026-12-21T22:20:00Z",
     "ending": "finished",
     "generation": 2,
+    "interrupted": {
+      "goesOn": false,
+      "why": "You stopped it."
+    },
     "kept": "/Users/drew/Orchard/kept/p-1",
     "models": [
       {
@@ -34,7 +38,8 @@
     "revision": 1,
     "setAside": {
       "files": 2,
-      "ref": "refs/orchard/aside/p/1"
+      "ref": "refs/orchard/aside/p/1",
+      "takenBy": 2
     },
     "startedAt": "2026-12-21T22:20:00Z"
   },
@@ -46,6 +51,10 @@
     "endedAt": "2026-12-21T22:20:00Z",
     "ending": "asked",
     "generation": 2,
+    "interrupted": {
+      "goesOn": false,
+      "why": "You stopped it."
+    },
     "kept": "/Users/drew/Orchard/kept/p-1",
     "models": [
       {
@@ -58,7 +67,8 @@
     "revision": 1,
     "setAside": {
       "files": 2,
-      "ref": "refs/orchard/aside/p/1"
+      "ref": "refs/orchard/aside/p/1",
+      "takenBy": 2
     },
     "startedAt": "2026-12-21T22:20:00Z"
   },
@@ -70,6 +80,10 @@
     "endedAt": "2026-12-21T22:20:00Z",
     "ending": "stopped",
     "generation": 2,
+    "interrupted": {
+      "goesOn": false,
+      "why": "You stopped it."
+    },
     "kept": "/Users/drew/Orchard/kept/p-1",
     "models": [
       {
@@ -82,7 +96,8 @@
     "revision": 1,
     "setAside": {
       "files": 2,
-      "ref": "refs/orchard/aside/p/1"
+      "ref": "refs/orchard/aside/p/1",
+      "takenBy": 2
     },
     "startedAt": "2026-12-21T22:20:00Z"
   },
@@ -94,6 +109,10 @@
     "endedAt": "2026-12-21T22:20:00Z",
     "ending": "failed",
     "generation": 2,
+    "interrupted": {
+      "goesOn": false,
+      "why": "You stopped it."
+    },
     "kept": "/Users/drew/Orchard/kept/p-1",
     "models": [
       {
@@ -106,7 +125,8 @@
     "revision": 1,
     "setAside": {
       "files": 2,
-      "ref": "refs/orchard/aside/p/1"
+      "ref": "refs/orchard/aside/p/1",
+      "takenBy": 2
     },
     "startedAt": "2026-12-21T22:20:00Z"
   },
@@ -118,6 +138,10 @@
     "endedAt": "2026-12-21T22:20:00Z",
     "ending": "lost",
     "generation": 2,
+    "interrupted": {
+      "goesOn": false,
+      "why": "You stopped it."
+    },
     "kept": "/Users/drew/Orchard/kept/p-1",
     "models": [
       {
@@ -130,7 +154,8 @@
     "revision": 1,
     "setAside": {
       "files": 2,
-      "ref": "refs/orchard/aside/p/1"
+      "ref": "refs/orchard/aside/p/1",
+      "takenBy": 2
     },
     "startedAt": "2026-12-21T22:20:00Z"
   }

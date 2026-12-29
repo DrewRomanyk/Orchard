@@ -56,7 +56,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` `asks` |
 | `POST /api/projects/:id/lead/stop` | `generation` | |
 | `POST /api/projects/:id/lead/refresh` | `generation` `working` `newest` `mark` | |
-| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` `mark` `about` | `text`, `thread` with the last message of it on screen, `draft` of a connected tool, which still has to wait, `initiative` that the wish is for, which has to be an open one of this project, or `newInitiative`, which the same tap makes for it, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
+| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` `mark` `about` | `text`, `thread` with the last message of it on screen, `draft` of a connected tool, which still has to wait, `initiative` that the wish is for, which has to be an open one of this project, or `newInitiative`, which the same tap makes for it, `interrupt`, which only ends an agent that was at work on screen and still is, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
 | `POST /api/beginnings` | `accountId` `signedIn` `pause`, and that a project named by `projectId` has no Lead | `projectId`, or `project` with the name and the folder of a new one. `text` `thread` `draft` `initiative` as above, `newInitiative` and `asks` |
 | `POST /api/projects/:id/lead/messages/change` | `message` `was` | `text` |
 | `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` `optional` | `tries`, `leaves` for the tasks left out of the list that is compared already, and `starts`, which also carries the tool of each account on screen and who was signed in |
@@ -72,7 +72,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/continue` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` `pause` `pace` | `accountId` `asks` |
 | `POST /api/phases/:id/stop` | `generation` | |
 | `POST /api/phases/:id/ask-at-limit` | `generation` | |
-| `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
+| `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text`, and `interrupt`, which only ends an agent that was at work on screen and still is |
 | `POST /api/phases/:id/notes/change` | `message` `was` `publication` | `text` |
 | `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `continues` `sends` | `decision` `despiteChecks` `note` |
 | `POST /api/phases/:id/result/take` | `resultId` | |
@@ -85,7 +85,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/requests/:id/answer` | `version` `publication` `generation` `working` `outdates` `continues` `more` | `wording` `responseId` `note` |
 | `POST /api/requests/:id/take` | `version` | |
 | `POST /api/requests/:id/ask-lead` | `version` `accountId` `signedIn` `generation` `working` `waiting` | `pause`, which is compared only if the Lead was not at work |
-| `POST /api/accounts/:id/budget` | `was` | `budget` |
+| `POST /api/accounts/:id/budget` | `was` `starts` | `budget` |
 | `POST /api/accounts/:id/starts` | `byUse` | `starts` |
 | `POST /api/accounts/:id/at-limit` | `number` `holds`, and in `then` who is signed in to the account and to the one that goes on | the rest of `then` |
 | `POST /api/accounts/:id/favorite` | | `model` `isFavorite` |
@@ -109,7 +109,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/links/:id/unlink` | `number` | |
 | `POST /api/links/:id/news` | | `news`, each by its ID, and what is left out goes on waiting. `send` |
 | `POST /api/threads` | `signedIn` `git` `commit` | `text` `accountId` `asks` `folder` |
-| `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks`, and `signedIn`, which is compared only if no agent was at work |
+| `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks`, `interrupt`, which only ends an agent that was at work on screen and still is, and `signedIn`, which is compared only if no agent was at work |
 | `POST /api/threads/:id/messages/change` | `message` `was` | `text` |
 | `POST /api/threads/:id/stop` | `generation` | |
 | `POST /api/threads/:id/seen` | | `newest`, which only ever goes up, and `back`, the end of the snooze whose reminder was on screen: the reminder of any other one stays |
@@ -144,7 +144,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 - **The Host compares what the store cannot see:** `signedIn`, `sends`, `problem`, `git`, `fingerprint`, `branch` and the first phase's `baseCommit`.
 - **`optional` is one choice for each phase and step that the workflow leaves to the owner.** One too few, one too many and one that is over by now are refused, so an old page switches nothing on or off, and neither does one that says nothing about them.
-- **`rollouts` is what the owner read of each flag that Orchard shall move:** its sentence, a mark of what its kind does, and `before`, a mark of the last right for this flag in the task with how it ended, what the flag rests on and whether an answer is lost. The store compares `before` in the transaction of the approval. An approval without it gives no right for a flag, whatever the design asks for. One of the version that counts already is refused with it, because [that yes stays](020-rollout.md#the-right). `shown` in a tap on such a flag is a mark of the pause, of the newest step, of who has the flag and of whether it has to be off.
+- **`rollouts` is what the owner read of each flag that Orchard shall move:** its sentence, a mark of what its kind does, and `before`, a mark of the last right for this flag in the task with how it ended, what the flag rests on and how the program of its last move stands. The store compares `before` in the transaction of the approval. An approval without it gives no right for a flag, whatever the design asks for. One of the version that counts already is refused with it, because [that yes stays](020-rollout.md#the-right). `shown` in a tap on such a flag is a mark of the pause, of the newest step, of who has the flag and of whether it has to be off.
 - **`plan` is the version of a task's flag and waits,** and `open` and `unchecked` carry [everything known about each task](../../contracts/initiative/README.md#completing-with-open-tasks). `earlier` are the IDs of the accepted results that this phase may know, because a review leaves no files and a replaced result can have the same commit.
 - **`signedIn` is a mark of a person and shows nobody.** The Host asks the tool first and then compares, so a tap is for whoever was signed in on that screen. It is absent if the tool does not say. Two people whom a tool names in no way, such as by an address or a team, look the same. On an account of a plugin it is a mark of the owner's confirmation.
 - **`sends` in a decision about a result is the whole tap of a pull request,** compared before anything is accepted. `GET /api/tasks/:id/pull-request?result=` says what it would be while the result still waits. If anything differs, nothing is accepted and nothing is sent.
@@ -182,7 +182,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 **Linux runs every test, and a Mac only those that can differ there.** The owner decided this on 2026-12-26, because a second whole run on the Mac took 22 minutes and mostly repeated the first.
 
-- **Of `main` both count,** the whole on Linux and the Mac's part. The owner's own Orchard and each demo come only from a commit that passed both. Before a merge only [a strict change](#one-change-at-a-time) of what starts an agent needs the Mac's part. Each result carries the name of what ran, so a part never counts as the whole.
+- **Of `main` both count,** the whole on Linux and the Mac's part. The owner's own Orchard and each demo come only from a commit that passed both. That need not be the newest one, because the Mac's part also runs at an older state of `main`. Before a merge only [a strict change](#one-change-at-a-time) of what starts an agent needs the Mac's part. Each result carries the name of what ran, so a part never counts as the whole.
 - **The mark stands at the test,** because a list elsewhere is forgotten. [`on-a-mac.mjs`](../../scripts/on-a-mac.mjs) reads it. A test that would run nowhere without it fails the repository check.
 - **Two files of the scripts' tests are split: `check.test.mjs` and `merge.test.mjs`.** They start hundreds of programs of Node and Git to see what a script decides, and that is the same on both systems. They were the longest of a Mac's part: the step with the first took more than nine minutes on a busy one, and all tests of Rust less. A Mac plays those of them that reach what differs there: how a process and all it began are ended, what a program says while it still runs, the ports of the page's tests, a push, a merge and the way to GitHub with the Mac's own Git and disk, and all of `merge.mjs mac`, which only a Mac runs. They stay whole on Linux at every change of these scripts, or of one that they are made of. Each other file of the scripts' tests runs whole or not at all. Those that a Mac plays need seconds, or reach the disk, the lock or the processes in most of their tests.
 - **The price:** a fault that only a Mac shows in a test without the mark is seen by the whole run on a Mac, once a night, and not before the merge. One in a test with the mark is seen when a Mac next runs its part of `main`.
