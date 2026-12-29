@@ -151,9 +151,8 @@ async fn a_task_from_before_is_one_change_with_its_yes_unchanged() -> Result<()>
     assert_eq!(shows(&desk.store, &tasks).await?, before);
 
     // What was accepted goes on from there, and what was sent goes nowhere a second time.
-    let again = desk
-        .store
-        .send(tap(), &sent, &sending(&result, "base"), (None, None));
+    let once_more = sending(&result, "base");
+    let again = (desk.store).send(tap(), &sent, &once_more, (None, None));
     assert!(!matches!(again.await?, orchard_store::Tapped::Done(_)));
     assert_eq!(desk.phases(&begun).await?[0].3, Some(first));
     desk.accept_all(&begun).await?;
