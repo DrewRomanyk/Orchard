@@ -16,7 +16,7 @@ use orchard_store::{
     NextAfterLimit, Order, ReachedLimit, Refusal, Replaced, Running, Saving, StartsShown, Store,
     Tapped, ToGoOn, WhyAsks, Worker,
 };
-use sqlx::Result;
+use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
 const NOW: NextAfterLimit = NextAfterLimit::GoesOn(0);
 const SMALL: &str = "gpt-6-luna";
@@ -1159,7 +1159,7 @@ async fn a_budget_that_ran_out_starts_nothing_and_ends_nothing() -> Result<()> {
     Ok(())
 }
 
-/// Every account from before this keeps nothing, and whatever the owner chose stays when it changes.
+/// It is off at first, and whatever the owner chose stays when the account changes.
 #[tokio::test]
 async fn the_rest_that_the_owner_keeps_is_theirs_alone() -> Result<()> {
     let desk = Desk::open().await?;
@@ -1191,5 +1191,32 @@ async fn the_rest_that_the_owner_keeps_is_theirs_alone() -> Result<()> {
     assert_eq!(kept().await?, [Some(30), None]);
     done(keeps(tap(), None, Some(30)).await?);
     assert_eq!(kept().await?, [None, None]);
+    Ok(())
+}
+
+/// Number 69 had no such column. The rest of the account stays as it was.
+#[tokio::test]
+async fn an_account_from_before_keeps_nothing() -> Result<()> {
+    let mut desk = desk().await?;
+    done(desk.choose(Some(reset())).await?);
+    done(desk.store.set_keeps(tap(), "codex", Some(20), None).await?);
+    let known = async |desk: &Desk| -> Result<_> {
+        let all = desk.store.accounts("home").await?;
+        let one = all.into_iter().find(|one| one.id == "codex").unwrap();
+        Ok((one.keeps, one.balanced, one.at_limit.map(|one| one.number)))
+    };
+    let (kept, starts, choice) = known(&desk).await?;
+    assert_eq!((kept, choice.is_some()), (Some(20), true));
+    // One of its own knows the tables as they are now.
+    let mut own = (SqliteConnectOptions::new().filename(&desk.file))
+        .connect()
+        .await?;
+    let before = "ALTER TABLE accounts DROP COLUMN keeps; PRAGMA user_version = 69;";
+    sqlx::raw_sql(before).execute(&mut own).await?;
+    own.close().await?;
+    desk.restart().await?;
+    assert_eq!(known(&desk).await?, (None, starts, choice));
+    done(desk.store.set_keeps(tap(), "codex", Some(30), None).await?);
+    assert_eq!(known(&desk).await?.0, Some(30));
     Ok(())
 }
