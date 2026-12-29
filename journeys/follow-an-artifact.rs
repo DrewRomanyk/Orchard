@@ -530,7 +530,7 @@ async fn only_older_answers_make_the_hour_after_which_an_older_state_counts() ->
 
 /// Other files of the type can mean another time.
 #[tokio::test]
-async fn data_from_71_and_other_files_of_a_type_know_no_time_of_before() -> Result<()> {
+async fn data_from_72_and_other_files_of_a_type_know_no_time_of_before() -> Result<()> {
     let desk = Desk::open().await?;
     let (_, ids) = desk.working("write").await?;
     desk.see(&ids, 2, &wrong(2, Some(20), 0)).await?;
@@ -551,7 +551,7 @@ async fn data_from_71_and_other_files_of_a_type_know_no_time_of_before() -> Resu
     let old = "ALTER TABLE artifacts DROP COLUMN source_at;
         ALTER TABLE artifacts DROP COLUMN older_since;
         ALTER TABLE artifacts DROP COLUMN unclear;
-        DROP TABLE artifact_versions; PRAGMA user_version = 71";
+        DROP TABLE artifact_versions; PRAGMA user_version = 72";
     sqlx::raw_sql(old).execute(&raw).await?;
     let host = Host::open(&path).await?;
     let there = host.artifact("home", &ids.artifact).await?.unwrap();
