@@ -107,7 +107,7 @@ test("Enter right after another account began to pay, while nothing was written 
   expect(orchard.sent()).toHaveLength(1);
 });
 
-for (const [where, address] of [["a project", "projects/prj-pack/new"], ["a thread", "threads/h1"], ["a new thread", "threads/new"]] as const)
+for (const [where, address] of [["a project", "projects/prj-pack/new"], ["a thread", "threads/h1"], ["a new thread", "threads/new"], ["a task", "tasks/t-pays?panel=talk.t-pays.t-pays-review"]] as const)
   test(`Enter in ${where} right after the page could first say who answers sends nothing`, async ({ page, orchard }) => {
     const { mock } = orchard, { handle } = mock;
     let come = () => {};
@@ -121,7 +121,7 @@ for (const [where, address] of [["a project", "projects/prj-pack/new"], ["a thre
     await field.fill("Ring by day");
     await expect(send(page)).toBeDisabled();
     await rested(send(page));
-    const id = where === "a project" ? mock.project("prj-pack").lead!.accountId : where === "a thread" ? mock.thread("h1").run.accountId : mock.threads.list()[0]!.run.accountId;
+    const id = where === "a project" ? mock.project("prj-pack").lead!.accountId : where === "a thread" ? mock.thread("h1").run.accountId : where === "a task" ? mock.phase("t-pays-review")[0].run!.accountId : mock.threads.list()[0]!.run.accountId;
     await sendAtOnce(page, mock.world.accounts.find((one) => one.id === id)!.name);
     come();
     await expect(page.locator("body")).toHaveAttribute("data-pressed", "Send off: false");
