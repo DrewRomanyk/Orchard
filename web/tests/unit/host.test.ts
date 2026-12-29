@@ -1664,9 +1664,14 @@ test("a window that sends again what it only found there is told if that is not 
   for (const host of [there, looks]) await host.open();
   await settled();
   here.setDraft(tappedOf("new task"), undefined); // The Host refused it.
+  assert.deepEqual(foundIn(shared), { "new task": "Paint" });
   looks.setDraft("new task start", undefined);
   there.setDraft(tappedOf("new task"), { ...tap });
-  assert.deepEqual([foundIn(shared), there.hasDrafts(), looks.hasDrafts()], [{ "new task": "Paint" }, true, false]);
+  assert.deepEqual([foundIn(shared), there.hasDrafts(), looks.hasDrafts()], [{ "new task": "Paint", "new task begun": tap }, false, false]);
+  there.setDraft(tappedOf("new task"), undefined);
+  here.setDraft("new task", "Ring");
+  there.setDraft(tappedOf("new task"), { ...tap });
+  assert.deepEqual([foundIn(shared), there.hasDrafts(), looks.hasDrafts()], [{ "new task": "Ring" }, true, false]);
   here.setDraft("new task", undefined);
   there.setDraft(tappedOf("new task"), { ...tap });
   assert.deepEqual([foundIn(shared), there.hasDrafts()], [{ "new task": "Paint", "new task begun": tap }, false]);

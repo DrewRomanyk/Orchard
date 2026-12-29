@@ -243,6 +243,31 @@ for (const [where, begins] of [["to begin with a Lead", true], ["to a Lead that 
   });
 }
 
+test("words that arrive after another window opened them do not come back to be sent again", async ({ page, orchard }) => {
+  let arrive = () => {};
+  const late = new Promise<void>((done) => (arrive = done));
+  await orchard.open("projects/prj-pack/new");
+  await page.route(`**${PACK}`, async (route) => { if (route.request().method() === "POST") await late; await route.fallback(); });
+  await wish(page).fill("Ring only by day");
+  const kept = () => page.evaluate(() => { const one = localStorage.getItem("orchard.words.2 new task"); return one && Object.keys(JSON.parse(one).beside ?? {}); });
+  await send(page).click();
+  await expect.poll(kept).toContain("sent");
+  // This one reads the conversation before they are in it, so it takes them for the owner's to send.
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/projects/prj-pack/new`);
+  await expect(wish(other)).toHaveValue("Ring only by day");
+  await expect(wish(other)).toBeEnabled();
+  await expect.poll(kept).not.toContain("sent");
+  arrive();
+  await expect(talk(page).getByText("Ring only by day")).toHaveCount(1);
+  await expect.poll(kept).toBeNull();
+  await other.goto(`${orchard.url}?again#/projects/prj-pack/new`);
+  await expect(wish(other)).toBeEnabled();
+  await expect(wish(other)).toHaveValue("");
+  expect(sentTo(orchard, PACK)).toHaveLength(1);
+  await other.close();
+});
+
 test("a tap whose words found no room before is there after a reload, for the project that it went to", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/prj-orchard/new");

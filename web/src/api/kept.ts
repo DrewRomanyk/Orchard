@@ -12,7 +12,7 @@ export interface Kept {
   /**
    * Puts these parts in the place of what stands there, or takes that away if nothing is left. Not if another window wrote
    * something there that this page never read: nobody would know that it is lost. If the page says by itself for which `project`
-   * these words are, that is no writing, and it brings nothing back that is gone.
+   * these words are, or takes a part away, that is no writing, and it brings nothing back that is gone.
    */
   write(whose: Whose, words: string, parts: Parts, project?: boolean): void;
   /** Whether the page can go without losing any of this: it is still there, or it was only read here and whoever changed it had read it too. */
@@ -80,10 +80,13 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
   };
   const parsed = (text: string | undefined): Stored => quietly(() => JSON.parse(text ?? "") as Stored | null) ?? {};
   /** Without the project: another window may say that anew for the same words, and nothing is lost then. */
-  const rest = (text: string | undefined) => {
+  const single = (text: string | undefined): string[] => {
     const { owner, began, value, mark, beside } = parsed(text);
-    return text && JSON.stringify([owner, began, value, mark, beside]);
+    return Object.entries({ "": { value, mark }, ...beside }).flatMap(([end, one]) => (one?.value === undefined ? [] : [JSON.stringify([owner, began, end, one.value, one.mark])]));
   };
+  const rest = (text: string | undefined) => text && JSON.stringify(single(text));
+  /** Whether nothing stands in the one that is not in the other, just as it is there. */
+  const isWithin = (one: string | undefined, other: string | undefined) => { const all = single(other); return single(one).every((part) => all.includes(part)); };
   /** Nothing if nothing but the project is there. */
   const written = ({ owner }: Whose, words: string, parts: Parts): string | undefined => {
     const all = partsOf(words).slice(0, -1).flatMap((key) => { const one = parts.get(key); return one ? [{ key, ...one }] : []; });
@@ -98,64 +101,70 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
   const names = (from: string) => quietly((all) => Array.from({ length: all.length }, (_, i) => all.key(i) ?? "").filter((name) => name.startsWith(from))) ?? [];
   const there = (name: string) => quietly((all) => all.getItem(name)) ?? undefined;
   const put = (name: string, text: string) => quietly((all) => { all.setItem(name, text); return true; }) ?? false;
-  /** What this page knows to have been there, and whether it only read it. */
-  const last = new Map<string, { text: string; read: boolean }>();
+  /** What this page knows to have been there, and whether it only read it. It is `older` if it still stands as pages from before kept it. */
+  const last = new Map<string, { text: string; read: boolean; older?: boolean }>();
   const remove = (name: string) => {
     last.delete(name);
     quietly((all) => all.removeItem(name));
   };
-  /**
-   * Pages from before 2026-12-29 kept each part by itself. If newer words stand in that place, the older ones wait until those
-   * are gone. This can go once nobody has a browser that was last open before then.
-   */
-  const bringOver = (whose: Whose) => {
+  // Pages from before 2026-12-29 kept each part by itself. All that is `older` can go once nobody has a browser that was last open before then.
+  const older = (whose: Whose, words: string) => written(whose, words, new Map(partsOf(words).flatMap((key) => {
+    const { owner, value } = parsed(there(place(whose, 1) + key));
+    return owner !== whose.owner || value === undefined ? [] : [[key, { value }]];
+  })));
+  const removeOlder = (whose: Whose, words: string) => { for (const key of partsOf(words)) remove(place(whose, 1) + key); };
+  /** If newer words stand in that place, the older ones wait until those are gone. Without room they stay as they are, and are read there. */
+  const bringOver = (whose: Whose): string[] => {
     const from = place(whose, 1);
-    for (const [words, all] of Map.groupBy(names(from), (name) => wordsOf(name.slice(from.length)))) {
-      const was = all.map((name) => [name, there(name) ?? ""] as const);
-      const mine = was.filter(([, text]) => parsed(text).owner === whose.owner);
-      if (mine.length > 0 && there(place(whose) + words) !== undefined) continue;
-      const next = written(whose, words, new Map(mine.flatMap(([name, text]) => { const { value } = parsed(text); return value === undefined ? [] : [[name.slice(from.length), { value }]]; })));
-      // First, so that there is room for it.
-      for (const name of all) remove(name);
-      if (next && !put(place(whose) + words, next)) for (const [name, text] of mine) put(name, text);
-    }
+    for (const name of names(from)) if (parsed(there(name)).owner !== whose.owner) remove(name);
+    return [...new Set(names(from).map((name) => wordsOf(name.slice(from.length))))].filter((words) => {
+      const [text, waits] = [older(whose, words), there(place(whose) + words) !== undefined];
+      const stays = text !== undefined && (waits || !put(place(whose) + words, text));
+      if (!stays) removeOlder(whose, words);
+      return stays && !waits;
+    });
   };
+  const standing = (whose: Whose, words: string) => there(place(whose) + words) ?? (last.get(place(whose) + words)?.older ? older(whose, words) : undefined);
   return {
     read: (whose, has = () => false) => {
-      bringOver(whose);
-      return new Map(names(place(whose)).flatMap((name) => {
-        const words = name.slice(place(whose).length);
-        const text = there(name) ?? "";
+      const left = bringOver(whose);
+      return new Map([...names(place(whose)).map((name) => name.slice(place(whose).length)), ...left].flatMap((words) => {
+        const name = place(whose) + words;
+        const text = there(name) ?? older(whose, words) ?? "";
         const parts = found(words, parsed(text));
         if (parsed(text).owner !== whose.owner || !written(whose, words, parts)) {
           remove(name);
           return [];
         }
         if (has(words)) return [];
-        last.set(name, { text, read: true });
+        last.set(name, { text, read: true, older: left.includes(words) });
         return [...parts];
       }));
     },
     write: (whose, words, parts, project = false) => {
       const name = place(whose) + words;
-      const [now, next, known] = [there(name), written(whose, words, parts), last.get(name)];
-      const others = now !== undefined && rest(now) !== rest(known?.text);
+      const [now, next, known] = [standing(whose, words), written(whose, words, parts), last.get(name)];
+      const others = now !== undefined && !isWithin(now, known?.text);
       if (!next) {
+        if (known?.older && !others) removeOlder(whose, words);
         if (others) last.delete(name);
         else remove(name);
         return;
       }
-      const onlyProject = project && known !== undefined && rest(next) === rest(known.text);
-      if (onlyProject && now === undefined) return;
+      // To take a part away is no writing either: another window may let go of a tap that arrives after all.
+      const adds = known === undefined || !(rest(next) === rest(known.text) ? project : isWithin(next, known.text));
+      if (!adds && now === undefined) return;
       // From now on it is more than what this page read, also if this one does not get there.
-      if (known && !onlyProject) known.read = false;
+      if (known && adds) known.read = false;
       if (others) return;
-      const text = put(name, next) ? next : now;
-      if (text !== undefined) last.set(name, { text, read: known?.read ?? false });
+      const isKept = put(name, next);
+      if (isKept && known?.older) removeOlder(whose, words);
+      const text = isKept ? next : now;
+      if (text !== undefined) last.set(name, { text, read: (known?.read ?? false) && (isKept || project), older: !isKept && known?.older === true });
     },
     holds: (whose, words, parts) => {
       const name = place(whose) + words;
-      const [now, next, known] = [there(name), written(whose, words, parts), last.get(name)];
+      const [now, next, known] = [standing(whose, words), written(whose, words, parts), last.get(name)];
       // If nobody else wrote since, another project there means that there was no room for this one.
       if (rest(now) === rest(next)) return now !== known?.text || JSON.stringify(parsed(now).in) === JSON.stringify(parts.get(inOf(words))?.value);
       return known?.read === true;

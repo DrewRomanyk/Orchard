@@ -211,30 +211,81 @@ test("the same words of another window are still the other one's", () => {
 });
 
 test("what a page from before the update left part by part becomes one record, and waits if newer words stand there", () => {
-  /** How much fits. */
-  let most = Infinity;
-  const size = () => [...box.all].reduce((sum, one) => sum + one.join("").length, 0);
-  const box: ReturnType<typeof storage> = storage((name, value) => size() + name.length + value.length <= most);
-  const old = { "new task": "Paint", "new task start": { name: "Tower" }, "new task in": "prj-1", "answer q-1": "At ten." };
+  const box = storage();
+  const old = { "new task": "Paint", "new task start": { name: "Tower" }, "new task way": { way: "steer", of: "1" }, "new task in": "prj-1", "answer q-1": "At ten." };
   const leave = () => { for (const [key, value] of Object.entries(old)) box.setItem(`orchard.words.1 ${key}`, JSON.stringify({ owner: "Drew", value })); };
   leave();
-  most = size();
-  assert.deepEqual(found(keptIn(() => box)), old, "one record needs no more room than its parts did");
-  most = Infinity;
+  assert.deepEqual(found(keptIn(() => box)), old);
   assert.deepEqual([...box.all.keys()], ["orchard.words.2 new task", "orchard.words.2 answer q-1"]);
 
   leave();
   const kept = keptIn(() => box);
   assert.deepEqual(found(kept), old);
-  assert.equal(box.all.size, 6);
+  assert.equal(box.all.size, 7);
   kept.write(drew, "new task", none);
   assert.deepEqual(found(keptIn(() => box)), old, "they come when there is room for them");
+  assert.equal(box.all.has("orchard.words.1 new task"), false);
+});
 
-  box.all.clear();
+test("without room, what a page from before left stays where it is, is read there, and goes when it was changed or sent", () => {
+  let room = true;
+  const box = storage(() => room);
+  const old = { "new task": "Paint", "new task in": "prj-1" };
+  const before = Object.keys(old).map((key) => `orchard.words.1 ${key}`);
+  const leave = () => { room = true; box.all.clear(); for (const [key, value] of Object.entries(old)) box.setItem(`orchard.words.1 ${key}`, JSON.stringify({ owner: "Drew", value })); room = false; };
   leave();
-  const full = keptIn(() => ({ ...box, length: box.length, setItem: (name, value) => { if (name.includes("words.2")) throw new DOMException("full", "QuotaExceededError"); box.setItem(name, value); } }));
-  assert.deepEqual(found(full), {});
-  assert.deepEqual([...box.all.keys()].sort(), Object.keys(old).map((key) => `orchard.words.1 ${key}`).sort(), "nothing is lost if there is none");
+  // No window may take away what it could not put anywhere else.
+  const [one, two, other, later] = windows(box);
+  assert.deepEqual([found(one), found(two), found(other)], [old, old, old]);
+  assert.deepEqual([...box.all.keys()], before);
+  assert.equal(one.holds(drew, "new task", parts(old)), true);
+
+  const more = task("Paint it", { "new task in": "prj-1" });
+  one.write(drew, "new task", more);
+  assert.equal(one.holds(drew, "new task", more), false);
+  assert.deepEqual([...box.all.keys()], before);
+  room = true;
+  one.write(drew, "new task", more);
+  assert.equal(one.holds(drew, "new task", more), true);
+  assert.deepEqual([...box.all.keys()], ["orchard.words.2 new task"]);
+  two.write(drew, "new task", none);
+  assert.deepEqual(found(later), { "new task": "Paint it", "new task in": "prj-1" });
+
+  leave();
+  found(other);
+  other.write(drew, "new task", none);
+  assert.equal(box.all.size, 0, "what was sent does not come back");
+});
+
+test("another window lets go of a tap that arrives after all, and what was sent does not come back", () => {
+  const [words, sent] = [task("Paint", { "new task start": { name: "Tower" } }), { "new task sent": { text: "Paint" } }];
+  const tapped = new Map([...words, ...parts(sent)]);
+  for (const first of [true, false]) {
+    const box = storage();
+    const [sender, other] = windows(box);
+    sender.write(drew, "new task", tapped);
+    other.read(drew);
+    if (first) {
+      other.write(drew, "new task", words);
+      assert.deepEqual(found(keptIn(() => box)), { "new task": "Paint", "new task start": { name: "Tower" } }, "until then they are the owner's to send");
+    }
+    sender.write(drew, "new task", none);
+    if (!first) other.write(drew, "new task", words);
+    assert.equal(box.all.size, 0);
+    assert.equal(other.holds(drew, "new task", words), true, "it wrote nothing that can be lost");
+    other.write(drew, "new task", task("Paint it"));
+    assert.deepEqual(found(keptIn(() => box)), { "new task": "Paint it" }, "what the owner writes there is kept again");
+  }
+});
+
+test("a part that cannot be taken away is told", () => {
+  let room = true;
+  const [writer, reader] = windows(storage(() => room));
+  writer.write(drew, "new task", task("Paint", { "new task start": { name: "Tower" } }));
+  reader.read(drew);
+  room = false;
+  reader.write(drew, "new task", task("Paint"));
+  assert.equal(reader.holds(drew, "new task", task("Paint")), false);
 });
 
 test("a browser that stores nothing, or something odd, is no failure", () => {
