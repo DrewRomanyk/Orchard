@@ -315,9 +315,10 @@ impl Store {
                 .map_or_else(String::new, |id| json(&("review", id)))
             + &optional::chosen(shown.optional)
             + &moves(shown.rollouts)
-            + &(shown.accepted > 0)
-                .then(|| json(&("accepted", shown.accepted)))
-                .unwrap_or_default();
+            + &match shown.accepted {
+                0 => String::new(),
+                accepted => json(&("accepted", accepted)),
+            };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
