@@ -159,9 +159,11 @@ function HasLead({ project, label, without, written, quiet = false, next, back, 
   const field = { id, label, placeholder: label, written };
   // Before what was said is here, nobody knows what the Lead gets with it.
   const account = talk && accounts?.find((one) => one.id === lead.accountId);
+  const at = sentAt({ talk: paths.read.leadTalk(project.id) }, written.key, begins);
+  const sending = useSending(at);
   // As in `Composer`, which has nothing to stand below here.
   const letsGo = () => {
-    host.forget(sentAt({ talk: paths.read.leadTalk(project.id) }, written.key, begins));
+    host.forget(at);
     giveBack(host, written.key, written.told);
     written.tell(undefined);
     focusOn(id);
@@ -169,7 +171,7 @@ function HasLead({ project, label, without, written, quiet = false, next, back, 
   };
   if (!talk && said.refusal) return (
     <Hands to={id}>
-      <Words {...field} busy={false} tap={nothing} tools={tools} undo={letsGo}>{null}</Words>
+      <Words {...field} busy={sending} tap={nothing} tools={tools} undo={letsGo}>{null}</Words>
       <Wait of={said} what="what you and the Lead wrote">{() => null}</Wait>
     </Hands>
   );

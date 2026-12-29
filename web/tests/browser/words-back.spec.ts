@@ -122,8 +122,8 @@ for (const again of [false, true]) test(`the name and the rest of an initiative 
     await ends(page, "lost");
     await send(page).click();
     await expect(unknown(page)).toBeVisible();
-    // It takes the place of all that stood there.
-    await other.evaluate((key) => { const place = Object.keys(localStorage).find((one) => one.endsWith(key))!; const kept = JSON.parse(localStorage.getItem(place)!); localStorage.setItem(place, JSON.stringify({ ...kept, value: { goal: "Fewer bells" } })); }, " new initiative");
+    // It takes the place of all that stood there. A field that was emptied again leaves an empty text.
+    await other.evaluate((key) => { const place = Object.keys(localStorage).find((one) => one.endsWith(key))!; const kept = JSON.parse(localStorage.getItem(place)!); localStorage.setItem(place, JSON.stringify({ ...kept, value: { goal: "Fewer bells", reachedWhen: "" } })); }, " new initiative");
     await other.close();
     if (again) await page.reload();
     await page.getByRole("button", { name: "Change it" }).click();
@@ -143,6 +143,49 @@ for (const again of [false, true]) test(`the name and the rest of an initiative 
     await lost(words, async () => {});
     await expect(name).toHaveValue("Fewer bells");
   }
+});
+
+test("what another window wrote about the initiative is in sight before it goes along with words that came back", async ({ page, orchard }) => {
+  const [at, label] = FIELDS["a new initiative"];
+  const reached = page.getByLabel("Reached when");
+  await orchard.open(`projects/prj-pack/${at}`);
+  await page.getByLabel(label).fill("Calm nights");
+  await page.getByText("More, if you like").click();
+  await reached.fill("A month without a call.");
+  await page.getByText("More, if you like").click();
+  await expect(reached).toHaveCount(0);
+  await ends(page, "lost");
+  await send(page).click();
+  await expect(unknown(page)).toBeVisible();
+  await page.evaluate((key) => { const place = Object.keys(localStorage).find((one) => one.endsWith(key))!; const kept = JSON.parse(localStorage.getItem(place)!); localStorage.setItem(place, JSON.stringify({ ...kept, value: { goal: "Fewer bells", reachedWhen: "Nobody hears a bell." } })); }, " new initiative");
+  await expect(reached).toHaveCount(0);
+  await page.getByRole("button", { name: "Change it" }).click();
+  await expect(page.getByLabel(label)).toHaveValue("Fewer bells\n\nCalm nights");
+  await expect(reached).toHaveValue("Nobody hears a bell.");
+});
+
+test("a tap on its way cannot be changed yet, also if the thread of the Lead cannot be read any more", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [at, label] = FIELDS["a new initiative"];
+  await orchard.open(`projects/prj-pack/${at}`);
+  const field = page.getByLabel(label);
+  await field.fill("Calm nights");
+  let answers = () => {};
+  const until = new Promise<void>((done) => { answers = done; });
+  await page.route("**/api/projects/prj-pack/lead/messages", async (route) => {
+    if (route.request().method() !== "POST") return route.fulfill({ status: 403, json: { error: "forbidden", message: "Not for this session." } });
+    await until;
+    await route.fulfill({ status: 409, json: { error: "outdated", message: "Something changed." } });
+  });
+  await send(page).click();
+  mock.changed([], ["prj-pack"]);
+  await expect(page.getByText("Not for this session.")).toBeVisible();
+  await expect(field).toBeDisabled();
+  await expect(unknown(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Change it" })).toHaveCount(0);
+  answers();
+  await expect(field).toBeEnabled();
+  await expect(field).toHaveValue("Calm nights");
 });
 
 test("a word that is only a piece of another one is no word that stands there already", async ({ page, orchard }) => {

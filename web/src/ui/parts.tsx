@@ -307,12 +307,12 @@ export function Summary({ id, className, children }: { id?: string; className?: 
   );
 }
 
-/** What is inside only exists while it is open, so it always starts from the newest state. It also unfolds when `open` turns true later. */
-export function More({ title, open: begins = false, children }: { title: ReactNode; open?: boolean; children: () => ReactNode }) {
+/** What is inside only exists while it is open, so it always starts from the newest state. It also unfolds when `open` turns true later, or when `of` changes, which is what stands in it. */
+export function More({ title, open: begins = false, of = String(begins), children }: { title: ReactNode; open?: boolean; of?: string; children: () => ReactNode }) {
   const [open, setOpen] = useState(begins);
-  const [was, now] = useState(begins);
-  if (was !== begins) {
-    now(begins);
+  const [was, now] = useState(of);
+  if (was !== of) {
+    now(of);
     if (begins) setOpen(true);
   }
   return (

@@ -97,9 +97,11 @@ export function giveBack(host: ReturnType<typeof useHost>, key: string, { text, 
   const words = standsIn(there, text) ? there : beside(there, text);
   if (!key.startsWith(NEW_INITIATIVE)) return host.setDraft(key, words);
   const { name, reachedWhen, wantedBy } = aim ?? {};
+  // A field that was emptied keeps an empty text, and nothing stands there either.
+  const stands = Object.fromEntries(Object.entries(kept ?? {}).filter(([, one]) => one.trim()));
   host.setDraft(key, {
     ...(name && ![guess(text, true), UNNAMED_INITIATIVE].includes(name) && { name }), ...(reachedWhen && { reachedWhen }), ...(wantedBy && { wantedBy }),
-    ...(kept as object | undefined), goal: words,
+    ...stands, goal: words,
   });
 }
 
