@@ -2117,6 +2117,7 @@ fn tap_a_design(left: &mut Vec<taps::Tap>) {
         left: std::mem::take(left),
         sent: vec![],
     };
+    orchard.allow_spending();
     let project = orchard.add_project(&place);
     let task = json!({
         "title": "Quiet hours", "outcome": "Nothing rings.", "workflow": WORKFLOW,
