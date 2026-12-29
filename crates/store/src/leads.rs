@@ -64,7 +64,8 @@ pub struct LeadShown<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum LeadStarted {
     New(Handed),
-    /// It runs, or the last one is not confirmed stopped with its edits kept. Questions wait.
+    /// It runs, the last one is not confirmed stopped with its edits kept, or nobody looked yet if it may
+    /// start for what waits. Questions wait.
     Busy,
     /// No question waits that it has not taken yet.
     NothingWaits,
@@ -94,77 +95,19 @@ impl Store {
         reach: Reach,
     ) -> Result<LeadStarted> {
         let mut tx = self.write().await?;
-        let Some(lead) = Lead::read(&mut tx, space, project).await? else {
-            return Ok(LeadStarted::NothingWaits);
-        };
-        let late = end_overdue(&mut tx, space, Some(&lead.phase)).await?;
-        let waits: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM lead_queue
-            WHERE space=? AND project=? AND taken=0)",
-        )
-        .bind(space)
-        .bind(project)
-        .fetch_one(&mut *tx)
-        .await?;
-        if !waits {
-            tx.commit().await?;
-            return Ok(match late.questions {
-                0 => LeadStarted::NothingWaits,
-                _ => LeadStarted::Skipped(Skip::TooLate),
-            });
-        }
-        // This one may just have been fenced, and then it still has to stop. What one that goes on
-        // may have is checked again when it reads and when it answers.
-        if lead.last == LastRun::Working {
-            tx.commit().await?;
-            return Ok(LeadStarted::Busy);
-        }
-        // The owner interrupted it, and the same Lead goes on in a moment.
-        if lead.goes_on {
-            tx.commit().await?;
-            return Ok(LeadStarted::Busy);
-        }
-        // The owner can have given one of a paused task to the Lead that just ended.
-        hand_up_held(&mut tx, space, project).await?;
-        // One that only the owner's hand gave to a Lead is no right to start another one. That one may
-        // still answer it if it starts for something else.
-        let asks: Option<String> = sqlx::query_scalar(
-            "SELECT q.asks FROM lead_queue q
-            LEFT JOIN requests r ON r.space=q.space AND r.id=q.request
-            WHERE q.space=? AND q.project=? AND q.taken=0
-            AND (q.result IS NOT NULL OR r.version=1) LIMIT 1",
-        )
-        .bind(space)
-        .bind(project)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let Some(asks) = asks else {
-            let why = Skip::NotHandled;
-            let left = hand_up(&mut tx, space, project, Which::All, why).await?;
-            tx.commit().await?;
-            return Ok(LeadStarted::Skipped(match left {
-                0 => Skip::Paused,
-                _ => why,
-            }));
-        };
-        let start = For::Phase(&asks);
-        if let Err(why) = lead.may_take(&mut tx, policy, start).await? {
-            hand_up(&mut tx, space, project, Which::All, why).await?;
-            tx.commit().await?;
-            return Ok(LeadStarted::Skipped(why));
-        }
-        if !lead.settled {
-            tx.commit().await?;
-            return Ok(LeadStarted::Busy);
-        }
-        if !lead.is_proven {
-            hand_up(&mut tx, space, project, Which::All, Skip::Unproven).await?;
-            tx.commit().await?;
-            return Ok(LeadStarted::Skipped(Skip::Unproven));
-        }
-        let handed = lead.start(&mut tx, base, policy, reach, true).await?;
+        let start = Some((base, policy, reach));
+        let started = start_or_not(&mut tx, space, project, start).await?;
         tx.commit().await?;
-        Ok(LeadStarted::New(handed))
+        Ok(started)
+    }
+
+    /// The same where a pause left the Lead nothing to start for, so that nobody asked its tool. Something
+    /// can have come since, and it waits: whoever brought it wakes the Lead once more.
+    pub async fn start_no_lead(&self, space: &str, project: &str) -> Result<LeadStarted> {
+        let mut tx = self.write().await?;
+        let started = start_or_not(&mut tx, space, project, None).await?;
+        tx.commit().await?;
+        Ok(started)
     }
 
     /// Whether a pause leaves the Lead nothing to start for, so that nobody has to ask its tool. A
@@ -185,13 +128,13 @@ impl Store {
         .await
     }
 
-    /// The tool's list has no longer what the owner chose for the Lead. So it does not start by
-    /// itself, and the questions that wait go to the owner. One at work goes on.
-    pub async fn lead_is_not_offered(&self, space: &str, project: &str) -> Result<()> {
+    /// The Host found before a start why the Lead does not start by itself, and the questions that wait go to
+    /// the owner. One at work goes on, and one that the owner interrupted does in a moment.
+    pub async fn lead_does_not_start(&self, space: &str, project: &str, why: Skip) -> Result<()> {
         let mut tx = self.write().await?;
         let lead = Lead::read(&mut tx, space, project).await?;
-        if lead.is_some_and(|lead| lead.last != LastRun::Working) {
-            hand_up(&mut tx, space, project, Which::All, Skip::NotOffered).await?;
+        if lead.is_some_and(|lead| lead.last != LastRun::Working && !lead.goes_on) {
+            hand_up(&mut tx, space, project, Which::All, why).await?;
             tx.commit().await?;
         }
         Ok(())
@@ -560,6 +503,81 @@ pub enum Begins {
     No,
     /// The owner paused its project after they started it, or holds its task, so it was ended here.
     Paused,
+}
+
+/// `start` is absent if nobody looked whether it may start.
+async fn start_or_not(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    start: Option<(&str, RoutePolicy, Reach)>,
+) -> Result<LeadStarted> {
+    let Some(lead) = Lead::read(tx, space, project).await? else {
+        return Ok(LeadStarted::NothingWaits);
+    };
+    let late = end_overdue(tx, space, Some(&lead.phase)).await?;
+    let waits: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM lead_queue
+        WHERE space=? AND project=? AND taken=0)",
+    )
+    .bind(space)
+    .bind(project)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !waits {
+        return Ok(match late.questions {
+            0 => LeadStarted::NothingWaits,
+            _ => LeadStarted::Skipped(Skip::TooLate),
+        });
+    }
+    // This one may just have been fenced, and then it still has to stop. What one that goes on
+    // may have is checked again when it reads and when it answers.
+    if lead.last == LastRun::Working {
+        return Ok(LeadStarted::Busy);
+    }
+    // The owner interrupted it, and the same Lead goes on in a moment.
+    if lead.goes_on {
+        return Ok(LeadStarted::Busy);
+    }
+    // The owner can have given one of a paused task to the Lead that just ended.
+    hand_up_held(tx, space, project).await?;
+    // One that only the owner's hand gave to a Lead is no right to start another one. That one may
+    // still answer it if it starts for something else.
+    let asks: Option<String> = sqlx::query_scalar(
+        "SELECT q.asks FROM lead_queue q
+        LEFT JOIN requests r ON r.space=q.space AND r.id=q.request
+        WHERE q.space=? AND q.project=? AND q.taken=0
+        AND (q.result IS NOT NULL OR r.version=1) LIMIT 1",
+    )
+    .bind(space)
+    .bind(project)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(asks) = asks else {
+        let why = Skip::NotHandled;
+        let left = hand_up(tx, space, project, Which::All, why).await?;
+        return Ok(LeadStarted::Skipped(match left {
+            0 => Skip::Paused,
+            _ => why,
+        }));
+    };
+    let Some((base, policy, reach)) = start else {
+        return Ok(LeadStarted::Busy);
+    };
+    let phase = For::Phase(&asks);
+    if let Err(why) = lead.may_take(tx, policy, phase).await? {
+        hand_up(tx, space, project, Which::All, why).await?;
+        return Ok(LeadStarted::Skipped(why));
+    }
+    if !lead.settled {
+        return Ok(LeadStarted::Busy);
+    }
+    if !lead.is_proven {
+        hand_up(tx, space, project, Which::All, Skip::Unproven).await?;
+        return Ok(LeadStarted::Skipped(Skip::Unproven));
+    }
+    let handed = lead.start(tx, base, policy, reach, true).await?;
+    Ok(LeadStarted::New(handed))
 }
 
 /// What [`end_overdue`] did.

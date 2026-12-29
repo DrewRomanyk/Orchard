@@ -208,6 +208,17 @@ Before, every run started fresh. The price of going on is that an agent keeps it
 
 **The company behind the backup gets the work.** It cannot take over the conversation of the first one. So the new agent gets the brief and what was saved, and the page says that before the choice.
 
+#### The owner keeps some of a limit for themselves
+
+**Asked for by the owner on 2026-12-27.** Each account has a soft mark there too, off at first. Once less than that share of its limit is left, nothing new starts by itself on it.
+
+- **It holds back everything that nobody taps:** what the owner approved beforehand, [a try](#a-failed-check-goes-back), news that an agent waited for, what goes on after a reset, and the Lead, whose questions then go to the owner. The task says why.
+- **What runs goes on,** also with messages that come meanwhile. The owner's own taps never ask it. An answer that lets a step go on is such a tap, and so is an interrupt, after which the same agent goes on with their words.
+- **Only a lighter model that they chose for a reached limit still starts,** because it is for the time when nothing is left, and no tool says which limit a model draws on. For the same reason the limit with the least left counts for all models of an account.
+- **Orchard reads it from the tool anew right before each start,** because no tool says beforehand if somebody else has signed in. If that happens within the seconds after it, the start still counts on the first person's number. Right before the worker is made, that reading has to hold still, for what the owner keeps then, and be no older than a minute. If it is older by then, the task says so and Orchard looks again. A Lead gets one more look at once, and if that reading is too old as well, the owner has the question and reads why. A reading that began before this start looked does not count for it, and if the owner sets the mark after the look, Orchard looks again. What waits is held back by the last reading for ten minutes, or until a limit in it resets, so that the tool is not started each minute all night. If the tool does not say it, forbids the use for a reason that no share shows, or something in its answer could be yet another limit, nothing starts, and the page says so.
+- **It is no exact line.** Several starts at the same moment can all see the same number, one long run can use more than what was kept, a computer can fall asleep in the moment between that last look and the worker, and a run that began and only waits for room on the disk is not looked at again. A tool that takes long to say what is left delays the other starts of that moment. It permits nothing, so it needs no consent and survives every change of the account.
+- **Only a plan whose tool says what is left can have it.** Claude Code does not say it, an account that is paid by use has no such limit, and a plugin tells Orchard nothing. The page says that there.
+
 ### A question may start the project Lead
 
 **Accepted on 2026-12-21, and on 2026-12-22 without a fixed number of questions.** It needs all of this: Drew turned it on for that project, the account is no Claude subscription, a budget or No limit is set, the question comes from a worker that Drew started, and the Lead's last run ended normally and is confirmed stopped. After a usage limit, a failure or a stop, Drew acts first.
