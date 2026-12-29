@@ -1,0 +1,9 @@
+Orchard
+Copyright 2026 Drew Romanyk
+
+The components in web/src/components are changed copies from shadcn/ui,
+Copyright (c) 2023 shadcn, under the MIT License in
+web/src/components/LICENSE-shadcn-ui.
+
+The signs of Claude and OpenAI in web/src/talk/ToolSign.tsx come from Simple
+Icons, under CC0 1.0. They are trademarks of their owners.

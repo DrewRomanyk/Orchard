@@ -6,7 +6,7 @@ import { basename, dirname, join, posix, resolve } from "node:path";
 import { markedPrograms, needsAMac, taggedRuns, wrongMarks } from "./on-a-mac.mjs";
 import { testsWith } from "./rust-files.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
-import { changedFiles, EVERY_KIND, EVERY_SPEC, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
+import { changedFiles, EVERY_KIND, EVERY_SPEC, needsNoTest, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 
@@ -219,6 +219,16 @@ function checkChoice() {
       assert(reads || need.rust.includes(crate), `scripts/what-to-check.mjs leaves out ${crate}, but ${file} takes in ${taken}`);
     }
   }
+  // A page that code reads in another way has tests too. Without them its change would be green without a single one.
+  const pages = [];
+  for (const file of execFileSync("git", ["ls-files", "*.rs", "*.ts", "*.tsx", "*.mjs", "*.py"], { encoding: "utf8" }).split("\n").filter(file => file && existsSync(file))) {
+    for (const [, page] of read(file).matchAll(/\.\.\/(docs\/[\w./-]+)["'`]/g)) {
+      if (!existsSync(page)) continue;
+      pages.push(page);
+      assert(!needsNoTest(whatToCheck([page], uses)), `scripts/what-to-check.mjs says that ${page} needs no test, but ${file} reads it`);
+    }
+  }
+  assert(["docs/orchard.service", "docs/first-tasks/README.md"].every(page => pages.includes(page)), "Nobody reads a page any more, or this does not see it");
 }
 
 // A test without the mark runs only on Linux, so a wrong mark must not be ignored in silence.
