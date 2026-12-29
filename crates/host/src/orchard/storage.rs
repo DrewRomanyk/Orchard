@@ -3,7 +3,7 @@
 
 use std::{
     collections::BTreeMap,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
     sync::Mutex,
     time::Duration,
@@ -13,10 +13,7 @@ use orchard_runner::{Size, Tally, halves};
 use tokio::time::Instant;
 
 use super::{
-    Orchard, Reply, SPACE, blocking,
-    disk_room::{Went, is_folder},
-    downloads, fault, lock,
-    owner::outdated,
+    Orchard, Reply, SPACE, blocking, disk_room::Went, downloads, fault, lock, owner::outdated,
     places::Places,
 };
 use crate::types::{
@@ -52,8 +49,9 @@ struct Now {
     clears: Option<String>,
     is_clearing: bool,
     cleared: Option<Cleared>,
-    /// What of it the system did not remove yet, and how much the disk has again once it is gone.
-    left: Vec<(PathBuf, i64)>,
+    /// What of it the system did not remove yet, by where each is, and how much the disk has again once
+    /// all of that is gone.
+    left: Vec<(Vec<PathBuf>, i64)>,
 }
 
 impl Known {
@@ -70,7 +68,7 @@ impl Now {
         };
         let before = self.left.len();
         self.left.retain(|(old, bytes)| {
-            let is_there = old.try_exists().unwrap_or(true);
+            let is_there = old.iter().any(|old| old.try_exists().unwrap_or(true));
             if !is_there {
                 cleared.bytes += bytes;
             }
@@ -330,16 +328,25 @@ impl Orchard {
 
 /// Of something that was there at the tap and was not cleared by it. Blocks.
 fn became(places: &Places, folder: &Path) -> Went {
-    let is_there = is_folder(folder) && !downloads::is_cleared(folder);
+    // Only what is not found is gone. The owner can have put a link there, or nobody may look.
+    let is_there = match fs::symlink_metadata(folder) {
+        Ok(found) => !found.is_dir() || !downloads::is_cleared(folder),
+        Err(error) => error.kind() != io::ErrorKind::NotFound,
+    };
     let beside = folder.parent().unwrap_or(folder);
     // Set aside, it comes back.
     let is_aside = |one: &PathBuf| one != folder && downloads::own_place(one) == folder;
     if is_there || !places.is_inside(folder) || places.inside(beside).iter().any(is_aside) {
         return Went::No;
     }
-    let mut halves = halves(beside).into_iter().filter(|half| half.removed);
-    let old = halves.find(|half| downloads::own_place(&beside.join(&half.of)) == folder);
-    old.map_or(Went::Yes, |old| Went::Later(old.place))
+    // One from an earlier time can be there too, and nobody knows which is which.
+    let halves = halves(beside).into_iter().filter(|half| half.removed);
+    let old = halves.filter(|half| downloads::own_place(&beside.join(&half.of)) == folder);
+    let old: Vec<_> = old.map(|half| half.place).collect();
+    match old.is_empty() {
+        true => Went::Yes,
+        false => Went::Later(old),
+    }
 }
 
 /// Its name in Orchard's folder, which nobody can make another path of.
@@ -517,12 +524,43 @@ mod tests {
             let place = beside(of, name);
             fs::create_dir_all(&place).unwrap();
             let expected = match is_later {
-                true => Went::Later(place.clone()),
+                true => Went::Later(vec![place.clone()]),
                 false => Went::No,
             };
             assert!(became(&places, of) == expected, "{name}");
             fs::remove_dir(&place).unwrap();
         }
+        // The owner put them on another disk.
+        std::os::unix::fs::symlink(dir.path(), &own).unwrap();
+        assert!(became(&places, &own) == Went::No);
+        fs::remove_file(&own).unwrap();
+
+        // Two of the same: both have to go.
+        let both = [".p1.5.aside.12-0.old", ".p1.6.aside.12-1.old"].map(|name| beside(&own, name));
+        both.iter().for_each(|one| fs::create_dir(one).unwrap());
+        let Went::Later(mut left) = became(&places, &own) else {
+            panic!("they are still there");
+        };
+        left.sort();
+        assert_eq!(left, both);
+        let cleared = Cleared {
+            at: String::new(),
+            bytes: 1,
+            later: 0,
+            stayed: 0,
+        };
+        let mut now = Now {
+            cleared: Some(cleared),
+            left: vec![(left, 5)],
+            ..Now::default()
+        };
+        for (one, expected) in both.iter().zip([(1, 1), (6, 0)]) {
+            fs::remove_dir(one).unwrap();
+            assert_eq!(now.look_for_what_was_left(), expected.1 == 0);
+            let cleared = now.cleared.as_ref().unwrap();
+            assert_eq!((cleared.bytes, cleared.later), expected);
+        }
+
         // Of another one, and only the note that these were cleared.
         fs::create_dir_all(beside(&own, "p2.5.aside")).unwrap();
         fs::create_dir_all(beside(&own, ".p2.5.aside.12-0.old")).unwrap();

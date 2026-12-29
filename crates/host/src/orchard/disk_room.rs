@@ -576,8 +576,9 @@ impl Orchard {
 #[derive(PartialEq, Eq)]
 pub(super) enum Went {
     Yes,
-    /// Nobody finds it any more, but it still takes room here until a later clean-up removes it.
-    Later(PathBuf),
+    /// Nobody finds it any more, but it still takes room in these places until a later clean-up removes
+    /// them.
+    Later(Vec<PathBuf>),
     No,
 }
 
@@ -592,7 +593,7 @@ impl Went {
             Ok(()) => Self::Yes,
             Err(why) => {
                 eprintln!("Something that was cleared still takes room: {why}");
-                Self::Later(old.to_owned())
+                Self::Later(vec![old.to_owned()])
             }
         }
     }
