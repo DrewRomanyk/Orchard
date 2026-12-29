@@ -682,7 +682,12 @@ mod tests {
         let opened = "ro rw rx|qx|u|n|v4|1";
         // Before a task had several changes, all of its steps were of one.
         let of_one = "ro rx|qx|u|n|v4|1";
-        let no_lines = "ALTER TABLE phases RENAME COLUMN line TO of_later";
+        let no_lines = [
+            "PRAGMA legacy_alter_table=ON",
+            "ALTER TABLE phases RENAME COLUMN line TO of_later",
+            // Its triggers asked for no change either.
+            "DROP TRIGGER draft_yes_sent_back",
+        ];
         let pause = "INSERT INTO pauses(number,space,project,at,by) VALUES (1,'s','p',1,'Drew')";
         let away = "INSERT INTO archives(pause) VALUES (1)";
         let dropped = "INSERT INTO drops(space,task,at,by,note) VALUES ('s','t',1,'Drew','')";
@@ -713,8 +718,8 @@ mod tests {
             (vec![], vec!["DROP TABLE drops"], opened),
             // From before a project could be put away.
             (vec!["DROP VIEW archived_projects"], vec![], holds),
-            (vec![no_lines], vec![], holds),
-            (vec![no_lines], vec![reopened], of_one),
+            (no_lines.to_vec(), vec![], holds),
+            (no_lines.to_vec(), vec![reopened], of_one),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let [copy, newer] = ["copy", "newer"].map(|name| dir.path().join(name));

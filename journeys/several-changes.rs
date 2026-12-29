@@ -199,7 +199,9 @@ async fn goes_on_without(missing: &[&str], no_changes: bool) -> Result<()> {
     let again = (desk.store).send(tap(), &sent, &once_more, (None, None));
     assert!(!matches!(again.await?, orchard_store::Tapped::Done(_)));
     assert_eq!(desk.phases(&begun).await?[0].3, Some(first));
-    desk.accept_all(&begun).await?;
+    for position in 1..3 {
+        desk.accept(&begun, position).await?;
+    }
     Ok(())
 }
 
