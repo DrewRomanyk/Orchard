@@ -190,10 +190,12 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 /** GitHub, as far as try.mjs asks it. Its state is in a file, and `script` may change it at each question. */
 function gitHub(file) {
   const fs = process.getBuiltinModule("node:fs"), hub = JSON.parse(fs.readFileSync(file, "utf8")), args = process.argv.slice(2), path = args.find(one => one.startsWith("repos/")), said = [];
+  // At once, because a test reads it at any moment.
+  const put = () => { fs.writeFileSync(`${file}.new`, JSON.stringify(hub)); fs.renameSync(`${file}.new`, file); };
   hub.asked.push(args.join(" "));
   // So many answers of this kind are bad ones.
   const bad = Object.keys(hub.breaks ?? {}).find(one => path.includes(one) && hub.breaks[one]-- > 0);
-  if (bad) { fs.writeFileSync(file, JSON.stringify(hub)); console.error(`gh: ${{ "/logs": "Not Found (HTTP 404)", "/runs/100/jobs": "API rate limit exceeded (HTTP 403)" }[bad] ?? "Bad Gateway (HTTP 502)"}`); process.exit(1); }
+  if (bad) { put(); console.error(`gh: ${{ "/logs": "Not Found (HTTP 404)", "/runs/100/jobs": "API rate limit exceeded (HTTP 403)" }[bad] ?? "Bad Gateway (HTTP 502)"}`); process.exit(1); }
   const run = id => hub.runs.find(one => one.id === Number(id));
   const [, id, what] = /\/actions\/runs\/(\d+)(?:\/(\w+))?/.exec(path) ?? [];
   if (/\/git\/commits\//.test(path)) { if (hub.isUnknown) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; } }
@@ -209,7 +211,7 @@ function gitHub(file) {
   else if (/\/logs$/.test(path)) process.stdout.write(hub.log);
   else said.push(run(id));
   if (said.length > 0) console.log(JSON.stringify(said[0]));
-  fs.writeFileSync(file, JSON.stringify(hub));
+  put();
 }
 /** Half a minute takes a few milliseconds here. `then` has what changes at GitHub after each look at its runs. */
 function tries({ runs = [], next = [], then = [], log = "", ...more }, ...args) {
