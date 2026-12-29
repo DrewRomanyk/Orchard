@@ -71,6 +71,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/start` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `pause` `pace` | `accountId` `asks` `keep` |
 | `POST /api/phases/:id/continue` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` `pause` `pace` | `accountId` `asks` |
 | `POST /api/phases/:id/stop` | `generation` | |
+| `POST /api/phases/:id/ask-at-limit` | `generation` | |
 | `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
 | `POST /api/phases/:id/notes/change` | `message` `was` `publication` | `text` |
 | `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `continues` `sends` | `decision` `despiteChecks` `note` |
@@ -86,6 +87,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/requests/:id/ask-lead` | `version` `accountId` `signedIn` `generation` `working` `waiting` | `pause`, which is compared only if the Lead was not at work |
 | `POST /api/accounts/:id/budget` | `was` | `budget` |
 | `POST /api/accounts/:id/starts` | `byUse` | `starts` |
+| `POST /api/accounts/:id/at-limit` | `number` `holds`, and in `then` who is signed in to the account and to the one that goes on | the rest of `then` |
 | `POST /api/accounts/:id/favorite` | | `model` `isFavorite` |
 | `POST /api/accounts/:id/risk` | `number` | `accept` |
 | `POST /api/accounts/:id/lost` | `run` | |
@@ -165,11 +167,11 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 - **The guard ends last,** because after it nobody can tell the run's programs from strangers. On Linux only the guard ends a run. If something killed it, the Host names what may be left, ends none of it, and starts no other worker for that phase until it is gone or the computer started again. Ending all could close the owner's own programs, and going on could put two workers in one folder.
 - **A worker cannot finish past a message it never got.** Saving is never refused for this.
-- **Orchard starts no worker by itself, unless the owner [approved exactly that](003-dispatch.md#what-the-owner-approved-beforehand).**
+- **Orchard starts no worker by itself, unless the owner [approved exactly that](003-dispatch.md#what-the-owner-approved-beforehand)** or [chose it for a limit](003-dispatch.md#when-the-limit-of-a-plan-is-reached).
 - **A brief holds only what the workflow lets its phase know,** as `earlierResults` says. If the task's copy of it cannot be read, nothing starts, because half of one could show the second reviewer the first review.
 - **Evidence counts for one attempt.** An attempt ends when its result no longer stands. What was attached before says nothing about the next result, even at the same commit. `attempt_saves` in the [store](../../crates/store/src/schema.sql) is the only place with this rule.
 - **A run that never read its brief ends as failed,** with "The agent never reached Orchard."
-- **At a usage limit only the owner starts something anyway.** An account counts as at its limit until the time that the tool named, or for an hour, which is a guess, or until a later run on it finishes. A Lead does not start by itself then, and its questions go to the owner.
+- **At a usage limit only the owner starts something anyway,** or [what they chose for it](003-dispatch.md#when-the-limit-of-a-plan-is-reached). An account counts as at its limit until the time that the tool named, or for an hour, which is a guess, or until a later run on it finishes, unless that one had the lighter model. A Lead does not start by itself then, and its questions go to the owner.
 
 **Whoever changes something waits in one line.** SQLite has no line to wait in, so on a busy computer a run could lose its result (old-149). The [store](../../crates/store/src/lib.rs) has one connection for writing. A request waits up to 45 seconds, then hears that Orchard is too busy, and `orchard mcp` makes the same call again, with the same ID.
 
@@ -186,6 +188,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 - **Of `main` both count,** the whole on Linux and the Mac's part. The owner's own Orchard and each demo come only from a commit that passed both. Before a merge only [a strict change](#one-change-at-a-time) of what starts an agent needs the Mac's part. Each result carries the name of what ran, so a part never counts as the whole.
 - **The mark stands at the test,** because a list elsewhere is forgotten. [`on-a-mac.mjs`](../../scripts/on-a-mac.mjs) reads it. A test that would run nowhere without it fails the repository check.
+- **Two files of the scripts' tests are split: `check.test.mjs` and `merge.test.mjs`.** They start hundreds of programs of Node and Git to see what a script decides, and that is the same on both systems. They were the longest of a Mac's part: the step with the first took more than nine minutes on a busy one, and all tests of Rust less. A Mac plays those of them that reach what differs there: how a process and all it began are ended, what a program says while it still runs, the ports of the page's tests, a push, a merge and the way to GitHub with the Mac's own Git and disk, and all of `merge.mjs mac`, which only a Mac runs. They stay whole on Linux at every change of these scripts, or of one that they are made of. Each other file of the scripts' tests runs whole or not at all. Those that a Mac plays need seconds, or reach the disk, the lock or the processes in most of their tests.
 - **The price:** a fault that only a Mac shows in a test without the mark is seen by the whole run on a Mac, once a night, and not before the merge. One in a test with the mark is seen when a Mac next runs its part of `main`.
 
 ## One change at a time
@@ -276,7 +279,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **Two actions of GitHub's own, each by its full commit,** hand files from one job to the next, because nothing else can. All else are commands. Nothing is kept for another check, so no pull request can put something into one. The price is that Cargo builds everything each time. The owner's computers still use no action.
 - **What a stranger can reach:** a computer that is thrown away, and the right to read what is public. A fork's jobs get no secret and no right to write, whatever its workflow asks for, and no comment starts anything. So a fork's check writes no status and ends badly, with its result in the log. `merge.mjs` cannot merge it. Somebody who may write here reads the change and pushes it to a branch of this repository.
 - **Whoever may write here can still write any status,** with a changed workflow or without one. That was so before, and a strict review reads each change of a workflow.
-- **The price:** the same tests on smaller computers, and 20 jobs at once for all pull requests together.
+- **The price:** the same tests on smaller computers, and 20 jobs at once for all pull requests together. The first three public checks had up to 11 at once and waited for each other, the last job up to 158 s (2026-12-28). So the parts of Rust, of the pages and of the tests with a real Host are at most 10 for one check. The short jobs beside them, such as the lint, can still make two checks wait a little, and more than two wait again.
 
 ## Left open
 

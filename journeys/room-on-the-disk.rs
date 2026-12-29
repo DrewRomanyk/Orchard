@@ -12,11 +12,11 @@ mod program;
 use std::{
     cell::Cell,
     fs,
-    os::unix::fs::symlink,
+    os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::Command,
     thread::sleep,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use program::*;
@@ -94,6 +94,18 @@ impl World {
         // The last one with a name counts.
         all.extend(more);
         start(&all)
+    }
+
+    /// What it writes on standard error. It is closed again once it certainly cleaned up.
+    fn says_while_it_starts(&self, more: &[(&str, &str)]) -> String {
+        let (program, says) = self.place.program_that_writes_down_what_it_says();
+        let limits = at_once();
+        let mut all = vec![("ORCHARD_LIMITS", &*limits)];
+        all.extend(more);
+        let started = self.with_all(&all, |all| Orchard::start_with(&program, &self.place, all));
+        cleaned();
+        assert!(started.stop().success());
+        fs::read_to_string(&says).unwrap()
     }
 
     fn host(&self) -> &Orchard {
@@ -1143,6 +1155,181 @@ fn nothing_goes_that_is_in_use() {
     assert_eq!((world.made(), all(&world.data("private/folders"))), before);
 }
 
+/// Only what Orchard made there goes by itself. The rest can be the only copy, whatever its name looks like.
+#[test]
+fn what_the_owner_puts_into_orchards_own_folders_stays_and_is_named() {
+    let mut world = World::new(PLENTY);
+    let host = world.host();
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    let done = host.until_status(&task, BUILD, "result");
+    let run = format!("{}-1", text(&phase(&done, BUILD)["id"]));
+    until("its folders go", || world.made().is_empty());
+    world.stop();
+
+    let owners = [
+        "work/photos-2026",
+        "scratch/photos-2026",
+        "scratch/p1-01",
+        "scratch/p1-+1",
+        "readable/papers-2025",
+        "readable/p9999-1",
+        "private/runs/tax-2023",
+        "private/plugin-notes/tax-2023",
+        "checks/by-hand",
+        // All of these are numbers with a dash too, like the name of a check.
+        "checks/2024-05-01",
+        "checks/18a5b6c7d8e9f012-notes",
+        "private/projects/trial-by-hand",
+        "private/projects/trial-07.git",
+        "private/projects/photos.git",
+        "private/projects/.photos.git.12-0.old",
+        "private/tool-logs/tax-2023.log",
+        "private/tool-logs/p1-01.log",
+        "private/tool-logs/notes.txt",
+        "private/readers/mine.txt",
+        "kinds-copied/.new-holiday",
+    ]
+    .map(|name| world.data(name));
+    let ours = [
+        format!("scratch/{run}"),
+        format!("readable/{run}"),
+        format!("private/runs/{run}"),
+        format!("private/plugin-notes/{run}"),
+        "scratch/.p7-1.12-0.old".into(),
+        "checks/18a5b6c7d8e9f012-345-0".into(),
+        "private/projects/trial-0123456789abcdef.git".into(),
+        "private/projects/.trial-0123456789abcdef.git.12-0.old".into(),
+        format!("private/tool-logs/{run}.log"),
+        "kinds-copied/.new-0123456789abcdef".into(),
+        "private/readers/e9999".into(),
+        "private/readers/e9999.new".into(),
+    ]
+    .map(|name| world.data(&name));
+    fs::create_dir_all(world.data("private/tool-logs")).unwrap();
+    let closed = fs::Permissions::from_mode(0o700);
+    fs::set_permissions(world.data("private/tool-logs"), closed).unwrap();
+    let long_ago = SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+    for one in owners.iter().chain(&ours) {
+        let parent = one.parent().unwrap();
+        match parent.ends_with("readers") || parent.ends_with("tool-logs") {
+            true => {
+                fs::write(one, "Valuable").unwrap();
+                let file = fs::File::options().write(true).open(one).unwrap();
+                file.set_modified(long_ago).unwrap();
+            }
+            false => {
+                fs::create_dir_all(one.join("inside")).unwrap();
+                fs::write(one.join("inside/file"), "Valuable").unwrap();
+            }
+        }
+    }
+
+    // A Mac makes one wherever somebody looks, so nobody is told of it.
+    let of_the_finder = world.data("work/.DS_Store");
+    fs::write(&of_the_finder, "").unwrap();
+    for _ in 0..2 {
+        let says = world.says_while_it_starts(&[]);
+        assert!(of_the_finder.exists());
+        for one in &ours {
+            assert!(!one.exists(), "{} is still there", one.display());
+        }
+        let gone: Vec<_> = owners.iter().filter(|one| !one.exists()).collect();
+        assert!(gone.is_empty(), "{gone:?}");
+        for one in &owners {
+            let named = format!("Orchard does not know {}, so it stays.", one.display());
+            assert_eq!(says.matches(&named).count(), 1, "{named}\n{says}");
+        }
+        // And nothing that is Orchard's own.
+        let named = says.matches("Orchard does not know").count();
+        assert_eq!(named, owners.len(), "{says}");
+    }
+}
+
+/// To name what is strange is only a word to the owner, so what goes wrong there stops nothing and names nothing.
+#[test]
+fn a_log_that_nobody_can_look_up_is_not_taken_for_the_owners() {
+    let mut world = World::new(PLENTY);
+    let host = world.host();
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    let done = host.until_status(&task, BUILD, "result");
+    let phase = text(&phase(&done, BUILD)["id"]).to_owned();
+    until("its folders go", || world.made().is_empty());
+    world.stop();
+    let folder = world.data("private/tool-logs");
+    let log = folder.join(format!("{phase}-1.log"));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&log, "Why").unwrap();
+
+    // Others can open it, such as after a backup was put back.
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    let says = world.says_while_it_starts(&[]);
+    assert!(says.contains("Old logs of tools stay"), "{says}");
+    assert!(!says.contains("does not know"), "{says}");
+
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    world.place.sql(&format!(
+        "UPDATE runs SET asked_effort=CAST(x'ff' AS TEXT) WHERE phase='{phase}'"
+    ));
+    let says = world.says_while_it_starts(&[]);
+    let not_known = format!("Nobody can tell whose {} is", log.display());
+    assert!(says.contains(&not_known), "{says}");
+    assert!(!says.contains("does not know"), "{says}");
+    assert!(log.exists());
+}
+
+/// Its runs are in no table any more, only in the note of what still has to go. So they are not the owner's.
+#[test]
+fn what_is_left_of_a_deleted_project_is_not_taken_for_the_owners() {
+    let mut world = World::new(PLENTY);
+    world.stop();
+    let fail = world.place.path("fail");
+    // The second is as a Host leaves it that dies while it deletes.
+    let left = [
+        "scratch/p77-1",
+        "private/projects/.p77.git.12-0.old",
+        "private/tool-logs/p77-1.log",
+        "private/tool-logs/p77-1.new",
+    ]
+    .map(|name| world.data(name));
+    for one in &left {
+        fs::create_dir_all(one).unwrap();
+    }
+    let closed = fs::Permissions::from_mode(0o700);
+    fs::set_permissions(world.data("private/tool-logs"), closed).unwrap();
+    let all_there = || left.iter().all(|one| one.exists());
+
+    // Nobody can read that note, so nobody can tell whose this is.
+    world.place.sql(
+        "INSERT INTO deletions(space,project,runs,conversations)
+        VALUES ('home', 'p77', '[1]', '[]')",
+    );
+    let says = world.says_while_it_starts(&[]);
+    assert!(all_there(), "{says}");
+    assert!(
+        says.contains("Folders of deleted projects can still be there"),
+        "{says}"
+    );
+    assert!(!says.contains("does not know"), "{says}");
+
+    fs::write(&fail, "").unwrap();
+    world
+        .place
+        .sql("UPDATE deletions SET runs='[[\"p77\",1]]' WHERE project='p77'");
+    let at = format!("deleted folders removed={}", fail.display());
+    let says = world.says_while_it_starts(&[("ORCHARD_FAIL_AT", &at)]);
+    assert!(all_there() && !fail.exists(), "{says}");
+    assert!(
+        says.contains("Some folders of the deleted project p77 are still there"),
+        "{says}"
+    );
+    assert!(!says.contains("does not know"), "{says}");
+    let says = world.says_while_it_starts(&[]);
+    assert!(left.iter().all(|one| !one.exists()), "{says}");
+    assert!(!says.contains("does not know"), "{says}");
+}
+
 /// Leftovers have exact names, and only the data folder itself counts, whatever a link says.
 #[test]
 fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
@@ -1163,8 +1350,8 @@ fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
     .iter()
     .flat_map(|name| [".p7-1.12-0.old", ".p7-2.12-3.new"].map(|half| world.data(name).join(half)))
     .collect();
-    goes.push(world.data("private/projects/trial-7.git"));
-    goes.push(world.data("private/projects/.trial-7.git.12-0.old"));
+    goes.push(world.data("private/projects/trial-0123456789abcdef.git"));
+    goes.push(world.data("private/projects/.trial-0123456789abcdef.git.12-0.old"));
     for folder in &goes {
         fs::create_dir_all(folder.join("inside")).unwrap();
         fs::write(folder.join("inside/file"), "Half").unwrap();

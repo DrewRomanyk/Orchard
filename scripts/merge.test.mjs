@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { ALSO_ON_A_MAC } from "./on-a-mac.mjs";
 
 let root, repo, home;
 const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim();
@@ -135,7 +136,7 @@ function refuses(why, ...args) {
   assert(!isMerged());
 }
 
-test("a pull request with a green check and a review merges by itself, also if trunk moved", () => {
+test("a pull request with a green check and a review merges by itself, also if trunk moved, also on a Mac", () => {
   const head = pull();
   trunk({ "b.txt": "b\n" });
   const out = works("merge", "1");
@@ -146,7 +147,7 @@ test("a pull request with a green check and a review merges by itself, also if t
   assert.match(run("merge", "1").error, /^#1 is closed\.$/m);
 });
 
-test("nothing merges that is a draft, goes elsewhere, moved on or conflicts", () => {
+test("nothing merges that is a draft, goes elsewhere, moved on or conflicts, also on a Mac", () => {
   pull();
   for (const [how, why] of [[{ isDraft: true }, /^#1 is a draft\.$/m], [{ baseRefName: "main" }, /goes into main, and this only merges into trunk/], [{ headRefOid: git("rev-parse", "origin/trunk") }, /^part has moved on from /]]) {
     const before = hub().pulls[0];
@@ -383,7 +384,7 @@ test("a change of what starts an agent also needs the Mac's part", () => {
   works("merge", "1");
 });
 
-test("the Mac's part counts after trunk was merged in without a conflict, and after nothing else", () => {
+test("the Mac's part counts after trunk was merged in without a conflict, and after nothing else, also on a Mac", () => {
   const runs = "crates/host/src/orchard/runs.rs", check = STRICT.replace("data", "start"), PASSED = "Passed the Mac's part: 5 tests, 1 skipped, in 22 min";
   const ran = pull({ [runs]: "fn a() {}\n", "shared.txt": "mine\n" }, { check, isRead: false });
   const ofMac = (at, state, description) => says(at, state, description, { context: "Mac" });
@@ -518,7 +519,7 @@ function macSays(text, more = "") {
 }
 const ofMac = sha => hub().statuses.filter(one => one.sha === sha && one.context === "Mac").map(one => `${one.state} ${one.description}`);
 
-test("the Mac's part runs on exactly the last commit, and only a whole pass is one", () => {
+test("the Mac's part runs on exactly the last commit, and only a whole pass is one, also on a Mac", () => {
   const head = pull();
   macSays(MACS());
   assert.match(works("mac", "1"), /^Passed the Mac's part: 5 tests, 1 skipped, in 22 min$/m);
@@ -541,7 +542,7 @@ test("the Mac's part runs on exactly the last commit, and only a whole pass is o
   assert.match(run("mac", "x").error, /^Name the number/);
 });
 
-test("nobody's code runs or merges here who may not write here, and nothing of it is fetched", () => {
+test("nobody's code runs or merges here who may not write here, and nothing of it is fetched, also on a Mac", () => {
   const head = pull(), before = hub(), fetched = join(repo, ".git/FETCH_HEAD"), OTHER = /^#1 comes from .+, so its code neither runs nor merges here\. /, WHO = /^#1 was opened by .+, and GitHub does not say that they may write here, so its code neither runs nor merges here\.$/m;
   macSays(MACS());
   const asked = (how, more = {}) => now => Object.assign(now, more, { pulls: [{ ...now.pulls[0], asked: how }] });
@@ -578,7 +579,7 @@ test("nobody's code runs or merges here who may not write here, and nothing of i
   works("merge", "1");
 });
 
-test("the commit that runs or merges is the one that GitHub named with its origin", () => {
+test("the commit that runs or merges is the one that GitHub named with its origin, also on a Mac", () => {
   const head = pull(), other = git("rev-parse", "origin/trunk");
   macSays(MACS());
   edit(one => one.asked = { head: { sha: other } });
@@ -587,7 +588,7 @@ test("the commit that runs or merges is the one that GitHub named with its origi
   assert.deepEqual([ofMac(head).length, ofMac(other).length], [0, 2]);
 });
 
-test("a check gets only what it needs of the environment, so nothing with which it could be somebody", () => {
+test("a check gets only what it needs of the environment, so nothing with which it could be somebody, also on a Mac", () => {
   pull();
   macSays(MACS(), `/usr/bin/env > "${root}/env"`);
   const secret = Object.fromEntries(["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "MISE_GITHUB_TOKEN", "NPM_TOKEN", "SSH_AUTH_SOCK", "CLAUDE_CODE_MESSAGING_TOKEN", "ORCHARD_HOST", "SOMETHING_NEW"].map(name => [name, "secret"]));
@@ -601,7 +602,7 @@ test("a check gets only what it needs of the environment, so nothing with which 
   assert.deepEqual([got.HOME, got.CARGO_TARGET_DIR], [home, join(home, ".cache/orchard/mac/target")]);
 });
 
-test("a Mac's part that somebody stops has no result", async () => {
+test("a Mac's part that somebody stops has no result, also on a Mac", async () => {
   const head = pull();
   macSays(MACS(), `echo begun > "${root}/begun"; sleep 30`);
   const child = spawn(process.execPath, [...AS_A_MAC, "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env(), stdio: "ignore" }), ends = new Promise(done => child.on("close", done));
@@ -609,6 +610,13 @@ test("a Mac's part that somebody stops has no result", async () => {
   child.kill("SIGTERM");
   assert.equal(await ends, 1);
   assert.equal(ofMac(head)[0], "error No result: somebody stopped it");
+});
+
+test("each test here that plays the Mac's part runs on a Mac too", () => {
+  const all = readFileSync(fileURLToPath(import.meta.url), "utf8").split(/^(?=test\()/m).slice(1).filter(text => /["]mac["]/.test(text.replace(/^test\(".*?", /, "")));
+  const without = all.map(text => /^test\("(.*?)", /.exec(text)[1]).filter(name => !ALSO_ON_A_MAC.test(name));
+  assert(all.length > 5);
+  assert.deepEqual(without, ["only a Mac runs that part"], "and that one is only for Linux");
 });
 
 test("only a Mac runs that part", { skip: process.platform === "darwin" && "This is one" }, () => {
@@ -626,7 +634,7 @@ test("what GitHub's check of trunk left there gets its issue", () => {
   assert.match(run().error, /^Usage: /);
 });
 
-test("it asks GitHub over HTTPS, also in a copy that was made over SSH", () => {
+test("it asks GitHub over HTTPS, also in a copy that was made over SSH, also on a Mac", () => {
   for (const url of ["git@github.com:somebody/some.git", "ssh://git@github.com/somebody/some.git"]) {
     git("config", "remote.origin.url", url);
     // Nobody listens there, so nothing leaves this computer.

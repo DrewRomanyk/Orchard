@@ -570,7 +570,7 @@ fn a_connected_tool_finds_orchard_again() {
         .unwrap_err();
     assert!(why.contains("No draft was left"), "{why}");
 
-    let left = file.with_file_name("left-behind");
+    let left = file.with_file_name("e999");
     fs::write(&left, "{}").unwrap();
     // Something else has the old port now, so the new Orchard surely gets another one.
     let taken = std::net::TcpListener::bind(last.host).unwrap();

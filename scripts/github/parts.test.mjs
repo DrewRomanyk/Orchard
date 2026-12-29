@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join as path, matchesGlob } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { PARTS, isDivided, kindOf, readPart, share } from "../divide.mjs";
+import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share } from "../divide.mjs";
 import { TRUNK } from "../trunk.mjs";
 import { coveredBy, hasRepeated } from "../what-ran.mjs";
 import { gaps, partsOf, result } from "./parts.mjs";
@@ -17,7 +17,7 @@ const SHA = "a".repeat(40), OLD = "b".repeat(40);
 const NAMES = ["Web: build the page", "Repository", "Format", "Rust: build the tests", "Rust: the nearest tests and the guards", "Browser: test:browser, the guards", "Browser: test:host",
   "Rust: new and changed tests, 5 times", "Rust: build the Host for the page"];
 const RUST = NAMES[4], AGAIN = NAMES[7], PAGES = NAMES[5];
-const plan = { commit: SHA, since: OLD, guarded: ["rights"], steps: NAMES.map(name => ({ name, kind: kindOf(name), seconds: name === RUST ? 2500 : 0 })) };
+const plan = { commit: SHA, since: OLD, guarded: ["rights"], steps: NAMES.map(name => ({ name, kind: kindOf(name), seconds: name === RUST ? 4000 : 0 })) };
 const TESTS = Array.from({ length: 10 }, (_, at) => `journeys/a.rs test_${at}`);
 const said = { rust: many => `test result: ok. ${many} passed; 0 failed; 1 ignored; 0 measured`, other: "ℹ pass 3\nℹ fail 0\nℹ skipped 0" };
 
@@ -146,6 +146,13 @@ test("what a test prints cannot make the whole look good", () => {
 test("a page that only others need is no reason for a build", () => {
   const { build, behind, alone } = partsOf({ steps: ["Web: build the page", "Repository", "Browser: test:browser"].map(name => ({ name, kind: kindOf(name), seconds: 0 })) });
   assert.deepEqual([build, behind, alone], [[], [], ["small", "pages"]]);
+});
+
+test("the divided parts of two checks fit into the 20 jobs that GitHub gives at once, and the tests with a real Host are divided only for their repeats", () => {
+  const count = (...names) => partsOf({ steps: names.map(name => ({ name, kind: kindOf(name), seconds: kindOf(name) === "rust" ? 99_999 : secondsOfStep(name) })) });
+  const { behind, alone } = count(RUST, AGAIN, "Browser: test:host", "Browser: test:host, 10 times", "Browser: test:browser", PAGES, "Browser: test:browser, 10 times");
+  assert.deepEqual([behind.length, alone.length], [7, 3]);
+  assert.deepEqual(count("Browser: test:host").behind, ["host"]);
 });
 
 test("every test belongs to exactly one share, in whatever order they come", () => {
