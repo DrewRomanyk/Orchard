@@ -1,7 +1,7 @@
 // Guards tap, data: a tap at the place of Send never lands on Stop, and what was sent is never asked for again
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { CANNOT_GO_ON } from "../../mock/fates.ts";
-import { audit, expect, more, NOTHING_SENT, sidebar, test, type Orchard, SEND, sendAs, tray, usually } from "./orchard.ts";
+import { audit, expect, more, NOTHING_SENT, type Orchard, presses, rested, SEND, sendAs, sidebar, slowly, test, tray, usually } from "./orchard.ts";
 
 // What the owner can do with their words while an agent works: one button in two halves, wherever they write to one.
 
@@ -789,6 +789,76 @@ test("an older page that comes too late never says that nothing stands before it
   await came;
   await up(async () => expect(mine(page, "Number 1!")).toBeVisible({ timeout: 500 }));
   await expect(page.getByText(/^You took a message back/)).toHaveCount(1);
+});
+
+/** The Lead is at work while the owner writes, and each `news` pushes Stop up: somebody else gives the Lead another account, and the page says so at Send. */
+async function pushed(page: Page, { mock, open }: Orchard) {
+  const lead = mock.project("prj-orchard").lead!;
+  const others = mock.world.accounts.filter(({ id, available }) => available && id !== lead.accountId).map(({ id }) => id);
+  await open("projects/prj-orchard/lead");
+  await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Look at the flag first");
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  const read = page.getByRole("button", { name: "I read what changed" });
+  await expect(stop).toBeEnabled();
+  await rested(stop);
+  const middle = async (of: Locator) => { const { x, y, width, height } = (await of.boundingBox())!; return { x: x + width / 2, y: y + height / 2 }; };
+  const news = () => {
+    others.push(lead.accountId);
+    lead.accountId = others.shift()!;
+    mock.changed([], ["prj-orchard"]);
+  };
+  // Once to see where both go, and back.
+  const was = await middle(stop);
+  news();
+  await expect(read).toBeVisible();
+  const [at, box] = [await middle(stop), await middle(read)];
+  expect(was.y - at.y).toBeGreaterThan(20);
+  await read.click();
+  await expect(read).toHaveCount(0);
+  await rested(stop);
+  expect(Math.abs((await middle(stop)).y - was.y)).toBeLessThan(2);
+  return { stop, read, news, at, box };
+}
+
+test("a finger that was down before Stop came under it does not stop the agent by going up", async ({ page, orchard }) => {
+  const { stop, read, news, at } = await pushed(page, orchard);
+  const lift = await presses(page, at);
+  news();
+  await expect(read).toBeVisible();
+  // However long the finger rests there.
+  await rested(stop);
+  await lift();
+  // A mouse taps only where it went down as well.
+  if (test.info().project.name === "phone") await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
+  // Not with the finger again: so soon that would be a double tap. And Stop stands higher now, above what the page says about the first one.
+  await rested(stop);
+  await stop.click();
+  await expect.poll(() => orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-orchard/lead/stop"]);
+});
+
+test("a finger that was down before does not say that the owner read what changed", async ({ page, orchard }) => {
+  const { read, news, box } = await pushed(page, orchard);
+  const lift = await presses(page, box);
+  news();
+  await expect(read).toBeVisible();
+  await lift();
+  // On a desktop no click comes at all, so there is nothing to wait for.
+  await page.waitForTimeout(300);
+  await expect(read).toBeVisible();
+  await read.click();
+  await expect(read).toHaveCount(0);
+});
+
+test("news that pushes Stop up while the owner types still keeps a tap there from stopping the agent", async ({ page, orchard }) => {
+  const { read, news, at } = await pushed(page, orchard);
+  await slowly(page);
+  await page.getByRole("textbox", { name: "Write to the Lead" }).press("a");
+  news();
+  await expect(read).toBeVisible();
+  await page.mouse.click(at.x, at.y);
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
 });
 
 /** What each of these ran as, for a test that lets its agent go on by hand. */

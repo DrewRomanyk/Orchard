@@ -9,8 +9,8 @@ import { PanelLink } from "../frame/SidePanel.tsx";
 import { Doc, Inert } from "../text/Text.tsx";
 import { compare, condense, type Row } from "../ui/lines.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
-import { canChooseAgain, everyStep } from "../ui/optional.ts";
-import { useNothingShown, useShown } from "../ui/shown.ts";
+import { canChooseAgain, chosenOf, everyStep, switchingOf, type Switched, type Switching } from "../ui/optional.ts";
+import { same, useNothingShown, useShown } from "../ui/shown.ts";
 import { designPanel } from "../ui/tabs.ts";
 import { useChange, useDraft, useHost, useRead, useSent, useTapped, VoiceContext } from "../ui/use.ts";
 import { count, list, ONLY_YOU, tooLong } from "../ui/words.ts";
@@ -53,7 +53,7 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
   const [at, setAt] = useState<Reading>({ opened: latest.number, revision: latest.number });
   const { opened } = at;
   const [draft, setDraft] = useDraft<Draft>(`design ${task.id}`);
-  const [switched, setSwitched] = useSwitched(task.id);
+  const { kept, lapsed, switched, set: setSwitched } = useSwitched(task);
   const [picked, pick] = useState<Mode>();
   const [full, setFull] = useState(0);
   const shown = revision ?? at.revision;
@@ -78,11 +78,17 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
     view.design();
   };
 
+  const { optional } = task;
+  const chosen = (by: Switched) => chosenOf(optional ?? [], by, true, everyStep(task));
+  // The owner's own approval chose just that, and is no news to them.
+  const missed = lapsed && !same(chosen(kept!.switched), chosen({}));
+  const isOver = lapsed && approved && !missed;
+  useEffect(() => { if (isOver) setSwitched(undefined); }, [isOver]);
+
   if (draft && revision === undefined && bar) {
     return <Editor task={task} draft={draft} setDraft={setDraft} saved={read} view={view} />;
   }
 
-  const { optional } = task;
   const canSwitch = isLatest && !draft && canChooseAgain(task);
   const again = canSwitch && bar && switched !== undefined;
   const lines = text === undefined ? 0 : text.split("\n").length;
@@ -149,6 +155,12 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
       {approved && optional && !again && (
         <section aria-label={OPTIONAL} className="grid max-w-184 grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
           <h3 className="font-semibold">{OPTIONAL}</h3>
+          {missed && (
+            <p className="note" role="status">
+              <b>r{shown} was approved since you switched something here.</b> What you switched does not count any more. Below is what that approval chose.{" "}
+              <button type="button" className="link" onClick={() => setSwitched(undefined)}>Dismiss</button>
+            </p>
+          )}
           <LeftToOwner of={optional} steps={everyStep(task)} />
           {canSwitch && <Button variant="outline" onClick={() => { setSwitched(switched ?? {}); view.design(); setTimeout(() => leadTo("approve", "design")); }}>Change this</Button>}
         </section>
@@ -207,11 +219,17 @@ function Editor({ task, draft, setDraft, saved, view }: {
   const news = (what: string) => (_: number, now: number) => (now === latest.number && isNow(tapped) ? undefined : what);
   const shown = useShown({ after: draft.after, latest: latest.number }, { after: news("the revision you started from"), latest: news("the newest revision") });
   const nothing = useNothingShown();
+  // Their own save changes nothing about what they had switched for the brief before it. A newer revision than theirs is still news.
+  const keepsSwitched = (after: number) => {
+    const at = switchingOf(task.id), switching = host.draft<Switching>(at);
+    if (switching?.revision === after) host.setDraft(at, { ...switching, revision: after + 1 });
+  };
   useEffect(() => {
     // Whatever the owner typed since goes on from it, as after an answer.
     if (!arrived) return;
     host.forget(path);
     troubles.drop(path);
+    keepsSwitched(draft.after);
     setDraft({ ...draft, after: latest.number });
   });
   const behind = latest.number > draft.after && !again && !arrived;
@@ -228,6 +246,7 @@ function Editor({ task, draft, setDraft, saved, view }: {
       shows: paths.read.task(task.id), sent: key, focus: HEAD,
       // Whatever the owner typed meanwhile goes on from the revision that was just saved.
       done: () => {
+        keepsSwitched(body.after);
         const more = host.draft<Draft>(key);
         if (more?.after === body.after) host.setDraft(key, { ...more, after: number });
       },

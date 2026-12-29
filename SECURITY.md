@@ -23,7 +23,7 @@ Orchard promises that nothing happens without its owner, the person who runs it.
 ## What is known, and does not count by itself
 
 - A program that already runs as you, outside of a sandbox, can read and change Orchard's data.
-- Agent tools, plugins and artifact types run as you. A sandbox covers what a tool's commands do, and it is the tool's own. An agent in T3 Code has no sandbox at all.
+- Agent tools, plugins and artifact types run as you. A sandbox covers what a tool's commands do, and it is the tool's own.
 - The limits that the [runner's notes](crates/runner/README.md) name, such as `/tmp` with Antigravity, the package caches that all projects share, and the open network on a Mac for accounts that are paid by use.
 - A fault in an agent tool itself belongs to its maker, unless Orchard sets the tool up wrongly.
 
