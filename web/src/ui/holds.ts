@@ -63,7 +63,7 @@ export function readsOn(box: Element, scrolls: () => Element, edge: () => number
   if (!el) return undefined;
   const { top, height } = el.getBoundingClientRect();
   return () => {
-    // Another panel begins where it wants to.
+    // What it showed can be gone.
     if (!box.contains(el)) return;
     const is = el.getBoundingClientRect();
     scrolls().scrollTop += is.top - edge() + (first ? upper - top : is.height * (upper - top) / height);

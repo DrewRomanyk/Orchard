@@ -102,9 +102,9 @@ function FillIt({ full }: { full: boolean }) {
   return <Button variant="ghost" size="icon" aria-label={says} title={full ? `${says} (Esc)` : says} onClick={() => fillWithPanel(!full)}>{full ? <Narrow /> : <Widen />}</Button>;
 }
 
-/** What the panel shows, wherever it stands. The Shell draws it once. */
-export const Body = ({ panel: { body, box, full }, room }: { panel: Panel; room: boolean }) => (
-  <PanelBody of={box}><Whole value={!room}><Full value={room && full === true}>{body}</Full></Whole></PanelBody>
+/** What the panel shows, wherever it stands. The Shell draws it once. Another tab begins anew, also one of the same kind, so that its title takes the focus. */
+export const Body = ({ panel: { at, body, box, full }, room }: { panel: Panel; room: boolean }) => (
+  <PanelBody key={at} of={box}><Whole value={!room}><Full value={room && full === true}>{body}</Full></Whole></PanelBody>
 );
 
 /** All tabs scroll with the window there, so each begins at its top. It stands before what it is for, because a thread then goes to its end. */

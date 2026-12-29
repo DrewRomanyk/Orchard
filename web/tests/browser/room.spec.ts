@@ -1,3 +1,4 @@
+// Guards data: what somebody types goes on in the same field, and none of it is lost
 import type { Locator, Page } from "@playwright/test";
 import type { LogLine } from "../../src/api/types.ts";
 import { doing, expect, test, type Orchard } from "./orchard.ts";
@@ -18,7 +19,7 @@ const stands = (page: Page, width: number) => expect(page.locator("[data-panel]"
 /** The title of the page takes the focus as it opens, also from a button. */
 const opened = (page: Page) => expect(page.locator("#main h1").first()).toBeFocused();
 /** Long enough for the page to see where somebody reads. */
-const reads = (page: Page) => page.waitForTimeout(200);
+const reads = (page: Page) => page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 150)))));
 
 for (const [from, to] of [[NARROW, WIDE], [WIDE, NARROW], [SMALL, WIDE], [WIDE, SMALL]] as const) {
   for (const how of WAYS) {
@@ -126,6 +127,21 @@ test("whoever is on a tab finds the title of the panel once the tabs are drawn a
   await expect(page.locator("[role=tabpanel] h1")).toBeFocused();
 });
 
+for (const width of [NARROW, SMALL]) test(`going back to another tab of the same step gives its title the focus, ${width} wide`, async ({ page, orchard }) => {
+  await wide(page, width);
+  await orchard.open("tasks/t-pays?panel=changes.t-pays.t-pays-build");
+  const title = page.locator("[role=tabpanel] h1");
+  await expect(title).toHaveText(/^Changes/);
+  await expect(title).toBeFocused();
+  await page.evaluate(() => { location.hash = location.hash.replace("changes.", "checks."); });
+  await expect(title).toHaveText(/^Checks/);
+  await expect(title).toBeFocused();
+  await page.locator("[role=tabpanel] button, [role=tabpanel] a, [role=tabpanel] summary").first().focus();
+  await page.goBack();
+  await expect(title).toHaveText(/^Changes/);
+  await expect(title).toBeFocused();
+});
+
 /** A thread in a panel whose agent said this much, and its words that stand below the title of the panel. */
 const long = async (page: Page, { mock, open }: Orchard, texts: string[]) => {
   const one = mock.threads.start({ text: "Think long about this", accountId: "acc-claude" });
@@ -157,6 +173,26 @@ for (const how of WAYS) test(`whoever reads further up in a thread goes on readi
     await expect.poll(async () => Math.abs(await below(read) - 10)).toBeLessThan(4);
     await expect(page.getByRole("button", { name: "Latest" })).toBeVisible();
   }
+});
+
+for (const how of WAYS) test(`whoever scrolled away from what has the focus is not led back to it, ${how}`, async ({ page, orchard }) => {
+  await long(page, orchard, THOUGHTS);
+  await goes(page, how);
+  await expect(page.getByText("Thought 120.")).toBeInViewport();
+  // Something in the thread itself, because the field below it is always in sight.
+  await page.getByText("Thought 118.").evaluate((el: HTMLElement) => { el.tabIndex = -1; el.focus({ preventScroll: true }); });
+  await page.locator("[data-panel] [role=tabpanel]").evaluate((el) => el.scrollBy(0, -1200));
+  await reads(page);
+  // What begins first below the title.
+  const first = () => page.getByRole("log").evaluate((log) => {
+    const edge = document.querySelector("[data-slot=panel-title]")!.getBoundingClientRect().bottom;
+    return [...log.querySelectorAll(".inert")].find((el) => el.getBoundingClientRect().top >= edge - 4)!.textContent!.slice(0, 12);
+  });
+  const was = await first();
+  await wide(page, NARROW);
+  await stands(page, NARROW);
+  await expect.poll(first).toBe(was);
+  await expect(page.getByText("Thought 118.")).toBeFocused();
 });
 
 for (const how of WAYS) test(`whoever is at the end of a thread stays there, ${how}`, async ({ page, orchard }) => {

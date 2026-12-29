@@ -22,7 +22,7 @@ export interface PanelBox {
   watch: () => () => void;
 }
 
-/** So long after the last scrolling, the owner stands somewhere. */
+/** So long after the last scrolling, the owner reads. */
 const STANDS = 100;
 
 export function panelBox(): PanelBox {
@@ -33,6 +33,8 @@ export function panelBox(): PanelBox {
   const edge = () => box.querySelector("[data-slot=panel-title]")?.getBoundingClientRect().bottom ?? 0;
   const scrolls = () => box.closest("[data-panel] [role=tabpanel]") ?? document.documentElement;
   let back: (() => void) | undefined;
+  // What has the focus, though the owner has scrolled away from it.
+  let left: Element | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   return {
     box,
@@ -46,7 +48,7 @@ export function panelBox(): PanelBox {
       if (was) {
         // A field still knows its cursor.
         if (document.activeElement !== was) was.focus({ preventScroll: true });
-        was.scrollIntoView({ block: "nearest" });
+        if (was !== left) was.scrollIntoView({ block: "nearest" });
       }
       return () => {
         // The new place has it already, or the panel has closed.
@@ -59,14 +61,18 @@ export function panelBox(): PanelBox {
       // Once the window has another width it is too late: all lines are broken anew by then, before anybody hears of it.
       const look = () => {
         clearTimeout(timer);
-        timer = setTimeout(() => { back = readsOn(box, scrolls, edge); }, STANDS);
+        timer = setTimeout(() => {
+          back = readsOn(box, scrolls, edge);
+          const has = document.activeElement!, { top, bottom } = has.getBoundingClientRect();
+          left = bottom <= edge() || top >= innerHeight ? has : undefined;
+        }, STANDS);
       };
       document.addEventListener("scroll", look, { capture: true, passive: true });
       return () => {
         clearTimeout(timer);
         document.removeEventListener("scroll", look, true);
         box.remove();
-        back = undefined;
+        back = left = undefined;
       };
     },
   };
