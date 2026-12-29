@@ -207,7 +207,11 @@ impl Trial {
     async fn owner_has(&self, result: &str, touched: &Touched, why: &str) -> Result<()> {
         let one = self.one().await?;
         assert_eq!(one.result, result);
+        let changes = "SELECT count(*) FROM changes";
+        let before: i64 = sqlx::query_scalar(changes).fetch_one(&self.0.raw).await?;
         assert!(!self.look(&one, touched).await?, "{why}");
+        let after: i64 = sqlx::query_scalar(changes).fetch_one(&self.0.raw).await?;
+        assert!(after > before, "an open page hears of it");
         assert_eq!(self.found().await?, [], "once");
         let looked = self.view(result).await?.looked.expect("it was looked at");
         assert_eq!(looked.because.as_deref(), Some(why));

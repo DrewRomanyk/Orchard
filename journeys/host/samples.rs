@@ -209,6 +209,9 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             note: Some(s("Again, please.")),
             lead_said: (kind == ResultVerdict::Accepted)
                 .then(|| s("It does what Scope says. I read all six files.")),
+            by_checks: (kind == ResultVerdict::SentBack).then(|| ByChecks {
+                tests: vec![s("tests/ring.rs")],
+            }),
             checks: Some(vec![CheckThen {
                 name: s("test"),
                 state: CheckState::Pass,
@@ -235,6 +238,9 @@ pub fn result(decision: Option<ResultVerdict>) -> PhaseResult {
             }),
             Some(ResultVerdict::Accepted) => None,
         },
+        checks_first: decision.is_none().then_some(true),
+        checks_left: (decision == Some(ResultVerdict::SentBack))
+            .then(|| s("The result names a gap.")),
         test_it: decision.is_none().then(|| TestIt {
             folder: s("/tide-try-c1"),
             take: s("git …"),
