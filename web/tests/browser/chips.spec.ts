@@ -1,6 +1,6 @@
 // Guards tap, leaves: words of others never pass for what Orchard says, and a menu archives nothing that was not asked for
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, reads, sidebar, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, expect, presses, reads, sidebar, tapRow, test, type Orchard } from "./orchard.ts";
 
 // A thing that Orchard knows is one chip everywhere, and one menu belongs to it, to a task, a thread and a project.
 
@@ -183,6 +183,26 @@ test("a task, a thread and a project have the same menu in the sidebar", async (
   await tapRow(entry(page, "Open in the panel"));
   await expect(page).toHaveURL(/#\/settings.*panel=task\.t-late$/);
   expect(orchard.sent()).toEqual([]);
+});
+
+test("a finger that went down on the button of another row opens no menu", async ({ page, orchard }) => {
+  test.skip(!phone(), "Only a touch screen has these buttons.");
+  await orchard.open("settings");
+  const more = (await sidebar(page)).locator('[data-more^="thread."]');
+  const [gone, next] = await more.evaluateAll((all) => all.slice(0, 2).map((one) => (one as HTMLElement).dataset["more"]!.slice("thread.".length)));
+  await more.first().scrollIntoViewIfNeeded();
+  const { x, y, width, height } = (await more.first().boundingBox())!;
+  const at = { x: x + width / 2, y: y + height / 2 };
+  const lift = await presses(page, at);
+  const { threads } = orchard.mock.world;
+  threads.splice(threads.findIndex(({ id }) => id === gone), 1);
+  orchard.mock.changed([], [], [gone!]);
+  const under = () => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-more]")?.dataset["more"], at);
+  await expect.poll(under).toBe(`thread.${next}`);
+  await lift();
+  await noMenu(page);
+  await page.touchscreen.tap(at.x, at.y);
+  await expect(menu(page)).toBeVisible();
 });
 
 test("the keys for a menu open it, and Escape gives the focus back", async ({ page, orchard }) => {

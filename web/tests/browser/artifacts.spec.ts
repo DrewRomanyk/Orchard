@@ -1,6 +1,6 @@
 // Guards tap, rights, leaves, data: an action outside needs a tap on what was shown, and no words are lost
 import type { Locator, Page } from "@playwright/test";
-import { audit, beside, doing as besideTask, expect, more, part, presses, test } from "./orchard.ts";
+import { audit, beside, doing as besideTask, expect, more, NOTHING_SENT, part, presses, rested, test } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
 
 const PULL = "tasks/t-pays?panel=artifact.t-pays.art-pull";
@@ -693,6 +693,20 @@ test("the owner can make a panel larger while there is more of it, and nothing e
   await expect.poll(high).toBe(200);
 });
 
+test("a panel that the owner makes larger while it opens gets as high as it says", async ({ page, orchard }) => {
+  orchard.mock.artifacts.files.set("orchard/flag-file", panel(""));
+  await orchard.open(FLAG);
+  const its = page.locator('iframe[title="Panel by orchard/flag-file"]');
+  const frame = (await (await its.elementHandle())!.contentFrame())!;
+  await frame.waitForFunction("typeof say === 'function'");
+  // With a key, because after a tap the height waits for a moment.
+  await page.getByRole("button", { name: "Larger" }).press("Enter");
+  await expect(page.getByRole("button", { name: "Smaller" })).toBeVisible();
+  await frame.evaluate(`say("ui/notifications/size-changed", { height: 200 }); ${READY}`);
+  await expect(its).toHaveAttribute("data-shown");
+  expect(await its.evaluate((el) => el.clientHeight)).toBe(200);
+});
+
 test("a panel that opens out of sight still gets the height that it needs", async ({ page, orchard }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 200 });
   const frame = page.locator('iframe[title="Panel by orchard/flag-file"]');
@@ -725,6 +739,31 @@ test("a merge begins with the branch it goes into, in words, and sends the value
   await expect(ask).toBeHidden();
   expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ body: { action: "merge", input: [{ name: "method", value: "merge" }, { name: "base", value: "main" }] } });
 });
+
+for (const [name, no, yes] of [["Merge", { in_queue: true }, { in_queue: false }], ["Make ready for review", { state: "closed" }, { state: "open" }]] as const) {
+  test(`what becomes possible under a finger is not sent by lifting it: ${name}`, async ({ page, orchard }) => {
+    const { artifacts } = orchard.mock;
+    if (name !== "Merge") artifacts.happens("art-pull", "became_draft", { draft: true });
+    await orchard.open(PULL);
+    await openActions(page);
+    await doing(page, name).getByRole("button", { name: `${name}…`, exact: true }).click();
+    const tap = question(page).getByRole("button", { name, exact: true });
+    await expect(tap).toBeEnabled();
+    const { x, y, width, height } = (await tap.boundingBox())!;
+    artifacts.happens("art-pull", "is_off", no);
+    await expect(tap).toBeDisabled();
+    await rested(tap);
+    // It can stand elsewhere while it says why it is off.
+    const lift = await presses(page, { x: x + width / 2, y: y + height / 2 });
+    artifacts.happens("art-pull", "is_on", yes);
+    await expect(tap).toBeEnabled();
+    await rested(tap);
+    await lift();
+    // A mouse taps only where it went down as well.
+    if (test.info().project.name === "phone") await expect(question(page).getByText(NOTHING_SENT)).toBeVisible();
+    expect(orchard.sent().filter(({ path }) => path.endsWith("/act"))).toEqual([]);
+  });
+}
 
 test("what cannot work any more is not offered, and says why to whoever looks for it", async ({ page, orchard }) => {
   const { artifacts } = orchard.mock;
@@ -959,6 +998,39 @@ for (const height of [130, 600]) {
     await expect(doing(page, "Switch the flag").getByRole("button", { name: "Switch the flag…" })).toBeVisible();
     await expect(its).toHaveAttribute("data-shown");
     expect(await its.evaluate((el) => el.clientHeight), "it gets it after the tap").toBe(height);
+  });
+}
+
+for (const height of [130, 640]) {
+  test(`a tap below a panel counts, also if the panel said right before it that it wants to be ${height} px high`, async ({ page, orchard }) => {
+    orchard.mock.artifacts.files.set("orchard/flag-file", panel(""));
+    await orchard.open(FLAG);
+    const [line, its] = [page.getByText(/^All actions and permissions/), page.locator('iframe[title="Panel by orchard/flag-file"]')];
+    const frame = (await (await its.elementHandle())!.contentFrame())!;
+    await frame.waitForFunction("typeof say === 'function'");
+    // What React leaves for later waits here until the owner presses. A slow computer does the same.
+    await page.evaluate(() => {
+      const waits: (() => void)[] = [];
+      const post = MessagePort.prototype.postMessage;
+      MessagePort.prototype.postMessage = function (this: MessagePort, ...all: unknown[]) { waits.push(() => Reflect.apply(post, this, all)); };
+      Object.assign(window, {
+        heard: new Promise<number>((done) => { addEventListener("message", () => done(document.querySelector("iframe")!.clientHeight), { once: true }); }),
+        draws: () => { MessagePort.prototype.postMessage = post; waits.forEach((go) => go()); },
+      });
+    });
+    await frame.evaluate(`say("ui/notifications/size-changed", { height: ${height} }); ${READY}`);
+    const drawn = await page.evaluate(() => (window as unknown as { heard: Promise<number> }).heard);
+    await line.evaluate((el) => el.scrollIntoView({ block: "end" }));
+    const at = async () => (await line.boundingBox())!;
+    const was = await at();
+    const lift = await presses(page, { x: was.x + 20, y: was.y + was.height / 2 });
+    await page.evaluate(() => (window as unknown as { draws: () => void }).draws());
+    // Nothing on the page tells that there is nothing left to draw.
+    await page.waitForTimeout(200);
+    expect((await at()).y, "it stands still under the finger").toBe(was.y);
+    await lift();
+    await expect(doing(page, "Switch the flag").getByRole("button", { name: "Switch the flag…" })).toBeVisible();
+    expect(drawn, "it had its height as soon as the page had heard it").toBe(height);
   });
 }
 
