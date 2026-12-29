@@ -28,6 +28,11 @@ use crate::{
 /// would go on in what lies there. What the older data means itself comes back, see [`Folders`].
 const OF_RUNS: [&str; 4] = ["work", "scratch", "readable", "kept"];
 
+/// In `private`, and the older Orchard looks after what is there of a run that it knows. What it does not
+/// know would stay for good, and a later run with the same name would take it for its own. The folders
+/// themselves stay, see [`Places::plugin_notes`].
+const ONE_OF_EACH_RUN: [&str; 2] = ["plugin-notes", "tool-logs"];
+
 /// What SQLite can keep beside the database. The database goes first, because without it these
 /// change nothing.
 const OF_DATABASE: [&str; 4] = [
@@ -184,11 +189,7 @@ impl GoBack {
     pub async fn finish(&self) -> Reply<(PathBuf, Vec<Astray>)> {
         let (root, private) = (self.places.root().to_owned(), self.places.private());
         let list = going(&private).join(FOLDERS);
-        let runs = match list.exists() {
-            true => vec![],
-            // The program that decided it did not know of this yet.
-            false => orchard_store::runs_there(&database_of(&private)).await?,
-        };
+        let runs = orchard_store::runs_there(&database_of(&private)).await?;
         blocking(move || {
             let going = going(&private);
             // Closed to every worker and check, as all of this was before.
@@ -196,6 +197,7 @@ impl GoBack {
             let of_private = newer.join("private");
             at(&newer, private_folder)?;
             at(&of_private, private_folder)?;
+            // The program that decided it may not have known of this yet.
             if !list.exists() {
                 let folders = Folders::guessed(&runs, &root, Some(&newer))?;
                 write_private(&list, &folders.to_text())?;
@@ -212,6 +214,13 @@ impl GoBack {
                     .chain(&OF_DATABASE)
                 {
                     move_away(&private, &of_private, name)?;
+                }
+                let known: Vec<_> = runs
+                    .iter()
+                    .map(|run| places::run_name(&run.worker))
+                    .collect();
+                for name in ONE_OF_EACH_RUN {
+                    move_unknown(&private.join(name), &of_private.join(name), &known)?;
                 }
                 rustix::fs::sync();
                 // From now on, what is in its place can be the copy.
@@ -335,6 +344,24 @@ fn move_away(from: &Path, to: &Path, name: &str) -> io::Result<()> {
     }
     at(&from.join(name), |part| fs::rename(part, place))?;
     fault::point("going back");
+    Ok(())
+}
+
+/// What is there of every run that is not one of these.
+fn move_unknown(from: &Path, to: &Path, known: &[String]) -> io::Result<()> {
+    if !fs::symlink_metadata(from).is_ok_and(|found| found.is_dir()) {
+        return Ok(());
+    }
+    for one in fs::read_dir(from)? {
+        let path = one?.path();
+        let name = places::name_of(&path);
+        let ends = [".log", ".new"].iter();
+        let run = ends.fold(name, |name, end| name.strip_suffix(end).unwrap_or(name));
+        if places::run_named(run).is_some() && !known.iter().any(|known| known == run) {
+            at(to, private_folder)?;
+            move_away(from, to, name)?;
+        }
+    }
     Ok(())
 }
 

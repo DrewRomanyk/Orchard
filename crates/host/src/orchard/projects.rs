@@ -279,9 +279,15 @@ impl Orchard {
     }
 
     /// The folders of deleted projects. What is left over is tried again at the next start, and here are
-    /// the runs that it is of.
-    pub(super) async fn remove_deleted(&self) -> Vec<Worker> {
-        let deleted = self.store.deletions(SPACE).await.unwrap_or_default();
+    /// the runs that it is of. `None` if nobody can tell.
+    pub(super) async fn remove_deleted(&self) -> Option<Vec<Worker>> {
+        let deleted = match self.store.deletions(SPACE).await {
+            Ok(deleted) => deleted,
+            Err(error) => {
+                eprintln!("Folders of deleted projects can still be there: {error}");
+                return None;
+            }
+        };
         let mut not_removed = Vec::new();
         for Deleted {
             project,
@@ -326,7 +332,7 @@ impl Orchard {
                 not_removed.extend(runs);
             }
         }
-        not_removed
+        Some(not_removed)
     }
 
     /// A demo touches nothing of the owner's.

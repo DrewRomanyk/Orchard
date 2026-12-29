@@ -9,7 +9,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use orchard_runner::{Attempt, Name, contract::StartMark};
+use orchard_runner::{Attempt, Name, contract::StartMark, halves};
 use orchard_store::Worker;
 
 use crate::{
@@ -215,6 +215,7 @@ impl Places {
                 self.runs().join(&name),
                 self.plugin_notes().join(&name),
                 self.tool_logs().join(format!("{name}.log")),
+                self.tool_logs().join(format!("{name}.new")),
                 self.waits(worker),
             ]
         };
@@ -224,7 +225,7 @@ impl Places {
     }
 
     /// What this folder holds. Nothing, if it is not Orchard's own any more.
-    fn inside(&self, folder: &Path) -> Vec<PathBuf> {
+    pub fn inside(&self, folder: &Path) -> Vec<PathBuf> {
         let is_ours = self.is_inside(&folder.join("any"));
         let entries = is_ours.then(|| fs::read_dir(folder)).into_iter().flatten();
         entries.flatten().flatten().map(|one| one.path()).collect()
@@ -233,11 +234,10 @@ impl Places {
     /// Copies for trials that a dead Host left, and what it had half made or half removed.
     pub fn unused(&self) -> Vec<PathBuf> {
         let projects = self.inside(&self.private().join("projects")).into_iter();
-        let trials = projects.filter(|copy| is_trial(copy));
+        let trials = projects.filter(|copy| is_trial(name_of(copy)));
         // Evidence has the hash of its bytes for a name.
         let evidence = self.inside(&self.evidence()).into_iter().filter(|file| {
-            let name = file.file_name().unwrap_or_default().to_string_lossy();
-            let hash = name.strip_suffix(".new").unwrap_or_default();
+            let hash = name_of(file).strip_suffix(".new").unwrap_or_default();
             hash.len() == 64 && hash.bytes().all(|one| one.is_ascii_hexdigit())
         });
         let halves = self.halves().into_iter().map(|half| half.place);
@@ -256,7 +256,7 @@ impl Places {
     pub fn left_over(&self, space: &str) -> Vec<Worker> {
         let folders = self.of_runs();
         let found = folders.iter().flat_map(|folder| self.inside(folder));
-        let mut found: Vec<_> = found.filter_map(|one| run_of(&one)).collect();
+        let mut found: Vec<_> = found.filter_map(|one| run_named(name_of(&one))).collect();
         found.sort_unstable();
         found.dedup();
         let workers = found.into_iter().map(|(phase, generation)| Worker {
@@ -280,34 +280,39 @@ impl Places {
     pub fn strangers(&self) -> Vec<PathBuf> {
         let runs = self.of_runs();
         let runs = runs.iter().flat_map(|folder| self.inside(folder));
-        let runs = runs.filter(|one| run_of(one).is_none());
+        let runs = runs.filter(|one| run_named(name_of(one)).is_none());
         let tries = Attempt::left(&self.checks()).unwrap_or_default();
         let checks = self.inside(&self.checks()).into_iter();
         let checks = checks.filter(|one| tries.iter().all(|a_try| a_try.folder() != one));
-        let copies = self.inside(&self.private().join("projects")).into_iter();
-        let copies = copies.filter(|one| {
-            let name = one.file_name().and_then(OsStr::to_str).unwrap_or_default();
-            let project = name.strip_suffix(".git").unwrap_or_default();
-            let is_project =
-                !project.is_empty() && project.bytes().all(|one| one.is_ascii_alphanumeric());
-            !is_project && !is_trial(one)
-        });
-        let halves: Vec<_> = self.halves().into_iter().map(|half| half.place).collect();
+        let projects = self.private().join("projects");
+        let copies = self.inside(&projects).into_iter();
+        let copies = copies.filter(|one| !is_copy(name_of(one)));
+        // Those of a project's copy are for its deletion to remove, see [`Self::halves`].
+        let of_copies = halves(&projects).into_iter();
+        let of_copies = of_copies.filter(|half| is_copy(&half.of));
+        let halves = self.halves().into_iter().chain(of_copies);
+        let halves: Vec<_> = halves.map(|half| half.place).collect();
         let all = runs.chain(checks).chain(copies);
-        // The Finder of a Mac leaves the last one wherever somebody looks.
-        all.filter(|one| !halves.contains(one) && !one.ends_with(".DS_Store"))
-            .collect()
+        all.filter(|one| !halves.contains(one)).collect()
     }
 }
 
 /// Said at each start, because nobody else will ever tell the owner what lies there.
 pub fn say_that_it_stays(path: &Path) {
+    // The Finder of a Mac leaves one wherever somebody looks.
+    if path.ends_with(".DS_Store") {
+        return;
+    }
     eprintln!("Orchard does not know {}, so it stays.", path.display());
 }
 
-/// The run that a folder with exactly this name is of.
-fn run_of(folder: &Path) -> Option<(String, i64)> {
-    let name = folder.file_name()?.to_str()?;
+/// Empty if it is no text, and no name of Orchard's is that.
+pub fn name_of(path: &Path) -> &str {
+    path.file_name().and_then(OsStr::to_str).unwrap_or_default()
+}
+
+/// The phase and the number of the run with exactly this name.
+pub fn run_named(name: &str) -> Option<(String, i64)> {
     let (phase, generation) = name.rsplit_once('-')?;
     let generation: i64 = generation.parse().ok()?;
     // `p1-01` is not the folder of `p1-1`.
@@ -322,11 +327,21 @@ pub fn trial() -> String {
 
 const TRIAL: usize = 8;
 
-fn is_trial(copy: &Path) -> bool {
-    let name = copy.file_name().and_then(OsStr::to_str).unwrap_or_default();
+pub fn is_trial(name: &str) -> bool {
     let number = name
         .strip_prefix("trial-")
         .and_then(|rest| rest.strip_suffix(".git"));
     let number = number.and_then(secret::from_hex);
     number.is_some_and(|number| number.len() == TRIAL)
+}
+
+/// Whether Orchard gives a copy of a repository this name, for a project or for a trial.
+fn is_copy(name: &str) -> bool {
+    let is_id = |id: &str| {
+        let number = id.strip_prefix(|letter: char| letter.is_ascii_lowercase());
+        number.is_some_and(|number| {
+            !number.is_empty() && number.bytes().all(|one| one.is_ascii_digit())
+        })
+    };
+    is_trial(name) || name.strip_suffix(".git").is_some_and(is_id)
 }

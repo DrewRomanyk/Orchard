@@ -23,7 +23,7 @@ impl Orchard {
         // Listed first, so nothing of this Host is in it, and removed last, when the processes
         // of the last one are gone.
         let unused = self.places.unused();
-        let strangers = self.places.strangers();
+        let mut strangers = self.places.strangers();
         self.end_old_checks().await?;
         for settling in self.settle_loose().await? {
             let _ = timeout(PATIENCE, settling).await;
@@ -42,17 +42,20 @@ impl Orchard {
             }
         }
         self.stop_overdue_leads().await;
-        let not_removed = self.remove_deleted().await;
+        let deleted = self.remove_deleted().await;
+        let not_removed = deleted.as_deref().unwrap_or_default();
         for worker in self.places.left_over(SPACE) {
             if self.live.has(&worker) || going.contains(&worker) || not_removed.contains(&worker) {
                 continue;
             }
             match self.tidy(&worker).await {
                 Ok(()) => {}
-                // There never was such a run, so this is the owner's, whatever it is called.
+                // There never was such a run, so this is the owner's, whatever it is called. Unless it
+                // can be of a deleted project.
                 Err(refusal) if refusal.error == Problem::NotFound => {
-                    let left = self.places.left_by(&worker);
-                    left.iter().for_each(|one| places::say_that_it_stays(one));
+                    if deleted.is_some() {
+                        strangers.extend(self.places.left_by(&worker));
+                    }
                 }
                 Err(refusal) => {
                     let name = places::run_name(&worker);
@@ -60,6 +63,9 @@ impl Orchard {
                     self.untidy(&worker);
                 }
             }
+        }
+        if deleted.is_some() {
+            strangers.extend(self.strange_tool_logs(not_removed).await?);
         }
         strangers
             .iter()

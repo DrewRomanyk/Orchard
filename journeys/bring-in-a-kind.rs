@@ -269,6 +269,9 @@ fn what_the_owner_puts_beside_the_copies_of_a_kind_stays() {
     }
     let all_stay = || owners.iter().all(|one| one.join("only-here.txt").exists());
 
+    // As a crash leaves it while the list is written. It is no reason to keep the folder.
+    fs::write(place.join("copies.new"), "[").unwrap();
+
     let first = mine.copies();
     mine.version("1.0.0", "1.1.0");
     host.tap(KINDS, &mine.named());
@@ -288,6 +291,7 @@ fn what_the_owner_puts_beside_the_copies_of_a_kind_stays() {
     owners
         .iter()
         .for_each(|one| fs::remove_dir_all(one).unwrap());
+    fs::write(place.join("copies.new"), "[").unwrap();
     host.tap(&format!("{KIND}/take-out"), &out(&shown(&host)));
     until("its folder is deleted", || (!place.exists()).then_some(()));
     host.stop();
@@ -301,7 +305,11 @@ fn a_copy_that_was_not_finished_is_no_kind_and_goes_away() {
     host.tap(KINDS, &mine.named());
     agree(&host);
     let before = shown(&host);
-    let left = mine.outside.place.data().join("kinds-copied/.new-0011");
+    let left = mine
+        .outside
+        .place
+        .data()
+        .join("kinds-copied/.new-00112233445566ff");
     let private = |mode| fs::Permissions::from_mode(mode);
     fs::create_dir_all(left.join("sub")).unwrap();
     for file in ["kind.json", "main.mjs"] {
