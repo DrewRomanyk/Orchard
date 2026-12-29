@@ -3971,6 +3971,7 @@ export type Rest = {
 export type RestShown = {
   taskId: string,
   since: number,
+  paused?: boolean,
   then: Array<string>,
 };
 
@@ -4242,6 +4243,8 @@ export type RuleHere = {
 export type RuleWould = {
   id: string,
   title: string,
+  /** What is different after it, in the words of its kind. */
+  changes?: string,
   artifactId?: string,
   /** The title of that. */
   on?: string,
@@ -4274,6 +4277,8 @@ export type RulesRest = {
   since: number,
   because: string,
   then: Array<RuleWould>,
+  /** Its project is paused, so nothing of that happens before it goes on. */
+  paused?: boolean,
 };
 
 export type Run = {

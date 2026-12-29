@@ -655,10 +655,12 @@ pub fn rules_rest() -> RulesRest {
         then: vec![RuleWould {
             id: s("x-1"),
             title: s("Merge"),
+            changes: Some(s("The pull request is merged.")),
             artifact_id: Some(s("a-1")),
             on: Some(s("Quiet hours")),
             still_asks: Some(true),
         }],
+        paused: Some(true),
     }
 }
 

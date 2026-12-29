@@ -1807,15 +1807,13 @@ async fn drops_what_is_prepared(taken_up: bool) -> Result<()> {
     let (store, now) = (&world.desk.store, world.now.get());
     let plan = store.prepare_action("home", wanted, now).await?.unwrap();
     world.desk.drop(&world.task).await?;
-    let (why, states) = match taken_up {
+    // What only waits for the owner was never asked for, so nothing but the question stands there.
+    let (why, state) = match taken_up {
         true => (
             "The task came back, so your rules ask you first.",
-            &[ActionState::Asks, ActionState::Outdated][..],
+            ActionState::Asks,
         ),
-        false => (
-            "The task or its initiative ended.",
-            &[ActionState::Outdated][..],
-        ),
+        false => ("The task or its initiative ended.", ActionState::Outdated),
     };
     if taken_up {
         world.desk.take_up(&world.task).await?;
@@ -1824,6 +1822,6 @@ async fn drops_what_is_prepared(taken_up: bool) -> Result<()> {
     assert_eq!(said, Err(why));
     let there = store.artifact("home", &world.ids.artifact).await?.unwrap();
     let all: Vec<_> = there.actions.iter().map(|one| one.state).collect();
-    assert_eq!(all, states);
+    assert_eq!(all, [state]);
     Ok(())
 }
