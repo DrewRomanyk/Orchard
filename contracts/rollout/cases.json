@@ -54,22 +54,22 @@
     {
       "why": "one that a reader sees as a schedule and Orchard would not",
       "design": ["- ```rollout", "  flag: menu", "  ```"],
-      "says": "A schedule begins with a line that is only “```rollout”, and the design has “- ```rollout”."
+      "says": "A schedule begins with a line that is only “```rollout”, and this has “- ```rollout”."
     },
     {
       "why": "one with another word beside it",
       "design": ["```yaml rollout", "flag: menu", "```"],
-      "says": "A schedule begins with a line that is only “```rollout”, and the design has “```yaml rollout”."
+      "says": "A schedule begins with a line that is only “```rollout”, and this has “```yaml rollout”."
     },
     {
       "why": "the steps of one that has no such line",
       "design": ["```", "flag: menu", "steps: 10% for 24 hours, 100% for 1 day", "```"],
-      "says": "A schedule begins with a line that is only “```rollout”, and the design has “steps: 10% for 24 hours, 100% for 1 day”."
+      "says": "A schedule begins with a line that is only “```rollout”, and this has “steps: 10% for 24 hours, 100% for 1 day”."
     },
     {
       "why": "one without an end",
       "design": ["```rollout", "flag: menu"],
-      "says": "The design has a schedule for a flag that does not end."
+      "says": "The schedule for a flag does not end."
     },
     {
       "why": "steps that go down",
@@ -109,7 +109,7 @@
     {
       "why": "two schedules for one flag",
       "design": ["```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 100% for 1 day", "watch: ask me", "if a number turns bad: turn it off", "off is enough: yes", "clean up: 1 day after everyone has it", "```", "And then:", "```rollout", "flag: menu", "needs: this change", "runs in: ask me", "steps: 100% for 1 day", "watch: ask me", "if a number turns bad: turn it off", "off is enough: yes", "clean up: 1 day after everyone has it", "```"],
-      "says": "The design has two schedules for “menu”."
+      "says": "There are two schedules for “menu”."
     }
   ]
 }

@@ -153,8 +153,8 @@ const BEHIND = /was saved while you were editing/;
 async function edits(page: Page, orchard: Orchard, meanwhile = () => {}): Promise<unknown> {
   const { mock } = orchard;
   await orchard.open("tasks/t-logs?show=design");
-  await button(page, "Edit the design").click();
-  await page.getByRole("textbox", { name: "Design" }).fill("# Mine");
+  await button(page, "Edit the brief").click();
+  await page.getByRole("textbox", { name: "Brief" }).fill("# Mine");
   mock.loseAnswers = true;
   const first = await sends(orchard, page, SAVE);
   await expect(page.getByRole("alert")).toContainText("will not happen twice");
@@ -165,7 +165,7 @@ async function edits(page: Page, orchard: Orchard, meanwhile = () => {}): Promis
 }
 const revisions = ({ mock }: Orchard) => mock.task("t-logs").design.revisions.map(({ number }) => number);
 
-test("an edit of a design is saved once, also if the page shows the saved one before it is sent again", async ({ page, orchard }) => {
+test("an edit of the brief is saved once, also if the page shows the saved one before it is sent again", async ({ page, orchard }) => {
   const first = await edits(page, orchard);
   await expect(page.getByText("r2 waits for your yes")).toBeVisible();
   await expect(page.getByText(BEHIND)).toHaveCount(0);
@@ -194,7 +194,7 @@ test("what the owner types while an edit goes out again goes on from that one, a
   const held = new Promise<void>((go) => { answer = go; });
   await page.route(/\/tasks\/t-logs\/design$/, async (route) => { await held; await route.continue(); });
   await button(page, SAVE).click();
-  const text = page.getByRole("textbox", { name: "Design" });
+  const text = page.getByRole("textbox", { name: "Brief" });
   await text.fill("# Mine\n\nand more");
   answer();
   await expect(page.getByRole("heading", { name: "Editing r2" })).toBeVisible();
@@ -218,8 +218,8 @@ test("an edit that is sent again is not called unapproved if it was approved mea
 for (const [where, leaves] of [["on the page", false], ["who left the page meanwhile", true]] as const) for (const first of ["the edit", "the loss"] as const) test(`an edit whose answer gets lost is no news to the owner ${where}, if ${first} is known first`, async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("tasks/t-logs?show=design");
-  await button(page, "Edit the design").click();
-  const text = page.getByRole("textbox", { name: "Design" });
+  await button(page, "Edit the brief").click();
+  const text = page.getByRole("textbox", { name: "Brief" });
   await text.fill("# Mine");
   let lose = () => {};
   const lost = new Promise<void>((go) => { lose = go; });
@@ -252,7 +252,7 @@ for (const [where, leaves] of [["on the page", false], ["who left the page meanw
 test("what the owner types after an edit whose answer was lost goes on from that one", async ({ page, orchard }) => {
   await edits(page, orchard);
   await expect(page.getByText("r2 waits for your yes")).toBeVisible();
-  await page.getByRole("textbox", { name: "Design" }).fill("# Mine\n\nand more");
+  await page.getByRole("textbox", { name: "Brief" }).fill("# Mine\n\nand more");
   await expect(page.getByRole("heading", { name: "Editing r2" })).toBeVisible();
   await expect(page.getByText(BEHIND)).toHaveCount(0);
   // It is known by now that the first one was saved, and this one is another.
@@ -266,8 +266,8 @@ test("what the owner types after an edit whose answer was lost goes on from that
 test("an edit that never arrived is not saved over one that somebody saved meanwhile", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("tasks/t-logs?show=design");
-  await button(page, "Edit the design").click();
-  const text = page.getByRole("textbox", { name: "Design" });
+  await button(page, "Edit the brief").click();
+  const text = page.getByRole("textbox", { name: "Brief" });
   await text.fill("# Mine");
   const save = /\/tasks\/t-logs\/design$/;
   await page.route(save, (route) => route.abort());

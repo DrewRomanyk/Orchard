@@ -157,15 +157,15 @@ impl Doubt {
                     .into()
             }
             Self::DesignSays(about) => {
-                format!("The design says something under {}.", about.join(", "))
+                format!("The brief says something under {}.", about.join(", "))
             }
             Self::DesignUnclear(about) => format!(
-                "Orchard cannot tell what stands under which heading of the design, and it \
+                "Orchard cannot tell what stands under which heading of the brief, and it \
                  mentions {}.",
                 about.join(", ")
             ),
             Self::OddHeading => {
-                "A heading of the design cannot be read for certain. It holds a hidden character, a \
+                "A heading of the brief cannot be read for certain. It holds a hidden character, a \
                  letter that is not a plain one, such as an umlaut, or marks that hide a word."
                     .into()
             }

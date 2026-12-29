@@ -592,7 +592,7 @@ impl Store {
         if let Some(line) = flag.next() {
             let title = &line.title;
             let why = format!(
-                "The design of “{title}” has a schedule for a flag. So it cannot be approved with a list, \
+                "The brief of “{title}” has a schedule for a flag. So it cannot be approved with a list, \
                  but only on the page of its task."
             );
             return Ok(Ok(Refusal::Schedule(why).into()));

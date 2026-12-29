@@ -157,7 +157,7 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
       {!bar && text !== undefined && <p><PanelLink panel={designPanel(task, isLatest ? undefined : shown)} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch">Keep it open beside the task</PanelLink></p>}
       {isLatest && !approved && !dropped && !bar && <p><Button variant="outline" onClick={() => view.design()}>Decide about r{shown}</Button></p>}
       {isLatest && !approved && !dropped && bar && <Approve key={shown} view={view} shown={shown} off={off} write={draft ? undefined : write} />}
-      {isLatest && approved && !dropped && !draft && !again && <p><Button variant="outline" onClick={write}>Edit the design</Button></p>}
+      {isLatest && approved && !dropped && !draft && !again && <p><Button variant="outline" onClick={write}>Edit the brief</Button></p>}
     </div>
   );
 }
@@ -219,7 +219,7 @@ function Editor({ task, draft, setDraft, saved, view }: {
   const start = behind ? before.value?.text : latest.text;
   const same = draft.text === start;
   // One from before there was an end can still be corrected, but not grow.
-  const long = tooLong("The design", draft.text, Math.max(LONGEST_DESIGN, latest.text.length));
+  const long = tooLong("The brief", draft.text, Math.max(LONGEST_DESIGN, latest.text.length));
   const save = (body: Saving) => {
     // The Host answers a repeat with the task as it is by then, which can have a newer revision, or an approval of this one.
     const number = body.after + 1;
@@ -245,7 +245,7 @@ function Editor({ task, draft, setDraft, saved, view }: {
           <button type="button" className="link" onClick={() => setDraft({ ...draft, after: latest.number })}>I included what I need. Save mine after r{latest.number}</button>
         </div>
       )}
-      <Field label="Design" hint={`Plain text with # headings and - lists. Links and pictures stay as text. ${ONLY_YOU}`}>
+      <Field label="Brief" hint={`Plain text with # headings and - lists. Links and pictures stay as text. ${ONLY_YOU}`}>
         {(ids) => <textarea {...ids} className="design-text" rows={26} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />}
       </Field>
       <Decide next={<Follows view={view} />}>
