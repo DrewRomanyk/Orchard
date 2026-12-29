@@ -20,7 +20,7 @@ use crate::{
     events::HostEvent,
     interrupts,
     lead_accepts::{self, to_owner},
-    pauses::{For, PauseShown, is_same, pace},
+    pauses::{For, PauseShown, end_if_paused_since, is_same, pace},
     projects::{dispatch, stored_policy},
     read::{limits, settled},
     requests::{Answered, Choice, Found, Said, Wording, word, wording},
@@ -465,10 +465,15 @@ impl Store {
         Ok(ended.collect())
     }
 
-    /// This run waited before anything of it was made, so its time counts only from now. False if it
-    /// is over, or if a process of it was started.
-    pub async fn begins_now(&self, worker: &Worker) -> Result<bool> {
+    /// This run waited before anything of it was made, so its time counts only from now. But a pause
+    /// that came meanwhile ends it.
+    pub async fn begins_now(&self, worker: &Worker) -> Result<Begins> {
         let mut tx = self.write().await?;
+        // First, because the pause is compared with the time that is set anew below.
+        if end_if_paused_since(&mut tx, worker).await? {
+            tx.commit().await?;
+            return Ok(Begins::Paused);
+        }
         let begins = sqlx::query(
             "UPDATE runs SET started_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
             WHERE space=?1 AND phase=?2 AND generation=?3 AND ending IS NULL
@@ -486,8 +491,18 @@ impl Store {
             allow_time(&mut tx, worker).await?;
         }
         tx.commit().await?;
-        Ok(begins)
+        Ok(if begins { Begins::Now } else { Begins::No })
     }
+}
+
+/// What [`Store::begins_now`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Begins {
+    Now,
+    /// It is over, or a process of it was started.
+    No,
+    /// The owner paused its project after they started it, or holds its task, so it was ended here.
+    Paused,
 }
 
 /// `start` is absent if nobody looked whether it may start.
