@@ -565,6 +565,46 @@ test("status says how trunk stands and what is in the way of each pull request",
   assert.match(out, /^#1 Part\n {2}\w{7}: Passed the quick check: .*\n {2}strict: data\n {2}conflicts with trunk in shared\.txt$/m);
 });
 
+test("it says which line it read as which area, and how to say only no", () => {
+  const TAKEN = "**Strict:** no. What may start, who may do what and how data is kept are unchanged", url = "https://example.test/1#c", WAY = 'Each area that such a line names counts, also behind a "no"';
+  const head = pull(undefined, { isRead: false }), its = () => works("status", "1");
+  review(head, { strict: TAKEN, more: { url } });
+  const read = `${JSON.stringify(TAKEN)} in ${url} counts as data and start. ${WAY}`;
+  assert(its().includes(`\n  strict: data, start\n    ${read.replace(` ${WAY}`, `\n    ${WAY}`)}`), its());
+  assert(!/^trunk|^None of/m.test(its()), "asked for one it says nothing of trunk");
+  assert(works("status").includes(`${url} counts as data and start.`));
+  refuses(/did not run all that guards data and start\. .* counts as data and start\. Each area that such a line names counts/);
+  says(head, "success", STRICT.replace("data", "data, start"));
+  refuses(/has no strict review, .* counts as data and start\. Each area that such a line names counts/);
+  // Written as it says, it is a change like any other.
+  edit(one => one.comments[0].body = one.comments[0].body.replace(TAKEN, "Strict: no\n\nWhat may start and how data is kept are unchanged."));
+  assert(!/strict|counts/.test(its()), its());
+  works("merge", "1");
+});
+
+test("a line that says only its areas is told without a way out, and not if the files say the same", () => {
+  let head = pull(undefined, { body: "Strict: rights\n" });
+  assert.match(works("status", "1"), /\n {2}strict: rights\n {4}"Strict: rights" in its text counts as rights\.\n$/);
+  assert.doesNotMatch(run("merge", "1").error, /counts/);
+  head = pull(DATA, { isRead: false });
+  review(head, { strict: "Strict: data" });
+  review(head, { strict: "Strict: no, and data is as it was" });
+  review(head, { strict: "Strict: no, nothing else changes" });
+  assert.match(works("status", "1"), /\n {2}strict: data\n$/);
+  edit(one => one.reviews.push({ authorAssociation: "OWNER", submittedAt: ago(1), state: "COMMENTED", body: `Strict: no, \u001b[2Jexcept rights${"!".repeat(300)}` }));
+  const said = works("status", "1");
+  assert.match(said, /\n {2}strict: data, rights\n {4}"Strict: no, \\u001b\[2Jexcept rights!+…" in a review at GitHub counts as rights\.\n {4}Each area /);
+  assert(!said.includes("\u001b"));
+  pull({ "scripts/check.mjs": "void 0;\n" }, { isRead: false, body: "Strict: rights\n", comments: [] });
+  assert.match(works("status", "1"), /\n {2}strict: rights\n {4}"Strict: rights" in its text counts as rights\.\n$/, "its guards run only for this line");
+});
+
+test("status of one that is not open says so", () => {
+  pull();
+  assert.match(run("status", "7").error, /^#7 is no open pull request into trunk\.$/m);
+  assert.match(run("status", "x").error, /^Name the number of a pull request, or none for all\.$/m);
+});
+
 const MACS = (is = "pass") => `\n== Rust: the Mac's part: x\ntest result: ok. 5 passed; 0 failed; 1 ignored; 0 measured\n\n${is}   60.0 s  Rust: the Mac's part\n\nWhat ran: the Mac's part, 1320.0 s:\n${is.padEnd(7)}${is === "not run" ? "          " : "    60.0 s"}  Rust: the Mac's part\n`;
 /** Stand-ins for the lock and for check.mjs, which only a Mac has like that. */
 function macSays(text, more = "") {
