@@ -8,22 +8,24 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { failedGuard, hasPassed, HOWS, howItEnded, isGuarding, saysCause, STEPS, TIMES, titleOf, whatCloses } from "./failed-once.mjs";
-import { hasFailed, MOST, readKey, roundOf, wrongWith } from "./repeat-at-rest.mjs";
+import { failedGuard, failuresIn, hasPassed, HOWS, howItEnded, isGuarding, readKey, saysCause, STEPS, TIMES, titleOf, whatCloses } from "./failed-once.mjs";
+import { hasFailed, MOST, roundOf, wrongWith } from "./repeat-at-rest.mjs";
 import { AT_GITHUB } from "./what-ran.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const FILE = "journeys/one-tap.rs", NAME = "it_counts_once", KEY = `${FILE} › ${NAME}`, STEP = "Rust: the tests";
-const record = (commit, more = {}) => ({ commit, file: FILE, name: NAME, step: STEP, said: `---- one-tap ${NAME} stdout ----\nit broke`, ...more });
+const record = (commit, more = {}) => ({ commit, file: FILE, name: NAME, step: STEP, by: "Linux", said: `---- one-tap ${NAME} stdout ----\nit broke`, ...more });
 const LINE = `passed  ${STEP}  one-tap ${NAME}`;
 const at = minute => new Date(Date.UTC(2026, 11, 29, 0, minute)).toISOString();
 const status = (context, state, minute = 10) => ({ context, state, description: state === "success" ? "Passed the whole: 5 tests" : "Red by chance only: 1 test passed in all tries", created_at: at(minute) });
 const run = (number, is = "passed", { minute = 20 + number, commit = "b", how = HOWS[0], ...more } = {}) => ({ run_number: number, is, isOurs: true, created_at: at(minute), display_title: titleOf({ commit, how, key: KEY }), html_url: `run/${number}`, ...more });
 /** One failure at `b` on one computer and a pass on the other, repeated at rest. The commits are a, b, c, and so on, in the order of `main`. */
 const hub = (more = {}) => ({
-  failures: () => [record("b")], earlier: () => [], causesOf: () => [], hasPassedSince: () => false, isBefore: (one, other) => one <= other,
+  unread: () => [], reals: () => [], isEnded: () => false, isAbout: () => true, failures: () => [record("b")], earlier: () => [], causesOf: () => [], hasPassedSince: () => false, isBefore: (one, other) => one <= other,
   statusesOf: () => [status("Linux", "failure"), status(AT_GITHUB, "success")], testsOf: () => [LINE], repeats: () => [run(1)], howItEnded: one => one.is, ...more,
 });
+/** One that failed again when a check tried it. */
+const real = (commit, more = {}) => ({ commit, key: KEY, by: "Linux", name: NAME, file: FILE, ...more });
 const why = more => whatCloses(hub(more)).map(one => `${one.key} at ${one.at}: ${one.why}`).join("\n");
 
 test("one failure stays open if it passed elsewhere and then each time at rest, and closes at once without that", () => {
@@ -31,17 +33,22 @@ test("one failure stays open if it passed elsewhere and then each time at rest, 
   assert.equal(why({ failures: () => [] }), "");
   assert.equal(why({ repeats: () => [run(1, "passed", { how: HOWS[1] })] }), "", "the test alone, where the file takes too long");
   // Nobody has to look for an hour first.
-  assert.equal(why({ repeats: () => [] }), `${KEY} at b: nobody has repeated it at rest yet. This does: node scripts/repeat-at-rest.mjs b "${KEY}"`);
+  assert.equal(why({ repeats: () => [] }), `${KEY} at b: nobody has repeated it at rest yet. This plays it 20 times, a number that nobody can change, and one failure among them keeps main closed: node scripts/repeat-at-rest.mjs b "${KEY}"`);
   for (const [name, statuses, says] of [
     ["the other has not ended", [status("Linux", "failure")], /only one has a result/],
     ["the other was cut", [status("Linux", "failure"), { ...status(AT_GITHUB, "error"), description: "No result" }], /only one has a result/],
     ["the other passed with less than the whole", [status("Linux", "failure"), { ...status(AT_GITHUB, "success"), description: "Passed the quick check: 5 tests" }], /only one has a result/],
-    ["both failed", [status("Linux", "failure"), status(AT_GITHUB, "failure")], /has not passed on another computer$/],
     ["the same one passed when it ran once more", [status("Linux", "success"), status("Linux", "failure")], /only one has a result/],
-    ["the other failed first", [status("Linux", "failure"), status(AT_GITHUB, "success"), status(AT_GITHUB, "failure")], /has not passed on another computer$/],
   ]) assert.match(why({ statusesOf: () => statuses }), says, name);
+  // The other can be red for another reason. What counts is the line of this test, in each result that it has there.
+  const RED = [status("Linux", "failure"), status(AT_GITHUB, "failure")], AGAIN = [status("Linux", "failure"), status(AT_GITHUB, "success"), status(AT_GITHUB, "failure")], broke = [LINE.replace("passed", "failed")];
+  assert.equal(why({ statusesOf: () => RED }), "", "red, and this test passed there");
+  assert.match(why({ statusesOf: () => RED, testsOf: () => broke }), /has not passed on another computer: "Linux at GitHub" does not name it/);
+  assert.match(why({ statusesOf: () => AGAIN, testsOf: one => one.state === "failure" ? broke : [LINE] }), /has not passed on another computer/, "a later pass there hides nothing");
+  assert.match(why({ failures: () => [record("b"), record("b", { by: AT_GITHUB })] }), /has not passed on another computer$/, "by chance on both");
+  assert.match(why({ reals: () => [real("b", { by: AT_GITHUB })] }), /has not passed on another computer$/, "and there again when it was tried");
   assert.match(why({ testsOf: () => undefined }), /nobody can read which tests "Linux at GitHub" played/);
-  assert.match(why({ testsOf: () => [LINE.replace("passed", "skipped")] }), /is green there, but did not play this test/);
+  assert.match(why({ testsOf: () => [LINE.replace("passed", "skipped")] }), /has not passed on another computer: "Linux at GitHub" does not name it/);
   assert.match(why({ repeats: () => undefined }), /GitHub does not say/);
 });
 
@@ -56,6 +63,8 @@ test("one failure at rest closes, whatever came before it or after it, and nothi
     ["it never played", [run(1, "not played")], /nobody has repeated it/],
     ["a pass from before the failure", [run(1, "passed", { minute: 1 })], /nobody has repeated it/],
     ["of another commit", [run(1, "passed", { commit: "a" })], /nobody has repeated it/],
+    ["at another commit", [run(2), run(1, "failed", { commit: "c" })], /at c: it failed at 2 commits/],
+    ["at another commit, and nobody knows how", [run(2), run(1, "unknown", { commit: "c" })], /nobody can say how a repeat ended/],
     ["of another test", [run(1, "passed", { display_title: titleOf({ commit: "b", how: HOWS[0], key: `${KEY}_too` }) })], /nobody has repeated it/],
     ["of another workflow, branch or start", [run(1, "passed", { isOurs: false })], /nobody has repeated it/],
     ["one between them is gone", [run(3), run(1, "passed", { commit: "x" })], /a run of repeat\.yml that came after it is gone/],
@@ -72,7 +81,7 @@ test("a second failure closes until the cause is known, and that ends only what 
   assert.match(why({ earlier: () => ["a"] }), /failed at 2 commits/, "one that only the issue remembers");
   assert.equal(why({ earlier: () => ["b"] }), "", "the same one");
   assert.equal(why({ failures: () => [record("b", { project: "desktop" }), record("b", { project: "phone" })] }), "", "on both screens of one run is one");
-  assert.match(why({ failures: () => [record("b"), record("b", { name: "other" })], testsOf: () => [LINE] }), /other at b: .*did not play this test/, "each test for itself");
+  assert.match(why({ failures: () => [record("b"), record("b", { name: "other" })], testsOf: () => [LINE] }), /other at b: .*has not passed on another computer/, "each test for itself");
   // The change with the cause came in as c, e or f.
   const repeated = { ...two, repeats: () => [run(1, "passed", { commit: "d" })] };
   assert.equal(why({ ...repeated, causesOf: () => ["e"] }), "");
@@ -80,13 +89,56 @@ test("a second failure closes until the cause is known, and that ends only what 
   assert.match(why({ ...two, causesOf: () => ["c"], repeats: () => [] }), /at d: nobody has repeated it/);
   assert.match(why({ failures: () => [record("d"), record("c"), record("b")], causesOf: () => ["b"] }), /failed at 2 commits/);
   // One that was no chance also needs a green run with the repair in it.
-  const real = { repeats: () => [run(1, "failed")], causesOf: () => ["c"] };
-  assert.match(why(real), /its cause is known, and now the whole run that found it has to be green/);
-  for (const [more, isReal] of [[{ statusesOf: () => [status("Linux", "failure"), status(AT_GITHUB, "failure")] }, true], [{ testsOf: () => ["passed  Web  x"] }, true], [{ repeats: () => [] }, false], [{ statusesOf: () => [status("Linux", "failure")] }, false]])
-    assert.equal(why({ causesOf: () => ["c"], ...more }) !== "", isReal, "only what was more than chance, and not what is only missing");
-  assert.equal(why({ ...real, hasPassedSince: (failed, causes) => failed === "b" && causes[0] === "c" }), "");
+  const again = { repeats: () => [run(1, "failed")], causesOf: () => ["c"] };
+  assert.match(why(again), /its cause is known, and now the whole run that found it has to be green/);
+  for (const [more, closes] of [[{ failures: () => [record("b"), record("b", { by: AT_GITHUB })] }, true], [{ testsOf: () => ["passed  Web  x"] }, true], [{ testsOf: () => undefined }, true], [{ repeats: () => undefined }, true], [{ repeats: () => [run(1, "unknown")] }, true], [{ repeats: () => [run(2)] }, true], [{ repeats: () => [run(1, "runs")] }, false], [{ repeats: () => [] }, false], [{ statusesOf: () => [status("Linux", "failure")] }, false]])
+    assert.equal(why({ causesOf: () => ["c"], ...more }) !== "", closes, "what may have been more than chance, also what nobody can read any more, and not what nobody has done yet");
+  assert.equal(why({ ...again, hasPassedSince: (failed, causes) => failed === "b" && causes[0] === "c" }), "");
   assert.match(why({ failures: () => [], earlier: () => ["a", "b"] }), /^$/, "without a new one an old one closes nothing");
-  assert.match(why({ failures: () => [record("d")], earlier: () => ["b"], causesOf: at => at === KEY ? ["d"] : [] }), /^$/);
+  const old = { failures: () => [record("d")], earlier: () => ["b"], causesOf: at => at === KEY ? ["d"] : [] };
+  assert.match(why(old), /at b: its cause is known, and now the whole run/, "of an old one nobody knows whether it was chance");
+  assert.equal(why({ ...old, hasPassedSince: () => true }), "");
+  // One more failure never asks for less.
+  const more = { failures: () => [record("d"), record("b")], repeats: () => [run(2, "passed", { commit: "d" }), run(1, "failed")], causesOf: () => ["e"] };
+  assert.match(why(more), /at b: its cause is known, and now the whole run that found it has to be green/);
+  assert.equal(why({ ...more, hasPassedSince: failed => failed === "b" }), "");
+});
+
+test("a failure that was more than chance counts too, and one break counts once", () => {
+  // merge.mjs itself closes for one that is real, until a later whole run of the same computer passed.
+  assert.equal(why({ failures: () => [], reals: () => [real("b")] }), "");
+  assert.match(why({ failures: () => [record("d")], reals: () => [real("b")], repeats: () => [run(1, "passed", { commit: "d" })] }), /at d: it failed at 2 commits/);
+  const both = { failures: () => [], reals: () => [real("d"), real("b")] };
+  assert.equal(why(both), "", "no run passed between them, so nobody had repaired it yet");
+  assert.match(why({ ...both, isEnded: (one, at) => one.commit === "b" && at === "d" }), /at d: it failed at 2 commits/);
+  assert.equal(why({ ...both, reals: () => [real("d", { key: "other › test" }), real("b")], isEnded: () => true }), "", "each test for itself");
+  // A log that nobody can read may have named it.
+  const nameless = { commit: "a", by: AT_GITHUB };
+  assert.equal(why({ failures: () => [], reals: () => [nameless] }), "");
+  assert.equal(why({ failures: () => [], reals: () => [{ ...nameless, commit: "b" }, nameless] }), "", "the same break");
+  assert.match(why({ reals: () => [nameless] }), /^undefined at a: "Linux at GitHub" is red there, nobody can read which tests that were/);
+  assert.match(why({ failures: () => [], reals: () => [{ ...nameless, commit: "b" }, nameless], isEnded: () => true }), /at a: .*\n.* at b: |at b: .*\n.* at a: /);
+  // The cause has to be in both, and a run that is green with it.
+  assert.match(why({ ...both, isEnded: () => true, causesOf: () => ["e"] }), /its cause is known, and now/);
+  assert.equal(why({ ...both, isEnded: () => true, causesOf: () => ["e"], hasPassedSince: () => true }), "");
+  // A repeat that failed counts also where no whole run did, but only of what the rule is about.
+  const red = { failures: () => [], repeats: () => [run(1, "failed", { commit: "c" })] };
+  assert.match(why(red), /at c: it failed again when it was repeated at rest: run\/1/);
+  assert.equal(why({ ...red, isAbout: () => false }), "");
+  assert.equal(why({ ...red, repeats: () => [run(1, "failed", { commit: "c", isOurs: false })] }), "");
+});
+
+test("what no script can repeat is for the keeper of main, and no line says how to start it", () => {
+  const PANEL = { file: "web/tests/panel/closed-frame.spec.ts", name: "nothing leaves", step: "Browser: test:panel", project: "webkit" };
+  const says = why({ failures: () => [record("b", PANEL)], repeats: () => [], testsOf: () => ["passed  Browser: test:panel  [webkit] › tests/panel/closed-frame.spec.ts:1:1 › nothing leaves"] });
+  assert.match(says, /no script repeats a test of this kind, so the keeper of main decides with the lead$/);
+  assert.doesNotMatch(says, /repeat-at-rest/);
+});
+
+test("a log names each test that failed, whatever kind it is", () => {
+  assert.deepEqual(failuresIn(["passed  Web  x", "FAIL  Web", "failed  Browser: test:host  [phone] › tests/host/a.spec.ts:3:1 › a group › it  is", "failed  Rust: the tests  agent_room way_out::closed", "failed  Script: merge  it (goes)"]), [
+    { step: "Browser: test:host", project: "phone", file: "web/tests/host/a.spec.ts", name: "a group › it  is" }, { step: "Rust: the tests", program: "agent_room", name: "way_out::closed" }, { step: "Script: merge", name: "it (goes)" },
+  ]);
 });
 
 test("only a line of its own names the cause, and it has to say something", () => {
@@ -128,6 +180,7 @@ test("a run says by its steps how it ended, also if somebody stopped it or start
     ["runs", { ...DONE, status: "in_progress", conclusion: null }, job("success", null, null)],
     ["runs", { ...DONE, status: "queued", conclusion: null }],
     ["not played", FAILED, job("failure", "skipped", "success")],
+    ["not played", FAILED, job("success", "failure", "success")],
     ["not played", FAILED, job("skipped", "skipped", "skipped")],
     ["not played", STOPPED, job("success", "cancelled", "success")],
     ["not played", { ...DONE, run_attempt: 2 }, job("success", "cancelled", "success"), job("success", "success", "success")],

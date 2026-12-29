@@ -10,25 +10,16 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HOWS, TIMES, titleOf } from "./failed-once.mjs";
+import { HOWS, readKey, TIMES, titleOf } from "./failed-once.mjs";
 import { outside } from "./lane.mjs";
 import { TRUNK } from "./trunk.mjs";
-import { commandsOf, readWhat } from "./try.mjs";
+import { commandsOf } from "./try.mjs";
 import { count, failedByThemselves, whyFailed } from "./what-ran.mjs";
 
 /** Seconds that one round of a whole file may take. */
 export const MOST = 90;
 const [WHOLE, ALONE] = HOWS;
 
-/** What a key names, as try.mjs reads it. Only tests that a check tries again can have failed once: those of Rust and of the page. */
-export function readKey(key, how) {
-  const [, file, name] = /^(\S+) › (.+)$/.exec(key ?? "") ?? [];
-  if (!file || !HOWS.includes(how)) throw new Error('Name the test as merge.mjs does: "<file> › <test>".');
-  // Playwright writes the names of the groups around a test like that, and looks for them with spaces between.
-  const what = readWhat({ tests: [how === WHOLE ? file : `${file} ${name.replaceAll(" › ", " ")}`] });
-  if (!["rust", "page", "host"].includes(what.kind)) throw new Error("No check repeats a test of this kind, so it cannot have failed only once.");
-  return { ...what, name };
-}
 /** The commands of one round. A name that passed has to stand in what they say. */
 export function roundOf(what, packages) {
   const { install, build, play } = commandsOf(what, packages);

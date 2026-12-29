@@ -30,7 +30,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHANCE, overdue, putDown, readIssues } from "./chance-issues.mjs";
-import { failedGuard, lookAt, whatCloses } from "./failed-once.mjs";
+import { failedGuard, lookAt, unremembered, whatCloses } from "./failed-once.mjs";
 import { testsOf } from "./github/logs.mjs";
 import { AREAS, changesOf, saidStrict, strictLines, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
@@ -139,13 +139,14 @@ function textAt(commit, file) {
 /** The strict reviews of a merged pull request that found nothing open and counted when it merged. */
 function strictYes(number) {
   const { comments, reviews, mergedAt, headRefOid: head } = JSON.parse(gh("pr", "view", String(number), "--json", "comments,reviews,mergedAt,headRefOid"));
-  const before = some => some.filter(one => Date.parse(one.createdAt ?? one.submittedAt) <= Date.parse(mergedAt));
+  // An edited one can say something else than it did then.
+  const before = some => some.filter(one => !one.includesCreatedEdit && Date.parse(one.createdAt ?? one.submittedAt) <= Date.parse(mergedAt));
   return reviewsIn({ comments: before(comments), reviews: before(reviews) }).filter(one => one.isGood && one.isStrict && isOnlyMerged(one.commit, head)).map(one => one.body);
 }
 /** The guarding tests that failed once in a whole run of `main` and close it, see failed-once.mjs. */
-const closedBy = ({ all }) => whatCloses(lookAt({ gh, git, isBefore, statusesOf: all, strictYes, textAt }));
+const lookFor = ({ all }) => lookAt({ gh, git, isBefore, statusesOf: all, strictYes, textAt }), closedBy = so => whatCloses(lookFor(so));
 const sayRed = reds => reds.map(red => `${TRUNK} is red for ${red.minutes} minutes, since ${short(red.at)}${red.context === "Linux" ? "" : ", on GitHub's computers"}: ${red.says}`).join("\n");
-const sayClosed = closed => closed.map(({ key, at, why }) => `${TRUNK} is closed, because this test guards something and failed at ${short(at)}: ${harmless(key)}. ${why[0].toUpperCase()}${harmless(why.slice(1))}`).join("\n");
+const sayClosed = closed => closed.map(({ key, at, why }) => `${TRUNK} is closed, because ${key ? `this test guards something and failed at ${short(at)}: ${harmless(key)}` : `nobody can read which test failed once at ${short(at)}`}. ${why[0].toUpperCase()}${harmless(why.slice(1))}`).join("\n");
 const sayBoth = (reds, closed) => [sayRed(reds), sayClosed(closed)].filter(Boolean).join("\n");
 
 const FIRST = /^(strict )?review at ([0-9a-f]{40}) by ([^:]+): *(.+?)[ .]*$/i;
@@ -321,7 +322,7 @@ function sayTrunk() {
   const so = trunkSoFar(), { commits, all, wholesOf } = so;
   const played = commits.find(at => ["success", "failure"].includes(macOf(all(at))?.state)), itsMac = played && macOf(all(played));
   if (itsMac?.state === "failure") console.log(`${TRUNK} IS RED ON A MAC since ${short(played)} or before: ${itsMac.description}\nThat stops no merge by itself. If one of these tests guards something, let nothing merge but its repair.\n`);
-  const reds = redTrunk(so), closed = closedBy(so);
+  const reds = redTrunk(so), its = lookFor(so), closed = whatCloses(its);
   const good = commits.find((at, nth) => {
     // One of both is enough, but not beside a red of the other. That can be from an earlier commit, if the other has not passed since.
     const has = WHOLES.some(context => lastLinux(wholesOf(at), context)?.state === "success"), isRed = (context) => {
@@ -332,6 +333,7 @@ function sayTrunk() {
   });
   console.log(sayBoth(reds, closed) || `${TRUNK} is not red.`);
   if (closed.length > 0 || reds.some(red => red.isClosed)) console.log("Only a repair merges now.");
+  for (const [at, some] of Map.groupBy(unremembered(its), one => one.commit)) console.log(`No issue remembers yet what failed by chance at ${short(at)}: ${some.map(one => harmless(one.name)).join(", ")}. This opens or renews it: node scripts/merge.mjs chance ${at}`);
   console.log(good ? `The newest commit of ${TRUNK} that passed everything, also the Mac's part: ${good}` : `None of the last 50 commits of ${TRUNK} has passed everything, with the Mac's part.`);
 }
 
