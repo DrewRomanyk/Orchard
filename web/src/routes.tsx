@@ -104,7 +104,7 @@ const PANELS: Record<string, { name: string; fills?: true; same?: (of: string) =
   changes: { name: "Changes", fills: true, draw: (of) => <MadePanel key={of} what="changes" of={of} /> },
   checks: { name: "Checks", fills: true, draw: (of) => <MadePanel key={of} what="checks" of={of} /> },
   artifact: { name: "Artifact", fills: true, draw: (of) => <ArtifactPanel key={of} of={of} /> },
-  design: { name: "Design", fills: true, draw: (of) => <DesignPanel key={of} of={of} /> },
+  design: { name: "Brief", fills: true, draw: (of) => <DesignPanel key={of} of={of} /> },
   thread: { name: "Thread", fills: true, draw: (thread) => <ThreadPanel key={thread} id={thread} /> },
 };
 

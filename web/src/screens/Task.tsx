@@ -189,7 +189,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               <AsksThere task={task} free={!bar && !asks && at !== "design"} artifacts={artifacts} />
               <Asked view={view} at={at} phase={phase} named={question} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
               {!task.review && (
-                <Part id={DESIGN} title="Design" folds={{ open: design.open, set: unfold }} says={!publication ? `r${latest.number}, not approved yet` : edit ? `r${latest.number} waits for your yes, r${publication.revision} counts` : <>r{publication.revision}, approved by you <When at={publication.at} /></>}>
+                <Part id={DESIGN} title="Brief" folds={{ open: design.open, set: unfold }} says={!publication ? `r${latest.number}, not approved yet` : edit ? `r${latest.number} waits for your yes, r${publication.revision} counts` : <>r{publication.revision}, approved by you <When at={publication.at} /></>}>
                   <DesignView view={view} revision={rev} exact={exact} bar={at === "design"} />
                 </Part>
               )}
@@ -215,8 +215,8 @@ function coversIn(panel: string | undefined, task: Task, bar: Phase | undefined)
   const phase = task.phaseDetails.find(({ id }) => id === phaseId);
   const newest = phase?.save?.commit ?? phase?.result?.commit;
   const shown = rest.join(".") || newest;
-  if (!bar) return what === "checks" || shown?.split("..").at(-1) === newest ? undefined : { back: "Close these older changes", leave: closePanel };
+  if (!bar) return shown?.split("..").at(-1) === newest ? undefined : { back: `Close these older ${what}`, leave: closePanel };
   const { commit } = bar.result!;
-  if (what === "checks" ? phaseId === bar.id : shown === commit) return undefined;
-  return { back: `See the ${what} of this result`, leave: () => go(withPanel(location.hash, what === "checks" ? panelOf(what, bar) : panelOf(what, bar, commit)), { replace: true }) };
+  if (shown === commit && (what === "changes" || phaseId === bar.id)) return undefined;
+  return { back: `See the ${what} of this result`, leave: () => go(withPanel(location.hash, panelOf(what, bar, commit)), { replace: true }) };
 }

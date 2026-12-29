@@ -3451,7 +3451,7 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
         (
             "waits",
             json!([{ "on": alarms, "step": "designing", "why": "w" }]),
-            "waits for “Alarms”. It has to stay a draft.",
+            "writing it still waits for “Alarms”. It has to stay a draft.",
         ),
         (
             "waits",
@@ -3731,11 +3731,11 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
         .collect();
     let expected = [
         (
-            "Implement waits until the design of “Alarms” is approved. That is so already.",
+            "Implement waits until the brief of “Alarms” is approved. That is so already.",
             true,
         ),
         (
-            "Implement waits until the design of “one” is approved. The same tap approves it.",
+            "Implement waits until the brief of “one” is approved. The same tap approves it.",
             true,
         ),
         ("Merging waits until “one” is merged.", false),
@@ -4659,7 +4659,7 @@ fn a_plan_that_cannot_work_says_why() {
     no(
         set(&bells, 1, None, &twice),
         "Another wait in the list holds this back for as long already: Merging of “Bells” waits \
-         until the design of “Alarms” is approved.",
+         until the brief of “Alarms” is approved.",
     );
     let cannot = "A task cannot wait for itself.";
     no(

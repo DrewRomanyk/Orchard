@@ -337,7 +337,7 @@ for (const elsewhere of [false, true]) test(`other words for a note count under 
   task.design.publication = { ...task.design.publication!, number };
   orchard.mock.changed([task.id]);
   if (elsewhere) await page.goto(`${orchard.url}#/tasks/t-pays`);
-  await expect(page.getByRole("group", { name: "What changed" })).toContainText("the design, approved again at");
+  await expect(page.getByRole("group", { name: "What changed" })).toContainText("the brief, approved again at");
   await expect(page.getByRole("button", { name: "Change it" })).toHaveAttribute("aria-disabled", "true");
   await page.getByRole("button", { name: "I read what changed" }).click();
   await page.getByRole("button", { name: "Change it" }).click();
