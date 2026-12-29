@@ -147,7 +147,7 @@ test("a page that only others need is no reason for a build", () => {
   assert.deepEqual([build, behind, alone], [[], [], ["small", "pages"]]);
 });
 
-test("two checks fit into the 20 jobs that GitHub gives at once, and the tests with a real Host are divided only for their repeats", () => {
+test("the divided parts of two checks fit into the 20 jobs that GitHub gives at once, and the tests with a real Host are divided only for their repeats", () => {
   const count = (...names) => partsOf({ steps: names.map(name => ({ name, kind: kindOf(name), seconds: kindOf(name) === "rust" ? 99_999 : secondsOfStep(name) })) });
   const { behind, alone } = count(RUST, AGAIN, "Browser: test:host", "Browser: test:host, 10 times", "Browser: test:browser", PAGES, "Browser: test:browser, 10 times");
   assert.deepEqual([behind.length, alone.length], [7, 3]);
