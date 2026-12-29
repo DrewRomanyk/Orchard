@@ -3108,6 +3108,33 @@ async fn nothing_is_approved_beforehand_on_a_tool_that_should_name_somebody() ->
     Ok(())
 }
 
+/// Orchard starts agents only by itself, and the yes was for the agents of a plugin. An older Orchard can still
+/// have left one.
+#[tokio::test]
+async fn nothing_starts_on_an_account_of_a_plugin() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let (task, other) = (desk.ready("Alarms").await?, desk.ready("Bells").await?);
+    done(desk.by_itself(&task, &[0]).await?);
+    assert_eq!(store.to_start("home").await?.len(), 1);
+    sqlx::raw_sql(
+        "INSERT INTO plugins(space,id,folder,name) VALUES ('home','t3-code','/a','t3-code');
+        INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
+        VALUES ('home','codex','t3-code','codex-abc','chatgpt_plan','own_logins','');",
+    )
+    .execute(&desk.raw)
+    .await?;
+    let denied = Refusal::Handoff(Blocked::Denied);
+    let phase = desk.phases(&task).await?.remove(0).0;
+    let itself = store.start_approved("home", &phase, "base", order(), Some("drew"));
+    assert_eq!(itself.await?.unwrap_err(), denied);
+    assert_eq!(desk.start(&other, 0).await?, Tapped::Refused(denied));
+    for task in [&task, &other] {
+        assert_eq!(desk.phases(task).await?[0].2, 0, "no worker");
+    }
+    Ok(())
+}
+
 /// The page shows nothing about an approval any more once all of it has started. A tap from before
 /// it is old all the same.
 #[tokio::test]

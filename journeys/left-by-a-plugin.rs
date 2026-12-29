@@ -266,6 +266,54 @@ fn a_lead_and_a_thread_that_a_plugin_left_wait_for_the_owner_too() {
     orchard.stop();
 }
 
+/// Its account stays on the page, because earlier work names it.
+#[test]
+fn nothing_starts_on_an_account_of_a_plugin_and_no_lead_is_told_of_it() {
+    let place = Place::new();
+    place.script("lead", "call get_brief {}\nhang");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.add_lead(&project);
+    orchard.stop();
+    for add in [
+        "INSERT INTO plugins (space, id, folder, name) VALUES ('home', 't3-code', '/gone', 't3-code')",
+        "INSERT INTO accounts (space, id, name, kind) VALUES ('home', 'of-t3', 'Codex there', 'codex')",
+        "INSERT INTO plugin_accounts (space, account, plugin, theirs, pays, reach, shown)
+        VALUES ('home', 'of-t3', 't3-code', 'x', '', '', '')",
+    ] {
+        place.sql(add);
+    }
+    let orchard = Orchard::start(&place);
+    let accounts = orchard.get("/api/accounts");
+    let mut accounts = accounts.as_array().unwrap().iter();
+    let theirs = accounts.find(|one| one["id"] == "of-t3").unwrap();
+    assert_eq!(theirs["available"], false);
+    assert!(text(&theirs["why"]).contains("through T3 Code"), "{theirs}");
+
+    let (path, mut body) = start(&orchard.task(&task), BUILD);
+    body["accountId"] = "of-t3".into();
+    let (_, why) = orchard.refused(&path, &body);
+    assert!(why.contains("through T3 Code"), "{why}");
+    assert!(phase(&orchard.task(&task), BUILD)["run"].is_null());
+
+    let ask = json!({
+        "text": "What is next?", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0,
+        "working": false, "newest": 0,
+    });
+    orchard.tap(&format!("/api/projects/{project}/lead/messages"), &ask);
+    let lead = soon("at work", || place.rows("SELECT phase FROM runs").pop());
+    let lead = json!({ "id": lead, "run": { "generation": 1 } });
+    let plan = call(&place, &lead, "read_plan", &json!({})).unwrap();
+    let offered = plan["accounts"].as_array().unwrap().iter();
+    let offered: Vec<_> = offered.map(|one| text(&one["id"])).collect();
+    assert!(
+        offered.contains(&STAND_IN) && !offered.contains(&"of-t3"),
+        "{offered:?}"
+    );
+    orchard.stop();
+}
+
 /// The older Orchard would start another agent beside it.
 #[test]
 fn going_back_names_the_agent_that_a_plugin_left() {
