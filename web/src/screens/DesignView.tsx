@@ -170,6 +170,7 @@ export function Compared({ rows }: { rows: Row[] }) {
 const LINE = "grid grid-cols-[minmax(0,1fr)] px-3 py-0.75 no-underline sm:grid-cols-[4.5rem_minmax(0,1fr)]";
 
 const SAVE = "Save as a new revision";
+type Saving = Omit<NewRevision, "requestId">;
 
 function Editor({ task, draft, setDraft, saved, view }: {
   view: TaskView; task: Task; draft: Draft; setDraft: (draft: Draft | undefined) => void; saved: (revision: number) => void;
@@ -178,15 +179,20 @@ function Editor({ task, draft, setDraft, saved, view }: {
   const key = `design ${task.id}`;
   const change = useChange("design", true);
   const { latest } = task.design;
-  const shown = useShown({ after: draft.after, latest: latest.number }, { after: "the revision you started from", latest: "the newest revision" });
-  const nothing = useNothingShown();
   const [leaving, setLeaving] = useState(false);
   // While nobody knows whether it was saved, the same text goes out as it did. The newest revision can be this very text by then.
   const path = `${paths.task(task.id)}/design`;
   const sent = useSent<NewRevision>(path);
   const again = sent?.text === draft.text && sent.after === draft.after ? sent : undefined;
   const { troubles } = useContext(VoiceContext);
-  const arrived = sent?.after === draft.after && latest.number === sent.after + 1 && latest.text === sent.text && !again;
+  const isNow = (one: Saving | undefined) => one !== undefined && latest.number === one.after + 1 && latest.text === one.text;
+  const arrived = sent?.after === draft.after && isNow(sent) && !again;
+  // The page can show what was saved before it knows that the answer got lost.
+  const [tapped, taps] = useState<Saving | undefined>(sent);
+  // What the owner saved themselves is no news to them.
+  const news = (what: string) => (_: number, now: number) => (now === latest.number && isNow(tapped) ? undefined : what);
+  const shown = useShown({ after: draft.after, latest: latest.number }, { after: news("the revision you started from"), latest: news("the newest revision") });
+  const nothing = useNothingShown();
   useEffect(() => {
     // Whatever the owner typed since goes on from it, as after an answer.
     if (!arrived) return;
@@ -200,15 +206,21 @@ function Editor({ task, draft, setDraft, saved, view }: {
   const same = draft.text === start;
   // One from before there was an end can still be corrected, but not grow.
   const long = tooLong("The design", draft.text, Math.max(LONGEST_DESIGN, latest.text.length));
-  const save = (body: Omit<NewRevision, "requestId">) => void change.send<Task, NewRevision>(path, body, {
-    say: "Saved as a new revision. It is not approved yet.", shows: paths.read.task(task.id), sent: key, focus: HEAD,
-    // Whatever the owner typed meanwhile goes on from the revision that was just saved.
-    done: (next) => {
-      const more = host.draft<Draft>(key);
-      if (more && next.design.latest.text === body.text) host.setDraft(key, { ...more, after: next.design.latest.number });
-    },
-    next: (next) => { if (!host.draft(key)) saved(next.design.latest.number); },
-  });
+  const save = (body: Saving) => {
+    taps(body);
+    // The Host answers a repeat with the task as it is by then, which can have a newer revision, or an approval of this one.
+    const number = body.after + 1;
+    return void change.send<Task, NewRevision>(path, body, {
+      say: ({ design }) => (design.publication?.revision === number ? "Saved as a new revision, and approved since." : "Saved as a new revision. It is not approved yet."),
+      shows: paths.read.task(task.id), sent: key, focus: HEAD,
+      // Whatever the owner typed meanwhile goes on from the revision that was just saved.
+      done: () => {
+        const more = host.draft<Draft>(key);
+        if (more?.after === body.after) host.setDraft(key, { ...more, after: number });
+      },
+      next: () => { if (!host.draft(key)) saved(number); },
+    });
+  };
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
       <h3 className="text-title font-semibold">Editing r{draft.after}</h3>
