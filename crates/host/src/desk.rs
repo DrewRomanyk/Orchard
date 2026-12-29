@@ -270,6 +270,8 @@ desk! {
         set_starts(owner: &str, account: &str, set: SetStarts) -> Account;
         /// What follows once a run on a task ended at the limit of this account.
         set_at_limit(owner: &str, account: &str, set: SetAtLimit) -> Account;
+        /// How much of its limit the owner keeps, so that nothing new starts by itself below it.
+        set_keeps(owner: &str, account: &str, set: SetKeeps) -> Account;
         /// The owner looked for the agent of one run that a plugin started, and it does not work any more.
         /// The next one may start.
         looked(owner: &str, phase: &str, looked: Looked) -> Vec<LeftRun>;

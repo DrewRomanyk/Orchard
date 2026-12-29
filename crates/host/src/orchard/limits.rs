@@ -3,7 +3,7 @@
 
 use orchard_core::{
     handoff::Blocked,
-    limit::{self, No, Over, Starts, Step},
+    limit::{self, KEEPS, No, Over, Starts, Step},
 };
 use orchard_store::{
     self as store, AccountView, KnownAs, NewLimitChoice, NextAfterLimit, Tap, ToGoOn, WhyAsks,
@@ -13,13 +13,14 @@ use tokio::time::{Duration, Instant};
 
 use super::{
     Orchard, Reply, SPACE,
+    accounts::RestNow,
     asks::{self, For},
     beforehand::may_spend,
-    fault,
+    blocking, fault,
     first::StartedBy,
     lock,
     owner::{did, refused},
-    show,
+    sentence, show,
 };
 use crate::types::*;
 
@@ -112,6 +113,15 @@ pub fn choice(account: &AccountView, all: &[AccountView]) -> LimitChoice {
     }
 }
 
+/// How much of its limit the owner keeps for themselves.
+pub fn keeps(account: &AccountView) -> KeepsRest {
+    let locked = limit::may_keep(as_ruled(account)).err();
+    KeepsRest {
+        percent: account.keeps.filter(|_| locked.is_none()),
+        locked: locked.map(|no| no.words().into()),
+    }
+}
+
 /// What the page says at the phase.
 pub fn after(one: &store::AfterLimitView, stuck: Option<String>) -> AfterLimit {
     let (next, at, says) = match one.next {
@@ -142,7 +152,136 @@ pub fn why_asks(why: WhyAsks) -> String {
     })
 }
 
+/// When a start by itself began to look at what is left. `None` if the owner kept nothing then.
+pub(super) type LookedAt = Option<std::time::Instant>;
+
 impl Orchard {
+    pub(super) async fn keep_a_rest(&self, owner: &str, account: &str, set: SetKeeps) -> Reply<()> {
+        if set.percent.is_some_and(|percent| !KEEPS.contains(&percent)) {
+            let why = "Choose from 1 to 99 percent.";
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
+        // No start by itself is between its look at the rest and its worker then, which compares it once more.
+        let _turn = self.owner_turn.lock().await;
+        let view = self.account(account).await?;
+        if let Err(no) = limit::may_keep(as_ruled(&view))
+            && set.percent.is_some()
+        {
+            return Err(Refusal::new(Problem::Blocked, no.words()));
+        }
+        let tap = Tap {
+            space: SPACE,
+            owner,
+            request: set.request_id.as_str(),
+        };
+        let done = self.store.set_keeps(tap, account, set.percent, set.was);
+        did(done.await?)?;
+        self.changed();
+        Ok(())
+    }
+
+    /// Right before something starts by itself on this account. What the owner taps never asks this. Several
+    /// starts at once can all see the same rest, so it is no exact line.
+    pub(super) async fn leaves_the_rest(&self, account: &AccountView) -> Reply<LookedAt> {
+        let since = std::time::Instant::now();
+        let keeps = self::keeps(account).percent;
+        let why = match keeps {
+            Some(keeps) => self.why_too_little(account, keeps).await?,
+            None => None,
+        };
+        fault::point("looked at the rest");
+        why.map_or(Ok(keeps.map(|_| since)), |why| {
+            Err(Refusal::new(Problem::Blocked, why))
+        })
+    }
+
+    /// Under the owner's turn, right before the worker is made. False means that the next look asks again,
+    /// also if the owner keeps something only since the look, and nothing was read for this start. An error
+    /// says that it took too long until here. That can be so each time, so the owner has to hear of it.
+    pub(super) fn still_leaves_the_rest(
+        &self,
+        account: &AccountView,
+        looked: LookedAt,
+    ) -> Reply<bool> {
+        let Some(keeps) = self::keeps(account).percent else {
+            return Ok(true);
+        };
+        let Some(since) = looked else {
+            return Ok(false);
+        };
+        let still = self.tools.rest_still_there(&account.id, keeps, since);
+        still.ok_or_else(|| {
+            let why = format!(
+                "What {} said about its limit was out of date before everything was ready.",
+                account.name
+            );
+            Refusal::new(Problem::Blocked, why)
+        })
+    }
+
+    /// Before anything else is asked for such a start, or whatever waits would ask git and the tool after every
+    /// change. It says no only from a reading that still holds. [`Self::leaves_the_rest`] says yes.
+    pub(super) async fn is_not_known_to_be_kept(&self, account: &AccountView) -> Reply<()> {
+        let Some((keeps, known)) = self.rest_known(account) else {
+            return Ok(());
+        };
+        let why = self.too_little(&account.name, keeps, known).await?;
+        why.map_or(Ok(()), |why| Err(Refusal::new(Problem::Blocked, why)))
+    }
+
+    fn rest_known(&self, account: &AccountView) -> Option<(u8, Result<RestNow, String>)> {
+        let keeps = self::keeps(account).percent?;
+        Some((keeps, self.tools.rest_known(&account.id, keeps)?))
+    }
+
+    async fn why_too_little(&self, account: &AccountView, keeps: u8) -> Reply<Option<String>> {
+        let (orchard, id) = (self.clone(), account.id.clone());
+        let at = self.store.now().await?;
+        let found = blocking(move || orchard.tools.rest(&id, &at, keeps)).await?;
+        self.too_little(&account.name, keeps, found).await
+    }
+
+    /// The same for a page that says what will start. Nobody is asked, so it says if that is still to come.
+    pub(super) async fn known_to_be_kept(&self, account: &AccountView) -> Reply<Option<String>> {
+        match (self.rest_known(account), self::keeps(account).percent) {
+            (Some((keeps, known)), _) => self.too_little(&account.name, keeps, known).await,
+            (None, Some(keeps)) => Ok(Some(format!(
+                "Orchard first asks {} how much of its limit is left, because you keep {keeps}% of it.",
+                account.name
+            ))),
+            (None, None) => Ok(None),
+        }
+    }
+
+    async fn too_little(
+        &self,
+        name: &str,
+        keeps: u8,
+        found: Result<RestNow, String>,
+    ) -> Reply<Option<String>> {
+        let unsure = match found {
+            Ok(RestNow::Enough) => return Ok(None),
+            Ok(RestNow::Below(one)) => {
+                let of = one.of.map(|of| format!(" for {of}")).unwrap_or_default();
+                let again = match one.resets {
+                    Some(at) => format!(" It resets at {}.", self.store.clock(at).await?),
+                    None => String::new(),
+                };
+                return Ok(Some(format!(
+                    "{name} has {}% of its limit \u{201c}{}\u{201d}{of} left, and you keep {keeps}%.{again} \
+                     You can still start it yourself.",
+                    one.left, one.name
+                )));
+            }
+            Ok(RestNow::Unknown) => String::new(),
+            Err(why) => format!(" {}", sentence(&why)),
+        };
+        Ok(Some(format!(
+            "Orchard cannot tell how much of its limit {name} has left, and you keep {keeps}% of \
+             it.{unsure} You can still start it yourself."
+        )))
+    }
+
     pub(super) async fn choose_at_limit(
         &self,
         owner: &str,
@@ -226,9 +365,20 @@ impl Orchard {
         if let Some(why) = self.tools.just_said_no(&one.account) {
             return Err(Refusal::new(Problem::Blocked, why));
         }
+        let counts = limit::counts_the_rest(one.step);
+        if counts {
+            self.is_not_known_to_be_kept(&account).await?;
+        }
         let attempt = self.attempt(&view, StartedBy::Itself);
         self.look_before_start(&view, &attempt).await?;
         self.still_has_its_merges(&one.phase).await?;
+        let asked = self.ask_right_now(&one.account).await;
+        asked.inspect_err(|why| self.asked_in_vain(one, why))?;
+        let looked = match counts {
+            // After the question who is there, or an old "signed out" would be all that it ever hears.
+            true => self.leaves_the_rest(&account).await?,
+            false => None,
+        };
         let asked = self.ask_for_this_start(one, &account).await;
         let Some((who, known)) = asked.inspect_err(|why| self.asked_in_vain(one, why))? else {
             return Ok(());
@@ -238,11 +388,12 @@ impl Orchard {
             return Ok(());
         }
         let account = self.usable(&one.account).await?;
-        if self.tools.who(&one.account) != who {
+        let view = self.still_has_its_merges(&one.phase).await?;
+        let has_rest = !counts || self.still_leaves_the_rest(&account, looked)?;
+        if self.tools.who(&one.account) != who || !has_rest {
             // Another answer came meanwhile. The next look asks again.
             return Ok(());
         }
-        let view = self.still_has_its_merges(&one.phase).await?;
         let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
         let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
         fault::point("limit is over");
@@ -271,7 +422,6 @@ impl Orchard {
         one: &ToGoOn,
         account: &AccountView,
     ) -> Reply<Option<(Option<String>, Known)>> {
-        self.ask_right_now(&one.account).await?;
         if let Err(why) = self.can_ask(account, &one.asks, For::Start).await {
             self.has_it_no_more(one, why).await?;
             return Ok(None);

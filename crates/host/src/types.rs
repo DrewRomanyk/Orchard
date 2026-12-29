@@ -2132,6 +2132,8 @@ sent! {
         limit: UsageLimit,
         /// Absent for one that this Orchard was started without.
         at_limit: LimitChoice,
+        /// Absent as `at_limit` is.
+        keeps: KeepsRest,
         /// The plugin that started its agents. Nothing starts on it any more, and only earlier work names
         /// it. `kind` is then that of the plan that paid, and not the tool that worked.
         plugin: Id,
@@ -2146,6 +2148,16 @@ sent! {
         /// Present if the tool does not say who is signed in. The owner has to read it before
         /// anything starts on it, by a tap or by itself.
         runs_as: String,
+    }
+
+    /// How much of the account's limit the owner keeps for themselves. Below it nothing new starts by itself,
+    /// also not what they approved beforehand. What runs goes on, and their own taps still start something.
+    struct KeepsRest {
+        ;
+        /// Absent if they keep nothing. `SetKeeps` sends it back.
+        percent: u8,
+        /// Why they can keep nothing here, in a sentence.
+        locked: String,
     }
 
     /// What the owner chose for the moment when a run on a task ends at the limit of this account. Without
@@ -3976,6 +3988,14 @@ received! {
         holds: bool,
         /// Absent if the owner wants to be asked.
         then: Option<ThenAtLimit>,
+    }
+
+    struct SetKeeps {
+        request_id: RequestId,
+        /// From 1 to 99. Absent if the owner keeps nothing.
+        percent: Option<u8>,
+        /// `KeepsRest.percent` on screen before the change.
+        was: Option<u8>,
     }
 
     struct ThenAtLimit {

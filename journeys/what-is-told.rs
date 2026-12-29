@@ -2973,6 +2973,11 @@ finish
     let choice = json!({ "number": 0, "holds": false, "then": then });
     let chose = taps.tap("POST /api/accounts/:id/at-limit", path, &choice);
     assert_eq!(chose["atLimit"]["holds"], true);
+    let path = "/api/accounts/stand-in/keeps";
+    let kept = orchard.tap(path, &json!({ "percent": 20 }));
+    assert_eq!(kept["keeps"]["percent"], 20);
+    // And nothing again, or nothing below would start by itself.
+    taps.tap("POST /api/accounts/:id/keeps", path, &json!({ "was": 20 }));
     let path = "/api/accounts/stand-in/ask";
     taps.tap("POST /api/accounts/:id/ask", path, &json!({}));
     let mark = json!({ "model": "opus", "isFavorite": true });

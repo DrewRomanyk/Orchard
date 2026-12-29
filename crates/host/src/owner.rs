@@ -447,6 +447,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/accounts/{id}/favorite", set_favorite),
         tap!("/api/accounts/{id}/starts", set_starts),
         tap!("/api/accounts/{id}/at-limit", set_at_limit),
+        tap!("/api/accounts/{id}/keeps", set_keeps),
         tap!("/api/left-runs/{id}/looked", looked),
         tap!("/api/accounts/{id}/ask", ask_tool),
         tap!("/api/projects/{id}/initiatives", add_initiative),

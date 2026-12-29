@@ -759,6 +759,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/left-runs", ""),
     ("POST /api/accounts/:id/starts", "Drew set_starts x 1"),
     ("POST /api/accounts/:id/at-limit", "Drew set_at_limit x 1"),
+    ("POST /api/accounts/:id/keeps", "Drew set_keeps x 1"),
     ("POST /api/left-runs/:id/looked", "Drew looked x 1"),
     ("GET /api/kinds", ""),
     ("POST /api/kinds", "Drew bring_kind 1"),

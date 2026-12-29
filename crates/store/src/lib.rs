@@ -569,6 +569,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ),
         ("accounts", "choice", "INTEGER NOT NULL DEFAULT 0"),
         (
+            "accounts",
+            "keeps",
+            "INTEGER CHECK (keeps BETWEEN 1 AND 99)",
+        ),
+        (
             "plugin_accounts",
             "holds",
             "INTEGER NOT NULL DEFAULT 1 CHECK (holds IN (0, 1))",
