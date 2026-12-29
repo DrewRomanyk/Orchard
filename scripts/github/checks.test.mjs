@@ -14,8 +14,8 @@ import { ORIGINS, TRUNK } from "../trunk.mjs";
 import { choose, judge, soFar } from "./checks.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const PRIVATE = { repository: { full_name: "DrewRomanyk/Orchard", private: true } };
-const ofPull = (ref, full_name = "DrewRomanyk/Orchard") => ({ ...PRIVATE, pull_request: { head: { ref, repo: { full_name } } } });
+const PRIVATE = { repository: { full_name: "Zulbi-Labs/Orchard", private: true } };
+const ofPull = (ref, full_name = "Zulbi-Labs/Orchard") => ({ ...PRIVATE, pull_request: { head: { ref, repo: { full_name } } } });
 const report = (rows, { runs = "only what the changes need", left = "The Mac's part. On a Mac: x" } = {}) => `${rows.map(([is, name, said]) => `\n== ${name}: do it\n${said}\n${is.padEnd(4)}    1.0 s  ${name}\n`).join("")}
 What ran: ${runs}, 1.0 s:
 ${rows.map(([is, name]) => `${is.padEnd(7)}    1.0 s  ${name}`).join("\n")}
@@ -417,7 +417,7 @@ test("a runner is installed with a token from the input, where nobody is signed 
   }
   const { status, stderr } = install("404", "abc\n", "--token-from-input");
   assert.equal(status, 0, stderr);
-  assert.match(read("config"), /^abc --unattended --url https:\/\/github\.com\/DrewRomanyk\/Orchard --name second --no-default-labels --labels orchard-quick /);
+  assert.match(read("config"), /^abc --unattended --url https:\/\/github\.com\/Zulbi-Labs\/Orchard --name second --no-default-labels --labels orchard-quick /);
   assert.equal(read("gh"), "");
   assert.match(read("systemctl"), /restart orchard-checks/);
   // Where a list says who may start something, a new version can come although everybody can read the repository.
@@ -445,6 +445,11 @@ test("only people whom GitHub knows come onto the list of who may start somethin
   assert.equal(existsSync(join(root, list)), false);
 }));
 
+test("what installs a runner and what looks before each job name the same repository", () => {
+  const named = (file, name) => new RegExp(`^${name}=(.+)$`, "m").exec(readFileSync(join(ROOT, "scripts/github", file), "utf8"))[1];
+  assert.equal(named("before-job.sh", "allowed"), named("runner.sh", "repository"));
+});
+
 test("before-job.sh runs a push of the branch that every change merges into", () => {
   assert.equal(/^trunk=(.+)$/m.exec(readFileSync(join(ROOT, "scripts/github/before-job.sh"), "utf8"))[1], TRUNK);
 });
@@ -458,7 +463,7 @@ test("one computer checks the trunk, and it has that label before the other one 
   }
   assert.doesNotMatch(read("gh"), /-X/);
   assert.equal(whole("server").status, 0);
-  assert.deepEqual(read("gh").split("\n").filter(line => line.includes("-X")), ["api -X POST repos/DrewRomanyk/Orchard/actions/runners/9/labels --silent -f labels[]=orchard-whole", "api -X DELETE repos/DrewRomanyk/Orchard/actions/runners/7/labels/orchard-whole --silent"]);
+  assert.deepEqual(read("gh").split("\n").filter(line => line.includes("-X")), ["api -X POST repos/Zulbi-Labs/Orchard/actions/runners/9/labels --silent -f labels[]=orchard-whole", "api -X DELETE repos/Zulbi-Labs/Orchard/actions/runners/7/labels/orchard-whole --silent"]);
 }));
 
 const isLinux = process.platform === "linux";
@@ -481,7 +486,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "a used disk", code: 1, http: "404", more: { LIGHT_MOST_USED: "0" } },
   ];
   // With the list of who may start something. These are what GitHub sends for a repository that everybody can read.
-  const LIST = "7 Owner\n8 second-one\n", OPEN = { id: 1, full_name: "DrewRomanyk/Orchard", private: false }, OWNER = { id: 7, login: "Owner" }, STRANGER = { id: 9, login: "stranger" };
+  const LIST = "7 Owner\n8 second-one\n", OPEN = { id: 1, full_name: "Zulbi-Labs/Orchard", private: false }, OWNER = { id: 7, login: "Owner" }, STRANGER = { id: 9, login: "stranger" };
   const pushed = { repository: OPEN, sender: OWNER, ref: `refs/heads/${TRUNK}`, deleted: false };
   const asked = (more = {}, repo = OPEN) => ({ repository: OPEN, sender: OWNER, pull_request: { head: { ref: "x", repo } }, ...more });
   const by = ({ id, login }, again = login) => ({ GITHUB_ACTOR_ID: `${id}`, GITHUB_ACTOR: login, GITHUB_TRIGGERING_ACTOR: again });
@@ -542,7 +547,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "a public repository where the runner cannot be stopped", code: 1, http: "200", stops: true, fails: true },
     { name: "a public repository that a list allows, once that list is gone,", code: 1, http: "200", event: pushed, more: by(OWNER), stops: true },
   );
-  for (const { name, code, http, event = PRIVATE, kind = "push", repository = "DrewRomanyk/Orchard", stops = false, more, df, list, before, counts = false, isClosed, fails, worker = "Runner.Worker", files } of cases) {
+  for (const { name, code, http, event = PRIVATE, kind = "push", repository = "Zulbi-Labs/Orchard", stops = false, more, df, list, before, counts = false, isClosed, fails, worker = "Runner.Worker", files } of cases) {
     test(`before a job: ${name} is ${code === 0 ? "allowed" : "refused, and no step runs, also none with always()"}`, () => inside(async ({ root, write, read, env }) => {
       write("event.json", typeof event === "string" ? event : JSON.stringify(event));
       // Without an answer it fails as well.

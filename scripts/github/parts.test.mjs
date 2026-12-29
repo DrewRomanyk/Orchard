@@ -486,7 +486,7 @@ test("a last job that cannot begin or breaks leaves no status behind that says t
   assert.equal(asJob("join", { event: pullOf(OWN), told: good(), programs: { gh: "exit 1" } }).output, "", "GitHub did not take it");
   const steps = stepsOf("result"), last = steps.at(-1);
   assert.match(steps.at(-2), /parts\.mjs join/);
-  assert.match(last, /if: failure\(\) && steps\.join\.outputs\.said != 'yes' && env\.IS_FORK == 'false'\n/);
+  assert.match(last, /if: \(failure\(\) \|\| cancelled\(\)\) && steps\.join\.outputs\.said != 'yes' && env\.IS_FORK == 'false'\n/);
   assert.match(last, /-f context="\$CONTEXT" -f state=error /);
   assert(/-f description='(.+)'/.exec(last)[1].length <= 139);
 });
@@ -518,6 +518,36 @@ test("only a computer that GitHub throws away is called one, and check.mjs gets 
   const job = { HOME: "/x", CI: "true", GITHUB_TOKEN: "secret", GH_TOKEN: "secret", RUNNER_TEMP: "/tmp" };
   assert.deepEqual(forCheck({ ...job, RUNNER_ENVIRONMENT: "github-hosted" }), { HOME: "/x", ORCHARD_AT_GITHUB: "1" });
   for (const is of [{}, { RUNNER_ENVIRONMENT: "self-hosted" }]) assert.deepEqual(forCheck({ ...job, ...is }), { HOME: "/x" });
+});
+
+test("a computer that reaches nothing for a while tries each download again for two minutes, and then gives up", () => {
+  const ready = readFileSync(new URL("ready.sh", import.meta.url), "utf8"), [patiently] = /^patiently\(\) \{\n[^]*?^\}\n/m.exec(ready);
+  // `after` is how often it fails before it works.
+  const plays = (after) => {
+    const { status, stdout } = spawnSync("bash", ["-euo", "pipefail", "-c", `n=0; sleep() { echo "pause $1"; }; load() { n=$((n + 1)); printf "<%s>" "$@"; echo; [ "$n" -gt ${after} ]; }\n${patiently}patiently load "a b" c > >(cat) || exit 7; echo ready`], { encoding: "utf8" });
+    return { status, asked: stdout.match(/^<a b><c>$/gm).length, pauses: [...stdout.matchAll(/^pause (\d+)$/gm)].map(([, one]) => Number(one)) };
+  };
+  assert.deepEqual([plays(0), plays(2), plays(4)], [{ status: 0, asked: 1, pauses: [] }, { status: 0, asked: 3, pauses: [5, 15] }, { status: 0, asked: 5, pauses: [5, 15, 40, 60] }]);
+  assert.deepEqual(plays(5), { status: 7, asked: 5, pauses: [5, 15, 40, 60] });
+  assert.match(patiently, /echo "That failed.*" >&2$/m, "what a program says itself stays as it is");
+  // Codex counts only once it answers, and each try begins anew.
+  const [codex] = /^ {2}codex\(\) \{\n[^]*?^ {2}\}\n(?= {2}patiently codex\n)/m.exec(ready), home = mkdtempSync(path(tmpdir(), "codex-"));
+  try {
+    writeFileSync(path(home, "mise"), `#!/bin/bash\nif [ "$3" = npm ]; then echo npm; [ ! -e "$HOME/.local/share/codex" ] || exit 9; mkdir -p "$HOME/.local/share/codex"; else echo asks >> "$HOME/asked"; [ "$(wc -l < "$HOME/asked")" -gt 2 ]; fi\n`, { mode: 0o755 });
+    const { status, stdout } = spawnSync("bash", ["-euo", "pipefail", "-c", `sleep() { echo "pause $1"; }; bin=$HOME\n${patiently}${codex}patiently codex || exit 7; echo ready`], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: home } });
+    assert.deepEqual([status, stdout], [0, "npm\npause 5\nnpm\npause 15\nnpm\nready\n"]);
+  } finally {
+    rmSync(home, { recursive: true });
+  }
+  // Whoever adds a download has to give it the time too, and none may fail without a word.
+  const loads = ready.replace(codex, "").split("\n").filter(line => !line.trim().startsWith("#") && /\b(curl|apt-get|mise" install|npm install|codex|cargo fetch|wget|gh api)\b/.test(line) && !line.trim().startsWith("ln -s"));
+  assert.equal(loads.length, 6);
+  assert.deepEqual(loads.filter(line => !line.trim().startsWith("patiently ") || line.includes("||")), []);
+  // Without this option it ends well when it reached nothing.
+  assert.match(ready, /^ *patiently sudo apt-get -o APT::Update::Error-Mode=any update -qq$/m);
+  assert.match(ready, /^#![^\n]*\n(#[^\n]*\n)*set -euo pipefail\n/, "the first that fails ends it");
+  const order = ['patiently curl', ' | shasum -a 256 -c - > /dev/null\n', 'chmod +x "$bin/mise"', 'patiently "$bin/mise" install\n', "unset GITHUB_TOKEN\n", "npm install", "cargo fetch"].map(part => ready.indexOf(part));
+  assert(order.every((at, one) => at > (order[one - 1] ?? 0)), "nobody runs a file before its sum is compared, and only mise has the token");
 });
 
 test("ready.sh changes no computer that stays", () => {
