@@ -425,18 +425,25 @@ async fn codes_and_sessions_run_out() {
 }
 
 /// False if this computer was too slow to sign in and open the page within that time, which says
-/// nothing about Orchard.
+/// nothing about Orchard. A refusal before that time does.
 async fn they_run_out_after(life: Duration) -> bool {
+    let session_life = life + Duration::from_millis(500);
     let host = Running::start(Limits {
         code_life: life,
-        session_life: life * 3 / 2,
+        session_life,
         heartbeat: Duration::from_millis(100),
         ..Limits::default()
     });
     let replaced = host.door.new_code();
+    // Before the code and the session begin, so both end later than this says.
+    let since = Instant::now();
+    let too_slow_for = |life: Duration| {
+        assert!(since.elapsed() >= life, "refused before its time");
+        false
+    };
     let entered = host.try_code(&host.door.new_code()).await;
     if entered.status == 401 {
-        return false;
+        return too_slow_for(life);
     }
     assert_eq!(entered.status, 200, "{}", entered.body);
     let signed = host.signed(&Owner::of(&entered));
@@ -444,12 +451,12 @@ async fn they_run_out_after(life: Duration) -> bool {
         Ok(events) => events,
         Err(head) => {
             assert!(head.contains(" 401 "), "{head}");
-            return false;
+            return too_slow_for(session_life);
         }
     };
     let inbox = host.ask("GET", "/api/inbox", &signed, "").await;
     if inbox.status == 401 {
-        return false;
+        return too_slow_for(session_life);
     }
     assert_eq!(inbox.status, 200, "{}", inbox.body);
     sleep(life).await;
@@ -1504,34 +1511,47 @@ fn head_of(headers: &[(&'static str, String)], rest: &str) -> String {
     head + rest
 }
 
-/// False if it was not in time, or if something else was cut off, too, which can be this computer.
+/// False if a cut came late, or if this computer was too slow for what had to arrive within that
+/// time. Whatever was sent in time gets its answer.
 async fn slow_ones_are_cut_off_after(time: Duration) -> bool {
-    let cut_off = |answer: &Answer| [0, 408].contains(&answer.status);
     let host = Running::start(Limits {
         receive_time: time,
         ..Limits::default()
     });
+    let is_cut_off = |answer: &Answer| [0, 408].contains(&answer.status);
+    let too_slow = |since: Instant, answer: &Answer| {
+        assert!(since.elapsed() >= time, "cut off too early: {answer:?}");
+        false
+    };
+    let since = Instant::now();
     let entered = host.try_code(&host.door.new_code()).await;
-    if cut_off(&entered) {
-        return false;
+    if is_cut_off(&entered) {
+        return too_slow(since, &entered);
     }
     assert_eq!(entered.status, 200, "{}", entered.body);
     let signed = host.signed(&Owner::of(&entered));
-    for (rest, silent) in [("Content-Length: 50\r\n\r\n{", false), ("X-Slow: ", true)] {
+    for (rest, told) in [("Content-Length: 50\r\n\r\n{", true), ("X-Slow: ", false)] {
+        let since = Instant::now();
         let mut slow = host.connect().await;
         let sent = slow.write_all(head_of(&signed, rest).as_bytes()).await;
+        let was_quick = since.elapsed() < time / 2;
         let since = Instant::now();
         let answer = read_answer(&mut slow).await;
-        assert!(cut_off(&answer), "{answer:?}");
-        let told = silent || answer.status == 408;
-        if sent.is_err() || !told || since.elapsed() >= Duration::from_secs(8) {
+        assert!(is_cut_off(&answer), "{answer:?}");
+        let is_right = sent.is_ok() && (!told || answer.status == 408);
+        assert!(is_right || !was_quick, "{sent:?} {answer:?}");
+        if !is_right || since.elapsed() >= Duration::from_secs(8) {
             return false;
         }
     }
     assert!(host.desk.done().is_empty());
+    let since = Instant::now();
     let after = host.ask("GET", "/api/inbox", &signed, "").await;
-    assert!(after.status == 200 || cut_off(&after), "{after:?}");
-    after.status == 200
+    if is_cut_off(&after) {
+        return too_slow(since, &after);
+    }
+    assert_eq!(after.status, 200, "{}", after.body);
+    true
 }
 
 /// An open event stream.
