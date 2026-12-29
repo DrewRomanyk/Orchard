@@ -978,7 +978,7 @@ fn a_no_to_one_change_leaves_the_yes_to_drafts_of_the_others() {
     };
     let writes = |design: &str| {
         let number = orchard.task(&id)["design"]["latest"]["number"].clone();
-        let new = json!({ "design": design, "baseRevision": number });
+        let new = json!({ "text": design, "after": number });
         orchard.tap(&format!("/api/tasks/{id}/design"), &new);
     };
     says_no(1);
