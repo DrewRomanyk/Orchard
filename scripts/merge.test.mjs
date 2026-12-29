@@ -823,6 +823,10 @@ test("one break counts once, and it is over once the test passed on the same com
   // Which of them left it nobody knows, so each log is read.
   course(/^trunk is closed, .*it_counts_once\. It has not passed on another computer/m, [[a, "by chance", [page("quiet")]], [a, "by chance", RED], [a, false, of("skipped"), HUB]], now => now.checks.splice(1));
   course(/^trunk is closed, .*nobody can read yet which tests that were/m, [[a, "by chance", [page("quiet")]], [a, "by chance", []]], now => now.checks.splice(1));
+  // A try speaks for itself, and another one fills no gap of it.
+  const two = now => (now.checks.splice(1), now.statuses.filter(one => one.sha === a && one.context === "Linux").at(-1).description = "Red by chance only: 2 tests passed in all tries");
+  for (const lines of [[page("quiet")], [page("quiet"), "1 of 2 named  Browser: test:browser"]]) course(/^trunk is closed, .*nobody can read yet which tests that were/m, [[a, "by chance", RED], [a, "by chance", lines], [a, false, GOOD, HUB]], lines.length === 1 ? two : now => now.checks.splice(1));
+  course(/^trunk is closed, .*It has not passed on another computer/m, [[a, "by chance", RED], [a, "by chance", RED, HUB]], again);
   // A run that is red because of something else can say that this test passed, and one by chance ends a red as it does in merge.mjs.
   course(TWICE, [[a, true, RED], [b, true, ["FAIL  Format", ...GOOD]], [c, true, RED]]);
   course(undefined, [[a, true, RED], [b, true, ["FAIL  Format"]], [c, true, RED]]);
@@ -830,6 +834,8 @@ test("one break counts once, and it is over once the test passed on the same com
   // Without its name it may be the same test, but a build has none.
   for (const lines of [["FAIL  Rust: the tests"], [], ["failed  Contracts  x", "1 of 2 named  Contracts"]]) course(NAMELESS, [[a, true, lines], [b, false, GOOD], [c, true, RED]]);
   course(undefined, [[a, true, ["FAIL  Rust: the tests"]], [b, true, RED]]);
+  for (const last of [RED, ["FAIL  Rust: the tests"]]) course(NAMELESS, [[a, true, ["FAIL  Rust: the tests"]], [b, true, ["FAIL  Format", ...GOOD]], [c, true, last]]);
+  course(undefined, [[a, true, ["FAIL  Rust: the tests"]], [b, true, ["FAIL  Format"]], [c, true, ["FAIL  Rust: the tests"]]]);
   course(undefined, [[a, true, ["FAIL  Rust: build the tests"]], [b, false, GOOD], [c, true, RED]]);
   course(undefined, [[a, true, [page("quiet")]], [b, false, GOOD], [c, true, [page("quiet")]]]);
   // On the other screen the same test failed by chance.

@@ -131,6 +131,12 @@ test("a failure that was more than chance counts too, and one break counts once"
   assert.equal(why({ ...next, reals: () => [{ ...nameless, commit: "b" }, real("a", { by: AT_GITHUB })] }), "", "also the other way round");
   assert.match(why({ ...next, isEnded: () => true }), HIDES);
   assert.match(why({ ...next, reals: () => [real("b"), nameless] }), HIDES);
+  assert.match(why({ ...next, failures: () => [record("b", { by: AT_GITHUB })], reals: () => [nameless] }), HIDES);
+  // Whether the one with a name passed in between, wherever it stands.
+  const isEnded = (one, other) => one.key === KEY && one.commit === "a" && other.commit === "b";
+  assert.match(why({ ...next, isEnded }), HIDES);
+  assert.match(why({ ...next, reals: () => [{ ...nameless, commit: "b" }, real("a", { by: AT_GITHUB })], isEnded }), /at b: "Linux at GitHub" is red there/);
+  assert.equal(why({ ...next, reals: () => [{ ...nameless, created_at: at(5) }, real("a", { created_at: at(9) })] }), "", "what both computers saw at one commit");
   assert.match(why({ failures: () => [record("a", { by: AT_GITHUB })], reals: () => [{ ...nameless, created_at: at(20) }] }), HIDES, "another try at the same commit");
   assert.doesNotMatch(why({ failures: () => [record("a", { by: AT_GITHUB })], reals: () => [{ ...nameless, created_at: at(10) }] }), HIDES, "the same try");
   // Each try of a run counts, and what both computers saw at a commit counts once.
@@ -144,6 +150,8 @@ test("a failure that was more than chance counts too, and one break counts once"
   const other = { failures: () => [], reals: () => [real("d"), real("b", { by: AT_GITHUB })] };
   assert.equal(why(other), "");
   assert.match(why({ ...other, isEnded: one => one.by === "Linux" }), /at d: it failed at 2 commits/);
+  const late = { failures: () => [], reals: () => [real("d", { created_at: at(20) }), real("d", { by: AT_GITHUB, created_at: at(10) }), real("b", { by: AT_GITHUB })] };
+  assert.match(why({ ...late, isEnded: one => one.by === "Linux" && one.commit === "b" }), /at d: it failed at 2 commits/, "also if the other one saw the new one first");
   // The cause has to be in both, and a run that is green with it.
   assert.match(why({ ...both, isEnded: () => true, causesOf: () => ["e"] }), /its cause is known, and now/);
   assert.equal(why({ ...both, isEnded: () => true, causesOf: () => ["e"], hasPassedSince: () => true }), "");

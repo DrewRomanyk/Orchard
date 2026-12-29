@@ -153,8 +153,8 @@ export function whatCloses(hub) {
   });
   // Without a name it may be any test. That says nothing of a single failure, but it can hide the second one, unless the other is of the same break.
   const seen = [...chance, ...red, ...breaks], isAnother = (one, other) => one.commit === other.commit ? one.by === other.by && (chance.includes(other) ? hub.triesOf(other) : [other.created_at]).some(at => at !== one.created_at)
-    : !breaks.includes(other) || one.by !== other.by || (isOlder(one, other) ? hub.isEnded(one, other) : hub.isEnded(other, one));
-  const hidden = breaks.filter(one => !one.key && seen.some(other => other !== one && isAnother(one, other))).map(({ commit, by }) => ({ at: commit, why: `"${by}" is red there, nobody can read which tests that were, and one of them may have failed at another commit too. If that stays so for some minutes, the keeper of ${TRUNK} decides with the lead` }));
+    : !breaks.includes(other) || one.by !== other.by || (isOlder(one, other) ? hub.isEnded({ ...other, commit: one.commit, created_at: one.created_at }, other) : hub.isEnded(other, one));
+  const hidden = breaks.filter(one => !one.key && seen.some(other => isAnother(one, other))).map(({ commit, by }) => ({ at: commit, why: `"${by}" is red there, nobody can read which tests that were, and one of them may have failed at another commit too. If that stays so for some minutes, the keeper of ${TRUNK} decides with the lead` }));
   return [...hub.unread(), ...hidden, ...[...new Set(seen.flatMap(one => one.key ?? []))].flatMap((key) => {
     const at = (some, commit) => some.filter(one => one.key === key && one.commit === commit), closes = (commit, why, isOpen = false) => why ? [{ key, at: commit, why, isOpen }] : [];
     const all = [...new Set([...seen.filter(one => one.key === key).map(one => one.commit), ...hub.earlier(key)])];
@@ -242,11 +242,12 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     // The record comes after the status, or never. Then the log has the names. Without these one of them may guard something.
     for (const { oid, results } of said) for (const status of results) {
       const { context, state, description } = status, [, count] = new RegExp(`^${ONLY_BY_CHANCE}: (\\d+) `).exec(description ?? "") ?? [], known = () => new Set(all.filter(one => one.commit === oid && one.by === context).map(keyOf)).size;
-      // Of several tries nobody knows which of them left a record.
+      // Of several tries nobody knows which of them left a record, so the log of each has to say all.
       const isOne = results.filter(one => one.context === context && one.state === "failure").length === 1;
       if (state !== "failure" || !count || isOne && known() >= Number(count)) continue;
       all.push(...named(status, oid, all).filter(one => one.file));
-      if (known() < Number(count) || !isOne && !readTests(status, oid)) unread.push({ at: oid, why: `"${context}" is red by chance, and nobody can read yet which tests that were. If that stays so for some minutes, the keeper of ${TRUNK} decides with the lead` });
+      const its = new Set(failuresIn(readTests(status, oid) ?? []).map(({ step, project, ...one }) => JSON.stringify(one)));
+      if (isOne ? known() < Number(count) : its.size < Number(count) || named(status, oid, all).length > 0) unread.push({ at: oid, why: `"${context}" is red by chance, and nobody can read yet which tests that were. If that stays so for some minutes, the keeper of ${TRUNK} decides with the lead` });
     }
     // Which tests failed for real stands only in the log.
     const reals = said.flatMap(({ oid, results }) => results.flatMap((status) => {
@@ -293,7 +294,7 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     isEnded: (older, later) => records().is.said.some(({ oid, results }) => isBefore(older.commit, oid) && isBefore(oid, later.commit) && results.some((one) => {
       if (one.context !== older.by || oid === older.commit && one.created_at <= older.created_at || oid === later.commit && one.created_at >= later.created_at) return false;
       if (one.state !== "failure") return one.state === "success" && one.description?.startsWith(PASSED_THE_WHOLE);
-      return one.description?.startsWith(ONLY_BY_CHANCE) || Boolean(readTests(one, oid) && hasPassed(readTests(one, oid), older));
+      return one.description?.startsWith(ONLY_BY_CHANCE) || (readTests(one, oid) ?? []).length > 0 && (older.name ? hasPassed(readTests(one, oid), older) : readTests(one, oid).some(line => line.startsWith("passed  ")));
     })),
     /** Where it failed by what its issue remembers. */
     earlier: key => issues().is.filter(one => one.about.key === key).flatMap(one => one.about.commits).filter(at => isBefore(start, at) && isBefore(at, ORIGINS)),
@@ -306,8 +307,7 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     /** When the whole runs ended in which this test failed at this commit on this computer. Mostly there is only one. */
     triesOf: (one) => {
       const its = records().is.said.find(({ oid }) => oid === one.commit).results.filter(status => status.context === one.by && status.state === "failure");
-      const hasFailedIn = tests => !tests || failuresIn(tests).some(other => isSame(other, one));
-      return its.filter(status => its.length === 1 || hasFailedIn(readTests(status, one.commit))).map(status => status.created_at);
+      return its.filter(status => failuresIn(readTests(status, one.commit) ?? []).some(other => isSame(other, one))).map(status => status.created_at);
     },
     testsOf: readTests,
     repeats: () => repeats().is,
