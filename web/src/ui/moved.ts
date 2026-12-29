@@ -132,7 +132,8 @@ const rests = (el: HTMLElement) => {
  * Says whether the page moved this button by itself a moment ago, put it in the place of another one or let
  * it do something else, so that a tap may have been aimed at what stood there before. All of that comes from
  * the Host. So it looks only when something came: once before that is drawn, and once after. In the bar at the bottom a
- * button stands over the page, so one that comes there covers what the owner may have aimed at. So does Stop, which comes beside Send where the owner writes.
+ * button stands over the page, so one that comes there covers what the owner may have aimed at. So does Stop, which comes beside Send where the owner writes,
+ * and Interrupt now, which comes where Take back stood.
  */
 export function useMoved(button: RefObject<HTMLElement | null>): Meant {
   const host = useHost();
@@ -147,7 +148,7 @@ export function useMoved(button: RefObject<HTMLElement | null>): Meant {
     rest.current = rests(el);
   });
   useLayoutEffect(() => {
-    if (!owns && button.current && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words]"))) rest.current = rests(button.current);
+    if (!owns && button.current && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words], [data-slot=tray]"))) rest.current = rests(button.current);
     return goes;
   }, [button]);
   useEffect(() => {

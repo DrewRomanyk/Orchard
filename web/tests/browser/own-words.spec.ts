@@ -476,6 +476,62 @@ test("a tap at the place where the page has just moved Stop does not stop the ag
   expect(orchard.sent()).toEqual([]);
 });
 
+test("a tap at the place where Interrupt now has just come stops no agent", async ({ page, orchard }) => {
+  const one = begun(orchard);
+  await orchard.open("threads/h3");
+  await page.getByRole("textbox", { name: "Write back" }).fill("Look at the flag first");
+  await send(page).click();
+  orchard.mock.threads.ends(one, "failed");
+  orchard.mock.changed([], [], [one.id]);
+  const words = mine(page, "Look at the flag first");
+  const back = words.getByRole("button", { name: "Take back" });
+  await expect(words.getByRole("button")).toHaveText(["Change", "Take back"]);
+  await staysGuarded(page);
+  const was = (await back.boundingBox())!;
+
+  // Somebody lets the agent go on in another window. Take back makes room for the button that stops it.
+  orchard.mock.threads.goesOn(one);
+  orchard.mock.changed([], [], [one.id]);
+  const now = words.getByRole("button", { name: "Interrupt now" });
+  await expect(now).toBeEnabled();
+  const at = (await now.boundingBox())!;
+  // On a phone it takes a line of its own.
+  const { x, y, width, height } = test.info().project.name === "phone" ? at : was;
+  const [left, top] = [x + width / 2, y + height / 2];
+  expect(at.x < left && left < at.x + at.width && at.y < top && top < at.y + at.height, "it stands where Take back stood").toBe(true);
+  await page.mouse.click(left, top);
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/threads/h3/messages"]);
+});
+
+test("a message from another device brings no Interrupt now under a tap that was meant for the owner's new wording", async ({ page, orchard }) => {
+  const one = begun(orchard);
+  await orchard.open("threads/h3");
+  await page.getByRole("textbox", { name: "Write back" }).fill("Look at the flag first");
+  await send(page).click();
+  const words = mine(page, "Look at the flag first");
+  await words.getByRole("button", { name: "Change", exact: true }).click();
+  await tray(page).getByRole("textbox", { name: "Your message" }).fill("Look at the test first");
+  const change = tray(page).getByRole("button", { name: "Change it" });
+  await expect(change).toBeEnabled();
+  await staysGuarded(page);
+  const was = (await change.boundingBox())!;
+
+  const { run, talk } = one;
+  expect(orchard.mock.threads.write(one, { generation: run.generation, working: true, newest: talk.at(-1)!.n, accountId: run.accountId, text: "And then the docs" })).toBeUndefined();
+  orchard.mock.changed([], [], [one.id]);
+  const now = mine(page, "And then the docs").getByRole("button", { name: "Interrupt now" });
+  await expect(now).toBeEnabled();
+  const at = (await now.boundingBox())!;
+  const isPhone = test.info().project.name === "phone";
+  const [x, y] = isPhone ? [at.x + at.width / 2, at.y + at.height / 2] : [was.x + was.width / 2, was.y + was.height / 2];
+  expect(at.x < x && x < at.x + at.width && at.y < y && y < at.y + at.height, "it stands where Change it stood").toBe(true);
+  await page.mouse.click(x, y);
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/threads/h3/messages"]);
+  await expect(tray(page).getByRole("textbox", { name: "Your message" })).toHaveValue("Look at the test first");
+});
+
 test("the key for Interrupt becomes a start only if the owner says so, once the agent has ended", async ({ page, orchard }) => {
   test.skip(test.info().project.name === "phone", "There are no such keys.");
   const one = begun(orchard);
