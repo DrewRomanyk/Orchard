@@ -3198,8 +3198,7 @@ mod tests {
             place: orchard_core::effective::Where::default(),
             asks: 0,
             links: vec![],
-            was_draft: false,
-            draft_yes: false,
+            draft: orchard_core::artifact::DraftKept::default(),
             contains: None,
         }
     }

@@ -162,6 +162,10 @@ const FAULTS = [
   ["parts.json", "look.mjs", "counted.every(isFine) && ", ""],
   ["parts.json", "look.mjs", "=> !required && follow", "=> follow"],
   ["merge-queue.json", "act.mjs", ".mergeQueueEntry.position}.`, version, asked: true }", ".mergeQueueEntry.position}.`, version }"],
+  ["drafts.json", "look.mjs", "known(name, pr[name]?.filteredCount)", "pr[name]?.filteredCount ?? 0"],
+  ["drafts.json", "look.mjs", "if (![readied, again].every(", "if (![readied, again].some("],
+  ["drafts.json", "look.mjs", " || readied > 0", ""],
+  ["drafts.json", "look.mjs", "itemTypes: CONVERT_TO_DRAFT_EVENT, last: 1) { filteredCount }", "itemTypes: CONVERT_TO_DRAFT_EVENT, last: 1) { totalCount }"],
 ];
 
 async function withFault([name, file, right, wrong]) {

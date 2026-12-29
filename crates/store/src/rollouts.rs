@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use orchard_core::{
-    artifact::{ByShare, Contains, Measured, Value, Values},
+    artifact::{ByShare, Contains, Drafted, Measured, Value, Values},
     point::{Point, Reading, Source},
     rollout::{
         Ask, At, Crossed, Ended, Hold, Live, Next, Now, Off, Schedule, Tried, Why, is, may_be_open,
@@ -22,6 +22,7 @@ use crate::{
     board::Board,
     commands::{Refusal, Tap, Tapped, Touches},
     contained,
+    drafted::drafted,
     tasks::project_of,
     values::{from_json, json, new_id},
     waits::{By, NewWait, Plan, set},
@@ -1195,6 +1196,10 @@ impl Store {
             return Ok(FlagMove::Stale);
         }
         let flag: &str = row.try_get("artifact")?;
+        // Nothing is done to a draft by itself. No kind has both, but its files can change.
+        let is_draft = drafted(&mut tx, space, flag, looked.kind).await? != Drafted::No;
+        let way = looked.way.filter(|_| !is_draft);
+        let looked = Looked { way, ..looked };
         let Some(there) = there(&mut tx, space, flag, &looked).await? else {
             return Ok(FlagMove::Stale);
         };

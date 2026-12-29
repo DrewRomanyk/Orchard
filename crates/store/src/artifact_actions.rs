@@ -355,14 +355,14 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let found: Option<(String, i64, bool, String)> = sqlx::query_as(
-            "SELECT version, reading, gone, kind FROM artifacts WHERE space=? AND id=?",
+        let found: Option<(String, i64, bool, String, i64)> = sqlx::query_as(
+            "SELECT version, reading, gone, kind, drafted_again FROM artifacts WHERE space=? AND id=?",
         )
         .bind(tap.space)
         .bind(new.artifact)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((version, reading, gone, kind)) = found else {
+        let Some((version, reading, gone, kind, again)) = found else {
             return Ok(Refusal::Missing.into());
         };
         // A page from before the archive still shows the button.
@@ -373,7 +373,7 @@ impl Store {
         if gone || version != new.version || new.reading > reading || over != new.kind.over {
             return Ok(Refusal::Outdated.into());
         }
-        let is_yes = (new.kind.draft.as_ref()).is_some_and(|draft| draft.ends == new.runs);
+        let is_yes = new.kind.ends_draft(new.runs);
         if is_yes && is_overtaken(&mut tx, tap.space, new.artifact).await? {
             return Ok(Refusal::Outdated.into());
         }
@@ -481,6 +481,7 @@ impl Store {
             let yes = DraftYes {
                 artifact: new.artifact,
                 version: new.version,
+                again,
                 names: new.names,
                 kind: new.kind,
             };

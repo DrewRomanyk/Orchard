@@ -160,16 +160,23 @@ pub fn letters(digest: &str) -> OfKind {
 /// The same kind for places where a letter can be unfinished, which is what Orchard calls a draft.
 pub fn unfinished_letters(digest: &str) -> OfKind {
     let mut kind = letters(digest);
-    kind.fields.push(Field {
-        name: "unfinished".into(),
-        of: Type::YesNo,
+    let more = [
+        ("unfinished", Type::YesNo),
+        ("ever_unfinished", Type::YesNo),
+        ("unfinished_again", Type::Number),
+    ];
+    kind.fields.extend(more.map(|(name, of)| Field {
+        name: name.into(),
+        of,
         per_version: false,
-    });
+    }));
     let finish = as_the_kind_has_it("finish", digest);
     kind.acts.insert("finish".into(), finish);
     kind.sets.insert("finish".into(), vec!["unfinished".into()]);
     kind.draft = Some(DraftOf {
         field: "unfinished".into(),
+        ever: "ever_unfinished".into(),
+        again: "unfinished_again".into(),
         ends: "finish".into(),
     });
     kind

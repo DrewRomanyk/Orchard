@@ -62,11 +62,18 @@
     ],
     "actsAs": "kim",
     "afterDraft": {
+      "again": 1,
       "byItself": [
         {
           "action": "set_percent",
           "shown": "3f9a",
           "title": "Change the switch"
+        },
+        {
+          "action": "merge",
+          "shown": "c04d",
+          "title": "Merge",
+          "who": "lead"
         }
       ],
       "still": true

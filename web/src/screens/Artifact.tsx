@@ -262,7 +262,7 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
             {activeRules.map(({ action, rule }) => (
               <div key={action.name} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 text-sm">
                 <p className="min-w-0 flex-1 text-muted-foreground"><Inert text={[rule.says, alsoOrders(action, rule.who)].filter(Boolean).join(" ")} />{rule.rests !== undefined && <b className="font-semibold text-foreground"> It rests: <Inert text={rule.rests} /></b>}</p>
-                {!action.onlyYou && <button type="button" className="link shrink-0 text-xs" onClick={() => choose(action)}>Change</button>}
+                {!action.onlyYou && <button type="button" className="link shrink-0 text-xs touch:min-h-touch" onClick={() => choose(action)}>Change</button>}
               </div>
             ))}
           </div>
@@ -300,7 +300,7 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
       {kind?.agreedAt === undefined && <KindRests kind={kind} name={artifact.kind} id={artifact.kindId} />}
       {artifact.placeBefore !== undefined && artifact.place !== undefined && <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />}
       {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
-      {wasDraft && <WasDraft artifact={artifact} acts={wasDraft.byItself} primary={!asksFirst} />}
+      {wasDraft && <WasDraft artifact={artifact} after={wasDraft} primary={!asksFirst} />}
       {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} kind={kind} ask={ask} open={open} />)}
       {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} kind={kind} action={of(one.action)} ask={ask} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} primary={!movedOrConfirm && unsure.length === 0 && i === 0} />)}
       {mine && mine.held.length > 0 && <Held at={mine} artifact={artifact} task={task} primary={heldPrimary} />}
@@ -473,9 +473,9 @@ function KindRests({ kind, name, id }: { kind: Kind | undefined; name: string; i
 }
 
 /** Somebody else ended the draft, or there is another version since. The yes is to that one alone, so a later one asks again. */
-function WasDraft({ artifact, acts, primary }: { artifact: Artifact; acts: NonNullable<Artifact["afterDraft"]>["byItself"]; primary: boolean }) {
+function WasDraft({ artifact, after: { again, byItself: acts }, primary }: { artifact: Artifact; after: NonNullable<Artifact["afterDraft"]>; primary: boolean }) {
   const change = useChange();
-  const shown = useShown({ version: artifact.version ?? "", byItself: acts }, { version: "what stands there", byItself: actsChanged });
+  const shown = useShown({ version: artifact.version ?? "", again, byItself: acts }, { version: "what stands there", again: "it was a draft again", byItself: actsChanged });
   return (
     <section className={cardVariants({ tone: "needs" })} aria-label="It was a draft">
       <p><b className="font-semibold">It was a draft, or can have been one, so your rules rest here.</b> Look at what is there now{artifact.version && <>, <code>{versionSaid(artifact.version)}</code></>}. Your yes counts for exactly that.</p>

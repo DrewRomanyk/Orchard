@@ -1,9 +1,9 @@
 //! What is or was a draft, and the owner's yes to what is there after that. See
 //! [`orchard_core::artifact::Drafted`].
 
-use orchard_core::artifact::{Drafted, Value, Values};
+use orchard_core::artifact::{DraftKept, Drafted, Value, Values, is_pull_request};
 use sha2::{Digest, Sha256};
-use sqlx::{Result, SqliteConnection};
+use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     OfKind, Store,
@@ -28,10 +28,22 @@ macro_rules! overtaken {
 /// and that counts only once somebody lets it.
 pub(crate) const HAS_YES: &str = concat!(
     "(EXISTS (SELECT 1 FROM draft_yeses y WHERE y.space=a.space AND y.artifact=a.id
-        AND y.version=a.version AND y.by='owner' AND y.ended IS NULL) AND NOT ",
+        AND y.version=a.version AND y.again=a.drafted_again AND y.by='owner' AND y.ended IS NULL) AND NOT ",
     overtaken!(),
     ")"
 );
+
+/// What Orchard keeps about one, from a row with these columns of `artifacts` and [`HAS_YES`] as
+/// `draft_yes`.
+pub(crate) fn kept_of(row: &SqliteRow) -> Result<DraftKept> {
+    let link: Option<String> = row.try_get("link")?;
+    Ok(DraftKept {
+        was: row.try_get("was_draft")?,
+        yes: row.try_get("draft_yes")?,
+        again: row.try_get("drafted_again")?,
+        pull_request: link.is_some_and(|link| is_pull_request(&link)),
+    })
+}
 
 /// What the owner says yes to.
 #[derive(Clone, Copy, Debug)]
@@ -39,7 +51,9 @@ pub struct DraftYes<'a> {
     pub artifact: &'a str,
     /// What was on screen.
     pub version: &'a str,
-    /// What the owner read that their rules do there from then on.
+    /// [`DraftKept::again`] on screen.
+    pub again: i64,
+    /// What the owner read that happens there from then on without asking them.
     pub names: &'a [String],
     pub kind: &'a OfKind,
 }
@@ -53,28 +67,34 @@ impl Store {
         yes: DraftYes<'_>,
         now: i64,
     ) -> Result<Tapped<()>> {
-        let what = json(&("yes after a draft", yes.artifact, yes.version));
+        let what = json(&("yes after a draft", yes.artifact, yes.version, yes.again));
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let found: Option<(String, String, bool, bool, bool)> = sqlx::query_as(&format!(
-            "SELECT version, fields, was_draft, gone=0 AND why IS NULL AND read_at IS NOT NULL,
-                {HAS_YES} FROM artifacts a WHERE space=? AND id=?"
+        let found = sqlx::query(&format!(
+            "SELECT version, fields, gone=0 AND why IS NULL AND read_at IS NOT NULL AS readable,
+                link, was_draft, drafted_again, {HAS_YES} AS draft_yes
+            FROM artifacts a WHERE space=? AND id=?"
         ))
         .bind(tap.space)
         .bind(yes.artifact)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((version, fields, was, readable, has)) = found else {
+        let Some(row) = found else {
             return Ok(Refusal::Missing.into());
         };
         if only_archived(&mut *tx, tap.space, yes.artifact).await? {
             return Ok(Refusal::ProjectArchived.into());
         }
-        let is = Drafted::of(yes.kind.draft.as_ref(), &values(&fields)?, was, has);
+        let (version, readable): (String, bool) =
+            (row.try_get("version")?, row.try_get("readable")?);
+        let kept = kept_of(&row)?;
+        let fields = values(row.try_get("fields")?)?;
+        let is = Drafted::of(yes.kind.draft.as_ref(), &fields, kept);
         let overtaken = is_overtaken(&mut tx, tap.space, yes.artifact).await?;
-        if !readable || overtaken || version != yes.version || is != Drafted::Unapproved {
+        let on_screen = (&*version, kept.again) == (yes.version, yes.again);
+        if !readable || overtaken || !on_screen || is != Drafted::Unapproved {
             return Ok(Refusal::Outdated.into());
         }
         keep_yes(&mut tx, tap, yes, None, now).await?;
@@ -114,6 +134,26 @@ impl Store {
     }
 }
 
+/// As the last reading says it.
+pub(crate) async fn drafted(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    kind: &OfKind,
+) -> Result<Drafted> {
+    let row = sqlx::query(&format!(
+        "SELECT iif(gone=0 AND why IS NULL, fields, '{{}}') AS fields, link, was_draft,
+            drafted_again, {HAS_YES} AS draft_yes
+        FROM artifacts a WHERE space=? AND id=?"
+    ))
+    .bind(space)
+    .bind(artifact)
+    .fetch_one(tx)
+    .await?;
+    let fields = values(row.try_get("fields")?)?;
+    Ok(Drafted::of(kind.draft.as_ref(), &fields, kept_of(&row)?))
+}
+
 /// What the owner sees is not what is there any more, although nobody read that yet.
 pub(crate) async fn is_overtaken(
     tx: &mut SqliteConnection,
@@ -147,12 +187,13 @@ pub(crate) async fn keep_yes(
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO draft_yeses(space,artifact,version,by,who,names,action,at)
-        VALUES (?,?,?,'owner',?,?,?,?)",
+        "INSERT INTO draft_yeses(space,artifact,version,again,by,who,names,action,at)
+        VALUES (?,?,?,?,'owner',?,?,?,?)",
     )
     .bind(tap.space)
     .bind(yes.artifact)
     .bind(yes.version)
+    .bind(yes.again)
     .bind(tap.owner)
     .bind(json(&yes.names))
     .bind(action)
@@ -185,20 +226,31 @@ const CAN_BE_ONE: &str =
     AND NOT EXISTS (SELECT 1 FROM sendings k WHERE k.space=?1 AND k.number IS NOT NULL
         AND lower('https://' || k.host || '/' || k.repository || '/pull/' || k.number)=lower(?6))";
 
-/// Remembers for good that this is or was a draft. If it is one again, an earlier yes ends.
+/// Remembers for good that this is or was a draft, and how often it was made one again. That is a second
+/// line only: what Orchard knows can be too little, so a kind says all of it each time. If it is one again,
+/// an earlier yes ends.
 pub(crate) async fn keep_drafted(
     tx: &mut SqliteConnection,
     (space, id): (&str, &str),
     read: ReadAs<'_>,
 ) -> Result<()> {
-    let is = |values: &Values| {
-        let field = read.kind.draft.as_ref().map(|of| &of.field)?;
-        match values.get(field) {
-            Some(Value::YesNo(is)) => Some(*is),
-            _ => None,
-        }
+    let draft = read.kind.draft.as_ref();
+    let yes_no = |values: &Values, field: Option<&String>| match values.get(field?) {
+        Some(Value::YesNo(is)) => Some(*is),
+        _ => None,
     };
+    let is = |values| yes_no(values, draft.map(|of| &of.field));
     let (before, now) = (is(read.before), is(read.now));
+    let ever = yes_no(read.now, draft.map(|of| &of.ever)) == Some(true);
+    let again = draft.and_then(|of| of.times_again(read.now)).unwrap_or(0);
+    sqlx::query(
+        "UPDATE artifacts SET drafted_again=?1 WHERE space=?2 AND id=?3 AND drafted_again<?1",
+    )
+    .bind(again)
+    .bind(space)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     // Orchard can lose the answer of the place, and the repository can get another name before this is
     // linked. So the commit counts too, but only here: a deployment can have the same one.
     let commit = Some(read.version).filter(|one| read.kind.draft.is_some() && !one.is_empty());
@@ -215,7 +267,7 @@ pub(crate) async fn keep_drafted(
     ))
     .bind(space)
     .bind(id)
-    .bind(before == Some(true) || now == Some(true))
+    .bind(before == Some(true) || now == Some(true) || ever || again > 0)
     .bind(commit)
     .bind(json(&marks))
     .bind(

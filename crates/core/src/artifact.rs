@@ -662,11 +662,16 @@ pub enum Asker {
     Orchard,
 }
 
-/// How a kind says that one of its artifacts is a draft.
+/// How a kind says that one of its artifacts is a draft. Orchard remembers less than the place itself: it
+/// can lose an answer, forget a project or look too late. So the kind says all of this in each reading.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DraftOf {
     /// It is `true` for a draft.
     pub field: String,
+    /// It is `true` for a draft, and for one that was a draft at any time.
+    pub ever: String,
+    /// How often it was made a draft again.
+    pub again: String,
     /// The action that makes it no draft any more.
     pub ends: String,
 }
@@ -677,26 +682,85 @@ pub enum Drafted {
     /// It never was one, or the owner said yes to exactly what is there.
     #[default]
     No,
-    /// Its kind can tell, and did not. That is no "no".
+    /// Its kind can tell, and did not say all of it, or what it says cannot be. That is no "no".
     Unknown,
+    /// It is a pull request, and its kind says nothing about drafts. No yes helps there, because nobody
+    /// would notice when it ends.
+    Untold,
     Still,
     /// It is none any more, and the owner did not say yes to what is there.
     Unapproved,
 }
 
+/// What Orchard itself keeps about that.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DraftKept {
+    /// It knew it as a draft at any time. Only a second line behind what the kind says.
+    pub was: bool,
+    /// The owner said yes to this version, and it was made a draft no more often since.
+    pub yes: bool,
+    /// The highest number that was ever read for [`DraftOf::again`].
+    pub again: i64,
+    /// Its link is the address of a pull request, see [`is_pull_request`].
+    pub pull_request: bool,
+}
+
 impl Drafted {
-    /// `was` is whether Orchard ever knew it as a draft, and `yes` whether the owner's yes is for this
-    /// version. A kind that knows no drafts can still have something that Orchard opened as one.
-    pub fn of(kind: Option<&DraftOf>, now: &Values, was: bool, yes: bool) -> Self {
-        match kind.map(|kind| now.get(&kind.field)) {
-            Some(Some(Value::YesNo(true))) => Self::Still,
-            Some(Some(Value::YesNo(false))) | None => match was && !yes {
-                true => Self::Unapproved,
-                false => Self::No,
-            },
-            Some(_) => Self::Unknown,
+    pub fn of(kind: Option<&DraftOf>, now: &Values, kept: DraftKept) -> Self {
+        let was = match kind {
+            None if kept.pull_request => return Self::Untold,
+            None => kept.was,
+            Some(kind) => {
+                let is = |field: &String| match now.get(field) {
+                    Some(Value::YesNo(is)) => Some(*is),
+                    _ => None,
+                };
+                if is(&kind.field) == Some(true) {
+                    return Self::Still;
+                }
+                let known = (is(&kind.field), is(&kind.ever), kind.times_again(now));
+                let (Some(false), Some(ever), Some(again)) = known else {
+                    return Self::Unknown;
+                };
+                if again < kept.again || again > 0 && !ever {
+                    return Self::Unknown;
+                }
+                kept.was || ever
+            }
+        };
+        match was && !kept.yes {
+            true => Self::Unapproved,
+            false => Self::No,
         }
     }
+}
+
+impl DraftOf {
+    /// `None` if the reading does not say it, or if that is no number of times.
+    pub fn times_again(&self, now: &Values) -> Option<i64> {
+        match now.get(&self.again) {
+            Some(Value::Number(n)) if n.fract() == 0.0 && (0.0..1e9).contains(n) => Some(*n as i64),
+            _ => None,
+        }
+    }
+}
+
+/// Whether this is the address of a pull request, at GitHub itself or a server of a company. Its API has
+/// another word for it.
+pub fn is_pull_request(link: &str) -> bool {
+    let link = link.split(['?', '#']).next().unwrap_or_default();
+    let Some((_, path)) = link.split_once("://") else {
+        return false;
+    };
+    let parts: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
+    // Before it are at least the server, the owner and the repository.
+    let mut pairs = parts.windows(2).skip(3);
+    pairs.any(|pair| {
+        let is_pull = ["pull", "pulls"]
+            .iter()
+            .any(|one| pair[0].eq_ignore_ascii_case(one));
+        is_pull && pair[1].bytes().all(|byte| byte.is_ascii_digit())
+    })
 }
 
 /// Everything besides the reading that decides it, from Orchard's own records.
@@ -704,6 +768,8 @@ impl Drafted {
 pub struct Standing {
     /// The owner linked it or confirmed the link.
     pub confirmed: bool,
+    /// The action ends a draft, so from then on everything else can act.
+    pub ends_draft: bool,
     pub drafted: Drafted,
     pub paused: bool,
     /// The files of its kind changed since the owner chose.
@@ -738,6 +804,8 @@ pub enum No {
     /// The owner kept this choice, or gave it to somebody else.
     NotTheirs,
     NotConfirmed,
+    /// Only the owner's own tap ends a draft, also where none is.
+    OnlyOwner,
     /// Nothing acts at a draft, nor at one that was a draft before the owner's yes to what is there.
     Draft(Drafted),
     Paused,
@@ -809,6 +877,7 @@ impl Choice {
         let no = [
             (!theirs, No::NotTheirs),
             (!standing.confirmed, No::NotConfirmed),
+            (standing.ends_draft, No::OnlyOwner),
             (standing.drafted != Drafted::No, No::Draft(standing.drafted)),
             (standing.paused, No::Paused),
             (standing.unplaced, No::Unplaced),

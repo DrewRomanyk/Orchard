@@ -577,8 +577,8 @@ mod tests {
             "SELECT count(*) FROM draft_rights WHERE ended_at IS NULL",
         ),
         (
-            "INSERT INTO draft_yeses(space,artifact,version,by,who,names,at)
-            VALUES ('s','a','v','owner','Drew','[]',1)",
+            "INSERT INTO draft_yeses(space,artifact,version,again,by,who,names,at)
+            VALUES ('s','a','v',0,'owner','Drew','[]',1)",
             "SELECT count(*) FROM draft_yeses WHERE ended IS NULL",
         ),
     ];

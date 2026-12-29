@@ -38,12 +38,19 @@ pub(super) fn has_read(shown: Option<&[ActsThen]>, now: &[ActsThen]) -> bool {
     let shown = shown.unwrap_or_default();
     (now.iter()).all(|now| {
         let mut shown = shown.iter();
-        shown.any(|one| (&one.action, &one.shown) == (&now.action, &now.shown))
+        shown.any(|one| (&one.action, &one.shown, one.who) == (&now.action, &now.shown, now.who))
     })
 }
 
 fn in_order(mut all: Vec<ActsThen>) -> Vec<ActsThen> {
-    all.sort_by(|a, b| (&a.title, &a.shown).cmp(&(&b.title, &b.shown)));
+    let place = |one: &ActsThen| {
+        (
+            one.who.map(|who| who as u8),
+            one.title.clone(),
+            one.shown.clone(),
+        )
+    };
+    all.sort_by_key(place);
     all.dedup();
     all
 }
@@ -311,16 +318,28 @@ impl Orchard {
         places: Vec<Place<'_>>,
         at: store::RulesFor<'_>,
     ) -> Reply<Vec<ActsThen>> {
+        self.acts_for(known, places, at, &[Who::ByItself]).await
+    }
+
+    async fn acts_for(
+        &self,
+        known: &Known,
+        places: Vec<Place<'_>>,
+        at: store::RulesFor<'_>,
+        whose: &[Who],
+    ) -> Reply<Vec<ActsThen>> {
         let mut all = Vec::new();
         for place in places {
             let of_kind = known.of_kind_in(place);
-            let here = (self.store).by_itself_at(SPACE, at, (&known.kind.name, &of_kind));
+            let kind = (&*known.kind.name, &of_kind);
+            let here = self.store.without_asking(SPACE, at, kind, whose);
             for rule in here.await? {
                 let title = known.action_in(place, &rule.action).map(|one| one.title);
                 all.push(ActsThen {
                     title: title.unwrap_or_default(),
                     action: rule.action,
                     shown: rule.digest,
+                    who: Some(who(rule.choice.who)).filter(|who| *who != WhoMay::ByItself),
                 });
             }
         }
@@ -372,6 +391,7 @@ impl Orchard {
     }
 
     /// The same once the owner says yes to what is there after a draft, for every task that it belongs to.
+    /// Until then the Lead and the worker may do nothing there without asking either, so it names theirs.
     pub(super) async fn acts_after_draft(
         &self,
         known: &Known,
@@ -380,10 +400,9 @@ impl Orchard {
         let mut all = Vec::new();
         for link in there.links.iter().filter(|link| link.confirmed) {
             let at = store::RulesFor::Task(&link.task, Some(&there.id));
-            all.extend(
-                self.acts_then(known, known.places(&there.place), at)
-                    .await?,
-            );
+            let whose = [Who::ByItself, Who::Lead, Who::Worker];
+            let here = self.acts_for(known, known.places(&there.place), at, &whose);
+            all.extend(here.await?);
         }
         Ok(in_order(all))
     }
@@ -424,6 +443,7 @@ impl Orchard {
         let said = DraftYes {
             artifact,
             version: &yes.version,
+            again: yes.again,
             names: &titles(yes.by_itself.as_deref()),
             kind: &of_kind,
         };
@@ -700,7 +720,12 @@ const ONLY_YOU: &str = "Only you can do this now, because your rules act there f
 /// What the owner read, for what is kept with their yes.
 pub(super) fn titles(shown: Option<&[ActsThen]>) -> Vec<String> {
     let shown = shown.unwrap_or_default().iter();
-    shown.map(|one| one.title.clone()).collect()
+    let named = shown.map(|one| match one.who {
+        Some(WhoMay::Lead) => format!("The Lead: {}", one.title),
+        Some(WhoMay::Worker) => format!("The worker: {}", one.title),
+        _ => one.title.clone(),
+    });
+    named.collect()
 }
 
 /// Why no rule acts at what is or was a draft.
@@ -711,6 +736,9 @@ fn of_draft(drafted: Drafted) -> Option<&'static str> {
         Drafted::Unknown => {
             Some("Nobody knows now whether it is a draft, so nothing happens here by itself.")
         }
+        Drafted::Untold => Some(
+            "This is a pull request, and its artifact type does not say whether it is a draft. So nothing happens here by itself.",
+        ),
         Drafted::Unapproved => Some(
             "It was a draft, or can have been one. It acts here only after your yes to exactly what is there now.",
         ),
@@ -896,4 +924,31 @@ fn limits(given: &[InputLimit]) -> Reply<BTreeMap<String, Limit>> {
         }
     }
     Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whoever_read_that_the_lead_may_did_not_read_that_it_happens_by_itself() {
+        let merge = |who| ActsThen {
+            action: "merge".into(),
+            title: "Merge".into(),
+            shown: "k1".into(),
+            who,
+        };
+        let all = [None, Some(WhoMay::Lead), Some(WhoMay::Worker)];
+        for (read, now) in all.iter().flat_map(|one| all.map(|other| (*one, other))) {
+            assert_eq!(has_read(Some(&[merge(read)]), &[merge(now)]), read == now);
+        }
+        let every = in_order(all.map(merge).to_vec());
+        assert_eq!(
+            every.len(),
+            3,
+            "each is there, although the action is the same"
+        );
+        let kept = ["Merge", "The Lead: Merge", "The worker: Merge"];
+        assert_eq!(titles(Some(&every)), kept);
+    }
 }

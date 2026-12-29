@@ -1,3 +1,4 @@
+// Guards rights, tap: a design is approved without a draft where nobody can open one
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { dock, startLater } from "../browser/orchard.ts";

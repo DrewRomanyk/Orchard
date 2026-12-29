@@ -819,7 +819,7 @@ impl Orchard {
         let still = match known.drafted(there) {
             Drafted::Still => true,
             Drafted::Unapproved => false,
-            Drafted::No | Drafted::Unknown => return Ok(None),
+            Drafted::No | Drafted::Unknown | Drafted::Untold => return Ok(None),
         };
         let waits = |rule: &RuleHere| {
             let action = known.action_at(there, &rule.action);
@@ -830,6 +830,7 @@ impl Orchard {
         }
         Ok(Some(AfterDraft {
             still,
+            again: there.draft.again,
             by_itself: self.acts_after_draft(known, there).await?,
         }))
     }

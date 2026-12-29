@@ -258,12 +258,14 @@ export type ActionRule = {
  */
 export type ActionState = "asks" | "declined" | "outdated" | "running" | "asked" | "did" | "refused" | "unsure" | "did_not";
 
-/** What a rule of the owner lets happen by itself. */
+/** What a rule of the owner lets happen without asking them. */
 export type ActsThen = {
   action: string,
   title: string,
   /** Stands for exactly what it does there, so a yes is one to that. */
   shown: string,
+  /** The Lead or the worker, if one of them may do it. Absent if it happens by itself. */
+  who?: WhoMay,
 };
 
 /** Adds one accepted result to the owner's repository. */
@@ -277,7 +279,12 @@ export type AddBranch = {
 export type AfterDraft = {
   /** It is one now. The action with `KindAction.onlyYou` is the yes. Otherwise `YesAfterDraft` is. */
   still: boolean,
-  /** What the owner's rules let happen by itself after that yes, for every task that it belongs to. */
+  /** How often it was made a draft again, as far as Orchard knows. */
+  again: number,
+  /**
+   * What the owner's rules let happen after that yes, for every task that it belongs to. With what
+   * the Lead and the worker may do then.
+   */
   byItself: Array<ActsThen>,
 };
 
@@ -5839,6 +5846,8 @@ export type YesAfterDraft = {
   requestId: string,
   /** `ArtifactSummary.version` on screen. The yes is for that one alone. */
   version: string,
+  /** `AfterDraft.again` on screen. The yes ends once it was a draft more often. */
+  again: number,
   /**
    * `AfterDraft.by_itself` as on screen. If something else can happen by itself then, the Host
    * refuses. Absent like an empty list.
@@ -5868,6 +5877,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],
   ActionRule: { who: "WhoMay", conditions: "Condition", input: "InputLimit", again: "Again" },
   ActionState: ["asks", "declined", "outdated", "running", "asked", "did", "refused", "unsure", "did_not"],
+  ActsThen: { who: "WhoMay" },
   AfterDraft: { byItself: "ActsThen" },
   AfterLimit: { next: "NextAtLimit", step: "LimitStep", asks: "Asks" },
   Agent: { asks: "Asks" },
