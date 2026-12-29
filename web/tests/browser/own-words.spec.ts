@@ -1,5 +1,6 @@
 // Guards tap, data: a tap at the place of Send never lands on Stop, and what was sent is never asked for again
 import type { Locator, Page } from "@playwright/test";
+import { amid } from "./typing.ts";
 import { CANNOT_GO_ON } from "../../mock/fates.ts";
 import { audit, expect, more, NOTHING_SENT, type Orchard, presses, rested, SEND, sendAs, sidebar, slowly, test, tray, usually } from "./orchard.ts";
 
@@ -233,6 +234,54 @@ for (const [who, { at, field }] of Object.entries(PLACES)) {
     await expect(now).toHaveAttribute("aria-disabled", "true");
     await audit(page);
     expect(orchard.sent().filter(({ path }) => path.endsWith("/interrupt"))).toEqual([]);
+  });
+}
+
+test("a click with the key does nothing if another window changes under the finger what it means", async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "There are no such keys.");
+  await usually(page, "queue");
+  begun(orchard);
+  await orchard.open("threads/h3");
+  await page.getByRole("textbox", { name: "Write back" }).fill("Look at the flag first");
+  const title = (other: string) => expect(send(page)).toHaveAttribute("title", new RegExp(` ${other}: `));
+  await title("Steer");
+  await rested(send(page));
+  await send(page).hover();
+  await page.keyboard.down(mod);
+  await page.mouse.down();
+  await page.evaluate(() => {
+    localStorage.setItem("orchard.settings", "{}");
+    dispatchEvent(new StorageEvent("storage", { key: "orchard.settings" }));
+  });
+  // It looks the same, because nobody can steer this one, and the key would interrupt now.
+  await title("Interrupt");
+  await expect(send(page)).toHaveText("Queue");
+  await page.mouse.up();
+  await page.keyboard.up(mod);
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  expect(taps(orchard)).toEqual([]);
+});
+
+for (const [when, begins, ends] of [["let go", true, false], ["pressed", false, true]] as const) {
+  test(`a click during which the key is ${when} sends nothing`, async ({ page, orchard }) => {
+    test.skip(test.info().project.name === "phone", "There are no such keys.");
+    begun(orchard);
+    await usually(page, "interrupt");
+    await orchard.open("threads/h3");
+    await page.getByRole("textbox", { name: "Write back" }).fill("Look at the flag first");
+    await expect(send(page)).toHaveText("Interrupt");
+    await rested(send(page));
+    await send(page).hover();
+    if (begins) await page.keyboard.down(mod);
+    await page.mouse.down();
+    await page.keyboard[ends ? "down" : "up"](mod);
+    await page.mouse.up();
+    if (ends) await page.keyboard.up(mod);
+    await expect(page.getByText("The key went down or up during the click, so nothing was sent.")).toBeVisible();
+    expect(taps(orchard)).toEqual([]);
+    // The next one is a new tap.
+    await send(page).click();
+    await expect.poll(() => taps(orchard).map(({ body }) => body)).toEqual([expect.objectContaining({ interrupt: true })]);
   });
 }
 
@@ -1222,6 +1271,63 @@ test("words that may have interrupted the worker are not left as a note in anoth
   expect(taps(orchard)[0]!.body).not.toHaveProperty("interrupt");
 });
 
+for (const by of ["key", "click"]) test(`the ${by} for another way does not bring an interrupt back that never arrived`, async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "There are no such keys.");
+  await usually(page, "interrupt");
+  const box = await interrupts(page, orchard, "the agent of a task");
+  await goesNowhere(page);
+  // Usually these steer.
+  const stays = page.getByText("It is not known whether this arrived, so it only goes out again as it was: Interrupt. Nothing was sent now. To send it in another way, change it first.");
+  await expect(stays).toHaveCount(0);
+  await expect(send(page)).toHaveAttribute("aria-disabled", "false");
+  if (by === "key") await box.press(`${mod}+Enter`);
+  else await send(page).click({ modifiers: [mod] });
+  await expect(stays).toBeVisible();
+  await audit(page);
+  expect(taps(orchard)).toEqual([]);
+  // A tap that gets lost too was sent, so the page does not go on saying that nothing was.
+  await page.route("**/notes", (route) => route.abort());
+  const lost = page.waitForRequest("**/notes");
+  await send(page).click();
+  await lost;
+  await expect(send(page)).toHaveAttribute("aria-disabled", "false");
+  await expect(send(page)).toHaveText("Interrupt");
+  await expect(stays).toHaveCount(0);
+  await page.unroute("**/notes");
+  await send(page).click();
+  await expect.poll(() => taps(orchard).length).toBe(1);
+  expect(taps(orchard)[0]!.body).toMatchObject({ text: "Look at the flag first", interrupt: true });
+});
+
+test("a note that got lost before the agent began has a button with a name in its thread", async ({ page, orchard }) => {
+  if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
+  const [phase, task] = orchard.mock.phase(IDS["the agent of a task"]);
+  Object.assign(phase.run!, { endedAt: new Date().toISOString(), ending: "stopped" });
+  phase.status = "stopped";
+  await orchard.open("tasks/t-pays");
+  const window = await more(page, "Leave a note for the worker…");
+  await window.getByLabel("Note", { exact: true }).fill("Look at the flag first");
+  await page.route("**/notes", (route) => route.abort());
+  const first = page.waitForRequest("**/notes");
+  await window.getByRole("button", { name: "Leave this note" }).click();
+  const lost = (await first).postDataJSON();
+  await expect(page.getByText(/not known whether/).first()).toBeVisible();
+  await page.unroute("**/notes");
+  orchard.mock.nextIn(IDS["the agent of a task"]);
+  orchard.mock.changed([task.id]);
+  await page.goto(`${orchard.url}#/${PLACES["the agent of a task"].at}`);
+  await expect(page.getByRole("textbox", { name: "Tell the worker something" })).toHaveValue("Look at the flag first");
+  await expect(send(page)).toHaveText("Queue");
+  // It is the same tap, so there is nothing to choose.
+  await expect(others(page)).toHaveCount(0);
+  await audit(page);
+  expect(taps(orchard)).toEqual([]);
+  // What the page says of the first try can lie over the button of a phone.
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await send(page).click();
+  await expect.poll(() => taps(orchard).map(({ body }) => body)).toEqual([lost]);
+});
+
 test("a thread whose agent is about to go on is not put away", async ({ page, orchard }) => {
   await interrupts(page, orchard, "a thread");
   await interrupt(page);
@@ -1336,3 +1442,56 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: 
   await expect(send(page)).toHaveText("Queue");
   expect(taps(orchard)).toEqual([]);
 });
+
+for (const [where, { at, field, news }] of Object.entries({
+  "one line": { at: "projects/new", field: "Repository folder", news: "/api/projects" },
+  "many lines": { at: PLACES["the Lead"].at, field: PLACES["the Lead"].field, news: "/api/projects" },
+  "a question above the page": { at: "tasks/t-pays?panel=artifact.t-pays.art-pull", field: "Text", news: "/api/artifacts/art-pull" },
+})) {
+  test(`letters stay while the page draws news in the middle of them: ${where}`, async ({ page, orchard }) => {
+    const { comes, types } = await amid(page);
+    if (field === "Text") orchard.mock.artifacts.fill();
+    await orchard.open(at);
+    if (field === "Text") {
+      await page.getByText(/^All actions and permissions/).click();
+      await page.getByRole("button", { name: "Write a comment…", exact: true }).click();
+    }
+    const box = page.getByRole("textbox", { name: field, exact: true });
+    await box.fill("/first end");
+    await box.evaluate((el: HTMLInputElement) => el.setSelectionRange(6, 6));
+    await comes(news, () => orchard.mock.changed(["t-pays"], ["prj-orchard"], [], ["art-pull"]));
+    await types(" second");
+    await expect(box).toHaveValue("/first second end");
+    const heard = await box.evaluateHandle((el) => {
+      const all: unknown[] = [];
+      el.addEventListener("input", (event) => { all.push([(event as InputEvent).data, (event as InputEvent).inputType]); });
+      return all;
+    });
+    await page.keyboard.insertText(" third");
+    await expect(box, "and they went on at the same place").toHaveValue("/first second third end");
+    expect(await heard.jsonValue(), "each letter is heard once, and as what it is").toEqual([[" third", "insertText"]]);
+  });
+}
+
+for (const [before, letters] of [["Ye", "s"], ["", "Yes"]] as const) {
+  test(`letters never count for a question that comes in the middle of them: ${before ? "after others" : "all at once"}`, async ({ page, orchard }) => {
+    const { comes, types } = await amid(page);
+    const [request] = orchard.mock.request("req-keep");
+    request.options = [];
+    await orchard.open("tasks/t-aside");
+    const box = page.getByLabel("Your answer in your own words");
+    await box.fill(before);
+    await box.focus();
+    await comes("/api/tasks/t-aside", () => {
+      Object.assign(request, { version: 3, ask: "Delete them all now?" });
+      orchard.mock.changed();
+    });
+    await types(letters);
+    await expect(page.getByRole("heading", { name: "Delete them all now?" })).toBeVisible();
+    await expect(box).toHaveValue("");
+    await expect(page.locator("blockquote", { hasText: /^Yes$/ }), "they wait as words for the old question").toBeVisible();
+    await page.getByRole("button", { name: "I read what changed" }).click();
+    await expect(page.getByRole("button", { name: "Answer and continue" })).toHaveAttribute("aria-disabled", "true");
+    expect(orchard.sent()).toEqual([]);
+  });
+}

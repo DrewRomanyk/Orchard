@@ -40,8 +40,10 @@ export interface Ways {
   /** The key that belongs to a shortcut is held as well. */
   sendOther: () => void;
   /** Around the button, so that a click with that key held does the same. */
-  clicks: { onClickCapture: (event: MouseEvent) => void; onClick: () => void };
+  clicks: { onClickCapture: (event: MouseEvent) => void; onClick?: () => void };
   says: ReactNode;
+  /** For words that go out again as they went in this way. The longer key and a click with it mean another one, and then nothing goes out. */
+  again: (was: Way | undefined) => Pick<Ways, "sendOther" | "clicks" | "says">;
   run: string | undefined;
   empty: boolean;
 }
@@ -51,6 +53,11 @@ export interface Ways {
  * away and come back with its words, and another run can have begun meanwhile. Nobody knows it for words from elsewhere.
  */
 const seen = new Map<string, string | undefined>();
+/** For words that go from one field to another. Beside others that stand there, nobody knows it unless it is the same for both, and never beside those of another window. */
+export function seenWith(from: string, to: string, beside: "nothing" | "own" | "others"): void {
+  if (seen.has(from) && (beside === "nothing" || beside === "own" && seen.has(to) && seen.get(to) === seen.get(from))) seen.set(to, seen.get(from));
+  else seen.delete(to);
+}
 
 /** The run at work, by a name that no other one has. */
 export const atWorkIn = (where: string, run: Run | undefined) => ({ name: `${where} ${run?.generation}`, hears: run?.hears });
@@ -68,7 +75,7 @@ function cannot(way: Way, account: Account | undefined, { hears }: AtWork): stri
 export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, account: Account | undefined, atWork: AtWork | undefined, text: string, empty = text.trim() === ""): Ways {
   const run = atWork?.name;
   const { sends = "steer" } = useSettings();
-  const [said, say] = useState<{ text: string; says: ReactNode }>();
+  const [said, say] = useState<{ text: string; says: ReactNode; again?: boolean }>();
   // A draft can go out without a word of the owner's.
   const wordless = text.trim() === "";
   useEffect(() => { if (empty || wordless && !seen.has(key)) seen.set(key, run); }, [empty, wordless, key, run]);
@@ -100,23 +107,35 @@ export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, a
     tap.current?.click();
     once.current = undefined;
   };
+  const isOther = (event: MouseEvent) => event.detail > 0 && isHeld(event) && event.target instanceof Node && Boolean(tap.current?.contains(event.target));
+  const again = (was: Way | undefined) => {
+    const isAnother = was !== undefined && was !== otherWay(sends);
+    const stay = () => say({ text, again: true, says: <>It is not known whether this arrived, so it only goes out again as it was: <b>{was && NAMES[was]}</b>. Nothing was sent now. To send it in another way, change it first.</> });
+    return {
+      sendOther: () => { if (isAnother) stay(); else tap.current?.click(); },
+      clicks: { onClickCapture: (event: MouseEvent) => { if (isAnother && isOther(event)) { event.stopPropagation(); stay(); } else say(undefined); } },
+      says: said?.again && said.text === text ? said.says : undefined,
+    };
+  };
   return {
-    usual: run === undefined ? undefined : usual, chosen: sends, other: otherWay(sends), off, take, send, sendOther: () => send(otherWay(sends)), run, empty,
+    again, usual: run === undefined ? undefined : usual, chosen: sends, other: otherWay(sends), off, take, send, sendOther: () => send(otherWay(sends)), run, empty,
     clicks: {
-      onClickCapture: (event) => { if (event.detail > 0 && isHeld(event) && event.target instanceof Node && tap.current?.contains(event.target)) once.current = otherWay(sends); },
+      onClickCapture: (event) => { if (isOther(event)) once.current = otherWay(sends); },
       onClick: () => { once.current = undefined; },
     },
-    says: said?.text === text ? said.says : undefined,
+    says: !said?.again && said?.text === text ? said.says : undefined,
   };
 }
 
 const named = (way: Way) => ({ look: LOOKS[way], children: <>{SIGNS[way]}{NAMES[way]}</> });
 /** For `Act`, while an agent works. */
 export const halfOf = (ways: Ways) => ways.usual && {
-  ...named(ways.usual), title: `${NAMES[ways.usual]}: ${ENTER}. ${NAMES[ways.other]}: ${WITH_ENTER} or ${WITH_CLICK}`, beside: <Others key={ways.run} ways={ways} />,
+  ...named(ways.usual), means: ways.other, title: `${NAMES[ways.usual]}: ${ENTER}. ${NAMES[ways.other]}: ${WITH_ENTER} or ${WITH_CLICK}`, beside: <Others key={ways.run} ways={ways} />,
 };
+/** The way of a tap that went out, if an agent was at work then. */
+export const wayOf = ({ interrupt, steer, working }: { interrupt?: boolean; steer?: boolean; working: boolean }): Way | undefined => (interrupt ? "interrupt" : steer ? "steer" : working ? "queue" : undefined);
 /** For a tap that goes out again as it was. It is named after what it does, whatever would be usual now, and there is nothing to choose. */
-export const againOf = ({ interrupt, steer, working }: { interrupt?: boolean; steer?: boolean; working: boolean }) => (interrupt ? named("interrupt") : steer ? named("steer") : working ? named("queue") : undefined);
+export const againOf = (way: Way, ways: Ways) => ({ ...named(way), means: ways.other });
 /** For the Host, which takes words that name no way as Queue. */
 export const asksFor = (way: Way | undefined) => (way === "interrupt" ? { interrupt: true } : way === "steer" ? { steer: true } : {});
 
