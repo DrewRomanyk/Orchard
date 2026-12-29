@@ -2,6 +2,9 @@
 import type { Page } from "@playwright/test";
 import { audit, expect, part, sidebar, tapRow, test } from "./orchard.ts";
 
+// Keep page.route deterministic across repeated runs without the service worker bypassing it.
+test.use({ serviceWorkers: "block" });
+
 const PULL = "https://github.example/orchard/orchard/pull/482";
 const PLACE = "https://github.example/orchard/orchard/deployments/production";
 const HOUR = 3_600_000;
@@ -123,7 +126,7 @@ test("every replaced dropdown uses Orchard's shared menu with the same choices, 
   await tapRow(page.getByRole("menuitemradio", { name: "As one commit" }));
   await form.getByRole("button", { name: "Delete branch: Not fixed" }).click();
   await tapRow(page.getByRole("menuitemradio", { name: "Yes" }));
-  await expect(form.getByRole("region", { name: "What would change" })).toContainText("as one commit");
+  await expect(form.getByRole("region", { name: "What would change" })).toContainText("The Lead may do “Merge” for github.example/orchard/orchard");
   await audit(page);
   await form.getByRole("button", { name: "Save" }).click();
   await expect.poll(() => orchard.sent().filter(({ path }) => path.endsWith("/override")).length).toBe(1);
@@ -134,6 +137,23 @@ test("every replaced dropdown uses Orchard's shared menu with the same choices, 
     who: { may: "lead" },
     with: { method: "squash", delete_branch: true },
   });
+
+  // Re-open the action for that repository, verify saved fixed values appear, and clear them back to Not fixed.
+  await page.getByRole("link", { name: "Merge", exact: true }).click();
+  await form.getByRole("button", { name: "For: Everywhere" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "github.example/orchard/orchard" }));
+  await expect(form.getByRole("button", { name: "How: As one commit" })).toBeVisible();
+  await expect(form.getByRole("button", { name: "Delete branch: Yes" })).toBeVisible();
+  await form.getByRole("button", { name: "How: As one commit" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Not fixed" }));
+  await form.getByRole("button", { name: "Delete branch: Yes" }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Not fixed" }));
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => orchard.sent().filter(({ path }) => path.endsWith("/override")).length).toBe(2);
+  const cleared = JSON.parse((orchard.sent().findLast(({ path }) => path.endsWith("/override"))!.body as { text: string }).text) as {
+    places: Record<string, { actions: { merge: { who: { may: string }; with?: Record<string, unknown> } } }>;
+  };
+  expect(cleared.places["github.example/orchard/orchard"]?.actions.merge.with).toBeUndefined();
 
   // 3. Artifact "What the task hears" event delivery selector.
   await page.goto(`${orchard.url}#/tasks/t-pays?panel=artifact.t-pays.art-pull`);
