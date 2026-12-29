@@ -639,6 +639,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
     let new_one = ArtifactSummary {
         icon: None,
         link: None,
+        place: None,
         version: None,
         acts_as: None,
         read_at: None,
@@ -651,7 +652,6 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         summary: new_one.clone(),
         panel: None,
         began_again_at: None,
-        place: None,
         place_before: None,
         by_itself: None,
         ..artifact()

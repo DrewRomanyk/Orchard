@@ -279,7 +279,7 @@ sent! {
         artifact_id: Id,
     }
 
-    struct KindFinds { says: String, example: String, }
+    struct KindFinds { says: String, example: String, starts: Vec<String>, }
 
     struct KindEntry { name: String, title: String, }
 
@@ -421,6 +421,8 @@ sent! {
     struct ArtifactSummary {
         id: Id,
         kind_id: Id,
+        /// The kind's own ID of it.
+        theirs: Id,
         /// The title of its kind.
         kind: String,
         title: String,
@@ -440,6 +442,8 @@ sent! {
         ;
         icon: String,
         link: String,
+        /// Where it is, as its kind says it.
+        place: String,
         version: String,
         /// The account under which an action appears there. Say it in each question.
         acts_as: String,
@@ -478,8 +482,6 @@ sent! {
         /// Since when Orchard compares anew, because the files of its kind changed. What happened right
         /// before is not in the news.
         began_again_at: String,
-        /// Where it is, as its kind says it.
-        place: String,
         /// It was here before. What is different for the owner at `place` lets nobody act until they
         /// confirm it with `ConfirmPlace`.
         place_before: String,

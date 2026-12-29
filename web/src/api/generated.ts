@@ -499,8 +499,6 @@ export type Artifact = {
    * before is not in the news.
    */
   beganAgainAt?: string,
-  /** Where it is, as its kind says it. */
-  place?: string,
   /**
    * It was here before. What is different for the owner at `place` lets nobody act until they
    * confirm it with `ConfirmPlace`.
@@ -513,6 +511,8 @@ export type Artifact = {
   byItself?: Array<ActsThen>,
   id: string,
   kindId: string,
+  /** The kind's own ID of it. */
+  theirs: string,
   /** The title of its kind. */
   kind: string,
   title: string,
@@ -535,6 +535,8 @@ export type Artifact = {
   unseen: number,
   icon?: string,
   link?: string,
+  /** Where it is, as its kind says it. */
+  place?: string,
   version?: string,
   /** The account under which an action appears there. Say it in each question. */
   actsAs?: string,
@@ -681,6 +683,8 @@ export type ArtifactStep = {
 export type ArtifactSummary = {
   id: string,
   kindId: string,
+  /** The kind's own ID of it. */
+  theirs: string,
   /** The title of its kind. */
   kind: string,
   title: string,
@@ -703,6 +707,8 @@ export type ArtifactSummary = {
   unseen: number,
   icon?: string,
   link?: string,
+  /** Where it is, as its kind says it. */
+  place?: string,
   version?: string,
   /** The account under which an action appears there. Say it in each question. */
   actsAs?: string,
@@ -2203,6 +2209,7 @@ export type KindField = {
 export type KindFinds = {
   says: string,
   example: string,
+  starts: Array<string>,
 };
 
 export type KindInput = {

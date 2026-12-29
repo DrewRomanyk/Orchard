@@ -2661,6 +2661,7 @@ pub fn kind() -> Kind {
         finds: vec![KindFinds {
             says: s("The full path of its file"),
             example: s("/home/kim/shop/new-menu.switch.json"),
+            starts: vec![s("/")],
         }],
         fields: vec![
             field("percent", "People who get it", FieldType::Number, &[]),
@@ -2829,6 +2830,7 @@ pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
     ArtifactSummary {
         id: s("artifact-1"),
         kind_id: s("example/switch-file"),
+        theirs: s("/home/kim/shop/new-menu.switch.json"),
         kind: s("Switch in a file"),
         title: s("New menu"),
         state,
@@ -2840,6 +2842,7 @@ pub fn artifact_summary(state: ArtifactState) -> ArtifactSummary {
         unseen: 2,
         icon: Some(s("switch")),
         link: Some(s("https://shop.test/new-menu")),
+        place: Some(s("shop/new")),
         version: Some(s("9c1d")),
         acts_as: Some(s("kim")),
         read_at: Some(s(AT)),
@@ -3000,7 +3003,6 @@ pub fn artifact() -> Artifact {
             version: s("f1"),
         }),
         began_again_at: Some(s(AT)),
-        place: Some(s("shop/new")),
         place_before: Some(s("shop/old")),
         by_itself: Some(vec![acts_then()]),
     }

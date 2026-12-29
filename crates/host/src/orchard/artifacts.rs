@@ -794,7 +794,6 @@ impl Orchard {
             actions: actions_here(known, there, &whole.actions),
             rules: self.rules_at(known, there).await?,
             kind_fields: known.map_or_else(Vec::new, |known| shown_fields(known.fields_at(there))),
-            place: there.place.place.clone(),
             place_before: there.place.before.clone(),
             contains: self.contained(known, there).await?,
             by_itself,
@@ -1008,6 +1007,7 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
     ArtifactSummary {
         id: view.id.clone(),
         kind_id: view.kind.clone(),
+        theirs: view.theirs.clone(),
         kind: known.map_or_else(|| view.kind.clone(), |known| known.kind.title.clone()),
         title: view.title.clone(),
         state,
@@ -1019,6 +1019,7 @@ pub(super) fn summary(all: &AllKinds, view: &ArtifactView) -> ArtifactSummary {
         unseen: view.unseen,
         icon: known.and_then(|known| known.kind.icon.clone()),
         link: view.link.clone(),
+        place: view.place.place.clone(),
         version: some(&view.version),
         acts_as: view.acts_as.clone(),
         read_at: view.read_at.map(moment),
