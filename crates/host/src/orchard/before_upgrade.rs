@@ -11,6 +11,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use orchard_runner::halves;
+
 use super::{
     blocking, go_back,
     places::Places,
@@ -75,10 +77,10 @@ async fn write(places: &Places, all: &Path, number: i64) -> Reply<()> {
     blocking(move || {
         private_folder(&all)?;
         // What a Host was still writing or removing when it died.
-        for one in fs::read_dir(&all)? {
-            let one = one?;
-            if is_half(&one.file_name().to_string_lossy()) {
-                orchard_runner::remove(&one.path())?;
+        orchard_runner::remove(&making)?;
+        for half in halves(&all).into_iter().filter(|half| half.removed) {
+            if half.of == "new" || number_of(&half.of).is_some() {
+                orchard_runner::remove(&half.place)?;
             }
         }
         private_folder(&making)?;
@@ -163,21 +165,16 @@ pub(super) fn numbers(all: &Path) -> io::Result<Vec<i64>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
         entries => entries?,
     };
-    let number = |one: fs::DirEntry| {
-        let number = one.file_name().to_str()?.strip_prefix("data-")?.parse();
-        number
-            .ok()
-            .filter(|number| folder(all, *number) == one.path())
-    };
+    let number = |one: fs::DirEntry| number_of(one.file_name().to_str()?);
     let mut numbers: Vec<_> = entries.flatten().filter_map(number).collect();
     numbers.sort_unstable_by(|a, b| b.cmp(a));
     Ok(numbers)
 }
 
-/// A copy that Orchard did not finish, or one that it did not finish removing.
-fn is_half(name: &str) -> bool {
-    let removed = [".new.", ".data-"].iter().any(|own| name.starts_with(own));
-    name == "new" || removed && name.ends_with(".old")
+/// Of the copy with exactly this name.
+fn number_of(name: &str) -> Option<i64> {
+    let number = name.strip_prefix("data-")?.parse().ok()?;
+    (name == format!("data-{number}")).then_some(number)
 }
 
 impl Copy {

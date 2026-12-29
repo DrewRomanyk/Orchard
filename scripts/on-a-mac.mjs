@@ -3,11 +3,15 @@
 //   #![cfg_attr(on_a_mac_too, doc = "Why")]   at the top of a file of Rust: all tests in it and in its modules
 //   #[cfg_attr(on_a_mac_too, doc = "Why")]    above one test of Rust
 //   tag: "@mac"                               at a test of Playwright, or for all in web/playwright*.config.ts
+//   , also on a Mac                           at the end of the name of a test in check.test.mjs or merge.test.mjs
 //
 // Nothing sets `on_a_mac_too`, so it changes no program, and the compiler refuses another spelling.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { modulesOf, TEST } from "./rust-files.mjs";
+
+/** The mark of the scripts' tests, which stands in their names, because that is all that Node can choose by. */
+export const ALSO_ON_A_MAC = /, also on a Mac$/;
 
 const MARK = /^[ \t]*#(!?)\[cfg_attr\(\s*on_a_mac_too,\s*doc = "[^"\n]*\w[^"\n]*"\s*,?\s*\)\]/gm;
 /** The attributes and comments above a function, and its name. */
