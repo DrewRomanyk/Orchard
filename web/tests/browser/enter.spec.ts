@@ -288,8 +288,8 @@ const NEWS: Record<string, { at: string; before?: (mock: Mock) => void; ready?: 
   },
   // With an empty field the button's own words change as well.
   "an interrupted agent did not go on": {
-    at: "threads/h2", before: (mock) => { mock.thread("h2").run.interrupted = { goesOn: true }; }, already: true,
-    says: "It did not go on.", comes: (mock) => { mock.thread("h2").run.interrupted = { goesOn: false, why: "It is not confirmed that it ended." }; mock.changed([], [], ["h2"]); },
+    at: "threads/h2", before: (mock) => mock.threads.interrupts(mock.thread("h2")), already: true,
+    says: "It did not go on.", comes: (mock) => mock.goesNotOnIn("h2", "It is not confirmed that it ended."),
   },
   "the model of a thread became another one": {
     at: "threads/h2", before: (mock) => { mock.thread("h2").run.asks = { model: "opus" }; },
