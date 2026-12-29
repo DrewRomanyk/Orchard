@@ -738,7 +738,7 @@ macro_rules! same_question {
 }
 
 /// What stands at a question that the owner answered at another task.
-macro_rules! answered {
+macro_rules! answered_elsewhere {
     () => {
         "You answered this already."
     };
@@ -751,20 +751,20 @@ macro_rules! asked_twice {
         concat!(
             "EXISTS (SELECT 1 FROM artifact_actions y WHERE y.rowid<x.rowid AND y.task<>x.task
             AND (x.state='asks' AND y.state='asks' OR x.state='outdated' AND (x.why='",
-            crate::artifact_actions::answered!(),
+            crate::artifact_actions::answered_elsewhere!(),
             "' OR y.state='asks' OR y.state='outdated' AND y.why=x.why)) AND ",
             crate::artifact_actions::same_question!(),
             ")"
         )
     };
 }
-pub(crate) use {answered, asked_twice, same_question};
+pub(crate) use {answered_elsewhere, asked_twice, same_question};
 
 /// The owner answered this question, so nobody has to answer the same one of another task.
 async fn is_answered(tx: &mut SqliteConnection, space: &str, id: &str, now: i64) -> Result<()> {
     sqlx::query(concat!(
         "UPDATE artifact_actions SET state='outdated', why='",
-        answered!(),
+        answered_elsewhere!(),
         "', ended_at=?3
         WHERE space=?1 AND state='asks' AND id IN (SELECT y.id FROM artifact_actions x JOIN artifact_actions y ON ",
         same_question!(),

@@ -985,6 +985,20 @@ fn a_paused_project_keeps_no_question_of_another_one_back() {
         host.task(&other).get("rulesRest").cloned()
     });
     assert_eq!(host.task(task).get("rulesRest"), None);
+
+    // The owner answers for one project only, so both questions stand there.
+    desk.goes_on();
+    let asks = || {
+        let page = host.get(&at(&artifact, ""));
+        let all = page["actions"].as_array().unwrap().iter();
+        let asks = all.filter(|one| one["state"] == "asks");
+        asks.map(|one| text(&one["id"]).to_owned())
+            .collect::<Vec<_>>()
+    };
+    until("asked at both", || (asks().len() == 2).then_some(()));
+    let no = format!("/api/actions/{}/decline", asks()[0]);
+    host.tap(&no, &json!({}));
+    assert_eq!(asks().len(), 1);
     desk.host.stop();
 }
 
