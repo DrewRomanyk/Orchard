@@ -151,7 +151,7 @@ const REACHED = [
   [/^(T3 Code|Omnigent) plugin: /, need => need.runners || need.contracts],
   [/^Skill pack$/, need => need.pack],
   [/^Script: (callers|tidy)$/, (need, name) => need[name]],
-  [/^Script: merge$/, need => need.join],
+  [/^Script: (merge|try)$/, need => need.join],
   [/^Web$/, need => need.web],
   // These start the real Host.
   [/^Browser: test:host/, need => need.browser.includes("host") || need.rust.includes("orchard-host")],
