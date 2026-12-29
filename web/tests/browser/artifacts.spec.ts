@@ -1052,10 +1052,11 @@ test("a yes to an update is for the owner's own words beside it too, and the pag
   delete pull.agreedAt;
   pull.changed = ["main.mjs"];
   artifacts.changed(artifacts.get("art-pull"));
-  const now = page.getByRole("region", { name: "What is different for you now" });
-  await expect(now).toContainText("Line 1, defaults, actions, run_ci: The kind has no action `comment` any more.");
+  // The open file has a part of the same name, but no yes beside it.
+  const asks = page.getByRole("article", { name: /Its files changed/ });
+  await expect(asks.getByRole("region", { name: "What is different for you now" })).toContainText("Line 1, defaults, actions, run_ci: The kind has no action `comment` any more.");
   await page.getByRole("button", { name: "Let Orchard run “Pull request”" }).click();
-  await expect(page.getByRole("article", { name: /Its files changed/ })).toBeHidden();
+  await expect(asks).toBeHidden();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/kinds/orchard%2Fpull-request/agree", body: { shown: pull.shown, override: pull.override.number } });
 });
 

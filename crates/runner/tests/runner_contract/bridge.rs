@@ -21,6 +21,8 @@ use crate::{folder, request, said, soon};
 
 /// Far less than any program here sleeps, and far more than a call needs.
 const SOON: Duration = Duration::from_secs(20);
+/// What the fake runner says while another call owns the run.
+const BUSY: &str = "Another call for this run is still at work.";
 
 fn private(folder: &Path) -> PathBuf {
     let made = fs::DirBuilder::new().mode(0o700).create(folder);
@@ -148,6 +150,9 @@ fn a_stop_does_not_wait_behind_a_look() {
             loop {
                 match runner.look(&ask, &looks) {
                     Ok(Looked::Seen(seen)) if !matches!(seen.state, State::Over { .. }) => {}
+                    // The stop owns the run while it works, and its disk can be slow. That says
+                    // nothing about the agent, so this asks again, as the Host does.
+                    Ok(Looked::Unseen { why }) if &*why == BUSY => {}
                     other => return other,
                 }
             }

@@ -19,7 +19,10 @@ use std::{
     net::{Shutdown, TcpListener},
 };
 
-use common::room::{Room, wrapped};
+use common::{
+    room::{Room, wrapped},
+    written_program::write_program,
+};
 #[cfg(target_os = "macos")]
 use orchard_runner::Network;
 use orchard_runner::{Sandbox, Toolbox};
@@ -460,7 +463,9 @@ fn a_link_of_mise_works_and_nothing_else_of_it_opens() {
     // As the real one does in a project that it does not trust, or for a tool without a version.
     let refuses = "case $0 in */tail) echo not trusted; exit 1;; esac";
     let script = format!("#!/bin/sh\n{refuses}\necho \"started as $0\"\n");
-    let mise = write(".local/bin/mise", &script);
+    let mise = home.join(".local/bin/mise");
+    fs::create_dir_all(mise.parent().unwrap()).unwrap();
+    write_program(&mise, &script);
     let shims = home.join(".local/share/mise/shims");
     fs::create_dir_all(&shims).unwrap();
     symlink(&mise, shims.join("made-up")).unwrap();

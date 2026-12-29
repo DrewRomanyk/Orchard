@@ -1004,13 +1004,13 @@ fn accepting_the_last_result_opens_its_pull_request() {
     let codes = thread::scope(|scope| {
         let taps = [&body, &again].map(|body| {
             let (orchard, path) = (&orchard, &path);
-            scope.spawn(move || orchard.try_tap(path, body).unwrap().0)
+            scope.spawn(move || orchard.try_tap(path, body).unwrap())
         });
         taps.map(|tap| tap.join().unwrap())
     });
-    let mut sorted = codes;
+    let mut sorted = codes.each_ref().map(|(code, _)| *code);
     sorted.sort_unstable();
-    assert_eq!(sorted, [200, 409]);
+    assert_eq!(sorted, [200, 409], "{codes:?}");
     let sent = ended(&orchard, &task, 1);
     assert_eq!(
         (&sent["state"], &sent["number"]),
@@ -1018,8 +1018,13 @@ fn accepting_the_last_result_opens_its_pull_request() {
         "{sent}"
     );
     assert_eq!(sent["title"], body["sends"]["title"]);
-    let mine = if codes[0] == 200 { &body } else { &again };
+    let mine = if codes[0].0 == 200 { &body } else { &again };
     orchard.tap(&path, mine);
+    let mut late = body.clone();
+    late["requestId"] = new_id().into();
+    let (code, why) = orchard.refused(&path, &late);
+    let another = "Another tap sent this task's work already, so this one sent nothing.";
+    assert!(code == 409 && why.starts_with(another), "{code}: {why}");
     // The same tap says one thing only.
     let mut other = mine.clone();
     other["sends"]["title"] = "Another".into();

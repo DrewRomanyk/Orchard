@@ -2,7 +2,7 @@
 //! What hides from an agent's group. Linux only: there the guard takes in whatever detaches.
 
 use super::{
-    common::{alone::is_alone, more_processes},
+    common::{alone::is_alone, more_processes, written_program::write_program},
     *,
 };
 
@@ -99,9 +99,7 @@ fn a_slow_disk_does_not_hold_up_the_end() {
         shim.display(),
         real.display()
     );
-    fs::write(&program, script).unwrap();
-    let all = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    fs::set_permissions(&program, all).unwrap();
+    write_program(&program, &script);
     let slow_guard = GuardCommand {
         program,
         args: vec![],

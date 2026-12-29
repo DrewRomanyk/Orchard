@@ -179,10 +179,15 @@ async function run(part) {
   process.exitCode = await check("--verbose", "--part", sayPart(readPart(part)), "--tell", path(TOLD, `${part.replaceAll(/\W/g, "-")}.json`));
 }
 
+/** All that `pnpm built` makes. A part with a real Host builds none of it, and serves both. */
+export const PAGE = ["web/dist", "web/.components"];
 function pack() {
+  // A check that opens no page has neither.
+  const made = PAGE.filter(one => existsSync(path(root, one))), missing = PAGE.filter(one => !made.includes(one));
+  if (made.length > 0 && missing.length > 0) throw new Error(`The page was built, but ${missing.join(" and ")} is not there.`);
   mkdirSync(path(PACKED, ".."), { recursive: true });
   const { files } = JSON.parse(readFileSync(BUILT, "utf8")), list = path(temporary, "files");
-  writeFileSync(list, [...files, "target/check/built.json", "web/dist"].join("\n"));
+  writeFileSync(list, [...files, "target/check/built.json", ...made].join("\n"));
   execFileSync("sh", ["-c", 'tar -c -T "$1" | zstd -T0 -3 -q -f -o "$2"', "sh", list, PACKED], { cwd: root, stdio: "inherit" });
 }
 

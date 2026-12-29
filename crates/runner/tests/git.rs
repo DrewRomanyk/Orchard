@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use common::{Desk, branch, fingerprint, git, phase};
+use common::{Desk, branch, fingerprint, git, phase, written_program::write_program};
 use orchard_runner::{
     Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Misplaced, Name, NotRead, OneCommit,
     Onto, Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, Toolbox,
@@ -28,17 +28,6 @@ fn refused<T: std::fmt::Debug>(result: Result<T, Error>) -> String {
         Err(Error::Refused(why)) => why,
         other => panic!("Expected a refusal, got {other:?}"),
     }
-}
-
-/// Another process writes it. If this one did, a program that another test starts at that moment
-/// would hold the file open too, and Linux starts no file that somebody can still write to.
-fn program(path: &Path, script: &str) {
-    let text = path.with_extension("text");
-    fs::write(&text, script).unwrap();
-    let copied = Command::new("cp").args([&text, path]).status().unwrap();
-    assert!(copied.success());
-    fs::remove_file(text).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 /// Only then may Orchard throw its copy away. Anything else could be the last place of a commit.
@@ -2263,7 +2252,7 @@ fn a_git_that_is_too_old_is_refused_before_it_does_anything() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let old = root.join("git");
-    program(&old, "#!/bin/sh\necho git version 2.39.5\n");
+    write_program(&old, "#!/bin/sh\necho git version 2.39.5\n");
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["old_git_role", "--exact", "--ignored"])
         .env("OLD_GIT_ROLE", root.join("projects/one.git"))
@@ -2776,14 +2765,14 @@ impl There {
              *) echo '[]';;\nesac\n",
             self.desk.root().display()
         );
-        program(&self.path("gh"), &script);
+        write_program(&self.path("gh"), &script);
     }
 
     /// What the repository there does with a push.
     fn hook(&self, name: &str, then: &str) {
         let hook = self.git.join("hooks").join(name);
         fs::create_dir_all(hook.parent().unwrap()).unwrap();
-        program(&hook, &format!("#!/bin/sh\n{then}\n"));
+        write_program(&hook, &format!("#!/bin/sh\n{then}\n"));
     }
 
     fn send(&self) -> Result<Opened, orchard_runner::Half> {
@@ -3294,7 +3283,7 @@ fn what_somebody_changed_in_between_is_said() {
     let ours_there = there.one.commit.as_str();
     let script = fs::read_to_string(there.path("gh")).unwrap();
     let other = "3".repeat(40);
-    fs::write(there.path("gh"), script.replace(ours_there, &other)).unwrap();
+    write_program(&there.path("gh"), &script.replace(ours_there, &other));
     let has = |commits: &[&str]| {
         let parts = commits.iter().map(|sha| serde_json::json!({ "sha": sha }));
         let parts: Vec<_> = parts.collect();
@@ -3396,7 +3385,7 @@ fn a_later_one() -> (There, Request) {
         there.desk.root().display(),
         there.git.display()
     );
-    program(&there.path("gh"), &script);
+    write_program(&there.path("gh"), &script);
     (there, later)
 }
 
