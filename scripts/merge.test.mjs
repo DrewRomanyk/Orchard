@@ -1097,3 +1097,12 @@ test("A safety test that failed once leaves no hour to merge unrelated work", ()
   pull(undefined, { onto: bad });
   works("merge", "1", "--repairs", "Repair it");
 });
+
+test("A repair of consecutive safety failures needs the commit where they began", () => {
+  const first = trunk({ "bad.txt": "bad\n" }), later = trunk({ "more.txt": "more\n" });
+  says(first, "failure", "Red: a safety test failed once", { minutes: 90 });
+  says(later, "failure", "Red: a safety test failed once", { minutes: 5 });
+  pull(undefined, { onto: first });
+  refuses(new RegExp(`since ${first.slice(0, 7)}: Red: a safety test failed once`));
+  works("merge", "1", "--repairs", "Repair the first failure");
+});

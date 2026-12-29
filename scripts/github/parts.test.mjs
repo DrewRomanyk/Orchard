@@ -667,3 +667,11 @@ test("A failed safety test comes first in a mixed result even when every retry p
     assert.deepEqual([state, title], ["failure", "Red: a safety test failed once. 2 tests passed in all tries"], file);
   }
 });
+
+for (const [is, tries] of [["real", { of: 6, passed: 3 }], ["untried", undefined]]) {
+  test(`Safety failures leave no grace period when ${is}`, () => {
+    const { state, title } = wholeWith([failed("a", { file: "journeys/several-questions.rs", is, tries })]);
+    assert.equal(state, "failure");
+    assert.match(title, /^Red: a safety test failed once.*Red, and real/);
+  });
+}

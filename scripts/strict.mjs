@@ -32,9 +32,10 @@ const KIND_CASES = /^kinds\/[^/]+\/(cases\/|stand-in\.)/;
 const PACK = /^packs\/[^/]+\/(pack|workflows\/[^/]+\/workflow)\.json$/;
 /** A crate chooses which tests run. The Host reads commands and checks their request IDs here. Helpers can change every test that shares them. */
 const ALL_THREE = [
-  /^crates\/[^/]+\/Cargo\.toml$/, /^crates\/host\/src\/types\.rs$/,
+  /^crates\/[^/]+\/Cargo\.toml$/, /^crates\/host\/src\/types(\/(artifacts|rollouts))?\.rs$/,
   /^web\/(tests\/(?!.*\.(spec|test)\.tsx?$)|mock\/).+\.[cm]?[jt]sx?$/,
-  /^crates\/[^/]+\/tests\/common\//, /^journeys\/(cuts|desk|github|lasting|older_store|opening|outside|places|sending|shop|switch|taps)\.rs$/, /^journeys\/.+\//,
+  /^crates\/[^/]+\/tests\/(common\/|samples\/|[^/]+\.mjs$)/, /^journeys\/from-\d+\.sql$/,
+  /^journeys\/(cuts|desk|github|lasting|older_store|opening|outside|places|sending|shop|switch|taps)\.rs$/, /^journeys\/.+\//,
 ];
 const DECIDES = [
   ["data", KIND_CASES, COMMANDS, /^crates\/store\/src\/(schema|host)\.sql$/, store("archives|copy|drops|lib|rebuild"), host("data|orchard/(before_upgrade|go_back|unsaved)")],
@@ -70,9 +71,9 @@ const DECIDES_NOTHING = [
 
 const areasOfFile = file => ALL_THREE.some(one => one.test(file)) ? [...AREAS] : DECIDES.filter(([, ...patterns]) => patterns.some(one => one.test(file))).map(([area]) => area);
 
-/** Of a file only the functions with these names, or all of it `without` the functions like these that stand behind `from`. Most of its other changes are about something else. */
+/** Of a file the bindings and functions used by these names, or all of it `without` the functions like these that stand behind `from`. Most of its other changes are about something else. */
 const PARTS = [
-  // What a button does with a tap. The rest is how the page looks.
+  // What a button does with a tap, including what its imports and helpers mean.
   [/^web\/src\/ui\/parts\.tsx$/, { names: ["Act", "Changed", "Create"] }],
   // Of what the page calls, whatever gets no owner and compares nothing with what was on their screen only shows something, and `refused` only has the words.
   [/^crates\/host\/src\/orchard\/owner\.rs$/, { from: "impl OwnerDesk for Orchard {", without: /fn refused\b|^ {4}async fn \w+\(\s*&self\b(?![^{]*(\b(_?owner|_): &str|-> Reply<\(\)>))(?![^]*\boutdated\()/ }],
@@ -90,10 +91,19 @@ function withoutNew(file, before, now, others) {
   return now.replaceAll(ITEMS, (all, _, name) => known.has(name) || others.some(text => new RegExp(`\\b${name}\\b`).test(text)) || /^crates\/store\//.test(file) && WRITES.test(all.slice(all.indexOf("{"))) ? all : "");
 }
 
+/** Keep module bindings and the functions reachable from a decision. Unrelated components can change how the page looks. */
+function withHelpers(text, names) {
+  const functions = Map.groupBy(text.matchAll(FUNCTIONS), match => match[2]), used = new Set(names);
+  for (const name of used) {
+    for (const [body] of functions.get(name) ?? []) for (const word of body.match(/\w+/g)) used.add(word);
+  }
+  return text.replaceAll(FUNCTIONS, (body, _, name) => used.has(name) ? body : "");
+}
+
 /** What of a file decides something. Two versions with the same are no change of it. Module declarations, comments and its own tests are none of that: `testsGone` counts what is missing of those. */
 function decisive(file, text) {
   const [, parts] = PARTS.find(([pattern]) => pattern.test(file)) ?? [];
-  const its = /\/tests\.rs$/.test(file) ? "" : parts?.without ? text.replaceAll(FUNCTIONS, (all, _, name, at) => parts.without.test(all) && (at > text.indexOf(parts.from) || name === "refused") ? "" : all) : parts ? [...text.matchAll(FUNCTIONS)].filter(([, , name]) => parts.names.includes(name)).map(([all]) => all).join("\n") : file.endsWith(".rs") ? text.replaceAll(/^#\[cfg\(test\)\]\nmod \w+ \{\n[^]*?^\}/gm, "") : text;
+  const its = /\/tests\.rs$/.test(file) ? "" : parts?.without ? text.replaceAll(FUNCTIONS, (all, _, name, at) => parts.without.test(all) && (at > text.indexOf(parts.from) || name === "refused") ? "" : all) : parts ? withHelpers(text, parts.names) : file.endsWith(".rs") ? text.replaceAll(/^#\[cfg\(test\)\]\nmod \w+ \{\n[^]*?^\}/gm, "") : text;
   const own = file.endsWith(".rs") ? its.replaceAll(/^(pub(\([^)]*\))? )?mod \w+;$/gm, "") : its;
   return own.split("\n").map(line => /\.ya?ml$/.test(file) ? line.trimEnd() : line.trim()).filter(line => line && !(file.endsWith(".sql") ? /^--/ : /^\/\/|^#\[(derive|must_use|allow|expect)\b[^\]]*\]$/).test(line)).join("\n");
 }

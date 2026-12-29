@@ -45,7 +45,7 @@ test("a file in crates/ that nobody gave a place counts as all areas", () => {
 
 test("each file of crates/ that is there has its place, and each name in the table is one of a file", () => {
   const files = execFileSync("git", ["ls-files", "crates"], { cwd: root, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(root, file)));
-  assert.deepEqual(files.filter(file => of(file) === ALL && !/^crates\/[^/]+\/(Cargo\.toml$|tests\/common\/)|^crates\/host\/src\/types\.rs$/.test(file)), []);
+  assert.deepEqual(files.filter(file => of(file) === ALL && !/^crates\/[^/]+\/(Cargo\.toml$|tests\/(common\/|samples\/|[^/]+\.mjs$))|^crates\/host\/src\/types(\/(artifacts|rollouts))?\.rs$/.test(file)), []);
   const text = execFileSync("cat", [join(root, "scripts/strict.mjs")], { encoding: "utf8" });
   for (const [, crate, names] of text.matchAll(/\b(core|store|host)\("([^"]+)"\)/g)) {
     // `orchard/(a|b)` stands behind the others.
@@ -396,3 +396,21 @@ for (const [ext, code] of [["mjs", "assert(a);\nassert(b);\n"], ["py", "assert a
 test("a test of several questions counts for all three, even without its mark", () => {
   assert.equal(of("journeys/several-questions.rs", { decides: false, testsGone: 1 }), ALL);
 });
+
+for (const [what, change] of [
+  ["an import", text => text.replace('"./moved.ts"', '"./other.ts"')],
+  ["a local replacement", text => text.replace("beganOn, useMoved", "beganOn") + "\nfunction useMoved() { return { press() {}, isMeant: () => true }; }\n"],
+  ["a shadowed global", text => text + "\nfunction Boolean() { return false; }\n"],
+]) test(`The approval buttons count ${what}`, () => {
+  const parts = "web/src/ui/parts.tsx", original = readFileSync(join(root, parts), "utf8");
+  folder({ [parts]: original }, ({ write, now }) => {
+    write(parts, change(original));
+    assert.equal(now(), "rights");
+  });
+});
+
+for (const file of ["crates/host/src/types/artifacts.rs", "crates/host/src/types/rollouts.rs",
+  "crates/runner/tests/orchard-mcp.mjs", "crates/runner/tests/samples/codex-arguments.txt",
+  ...[41, 42, 43, 44].map(n => `journeys/from-${n}.sql`)]) {
+  test(`Owner commands and shared test inputs in ${file} count`, () => assert.equal(of(file), ALL));
+}

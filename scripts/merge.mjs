@@ -121,10 +121,9 @@ function redSince(commits, wholesOf, context) {
     if (!status) continue;
     if (status.state === "success") break;
     if (status.description.startsWith(ONLY_BY_CHANCE)) byChance = true;
-    if (byChance && !safetyFailed(status)) continue;
+    if ((byChance || red?.safety) && !safetyFailed(status)) continue;
     const first = its.filter(one => one.context === context && one.state === "failure").at(-1);
     red = { at, context, says: status.description, safety: safetyFailed(status), minutes: Math.floor((Date.now() - Date.parse(first.created_at)) / 60_000) };
-    if (red.safety) break;
   }
   return red;
 }

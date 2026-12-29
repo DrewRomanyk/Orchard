@@ -65,7 +65,7 @@ export function judge({ code, log, runs, failures = [] }) {
   // More than three by chance are a sign that something bigger is wrong.
   const [, byChance] = /^The verdict: FAILED: ([1-3] tests?) passed in all tries, and still counts$/m.exec(verdict) ?? [], names = wrong.map(one => one.name).join(", ");
   const held = failures.filter(one => one.is === "held");
-  const safety = held.some(one => guardsSomething(root, one)) || byChance && new Set(held.map(keyOf)).size !== Number(byChance[0]);
+  const safety = failures.some(one => guardsSomething(root, one)) || byChance && new Set(held.map(keyOf)).size !== Number(byChance[0]);
   const failure = `${verdict ? "Red, and real" : "Failed"}: ${names}`;
   const title = byChance ? `${safety ? SAFETY_FAILED + "." : ONLY_BY_CHANCE + ":"} ${byChance} passed in all tries`
     : safety ? `${SAFETY_FAILED}. ${failure}` : failure;
