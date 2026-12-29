@@ -13,6 +13,7 @@
 //   --plan <file>     runs nothing, and puts down all steps and how long their tests take
 //   --part <part>     runs only this part of it, such as rust:2/5, without a limit of time but for the repeats
 //   --tell <file>     puts down what this part ran, and of what
+//   --once            what failed in this part does not run again. Only for the search at night, see github/night.mjs
 //
 // New and changed tests run several times, see repeat.mjs. In a whole check a test that failed runs again beside itself
 // once all else has ended, and the end says what is real, see chance.mjs. With all of it or the Mac's part:
@@ -51,15 +52,15 @@ const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
   options: { strict: { type: "string" }, changed: { type: "boolean" }, quick: { type: "boolean" }, mac: { type: "boolean" }, browser: { type: "boolean" }, list: { type: "boolean" }, verbose: { type: "boolean" },
     after: { type: "string" }, write: { type: "string" }, joint: { type: "boolean" }, known: { type: "string" }, repeated: { type: "string" },
-    plan: { type: "string" }, part: { type: "string" }, tell: { type: "string" } },
+    plan: { type: "string" }, part: { type: "string" }, tell: { type: "string" }, once: { type: "boolean" } },
 });
 const part = flags.part && readPart(flags.part);
 /** One change against its base, and not all that is there. */
 const isBranch = Boolean(flags.changed || flags.quick);
 if (positionals.length > (isBranch ? 1 : 0) || flags.changed && flags.quick || flags.strict !== undefined && !flags.quick || flags.mac && (isBranch || flags.browser)
-  || (flags.plan || flags.part) && !flags.mac && (!flags.browser || flags.changed) || Boolean(flags.part) !== Boolean(flags.tell) || flags.plan && flags.part
+  || (flags.plan || flags.part) && !flags.mac && (!flags.browser || flags.changed) || Boolean(flags.part) !== Boolean(flags.tell) || flags.plan && flags.part || flags.once && (!flags.part || isBranch || flags.mac)
   || (flags.after || flags.write || flags.joint || flags.known || flags.repeated) && (isBranch || !flags.mac && !flags.browser)) {
-  console.error("Usage: node scripts/check.mjs [--changed [base] | --quick [base] [--strict <areas>]] [--browser] [--list] [--verbose], or on a Mac: node scripts/check.mjs --mac [--list] [--verbose]\nWith --mac, or with --browser for all of it, also --after <file>, --write <file>, --joint, --known <file> and --repeated <file>\nWith --mac or with --browser, but not with --changed, also --plan <file>, or --part <part> --tell <file>");
+  console.error("Usage: node scripts/check.mjs [--changed [base] | --quick [base] [--strict <areas>]] [--browser] [--list] [--verbose], or on a Mac: node scripts/check.mjs --mac [--list] [--verbose]\nWith --mac, or with --browser for all of it, also --after <file>, --write <file>, --joint, --known <file> and --repeated <file>\nWith --mac or with --browser, but not with --changed, also --plan <file>, or --part <part> --tell <file> [--once]");
   process.exit(2);
 }
 /** These tests make units in the systemd of whoever runs them. github/parts.mjs says if that is a computer which GitHub throws away. */
@@ -875,7 +876,7 @@ const changeOfJoint = () => {
 /** Once everything has ended: what failed runs again, and the verdict says what is real. */
 async function finish() {
   const failures = steps.flatMap(one => one.failures ?? []);
-  if (!stopped && !isBranch) {
+  if (!stopped && !isBranch && !flags.once) {
     let change, known;
     const near = (failure) => {
       try {

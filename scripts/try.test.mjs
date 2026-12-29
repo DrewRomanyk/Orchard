@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { commandsOf, endOf, freePlace, LIMIT, makesRoom, MOST, OF_A_CHECK, readWhat, sayEnd, sayWaits, unmetOf, wants } from "./try.mjs";
+import { commandsOf, endOf, freePlace, LIMIT, makesRoom, MOST, OF_A_CHECK, OF_THE_NIGHT, readWhat, sayEnd, sayWaits, unmetOf, wants } from "./try.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url)), SHA = "a".repeat(40);
 const of = (...tests) => readWhat({ tests });
@@ -90,6 +90,11 @@ test("a try begins only if every check that runs can still have all that it may 
   const six = Array.from({ length: 6 }, (_, at) => job(`rust:${at}/6`));
   assert.deepEqual(freePlace([check(1), check(2), tried(5, 1), tried(6, 2)], [begins, six]), { place: "3" });
   assert.equal(freePlace([check(1), check(2), tried(5, 1), tried(6, 2), tried(7, 3)], [begins, six]).by, "checks");
+  // The search at night keeps its places as long as it runs.
+  const night = status => ({ id: 1, status, path: ".github/workflows/night.yml" }), five = six.slice(1);
+  assert.deepEqual([freePlace([night("completed")], [begins, six]).place, freePlace([night("in_progress")], [begins, six]).by, freePlace([night("in_progress")], [begins]).place], ["1", "checks", "1"]);
+  assert.equal(freePlace([night("queued"), tried(5, 1)], [begins, five]).by, "checks");
+  assert.equal(Number(/max-parallel: (\d+)/.exec(readFileSync(join(ROOT, ".github/workflows/night.yml"), "utf8"))[1]), OF_THE_NIGHT);
   const all = Array.from({ length: 20 }, (_, at) => job(`rust:${at}/20`));
   assert.deepEqual([freePlace([check(1), check(2)], [begins, begins]).isFull, freePlace([check(1), check(2)], [all, []]).isFull], [false, true], "what they may want, and what they have");
   // As GitHub lists a check that builds nothing.

@@ -1,0 +1,150 @@
+# Looks for tests that fail only now and then: each night all of `main` at one commit, about 20 times, half of them slowed down. IT IS NO
+# CHECK: nothing that decides a merge reads what it finds. docs/decisions/005-join.md says why, and scripts/github/night.mjs has all that decides something.
+name: The search at night
+on:
+  # At an odd minute, because GitHub leaves out what everybody starts at the full hour. Only `main` has a schedule.
+  schedule:
+    - cron: "41 7 * * *"
+permissions:
+  contents: read
+# What a test leaves behind can come into no cache that a check reads.
+cache-mode: none
+concurrency:
+  group: night
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+env:
+  # The last commit of `main` when the search began, also for the job that begins hours later.
+  SHA: ${{ github.sha }}
+  # As in github.yml, or a round would not be what a check is.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  RUST_TEST_THREADS: "2"
+jobs:
+  plan:
+    # GitHub takes money for the computers of a private repository.
+    if: ${{ !github.event.repository.private && !github.event.repository.fork }}
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - &fetch
+        name: Fetch exactly this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet
+          git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin "$SHA"
+          # `main` may have moved on, and each part compares with this.
+          git update-ref refs/remotes/origin/main "$SHA"
+          git checkout --quiet --force --detach "$SHA"
+      - &tools
+        name: Tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: exec scripts/github/ready.sh
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: exec mise exec -- node scripts/github/night.mjs plan
+      - name: Keep the plan
+        uses: &upload actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: night-${{ github.run_attempt }}-plan
+          path: ${{ runner.temp }}/told
+          retention-days: 3
+  build:
+    needs: plan
+    name: Build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - *fetch
+      - &room
+        name: Tools and the room
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: exec scripts/github/ready.sh room "${PART:-}"
+      - &web
+        name: Packages of the page
+        run: exec mise exec -- pnpm --dir web install --frozen-lockfile
+      - name: Build
+        run: exec mise exec -- node scripts/github/parts.mjs run build
+      - name: Pack
+        run: exec mise exec -- node scripts/github/parts.mjs pack
+      - name: Keep what is built
+        uses: *upload
+        with:
+          name: built-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/built
+          compression-level: 0
+          retention-days: 1
+  play:
+    needs: [plan, build]
+    name: ${{ matrix.job.part }}, ${{ matrix.job.how }}, ${{ matrix.job.nth }}
+    runs-on: ubuntu-24.04
+    # Five rounds. What it found is kept after each, so one that is cut loses the last.
+    timeout-minutes: 120
+    strategy:
+      # Of 20 places, so that the check of a pull request always finds enough. try.mjs counts these.
+      max-parallel: 4
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    env:
+      PART: ${{ matrix.job.part }}
+      HOW: ${{ matrix.job.how }}
+      NTH: ${{ matrix.job.nth }}
+    steps:
+      - *fetch
+      - *room
+      - *web
+      - name: What is built
+        uses: &download actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: built-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/built
+      - name: Unpack
+        run: exec mise exec -- node scripts/github/parts.mjs unpack
+      - name: Play
+        # Room for the steps behind it, or GitHub cuts those too and nobody hears what it found.
+        timeout-minutes: 100
+        run: exec mise exec -- node scripts/github/night.mjs play "$PART" "$HOW" "$NTH"
+      - name: Keep what it says
+        if: always()
+        uses: *upload
+        with:
+          name: night-${{ github.run_attempt }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/told
+          retention-days: 3
+  tell:
+    # Also after a job that failed or was cut, because that is a finding too.
+    needs: [plan, build, play]
+    if: always() && needs.plan.result != 'skipped'
+    name: Write the issues
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # The only job that may write, and it plays no test.
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - *fetch
+      - *tools
+      - name: What all rounds say
+        uses: *download
+        with:
+          pattern: night-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/told
+          merge-multiple: true
+      - name: Write the issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: exec mise exec -- node scripts/github/night.mjs tell

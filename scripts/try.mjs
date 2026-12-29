@@ -160,6 +160,8 @@ export function sayEnd(end, commit) {
 
 // The first is GitHub's number for everybody, the second how many a check had at once at most on 2026-12-28.
 export const PLACES = 20, OF_A_CHECK = 11, MOST = 4;
+/** So many the search at night may take while it runs, as night.yml says. */
+export const OF_THE_NIGHT = 4;
 /** After so many minutes GitHub cuts a try, as try.yml says. */
 export const LIMIT = 20;
 const isOf = name => run => run.path === `.github/workflows/${name}.yml` && run.status !== "completed";
@@ -177,8 +179,8 @@ export function freePlace(runs, checks, now = Date.now()) {
   if (isShort(checks, now)) return { by: "checks", isFull: true, why: "a job of a check waits for a computer" };
   const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), place = ["1", "2", "3", "4"].find(one => !taken.includes(one));
   if (tries.length >= MOST || !place) return { by: "tries", why: `all ${MOST} places for tries are taken` };
-  const need = checks.reduce((sum, jobs) => sum + wants(jobs), 0);
-  return need + tries.length < PLACES ? { place } : { by: "checks", isFull: checks.flat().filter(job => job.status === "in_progress").length + tries.length >= PLACES, why: `${checks.length} checks may want ${need} of GitHub's ${PLACES} computers` };
+  const need = checks.reduce((sum, jobs) => sum + wants(jobs), 0), others = tries.length + (runs.some(isOf("night")) ? OF_THE_NIGHT : 0);
+  return need + others < PLACES ? { place } : { by: "checks", isFull: checks.flat().filter(job => job.status === "in_progress").length + others >= PLACES, why: `${checks.length} checks may want ${need} of GitHub's ${PLACES} computers` };
 }
 /** The youngest try, if it has to make room because a job of a check waits. After one that just went, that job needs a moment to take its place. */
 export function makesRoom(runs, checks, now = Date.now()) {

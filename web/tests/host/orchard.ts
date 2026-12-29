@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page } from "@playwright/test";
 import { newTask, tapsLikeAPerson } from "../browser/orchard.ts";
+import { slowed } from "../slowed.ts";
 import { preparedDemo } from "./prepared.ts";
 import { Proxy } from "./proxy.ts";
 
@@ -88,6 +89,7 @@ export const test = base.extend<{ web: string; prepared: boolean; demo: boolean;
   prepared: [false, { option: true }],
   demo: [false, { option: true }],
   wrong: [async ({ page }, use) => {
+    await slowed(page);
     const wrong: string[] = [];
     page.on("pageerror", (error) => wrong.push(error.message));
     page.on("console", (message) => {

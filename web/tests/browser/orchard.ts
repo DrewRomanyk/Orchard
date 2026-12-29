@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { test as base, expect, type Locator, type Page, type Route } from "@playwright/test";
 import { Mock } from "../../mock/server.ts";
 import { serve } from "../../mock/serve.ts";
+import { slowed } from "../slowed.ts";
 
 export { expect };
 

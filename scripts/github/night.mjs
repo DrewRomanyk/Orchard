@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { keyOf, MAY_BE_CHANCE } from "../chance.mjs";
 import { readPart } from "../divide.mjs";
 import { HIDDEN, hidden, ofFailed } from "../what-ran.mjs";
-import { forCheck, partsOf } from "./parts.mjs";
+import { env as usual, partsOf } from "./parts.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 export const HOWS = ["normal", "slowed"];
@@ -160,7 +160,7 @@ const FOLDER = path(temporary, "told"), PLAN = path(FOLDER, "plan.json");
 const read = file => JSON.parse(readFileSync(file, "utf8"));
 const ask = (args, input) => execFileSync("gh", args, { cwd: root, encoding: "utf8", input, timeout: 60_000, maxBuffer: 1 << 28 });
 const check = (env, ...more) => new Promise((done, failed) => {
-  const child = spawn(process.execPath, ["scripts/check.mjs", "--browser", ...more], { cwd: root, env: { ...forCheck(process.env), ORCHARD_IN_LANE: "1", ...env }, stdio: "inherit" });
+  const child = spawn(process.execPath, ["scripts/check.mjs", "--browser", ...more], { cwd: root, env: { ...usual, ...env }, stdio: "inherit" });
   child.on("error", failed).on("close", code => done(code ?? 1));
 });
 
