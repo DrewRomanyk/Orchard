@@ -185,7 +185,7 @@ const isBrief = true;
 step("Repository", [process.execPath, "scripts/check-repo.mjs"], { isBrief });
 step("Format", ["cargo", "fmt", "--all", "--", "--check"], { isBrief });
 if (flags.quick && !files.some(file => file.startsWith("scripts/"))) leftOut.push("The tests of the scripts that choose what runs");
-else step("Script: choice", [process.execPath, "--test", "scripts/budget.test.mjs", "scripts/first-wrong.test.mjs", "scripts/nearest.test.mjs", "scripts/on-a-mac.test.mjs", "scripts/repeat.test.mjs", "scripts/quick.test.mjs", "scripts/strict.test.mjs", "scripts/chance.test.mjs", ...(flags.mac ? [] : ["scripts/check.test.mjs"])]);
+else step("Script: choice", [process.execPath, "--test", "scripts/budget.test.mjs", "scripts/first-wrong.test.mjs", "scripts/nearest.test.mjs", "scripts/on-a-mac.test.mjs", "scripts/repeat.test.mjs", "scripts/quick.test.mjs", "scripts/strict.test.mjs", "scripts/guards.test.mjs", "scripts/chance.test.mjs", ...(flags.mac ? [] : ["scripts/check.test.mjs"])]);
 
 // With half as many again it took 226 s and not 243 s on 16 cores, but some tests then came too late.
 const most = process.env.RUST_TEST_THREADS ? 3 * process.env.RUST_TEST_THREADS : isSplit ? countOf(othersOn) : long ? availableParallelism() : 9;

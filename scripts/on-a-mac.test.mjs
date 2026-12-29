@@ -1,3 +1,4 @@
+// Guards rights: a mark for the Mac that nobody heeds is refused
 // node --test scripts/on-a-mac.test.mjs
 // Which marks count, and what is said about one that would be ignored.
 import assert from "node:assert/strict";

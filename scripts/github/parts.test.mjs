@@ -1,3 +1,4 @@
+// Guards rights: a divided check passes only if all of it ran, and a stranger reaches nothing
 // node --test scripts/github/parts.test.mjs
 // Whether a check that was divided over several computers says what really ran.
 import assert from "node:assert/strict";

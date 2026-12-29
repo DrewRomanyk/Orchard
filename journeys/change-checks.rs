@@ -1,3 +1,4 @@
+// Guards rights, tap, data: an old pass never counts for a new command, also in data of an older version
 //! The owner corrects a project's checks while tasks are under way. Nothing changes under a
 //! task's feet, an old pass never counts for a new command, and accepted results stay as they were.
 

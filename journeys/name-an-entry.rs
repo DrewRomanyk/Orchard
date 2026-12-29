@@ -1,3 +1,4 @@
+// Guards rights: an action answers only an entry that is there
 //! An action answers what somebody wrote outside. The owner and an agent name it out of the reading that
 //! they saw, and Orchard asks the program nothing about one that is not there.
 

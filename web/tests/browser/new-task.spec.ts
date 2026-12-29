@@ -1,3 +1,4 @@
+// Guards tap, data: one tap makes a project, its Lead and its task once
 import type { Page } from "@playwright/test";
 import { addProject, asBefore, audit, expect, pickProject, projectChoice, takes, tapRow, test, type Orchard } from "./orchard.ts";
 
