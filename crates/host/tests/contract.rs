@@ -498,7 +498,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),
     );
     let mut plain = pack().workflows.remove(0);
-    plain.optional = None;
+    (plain.optional, plain.brief_template) = (None, None);
     add("Workflow", vec![json(&pack().workflows[0]), json(&plain)]);
     add("SkillText", vec![json(&skill_text())]);
     add("Bundles", vec![json(&bundles())]);
@@ -1092,6 +1092,7 @@ fn the_host_reads_what_the_client_sends() {
             "FinishPullRequest" => reads::<FinishPullRequest>(name, &body, required),
             "LeavePullRequest" => reads::<LeavePullRequest>(name, &body, required),
             "BringKind" => reads::<BringKind>(name, &body, required),
+            "AcceptBrief" => reads::<AcceptBrief>(name, &body, required),
             "TakeOutKind" => reads::<TakeOutKind>(name, &body, required),
             "AgreeToKind" => reads::<AgreeToKind>(name, &body, required),
             "LookAtOverride" => reads::<LookAtOverride>(name, &body, required),

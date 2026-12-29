@@ -9,7 +9,7 @@ The first phase of a workflow can say [`designs`](../../contracts/pack/README.md
 | | The brief | The design |
 |---|---|---|
 | Says | What somebody wants, and why | What will be built, and how one sees that it works |
-| Written by | The owner, or a Lead whose list the owner takes | The agent of the phase, or the owner by hand |
+| Written by | The owner, a Lead whose list the owner takes, or a connected tool whose draft that list takes word for word | The agent of the phase, or the owner by hand |
 | The owner's yes | Lets agents read the repository, ask, and write a design | Is the approval of [003](003-dispatch.md). Everything that it brings about stays |
 | Is kept in | `brief_yes` | `publications` |
 
@@ -18,6 +18,7 @@ The first phase of a workflow can say [`designs`](../../contracts/pack/README.md
 - **An approval needs a design.** In such a task the brief itself cannot be approved as one. A design that the owner wrote by hand counts like one of the agent.
 - **Both are revisions of one text,** counted together, and Orchard knows which ones are designs. So a task always has a newest text, and an old address still leads to its revision. The page counts designs for themselves: v1, v2.
 - **A run, its result and its questions keep the number of the yes that they are from,** and the step says which of the two it is. A page sends exactly that number with every tap about the step, so a yes to a brief can never pass for the approval with the same number.
+- **A brief opens no flag.** A [schedule](020-rollout.md) counts only in a design. In a brief it is only text for whoever designs.
 - **No text approves anything.** What the repository, the brief, an answer or the design says about its own approval is only text.
 
 ## What the agent may do

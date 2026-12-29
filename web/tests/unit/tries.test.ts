@@ -24,6 +24,8 @@ test("beside the name of an agent stands what it does with the task", () => {
   const [builds, checks, reviews] = [{ readOnly: false }, { readOnly: true }, { readOnly: true, review: true }];
   assert.equal(whatItDoes({}, [builds, checks, reviews]), "Builds it");
   assert.equal(whatItDoes({}, [reviews]), "Reviews it");
+  assert.equal(whatItDoes({}, [{ readOnly: false, partOf: "Build" }]), "Builds it");
+  assert.equal(whatItDoes({}, [{ readOnly: true, partOf: "Decide" }, { readOnly: false, partOf: "Decide" }]), "Works on it", "it only saves its document");
   assert.equal(whatItDoes({}, [checks, reviews]), "Works on it");
   assert.equal(whatItDoes({}, []), "Works on it", "no phase is chosen");
   assert.equal(whatItDoes({ review: {} as never }, [checks]), "Reviews it", "somebody else's change");

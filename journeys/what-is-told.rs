@@ -3419,7 +3419,7 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
         (
             "waits",
             json!([{ "on": alarms, "step": "designing", "why": "w" }]),
-            "waits for “Alarms”. It has to stay a draft.",
+            "writing it still waits for “Alarms”. It has to stay a draft.",
         ),
         (
             "waits",

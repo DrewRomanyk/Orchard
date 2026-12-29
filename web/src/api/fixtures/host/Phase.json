@@ -14,7 +14,8 @@
     "takenUp": [],
     "taskId": "t-1",
     "waiting": [],
-    "wentAhead": false
+    "wentAhead": false,
+    "yes": 3
   },
   {
     "baseCommit": "c0",
@@ -88,6 +89,7 @@
       "state": "failed",
       "why": "The folder is not there."
     },
+    "designs": true,
     "earlier": [],
     "evidence": [
       {
@@ -347,6 +349,7 @@
       "since": "2026-12-21T22:20:00Z",
       "until": "2026-12-21T22:20:00Z"
     },
-    "wentAhead": false
+    "wentAhead": false,
+    "yes": 3
   }
 ]

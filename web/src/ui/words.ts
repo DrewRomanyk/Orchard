@@ -256,9 +256,12 @@ export function triesSay({ tries, runs, change, each = false }: { tries: number;
 /** The phase whose checks count for this. An earlier one can leave a failing test on purpose. */
 export const lastToChange = <T extends { readOnly: boolean }>(phases: T[]): T | undefined => phases.findLast(({ readOnly }) => !readOnly);
 
-/** What the agent of these steps does with the task, beside its name. */
-export const whatItDoes = (task: Pick<Task, "review">, steps: Pick<Phase, "readOnly" | "review" | "designs">[]): string =>
-  lastToChange(steps) ? "Builds it" : steps.some(({ designs, review }) => designs && !review) ? "Designs it" : task.review || (steps.length > 0 && steps.every(({ review }) => review)) ? "Reviews it" : "Works on it";
+/** What a phase of a flat list is called. */
+export const UNNAMED = "Build";
+
+/** What the agent of these steps does with the task, beside its name. A phase with another name can change files only to save a document. */
+export const whatItDoes = (task: Pick<Task, "review">, steps: Pick<Phase, "readOnly" | "review" | "designs" | "partOf">[]): string =>
+  steps.some(({ readOnly, partOf = UNNAMED }) => !readOnly && partOf === UNNAMED) ? "Builds it" : steps.some(({ designs, review }) => designs && !review) ? "Designs it" : task.review || (steps.length > 0 && steps.every(({ review }) => review)) ? "Reviews it" : "Works on it";
 
 /** Every one of several. Nobody says "all 2". */
 export const every = (n: number) => (n === 2 ? "both" : `all ${n}`);
