@@ -7,6 +7,7 @@ import { Pages } from "./routes.tsx";
 import { focusOnClick } from "./ui/focus.ts";
 import { followPresses } from "./ui/moved.ts";
 import { openAddress } from "./ui/route.ts";
+import { followSections } from "./ui/sections.ts";
 import { openSettings } from "./ui/settings.ts";
 import { openWindow } from "./ui/window.ts";
 import "./app.css";
@@ -14,6 +15,7 @@ import "./app.css";
 openSettings();
 openWindow();
 focusOnClick();
+followSections();
 const code = openAddress((later) => {
   if (host.status().phase.kind === "signed_in") void host.useUp(later);
   else void host.signIn(later);
