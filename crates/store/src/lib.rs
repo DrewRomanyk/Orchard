@@ -880,16 +880,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
         tx.execute("DROP VIEW open_drafts").await?;
     }
-    let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='actions_for_owner'
-        AND sql NOT LIKE '%held%')";
-    if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
-        tx.execute("DROP VIEW actions_for_owner").await?;
-    }
     // Whatever build made these. One that is as the schema has it stays. An older one can be the beginning
     // of the one of now, so its end has to be the same too.
     let made: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
-        AND name IN ('steps_off','step_yeses','phase_facts','task_results')",
+        AND name IN ('steps_off','step_yeses','phase_facts','task_results','actions_for_owner')",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -1021,6 +1016,9 @@ mod tests {
             "{}: {asked:#?}",
             asked.len()
         );
+        // Data that this very build made has nothing old in it.
+        let again = asked.iter().find(|one| one.contains("DROP VIEW"));
+        assert_eq!(again, None);
         Ok(())
     }
 
