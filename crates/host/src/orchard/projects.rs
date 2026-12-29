@@ -562,8 +562,8 @@ impl Orchard {
         head
     }
 
-    /// The same for showing it, at most a few seconds old. `None` if it cannot be read soon.
-    /// It is then shown when it is there.
+    /// The same for showing it, at most a few seconds old. If it cannot be read soon, it is the one from
+    /// before, or `None`. The newer one is shown when it is there.
     pub(super) async fn head(&self, project: &ProjectView) -> Option<Reply<String>> {
         let mut read = {
             let (project, orchard) = (project.clone(), self.clone());
@@ -572,14 +572,24 @@ impl Orchard {
         if let Ok(read) = timeout(SOON, &mut read).await {
             return read.ok();
         }
-        // Nothing of this is stored, and as long as a page does not know it nobody can start anything there.
+        let before = {
+            let heads = lock(&self.heads);
+            let head = heads.get(&project.id);
+            head.filter(|head| !head.forgotten && head.is_of(project))
+                .map(|head| head.commit.clone())
+        };
         let (project, orchard) = (project.id.clone(), self.clone());
+        let shown = before.clone().map(Result::ok);
         tokio::spawn(async move {
-            if read.await.is_ok() {
+            // Nothing of this is stored, so no page would hear of it. Each page loads everything again then.
+            // So it hears only of what is new, or two slow projects would have each other read for ever.
+            if let Ok(now) = read.await
+                && shown != Some(now.ok())
+            {
                 orchard.tell_project(&project);
             }
         });
-        None
+        before
     }
 
     async fn shown_head(&self, project: &ProjectView) -> Reply<String> {
