@@ -9,7 +9,7 @@ import { Socket } from "node:net";
 import { join } from "node:path";
 import pauses from "node:timers/promises";
 
-const { PLAYED_CLOCK: folder, PLAYED_FROM: from, PLAYED_PAUSES: shortest } = process.env;
+const { PLAYED_CLOCK: folder, PLAYED_FROM: from, PLAYED_PAUSES: shortest, PLAYED_LEAST: least } = process.env;
 const file = join(folder, "now"), passed = () => statSync(file).size, began = passed();
 Date.now = () => Number(from) + passed();
 performance.now = () => passed() - began;
@@ -19,7 +19,7 @@ const inNode = (time) => (time >= 1 && time <= 2 ** 31 - 1 ? Math.ceil(time) : 1
 const pause = pauses.setTimeout;
 pauses.setTimeout = async (time, ...more) => {
   const said = await pause(time, ...more);
-  if (inNode(time) >= Number(shortest)) appendFileSync(file, Buffer.alloc(inNode(time)));
+  if (inNode(time) >= Number(shortest)) appendFileSync(file, Buffer.alloc(Math.max(inNode(time), Number(least))));
   return said;
 };
 syncBuiltinESMExports();

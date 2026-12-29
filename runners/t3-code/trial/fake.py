@@ -272,16 +272,18 @@ class Fake:
         """One process for one call. Every answer has to fit the contract."""
         run = {} if call in ("describe", "models") else {"run": "run-1", "files": str(self.files)}
         self.asks = True
-        done = subprocess.run(
-            ["node", *self.clock.flags, "--disable-warning=ExperimentalWarning", str(PLUGIN / "runner.mjs")],
-            input=json.dumps({"call": call, **run, **more}).encode() + b"\n",
-            stdout=subprocess.PIPE, timeout=60,
-            env={
-                "PATH": self.path, "T3CODE_HOME": str(self.home),
-                "ORCHARD_PLUGIN_DATA": str(self.data), **self.clock.env,
-            },
-        )
-        self.asks = False
+        try:
+            done = subprocess.run(
+                ["node", *self.clock.flags, "--disable-warning=ExperimentalWarning", str(PLUGIN / "runner.mjs")],
+                input=json.dumps({"call": call, **run, **more}).encode() + b"\n",
+                stdout=subprocess.PIPE, timeout=60,
+                env={
+                    "PATH": self.path, "T3CODE_HOME": str(self.home),
+                    "ORCHARD_PLUGIN_DATA": str(self.data), **self.clock.env,
+                },
+            )
+        finally:  # Or a connection that comes late waits for ever.
+            self.asks = False
         assert done.returncode == 0, f"It ended with {done.returncode}"
         answer = read(done.stdout)
         ANSWER.validate(answer)

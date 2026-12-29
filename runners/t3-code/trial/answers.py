@@ -626,6 +626,7 @@ class Answers(unittest.TestCase):
                 self.t3.connects_after(4.5)
             return usual()
         self.t3.instead["t3_thread_read"] = drops_it
+        self.t3.clock.each_pause_takes(0.25)
         self.t3.called.clear()
         told = self.t3.look("1")
         self.assertEqual((told["state"]["end"], told["last"]), ({"is": "completed"}, True))
@@ -735,6 +736,7 @@ class Answers(unittest.TestCase):
         self.assertEqual(self.t3.ask("describe")["accounts"][0]["ready"], {"is": "yes"})
 
     def test_a_busy_t3_may_take_a_moment_before_it_takes_the_connection(self):
+        self.t3.clock.each_pause_takes(0.25)
         self.t3.connects_after(2)
         self.assertEqual(self.t3.ask("describe")["accounts"][0]["ready"], {"is": "yes"})
 
@@ -742,6 +744,7 @@ class Answers(unittest.TestCase):
         note = "t3/userdata/server-runtime.json"
         said = json.loads((self.t3.folder / note).read_text())
         self.t3.write(note, {**said, "pid": self.sleeper().pid})
+        self.t3.clock.each_pause_takes(1)
         why = self.t3.ask("describe")["accounts"][0]["ready"]["why"]
         self.assertIn("cannot be reached for sure", why)
         self.assertEqual(self.t3.called, [])
@@ -759,6 +762,7 @@ class Answers(unittest.TestCase):
             self.other(address, str(heard))
             return usual()
         self.t3.instead["t3_thread_read"] = taken
+        self.t3.clock.each_pause_takes(1)
         self.assertEqual(self.t3.look()["is"], "unseen")
         self.assertTrue(heard.exists(), "The plugin has to come by")
         self.assertNotIn("secret", heard.read_text())

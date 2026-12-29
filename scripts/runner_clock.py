@@ -12,12 +12,19 @@ class Clock:
         (folder / "due").mkdir(parents=True)
         self.file.touch()
         self.flags = ["--import", Path(__file__).with_suffix(".mjs").as_uri()]
-        self.env = {"PLAYED_CLOCK": str(folder), "PLAYED_FROM": str(int(time.time() * 1000)), "PLAYED_PAUSES": "1"}
+        self.env = {
+            "PLAYED_CLOCK": str(folder), "PLAYED_FROM": str(int(time.time() * 1000)), "PLAYED_PAUSES": "1", "PLAYED_LEAST": "0",
+        }
 
     def without_short_pauses(self):
         """From now on only longer pauses of the plugin move it. How many short ones it needs until something is there says only
         how busy the computer is."""
         self.env["PLAYED_PAUSES"] = "51"
+
+    def each_pause_takes(self, seconds):
+        """From now on a pause of the plugin moves it by at least so much. For a test in which the plugin looks again and again
+        until its time is over. With pauses of 20 ms that is hundreds of looks, which take a busy computer a minute."""
+        self.env["PLAYED_LEAST"] = str(round(seconds * 1000))
 
     def now(self):
         """In seconds, since the test began."""
