@@ -1,6 +1,6 @@
 # 021 · An agent designs with the owner
 
-The owner on 2026-12-27, in [issue 723](https://github.com/DrewRomanyk/Orchard/issues/723): "why isnt it easy to discover the thread to talk to that made the design? or again is that the task brief which is different than the design?" No workflow had an agent that designs, so there was no such thread. The plan was accepted on 2026-12-27 by the Lead of version 6, for the owner. This says what it has to do.
+The owner could not find a thread to talk to about a design, and could not tell a design from the brief of a task (old-723, 2026-12-27). No workflow had an agent that designs, so there was no such thread. The plan was accepted on 2026-12-27 by the Lead of version 6, for the owner. This says what it has to do.
 
 The first phase of a workflow can say [`designs`](../../contracts/pack/README.md). One agent then works in one conversation: it reads the brief and the repository, asks until both mean the same, and writes the design. A reviewer who did not write it reads it. The owner approves the design, and only then the next phase begins, with an agent of its own.
 
