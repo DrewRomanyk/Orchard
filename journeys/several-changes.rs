@@ -49,42 +49,13 @@ async fn without_lines(desk: &Desk) -> Result<()> {
         .foreign_keys(false)
         .pragma("legacy_alter_table", "ON");
     let mut one = options.connect().await?;
-    let views = ["task_results", "left_out_now"];
-    let mut old = Vec::new();
-    for view in views {
-        let made: String = sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE name=?")
-            .bind(view)
-            .fetch_one(&mut one)
-            .await?;
-        let before = made.replace("p.task, p.line,", "p.task,");
-        let before = before.replace(" AND l.line = p.line", "");
-        let before = before.replace("p.position, p.line FROM", "p.position FROM");
-        assert_ne!(before, made, "{view}");
-        old.push(format!("DROP VIEW {view}; {before};"));
-    }
-    let facts: String =
-        sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE name='phase_facts'")
-            .fetch_one(&mut one)
-            .await?;
-    let facts = (facts.replace("p.task, p.line,", "p.task,"))
-        .replace(".line IS p.line", ".designs = p.designs")
-        .replace("AND o.line = p.line ", "");
-    assert!(!facts.contains("line"), "{facts}");
     sqlx::raw_sql(&format!(
         "DROP TRIGGER a_step_builds_one_change; DROP TRIGGER a_pull_request_is_of_one_change;
-        DROP TRIGGER a_wish_is_for_one_change; DROP TRIGGER drafts_accepted;
-        DROP TRIGGER drafts_left_out; DROP TRIGGER drafts_insert;
-        DROP INDEX sent_once; DROP INDEX one_wish; DROP INDEX sendings_by_task;
-        {} DROP VIEW phase_facts; {facts};
-        CREATE UNIQUE INDEX sent_once ON sendings (space, task)
-            WHERE state <> 'set_aside' AND later IS NULL;
-        CREATE UNIQUE INDEX one_wish ON create_wishes (space, task) WHERE state = 'open';
+        DROP TRIGGER a_wish_is_for_one_change; DROP INDEX sendings_by_task; {}
         ALTER TABLE phases DROP COLUMN line; ALTER TABLE sendings DROP COLUMN line;
         ALTER TABLE create_wishes DROP COLUMN line; DROP TABLE lines;
-        CREATE TRIGGER drafts_accepted AFTER UPDATE OF decision ON results BEGIN
-            SELECT RAISE(ABORT, 'the old one is still there'); END;
         PRAGMA user_version = {};",
-        old.join(" "),
+        include_str!("one-change-each.sql"),
         orchard_store::VERSION - 1
     ))
     .execute(&mut one)

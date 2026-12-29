@@ -28,7 +28,6 @@ use crate::{
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
     limits::{AfterLimitView, LimitChoiceView, choices, view, views},
-    lines,
     optional::{self, OffStep, OptionalView},
     own_words::{Fate, note_fate, place},
     pauses::{self, For, PauseView},
@@ -1162,7 +1161,7 @@ impl Store {
         let open = summary.requests.iter().filter(|r| r.state == State::Open);
         let closes = open.map(|request| request.id.clone()).collect();
         let phases = phases(&mut tx, space, task).await?;
-        let line = lines::first(&mut tx, space, task).await?;
+        let line = crate::lines::first(&mut tx, space, task).await?;
         let line = line.as_deref().unwrap_or_default();
         let sending = sending(&mut tx, space, line).await?;
         let drafted_by = sqlx::query_scalar(
