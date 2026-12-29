@@ -1735,7 +1735,7 @@ async fn another_design_for_the_same_flag_begins_its_end_anew() -> Result<()> {
 #[tokio::test]
 async fn what_was_done_before_stays_done() -> Result<()> {
     let forget = "DROP TRIGGER flag_ends_update; DROP TRIGGER only_the_owner_deletes;
-        DROP TABLE flag_deletes; DROP TABLE flag_ends; PRAGMA user_version = 78;";
+        DROP TABLE flag_deletes; DROP TABLE flag_ends; PRAGMA user_version = 72;";
     let ends = async |shop: &Shop| -> Result<BTreeSet<String>> {
         let all = "SELECT rollout FROM flag_ends WHERE over IS NULL";
         let all: Vec<String> = sqlx::query_scalar(all).fetch_all(&shop.desk.raw).await?;
