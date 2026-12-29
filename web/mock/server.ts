@@ -189,6 +189,8 @@ export class Mock {
   /** The tasks whose waits were set here, so that the Host's rules say what follows. A test can also say it by hand. */
   readonly #planned = new Set<string>();
   #sessions = new Map<string, string>();
+  /** Of every session, also of those that are over. */
+  #began = new Map<string, number>();
   /** Those that the owner signed out of. */
   #signedOut = new Map<string, string>();
   /** Every change made, with the ID of what it created. */
@@ -1062,9 +1064,9 @@ export class Mock {
       const cookie = /(?:^|;\s*)orchard=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
       const given = req.headers["x-orchard-page-key"];
       const signedIn = cookie !== undefined && given !== undefined && this.#sessions.get(cookie) === given;
-      const session = { signedIn: true, owner: this.world.owner, ...(this.demo && { demo: true }) };
+      const session = { signedIn: true, owner: this.world.owner, ...(this.demo && { demo: true }), began: this.#began.get(cookie ?? "")! };
       if (url.pathname === "/api/session") {
-        if (method === "GET") return reply(200, signedIn ? session : { signedIn: false, ...(cookie !== undefined && given !== undefined && this.#signedOut.get(cookie) === given && { left: true, ...(this.demo && { demo: true }) }) });
+        if (method === "GET") return reply(200, signedIn ? session : { signedIn: false, ...(cookie !== undefined && given !== undefined && this.#signedOut.get(cookie) === given && { left: true, began: session.began, ...(this.demo && { demo: true }) }) });
         if (method === "DELETE") {
           if (!signedIn) throw new Refused("signed_out", "Sign in to Orchard first.");
           this.#sessions.delete(cookie!);
@@ -1079,7 +1081,8 @@ export class Mock {
         if (code !== this.code) throw new Refused("forbidden", "That code does not work. It may be used up or older than 10 minutes.");
         const [token, pageKey] = [randomUUID(), randomUUID()];
         this.#sessions.set(token, pageKey);
-        return reply(200, { ...session, pageKey }, { "set-cookie": `orchard=${token}; Path=/; HttpOnly; SameSite=Strict` });
+        this.#began.set(token, Math.max(Date.now(), ...[...this.#began.values()].map((one) => one + 1)));
+        return reply(200, { ...session, began: this.#began.get(token)!, pageKey }, { "set-cookie": `orchard=${token}; Path=/; HttpOnly; SameSite=Strict` });
       }
       if (!signedIn) throw new Refused("signed_out", "Your session ended. Sign in again.");
       if (url.pathname === "/api/events") return this.#open(req, res, cookie!);

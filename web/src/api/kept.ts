@@ -20,10 +20,11 @@ export interface Kept {
 export interface Whose { owner: string; demo: boolean }
 
 /**
- * In which session the owner wrote it. Words, what was chosen for them and the tap that sent them have the same `mark`, which is
- * a new one each time that somebody writes. Pages from before 2026-12-29 said neither.
+ * `began` is the number of the session in which the owner wrote it, as the Host gives it. Words, what was chosen for them and
+ * the tap that sent them have the same `mark`, which is a new one each time that somebody writes. Pages from before 2026-12-29
+ * said neither.
  */
-export interface Written { value: unknown; session?: string | undefined; mark?: string | undefined }
+export interface Written { value: unknown; began?: number | undefined; mark?: string | undefined }
 
 /** What the names of these texts begin with. */
 export const NEW_TASK = "new task";
@@ -72,14 +73,14 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
       if (kept?.owner === whose.owner && kept.value !== undefined) {
         if (has(key)) return [];
         last.set(name, { text: found, read: true });
-        return [[key, { value: kept.value, session: kept.session, mark: kept.mark }]];
+        return [[key, { value: kept.value, began: kept.began, mark: kept.mark }]];
       }
       remove(name);
       return [];
     })),
-    write: (whose, key, { value, session, mark }, over = false) => {
+    write: (whose, key, { value, began, mark }, over = false) => {
       const name = place(whose) + key;
-      const [now, next, known] = [there(name), JSON.stringify({ owner: whose.owner, value, session, mark }), last.get(name)];
+      const [now, next, known] = [there(name), JSON.stringify({ owner: whose.owner, value, began, mark }), last.get(name)];
       // From now on it is more than what this page read, also if this one does not get there.
       if (known) known.read = false;
       if (!over && now !== undefined && now !== known?.text) return;
@@ -96,8 +97,8 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
       last.delete(name);
     },
     forget: (whose, goes) => names(whose).filter((name) => {
-      const { value, session, mark } = parsed(there(name)) ?? {};
-      return goes({ value, session, mark });
+      const { value, began, mark } = parsed(there(name)) ?? {};
+      return goes({ value, began, mark });
     }).forEach(remove),
   };
 }

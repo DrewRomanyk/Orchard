@@ -459,10 +459,9 @@ fn visitor<D>(app: &App<D>, headers: &HeaderMap) -> Option<Visitor> {
     with_both(app, headers, |token, key| app.door.session(token, key))
 }
 
-/// Whether the owner signed out of the session that both halves belong to.
-pub fn has_left<D>(app: &App<D>, headers: &HeaderMap) -> bool {
-    let left = |token: &str, key: &str| app.door.was_left(token, key).then_some(());
-    with_both(app, headers, left).is_some()
+/// When the session began that both halves belong to, if the owner signed out of it.
+pub fn left<D>(app: &App<D>, headers: &HeaderMap) -> Option<i64> {
+    with_both(app, headers, |token, key| app.door.left(token, key))
 }
 
 fn with_both<D, T>(

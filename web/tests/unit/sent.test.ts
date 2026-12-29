@@ -1,3 +1,4 @@
+// Guards tap, data: what a tap sent takes only its own words along, and nothing that was written since
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Host } from "../../src/api/host.ts";

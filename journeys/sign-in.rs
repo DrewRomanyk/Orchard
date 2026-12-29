@@ -63,7 +63,9 @@ async fn the_owner_signs_in_acts_and_signs_out() {
     let owner = host.sign_in().await;
     let signed = host.signed(&owner);
     let session = host.ask("GET", "/api/session", &signed, "").await.json();
-    assert_eq!(session, json!({ "signedIn": true, "owner": "Drew" }));
+    let began = session["began"].as_i64().unwrap();
+    let said = json!({ "signedIn": true, "owner": "Drew", "began": began });
+    assert_eq!(session, said);
     let inbox = host.ask("GET", "/api/inbox", &signed, "").await;
     assert_eq!(
         (inbox.status, inbox.body.as_str()),
@@ -102,8 +104,8 @@ async fn the_owner_signs_in_acts_and_signs_out() {
     }
     assert_eq!(host.desk.done().len(), 2);
     // The answer to signing out can get lost. Whoever still has both halves hears what became of it.
-    let left = json!({ "signedIn": false, "left": true });
     let session = host.ask("GET", "/api/session", &signed, "").await;
+    let left = json!({ "signedIn": false, "left": true, "began": began });
     assert_eq!((session.status, session.json()), (200, left));
     for half in ["Cookie", PAGE_KEY] {
         let half = with(&signed, half, "");
@@ -263,7 +265,11 @@ async fn a_link_opened_while_signed_in_is_used_up_and_changes_nothing() {
     let body = json!({ "code": code }).to_string();
     let again = host.ask("POST", "/api/session", &signed, &body).await;
     assert_eq!((again.status, again.header("set-cookie")), (200, None));
-    assert_eq!(again.json(), json!({ "signedIn": true, "owner": "Drew" }));
+    let again = again.json();
+    let said = json!({ "signedIn": true, "owner": "Drew", "began": again["began"] });
+    assert_eq!(again, said);
+    let session = host.ask("GET", "/api/session", &signed, "").await;
+    assert_eq!(session.json(), said, "it is still the same session");
     assert_eq!(host.try_code(&code).await.status, 401);
     assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
 }
@@ -497,8 +503,10 @@ async fn a_demo_says_that_the_owner_signed_out_of_a_demo() {
     let signed = host.signed(&host.sign_in().await);
     host.ask("DELETE", "/api/session", &signed, "").await;
     let left = host.ask("GET", "/api/session", &signed, "").await;
-    let said = json!({ "signedIn": false, "left": true, "demo": true });
-    assert_eq!(left.json(), said);
+    let left = left.json();
+    let said = json!({ "signedIn": false, "left": true, "demo": true, "began": left["began"] });
+    assert_eq!(left, said);
+    assert!(left["began"].is_i64());
 }
 
 /// A browser sends the cookie to every port of a name, so the owner's side has a name of its own.

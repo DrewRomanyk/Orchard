@@ -114,15 +114,15 @@ test("signing out takes only the words", () => {
 test("words know in which session they were written last and what belongs to them, and what goes is asked of each", () => {
   const box = storage();
   const kept = keptIn(() => box);
-  kept.write(drew, "new task", { value: "First", session: "older", mark: "1" });
-  kept.write(drew, "answer q-1", { value: "At ten.", session: "older", mark: "2" });
-  kept.write({ ...drew, demo: true }, "new task", { value: "Tried", session: "older" });
-  kept.write(drew, "new task", { value: "First and more", session: "newer", mark: "3" });
+  kept.write(drew, "new task", { value: "First", began: 1, mark: "1" });
+  kept.write(drew, "answer q-1", { value: "At ten.", began: 1, mark: "2" });
+  kept.write({ ...drew, demo: true }, "new task", { value: "Tried", began: 1 });
+  kept.write(drew, "new task", { value: "First and more", began: 2, mark: "3" });
   box.setItem("orchard.words.1 new task in", '{"owner":"Drew","value":"prj-1"}');
-  const all = [{ value: "First and more", session: "newer", mark: "3" }, { value: "At ten.", session: "older", mark: "2" }, { value: "prj-1", session: undefined, mark: undefined }];
+  const all = [{ value: "First and more", began: 2, mark: "3" }, { value: "At ten.", began: 1, mark: "2" }, { value: "prj-1", began: undefined, mark: undefined }];
   assert.deepEqual([...kept.read(drew).values()], all);
   const asked: unknown[] = [];
-  kept.forget(drew, (one) => { asked.push(one); return one.session === "older"; });
+  kept.forget(drew, (one) => { asked.push(one); return one.began === 1; });
   assert.deepEqual(asked, all);
   assert.deepEqual([...box.all.keys()], ["orchard.words.1 new task", "orchard.demo-words.1 new task", "orchard.words.1 new task in"]);
 });

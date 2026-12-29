@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { inBrowser, keepIn } from "../../src/api/key.ts";
+import { inBrowser } from "../../src/api/key.ts";
 
 const KEY = "a".repeat(64);
 
@@ -51,34 +51,4 @@ test("a browser that refuses to store anything stops nothing", () => {
   inBrowser.write(KEY);
   inBrowser.drop(KEY);
   assert.deepEqual([inBrowser.read(), inBrowser.works()], [undefined, false]);
-});
-
-test("every page knows which sessions began before one, also from before it was there itself", () => {
-  const kept = storage();
-  const [one, two] = [keepIn(() => localStorage), keepIn(() => localStorage)];
-  kept.set("orchard.page-key", "earlier");
-  one.write("a");
-  one.write("b");
-  assert.deepEqual([one.upTo("earlier"), one.upTo("a"), one.upTo("b")], [["earlier"], ["earlier", "a"], ["earlier", "a", "b"]]);
-  assert.deepEqual([two.upTo("b"), two.knows("a"), two.knows("unknown")], [["b"], true, false], "it asked nothing yet");
-  two.read();
-  one.write("c");
-  assert.deepEqual(two.upTo("b"), ["earlier", "a", "b"], "nothing that began later");
-  for (let n = 0; n < 20; n++) one.write(`c${n}`);
-  assert.equal(kept.get("orchard.sessions")!.split(" ").length, 8);
-  assert.deepEqual([two.knows("c12"), two.knows("c11")], [true, false]);
-  one.drop("c19");
-  assert.equal(keepIn(() => localStorage).knows("c12"), true, "also while nobody is signed in");
-});
-
-test("a page knows its own sessions also if the browser had no room for them, or was emptied", () => {
-  const kept = storage();
-  kept.set("orchard.page-key", "a");
-  const page = keepIn(() => ({ ...localStorage, getItem: (name) => localStorage.getItem(name), setItem: () => { throw new DOMException("full", "QuotaExceededError"); } }));
-  page.read();
-  page.write("b");
-  assert.deepEqual([page.upTo("b"), page.knows("b")], [["a", "b"], true]);
-  kept.clear();
-  kept.set("orchard.page-key", "c");
-  assert.equal(page.knows("c"), true, "it is there now");
 });
