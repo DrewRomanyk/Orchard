@@ -1,6 +1,8 @@
 [
   {
+    "anew": true,
     "id": "t-1-2",
+    "merged": true,
     "name": "phone",
     "says": "goes on",
     "standsOn": "Quiet hours in the settings",
