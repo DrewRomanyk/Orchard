@@ -14,6 +14,11 @@ const group = async (page: Page, name: "Working" | "Waiting" | "Snoozed" | "Sett
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
 const dialog = (page: Page) => page.getByRole("dialog", { name: "Open this outside of Orchard?" });
 const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
+const pick = async (page: Page, trigger: ReturnType<Page["locator"]>, menu: RegExp, choice: string) => {
+  await trigger.click();
+  await tapRow(page.getByRole("menu", { name: menu }).getByRole("menuitemradio", { name: choice, exact: true }));
+  await expect(page.getByRole("menu", { name: menu })).toHaveCount(0);
+};
 
 test("the sidebar groups threads into Working, Waiting, Snoozed and Settled, folded with counts, and keeps what needs the owner visible", async ({ page, orchard }) => {
   const { threads } = orchard.mock;
@@ -119,14 +124,12 @@ test("every replaced dropdown uses Orchard's shared menu with the same choices, 
   await expect(page.locator("select, datalist")).toHaveCount(0);
 
   await form.getByRole("button", { name: "For: Everywhere" }).click();
-  await tapRow(page.getByRole("menuitemradio", { name: "Another repository…" }));
+  await tapRow(page.getByRole("menu", { name: /^For:/ }).getByRole("menuitemradio", { name: "Another repository…", exact: true }));
+  await expect(page.getByRole("menu", { name: /^For:/ })).toHaveCount(0);
   await form.getByRole("textbox", { name: "Repository" }).fill("github.example/orchard/orchard");
-  await form.getByRole("button", { name: /^Who may:/ }).click();
-  await tapRow(page.getByRole("menuitemradio", { name: "You and the Lead" }));
-  await form.getByRole("button", { name: "How: Not fixed" }).click();
-  await tapRow(page.getByRole("menuitemradio", { name: "As one commit" }));
-  await form.getByRole("button", { name: "Delete branch: Not fixed" }).click();
-  await tapRow(page.getByRole("menuitemradio", { name: "Yes" }));
+  await pick(page, form.getByRole("button", { name: /^Who may:/ }), /^Who may:/, "You and the Lead");
+  await pick(page, form.getByRole("button", { name: "How: Not fixed" }), /^How:/, "As one commit");
+  await pick(page, form.getByRole("button", { name: "Delete branch: Not fixed" }), /^Delete branch:/, "Yes");
   await expect(form.getByRole("region", { name: "What would change" })).toContainText("The Lead may do “Merge” for github.example/orchard/orchard");
   await audit(page);
   await form.getByRole("button", { name: "Save" }).click();
@@ -141,14 +144,11 @@ test("every replaced dropdown uses Orchard's shared menu with the same choices, 
 
   // Re-open the action for that repository, verify saved fixed values appear, and clear them back to Not fixed.
   await page.getByRole("link", { name: "Merge", exact: true }).click();
-  await form.getByRole("button", { name: "For: Everywhere" }).click();
-  await tapRow(page.getByRole("menuitemradio", { name: "github.example/orchard/orchard" }));
+  await pick(page, form.getByRole("button", { name: "For: Everywhere" }), /^For:/, "github.example/orchard/orchard");
   await expect(form.getByRole("button", { name: "How: As one commit" })).toBeVisible();
   await expect(form.getByRole("button", { name: "Delete branch: Yes" })).toBeVisible();
-  await form.getByRole("button", { name: "How: As one commit" }).click();
-  await tapRow(page.getByRole("menuitemradio", { name: "Not fixed" }));
-  await form.getByRole("button", { name: "Delete branch: Yes" }).click();
-  await tapRow(page.getByRole("menuitemradio", { name: "Not fixed" }));
+  await pick(page, form.getByRole("button", { name: "How: As one commit" }), /^How:/, "Not fixed");
+  await pick(page, form.getByRole("button", { name: "Delete branch: Yes" }), /^Delete branch:/, "Not fixed");
   await form.getByRole("button", { name: "Save" }).click();
   await expect.poll(() => orchard.sent().filter(({ path }) => path.endsWith("/override")).length).toBe(2);
   const cleared = JSON.parse((orchard.sent().findLast(({ path }) => path.endsWith("/override"))!.body as { text: string }).text) as {
@@ -160,8 +160,7 @@ test("every replaced dropdown uses Orchard's shared menu with the same choices, 
   await page.goto(`${orchard.url}#/tasks/t-pays?panel=artifact.t-pays.art-pull`);
   await page.getByText("What the task hears", { exact: true }).click();
   await expect(page.locator("select, datalist")).toHaveCount(0);
-  await page.getByRole("button", { name: "An automatic check failed: Ends a wait" }).click();
-  await tapRow(page.getByRole("menuitemradio", { name: "Only on this page" }));
+  await pick(page, page.getByRole("button", { name: "An automatic check failed: Ends a wait" }), /^An automatic check failed:/, "Only on this page");
   await audit(page);
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => orchard.sent().filter(({ path }) => path === "/api/links/link-pull").length).toBe(1);
