@@ -1,6 +1,9 @@
 //! Command lines and output of each tool. No tool is started here.
 #![cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 
+#[path = "common/written_program.rs"]
+mod written_program;
+
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -15,6 +18,7 @@ use orchard_runner::{
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use written_program::write_program;
 
 const TOKEN: &str = "a-secret-token";
 const DONE: Exit = Exit {
@@ -64,7 +68,6 @@ fn antigravity() -> Antigravity {
 }
 
 fn antigravity_of(name: &str, servers: &str, plugins: &str, settings: Option<&str>) -> Antigravity {
-    use std::os::unix::fs::PermissionsExt;
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let home = dir.join(format!("{name}-{}", std::process::id()));
     let config = home.join(".gemini/antigravity-cli");
@@ -80,10 +83,7 @@ fn antigravity_of(name: &str, servers: &str, plugins: &str, settings: Option<&st
              --version) echo 1.6.4 ;;\n'mcp list') echo '{servers}' ;;\n\
              'plugin list --json') echo '{plugins}' ;;\n*) exit 1 ;;\nesac\n"
         );
-        let new = home.join(format!("agy-{:?}", std::thread::current().id()));
-        fs::write(&new, text).unwrap();
-        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(&new, &program).unwrap();
+        write_program(&program, &text);
     }
     Antigravity { program, home }
 }
@@ -2013,15 +2013,9 @@ fn program(dir: &TempDir, rest: &str) -> PathBuf {
 
 /// A program that answers `--version`, and everything else as `rest` says.
 fn bare_program(dir: &TempDir, rest: &str) -> PathBuf {
-    let [text, new, program] = ["text", "new", "tool"].map(|name| dir.path().join(name));
+    let program = dir.path().join("tool");
     let script = format!("#!/bin/sh\n[ \"$*\" = --version ] && exec echo 1.2.3\n{rest}\n");
-    fs::write(&text, script).unwrap();
-    // A program cannot start while it is open for writing. If this test wrote it itself, a program
-    // that another test starts at that moment could hold it open.
-    let mut install = std::process::Command::new("/usr/bin/install");
-    let done = install.args(["-m", "755"]).args([&text, &new]).status();
-    assert!(done.unwrap().success());
-    fs::rename(&new, &program).unwrap();
+    write_program(&program, &script);
     program
 }
 
