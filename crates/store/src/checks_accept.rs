@@ -3,7 +3,7 @@
 //! in the step that stores the acceptance. It starts nothing. The next step starts by the same yes.
 
 use orchard_core::{
-    accept::{Checks, Seen, Step, checks_may_accept, doubts_of_checks},
+    accept::{Seen, Step, checks_may_accept, doubts_of_checks},
     needs_person::Action,
     phase::Status,
     touched::Touched,
@@ -19,7 +19,7 @@ use crate::{
     needs_person::{About, held},
     results::{Decided, Proposal},
     tries::goes_back,
-    values::{PhaseFacts, json},
+    values::json,
     who_accepts::in_force,
 };
 
