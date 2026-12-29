@@ -1881,7 +1881,7 @@ async fn a_right_rests_where_pushing_or_opening_needs_a_person() -> Result<()> {
             .due(&free.task)
             .await?
             .expect("the owner has to hear it");
-        let says = of.needs.as_ref().expect("it needs a person").says();
+        let says = of.needs.clone().expect("it needs a person");
         assert!(
             says.contains("always needs a person in “Orchard”"),
             "{says}"
@@ -2040,7 +2040,7 @@ async fn a_draft_rests_where_pushing_or_opening_needs_a_person() -> Result<()> {
         office.hands_in(open, "two").await?;
         for (task, files, onto) in [(chosen, "one", None), (open, "two", Some(7))] {
             let of = office.due(task).await?.expect("the task has to say it");
-            let says = of.needs.as_ref().expect("it needs a person").says();
+            let says = of.needs.clone().expect("it needs a person");
             assert!(says.contains("“Careful”"), "{how}: {says}");
             let new = a_draft(&of.result, files, onto);
             let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
@@ -2068,7 +2068,10 @@ async fn a_draft_rests_where_pushing_or_opening_needs_a_person() -> Result<()> {
             assert_eq!(office.due(task).await?, None, "{how}");
         }
         let of = office.due(missed).await?.expect("the task has to say it");
-        assert!(of.needs.is_some(), "{how}: nobody let it go");
+        // That setting is over, so its name would lead nowhere.
+        let says = of.needs.as_ref().expect("nobody let it go");
+        assert!(!says.contains("“Careful”"), "{how}: {says}");
+        assert!(says.contains("stays with you"), "{how}: {says}");
         let new = a_draft(&of.result, "one", None);
         let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
         assert_eq!(sent.await?, None, "{how}");

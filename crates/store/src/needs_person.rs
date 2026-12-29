@@ -140,35 +140,6 @@ async fn holders(
     Ok(all)
 }
 
-/// The setting with this number, also one that ended.
-pub(crate) async fn numbered(
-    tx: &mut SqliteConnection,
-    space: &str,
-    number: i64,
-) -> Result<Option<NeedsPerson>> {
-    let action: Option<String> =
-        sqlx::query_scalar("SELECT action FROM needs_person WHERE space=? AND number=?")
-            .bind(space)
-            .bind(number)
-            .fetch_optional(&mut *tx)
-            .await?;
-    let Some(action) = action else {
-        return Ok(None);
-    };
-    let row = sqlx::query_as::<_, Row>(
-        "SELECT n.number, n.project, n.initiative, coalesce(i.name, j.name, ''), n.at, n.by
-        FROM needs_person n
-        LEFT JOIN projects j ON j.space=n.space AND j.id=n.project
-        LEFT JOIN initiatives i ON i.space=n.space AND i.id=n.initiative
-        WHERE n.space=? AND n.number=?",
-    )
-    .bind(space)
-    .bind(number)
-    .fetch_one(tx)
-    .await?;
-    named(&action).map(|action| Some(read(action, row)))
-}
-
 fn named(action: &str) -> Result<Action> {
     let unknown = || Error::Decode(format!("nobody knows the action {action}").into());
     Action::named(action).ok_or_else(unknown)
