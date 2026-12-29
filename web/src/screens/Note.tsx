@@ -3,8 +3,8 @@ import type { Note as NoteBody, Phase, Task } from "../api/types.ts";
 import { Textarea } from "../components/textarea.tsx";
 import { Act, Field, OldWords } from "../ui/parts.tsx";
 import { useOnlyWaits } from "../talk/Ways.tsx";
-import { useShown } from "../ui/shown.ts";
-import { useChange, useWords } from "../ui/use.ts";
+import { useNothingShown, useShown, type Shown } from "../ui/shown.ts";
+import { useChange, useSent, useWords } from "../ui/use.ts";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
 import { Outdates } from "./Question.tsx";
 
@@ -14,7 +14,10 @@ export const takesNotes = (phase: Phase, task: Task) => task.stage !== "dropped"
 /** Of the words, wherever the owner writes them, and of the way that they chose for them. */
 export const noteKey = (phase: Phase) => `note ${phase.id}`;
 
-/** The words of a note, what a tap rests on, and the tap. It `reaches` nobody without an approved design. */
+/**
+ * The words of a note, what a tap rests on, and the tap. It `reaches` nobody without an approved design. While nobody knows
+ * whether it arrived, the same words go out as they did, whoever works there by now: for another worker it would be a second note.
+ */
 export function useNote(phase: Phase, task: Task) {
   const design = approved(task);
   const outdates = undecided(phase);
@@ -22,8 +25,13 @@ export function useNote(phase: Phase, task: Task) {
   const key = noteKey(phase);
   const [words, set] = useWords(key, `${design?.number}`);
   const change = useChange(`phase ${phase.id}`, true);
-  const shown = useShown(design && { design, receiver, outdates }, { design: designChanged, receiver: workerChanged, outdates: "the result that waits for you" });
-  const send = (was: NonNullable<typeof shown.facts>, focus?: string) => void change.send<Task, NoteBody>(paths.phase(phase.id) + "/notes", {
+  const path = `${paths.phase(phase.id)}/notes`;
+  const sent = useSent<NoteBody>(path);
+  const again = sent?.text === words.text.trim() ? sent : undefined;
+  const nothing = useNothingShown();
+  const now = useShown(design && { design, receiver, outdates }, { design: designChanged, receiver: workerChanged, outdates: "the result that waits for you" });
+  const shown: Shown<NonNullable<typeof now.facts> | { again: typeof again & object }> = again ? { ...nothing, facts: { again } } : now;
+  const send = (was: NonNullable<typeof shown.facts>, focus?: string) => void change.send<Task, NoteBody>(path, "again" in was ? was.again : {
     text: words.text.trim(), publication: was.design.number, ...was.receiver, ...(was.outdates ? { outdates: was.outdates.id } : {}),
   }, { say: "Note left for the worker", shows: paths.read.task(task.id), sent: key, ...(focus !== undefined && { focus }) });
   return { words, set, receiver, outdates, change, shown, send, reaches: design !== undefined };
