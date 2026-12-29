@@ -8,11 +8,12 @@ import { tmpdir } from "node:os";
 import { join as path, matchesGlob } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share, WEIGHTS } from "../divide.mjs";
+import { PARTS, isDivided, kindOf, readPart, secondsOfPage, secondsOfStep, share, WEIGHTS } from "../divide.mjs";
 import { divisionOf, MANY, MOST, ofACheck, ofAMatrix } from "../places.mjs";
 import { TRUNK } from "../trunk.mjs";
 import { AT_GITHUB, coveredBy, hasRepeated, WHOLES } from "../what-ran.mjs";
-import { forCheck, gaps, PAGE, partsOf, result } from "./parts.mjs";
+import { latest } from "./weights.mjs";
+import { DIVISIONS, forCheck, gaps, PAGE, partsOf, result } from "./parts.mjs";
 
 const SHA = "a".repeat(40), OLD = "b".repeat(40);
 const NAMES = ["Web: build the page", "Repository", "Format", "Rust: build the tests", "Rust: the nearest tests and the guards", "Browser: test:browser, the guards", "Browser: test:host",
@@ -29,7 +30,7 @@ function good(its = plan) {
     const part = readPart(text), names = NAMES.filter(name => kindOf(name) === part.kind && (part.at === 1 || isDivided(name)));
     return { commit: SHA, since: OLD, part: text, what: "the quick check", everyStep: NAMES, guarded: its.guarded, leftOut: ["Contracts"], isStopped: false, late: [], repeated: { all: ["a", "b"], missed: [] },
       steps: names.map((name) => {
-        const all = isDivided(name) ? TESTS : undefined, ran = all && share(all, part, { keyOf: one => one, secondsOf: () => 1 });
+        const all = isDivided(name) ? TESTS : undefined, ran = all && share(all, part, { keyOf: one => one, secondsOf: () => 1 }).flatMap(key => Array(name === AGAIN ? 5 : 1).fill(key));
         return { name, is: "pass", took: "   1.0 s", command: "x", said: all ? said.rust(ran.length) : said.other, isRepeat: name === AGAIN, ...(all && { share: { all, ran, late: [], untried: [] } }) };
       }) };
   });
@@ -100,7 +101,8 @@ test("a step without a result is no pass, whatever a part calls it", () => {
 
 test("a test that the split left out is found and named", () => {
   for (const name of [RUST, PAGES, AGAIN]) {
-    const told = good(), step = stepOf(told, told.find(one => one.steps.some(step => step.name === name)).part, name), lost = step.share.ran.shift();
+    const told = good(), step = stepOf(told, told.find(one => one.steps.some(step => step.name === name)).part, name), lost = step.share.ran[0];
+    step.share.ran = step.share.ran.filter(key => key !== lost);
     const { state, title } = end(told);
     assert.equal(state, "error", name);
     assert(title.includes("no part ran 1 of 10 tests of") && gaps({ plan, told, commit: SHA })[0].endsWith(lost), title);
@@ -118,7 +120,8 @@ test("parts that do not agree on what there is to run have no result", () => {
 test("only a repeat may lack time, and then the result says so", () => {
   for (const [name, state] of [[RUST, "error"], [AGAIN, "success"]]) {
     const told = good(), { share } = stepOf(told, "rust:1/3", name);
-    share.late.push(share.ran.pop());
+    share.late.push(share.ran[0]);
+    share.ran = share.ran.filter(key => key !== share.late[0]);
     told[0].repeated = { all: ["a", "b"], missed: ["b"] };
     const ended = end(told);
     assert.equal(ended.state, state, name);
@@ -202,13 +205,14 @@ test("a check goes into more parts where there are many places, and the tests wi
   assert.deepEqual([count, many, most].map(count => count("Browser: test:host").behind.length), [1, 1, 3]);
   // Without so much of Rust more computers take the pages.
   const pages = count => [[], ["Browser: test:host"], [RUST], [RUST, "Browser: test:host", "Browser: test:host, 10 times"]].map(names => count("Browser: test:panel", PAGES, ...names).alone.length);
-  assert.deepEqual([count, many, most].map(pages), [[5, 5, 5, 3], [5, 5, 5, 4], [6, 6, 6, 6]]);
+  assert.deepEqual([count, many, most].map(pages), [[6, 6, 6, 4], [6, 6, 6, 5], [7, 7, 7, 7]]);
   const whole = [many, most].map(count => count(RUST, AGAIN, "Browser: test:host", "Browser: test:host, 10 times", "Browser: test:browser", PAGES, "Browser: test:browser, 10 times"));
   assert.deepEqual(whole.map(({ behind, alone }) => [behind.length, alone.length]), [[10, 4], [13, 6]]);
   // The seconds of all of Rust, as the weights have them.
   const all = Object.values(WEIGHTS.programs).reduce((sum, one) => sum + one, 0), rust = division => partsOf({ division, steps: [{ name: RUST, kind: "rust", seconds: all }] }).behind.length;
   assert.deepEqual(["few", "many", "most"].map(rust), [5, 8, 10]);
-  assert.deepEqual(count("Browser: test:panel").alone, ["pages"], "nothing in it can be divided");
+  assert.deepEqual(count("Browser: test:panel", "Browser: test:panel, 10 times").alone, ["panel"], "the panel runs alone, including repeats");
+  assert.equal(kindOf("Browser: test:panel --grep @mac"), "pages");
   const steps = [{ name: PAGES, kind: "pages", seconds: 99_999 }];
   assert.deepEqual(["few", "many", "most"].map(division => [false, true].map(othersWait => partsOf({ steps, othersWait, division }).alone.length)), [[5, 3], [5, 4], [6, 6]], "a check that waits goes before the others");
   for (const division of ["", "all", "toString", null]) assert.throws(() => partsOf({ steps, division }), /Nobody knows a division/);
@@ -216,7 +220,7 @@ test("a check goes into more parts where there are many places, and the tests wi
 });
 
 test("a check can have no more jobs at once than places.mjs says", () => {
-  const names = ["Rust: the tests", "Browser: test:host", "Browser: test:host, 10 times", "Rust: Orchard as a service", "Browser: test:browser", "Format", "Contracts", "Repository"];
+  const names = ["Rust: the tests", "Browser: test:host", "Browser: test:host, 10 times", "Rust: Orchard as a service", "Browser: test:browser", "Browser: test:panel", "Format", "Contracts", "Repository"];
   // The build ends before those behind it begin.
   const count = (places) => {
     const { behind, alone } = partsOf({ division: divisionOf(places), steps: names.map(name => ({ name, kind: kindOf(name), seconds: 99_999 })) });
@@ -392,7 +396,12 @@ test("a run that is started again counts nothing that an earlier attempt of it s
     assert.equal(kept(attempt).filter(isRead).length, 4, "all that its own parts say");
     assert.deepEqual(others.flatMap(kept).filter(one => isRead(one) || one === said(built, attempt)), []);
   }
-  assert.equal(all.length, 10);
+  assert.equal(all.length, 12);
+  for (const job of ["alone", "behind"]) {
+    const steps = stepsOf(job), index = name => steps.findIndex(step => step.includes(anchored[name].trimEnd()));
+    assert(index("weights") >= 0 && index("weights") < index("run"));
+    assert.deepEqual(names(anchored.weights), ["told-${{ github.run_attempt }}-plan"]);
+  }
   assert.equal(stepsOf("chance").filter(step => names(step).includes(wanted)).length, 1);
   // Then the plan of the first attempt is not there either, and the check has no result.
   assert.match(asJob("join", { event: pullOf(OWN), told: good(), its: null }).said, /^No result: nobody planned this check\. If only some jobs were started again, start all of them\.$/m);
@@ -813,5 +822,85 @@ test("ready.sh changes no computer that stays", () => {
   for (const is of [{}, { RUNNER_ENVIRONMENT: "self-hosted" }]) {
     const { status, stdout } = spawnSync("bash", [fileURLToPath(new URL("ready.sh", import.meta.url)), "room"], { env: { ...env, ...is, PATH: "/usr/bin:/bin" }, encoding: "utf8" });
     assert.deepEqual([status, /^Only a computer that GitHub throws away/.test(stdout)], [1, true]);
+  }
+});
+
+test("every division plays every test once, also after a rename", () => {
+  const keys = ["a", "b", "c", "d", "e", "f", "renamed"];
+  const seconds = { a: 90, b: 15, c: 7, d: 10, e: 6, f: 5 };
+  const by = { keyOf: key => key, secondsOf: key => seconds[key] ?? 1, alone: key => "bcde".includes(key) };
+  const split = of => Array.from({ length: of }, (_, i) => share(i % 2 ? keys : keys.toReversed(), { at: i + 1, of }, by).sort());
+  // The two demo queues take 15 + 6 and 10 + 7. Then the 90 goes where there are 17.
+  assert.deepEqual(split(2), [["b", "e", "f", "renamed"], ["a", "c", "d"]]);
+  for (const division of Object.keys(DIVISIONS)) {
+    for (const name of [RUST, PAGES, "Browser: test:host"]) {
+      const kind = kindOf(name);
+      for (let of = 1; of <= Math.max(DIVISIONS[division][kind].most, kind === "pages" ? 5 : 1); of++) {
+        const groups = kind === "rust" ? split(of) : Array.from({ length: of }, (_, i) => share(i % 2 ? keys : keys.toReversed(), { at: i + 1, of }, { ...by, alone: undefined }));
+        assert.deepEqual(groups.flat().sort(), keys);
+      }
+    }
+  }
+});
+
+test("the last successful whole check gives all parts the same times and no instructions", () => {
+  const key = "[phone] web/tests/browser/a.spec.ts › title", rust = "journeys/test.rs a_demo";
+  const its = { ...plan, since: SHA, guarded: [] }, told = good(its).map(one => ({ ...one, since: SHA, what: "the whole", failures: [], unnamed: [] }));
+  stepOf(told, "pages", PAGES).share.times = { [key]: 0, [rust]: 12, bad: "skip", negative: -2 };
+  const joined = asJob("join", { event: PUSH, told, its });
+  assert.equal(joined.status, 0, joined.said);
+  const branch = good();
+  stepOf(branch, "pages", PAGES).share.times = { [key]: 9 };
+  assert.doesNotMatch(asJob("join", { event: pullOf(OWN), told: branch }).said, /^Seconds: /m);
+  const run = { id: 12, head_sha: SHA, event: "push", head_branch: TRUNK, conclusion: "success" };
+  const result = { id: 33, head_sha: SHA, name: "Result", conclusion: "success" };
+  const read = (one = run, job = result) => latest(([, url]) => {
+    if (url.endsWith("jobs/33/logs")) return joined.said.split("\n").map(line => "time " + line).join("\n");
+    if (url.includes("/runs/12/jobs?")) return JSON.stringify({ jobs: [job] });
+    assert(url.endsWith(`/workflows/github.yml/runs?branch=${TRUNK}&event=push&status=success&per_page=1`));
+    return JSON.stringify({ workflow_runs: [one] });
+  });
+  const weights = read();
+  assert.deepEqual(weights, { [key]: 0.01, [rust]: 12 });
+  for (const wrong of [{ event: "pull_request" }, { head_branch: "other" }, { conclusion: "failure" }]) assert.deepEqual(read({ ...run, ...wrong }), {});
+  for (const wrong of [{ head_sha: OLD }, { name: "pages" }, { conclusion: "failure" }]) assert.deepEqual(read(run, { ...result, ...wrong }), {});
+  assert.equal(stepsOf("plan").filter(one => one.includes("scripts/github/weights.mjs") && one.includes("GH_TOKEN:")).length, 1);
+  assert(anchored.weights.includes("startsWith(matrix.part, 'rust') || startsWith(matrix.part, 'host') || startsWith(matrix.part, 'pages')"));
+  const [known] = Object.keys(WEIGHTS.pages);
+  assert.deepEqual([secondsOfPage(key, weights), secondsOfPage(known, {}), secondsOfPage(known, { [known]: 9 }), secondsOfPage(key + " new", weights)], [0.01, WEIGHTS.pages[known], 9, 1]);
+  const folder = mkdtempSync(path(tmpdir(), "weights-"));
+  try {
+    const script = fileURLToPath(new URL("weights.mjs", import.meta.url));
+    const ran = spawnSync(process.execPath, [script], { env: { PATH: folder, RUNNER_TEMP: folder } });
+    assert.equal(ran.status, 0);
+    assert.deepEqual(JSON.parse(readFileSync(path(folder, "told", "weights"), "utf8")), {});
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+});
+
+test("another copy never counts for a missing one, within a step or across parts", () => {
+  for (const kind of ["pages", "host", "rust"]) {
+    const name = kind === "rust" ? AGAIN : `Browser: test:${kind === "host" ? "host" : "browser"}, 10 times`;
+    const its = { ...plan, steps: [{ name, kind, seconds: 10_000 }] };
+    const parts = Object.values(partsOf(its)).flat();
+    const reports = parts.map((part, i) => {
+      const mine = TESTS.filter((_, at) => at % parts.length === i);
+      const share = { all: TESTS, ran: mine.flatMap(key => Array(kind === "rust" ? 5 : 10).fill(key)), late: [], untried: [] };
+      return { ...good()[0], part, everyStep: [name], steps: [{ name, share, is: "pass", isRepeat: true }] };
+    });
+    const check = () => gaps({ plan: its, told: reports, commit: SHA });
+    assert.deepEqual(check(), []);
+    for (const step of reports.map(report => report.steps[0])) step.share.all = [...TESTS, TESTS[0]];
+    assert.match(check()[0], /twice/);
+    for (const step of reports.map(report => report.steps[0])) step.share.all = TESTS;
+    const ran = reports[0].steps[0].share.ran;
+    ran.push("foreign");
+    assert.match(check()[0], /outside the list/);
+    ran.pop();
+    ran.push(reports[1].steps[0].share.ran[0]);
+    assert.match(check()[0], /how often/);
+    ran.shift();
+    assert(check().length > 0);
   }
 });

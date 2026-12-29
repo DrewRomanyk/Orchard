@@ -1068,7 +1068,7 @@ test("the parts of all of trunk run together exactly what one computer runs, and
     assert.deepEqual([planned.status, planned.began.filter(Boolean), plan.since, plan.guarded], [0, [], head(), []], planned.said);
     for (const one of plan.steps) one.seconds = one.kind === "rust" ? 2000 : one.name === "Browser: test:browser" ? 1000 : 0;
     const parts = Object.values(partsOf(plan)).flat(), began = [];
-    assert.deepEqual(parts, ["build", "host", "rust:1/2", "rust:2/2", "service", "pages:1/2", "pages:2/2", "small", "lint", "plugins"]);
+    assert.deepEqual(parts, ["build", "host", "rust:1/2", "rust:2/2", "service", "pages:1/2", "pages:2/2", "small", "lint", "plugins", "panel"]);
     const told = parts.map((part) => {
       const its = partOf(part);
       assert.equal(its.status, 0, its.said);
@@ -1116,8 +1116,10 @@ test("the parts of all of trunk run together exactly what one computer runs, and
     }
     assert.match(ofRust.began.find(line => line.includes(" --limit ")), / --times 6 .* --built \S+\/target\/check\/built\.json /, "nobody builds there");
     // The stand-in for Playwright reports only some of the tests, and a real one all of its share.
-    const ranOf = part => part.steps.find(step => step.name === "Browser: test:browser").share.ran;
-    ranOf(pages.told).push(...ranOf(told.find(one => one.part === pages.told.part)));
+    const shareOf = part => part.steps.find(step => step.name === "Browser: test:browser").share;
+    const extra = shareOf(pages.told).ran;
+    for (const part of [pages.told, ...told.filter(one => one.part.startsWith("pages"))]) shareOf(part).all.push(...extra);
+    extra.push(...shareOf(told.find(one => one.part === pages.told.part)).ran);
     const red = part => told.map(one => one.part === part.told.part ? part.told : one);
     assert.match(result({ plan, told: red(pages), commit: head(), seconds: 1, what: "the whole" }).title, /^Red by chance only: 1 test passed in all tries$/);
   } finally {
@@ -1128,5 +1130,31 @@ test("the parts of all of trunk run together exactly what one computer runs, and
 test("a part belongs to a check with the pages or to the Mac's part, and says what it ran", () => {
   for (const args of [["--part", "small"], ["--browser", "--part", "small"], ["--changed", "HEAD", "--browser", "--part", "small", "--tell", "x"], ["--changed", "HEAD", "--browser", "--plan", "x"], ["--quick", "HEAD", "--part", "small"], ["--quick", "HEAD", "--browser", "--part", "small"], ["--quick", "HEAD", "--browser", "--tell", "x"], ["--quick", "HEAD", "--browser", "--plan", "x", "--part", "small", "--tell", "y"]]) {
     assert.equal(list("linux", ...args).status, 2, args.join(" "));
+  }
+});
+
+test("page and Host tests follow the common times even when local times and worker counts disagree", () => {
+  const weights = root + "-weights", tell = root + "-told";
+  try {
+    for (const [folder, part, file] of [["browser", "pages", "artifacts"], ["host", "host", "thread"]]) {
+      const lists = ["a", "b", "c", "d"].map((title, i) => ({ title, line: i + 1, file: `tests/${folder}/${file}.spec.ts`, project: "desktop" }));
+      const key = ({ file, title }) => `[desktop] web/${file} › ${title}`;
+      for (const path of everything().filter(path => path.startsWith(`web/tests/${folder}/`) && path.endsWith(".spec.ts"))) {
+        if (path !== "web/" + lists[0].file) lists.push({ title: "other", line: 1, file: path.slice(4), project: "desktop" });
+      }
+      writeFileSync(weights, JSON.stringify({ [key(lists[3])]: 1000 }));
+      const ran = [1, 2].map(at => {
+        const more = { PROCESSORS: String(at * 4), lists, ORCHARD_WEIGHTS: weights, times: { "quick.json": { pages: { [key(lists[1])]: at * 1000 } } } };
+        const its = runWith(more, [], "--part", `${part}:${at}/2`, "--tell", tell);
+        const step = JSON.parse(readFileSync(tell, "utf8")).steps.find(one => one.name === `Browser: test:${folder}`);
+        assert.equal(its.status, 0, its.said);
+        assert.deepEqual(step.share.times, Object.fromEntries(step.share.ran.map(key => [key, 1])));
+        return step.share.ran;
+      });
+      assert.deepEqual(ran[0], [key(lists[3])]);
+      assert.deepEqual(ran.flat().sort(), lists.map(key).sort());
+    }
+  } finally {
+    for (const file of [weights, tell]) rmSync(file, { force: true });
   }
 });

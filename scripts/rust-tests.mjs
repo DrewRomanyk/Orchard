@@ -23,7 +23,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { UNTIMED } from "./budget.mjs";
-import { readPart, secondsOfRust, share } from "./divide.mjs";
+import { readPart, secondsOfRust, share, sharedTimes } from "./divide.mjs";
 import { chosenOf } from "./on-a-mac.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -119,15 +119,20 @@ const empty = programs.filter(one => one.tests.length === 0 && which.includes(on
 for (const { name } of empty) console.log(`Not tried: ${name} has no test that runs on this computer by itself.`);
 /** Each test once, by the file of its program, because two crates can have a program of the same name. */
 const all = programs.flatMap(program => program.tests.map(name => ({ program, name, is: `${program.name} ${name}`, key: `${program.source} ${name}` })));
-const mine = flags.part ? share(all, readPart(`rust:${flags.part}`), { keyOf: one => one.key, secondsOf: one => secondsOfRust(one.is) }) : all;
+// Each fills up to four demos with work, which is more than a computer can do for several of these beside the others.
+const isDemo = ({ name }) => /(^|_)demo(_|$)/.test(name);
+const weights = flags.part ? sharedTimes() : {};
+const weightOf = one => weights[one.key] ?? secondsOfRust(one.is);
+const mine = flags.part ? share(all, readPart(`rust:${flags.part}`), { keyOf: one => one.key, secondsOf: weightOf, alone: isDemo }) : all;
 const tests = mine.flatMap(one => Array.from({ length: times }, () => ({ ...one })));
 const rankOf = ({ program, name }) => flags.only.findIndex((one) => {
   const [source, chosen] = one.split(" ");
   return source === program.source && (!chosen || fits(name, chosen));
 });
 if (end !== undefined) for (const test of tests) test.rank = rankOf(test);
-// One that nobody has timed yet can be long.
-tests.sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0) || (before[b.is] ?? Infinity) - (before[a.is] ?? Infinity) || 0);
+// One that nobody has timed yet can be long. A computer that has timed none, such as each of GitHub's, goes by the shared weights.
+const isNew = Object.keys(before).length === 0, lasts = one => before[one.is] ?? (isNew ? weightOf(one) : Infinity);
+tests.sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0) || lasts(b) - lasts(a) || 0);
 
 const from = performance.now();
 const waiting = [...tests], running = new Map();
@@ -149,8 +154,6 @@ for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     setTimeout(() => signal("SIGKILL"), 2000).unref();
   });
 }
-// Each fills up to four demos with work, which is more than a computer can do for several of these beside the others.
-const isDemo = ({ name }) => /(^|_)demo(_|$)/.test(name);
 const begun = new Set();
 /** Whether there is time for it as often as it has to run. Once it began, it also runs the other times. */
 const hasTime = ({ is, rank }) => end === undefined || rank < flags.always || begun.has(is) || Date.now() + (before[is] ?? UNTIMED.rust) * 1000 * Math.ceil(times / atOnce) <= end;
@@ -237,8 +240,15 @@ if (flags.write) {
     wrong: failed.filter(test => test.program === program).length,
     failed: [...new Set(failed.filter(test => test.program === program).map(test => test.name))],
   }]));
+  const share = flags.part ? {
+    all: all.map(one => one.key).sort(),
+    ran: ran.filter(test => !test.isCut).map(test => test.key),
+    late: late.map(test => test.key),
+    untried: [...new Set(ran.filter(test => test.passed && /Not tried: /.test(test.said)).map(test => test.is))],
+    ...(times === 1 && ran.length > 0 && { times: Object.fromEntries(ran.map(test => [test.key, Number(test.took.toFixed(2))])) }),
+  } : undefined;
   // Without `isWhole` nobody can say of those that did not fail that they passed.
-  writeFileSync(flags.write, JSON.stringify({ isWhole: !stopped && missing.length === 0, files, ...(flags.part && { share: { all: all.map(one => one.key), ran: [...new Set(ran.filter(test => !test.isCut).map(test => test.key))], late: late.map(test => test.key), untried: [...new Set(ran.filter(test => test.passed && /Not tried: /.test(test.said)).map(test => test.is))] } }), ...(end !== undefined && { late: late.map(({ program, name, rank }) => ({ source: program.source, name, rank })), untried: untried.map(({ source, name }) => ({ source, name })) }) }));
+  writeFileSync(flags.write, JSON.stringify({ isWhole: !stopped && missing.length === 0, files, share, ...(end !== undefined && { late: late.map(({ program, name, rank }) => ({ source: program.source, name, rank })), untried: untried.map(({ source, name }) => ({ source, name })) }) }));
 }
 
 if (!stopped) {
