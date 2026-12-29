@@ -1006,6 +1006,19 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
     change
         .rests_as(Merging::Unchecked, "of another change")
         .await?;
+    // If its source has the checks, neither a review of the other change nor the owner's yes to that is one.
+    change.kind = kind();
+    let unread = but(its, "approvals", Some(Value::Number(0.0)));
+    change.reads(&unread).await?;
+    change
+        .rests_as(Merging::Unreviewed, "a review of another change")
+        .await?;
+    let by_owner = "UPDATE phases SET review=0; UPDATE result_decisions
+        SET role='owner', permission='own_tap', setting=NULL, generation=NULL";
+    change.sql(by_owner).await?;
+    change
+        .rests_as(Merging::Unreviewed, "a yes to another change")
+        .await?;
     says(&change, "'findings'", &format!("NOT IN {of_other}")).await?;
     change
         .rests_as(Merging::Opposed, "a no of another change")
