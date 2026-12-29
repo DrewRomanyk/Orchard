@@ -122,6 +122,16 @@ let went = -Infinity;
 /** For whatever holds buttons and goes as one, such as the bar at the bottom. Call it while the page draws that. */
 export const goes = () => { if (!owns) went = performance.now(); };
 
+/** Each button that sends, by what looks where it stands. What that gives looks once more and lets it rest if it moved. */
+const standing = new Set<() => () => void>();
+
+/** For whatever moves the page without news of the Host, such as a panel that gets another height. `draws` has to draw it at once. */
+export function shifts(draws: () => void): void {
+  const looks = [...standing].map((look) => look());
+  draws();
+  for (const again of looks) again();
+}
+
 /** It stands at the button itself, so that nothing is drawn again for it, and the tests can wait as a person does. */
 const rests = (el: HTMLElement) => {
   el.dataset.moved = "";
@@ -146,9 +156,24 @@ export function useMoved(button: RefObject<HTMLElement | null>): Meant {
     clearTimeout(rest.current);
     rest.current = rests(el);
   });
+  const stands = useRef(() => {
+    const was = button.current && standOf(button.current);
+    return () => {
+      const now = was && button.current && standOf(button.current);
+      // However little it is: many small steps lead as far as a large one. And the owner cannot scroll meanwhile, but a page that gets shorter does so by itself.
+      if (!now || was.says === now.says && was.x === now.x && was.y === now.y) return;
+      clearTimeout(rest.current);
+      rest.current = rests(button.current!);
+    };
+  });
   useLayoutEffect(() => {
     if (!owns && button.current && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words]"))) rest.current = rests(button.current);
-    return goes;
+    const its = stands.current;
+    standing.add(its);
+    return () => {
+      standing.delete(its);
+      goes();
+    };
   }, [button]);
   useEffect(() => {
     let frame = 0;

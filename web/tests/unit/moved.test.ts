@@ -44,6 +44,7 @@ const beside = Object.create(element) as typeof element;
 let vite: ViteDevServer;
 /** For a button that is no answer by itself. */
 let isOn: () => boolean;
+let shifts: typeof import("../../src/ui/moved.ts")["shifts"];
 let meant: ReturnType<typeof import("../../src/ui/moved.ts")["useMoved"]>;
 /** Something goes down on the button, or on something else, and what it does then. */
 const down = (by: "finger" | "key", means: string | null = "accept", on: object = element, which: { pointerId?: number; key?: string } = {}) => {
@@ -89,8 +90,9 @@ before(async () => {
     transform: (code, file) => (!file.endsWith("/moved.ts") ? undefined
       : `const { useRef, useEffect, useLayoutEffect, useHost } = globalThis.standIns;\n${code.replace(/^import .* from "(react|\.\/use\.ts)";$/gm, "")}`),
   });
-  const { useMoved, followPresses, beganOn } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
+  const { useMoved, followPresses, beganOn, ...others } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
   followPresses(host);
+  shifts = others.shifts;
   isOn = () => beganOn(element as unknown as HTMLElement);
   meant = useMoved({ current: element as unknown as HTMLElement });
 });
@@ -122,6 +124,30 @@ test("a button that the page moved takes no tap for half a second", (t) => {
   assert.equal(isMoved(), true);
   t.mock.timers.tick(499);
   assert.equal(isMoved(), true);
+  t.mock.timers.tick(1);
+  assert.equal(isMoved(), false);
+});
+
+test("a button that a panel moved rests as after news, and one that stayed does not", (t) => {
+  still(t);
+  shifts(() => {});
+  assert.equal(isMoved(), false, "it stayed");
+  shifts(() => { button.scrolled = 40; });
+  assert.equal(isMoved(), false, "the browser kept it where the owner sees it");
+  for (const [to, why] of [[{ y: button.y + 1 }, "many steps as small as this lead far"], [{ y: 60, scrolled: 81 }, "the page got shorter and scrolled"], [{ says: "Stop" }, "it says something else"]] as const) {
+    shifts(() => { Object.assign(button, to); });
+    assert.equal(isMoved(), true, why);
+    t.mock.timers.tick(500);
+    assert.equal(isMoved(), false);
+  }
+  // The owner's own tap a moment before is no reason for it.
+  page.own();
+  shifts(() => { button.y = 80; });
+  assert.equal(isMoved(), true);
+  t.mock.timers.tick(400);
+  shifts(() => { button.y = 100; });
+  t.mock.timers.tick(499);
+  assert.equal(isMoved(), true, "it moved once more, so it begins again");
   t.mock.timers.tick(1);
   assert.equal(isMoved(), false);
 });
