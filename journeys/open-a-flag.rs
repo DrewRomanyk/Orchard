@@ -644,9 +644,11 @@ fn builds_and_merges(shop: &Shop, host: &Orchard, task: &str, menu: &str, runs: 
         &format!("call take_messages {{}}\nwrite menu.txt {menu}\n{ends}"),
     );
     let phases = host.task(task)["phases"].clone();
-    for phase in phases.as_array().unwrap() {
-        let name = text(&phase["name"]);
-        if phase["status"] == "continue" {
+    for one in phases.as_array().unwrap() {
+        let name = text(&one["name"]);
+        // It waits for the one before, and only after that one it goes on.
+        let now = host.task(task);
+        if phase(&now, name)["status"] == "continue" {
             host.resume(task, name);
         } else {
             host.start_phase(task, name);
@@ -661,10 +663,18 @@ fn builds_and_merges(shop: &Shop, host: &Orchard, task: &str, menu: &str, runs: 
     let commit = shop.place.git(&["rev-parse", branch]).trim().to_owned();
     shop.place
         .git(&["update-ref", "refs/heads/main", commit.as_str()]);
-    // As if a pull request had been merged, so that a place can be asked about its commit.
+    // As if a pull request had been merged, so that a place can be asked about its commit. The second one
+    // follows the first, as it does when a change is sent after a merge.
+    let before = format!("SELECT id FROM sendings WHERE task='{task}' AND later IS NULL");
+    for id in shop.place.rows(&before) {
+        shop.place.sql(&format!(
+            "UPDATE sendings SET later='{commit}' WHERE id='{id}'"
+        ));
+    }
     shop.place.merged(task, &commit);
     shop.place.sql(&format!(
-        "UPDATE sendings SET commit_id='{commit}', result=(SELECT r.id FROM results r JOIN phases p ON p.space=r.space
+        "UPDATE sendings SET commit_id='{commit}', merge=(SELECT count(*) FROM sendings WHERE task='{task}'),
+            result=(SELECT r.id FROM results r JOIN phases p ON p.space=r.space
             AND p.id=r.phase WHERE p.task='{task}' AND r.decision='accepted' AND r.superseded=0
             ORDER BY p.position DESC LIMIT 1) WHERE id='{commit}'"
     ));
@@ -797,6 +807,45 @@ fn a_flag_that_everyone_has_goes_out_of_the_code_and_the_owner_deletes_it() {
     until_done(&host, &task);
     assert_eq!(ends(&shop), ["end did owner"]);
     assert_eq!(waits_for_owner(&host), [""; 0]);
+    host.stop();
+}
+
+/// The owner tapped, and the release is taken back in the moment before the program would run.
+#[test]
+fn a_release_taken_back_after_the_tap_still_stops_what_deletes_a_flag() {
+    let shop = Shop::new();
+    let (at, hold) = Hold::at(&shop.place, "a flag is deleted");
+    let program = own(env!("CARGO_BIN_EXE_orchard"));
+    let host = Orchard::start_with(&program, &shop.place, &[OFTEN, ("ORCHARD_HOLD_AT", &at)]);
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    let commit = is_out_of_the_code(&shop, &host, &task);
+    shop.runs(&[&commit]);
+    let asks = until_end(&host, &task, "Delete it?");
+    let (path, body) = end_tap(&asks, "delete");
+    hold.on();
+    std::thread::scope(|scope| {
+        let taps = scope.spawn(|| host.try_tap(&path, &body));
+        hold.until_there();
+        shop.runs(&[]);
+        until_seen(&host, &task, |one| {
+            one["end"]["places"][0]["is"] == "taken_back"
+        });
+        hold.go_on();
+        taps.join().unwrap();
+    });
+    until_end(&host, &task, "somebody took it back there");
+    assert!(has_flag(&shop), "its program did not run");
+    assert_eq!(ends(&shop), ["end refused owner"]);
+
+    // Nothing of it is left behind: once it runs again, another tap deletes the flag.
+    shop.runs(&[&commit]);
+    let asks = until_end(&host, &task, "Delete it?");
+    let (path, body) = end_tap(&asks, "delete");
+    host.tap(&path, &body);
+    assert!(!has_flag(&shop));
+    until_done(&host, &task);
     host.stop();
 }
 

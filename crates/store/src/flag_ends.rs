@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use orchard_core::{
     artifact::{Contains, Value, Values},
-    flag_end::{self as rule, Ask, Can, Code, Flag, Next, Now, Reads, Runs, Tried, Why},
+    flag_end::{self as rule, Ask, Can, Code, Flag, Next, Now, Other, Reads, Runs, Tried, Why},
     point::{CleanUp as Owes, Point},
     rollout::{CleanUp, Ended, Schedule},
 };
@@ -43,7 +43,8 @@ pub struct EndLooked<'a> {
     /// that it says about that, with its files.
     pub deletes: Option<&'a str>,
     pub reads: ReadsIn<'a>,
-    /// The artifacts whose kinds can say whether they contain a change.
+    /// The artifacts whose kinds can say whether they contain a change, also those of another task that has
+    /// this flag.
     pub places: &'a [String],
     /// The files of the newest base branch that still have the name of the flag. `None` if nobody looked
     /// now, and `Some(None)` if nobody could.
@@ -80,6 +81,10 @@ pub struct EndView {
     pub merged: Option<String>,
     pub places: Vec<EndPlace>,
     pub reads: Reads,
+    /// The titles of the other tasks that have this flag and whose code can still ask for it.
+    pub others: Vec<String>,
+    /// It is gone at its source.
+    pub is_gone: bool,
     /// The files that still have its name. `None` if nobody could look.
     pub names: Option<Vec<String>>,
     /// Orchard gave this flag to somebody, so it may offer to delete it.
@@ -135,6 +140,8 @@ pub struct DeleteNow {
     pub action: String,
     pub theirs: String,
     pub version: String,
+    /// What the tap rests on, for [`Store::may_still_delete`].
+    pub rests: String,
 }
 
 /// The rollout, how its end stands, and everything that it rests on.
@@ -144,6 +151,8 @@ struct State {
     theirs: String,
     version: String,
     next: Next,
+    /// Everything that a tap rests on, but for the tries before.
+    rests: String,
     view: EndView,
     /// The accepted result of the change that takes it out, once that is merged.
     result: Option<String>,
@@ -372,31 +381,115 @@ async fn places(
     all.iter().map(read).collect()
 }
 
-async fn tried(
+/// A task that has the same flag, by its newest right to it. Of one that was dropped while nobody had the
+/// flag, its code asks for something that is off for everyone.
+struct OtherTask {
+    rollout: String,
+    title: String,
+    is: Other,
+}
+
+async fn others(
+    tx: &mut SqliteConnection,
+    space: &str,
+    (task, flag): (&str, &str),
+    looked: &EndLooked<'_>,
+) -> Result<Vec<OtherTask>> {
+    let rows = sqlx::query(
+        "SELECT r.id, t.title, r.ended IS NULL AS opens, e.over, e.rollout IS NOT NULL AS has_end,
+            EXISTS (SELECT 1 FROM drops d WHERE d.space=r.space AND d.task=r.task
+                AND d.taken_up IS NULL) OR EXISTS (SELECT 1 FROM archived_projects j
+                WHERE j.space=t.space AND j.project=t.project) AS is_away
+        FROM rollouts r JOIN tasks t ON t.space=r.space AND t.id=r.task
+        LEFT JOIN flag_ends e ON e.space=r.space AND e.rollout=r.id
+        WHERE r.space=?1 AND r.artifact=?2 AND r.task<>?3 AND r.ended IS NOT 'over'
+            AND e.over IS NOT 'gone' AND r.rowid=(SELECT max(n.rowid) FROM rollouts n
+                WHERE n.space=r.space AND n.artifact=r.artifact AND n.task=r.task)
+        ORDER BY r.rowid",
+    )
+    .bind(space)
+    .bind(flag)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut all = vec![];
+    for one in rows {
+        let rollout: String = one.try_get("id")?;
+        let kept = one.try_get::<Option<&str>, _>("over")?.is_some();
+        let has_end = one.try_get("has_end")? && !kept;
+        if has_end && is_out(tx, space, &rollout, looked).await? {
+            continue;
+        }
+        let goes = one.try_get("opens")? || has_end;
+        all.push(OtherTask {
+            rollout,
+            title: one.try_get("title")?,
+            is: match goes && !one.try_get::<bool, _>("is_away")? {
+                true => Other::Goes,
+                false => Other::Stays,
+            },
+        });
+    }
+    Ok(all)
+}
+
+/// The change that takes the flag out of the code of this one runs everywhere.
+async fn is_out(
     tx: &mut SqliteConnection,
     space: &str,
     rollout: &str,
-) -> Result<Option<TriedToDelete>> {
+    looked: &EndLooked<'_>,
+) -> Result<bool> {
+    let Some(row) = row(tx, space, rollout).await? else {
+        return Ok(false);
+    };
+    let merged: Option<&str> = row.try_get("merged")?;
+    let ran: Vec<String> = from_json(row.try_get("ran")?)?;
+    let places = match merged {
+        None => return Ok(false),
+        Some("") => vec![],
+        commit => places(tx, &row, looked, commit, &ran).await?,
+    };
+    Ok(match places.is_empty() {
+        true => row.try_get("is_live")?,
+        false => places.iter().all(|place| place.runs == Runs::Yes),
+    })
+}
+
+/// The last try to delete this flag and the rollout that it was for, but for the one that is just being
+/// asked about.
+async fn tried(
+    tx: &mut SqliteConnection,
+    space: &str,
+    flag: &str,
+    but: Option<&str>,
+) -> Result<Option<(String, TriedToDelete)>> {
     // How long its program took comes from the clock of the actions, which a demo does not turn.
-    let last: Option<(String, String, Option<String>, i64)> = sqlx::query_as(
-        "SELECT x.id, x.state, x.says, d.at+max(0,coalesce(x.ended_at-x.decided_at,0))
+    type Line = (String, String, String, Option<String>, i64);
+    let last: Option<Line> = sqlx::query_as(
+        "SELECT d.rollout, x.id, x.state, x.says, d.at+max(0,coalesce(x.ended_at-x.decided_at,0))
         FROM flag_deletes d JOIN artifact_actions x ON x.space=d.space AND x.id=d.action
-        WHERE d.space=? AND d.rollout=? ORDER BY d.number DESC LIMIT 1",
+        WHERE d.space=? AND x.artifact=? AND x.id IS NOT ? ORDER BY d.rowid DESC LIMIT 1",
     )
     .bind(space)
-    .bind(rollout)
+    .bind(flag)
+    .bind(but)
     .fetch_optional(tx)
     .await?;
-    Ok(last.map(|(action, state, says, at)| TriedToDelete {
-        action,
-        ended: match &*state {
+    Ok(last.map(|(rollout, action, state, says, at)| {
+        let ended = match &*state {
             "running" => Ended::Running,
             "did" => Ended::Did,
             "unsure" => Ended::Unsure,
             _ => Ended::Refused,
-        },
-        says,
-        at,
+        };
+        let tried = TriedToDelete {
+            action,
+            ended,
+            says,
+            at,
+        };
+        (rollout, tried)
     }))
 }
 
@@ -411,6 +504,7 @@ fn word(next: Next) -> &'static str {
             Why::NotLive(_) => "not_live",
             Why::TakenBack(_) => "taken_back",
             Why::CannotTellLive(_) => "cannot_tell_live",
+            Why::OtherTask(_) => "waits_for_task",
             Why::StillRead(_) => "still_read",
             Why::ReadsUnknown => "reads_unknown",
             Why::FlagUnknown => "flag_unknown",
@@ -423,6 +517,7 @@ fn word(next: Next) -> &'static str {
             Ask::TakeOutGone => "take_out_gone",
             Ask::TurnedBack(_) => "turned_back",
             Ask::IsLive => "is_live",
+            Ask::OtherTask(_) => "other_task",
             Ask::Delete => "delete",
             Ask::DeleteThere => "delete_there",
         },
@@ -468,11 +563,13 @@ async fn work(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Opti
     }))
 }
 
-/// How it stands now. It changes nothing but what a look can say, see [`keep`].
+/// How it stands now. It changes nothing but what a look can say, see [`keep`]. `but` is a try that is
+/// left out, because it asks for itself.
 async fn state(
     tx: &mut SqliteConnection,
     row: &SqliteRow,
     looked: &EndLooked<'_>,
+    but: Option<&str>,
     now: i64,
 ) -> Result<State> {
     let (space, rollout): (&str, &str) = (row.try_get("space")?, row.try_get("rollout")?);
@@ -492,13 +589,15 @@ async fn state(
     let known = board.find(&task).ok_or(Error::RowNotFound)?;
     let words = known.words();
     let work_now = known.task(&words);
-    if begun.is_some() && commit.is_none() {
-        // Beginning it took every accepted result back, so what is merged now is this change.
+    if begun.is_some() && commit.as_deref().is_none_or(str::is_empty) {
+        // Beginning it took every accepted result back, so what is merged now is this change. Git can show
+        // that before its source says as which commit.
         match merged(tx, space, &task).await? {
             Some(Merged::As(as_commit)) => {
                 (commit, result) = (Some(as_commit), work_now.result.map(str::to_owned));
             }
             Some(Merged::Elsewhere(of)) => (commit, result) = (Some(String::new()), Some(of)),
+            // What was merged once stays so.
             None => {}
         }
     }
@@ -546,7 +645,8 @@ async fn state(
         },
     };
     let opened_here: bool = row.try_get("opened_here")?;
-    let tried = tried(tx, space, rollout).await?;
+    let tried = tried(tx, space, &flag_id, but).await?;
+    let others = others(tx, space, (&task, &flag_id), looked).await?;
     let newer_design: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM revisions v WHERE v.space=?1 AND v.task=?2 AND v.number>(
             SELECT max(p.revision) FROM publications p WHERE p.space=?1 AND p.task=?2))",
@@ -556,6 +656,7 @@ async fn state(
     .fetch_one(&mut *tx)
     .await?;
     let runs: Vec<_> = places.iter().map(|place| place.runs).collect();
+    let uses: Vec<_> = others.iter().map(|other| other.is).collect();
     // The place that the design names counts only while the task has it. Nothing else can stand in.
     let mut linked = vec![&*flag_id];
     let named: Option<&str> = row.try_get("place")?;
@@ -571,12 +672,13 @@ async fn state(
         places: &runs,
         said: row.try_get("is_live")?,
         reads,
+        others: &uses,
         can: match (opened_here, looked.deletes) {
             (false, _) => Can::NotOpenedHere,
             (true, None) => Can::NoWay,
             (true, Some(_)) => Can::Delete,
         },
-        tried: tried.as_ref().map(|tried| Tried {
+        tried: tried.as_ref().map(|(_, tried)| Tried {
             ended: tried.ended,
             at: tried.at,
         }),
@@ -594,21 +696,28 @@ async fn state(
         Flag::Unknown | Flag::Gone => None,
     };
     // Everything that a tap rests on. A time that only goes by is none of it.
-    let shown = json(&(
+    let uses = others.iter();
+    let uses = uses.map(|one| (&one.rollout, &one.title, format!("{:?}", one.is)));
+    let rests = json(&(
         (rollout, word(next), &version, format!("{flag:?}")),
         (&commit, places_shown(&places), format!("{reads:?}")),
         (&names, looked.deletes, opened_here),
-        tried
-            .as_ref()
-            .map(|tried| (&tried.action, format!("{:?}", tried.ended))),
+        uses.collect::<Vec<_>>(),
         work.as_ref().map(|work| &work.shown),
     ));
+    let tries = tried.as_ref();
+    let tries = tries.map(|(_, tried)| (&tried.action, format!("{:?}", tried.ended)));
+    let shown = json(&(&rests, tries));
+    // What came of another task's try long ago says nothing here.
+    let waits = matches!(next, Next::Stands(Why::Deleting | Why::Shows));
+    let tried = tried.filter(|(of, _)| waits || of == rollout);
     Ok(State {
         task,
         flag: flag_id,
         theirs: row.try_get("theirs")?,
         version,
         next,
+        rests,
         view: EndView {
             over: None,
             why: None,
@@ -617,10 +726,12 @@ async fn state(
             merged: commit,
             places,
             reads,
+            others: others.into_iter().map(|other| other.title).collect(),
+            is_gone: flag == Flag::Gone,
             names,
             opened_here,
             share,
-            tried,
+            tried: tried.map(|(_, tried)| tried),
             may_keep: next.may_keep(code),
             shown,
         },
@@ -657,7 +768,7 @@ async fn keep(tx: &mut SqliteConnection, row: &SqliteRow, state: &State, now: i6
     .bind(&state.view.merged)
     .bind(&state.result)
     .bind(json(&ran))
-    .bind(state.view.names.as_ref().map(|names| json(names)))
+    .bind(state.view.names.as_ref().map(json))
     .bind(&state.view.shown)
     .bind(over)
     .bind(now)
@@ -672,16 +783,18 @@ async fn keep(tx: &mut SqliteConnection, row: &SqliteRow, state: &State, now: i6
             .execute(&mut *tx)
             .await?;
     }
-    if over.is_some() {
-        // It is gone, so there is nothing left to find out about the last try.
+    if state.view.is_gone {
+        // There is nothing left to find out about the last try.
         sqlx::query(
-            "UPDATE artifact_actions SET state='did' WHERE space=?1 AND state='unsure' AND id IN
-                (SELECT action FROM flag_deletes WHERE space=?1 AND rollout=?2)",
+            "UPDATE artifact_actions SET state='did' WHERE space=?1 AND artifact=?2 AND state='unsure'
+                AND id IN (SELECT action FROM flag_deletes WHERE space=?1)",
         )
         .bind(space)
-        .bind(rollout)
+        .bind(&state.flag)
         .execute(&mut *tx)
         .await?;
+    }
+    if over.is_some() {
         settle(tx, space, &[&state.task], New::default()).await?;
     }
     Ok(kept.rows_affected() > 0)
@@ -703,7 +816,7 @@ impl Store {
         let over: Option<&str> = row.try_get("over")?;
         let is_there = row.try_get::<Option<&str>, _>("ended")? == Some("done");
         if over.is_none() && is_there {
-            return Ok(Some(state(&mut tx, &row, &looked, now).await?.view));
+            return Ok(Some(state(&mut tx, &row, &looked, None, now).await?.view));
         }
         let over = match over {
             None => None,
@@ -723,10 +836,15 @@ impl Store {
             merged: row.try_get("merged")?,
             places: vec![],
             reads: Reads::Unknown,
+            others: vec![],
+            is_gone: false,
             names: names.map(from_json).transpose()?,
             opened_here: row.try_get("opened_here")?,
             share: None,
-            tried: tried(&mut tx, space, rollout).await?,
+            tried: tried(&mut tx, space, row.try_get("artifact")?, None)
+                .await?
+                .filter(|(of, _)| of == rollout)
+                .map(|(_, tried)| tried),
             may_keep: false,
             shown: String::new(),
         }))
@@ -762,7 +880,7 @@ impl Store {
         let Some(row) = open(&mut tx, space, rollout).await? else {
             return Ok(false);
         };
-        let state = state(&mut tx, &row, &looked, now).await?;
+        let state = state(&mut tx, &row, &looked, None, now).await?;
         let is_new = keep(&mut tx, &row, &state, now).await?;
         tx.commit().await?;
         Ok(is_new)
@@ -813,7 +931,7 @@ impl Store {
         if is_dropped {
             return Ok(Refusal::Dropped.into());
         }
-        let state = state(&mut tx, &row, &looked, now).await?;
+        let state = state(&mut tx, &row, &looked, None, now).await?;
         keep(&mut tx, &row, &state, now).await?;
         let may = match wants {
             EndTap::TakeOut(_) => matches!(state.next, Next::Asks(Ask::TakeOut | Ask::TakeOutGone)),
@@ -891,27 +1009,51 @@ impl Store {
 }
 
 impl Store {
-    /// Whether this tap can still delete the flag, for the moment before its program sends anything. The
-    /// Host has the turn of the flag since the tap, so nothing else looked or acted there.
-    pub async fn may_still_delete(&self, space: &str, action: &str, now: i64) -> Result<bool> {
+    /// Whether this tap can still delete the flag, for the moment before its program sends anything. Until
+    /// here the Host asked for a token and read files, and meanwhile a look, a rule or another tap can have
+    /// changed what the owner read. **So everything it rests on is compared once more,** by the last looks.
+    /// The Host has the turn of the flag since the tap, so nothing else looked or acted there. `acts_at` is
+    /// from the clock of the actions.
+    pub async fn may_still_delete(
+        &self,
+        space: &str,
+        started: &DeleteNow,
+        looked: EndLooked<'_>,
+        (now, acts_at): (i64, i64),
+    ) -> Result<bool> {
         self.before_request(async |tx| {
-            let done = sqlx::query(
-                "UPDATE artifact_actions SET decided_at=?3 WHERE space=?1 AND id=?2 AND state='running'
-                AND EXISTS (SELECT 1 FROM flag_deletes d
-                    JOIN flag_ends e ON e.space=d.space AND e.rollout=d.rollout AND e.over IS NULL
-                    JOIN rollouts r ON r.space=e.space AND r.id=e.rollout
-                    JOIN artifacts a ON a.space=r.space AND a.id=r.artifact
-                    WHERE d.space=?1 AND d.action=?2 AND a.id=artifact_actions.artifact
-                    AND a.gone=0 AND a.version=artifact_actions.version
-                    AND NOT EXISTS (SELECT 1 FROM drops o
-                        WHERE o.space=r.space AND o.task=r.task AND o.taken_up IS NULL))",
+            let rollout: Option<String> = sqlx::query_scalar(
+                "SELECT d.rollout FROM flag_deletes d
+                JOIN artifact_actions x ON x.space=d.space AND x.id=d.action
+                JOIN rollouts r ON r.space=d.space AND r.id=d.rollout
+                JOIN tasks t ON t.space=r.space AND t.id=r.task
+                WHERE d.space=? AND d.action=? AND x.state='running'
+                AND NOT EXISTS (SELECT 1 FROM drops o
+                    WHERE o.space=r.space AND o.task=r.task AND o.taken_up IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM archived_projects j
+                    WHERE j.space=t.space AND j.project=t.project)",
             )
             .bind(space)
-            .bind(action)
-            .bind(now)
-            .execute(tx)
+            .bind(&started.action)
+            .fetch_optional(&mut *tx)
             .await?;
-            Ok(done.rows_affected() > 0)
+            let Some(rollout) = rollout else {
+                return Ok(false);
+            };
+            let Some(row) = open(tx, space, &rollout).await? else {
+                return Ok(false);
+            };
+            let state = state(tx, &row, &looked, Some(&started.action), now).await?;
+            if state.next != Next::Asks(Ask::Delete) || state.rests != started.rests {
+                return Ok(false);
+            }
+            sqlx::query("UPDATE artifact_actions SET decided_at=? WHERE space=? AND id=?")
+                .bind(acts_at)
+                .bind(space)
+                .bind(&started.action)
+                .execute(tx)
+                .await?;
+            Ok(true)
         })
         .await
     }
@@ -949,11 +1091,13 @@ async fn delete(
     }
     // The flag was just read and is there, so the tries before did not delete it.
     sqlx::query(
-        "UPDATE artifact_actions SET state='did_not' WHERE space=?1 AND state IN ('unsure','did')
-            AND id IN (SELECT action FROM flag_deletes WHERE space=?1 AND rollout=?2)",
+        "UPDATE artifact_actions SET state='did_not' WHERE space=?1 AND artifact=?2
+            AND state IN ('unsure','did') AND id IN (SELECT d.action FROM flag_deletes d
+                JOIN flag_ends e ON e.space=d.space AND e.rollout=d.rollout
+                WHERE d.space=?1 AND e.over IS NULL)",
     )
     .bind(space)
-    .bind(rollout)
+    .bind(&state.flag)
     .execute(&mut *tx)
     .await?;
     let id = new_id(tx, "x").await?;
@@ -991,6 +1135,7 @@ async fn delete(
         action: id,
         theirs: state.theirs.clone(),
         version: state.version.clone(),
+        rests: state.rests.clone(),
     }))
 }
 

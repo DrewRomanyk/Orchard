@@ -374,11 +374,11 @@ impl Known {
         words.collect()
     }
 
-    /// The base branch of its project has the accepted commit, as far as the repository said.
+    /// The base branch of its project has the commit that others waited for, as far as the repository said.
     fn in_base(&self) -> bool {
         let words = self.heard.iter().map(|heard| &heard.view);
         let merged = words
-            .filter(|word| word.by == Speaker::Repository && Some(&*word.result) == self.result());
+            .filter(|word| word.by == Speaker::Repository && Some(&*word.result) == self.counted());
         merged
             .max_by_key(|word| word.at)
             .is_some_and(|word| word.reached)
@@ -633,6 +633,14 @@ impl Board {
         self.places.get(task).map(|at| &self.tasks[*at])
     }
 
+    /// Each task of this project with the result that its points are about, see [`Known::counted`].
+    pub fn counted_of(&self, project: &str) -> Vec<(&str, &str)> {
+        let tasks = self.tasks.iter().filter(|known| known.project == project);
+        tasks
+            .filter_map(|known| Some((&*known.id, known.counted()?)))
+            .collect()
+    }
+
     /// The tasks that wait for this one, also those that are finished.
     fn waiting_for<'a>(&'a self, task: &str) -> impl Iterator<Item = &'a Known> + use<'a> {
         let places = self.waiting.get(task).into_iter().flatten();
@@ -714,7 +722,12 @@ impl<'a> Look<'a> {
 
     pub fn stage(&self, known: &Known) -> Stage {
         let task = known.counts(&self.words[&*known.id]);
-        task.stage(known.said.done.is_some())
+        // What others wait for is accepted, and its own work goes on: a flag is taken out of the code.
+        let works = !task.dropped && known.result().is_none() && known.counted().is_some();
+        match works {
+            true => Stage::Open,
+            false => task.stage(known.said.done.is_some()),
+        }
     }
 
     fn sent(&self, wait: &Wait<String>) -> Option<Sent> {

@@ -81,7 +81,7 @@ def filesystem(folder):
     assert alias.is_symlink() and path.stat().st_mode & 0o777 == 0o640
     assert path.read_bytes() == source.replace(b"ENABLED", b"DISABLED")
     moved = path.rename(folder / "moved")
-    assert "gone" in main.look(identity)
+    assert "unknown" in main.look(identity), "the flag can be in the file that was moved"
     path.symlink_to(moved)
     assert "unknown" in main.look(identity)
     path.unlink()

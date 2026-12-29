@@ -62,6 +62,15 @@ pub enum Reads {
     Times(f64),
 }
 
+/// Another task that has the same flag, and whose code can still ask for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Other {
+    /// It still opens it there, or that task takes it out of its own code.
+    Goes,
+    /// Nothing there takes it out, such as after the owner kept it.
+    Stays,
+}
+
 /// Whether the owner can delete it here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Can {
@@ -96,8 +105,10 @@ pub struct Now<'a> {
     /// The owner said that exactly this change runs.
     pub said: bool,
     pub reads: Reads,
+    /// The other tasks whose code can still ask for it.
+    pub others: &'a [Other],
     pub can: Can,
-    /// The last time that somebody tried to delete it.
+    /// The last time that somebody tried to delete it, for whichever task.
     pub tried: Option<Tried>,
 }
 
@@ -122,6 +133,8 @@ pub enum Why {
     NotLive(usize),
     TakenBack(usize),
     CannotTellLive(usize),
+    /// This one among the other tasks.
+    OtherTask(usize),
     StillRead(f64),
     ReadsUnknown,
     FlagUnknown,
@@ -142,6 +155,8 @@ pub enum Ask {
     TurnedBack(Option<f64>),
     /// No place can say whether the change runs.
     IsLive,
+    /// Whether to keep it for this one among the other tasks, where nothing takes it out.
+    OtherTask(usize),
     Delete,
     /// Only at its source can this be done.
     DeleteThere,
@@ -177,7 +192,8 @@ pub fn next(given: &Now<'_>) -> Next {
         return Stands(Why::LinkEnded);
     }
     let share = match flag {
-        Flag::Gone if given.code == Code::Merged => return Over,
+        // Code that still runs without the change asks for a flag that is no more.
+        Flag::Gone if given.code == Code::Merged => None,
         Flag::Gone if given.code == Code::Busy => return Stands(Why::Busy),
         Flag::Gone if given.newer_design => return Stands(Why::NewerDesign),
         Flag::Gone => return Asks(Ask::TakeOutGone),
@@ -202,11 +218,22 @@ pub fn next(given: &Now<'_>) -> Next {
     if given.places.is_empty() && !given.said {
         return Asks(Ask::IsLive);
     }
-    // Whether it happened shows only a look, and a second try has to wait for that.
-    let is_new = |tried: &Tried| (0..SHOWS).contains(&(now - tried.at));
+    if flag == Flag::Gone {
+        return Over;
+    }
+    // Whether it happened shows only a look, and a second try has to wait for that. A clock that was set
+    // back a little changes nothing about it.
+    let is_new = |tried: &Tried| now.abs_diff(tried.at) < SHOWS.unsigned_abs();
     let may_have = |tried: &Tried| matches!(tried.ended, Ended::Did | Ended::Unsure);
     if tried.is_some_and(|tried| may_have(&tried) && is_new(&tried)) {
         return Stands(Why::Shows);
+    }
+    let other = |wanted: Other| given.others.iter().position(|other| *other == wanted);
+    if let Some(at) = other(Other::Goes) {
+        return Stands(Why::OtherTask(at));
+    }
+    if let Some(at) = other(Other::Stays) {
+        return Asks(Ask::OtherTask(at));
     }
     match given.reads {
         Reads::Times(times) if times > 0.0 => return Stands(Why::StillRead(times)),
@@ -268,6 +295,7 @@ mod tests {
             places,
             said: false,
             reads: Reads::Times(0.0),
+            others: &[],
             can: Can::Delete,
             tried: None,
         }
@@ -418,6 +446,9 @@ mod tests {
         for ended in [Ended::Did, Ended::Unsure] {
             assert_eq!(tried(ended, 0), Next::Stands(Why::Shows));
             assert_eq!(tried(ended, SHOWS), again);
+            // The clock was set back since. By more than that it says nothing any more.
+            assert_eq!(tried(ended, 1 - SHOWS), Next::Stands(Why::Shows));
+            assert_eq!(tried(ended, -DAY), again);
         }
         assert_eq!(tried(Ended::Refused, 0), again);
     }
@@ -427,12 +458,47 @@ mod tests {
         let gone = |code| Now {
             flag: Flag::Gone,
             code,
-            ..ready(&[Runs::CannotTell])
+            ..ready(&[Runs::Yes])
         };
         assert_eq!(next(&gone(Code::Merged)), Next::Over);
+        for (place, why) in [
+            (Runs::No { before: false }, Why::NotLive(0)),
+            (Runs::No { before: true }, Why::TakenBack(0)),
+            (Runs::CannotTell, Why::CannotTellLive(0)),
+        ] {
+            let given = Now {
+                places: &[place],
+                ..gone(Code::Merged)
+            };
+            assert_eq!(next(&given), Next::Stands(why), "the old code runs on");
+        }
+        let nowhere = Now {
+            places: &[],
+            ..gone(Code::Merged)
+        };
+        assert_eq!(next(&nowhere), Next::Asks(Ask::IsLive));
         assert_eq!(next(&gone(Code::Names)), Next::Asks(Ask::TakeOutGone));
         assert_eq!(next(&gone(Code::Busy)), Next::Stands(Why::Busy));
         assert_eq!(next(&gone(Code::Leaves)), Next::Stands(Why::Leaves));
+    }
+
+    #[test]
+    fn a_flag_that_another_task_uses_stays() {
+        let places = [Runs::Yes];
+        let with = |others| {
+            next(&Now {
+                others,
+                ..ready(&places)
+            })
+        };
+        let goes = Next::Stands(Why::OtherTask(1));
+        assert_eq!(with(&[Other::Stays, Other::Goes]), goes);
+        let stays = Next::Asks(Ask::OtherTask(0));
+        assert_eq!(with(&[Other::Stays]), stays);
+        for next in [goes, stays] {
+            assert!(next.may_keep(Code::Merged));
+            assert!(!next.is_wrong());
+        }
     }
 
     #[test]

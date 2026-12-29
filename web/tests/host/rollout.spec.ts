@@ -67,6 +67,8 @@ test("a flag that everyone in the demo has waits its days, and the owner keeps i
   passes(14 * DAY);
   await expect(out).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("group", { name: "Flag held-places" })).toContainText("waits for you");
+  // The page was open while the last day went by, so what stood there has changed.
+  await flag.getByRole("button", { name: "I read what changed" }).click();
   await flag.getByRole("button", { name: "Keep the flag…" }).click();
   await flag.getByRole("textbox", { name: "Why does the flag stay?" }).fill("The desk turns it off when a class is moved.");
   await flag.getByRole("button", { name: "Keep the flag" }).click();

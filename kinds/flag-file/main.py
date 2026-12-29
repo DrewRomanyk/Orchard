@@ -293,7 +293,8 @@ def look(identity):
     except Gone:
         return dict(id=identity, gone="The flag is absent.")
     except FileNotFoundError:
-        return dict(id=identity, gone="The file is absent at this path.")
+        # Somebody can have moved it, with the flag in it. A flag that is gone ends the work on it for good.
+        return dict(id=identity, unknown="The file is absent at this path.")
     except Refusal as error:
         return dict(id=identity, unknown=str(error))
     except errors:

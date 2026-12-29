@@ -243,7 +243,7 @@ A flag that everyone has is in nobody's way until somebody deletes it, and nobod
 }
 ```
 
-- **Only a tap of the owner for exactly this one asks for it.** It stands beside `actions` and never among them, so no rule, agent, Lead, moment, panel, override or workflow can name it. No action can be called `end`, and no setting makes it one.
+- **Only a tap of the owner for exactly this one asks for it.** It stands beside `actions` and never among them, so no rule, agent, Lead, moment, panel, override or workflow can name it. No action of a kind with `ends` can be called `end`, and no setting makes one of this.
 - The question is `end`, with the artifact in the version that the owner saw, and an `operation`. If it is another version now, the answer is `refused`.
 - **The kind always has to answer [`did_it`](#the-program) for it,** with `"action":"end"` and no input, because after a lost answer Orchard asks what happened and never sends it again. If the source cannot be read at all, the answer is `unsure` and not `did`.
 - `reads` names the field of the type `number` with how often it is still read, such as during the last day. Say in the title of the field what is counted. Orchard deletes nothing that is read, and nothing of which this number is missing now. **A kind that can never know it leaves `reads` out.** The page then says that nobody can tell.

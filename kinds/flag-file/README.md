@@ -65,6 +65,9 @@ Only the owner's tap for [the end of a flag](../../contracts/rollout/README.md#t
 asks for it. The file does not say whether an app still reads the flag, so the
 card says that this is unknown.
 
+**A file that is absent says nothing about its flags,** because somebody can have moved it. So the
+flag counts as unknown and not as gone, which would end the work on it for good.
+
 The panel compares consecutive readings while open. No history, operation
 receipts or annotations are written to flagd. An uncertain write stays uncertain.
 

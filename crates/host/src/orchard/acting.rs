@@ -30,8 +30,9 @@ pub(super) enum Last {
     Rule(Arc<store::PreparedAction>),
     Tap(Box<store::OfKind>),
     Rollout,
-    /// The owner deletes a flag for good, see [`Orchard::end_by_owner`].
-    End,
+    /// The owner deletes a flag for good, see [`Orchard::end_by_owner`]. This is the rollout, and what their
+    /// tap began.
+    End(String, store::DeleteNow),
     Already,
 }
 
@@ -316,10 +317,8 @@ impl Orchard {
                             return Err("Something changed before it could be sent.".into());
                         }
                     }
-                    Last::End => {
-                        let id = id.as_deref().ok_or("Missing tap.")?;
-                        let may = orchard.store.may_still_delete(SPACE, id, now());
-                        let may = host.block_on(may);
+                    Last::End(rollout, started) => {
+                        let may = host.block_on(orchard.may_still_end(rollout, started, now()));
                         if !may.map_err(|_| "Orchard could not save the decision.".to_owned())? {
                             return Err("Something changed before it could be sent.".into());
                         }
@@ -329,7 +328,7 @@ impl Orchard {
                 Ok(())
             };
             let (acted, _) = match asked.last {
-                Last::End => match decide() {
+                Last::End(..) => match decide() {
                     Ok(()) => kind.end(ask, &asked.of()),
                     Err(why) => (Acted::Refused(why), String::new()),
                 },

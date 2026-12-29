@@ -1,7 +1,10 @@
 //! The end of a flag that everyone has, see decision 020. Only [`Orchard::end_by_owner`] deletes one, and
 //! no route but the owner's own leads there: an agent, the Lead, a rule and a workflow have none.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use futures_util::future;
 use orchard_core::flag_end::{Ask, Next, Reads, Runs, Why};
@@ -49,8 +52,11 @@ impl Says {
     fn of(all: &AllKinds, linked: &[ArtifactView], one: &RolloutView) -> Self {
         let there = linked.iter().find(|there| there.id == one.flag);
         let known = there.and_then(|there| Some((there, all.named(&there.kind)?)));
+        // Another task with this flag has code that asks for it, and that runs at its own places.
+        let tasks = there.iter().flat_map(|there| &there.links);
+        let tasks: BTreeSet<_> = tasks.map(|link| &link.task).chain([&one.task]).collect();
         let places = linked.iter().filter(|there| {
-            let has_task = there.links.iter().any(|link| link.task == one.task);
+            let has_task = there.links.iter().any(|link| tasks.contains(&link.task));
             let tells = all.named(&there.kind).is_some_and(|one| one.kind.contains);
             has_task && tells && there.id != one.flag
         });
@@ -118,8 +124,29 @@ fn place_named(end: &EndView, at: usize) -> (String, String) {
     )
 }
 
+fn other_task(end: &EndView, at: usize) -> String {
+    let title = end.others.get(at);
+    title.map_or_else(
+        || "Another task".into(),
+        |title| format!("The task {}", quoted(title)),
+    )
+}
+
 /// Why it is where it is, in one sentence that also stands in the folded card.
 fn now_says(one: &RolloutView, end: &EndView, next: Next) -> String {
+    let says = says_next(one, end, next);
+    let old_code_runs = matches!(
+        next,
+        Next::Stands(Why::NotLive(_) | Why::TakenBack(_) | Why::CannotTellLive(_))
+            | Next::Asks(Ask::IsLive)
+    );
+    match end.is_gone && old_code_runs {
+        true => format!("The flag is gone at its source already. {says}"),
+        false => says,
+    }
+}
+
+fn says_next(one: &RolloutView, end: &EndView, next: Next) -> String {
     let what_said = |tried: &TriedToDelete| {
         let says = tried.says.as_deref();
         says.map_or_else(String::new, |says| {
@@ -159,6 +186,11 @@ fn now_says(one: &RolloutView, end: &EndView, next: Next) -> String {
                 let (title, says) = place_named(end, at);
                 format!("Nobody can tell whether the change without the flag runs at {title}: {says}")
             }
+            Why::OtherTask(at) => format!(
+                "{} has this flag as well, and its code can still ask for it. It can go once that task \
+                 has taken it out too.",
+                other_task(end, at)
+            ),
             Why::StillRead(times) => {
                 format!("Its source says that somebody still reads the flag: {times} times.")
             }
@@ -209,6 +241,16 @@ fn now_says(one: &RolloutView, end: &EndView, next: Next) -> String {
                     false => format!("{who} Bring it back there, or keep the flag."),
                 }
             }
+            Ask::IsLive if end.merged.as_deref() == Some("") => {
+                "The change without the flag is merged. Orchard did not see as which commit, so it can ask \
+                 no place about it. Say when it runs everywhere where people use it."
+                    .into()
+            }
+            Ask::OtherTask(at) => format!(
+                "{} has this flag as well, and nothing takes it out of the code there. Keep the flag, or \
+                 delete it at its source once nobody needs it.",
+                other_task(end, at)
+            ),
             Ask::IsLive => {
                 "The change without the flag is merged. Say when it runs everywhere where people use it."
                     .into()
@@ -238,8 +280,9 @@ fn now_says(one: &RolloutView, end: &EndView, next: Next) -> String {
 fn runs_everywhere(next: Next) -> bool {
     matches!(
         next,
-        Next::Stands(Why::StillRead(_) | Why::ReadsUnknown | Why::Deleting | Why::Shows)
-            | Next::Asks(Ask::Delete | Ask::DeleteThere)
+        Next::Stands(
+            Why::OtherTask(_) | Why::StillRead(_) | Why::ReadsUnknown | Why::Deleting | Why::Shows
+        ) | Next::Asks(Ask::OtherTask(_) | Ask::Delete | Ask::DeleteThere)
     )
 }
 
@@ -392,7 +435,13 @@ impl Orchard {
                 continue;
             };
             let says = Says::of(&kinds, &linked, &one);
-            let end = self.store.flag_end(SPACE, &id, says.looked(), now).await?;
+            let end = self.store.flag_end(SPACE, &id, says.looked(), now).await;
+            // One that cannot be read keeps nothing else out of the Inbox.
+            let Ok(end) =
+                end.inspect_err(|error| eprintln!("The end of {id} is not known: {error}"))
+            else {
+                continue;
+            };
             let Some((next, end)) = end.and_then(|end| Some((end.next?, end))) else {
                 continue;
             };
@@ -428,23 +477,54 @@ impl Orchard {
         }
         let (kinds, linked) = (self.all_kinds().await?, self.store.artifacts(SPACE).await?);
         for (id, project) in open {
-            let Some(one) = self.store.rollout(SPACE, &id).await? else {
-                continue;
-            };
-            let head = match self.known_head(&project) {
-                Some(head) => Some(head),
-                None => {
-                    let project = self.project_view(&project).await?;
-                    self.read_head(&project).await.ok()
-                }
-            };
-            let names = match &head {
-                Some(head) => Some(self.names_in(&project, head, &one, &linked).await),
-                None => None,
-            };
-            self.watch_one(&kinds, &linked, &one, names).await?;
+            // One that fails holds up no other one.
+            if let Err(refusal) = self.look_at_end(&kinds, &linked, (&id, &project)).await {
+                eprintln!("The end of {id} was not looked up: {}", refusal.message);
+            }
         }
         Ok(())
+    }
+
+    async fn look_at_end(
+        &self,
+        kinds: &AllKinds,
+        linked: &[ArtifactView],
+        (id, project): (&str, &str),
+    ) -> Reply<()> {
+        let Some(one) = self.store.rollout(SPACE, id).await? else {
+            return Ok(());
+        };
+        let head = match self.known_head(project) {
+            Some(head) => Some(head),
+            None => match self.project_view(project).await {
+                Ok(project) => self.read_head(&project).await.ok(),
+                Err(_) => None,
+            },
+        };
+        let names = match &head {
+            Some(head) => Some(self.names_in(project, head, &one, linked).await),
+            None => None,
+        };
+        self.watch_one(kinds, linked, &one, names).await
+    }
+
+    /// Whether everything that this tap rests on is still so, right before its program starts.
+    pub(super) async fn may_still_end(
+        &self,
+        rollout: &str,
+        started: &DeleteNow,
+        acts_at: i64,
+    ) -> Reply<bool> {
+        let Some(one) = self.store.rollout(SPACE, rollout).await? else {
+            return Ok(false);
+        };
+        let (kinds, linked) = (self.all_kinds().await?, self.store.artifacts(SPACE).await?);
+        let says = Says::of(&kinds, &linked, &one);
+        let at = (self.clock(), acts_at);
+        let may = self
+            .store
+            .may_still_delete(SPACE, started, says.looked(), at);
+        Ok(may.await?)
     }
 
     async fn watch_one(
@@ -645,17 +725,12 @@ impl Orchard {
         self.changed();
         if let (Did::Now(Some(starts)), Some(known), Some(turn)) = (did(done?)?, known, turn) {
             fault::point("a flag is deleted");
-            let DeleteNow {
-                action,
-                theirs,
-                version,
-            } = starts;
             let asked = Asked {
-                id: Some(action),
-                last: Last::End,
+                id: Some(starts.action.clone()),
                 account: account_of(there),
-                theirs,
-                version,
+                theirs: starts.theirs.clone(),
+                version: starts.version.clone(),
+                last: Last::End(rollout.to_owned(), starts),
                 runs: orchard_packs::END.into(),
                 did_it: true,
                 only_asks: false,
@@ -726,6 +801,8 @@ mod tests {
             merged: Some("c".repeat(40)),
             places: vec![],
             reads: Reads::NobodyCounts,
+            others: vec![],
+            is_gone: false,
             names: None,
             opened_here: true,
             share: Some(100.0),
@@ -767,6 +844,38 @@ mod tests {
         let page = shown(&flag("menu"), &says(), watched);
         assert!(!page.can.contains(&EndDoes::Delete) && page.delete.is_none());
         assert!(page.now.contains("Orchard did not open this flag"));
+    }
+
+    #[test]
+    fn a_flag_that_another_task_has_names_it_and_has_no_button() {
+        for next in [
+            Next::Stands(Why::OtherTask(0)),
+            Next::Asks(Ask::OtherTask(0)),
+        ] {
+            let mut both = end(next);
+            both.others = vec!["Book on the phone".into()];
+            let page = shown(&flag("menu"), &says(), both);
+            assert!(
+                page.now
+                    .contains("The task “Book on the phone” has this flag as well")
+            );
+            assert_eq!(page.can, [EndDoes::Keep]);
+            assert!(page.delete.is_none());
+        }
+    }
+
+    #[test]
+    fn a_flag_that_is_gone_while_the_old_code_runs_says_both() {
+        for next in [Next::Stands(Why::NotLive(0)), Next::Asks(Ask::IsLive)] {
+            let mut gone = end(next);
+            gone.is_gone = true;
+            let says = now_says(&flag("menu"), &gone, next);
+            assert!(says.starts_with("The flag is gone at its source already. The change"));
+        }
+        let mut unseen = end(Next::Asks(Ask::IsLive));
+        unseen.merged = Some(String::new());
+        let says = now_says(&flag("menu"), &unseen, Next::Asks(Ask::IsLive));
+        assert!(says.contains("did not see as which commit"), "{says}");
     }
 
     #[test]

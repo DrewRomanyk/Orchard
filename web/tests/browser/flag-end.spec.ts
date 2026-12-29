@@ -1,3 +1,4 @@
+// Guards tap, rights: a flag is deleted, kept or taken out only by a tap on what was on screen
 import type { Locator, Page } from "@playwright/test";
 import type { FlagEnd } from "../../src/api/types.ts";
 import { audit, dock, expect, part, test } from "./orchard.ts";

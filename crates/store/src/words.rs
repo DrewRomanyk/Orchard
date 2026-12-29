@@ -41,6 +41,16 @@ pub struct AcceptedCommit {
     pub merged_by: Option<i64>,
 }
 
+fn accepted_commit(row: (String, String, String, Option<i64>)) -> AcceptedCommit {
+    let (task, result, commit, merged_by) = row;
+    AcceptedCommit {
+        task,
+        result,
+        commit,
+        merged_by,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Taken {
     /// An answer changed, or can be read again.
@@ -239,15 +249,35 @@ impl Store {
         .bind(project)
         .fetch_all(&self.0)
         .await?;
-        let rows = rows
-            .into_iter()
-            .map(|(task, result, commit, merged_by)| AcceptedCommit {
-                task,
-                result,
-                commit,
-                merged_by,
-            });
-        Ok(rows.collect())
+        Ok(rows.into_iter().map(accepted_commit).collect())
+    }
+
+    /// The commits that whoever waited for a merge needs, as in [`Store::accepted_commits`]. Of a task that
+    /// takes its flag out of the code they are those from before: the change that others waited for.
+    pub async fn waited_commits(&self, space: &str, project: &str) -> Result<Vec<AcceptedCommit>> {
+        let mut tx = self.0.begin().await?;
+        let board = Board::read(&mut tx, space).await?;
+        let of = board.counted_of(project);
+        let rows: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
+            "WITH counted AS (SELECT r.space, json_extract(j.value,'$[0]') AS task, r.id, r.files,
+                    r.rowid AS turn FROM json_each(?2) j
+                JOIN results r ON r.space=?1 AND r.id=json_extract(j.value,'$[1]')
+                WHERE NOT EXISTS (SELECT 1 FROM reviews v WHERE v.space=r.space
+                    AND v.task=json_extract(j.value,'$[0]')))
+            SELECT task, id, files, number FROM (
+                SELECT task, id, files, NULL AS number, turn FROM counted
+                UNION SELECT c.task, c.id, s.commit_id, NULL, c.turn FROM counted c
+                    JOIN sendings s ON s.space=c.space AND s.result=c.id
+                UNION SELECT c.task, c.id, s.merged_as, s.number, c.turn FROM counted c
+                    JOIN sendings s ON s.space=c.space AND s.result=c.id
+                    WHERE s.merged_as IS NOT NULL)
+            ORDER BY turn",
+        )
+        .bind(space)
+        .bind(json(&of))
+        .fetch_all(&mut *tx)
+        .await?;
+        Ok(rows.into_iter().map(accepted_commit).collect())
     }
 
     /// Since when what is known about the merge of an accepted result is as it is, in Unix
