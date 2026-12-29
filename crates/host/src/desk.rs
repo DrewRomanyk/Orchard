@@ -785,8 +785,8 @@ told! {
         /// What Orchard's own checks said about that commit.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         checks: Vec<Checked>,
-        /// What the owner or the Lead said to its agents under the present approval, oldest first. It is
-        /// information, and gives whoever reads it no right.
+        /// What the owner said to its agents under the present approval, oldest first. It is information, and
+        /// gives whoever reads it no right.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         told: Vec<ToldThere>,
         /// Set if not everything fits here.
@@ -794,7 +794,7 @@ told! {
         left_out: Option<String>,
     }
 
-    /// Without an ID, because only the agents of that phase could handle it. `kind` says who said it.
+    /// Without an ID, because only the agents of that phase could handle it.
     struct ToldThere {
         kind: MessageKind,
         /// The approval that it is about, as in the design.

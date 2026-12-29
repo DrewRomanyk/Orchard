@@ -1618,8 +1618,8 @@ impl Store {
             .collect()
     }
 
-    /// By the ID of each phase, what its agents heard from the owner or the Lead and what still counts under
-    /// the present approval, oldest first.
+    /// By the ID of each phase, what its agents heard from the owner and what still counts under the present
+    /// approval, oldest first.
     pub async fn told_there(
         &self,
         space: &str,
@@ -1636,7 +1636,7 @@ impl Store {
     }
 }
 
-/// What was said to the agents of a step, and the approval that it is about.
+/// What the owner said to the agents of a step, and the approval that it is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToldThere {
     pub publication: i64,
@@ -2241,12 +2241,12 @@ const TOLD_BEFORE: &str = concat!(
     ") WHERE outdated=0"
 );
 
-/// The same for whoever works on a later step with an agent of its own, by step. What was said there can have
-/// changed what is right, and the design does not say so.
+/// By step, what the owner said there, for whoever works on a later one: it can have changed what is right, and
+/// the design does not say so. What the Lead said decides nothing and is left out, or it would steer a review.
 const TOLD_THERE: &str = concat!(
     "SELECT * FROM (",
     said!(),
-    "AND p.task=?2 AND d.state IN ('done','leased') ORDER BY ",
+    "AND p.task=?2 AND e.kind<>'interpretation' AND d.state IN ('done','leased') ORDER BY ",
     place!(),
     ") WHERE outdated=0"
 );

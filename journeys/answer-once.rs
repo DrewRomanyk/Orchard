@@ -5401,7 +5401,8 @@ async fn a_note_and_a_correction_name_the_result_they_outdate() -> Result<()> {
     Ok(())
 }
 
-/// What somebody was told in one step is for whoever judges it in a later one, as long as it counts.
+/// What the owner said in one step is for whoever judges it in a later one, as long as it counts. A Lead that
+/// steers a review could accept it by itself.
 #[tokio::test]
 async fn a_later_step_is_told_what_still_counts_from_an_earlier_one() -> Result<()> {
     let team = Team::open().await?;
@@ -5430,22 +5431,19 @@ async fn a_later_step_is_told_what_still_counts_from_an_earlier_one() -> Result<
     let yes = choice(&question, Some(0), "");
     team.one.interpret(&lead, yes, "Scope", OPEN).await?;
     team.one.finish_lead(&lead, saving(0, "notes")).await?;
-    assert_eq!(told().await?, [vec![], vec![]], "nobody got it yet");
     team.one.confirm_stopped(&asker).await?;
     let next = team.resume(build).await?.worker;
     team.handle_all(&next, 1).await?;
-    assert_eq!(
-        told().await?,
-        [one("interpretation", "Yes\n\nBased on: Scope"), vec![]]
-    );
+    assert_eq!(told().await?, [vec![], vec![]], "the Lead decides nothing");
 
-    // The owner corrects the Lead, and only that counts.
+    // The owner corrects the Lead.
     let question = team.question(&id).await?;
     done(
         team.one
             .answer_now(tap(), choice(&question, Some(1), ""), None)
             .await?,
     );
+    assert_eq!(told().await?, [vec![], vec![]], "nobody got it yet");
     team.one.lease(&next, OPEN).await?;
     assert_eq!(told().await?, [one("decision", "No"), vec![]]);
     let result = team.finish(&next, 2, "built").await?;
@@ -5456,7 +5454,14 @@ async fn a_later_step_is_told_what_still_counts_from_an_earlier_one() -> Result<
     let review = &team.phases[1];
     let at_work = done(
         team.one
-            .start(tap(), review, "built", &[&result], &[], on("codex", 1))
+            .start(
+                tap(),
+                review,
+                "built",
+                std::slice::from_ref(&result),
+                &[],
+                on("codex", 1),
+            )
             .await?,
     );
     done(

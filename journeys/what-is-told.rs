@@ -1274,12 +1274,14 @@ finish
     orchard.tap(&path, &chosen);
     orchard.until_status(&task, BUILD, "continue");
     orchard.resume(&task, BUILD);
+    orchard.until_status(&task, BUILD, "result");
     let done = orchard.until_checked(&task, BUILD);
     let (path, mut back) = decide(&done, BUILD, "send_back");
     back["note"] = "The dash is a long one.".into();
     orchard.tap(&path, &back);
     orchard.until_status(&task, BUILD, "continue");
     orchard.resume(&task, BUILD);
+    orchard.until_status(&task, BUILD, "result");
     orchard.until_checked(&task, BUILD);
     orchard.accept(&task, BUILD, false);
 
