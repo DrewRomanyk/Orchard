@@ -19,6 +19,7 @@ import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
 import { count, list } from "../ui/words.ts";
 import { KindIcon, Trust } from "./Artifact.tsx";
+import { OneOf } from "./Choices.tsx";
 import { Different, DifferentNow, LooksThenYes, LookThenYes } from "./Different.tsx";
 import { BringIn, CopyAgain, LeaveNewer, TakeOut } from "./KindFolder.tsx";
 
@@ -545,11 +546,11 @@ function ActionEditor({ kind, actionName, action, close }: { kind: Kind; actionN
             {kind.place && (
               <div className="grid gap-2">
                 <label htmlFor={scopeId} className="text-sm font-semibold">For</label>
-                <select id={scopeId} value={scope} onChange={(e) => setScope(e.target.value)}>
-                  <option value="">Everywhere</option>
-                  {places.map((one) => <option key={one} value={one}>{plain(one)}</option>)}
-                  <option value={ANOTHER}>Another {plain(kind.place.title.toLowerCase())}…</option>
-                </select>
+                <OneOf id={scopeId} label="For" value={scope} onChange={setScope} options={[
+                  { value: "", name: "Everywhere" },
+                  ...places.map((one) => ({ value: one, name: one })),
+                  { value: ANOTHER, name: `Another ${kind.place.title.toLowerCase()}…` },
+                ]} />
                 {scope === ANOTHER && <Input aria-label={plain(kind.place.title)} placeholder={plain(kind.place.example)} value={edit.place ?? ""} autoComplete="off" spellCheck={false} onChange={(e) => set({ place: e.target.value })} />}
               </div>
             )}
@@ -563,12 +564,12 @@ function ActionEditor({ kind, actionName, action, close }: { kind: Kind; actionN
                 </Field>
 
                 <Field label="Who may" hint={counts === "owner" ? "What an agent wants is a draft for you." : counts === "lead" ? "The project’s Lead does this without asking." : counts === "worker" ? "The worker of a linked task does this without asking." : "Orchard does this as soon as its conditions hold. Change those at an artifact or under “Show the file”."}>
-                  {(ids) => (
-                    <select {...ids} value={who} onChange={(e) => set({ who: e.target.value as WhoMay | "" })}>
-                      {place !== undefined && <option value="">As everywhere ({whoLabel[wider?.who?.may ?? "owner"]})</option>}
-                      {/* The conditions of a rule by itself would not go along to an agent, so that is a step of its own. */}
-                      {(itself ? mayNow === "by_itself" ? ["owner", "by_itself"] as const : ["owner"] as const : ["owner", "lead", "worker"] as const).map((one) => <option key={one} value={one}>{whoLabel[one]}</option>)}
-                    </select>
+                  {({ id, "aria-describedby": describedBy }) => (
+                    <OneOf id={id} describedBy={describedBy} label="Who may" value={who} onChange={(next) => set({ who: next as WhoMay | "" })} options={[
+                      ...(place !== undefined ? [{ value: "" as const, name: `As everywhere (${whoLabel[wider?.who?.may ?? "owner"]})` }] : []),
+                      // The conditions of a rule by itself would not go along to an agent, so that is a step of its own.
+                      ...(itself ? mayNow === "by_itself" ? ["owner", "by_itself"] as const : ["owner"] as const : ["owner", "lead", "worker"] as const).map((one) => ({ value: one, name: whoLabel[one] })),
+                    ]} />
                   )}
                 </Field>
                 {limited && <p className="text-sm text-muted-foreground"><Inert text={ruleSaid(kind, { title: name, input: runs?.input ?? [] }, { ...limited, scope: place === undefined ? "everywhere" : "place" }, place)} /></p>}
@@ -620,17 +621,25 @@ function valuesOf(action: KindAction | undefined, said: Record<string, string | 
 
 function FixedValue({ of, value, wide, set }: { of: Fixable; value: string | number | boolean | undefined; wide: string | number | boolean | undefined; set: (value: string | number | boolean | null) => void }) {
   const { title, type, values } = of;
-  const hint = wide === undefined ? "Leave it empty to fill it in each time." : <>Leave it empty for what counts everywhere: <Inert text={valueSaid(of, wide)} /></>;
   const choices = type === "yes_no" ? ["yes", "no"] : type === "choice" ? values : [];
+  const unset = wide === undefined ? "Not fixed" : `As everywhere (${valueSaid(of, wide)})`;
+  const hint = choices.length
+    ? wide === undefined ? "Choose “Not fixed” to fill it in each time." : undefined
+    : wide === undefined ? "Leave it empty to fill it in each time." : <>Leave it empty for what counts everywhere: <Inert text={valueSaid(of, wide)} /></>;
+  const current = typeof value === "boolean" ? (value ? "yes" : "no") : String(value ?? "");
   return (
     <Field label={plain(title)} hint={hint}>
       {(ids) => {
         if (choices.length) {
+          const labelOf = (one: string) => (type === "yes_no" ? valueSaid(undefined, one === "yes") : valueSaid(of, one));
+          const options = [
+            { value: "", name: unset },
+            ...(current !== "" && !choices.includes(current) ? [{ value: current, name: labelOf(current) }] : []),
+            ...choices.map((one) => ({ value: one, name: labelOf(one) })),
+          ];
           return (
-            <select {...ids} value={typeof value === "boolean" ? (value ? "yes" : "no") : String(value ?? "")} onChange={(e) => set(e.target.value === "" ? null : type === "yes_no" ? e.target.value === "yes" : e.target.value)}>
-              <option value="" />
-              {choices.map((one) => <option key={one} value={one}>{type === "yes_no" ? valueSaid(undefined, one === "yes") : plain(valueSaid(of, one))}</option>)}
-            </select>
+            <OneOf id={ids.id} describedBy={ids["aria-describedby"]} label={plain(title)} value={current} options={options}
+              onChange={(next) => set(next === "" ? null : type === "yes_no" ? next === "yes" : next)} />
           );
         }
         if (type === "number") return <Input {...ids} type="number" step="any" value={typeof value === "number" ? value : ""} onChange={(e) => set(Number.isNaN(e.target.valueAsNumber) ? null : e.target.valueAsNumber)} />;
