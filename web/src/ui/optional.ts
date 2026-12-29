@@ -25,6 +25,10 @@ export function chosenOf(all: Optional[], switched: Switched, approved: boolean,
   });
 }
 
+/** Whether the design that is approved can be approved again with other parts. */
+export const canChooseAgain = ({ design: { publication, latest }, stage, optional }: Task): boolean =>
+  stage !== "dropped" && publication?.revision === latest.number && (optional ?? []).some(({ fixed }) => fixed === undefined);
+
 /** Whether these choices leave a step on. */
 export const isOn = (chosen: ChosenOptional[], { name, partOf }: Step): boolean =>
   chosen.every((one) => one.on || (one.part === "phase" ? one.name !== partOf : one.name !== name));

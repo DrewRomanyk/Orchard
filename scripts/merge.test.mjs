@@ -28,7 +28,7 @@ const change = (how) => {
 /** GitHub, as far as merge.mjs asks it. */
 function gitHub(path) {
   const fs = process.getBuiltinModule("node:fs"), now = JSON.parse(fs.readFileSync(path, "utf8")), args = process.argv.slice(2), [group, what] = args;
-  const value = flag => args[args.indexOf(flag) + 1], answer = said => console.log(typeof said === "string" ? said : JSON.stringify(said));
+  const value = flag => args[args.indexOf(flag) + 1], asked = one => Object.fromEntries(value("--json").split(",").map(name => [name, one[name]])), answer = said => console.log(typeof said === "string" ? said : JSON.stringify(said));
   const fields = Object.fromEntries(args.flatMap((one, at) => args[at - 1] === "-f" ? [[one.slice(0, one.indexOf("=")), one.slice(one.indexOf("=") + 1)]] : []));
   const [, sha] = /(\w{40})/.exec(what) ?? [];
   if (what.includes("/issues?")) now.issues.forEach(answer);
@@ -37,9 +37,18 @@ function gitHub(path) {
     answer(now.issues.at(-1));
   } else if (what.includes("/check-runs?")) answer({ check_runs: now.checks.filter(one => one.sha === sha) });
   else if (group === "api" && what.includes("/statuses/")) now.statuses.unshift({ sha, created_at: new Date().toISOString(), ...fields });
-  else if (group === "api") answer(now.statuses.filter(one => one.sha === sha));
-  else if (what === "list") answer(now.pulls.filter(one => one.state === "OPEN" && (!args.includes("--base") || one.baseRefName === value("--base"))));
-  else if (what === "view") answer(now.pulls.find(one => one.number === Number(args[2])));
+  else if (group === "api" && now.isSilent?.some(one => what.includes(one))) process.exit(1);
+  else if (what === "graphql") {
+    const one = now.pulls.find(one => args.includes(`number=${one.number}`));
+    if (!/itemTypes:\[HEAD_REF_FORCE_PUSHED_EVENT,HEAD_REF_DELETED_EVENT\]/.test(fields.query)) process.exit(1);
+    answer({ data: { repository: { pullRequest: { timelineItems: { nodes: one.pushedOver ? [{ __typename: "HeadRefForcePushedEvent" }] : [] } } } } });
+  } else if (group === "api" && what.includes("/pulls/")) {
+    const one = now.pulls.find(one => what.endsWith(`/pulls/${one.number}`)), here = { id: 7, full_name: "somebody/some" };
+    answer({ state: one.state === "OPEN" ? "open" : "closed", user: { login: "somebody" }, ...one.asked, head: { sha: one.headRefOid, repo: here, ...one.asked?.head }, base: { repo: here, ...one.asked?.base } });
+  } else if (what.includes("/collaborators/")) answer({ permission: now.may[/collaborators\/(.+)\/permission$/.exec(what)[1]] ?? "none" });
+  else if (group === "api") answer(now.statuses.filter(one => one.sha === sha).slice(0, 100));
+  else if (what === "list") answer(now.pulls.filter(one => one.state === "OPEN" && (!args.includes("--base") || one.baseRefName === value("--base"))).map(asked));
+  else if (what === "view") answer(asked(now.pulls.find(one => one.number === Number(args[2]))));
   else if (what === "comment") now.said.push(value("--body"));
   else if (what === "merge") {
     const one = now.pulls.find(one => one.number === Number(args[2]));
@@ -99,7 +108,7 @@ beforeEach(() => {
   git("commit", "--quiet", "-m", "Begin");
   git("push", "--quiet", "origin", "trunk");
   git("fetch", "--quiet", "origin");
-  write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], checks: [], issues: [], said: [] }));
+  write(join(root, "hub.json"), JSON.stringify({ pulls: [], statuses: [], checks: [], issues: [], said: [], may: { somebody: "write" } }));
   program("gh", `#!${process.execPath}\n(${gitHub})(${JSON.stringify(join(root, "hub.json"))});\n`);
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -272,26 +281,36 @@ test("a pull request that has another open one in it does not take that along", 
   pull({ "b.txt": "b\n" }, { onto: below });
   change(now => now.pulls.push(other));
   refuses(/^#1 has all of #2 in it, /);
+  // Nobody can merge that one here, so it must not hold up others.
+  change(now => now.pulls[1].isCrossRepository = true);
+  works("merge", "1");
+  change((now) => {
+    now.pulls[0].state = "OPEN";
+    now.pulls[1].isCrossRepository = false;
+  });
+  refuses(/^#1 has all of #2 in it, /);
   change(now => now.pulls[1].headRefOid = git("rev-parse", "origin/trunk"));
   works("merge", "1");
 });
 
+/** #1 takes in another commit, and `more` is what somebody does by hand before that is a commit. */
+function merged(onto, other, more = () => {}, check = GREEN) {
+  git("checkout", "--quiet", "--detach", onto);
+  spawnSync("git", ["merge", "--quiet", "--no-ff", "--no-commit", other], { cwd: repo });
+  more();
+  git("add", ".");
+  git("commit", "--quiet", "-m", "Merge trunk");
+  git("push", "--quiet", "--force", "origin", "HEAD:refs/heads/part");
+  const headRefOid = git("rev-parse", "HEAD");
+  git("checkout", "--quiet", "--detach", "origin/trunk");
+  edit(one => one.headRefOid = headRefOid);
+  says(headRefOid, "success", check);
+  return headRefOid;
+}
+
 test("a review counts after trunk was merged in without a conflict, and after nothing else", () => {
   const read = pull(undefined, { isRead: false }), moved = trunk({ "b.txt": "b\n" });
   review(read);
-  const merged = (onto, message, more = () => {}) => {
-    git("checkout", "--quiet", "--detach", onto);
-    git("merge", "--quiet", "--no-ff", "--no-commit", message);
-    more();
-    git("add", ".");
-    git("commit", "--quiet", "-m", "Merge trunk");
-    git("push", "--quiet", "--force", "origin", "HEAD:refs/heads/part");
-    const headRefOid = git("rev-parse", "HEAD");
-    git("checkout", "--quiet", "--detach", "origin/trunk");
-    edit(one => one.headRefOid = headRefOid);
-    says(headRefOid, "success", GREEN);
-    return headRefOid;
-  };
   merged(read, moved, () => write(join(repo, "a.txt"), "something else\n"));
   refuses(/^The last review of #1 read \w{7}, and more than trunk came after that\. Somebody has to read \w{7}\.$/m);
   // Another branch is no trunk.
@@ -348,7 +367,7 @@ test("a word in the text or in any review makes a change strict, and none makes 
   works("merge", "1");
 });
 
-test("a change of what starts an agent also needs the Mac's part on the same commit", () => {
+test("a change of what starts an agent also needs the Mac's part", () => {
   const head = pull({ "crates/host/src/orchard/runs.rs": "fn a() {}\n" }, { check: STRICT.replace("data", "start") });
   review(head, { kind: "Strict review", strict: "Strict: start" });
   refuses(/^#1 can alter how an agent starts, and no Mac ran its part at \w{7}\. On a Mac: node scripts\/merge\.mjs mac 1$/m);
@@ -361,6 +380,72 @@ test("a change of what starts an agent also needs the Mac's part on the same com
   says(head, "success", "Passed the Mac's part: 5 tests, 1 skipped, in 22 min", { context: "Mac" });
   says(head, "pending", "The Mac's part runs", { context: "Mac" });
   works("merge", "1");
+});
+
+test("the Mac's part counts after trunk was merged in without a conflict, and after nothing else", () => {
+  const runs = "crates/host/src/orchard/runs.rs", check = STRICT.replace("data", "start"), PASSED = "Passed the Mac's part: 5 tests, 1 skipped, in 22 min";
+  const ran = pull({ [runs]: "fn a() {}\n", "shared.txt": "mine\n" }, { check, isRead: false });
+  const ofMac = (at, state, description) => says(at, state, description, { context: "Mac" });
+  const again = (...how) => {
+    const head = merged(...how);
+    review(head, { kind: "Strict review", strict: "Strict: start" });
+    return head;
+  };
+  ofMac(ran, "success", PASSED);
+  const moved = trunk({ "b.txt": "b\n" }), none = /and no Mac ran its part at \w{7}\. On a Mac: /;
+  // A line that is of neither side, in a file of the change, in one of trunk and in a new one.
+  for (const file of [runs, "b.txt", "new.txt"]) {
+    again(ran, moved, () => write(join(repo, file), "fn smuggled() {}\n"), check);
+    refuses(none);
+  }
+  const other = commit({ "c.txt": "c\n" }, { onto: "origin/trunk", branch: "other" });
+  again(ran, other, undefined, check);
+  refuses(none);
+  // One more commit after a clean merge, and the other way round.
+  const clean = again(ran, moved, undefined, check), more = commit({ [runs]: "fn b() {}\n" }, { onto: clean, branch: "part" });
+  edit(one => one.headRefOid = more);
+  says(more, "success", check);
+  review(more, { kind: "Strict review", strict: "Strict: start" });
+  refuses(none);
+  again(more, trunk({ "d.txt": "d\n" }), undefined, check);
+  refuses(none);
+  // Trunk came in twice.
+  const last = again(clean, git("rev-parse", "origin/trunk"), undefined, check);
+  // A later no counts, and one that only runs is none.
+  ofMac(clean, "failure", "Failed: Rust: the Mac's part");
+  refuses(new RegExp(`the Mac's part did not pass at ${clean.slice(0, 7)}: Failed: Rust`));
+  ofMac(clean, "success", PASSED);
+  ofMac(last, "error", "No result: somebody stopped it");
+  refuses(new RegExp(`the Mac's part did not pass at ${last.slice(0, 7)}: No result`));
+  change(now => now.statuses = now.statuses.filter(one => one.context !== "Mac" || one.sha === ran));
+  ofMac(last, "pending", "The Mac's part runs");
+  // A no at a commit that somebody took out of the branch would be lost, so there an earlier yes does not count.
+  for (const how of [now => now.pulls[0].pushedOver = true, now => now.isSilent = ["graphql"]]) {
+    const before = hub();
+    change(how);
+    refuses(none);
+    ofMac(last, "failure", "Failed: Rust: the Mac's part");
+    refuses(/the Mac's part did not pass at/);
+    ofMac(last, "success", PASSED);
+    assert.doesNotMatch(works("merge", "1"), /only trunk came after that/);
+    write(join(root, "hub.json"), JSON.stringify(before));
+  }
+  // GitHub gives a hundred at once, and a no may stand behind them.
+  const few = hub();
+  ofMac(last, "failure", "Failed: Rust: the Mac's part");
+  change(now => now.statuses.unshift(...Array.from({ length: 99 }, () => ({ sha: last, context: "Other", state: "success", description: "", created_at: ago(0) })), now.statuses.find(one => one.sha === last && one.context === "Linux")));
+  refuses(none);
+  write(join(root, "hub.json"), JSON.stringify(few));
+  // A conflict that somebody solved needs a new one, whatever they made of it.
+  const against = trunk({ "shared.txt": "theirs\n" });
+  for (const solved of ["mine\n", "theirs\n", "both\n"]) {
+    again(last, against, () => write(join(repo, "shared.txt"), solved), check);
+    refuses(none);
+  }
+  edit(one => one.headRefOid = last);
+  git("push", "--quiet", "--force", "origin", `${last}:refs/heads/part`, `${git("rev-parse", `${against}^`)}:refs/heads/trunk`);
+  git("fetch", "--quiet", "origin", "+refs/heads/trunk:refs/remotes/origin/trunk");
+  assert.match(works("merge", "1"), new RegExp(`The Mac's part passed at ${ran.slice(0, 7)}, and only trunk came after that\\.`));
 });
 
 test("after an hour of a red trunk only a repair merges, and one that contains the fault", () => {
@@ -453,6 +538,66 @@ test("the Mac's part runs on exactly the last commit, and only a whole pass is o
   works("mac", "trunk");
   assert.match(ofMac(now)[0], /^success /);
   assert.match(run("mac", "x").error, /^Name the number/);
+});
+
+test("nobody's code runs or merges here who may not write here, and nothing of it is fetched", () => {
+  const head = pull(), before = hub(), fetched = join(repo, ".git/FETCH_HEAD"), OTHER = /^#1 comes from .+, so its code neither runs nor merges here\. /, WHO = /^#1 was opened by .+, and GitHub does not say that they may write here, so its code neither runs nor merges here\.$/m;
+  macSays(MACS());
+  const asked = (how, more = {}) => now => Object.assign(now, more, { pulls: [{ ...now.pulls[0], asked: how }] });
+  for (const [how, why] of [
+    [asked({ head: { repo: { id: 8, full_name: "stranger/some" } } }), /^#1 comes from stranger\/some, /],
+    // Somebody deleted it, or it has the same name.
+    [asked({ head: { repo: null } }), /^#1 comes from a repository that GitHub does not name, /],
+    [asked({ head: { repo: { id: 8, full_name: "somebody/some" } } }), OTHER],
+    [asked({ head: { repo: {} }, base: { repo: {} } }), OTHER],
+    [asked({ base: { repo: null } }), OTHER],
+    [asked({ user: { login: "stranger" } }), WHO],
+    [asked({ user: { login: "reader" } }, { may: { reader: "read" } }), WHO],
+    [asked({ user: null }), /^#1 was opened by somebody whom GitHub does not name, /],
+    [now => now.isSilent = ["/collaborators/"], WHO],
+    [now => now.isSilent = ["/pulls/"], /^#1 is not known: GitHub does not say what it is\.$/m],
+    [asked({ state: null }), /^#1 is not known: /],
+    [asked({ head: { sha: null } }), /^GitHub does not say which commit #1 is at\.$/m],
+  ]) {
+    change(how);
+    for (const what of ["mac", "merge"]) {
+      rmSync(fetched, { force: true });
+      refuses(why, what, "1");
+      assert(!existsSync(fetched), `${what} fetched it all the same`);
+    }
+    write(join(root, "hub.json"), JSON.stringify(before));
+  }
+  edit(one => one.state = "MERGED");
+  assert.match(run("mac", "1").error, /^#1 is not open\.$/m);
+  assert.deepEqual([ofMac(head), existsSync(join(root, "asked"))], [[], false], "nothing ran, and nothing says so");
+  // Whoever may do more than write may do this too.
+  edit(one => one.state = "OPEN");
+  change(now => now.may.somebody = "admin");
+  works("mac", "1");
+  works("merge", "1");
+});
+
+test("the commit that runs or merges is the one that GitHub named with its origin", () => {
+  const head = pull(), other = git("rev-parse", "origin/trunk");
+  macSays(MACS());
+  edit(one => one.asked = { head: { sha: other } });
+  refuses(/^part has moved on from /);
+  works("mac", "1");
+  assert.deepEqual([ofMac(head).length, ofMac(other).length], [0, 2]);
+});
+
+test("a check gets only what it needs of the environment, so nothing with which it could be somebody", () => {
+  pull();
+  macSays(MACS(), `/usr/bin/env > "${root}/env"`);
+  const secret = Object.fromEntries(["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "MISE_GITHUB_TOKEN", "NPM_TOKEN", "SSH_AUTH_SOCK", "CLAUDE_CODE_MESSAGING_TOKEN", "ORCHARD_HOST", "SOMETHING_NEW"].map(name => [name, "secret"]));
+  const kept = { USER: "somebody", TMPDIR: root, CARGO_HOME: "/its/cargo", RUST_TEST_THREADS: "2" };
+  const { status, stderr } = spawnSync(process.execPath, [...AS_A_MAC, "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: { ...env(), ...secret, ...kept }, encoding: "utf8" });
+  assert.equal(status, 0, stderr);
+  const got = Object.fromEntries(readFileSync(join(root, "env"), "utf8").trim().split("\n").map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+  assert.deepEqual(Object.keys(secret).filter(name => name in got), []);
+  assert(!Object.values(got).includes("secret"));
+  assert.deepEqual(Object.fromEntries(Object.keys(kept).map(name => [name, got[name]])), kept);
+  assert.deepEqual([got.HOME, got.CARGO_TARGET_DIR], [home, join(home, ".cache/orchard/mac/target")]);
 });
 
 test("a Mac's part that somebody stops has no result", async () => {

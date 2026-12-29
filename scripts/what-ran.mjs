@@ -6,6 +6,9 @@ import { AREAS } from "./strict.mjs";
 export const QUICK = "the quick check";
 /** The line of check.mjs that counts what it repeated of the tests that a change brings. */
 export const REPEATED = /^Repeated: (\d+) of (\d+) new and changed tests/m;
+/** What check.mjs says if nothing that has tests reads the files of a change, with the number of steps that it planned, and how one reads it. */
+export const saysNoTest = steps => `No test is needed for this change, and each of its ${steps} steps passed.`;
+export const NEEDS_NO_TEST = new RegExp(`^${saysNoTest("(\\d+)").replace(".", "\\.")}$`, "m");
 /** The line of check.mjs that names the areas of strict.mjs of which it ran every test, however long that took. */
 export const GUARDED = /^All that guards (.+) ran\.$/m;
 /** The same, from the status of a commit. */

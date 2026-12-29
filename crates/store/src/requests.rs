@@ -9,7 +9,7 @@ use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Store,
     beforehand::{Seen, add_answer, is_as_seen},
-    commands::{Refusal, Tap, Tapped, Touches},
+    commands::{Earlier, Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     leads::route_question,
     pauses::PauseShown,
@@ -307,7 +307,13 @@ impl Store {
             .earlier(&mut tx, &what, Touches::Request(first.request))
             .await?
         {
-            return Ok(earlier.into());
+            // The words for one answer do not say to which wording. What it recorded does, also from before an update.
+            let recorded = receipt(&mut tx, tap.space, first.request, DECISION).await?;
+            let is_same = recorded.is_none_or(|one| one.wording == first.wording);
+            return Ok(match earlier {
+                Earlier::Same(_) if !is_same => Refusal::Conflict.into(),
+                earlier => earlier.into(),
+            });
         }
         let mut all = Vec::new();
         for choice in choices {

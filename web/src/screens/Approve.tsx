@@ -7,7 +7,7 @@ import { Decide, Ways } from "../frame/Bar.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
-import { chosenOf, everyStep, isOn, standsAt, type Switched } from "../ui/optional.ts";
+import { chosenOf, everyStep, isOn, type Switched } from "../ui/optional.ts";
 import { useChange, useDraft } from "../ui/use.ts";
 import { accountName, count, list, stillTemplate } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
@@ -85,7 +85,8 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     read(round);
     setTaken(undefined);
   }, [own, read, round]);
-  const nothingNew = again && (task.optional ?? []).every((one) => standsAt(one, switched, true) === one.on);
+  // A step that was switched on in a phase that is off again is no news.
+  const nothingNew = again && same(optional, chosenOf(task.optional ?? [], {}, true, steps));
   const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : wrong !== undefined ? "Off until the schedule of its flag can be read." : watched.length > 0 ? `Off until ${watched.length === 1 ? "that flag is" : "those flags are"} off, or yours.` : off || nothingNew && "Nothing is switched yet.";
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
@@ -108,7 +109,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   );
   return (
     <section aria-label={`Approve r${revision}`} id="approve" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">
-      {task.optional && <Switches id={task.id} of={task.optional} steps={steps} switched={switched} approved={publication !== undefined} disabled={change.busy} set={setSwitched} />}
+      {task.optional && <Switches of={task.optional} steps={steps} switched={switched} approved={publication !== undefined} disabled={change.busy} set={setSwitched} />}
       {closes.length > 0 && (
         <>
           <p>Approving closes {count(closes.length, "open question")} about r{publication?.revision}, without an answer:</p>
@@ -138,7 +139,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} of={itself} />}
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched)} /></p>}
-      <Decide about={<span>Design r{revision}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={<Follows view={view} />}>
+      <Decide about={<span>Design r{revision}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} />}>
         {again ? <Button variant="outline" onClick={again.leave}>Leave it as it is</Button> : write && <Button variant="outline" onClick={write}>Edit the design</Button>}
         {starts ? <Ways of={{ now: "Approve and start", later: "Approve, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}
       </Decide>
