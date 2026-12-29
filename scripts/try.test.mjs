@@ -3,7 +3,7 @@
 // What may be tried on GitHub's computers, when a try has to wait or go, and what is said of it. GitHub is played here.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -219,14 +219,16 @@ function gitHub(file) {
   hub.asked.push(args.filter(one => one !== "-i" && one !== "-H" && !one.startsWith("If-None-Match: ")).join(" "));
   // So many answers of this kind are bad ones.
   const bad = Object.keys(hub.breaks ?? {}).find(one => path.includes(one) && hub.breaks[one]-- > 0);
-  if (bad) { put(); console.error(`gh: ${{ "/logs": "Not Found (HTTP 404)", "/runs/100/jobs": "API rate limit exceeded (HTTP 403)" }[bad] ?? "Bad Gateway (HTTP 502)"}`); process.exit(1); }
+  if (bad) { put(); console.error(`gh: ${bad === "/logs" ? "Not Found (HTTP 404)" : bad.endsWith("/jobs") ? "API rate limit exceeded (HTTP 403)" : "Bad Gateway (HTTP 502)"}`); process.exit(1); }
   const run = id => hub.runs.find(one => one.id === Number(id));
   const [, id, what] = /\/actions\/runs\/(\d+)(?:\/(\w+))?/.exec(path) ?? [];
   if (/\/git\/commits\//.test(path)) { if (hub.isUnknown) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; } }
   else if (/dispatches$/.test(path)) {
     const place = args.find(one => one.startsWith("inputs[place]=")).at(-1), id = 100 + hub.runs.length;
     hub.runs.push({ id, status: "in_progress", path: ".github/workflows/try.yml", display_title: `Try, which is no check, in place ${place}`, repository: { full_name: "a/b" }, ...hub.next.shift() });
-    said.push({ workflow_run_id: id });
+    if (!hub.isMute) said.push({ workflow_run_id: id });
+    // The order arrived, and its answer got lost.
+    if (hub.lost-- > 0) { put(); console.error("gh: Bad Gateway (HTTP 502)"); process.exit(1); }
   } else if (/\/actions\/runs\?/.test(path)) {
     said.push({ workflow_runs: structuredClone(hub.runs) });
     // What is about a run that nobody has started yet comes once it is there.
@@ -404,7 +406,7 @@ const UNTIL = /^Only 400 questions to GitHub are left for everybody in this hour
 
 const LIST = "repos/{owner}/{repo}/actions/runs?per_page=100&exclude_pull_requests=true";
 /** What another script of this computer asked just now. */
-const hears = (path, said) => askerOf(() => `HTTP/2.0 200 OK\r\n\r\n${JSON.stringify(said)}`, join(root, "home/.cache/orchard/tries/asked")).get(path);
+const hears = (path, said, whose) => askerOf(() => `HTTP/2.0 200 OK\r\n\r\n${JSON.stringify(said)}`, join(root, "home/.cache/orchard/tries/asked"), whose).get(path);
 
 test("nobody begins by what another script heard, however new that is", async () => {
   hears(LIST, { workflow_runs: [] });
@@ -437,6 +439,51 @@ test("a refused order is not sent again before a new look, because somebody else
   assert.equal(code, 0, said);
   const [first, second] = asked.flatMap((one, at) => one.includes("dispatches") ? [at] : []);
   assert(asked.slice(first, second).some(one => one.includes("/actions/runs?")), asked.join("\n"));
+});
+
+const placesIn = asked => asked.filter(one => one.includes("dispatches")).map(one => /inputs\[place\]=(\d)/.exec(one)[1]);
+test("an order whose answer was lost goes to the same place again, where GitHub lets only one play", async () => {
+  const lost = await tries({ lost: 1, then: [{}, {}, {}, { 100: DONE }, { 101: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(lost.code, 0, lost.said);
+  assert.deepEqual(placesIn(lost.asked), ["1", "1"]);
+  // Another one that took a place does not count as the lost one.
+  const beside = await tries({ lost: 1, runs: [1, 2, 3].map(place => tried(900 + place, place)), then: [{}, {}, {}, { 103: DONE }, { 104: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(beside.code, 0, beside.said);
+  assert.deepEqual(placesIn(beside.asked), ["4", "4"]);
+  const mute = await tries({ isMute: true, log: logOf(END) }, "journeys/a.rs");
+  assert.deepEqual([mute.code, placesIn(mute.asked)], [3, ["1"]], mute.said);
+  assert.match(mute.said, /GitHub took the order and does not say which run it is/);
+});
+
+test("a pause in the middle of a look begins it again, before anybody takes a place or stops a try", async () => {
+  // Place 1 was free when it asked who runs, and no more once GitHub said what the check needs.
+  const begins = await tries({ breaks: { "/runs/1/jobs": 1 }, runs: [{ ...check(1), jobs: [job("Build")] }, tried(900, 1, "completed")], then: [{ 900: { status: "in_progress" } }, {}, {}, { 102: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(begins.code, 0, begins.said);
+  assert.deepEqual(placesIn(begins.asked), ["2"]);
+  // A job of the first check lacked a computer, and has it once GitHub says what the second one needs.
+  const both = [1, 2].map(id => ({ ...check(id), jobs: [job("rust:1/2", id === 1 ? "queued" : "in_progress")] }));
+  const stops = await tries({ breaks: { "/runs/2/jobs": 1 }, runs: [...both, { ...tried(900, 4), jobs: [] }], then: [{ 1: { jobs: [job("rust:1/2")] } }, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(stops.code, 0, stops.said);
+  assert(!stops.asked.some(one => one.includes("/cancel")), stops.asked.join("\n"));
+});
+
+test("how a try ended is asked at GitHub, whatever another script heard", async () => {
+  const path = "repos/{owner}/{repo}/actions/runs/100/jobs", of = (conclusion, more) => ({ id: 9, conclusion, started_at: "2026-12-29T00:00:00Z", completed_at: "2026-12-29T00:02:00Z", steps: [{ name: "Try", conclusion }], ...more });
+  hears(path, { jobs: [of("failure")] });
+  const good = await tries({ then: [{}, {}, { 100: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(good.code, 0, good.said);
+  // The other one says that it never began, so it would begin once more. GitHub says that its time was over.
+  hears(path, { jobs: [] });
+  const cut = await tries({ then: [{}, {}, { 100: { status: "completed", conclusion: "cancelled", jobs: [of("cancelled", { completed_at: "2026-12-29T00:20:05Z" })] } }], log: logOf(END) }, "journeys/a.rs");
+  assert.deepEqual([cut.code, placesIn(cut.asked).length], [3, 1], cut.said);
+});
+
+test("a copy of another repository is not heard", async () => {
+  git("remote", "add", "origin", "https://github.com/a/b.git");
+  const { code, said } = await tries({ then: [{}, {}, { 100: DONE }], log: logOf(END) }, "journeys/a.rs"), folder = join(root, "home/.cache/orchard/tries/asked");
+  assert.equal(code, 0, said);
+  const whose = readdirSync(folder).map(name => JSON.parse(readFileSync(join(folder, name), "utf8")).whose);
+  assert.deepEqual([...new Set(whose)], ["https://github.com/a/b.git"]);
 });
 
 test("whoever waits for a place looks less often if few questions are left", async () => {

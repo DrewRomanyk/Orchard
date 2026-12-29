@@ -23,9 +23,9 @@ export function pauseOf(every, { left, of, reset }, now = Date.now(), chance = M
 
 /** What `gh api -i` printed: the status, the header and the text. */
 export function readAnswer(said) {
-  const [, head, body = ""] = /^(HTTP\/[^]*?)(?:\r?\n\r?\n([^]*))?$/.exec(said) ?? [undefined, ""], of = name => new RegExp(`^${name}: *(.*?)\\r?$`, "im").exec(head)?.[1], number = name => of(name) === undefined ? undefined : Number(of(name));
+  const [, head, body = ""] = /^(HTTP\/[^]*?)(?:\r?\n\r?\n([^]*))?$/.exec(said) ?? [undefined, ""], of = name => new RegExp(`^${name}: *(.*?)\\r?$`, "im").exec(head)?.[1], number = name => /^\d+$/.test(of(name) ?? "") ? Number(of(name)) : undefined;
   const isCore = (of("x-ratelimit-resource") ?? "core") === "core", budget = { left: number("x-ratelimit-remaining"), of: number("x-ratelimit-limit"), reset: number("x-ratelimit-reset") * 1000 };
-  return { status: Number(/^HTTP\/\S+ (\d+)/.exec(head)?.[1]), tag: of("etag"), body, retryAfter: number("retry-after"),
+  return { status: Number(/^HTTP\/\S+ (\d+)/.exec(head)?.[1]), tag: of("etag"), body, at: Date.parse(of("date")), retryAfter: number("retry-after"),
     ...(isCore && Object.values(budget).every(Number.isFinite) && { budget }) };
 }
 
@@ -53,8 +53,9 @@ export function askerOf(gh, folder, whose = "") {
       answer = readAnswer(String(error.stdout ?? ""));
       if (answer.status !== 304) throw Object.assign(error, { retryAfter: answer.retryAfter });
     } finally {
-      // No hour lasts longer, whatever the clock of this computer says.
-      if (answer?.budget) budget = { ...answer.budget, reset: Math.min(answer.budget.reset, Date.now() + HOUR) };
+      // How long that hour still lasts goes by GitHub's own clock, because the one of this computer can be wrong.
+      const now = Date.now();
+      if (answer?.budget) budget = { ...answer.budget, reset: now + Math.min(HOUR, answer.budget.reset - (answer.at || now)) };
     }
     return answer;
   };
@@ -100,8 +101,13 @@ export function patientOf(asker, { every, meanwhile = () => {}, pause = ms => se
   const untilNext = async () => {
     const { left, reset } = asker.budget();
     if (isAtFloor()) console.log(`Only ${left} questions to GitHub are left for everybody in this hour, and those are for whoever merges. This asks again at ${new Date(reset).toTimeString().slice(0, 5)}.`);
-    // By the clock, because a computer that slept can end a pause early or late.
-    do await rest(pauseOf(every, asker.budget())); while (isAtFloor());
+    // By the clock, because a computer that slept can end a pause late. After an hour there are new ones for certain, also if somebody set the clock back.
+    let rested = 0;
+    do {
+      const time = Math.min(HOUR + 60_000, pauseOf(every, asker.budget()));
+      await rest(time);
+      rested += time;
+    } while (isAtFloor() && rested < HOUR);
   };
   return {
     /** Until the next look. */
@@ -109,8 +115,8 @@ export function patientOf(asker, { every, meanwhile = () => {}, pause = ms => se
     /** Until there are enough questions to begin something. */
     questions: async () => { if (isAtFloor()) await untilNext(); },
     /**
-     * GitHub does not always answer, and then this asks the same `question` again after a while. What it begins with has to be in it too,
-     * because until then others can have changed it. `isLog` is for a log, which comes a moment after its job has ended.
+     * GitHub does not always answer, and then this asks the whole `question` again after a while. So all that somebody decides by has to be
+     * in one, and what they begin with it too, because a pause can last an hour, and until then all of it can have changed. `isLog` is for a log, which comes a moment after its job has ended.
      */
     async answered(question, isLog = false) {
       // It can take an hour until there are new questions.
@@ -122,7 +128,8 @@ export function patientOf(asker, { every, meanwhile = () => {}, pause = ms => se
           // One inside of this one has asked often enough.
           if (error.isOver) throw error;
           if (/rate limit|HTTP 429/i.test(said) && patience > 0) {
-            const wait = Math.max(60_000, (error.retryAfter ?? 0) * 1000, left === 0 ? reset - Date.now() : 0);
+            const wait = Math.min(HOUR, Math.max(60_000, (error.retryAfter ?? 0) * 1000, left === 0 ? reset - Date.now() : 0));
+            console.log(`GitHub takes no more questions for now. This asks again at ${new Date(Date.now() + wait).toTimeString().slice(0, 5)}.`);
             patience -= wait;
             await rest(wait);
             continue;

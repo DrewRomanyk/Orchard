@@ -20,7 +20,8 @@ function gh(words) {
   const { text, status, ...more } = { text: "[]", left: 4000, ...answers[path] }, tag = `"${text}"`, isSame = known === tag;
   asked.push(isSame ? `${path} free` : path);
   const budget = { "X-Ratelimit-Limit": 5000, "X-Ratelimit-Remaining": more.left, "X-Ratelimit-Reset": more.reset > 0 ? Math.round(more.reset / 1000) : more.reset ?? NOW / 1000, "X-Ratelimit-Resource": "core" };
-  if (status) throw Object.assign(new Error("no"), { stderr: `gh: API rate limit exceeded (HTTP ${status})`, stdout: `${head(`${status} Forbidden`, { ...budget, "Retry-After": 90 })}{"message":"no"}` });
+  if (more.date) budget.Date = new Date(more.date).toUTCString();
+  if (status) throw Object.assign(new Error("no"), { stderr: status === 404 ? "gh: Not Found (HTTP 404)" : `gh: API rate limit exceeded (HTTP ${status})`, stdout: `${head(`${status} No`, { ...budget, ...(more.retry !== "" && { "Retry-After": more.retry ?? 90 }) })}{"message":"no"}` });
   if (isSame) throw Object.assign(new Error("same"), { stderr: "gh: HTTP 304", stdout: head("304 Not Modified", { ...(!more.hasNoTag && { Etag: tag }), ...budget }) });
   return `${head("200 OK", { ...(!more.hasNoTag && { Etag: tag }), ...budget })}${text}`;
 }
@@ -37,10 +38,11 @@ test("whoever looks again and again does it less often the fewer questions are l
 
 test("how many questions are left comes from the header of an answer, and only for those of this kind", () => {
   const of = (more, end = "\r\n") => readAnswer(`HTTP/2.0 200 OK\r\n${Object.entries({ "X-Ratelimit-Limit": 5000, "x-ratelimit-remaining": 7, "X-Ratelimit-Reset": 9, ...more }).map(([name, one]) => `${name}: ${one}${end}`).join("")}${end}a\r\n\r\nb`);
-  assert.deepEqual(of({ Etag: 'W/"x"' }), { status: 200, tag: 'W/"x"', retryAfter: undefined, body: "a\r\n\r\nb", budget: { left: 7, of: 5000, reset: 9000 } });
+  assert.deepEqual(of({ Etag: 'W/"x"' }), { status: 200, tag: 'W/"x"', at: NaN, retryAfter: undefined, body: "a\r\n\r\nb", budget: { left: 7, of: 5000, reset: 9000 } });
   assert.deepEqual(of({}, "\n").budget, { left: 7, of: 5000, reset: 9000 });
   assert.equal(of({ "X-Ratelimit-Resource": "graphql" }).budget, undefined);
   assert.deepEqual([readAnswer("").status, readAnswer("").budget], [NaN, undefined]);
+  assert.deepEqual([of({ "Retry-After": 90 }).retryAfter, of({ "Retry-After": "Tue, 29 Dec 2026 14:46:11 GMT" }).retryAfter, of({ Date: "Tue, 29 Dec 2026 14:46:11 GMT" }).at], [90, undefined, Date.UTC(2026, 11, 29, 14, 46, 11)]);
   for (const name of ["X-Ratelimit-Limit", "x-ratelimit-remaining", "X-Ratelimit-Reset"]) assert.equal(of({ [name]: "soon" }).budget, undefined, name);
 });
 
@@ -103,6 +105,35 @@ test("how few are left is known to each that shares an answer, and no hour lasts
   assert.equal(one.budget().left, 30, "half an answer about it is none");
 });
 
+test("how long an hour of GitHub still lasts goes by GitHub's clock", ({ mock }) => {
+  mock.timers.enable({ apis: ["Date"], now: NOW });
+  const one = asker();
+  // The clock here is two hours fast, and then ten hours slow.
+  for (const wrong of [-2, 10]) {
+    answers.a = { left: 30, date: NOW + wrong * HOUR, reset: NOW + wrong * HOUR + 20 * MINUTE };
+    one.get("a");
+    assert.equal(one.budget().reset, NOW + 20 * MINUTE);
+  }
+});
+
+test("an answer counts as heard from its question, so what another script asked while it came is news", ({ mock }) => {
+  mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  answers.a = { text: '{"at":1}' };
+  const slow = askerOf((words) => {
+    const said = gh(words);
+    mock.timers.tick(5000);
+    if (answers.a.text === '{"at":1}') { answers.a = { text: '{"at":2}' }; asker().get("a"); }
+    mock.timers.tick(5000);
+    return said;
+  }, folder);
+  slow.get("a");
+  // Its own answer went over the newer one, so the other script says it once more.
+  mock.timers.tick(1);
+  asker().get("a");
+  const before = asked.length;
+  assert.deepEqual([slow.get("a", { maxAge: 30_000 }).at, asked.length], [2, before]);
+});
+
 test("copies of two repositories hear nothing from each other", () => {
   askerOf(gh, folder, "one").get("a");
   askerOf(gh, folder, "other").get("a", { maxAge: 30_000 });
@@ -126,7 +157,7 @@ test("whoever reads a kept answer while a new one comes reads one of them whole"
   answers.a = { text: '{"at":2}' };
   one.get("a");
   assert.equal(readFileSync(reads, "utf8"), text);
- (reads);
+  closeSync(reads);
   assert.notEqual(readFileSync(file, "utf8"), text);
   assert.deepEqual(readdirSync(folder), [name]);
 });
@@ -164,8 +195,8 @@ test("an order goes to GitHub each time, and nothing of it is kept", () => {
 /** Nobody waits here. It says how long each pause was. */
 function patient(mock) {
   mock.timers.enable({ apis: ["Date"], now: Date.now() });
-  const paused = [];
-  return { paused, ...patientOf(asker(), { every: 30_000, pause: async (ms) => { paused.push(ms); mock.timers.tick(ms); } }) };
+  const paused = [], lives = [];
+  return { paused, lives, ...patientOf(asker(), { every: 30_000, meanwhile: () => lives.push(1), pause: async (ms) => { paused.push(ms); mock.timers.tick(ms); } }) };
 }
 const sum = all => all.reduce((one, other) => one + other, 0);
 
@@ -182,6 +213,43 @@ test("whoever is refused comes back when GitHub says so, or when there are new q
   answers.a = { status: 429, left: 20 };
   await assert.rejects(its.answered(one => one.get("a")), /no/);
   assert(sum(its.paused) > HOUR && sum(its.paused) < 75 * MINUTE, `${sum(its.paused)}`);
+});
+
+test("no word of GitHub and no clock makes a pause vanish or last longer than an hour", async ({ mock }) => {
+  const its = patient(mock), of = async (more) => {
+    its.paused.length = its.lives.length = 0;
+    answers.a = { status: 403, left: 20, ...more };
+    await its.answered(one => { if (its.paused.length > 0) answers.a = {}; return one.get("a"); });
+    return sum(its.paused);
+  };
+  assert.deepEqual([await of({ retry: "" }), await of({ retry: "Tue, 29 Dec 2026 14:46:11 GMT" }), await of({ retry: 0 }), await of({ retry: 100_000 })], [MINUTE, MINUTE, MINUTE, HOUR]);
+  assert.deepEqual([Math.max(...its.paused), its.lives.length], [30_000, 120], "in short ones, each with a sign of life");
+  // Somebody sets the clock back by ten hours while it rests at the floor.
+  answers.a = { left: 20, reset: Date.now() + 20 * MINUTE };
+  await its.answered(one => one.get("a"));
+  its.paused.length = 0;
+  mock.timers.setTime(Date.now() - 10 * HOUR);
+  await its.untilNext();
+  assert(sum(its.paused) >= HOUR && sum(its.paused) < 64 * MINUTE, `${sum(its.paused)}`);
+});
+
+test("after a pause all of a question is asked again, because until then its first answers can be old", async ({ mock }) => {
+  const its = patient(mock);
+  answers.a = { text: "1" };
+  answers.b = { status: 403, left: 20 };
+  assert.deepEqual(await its.answered((one) => {
+    if (its.paused.length > 0) { answers.a = { text: "2" }; answers.b = { text: "3" }; }
+    return [one.get("a"), one.get("b")];
+  }), [2, 3]);
+});
+
+test("what is not there is asked once, and a log that is not there yet again after a while", async ({ mock }) => {
+  const its = patient(mock);
+  answers.a = { status: 404 };
+  await assert.rejects(its.answered(one => one.get("a")), /no/);
+  assert.equal(asked.length, 1);
+  await assert.rejects(its.answered(one => one.get("a"), true), /no/);
+  assert.equal(asked.length, 6);
 });
 
 test("one question inside of another is not asked again and again by both", async ({ mock }) => {

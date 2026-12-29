@@ -206,21 +206,21 @@ function hereAt() {
 }
 /** Whoever holds the door says in each pause that they still live. */
 const hub = () => asker ??= patientOf(askerOf(words => ask("gh", words), join(cache, "asked"), hereAt()), { every: EVERY, meanwhile: () => leaves?.stays() });
-const get = (path, how) => hub().answered(its => its.get(path, how));
+const get = path => hub().answered(its => its.get(path));
 const A = "repos/{owner}/{repo}/actions", RUNS = `${A}/runs?per_page=100&exclude_pull_requests=true`;
 /**
- * Who runs now, and with `isWhole` the jobs of the checks too, which costs one more question for each.
+ * Who runs now, asked in one question of `answered`, and with `isWhole` the jobs of the checks too, which costs one more question for each.
  * `isTight` says whether somebody may have stopped a try to make room. A branch that is older than the rule about
  * `main` here does that for a second run of it that only waits, and stops the tries of everybody.
  */
-async function look(isRunning, isWhole = true) {
+function look(its, isRunning, isWhole = true) {
   // Whoever wants a place or stops a try asks GitHub. For those that only wait for their end it is enough what one of them heard a moment ago.
-  const how = { maxAge: isRunning ? EVERY : 0 };
+  const get = path => its.get(path, { maxAge: isRunning ? EVERY : 0 });
   // The whole of `main` holds its own jobs back, so one that is "queued" lacks no computer. One that is "pending" waits for the run before it.
   const isMain = run => run.event === "push", isHeld = run => run.status === "pending";
-  const { workflow_runs: runs } = await get(RUNS, how), open = runs.filter(isOf("github")), its = open.filter(run => !(isMain(run) && isHeld(run)));
+  const { workflow_runs: runs } = get(RUNS), open = runs.filter(isOf("github")), ofChecks = open.filter(run => !(isMain(run) && isHeld(run)));
   // One check alone leaves room for all tries, so only a second one needs a look at its jobs.
-  const all = !isWhole || isRunning && its.length < 2 ? [] : await Promise.all(its.map(async run => ({ run, jobs: isHeld(run) ? [] : (await get(`${A}/runs/${run.id}/jobs?per_page=100`, how)).jobs })));
+  const all = !isWhole || isRunning && ofChecks.length < 2 ? [] : ofChecks.map(run => ({ run, jobs: isHeld(run) ? [] : get(`${A}/runs/${run.id}/jobs?per_page=100`).jobs }));
   return { runs, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: open.length > 1 };
 }
 
@@ -307,14 +307,26 @@ async function stop(id) {
 async function start(commit, what) {
   const from = Date.now();
   leaves = await door();
+  // The place of an order whose answer was lost, so its try can play there. GitHub lets only one play in a place, so the next order goes to no other.
+  let perhaps;
   try {
     for (let told; ;) {
       await hub().questions();
       // If GitHub refuses the order, others can have the place by the next time, so it looks again as well.
       const { place, why, by, isFull, id } = await hub().answered(async (its) => {
-        const { runs, checks, ofMain } = await look(false), free = freePlace(runs, checks, ofMain), inTheWay = makesRoom(runs, checks, ofMain);
+        const { runs, checks, ofMain } = look(its, false), free = freePlace(perhaps ? runs.filter(run => placeOf(run) !== perhaps) : runs, checks, ofMain), inTheWay = makesRoom(runs, checks, ofMain);
         if (inTheWay) await stop(inTheWay);
-        return { ...free, id: free.place && its.send("--method", "POST", `${A}/workflows/try.yml/dispatches`, "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`, "-f", `inputs[what]=${JSON.stringify(what)}`, "-f", `inputs[place]=${free.place}`).workflow_run_id };
+        if (!free.place) return free;
+        const place = perhaps ?? free.place;
+        let said;
+        try {
+          said = its.send("--method", "POST", `${A}/workflows/try.yml/dispatches`, "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`, "-f", `inputs[what]=${JSON.stringify(what)}`, "-f", `inputs[place]=${place}`);
+        } catch (error) {
+          if (!/HTTP 4\d\d/.test(error.stderr ?? "")) perhaps = place;
+          throw error;
+        }
+        if (!said?.workflow_run_id) throw Object.assign(new Error("GitHub took the order and does not say which run it is."), { isOver: true });
+        return { place, id: said.workflow_run_id };
       });
       if (place) {
         started = id;
@@ -341,8 +353,10 @@ async function wait(id) {
   let wasTight = false;
   for (let at = 0; ; at++) {
     await hub().untilNext();
-    let { runs, checks, ofMain, isTight } = await look(true, at % 2 === 0);
-    const mine = runs.find(run => run.id === id) ?? await get(`${A}/runs/${id}`);
+    const { runs, checks, ofMain, isTight, mine } = await hub().answered((its) => {
+      const seen = look(its, true, at % 2 === 0);
+      return { ...seen, mine: seen.runs.find(run => run.id === id) ?? its.get(`${A}/runs/${id}`) };
+    });
     wasTight ||= isTight;
     if (mine.status === "completed") {
       if (mine.conclusion !== "cancelled") return mine;
@@ -353,8 +367,7 @@ async function wait(id) {
       return started = undefined;
     }
     if (!makesRoom(runs, checks, ofMain)) continue;
-    ({ runs, checks, ofMain } = await look(false));
-    const youngest = makesRoom(runs, checks, ofMain);
+    const now = await hub().answered(its => look(its, false)), youngest = makesRoom(now.runs, now.checks, now.ofMain);
     if (youngest) await stop(youngest);
   }
 }
