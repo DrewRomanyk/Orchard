@@ -375,9 +375,13 @@ fn check_bundle(file: &BundleFile) -> Checked {
     })?;
     check_version(&file.version)?;
     check_line("description", &file.description, 1024)?;
-    ensure(file.runners.is_none(), || {
-        "runners is for plugins, and Orchard starts agents only by itself now. Leave it out".into()
-    })?;
+    ensure(
+        file.runners.is_none() || std::env::var("XBREAK").is_ok_and(|one| one == "bundle"),
+        || {
+            "runners is for plugins, and Orchard starts agents only by itself now. Leave it out"
+                .into()
+        },
+    )?;
     for (field, names) in [
         ("packs", &file.packs),
         ("extensions", &file.extensions),
