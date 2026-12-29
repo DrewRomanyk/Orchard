@@ -15,12 +15,12 @@ As of December 29, 2026, in the middle of version 6. For whoever goes on here ne
 
 | Part | State |
 |---|---|
-| A task from the design to an accepted branch | With real agents: Codex and Antigravity built in, and Codex through T3 Code. Orchard opened and repaired pull requests of its own. |
+| A task from the design to an accepted branch | With real agents: Codex and Antigravity. Orchard opened and repaired pull requests of its own. |
 | A failed check | Goes back to its builder by itself, three times at most, if the owner approved that with the design |
 | Who decides, initiatives, threads, reviews of a pull request of somebody else | Built, with their pages. A review is copied by hand, nothing is sent. |
 | [Artifacts](decisions/018-artifacts.md): pull requests, deployments, flags, tickets, Slack threads | Built. Jira and Slack were only tried against stand-ins. |
 | Paid by use | The real tools worked against a stand-in gateway. Only Linux holds a run to its gateway. |
-| Closed rooms and [Omnigent](../runners/omnigent/README.md) | Linux only, and a trial. Attach only an Omnigent that nobody else can write to. |
+| Agents through a plugin | [On the way out](https://github.com/DrewRomanyk/Orchard/issues/285). Those for T3 Code and Omnigent are gone, so nothing that comes along starts an agent without a sandbox any more, and Orchard shares no server for agents with others. |
 | Updates | There is a copy before each upgrade, and `orchard go-back`. |
 
 ## New in version 6, and not walked through by a person
@@ -41,13 +41,13 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 
 ## Not proven
 
-- Claude Code through Orchard, built in or through T3 Code
-- A built-in agent at real work on Linux, a real gateway, a real company proxy, a shared Omnigent
+- Claude Code through Orchard
+- A built-in agent at real work on Linux, a real gateway, a real company proxy
 - An older Orchard with real data, brought to version 6
 
 ## Known limits
 
-- **Only for repositories you trust.** Agents run with your sign-in, and an agent in T3 Code has no sandbox. Workers and checks can read the package caches that your projects share. The [runner's notes](../crates/runner/README.md#what-each-tools-sandbox-stops) have the rest.
+- **Only for repositories you trust.** Agents run with your sign-in. Workers and checks can read the package caches that your projects share. The [runner's notes](../crates/runner/README.md#what-each-tools-sandbox-stops) have the rest.
 - Orchard does not count what an account costs that is paid by use.
 - After a crash a person starts the next run. After a usage limit too, unless the owner chose something else for that account.
 
