@@ -13,6 +13,11 @@ const SETTLED = "Settled. A message brings it back.";
 /** So long a message has to stand there before a tap is meant for it too. */
 const stood = (page: Page) => page.waitForTimeout(1100);
 const HOUR = 3_600_000;
+/** Goes on in the frame in which `words` stand on the page, there if a place is given. `expect` looks only now and then, and what a test does at once after that would come too late. */
+const asSoonAs = (page: Page, words: string, at?: { x: number; y: number }) => page.waitForFunction(([words, at]) => {
+  const all = at ? [document.elementFromPoint(at.x, at.y)?.closest("button")] : document.querySelectorAll("[role=log]");
+  return [...all].some((one) => one?.textContent.includes(words));
+}, [words, at] as const, { polling: "raf" });
 
 test("the owner settles a thread, finds it again, and takes it back", async ({ page, orchard }) => {
   await orchard.open("threads/h1");
@@ -96,8 +101,7 @@ test("a double tap settles a thread once, and a tap right after it was settled e
   /** The sign and its word are not equally wide, but both buttons are there. */
   const taps = async () => { const lift = await presses(page, at); await lift(); };
   await taps();
-  await expect(tool(page, "Take it back")).toBeVisible();
-  expect(await tool(page, "Take it back").evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), at)).toBe(true);
+  await asSoonAs(page, "Take it back", at);
   await taps();
   await expect(page.getByRole("alert")).toContainText(CHANGED);
   expect(awayOf(orchard).map(({ away }) => away)).toEqual([true]);
@@ -106,7 +110,7 @@ test("a double tap settles a thread once, and a tap right after it was settled e
   await expect(tool(page, "Settle")).toBeVisible();
   await stood(page);
   elsewhere(orchard);
-  await expect(tool(page, "Take it back")).toBeVisible();
+  await asSoonAs(page, "Take it back", at);
   await taps();
   await expect(page.getByRole("alert")).toContainText(CHANGED);
   expect(awayOf(orchard).map(({ away }) => away)).toEqual([true, false]);
@@ -192,6 +196,40 @@ for (const from of ["its page", "the list"]) test(`a finger on a time to snooze 
   else await page.waitForTimeout(300);
   expect(awayOf(orchard)).toEqual([]);
   expect(orchard.mock.thread("h1").away).toBeDefined();
+});
+
+test("the words that a tap on a time was refused can move the rows, so the next tap at once chooses none", async ({ page, orchard }) => {
+  for (let i = 1; i <= 2; i++) orchard.mock.agentReplies(orchard.mock.threads.start({ text: `Thought ${i}`, accountId: "acc-codex" }).id, "Fine.");
+  await orchard.open("settings");
+  const one = await row(page, "h1");
+  // So low that the choice stands above the row.
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: Math.ceil((await one.boundingBox())!.y) + 60 });
+  await one.scrollIntoViewIfNeeded();
+  if (test.info().project.name === "phone") await one.locator("xpath=ancestor::li[1]").locator('[data-more="thread.h1"]').click();
+  else await one.click({ button: "right" });
+  await tapRow(page.getByRole("menuitem", { name: "Snooze…" }));
+  await expect(choices(page)).toBeVisible();
+  await choices(page).evaluate((el) => Promise.all(el.getAnimations().map(({ finished }) => finished)));
+  await stood(page);
+  await expect(page.locator("[data-slot=popover-content]").and(page.locator("[data-side=top]"))).toBeVisible();
+  const morning = choices(page).getByRole("button", { name: /^Tomorrow morning/ });
+  const at = await middle(morning);
+  const lift = await presses(page, at);
+  elsewhere(orchard, Date.now() + HOUR);
+  await expect(choices(page).getByRole("button", { name: "Take it back now" })).toBeVisible();
+  // By now a new tap would be meant for that too.
+  await stood(page);
+  await lift();
+  await expect(choices(page).getByRole("alert")).toContainText(CHANGED);
+  await (await presses(page, await middle(choices(page).getByRole("button", { name: /^Next week/ }))))();
+  expect((await middle(morning)).y, "the words moved it").toBeLessThan(at.y - 8);
+  await expect(choices(page).getByRole("alert")).toContainText(CHANGED);
+  expect(awayOf(orchard)).toEqual([]);
+  // Whoever has seen where they stand now can choose.
+  await page.waitForTimeout(600);
+  await tapOnce(page, morning);
+  await expect(choices(page)).toHaveCount(0);
+  expect(awayOf(orchard)).toHaveLength(1);
 });
 
 test("a group stands there only if something is in it, folded, with its number", async ({ page, orchard }) => {
@@ -376,9 +414,10 @@ for (const until of [undefined, HOUR]) {
 test("an answer that comes right before the tap does not go out of sight with it", async ({ page, orchard }) => {
   await orchard.open("threads/h1");
   await stood(page);
+  const at = await middle(tool(page, "Settle"));
   orchard.mock.agentReplies("h1", "Or not at all.");
-  await expect(page.getByRole("log").getByText("Or not at all.")).toBeVisible();
-  await tapOnce(page, tool(page, "Settle"));
+  await asSoonAs(page, "Or not at all.");
+  await (await presses(page, at))();
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.getByText(SETTLED)).toHaveCount(0);
   expect(orchard.mock.thread("h1").away).toBeUndefined();

@@ -272,13 +272,20 @@ export function usePutAway({ id, status, run: { generation }, ...thread }: Threa
     return () => clearTimeout(timer);
   }, [newest, generation, working]);
   const from = useRef<number>(undefined);
+  const said = useRef(false);
   useLayoutEffect(() => {
     // Nobody aims at anything else where nothing was before.
     from.current = performance.now() + (from.current === undefined ? 0 : SETTLES);
+    said.current = false;
   }, [id, place, newest, generation, working]);
   /** Whether it was sent. A row of the menu names no button, because the menu asks where the tap began, and lets a mouse slide there from its own button. */
   const put = (on: Element | undefined, away: boolean, until?: Date) => {
     if (beganBefore(from.current!) || on && !beganOn(on)) {
+      // In a choice of a time that stands above its button the words move the rows as they come.
+      if (!said.current && on?.closest("[data-slot=popover-content]")) {
+        said.current = true;
+        from.current = performance.now() + SETTLES;
+      }
       troubles.set({ text: "The thread had just changed, so nothing was sent.", places: ["thread-until", ...(near !== undefined ? [near] : [])], focus: false, at: paths.thread(id) });
       return false;
     }
@@ -336,7 +343,6 @@ export function Until({ place, until, put }: { place: Thread["place"]; until: st
           {tried && over && <p id={`${id}-wrong`} role="alert" className="text-sm text-destructive">This time is over already.</p>}
         </div>
       )}
-      {/* At the end, so that nothing moves under a finger. */}
       <Place id="thread-until" />
     </div>
   );
