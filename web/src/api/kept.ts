@@ -17,6 +17,8 @@ export interface Kept {
   write(whose: Whose, words: string, parts: Parts, project?: boolean): void;
   /** Whether the page can go without losing any of this: it is still there, or it was only read here and whoever changed it had read it too. */
   holds(whose: Whose, words: string, parts: Parts): boolean;
+  /** What was only read here stands nowhere else any more, so the page cannot go without losing it. */
+  isLast(): void;
   /** Takes away what `goes`, whoever wrote or reads it. */
   forget(whose: Pick<Whose, "demo">, goes: (one: Pick<Written, "began">) => boolean): void;
 }
@@ -169,6 +171,7 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
       if (rest(now) === rest(next)) return now !== known?.text || JSON.stringify(parsed(now).in) === JSON.stringify(parts.get(inOf(words))?.value);
       return known?.read === true;
     },
+    isLast: () => { for (const one of last.values()) one.read = false; },
     forget: (whose, goes) => [...names(place(whose, 1)), ...names(place(whose))].filter((name) => goes({ began: parsed(there(name)).began })).forEach(remove),
   };
 }
@@ -178,4 +181,4 @@ export const wordsInBrowser: Kept = keptIn(() => localStorage);
 export const answersInTab: Kept = keptIn(() => sessionStorage);
 
 /** It keeps nothing, so nobody is told that it does. */
-export const keptNowhere: Kept = { read: () => new Map(), write: () => {}, holds: () => false, forget: () => {} };
+export const keptNowhere: Kept = { read: () => new Map(), write: () => {}, holds: () => false, isLast: () => {}, forget: () => {} };

@@ -43,6 +43,8 @@ pub struct Desk {
     pub calls: Mutex<Vec<String>>,
     /// While set, a change waits this long before it happens.
     pub slow: Mutex<Duration>,
+    /// Set by `hold_the_next`.
+    held: Mutex<Option<oneshot::Receiver<()>>>,
     /// While set, a change that happened waits this long before it answers.
     pub slow_reply: Mutex<Duration>,
     /// So many calls find the Host too busy before one is taken.
@@ -74,9 +76,21 @@ impl Desk {
         self.done.lock().unwrap().clone()
     }
 
+    /// The next change that arrives happens only once the answer of this is used or dropped, and the
+    /// ones after it do not wait for that. So no test has to be quicker than a fixed time.
+    pub fn hold_the_next(&self) -> oneshot::Sender<()> {
+        let (go, held) = oneshot::channel();
+        *self.held.lock().unwrap() = Some(held);
+        go
+    }
+
     async fn arrived(&self, call: &str) {
         let slow = *self.slow.lock().unwrap();
+        let held = self.held.lock().unwrap().take();
         self.calls.lock().unwrap().push(call.into());
+        if let Some(held) = held {
+            let _ = held.await;
+        }
         tokio::time::sleep(slow).await;
     }
 
