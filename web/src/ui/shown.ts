@@ -27,6 +27,8 @@ interface Held<T> {
   round: number;
   /** Only while nobody begins to read: the number of `useNews` when this stood there. */
   news?: number;
+  /** What `began` was then. Whoever takes it partly from what stands there would otherwise hide what somebody else changed. */
+  began?: T | undefined;
 }
 
 /** What was confirmed before there was anything to read counts for nothing. */
@@ -55,16 +57,16 @@ export function useShown<T extends object>(now: T | undefined, names: Names<T>, 
   let next = held;
   if (now && (!held || (held.news !== undefined && (held.news === news || same(held.latest, now))))) {
     const facts = waits ? now : (began ?? now);
-    if (!held || held.news !== (waits ? news : undefined) || !same(held.latest, facts)) next = { facts, latest: facts, changed: [], round: 0, ...(waits && { news }) };
+    if (!held || held.news !== (waits ? news : undefined) || !same(held.latest, facts) || (waits && !same(held.began, began))) next = { facts, latest: facts, changed: [], round: 0, ...(waits && { news, began }) };
   } else if (now && held && !same(held.latest, now)) {
-    const facts = (held.news !== undefined && began) || held.facts;
+    const facts = held.began ?? held.facts;
     const changed = (Object.keys(names) as (keyof T)[])
       .filter((key) => !same(facts[key], now[key]))
       .flatMap((key) => {
         const name = names[key];
         return (typeof name === "string" ? name : name(facts[key], now[key])) ?? [];
       });
-    if (!changed.length && !held.changed.length && (held.news !== undefined || !same(facts, now))) next = { ...held, facts: now, latest: now, ...(held.news !== undefined && { news }) };
+    if (!changed.length && !held.changed.length && (held.news !== undefined || !same(facts, now))) next = { ...held, facts: now, latest: now, ...(held.news !== undefined && { news, began }) };
     else next = { facts, latest: now, changed: changed.length ? changed : held.changed, round: held.round + 1 };
   }
   if (next !== held) hold(next);

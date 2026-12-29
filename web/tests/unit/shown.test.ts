@@ -88,6 +88,17 @@ test("whoever began before this was on the page is told what is different, also 
   const [, back, done] = await readsWhile(names, { now: result, began, renewing: true }, { now: began, began, renewing: true, news: 1 }, { now: began, began, news: 1 });
   assert.deepEqual([back!.facts, back!.changed], [undefined, []], "it is as they read it, but not everything has loaded");
   assert.deepEqual([done!.facts, done!.changed], [began, []]);
+
+  // An approval takes all but the revision from what stands there.
+  const partly = (now: typeof result) => ({ ...now, commit: "a0" });
+  const [, both] = await readsWhile(names, { now: result, began: partly(result), renewing: true }, { now: late, began: partly(late), renewing: true, news: 1 });
+  assert.deepEqual([both!.facts, both!.changed], [partly(result), ["the result", "a check"]]);
+  const [, , own] = await readsWhile(names, { now: result, began: partly(result), renewing: true }, { now: late, began: partly(late), renewing: true }, { now: late, began: partly(late) });
+  assert.deepEqual(own!.changed, ["the result"], "their own change is no news");
+  const [, ended] = await readsWhile(names, { now: { ...result, commit: "a0" }, renewing: true }, { now: late, began: partly(late), renewing: true, news: 1 });
+  assert.deepEqual(ended!.changed, ["the result", "a check"], "also if it begins only then");
+  const [, , since] = await readsWhile(names, { now: result, renewing: true }, { now: result, began: partly(result), renewing: true }, { now: late, began: partly(late), renewing: true, news: 1 });
+  assert.deepEqual(since!.changed, ["the result", "a check"], "and if it began while nothing else was different");
 });
 
 test("one tap on two things is off while either changed, and reading counts only for what stood there of both", async () => {
