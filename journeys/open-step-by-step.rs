@@ -220,6 +220,7 @@ impl Menu {
             left_out: None,
             starts: None,
             drafts: None,
+            optional: &[],
             rollouts: if moves { &rights } else { &[] },
         };
         let approved = self.desk.store.approve(tap(), &self.task, shown).await?;
@@ -584,11 +585,14 @@ async fn new_task(desk: &Desk, design: &str) -> Result<String> {
         proof: "",
         read_only: false,
         review: false,
+        designs: false,
         part_of: None,
         shares_agent: false,
         skills: &[],
     };
     let task = NewTask {
+        optional: &[],
+        advice: &[],
         project: &desk.project,
         title: "A new menu",
         outcome: "",
@@ -836,6 +840,7 @@ async fn a_first_step_that_nobody_saw_yet_counts_as_open() -> Result<()> {
         left_out: None,
         starts: None,
         drafts: None,
+        optional: &[],
         rollouts: &[],
     };
     let approved = store.approve(tap(), &menu.task, shown).await?;
@@ -970,6 +975,7 @@ async fn a_yes_counts_only_for_the_question_that_was_shown() -> Result<()> {
         left_out: None,
         starts: None,
         drafts: None,
+        optional: &[],
         rollouts: &[right],
     };
     done(menu.desk.store.approve(tap(), &menu.task, shown).await?);
@@ -1858,6 +1864,7 @@ async fn a_design_that_leaves_something_out_is_not_approved() -> Result<()> {
         left_out: None,
         starts: None,
         drafts: None,
+        optional: &[],
         rollouts: &rights,
     };
     let no = menu.desk.store.approve(tap(), &menu.task, shown).await?;
@@ -1903,6 +1910,7 @@ async fn a_design_that_leaves_something_out_is_not_approved() -> Result<()> {
         left_out: None,
         starts: None,
         drafts: None,
+        optional: &[],
         rollouts: &rights,
     };
     let no = store.approve(tap(), &other, shown).await?;

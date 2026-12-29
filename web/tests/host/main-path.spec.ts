@@ -28,7 +28,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   await page.goto(`${orchard.url}#/packs?open=engineering/fix-a-bug`);
   await expect(page.getByRole("list", { name: "Phases of Fix a bug" }).getByRole("list", { name: "Steps of Build" }).getByRole("listitem")).toHaveText([/^Reproduce New agent/, /^Fix(?! New agent)/, /^Verify New agent/]);
   // How a Lead comes to a task is in ask.spec.ts. Here nobody but the owner answers.
-  await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Build a change" });
+  await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Small change" });
   // One yes for the design and for its phases. It waits for what is in the way, and nobody taps again.
   const approve = page.getByRole("region", { name: "Approve r1" });
   // It is the only one that can start, so it stands there, and the tap names it.
@@ -74,8 +74,8 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   // What the task is for is part of what the owner agreed to.
   await page.goto(`${orchard.url}#${task}?show=design`);
   const design = page.getByRole("main");
-  await design.getByRole("button", { name: "Edit the design" }).click();
-  const words = design.getByRole("textbox", { name: "Design" });
+  await design.getByRole("button", { name: "Edit the brief" }).click();
+  const words = design.getByRole("textbox", { name: "Brief" });
   await words.fill((await words.inputValue()).replace("## Outcome\n", "## Outcome\n\nIn the morning it rings again.\n"));
   await design.getByRole("button", { name: "Save as a new revision" }).click();
   await expect(design).toContainText("A protected section changed: Outcome.");

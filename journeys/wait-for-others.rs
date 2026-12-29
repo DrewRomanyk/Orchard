@@ -614,7 +614,7 @@ async fn a_change_ends_what_would_start_by_itself() -> Result<()> {
     let why = [
         (taken_back, "you took that back"),
         (dropped, "it was dropped"),
-        (design, "its design changed"),
+        (design, "its brief changed"),
         (waits, "its flag or what it waits for changed"),
         (
             account,
@@ -2555,7 +2555,7 @@ async fn data_from_before_opens_unchanged_also_after_a_stop_in_the_middle() -> R
     assert_eq!(desk.news(&mut seen).await?, ["“Begun” is accepted."]);
     desk.approve(&designed).await?;
     let news = desk.news(&mut seen).await?;
-    assert_eq!(news, ["The design of “Designed” is approved."]);
+    assert_eq!(news, ["“Designed” is approved."]);
     desk.take_back(&accepted).await?;
     let news = desk.news(&mut seen).await?;
     assert_eq!(news, ["“Accepted” is not accepted any more."]);

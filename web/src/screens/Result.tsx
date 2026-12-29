@@ -12,6 +12,7 @@ import { isReviewer } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
 import { both, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, useWords } from "../ui/use.ts";
+import { textAt } from "../ui/design.ts";
 import { isLast, isSent } from "../ui/way.ts";
 import { accountName, isFinished, list, modelWord, short, steeredSays, toolWord } from "../ui/words.ts";
 import { checksChanged, doubt, onlyPassed, useAccept } from "./Accept.tsx";
@@ -49,7 +50,7 @@ export function Result({ result, phase, view, bar = true }: {
   const why = task.stage === "dropped" ? "You had not decided about this before the task was dropped."
     : phase.status === "left_out" ? "You went on without this phase, so nobody decides about this any more."
     : current && overtaken ? "The next worker first handles what you wrote after this was made. Then it proposes a result again."
-    : !current ? "The design was approved again after this was made, so it cannot be accepted. Continue the work, and the next worker brings it up to date." : undefined;
+    : !current ? `The ${textAt(task, "design").word} was approved again after this was made, so it cannot be accepted. Continue the work, and the next worker brings it up to date.` : undefined;
   return (
     <section aria-labelledby={`r-${phase.id}`} className="grid grid-cols-[minmax(0,1fr)] gap-5">
       <h2 id={`r-${phase.id}`} tabIndex={-1} className="sr-only">Result of <Inert text={phase.name} /></h2>
@@ -283,7 +284,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
     // Only who goes on with it rests on these.
     run: "the last worker", plan: () => (back ? "what this task waits for" : undefined),
     account: (was, now) => (back && was && now ? accountsChanged([was], [now]) : undefined),
-    newest: () => (back ? "the newest revision of the design" : undefined), without: (_, now) => (back && now !== undefined ? "which merged code it may not get" : undefined),
+    newest: () => (back ? `the newest revision of the ${textAt(task, "design").word}` : undefined), without: (_, now) => (back && now !== undefined ? "which merged code it may not get" : undefined),
     pause: (was, now) => (back && was && now ? pauseChanged(was.now, now.now) : undefined),
     from: (was, now) => (back && was && now ? BRANCHES_CHANGED : undefined),
   });

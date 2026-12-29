@@ -24,7 +24,7 @@ use crate::{
     types::*,
 };
 
-const WORKFLOW: &str = "engineering/build-a-change";
+const WORKFLOW: &str = "engineering/small-change";
 const WEB: &str = "ridgeline-web";
 /// Orchard starts nothing by itself on a Claude plan, so the Lead works on this one.
 const LEAD: &str = "codex";
@@ -687,6 +687,7 @@ impl Visitor {
             left_out: None,
             starts_itself: by_itself.then_some(first),
             drafts: None,
+            optional: None,
             rollouts: None,
         };
         let id = &task.summary.id;

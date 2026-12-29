@@ -3210,7 +3210,7 @@ fn what_the_owner_approved_starts_one_after_the_other() {
     let shown = orchard.tap(&format!("/api/tasks/{chimes}/design"), &new);
     assert_eq!(shown["startsItself"]["holds"], false);
     let ended = |why: &str| format!("It does not start by itself any more, because {why}.");
-    assert_eq!(says(&chimes), ended("its design changed"));
+    assert_eq!(says(&chimes), ended("its brief changed"));
     let mut again = approval(&shown);
     again["startsItself"] = by_itself(&chimes, &names[..1]);
     let shown = orchard.tap(&format!("/api/tasks/{chimes}/approve"), &again);
@@ -3244,7 +3244,7 @@ fn what_the_owner_approved_starts_one_after_the_other() {
         let mut items = items.filter(|item| item["taskId"] == task && item["kind"] == "start");
         items.next().map(|item| text(&item["detail"]).to_owned())
     };
-    assert_eq!(starts(&doors).as_deref(), Some("Design r1 is approved."));
+    assert_eq!(starts(&doors).as_deref(), Some("Brief r1 is approved."));
     let away = place.path("away");
     std::fs::rename(place.repo(), &away).unwrap();
     let shown = orchard.task(&doors);

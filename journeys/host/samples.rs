@@ -158,6 +158,7 @@ pub fn phase() -> Phase {
         proof: s("The cases"),
         read_only: false,
         lead_accepts_if: None,
+        yes: 3,
         status: PhaseStatus::Ready,
         base_moved: false,
         went_ahead: false,
@@ -187,6 +188,7 @@ pub fn phase() -> Phase {
         handoff_blocked: None,
         part_of: None,
         shares_agent: None,
+        designs: None,
         same_agent: None,
     }
 }
@@ -308,6 +310,7 @@ pub fn full_phase() -> Phase {
         }),
         part_of: Some(s("Build")),
         shares_agent: Some(true),
+        designs: Some(true),
         same_agent: Some(RunOfTask {
             phase_id: s("p-0"),
             generation: 2,
@@ -751,8 +754,106 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         drafted_by: None,
         came_from: None,
         review: None,
+        designing: None,
+        optional: None,
+        off_steps: None,
         rollouts: vec![],
         rollout_plans: None,
+    }
+}
+
+pub fn designing() -> Designing {
+    let run = |phase: &str| RunOfTask {
+        phase_id: s(phase),
+        generation: 1,
+        model: None,
+    };
+    let text = |number| DesignRevision {
+        number,
+        text: s("# Quiet hours"),
+    };
+    let version = |revision, wrote: Option<RunOfTask>| DesignVersion {
+        revision,
+        by: s("Drew"),
+        at: s(AT),
+        for_brief: wrote.is_some(),
+        reviews: vec![run("p-0")],
+        wrote,
+        review: Some(design_review()),
+    };
+    Designing {
+        brief: text(1),
+        versions: vec![version(2, None), version(3, Some(run("p-1")))],
+        undoes: vec![s("p-1")],
+        template: s("# Outcome"),
+        accepted: Some(Publication {
+            number: 1,
+            revision: 1,
+            by: s("Drew"),
+            at: s(AT),
+        }),
+        design: Some(text(3)),
+        review_again: Some(s("p-0")),
+    }
+}
+
+pub fn design_review() -> DesignReview {
+    let answer = |became| FindingAnswer {
+        became,
+        why: s("Under Acceptance."),
+        revision: 3,
+    };
+    let found = |answer| DesignFinding {
+        found: Finding {
+            weight: Weight::Matters,
+            text: s("No case says how anybody sees that it is quiet."),
+            evidence: s("Acceptance has one case, about the switch."),
+            place: None,
+        },
+        answer,
+    };
+    DesignReview {
+        result_id: s("r-2"),
+        account_id: s("a-1"),
+        at: s(AT),
+        word: ReviewWord::Findings,
+        summary: s("It can be built, but not tried."),
+        gaps: vec![s("Nobody can tell what a holiday is.")],
+        findings: vec![
+            found(None),
+            found(Some(answer(FindingBecame::Repaired))),
+            found(Some(answer(FindingBecame::NotFollowed))),
+        ],
+    }
+}
+
+pub fn optional() -> Optional {
+    Optional {
+        part: OptionalPart::Phase,
+        name: s("Rollout"),
+        worth: s("When members get the change behind a feature flag."),
+        may: s("An agent only reads here and changes no files."),
+        on: false,
+        advice: Some(optional_advice()),
+        fixed: Some(s("The task was sent without it. Make a new task for it.")),
+    }
+}
+
+pub fn optional_advice() -> OptionalAdvice {
+    OptionalAdvice {
+        on: true,
+        why: s("Members see it at once."),
+    }
+}
+
+pub fn off_step() -> OffStep {
+    OffStep {
+        id: s("p-3"),
+        name: s("Watch"),
+        after: 2,
+        generation: 0,
+        read_only: true,
+        part_of: Some(s("Rollout")),
     }
 }
 
@@ -1659,6 +1760,7 @@ pub fn pack() -> Pack {
             description: s("From design to review"),
             fingerprint: s("f1"),
             design_template: s("# Outcome"),
+            brief_template: Some(s("# What you want")),
             phases: vec![WorkflowPhase {
                 name: s("Build"),
                 purpose: s("Make it work"),
@@ -1667,12 +1769,15 @@ pub fn pack() -> Pack {
                 skills: vec![s("review")],
                 part_of: Some(s("Check")),
                 shares_agent: None,
+                designs: Some(true),
                 review: Some(true),
+                optional: Some(true),
                 accept: Some(SuggestedAccept {
                     by: SuggestedWho::LeadWhenSure,
                     needs: vec![AcceptNeed::ChecksPassed, AcceptNeed::IndependentReview],
                 }),
             }],
+            optional: Some(vec![optional()]),
         }],
     }
 }
@@ -1921,7 +2026,14 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "NewRevision",
-            json!({"requestId": "1", "text": "# d", "after": 1}),
+            json!({"requestId": "1", "text": "# d", "after": 1, "isDesign": true}),
+        ),
+        (
+            "AcceptBrief",
+            json!({"requestId": "1", "revision": 1, "newest": 2, "accepted": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
+            "stops": [{"phaseId": "p", "generation": 3}], "undoes": ["p"],
+            "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
+            "asks": asks(), "startsFrom": "main", "tries": 0}}),
         ),
         (
             "Approval",
@@ -1930,7 +2042,16 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},
             "drafts": {"says": "s", "shown": "mark"},
+            "optional": [{"part": "phase", "name": "Rollout", "on": true}],
             "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
+        ),
+        (
+            "ChosenOptional",
+            json!({"part": "step", "name": "Log check", "on": false}),
+        ),
+        (
+            "LineOptional",
+            json!({"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}),
         ),
         (
             "ReadPlan",
@@ -2171,7 +2292,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "proposal": 4, "leaves": ["button"], "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
             "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3,
-            "drafts": {"says": "s", "shown": "mark"}}),
+            "drafts": {"says": "s", "shown": "mark"},
+            "optional": [{"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}]}),
         ),
         (
             "UsualAgent",
@@ -2215,6 +2337,7 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         },
         design: s("## Outcome"),
         approves: full,
+        is_brief: full.then_some(true),
         waits: vec![proposal_wait(None, Some(s("format")))],
         initiative_id: full.then(|| s("i-1")),
         flag: full.then(|| s("new-export")),
@@ -2230,6 +2353,7 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         }),
         untouched: full.then(untouched),
         draft: full.then_some(7),
+        optional: full.then(|| vec![optional()]),
     }
 }
 
@@ -2597,6 +2721,9 @@ pub fn full_task() -> Task {
             last: Some(s("l-1")),
         }),
         drafted_by: Some(s("Claude Code")),
+        designing: Some(designing()),
+        optional: Some(vec![optional()]),
+        off_steps: Some(vec![off_step()]),
         came_from: Some(CameFrom {
             thread_id: s("h-1"),
             begins: s("Why is the export slow?"),
@@ -2622,7 +2749,7 @@ pub fn rollout_plan() -> RolloutPlan {
         steps: vec![rollout_step(None)],
         says: s("Orchard moves “menu” by itself: 10% for 1 day."),
         missing: vec![s(
-            "Link the number to this task. The design calls it /home/kim/errors.jsonl.",
+            "Link the number to this task. The schedule calls it /home/kim/errors.jsonl.",
         )],
         clean_up: s("14 days after everyone has it"),
         shown: Some(s("k1 k2")),

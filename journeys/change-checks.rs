@@ -8,7 +8,10 @@ use orchard_core::{
     review::{Misfit, Word},
 };
 use orchard_store::*;
-use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
+use sqlx::{
+    ConnectOptions, Connection, Result,
+    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
+};
 
 const OPEN: RoutePolicy = RoutePolicy {
     route: ExecutionRoute::Managed {
@@ -60,7 +63,10 @@ impl Desk {
         let dir = tempfile::tempdir()?;
         let db = dir.path().join("orchard.db");
         let one = Store::open(&db).await?;
-        let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", db.display())).await?;
+        // A second connection could still know the tables from before the store changed them, and
+        // SQLite does not look again for `DROP COLUMN`.
+        let raw = SqlitePoolOptions::new().max_connections(1);
+        let raw = raw.connect(&format!("sqlite://{}", db.display())).await?;
         one.save_account("home", "codex", "Codex", AccountKind::Codex)
             .await?;
         let (new, was) = (Budget::NoLimit, Budget::NotSet);
@@ -100,6 +106,7 @@ impl Desk {
             review: read_only,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &[],
         };
         let task = NewTask {
@@ -111,6 +118,8 @@ impl Desk {
             snapshot: "{}",
             phases: &[phase("build", false), phase("review", true)],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         Ok(done(self.one.create_task(tap(), task, None).await?))
     }
@@ -127,6 +136,7 @@ impl Desk {
             left_out: None,
             starts: None,
             drafts: None,
+            optional: &[],
             rollouts: &[],
         };
         done(self.one.approve(tap(), task, shown).await?);
@@ -519,6 +529,7 @@ async fn a_second_approval_keeps_the_checks_of_the_first() -> Result<()> {
         left_out: None,
         starts: None,
         drafts: None,
+        optional: &[],
         rollouts: &[],
     };
     done(desk.one.approve(tap(), &task, again).await?);
@@ -848,6 +859,7 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
         review: true,
         part_of: None,
         shares_agent: false,
+        designs: false,
         skills: &[],
     };
     let start = async |tap, read_only, checks: &[ProjectCheck]| {
@@ -860,6 +872,8 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
             snapshot: "{}",
             phases: &[phase(read_only)],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         let review = NewReview {
             host: "github.com",

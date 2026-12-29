@@ -20,7 +20,8 @@ test("what is open already is not opened twice, and keeps its place", () => {
 
 test("each thing has a tab of its own, and one walks through decisions in one", () => {
   assert.equal(tabOf("phase.t1.p1.q1"), tabOf("phase.t2.p4"));
-  assert.equal(tabOf(designPanel({ id: "t1" }, 2)), tabOf(designPanel({ id: "t1" })));
+  assert.equal(tabOf(designPanel({ id: "t1" }, "design", 2)), tabOf(designPanel({ id: "t1" }, "design")));
+  assert.notEqual(tabOf(designPanel({ id: "t1" }, "brief")), tabOf(designPanel({ id: "t1" }, "design")), "one reads the brief beside its design");
   assert.notEqual(tabOf(artifactPanel("t1", "a1")), tabOf(artifactPanel("t1", "a2")));
   assert.notEqual(tabOf("thread.h1"), tabOf("thread.h2"));
   assert.deepEqual(readOf(artifactPanel("t1", "a1.b").slice("artifact.".length)), ["t1", "a1.b"], "the ID can have dots");

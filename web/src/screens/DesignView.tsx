@@ -1,35 +1,39 @@
 import { useMemo, useState } from "react";
+import { cn } from "cn";
 import { LONGEST_DESIGN } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
-import type { NewRevision, Task } from "../api/types.ts";
-import { Button } from "../components/button.tsx";
+import type { NewRevision, Phase, Task } from "../api/types.ts";
+import { Button, buttonVariants } from "../components/button.tsx";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
+import { ChevronDown } from "../components/icons.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { PanelLink } from "../frame/SidePanel.tsx";
-import { Doc, Inert } from "../text/Text.tsx";
+import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { compare, condense, type Row } from "../ui/lines.ts";
+import { nameOf, textAt, type TextAt } from "../ui/design.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
+import { everyStep } from "../ui/optional.ts";
+import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { designPanel } from "../ui/tabs.ts";
-import { useChange, useDraft, useHost, useRead } from "../ui/use.ts";
-import { count, list, ONLY_YOU, tooLong } from "../ui/words.ts";
+import { useChange, useHost, useRead } from "../ui/use.ts";
+import { accountName, count, isRunning, list, ONLY_YOU, tooLong } from "../ui/words.ts";
+import { AcceptBrief } from "./AcceptBrief.tsx";
+import { Approve, useSwitched } from "./Approve.tsx";
 import { WithChips } from "./Chip.tsx";
-import { Approve } from "./Approve.tsx";
+import { ReviewLine, ReviewPart, useTicks } from "./DesignReview.tsx";
+import { LeftToOwner } from "./Optional.tsx";
+import { Reopen } from "./Reopen.tsx";
 import type { TaskView } from "./Task.tsx";
+import { Details } from "./TaskFacts.tsx";
 import { Follows } from "./TaskHead.tsx";
-
-interface Draft {
-  after: number;
-  text: string;
-}
+import { textKey, useTextDraft, useWriting, type TextDraft } from "./textDraft.ts";
 
 type Mode = "changes" | "all";
 
 /** A browser draws this many lines at once without a pause. More of them wait for a tap. */
 const MOST = 2000;
-
-/** What gets the focus after a change to it. */
-const HEAD = "design";
 
 /** Which revision the owner has in front of them, and which was the newest when they opened it. */
 interface Reading {
@@ -37,86 +41,136 @@ interface Reading {
   revision: number;
 }
 
+interface Shows { view: TaskView; at: TextAt; revision: number | undefined; exact: boolean; bar: boolean }
+
 /**
- * The design, and what the owner decides about it, or its `exact` text. What is being read keeps its place, so that no other revision
- * takes it unseen. Something else can have the `bar`, and then this is only for reading.
+ * A brief or a design, and what the owner decides about it, or its `exact` text. What is being read keeps its place, so that no other
+ * revision takes it unseen. Something else can have the `bar`, and then this is only for reading.
  */
-export function DesignView({ view, revision, exact, bar }: { view: TaskView; revision: number | undefined; exact: boolean; bar: boolean }) {
+export function DesignView(of: Shows) {
+  const { task } = of.view;
+  return textAt(task, of.at).newest ? <Text {...of} /> : <NoDesign {...of} />;
+}
+
+/** Its agent writes it. The owner can do that too, so nobody depends on an agent. */
+function NoDesign({ view, bar }: Shows) {
   const { task } = view;
-  const { design } = task;
-  const { latest, publication, edit } = design;
+  const [draft, setDraft] = useTextDraft(task, "design");
+  const write = useWriting(task, "design");
+  if (draft && bar) return <Editor task={task} at="design" draft={draft} setDraft={setDraft} saved={() => view.design({ at: "design" })} view={view} />;
+  return (
+    <div className="grid justify-items-start gap-3 font-sans text-base">
+      <Place id="design" />
+      <p className="text-muted-foreground">Nobody wrote a design yet. It says what will be built, and nothing is built before you approve it.</p>
+      {task.stage !== "dropped" && <Button variant="outline" onClick={() => { write(); view.design({ at: "design" }); }}>{draft ? "Go on with my design" : "Write the design yourself"}</Button>}
+    </div>
+  );
+}
+
+function Text({ view, at: part, revision, exact, bar }: Shows) {
+  const { task } = view;
+  const { design, designing } = task;
+  const { word, newest, revisions, yes } = textAt(task, part);
+  const latest = newest!;
+  // Only one that the owner approves says what an approval changes.
+  const edit = part === "design" ? design.edit : undefined;
+  const done = part === "brief" ? "accepted" : "approved";
+  const named = (n: number) => nameOf(task, n);
   const dropped = task.stage === "dropped";
   // What is on screen stays on screen. A newer revision is offered, never swapped in under a tap.
   const [at, setAt] = useState<Reading>({ opened: latest.number, revision: latest.number });
   const { opened } = at;
-  const [draft, setDraft] = useDraft<Draft>(`design ${task.id}`);
+  const [draft, setDraft] = useTextDraft(task, part);
+  const begin = useWriting(task, part);
+  const [switched, setSwitched] = useSwitched(task.id);
   const [picked, pick] = useState<Mode>();
   const [full, setFull] = useState(0);
   const shown = revision ?? at.revision;
+  const ticks = useTicks(task, shown);
   const isLatest = shown === latest.number;
-  const approved = publication?.revision === shown;
-  const since = isLatest && edit && publication ? publication.revision : undefined;
+  const approved = yes?.revision === shown;
+  // Against the one that has the owner's yes, or else the version before.
+  const since = !isLatest || approved ? undefined : yes ? yes.revision : part === "design" && designing ? revisions.at(-2)?.number : undefined;
   const fetched = useRead(isLatest ? undefined : paths.read.revision(task.id, shown));
   const text = isLatest ? latest.text : fetched.value?.text;
   const before = useRead(since === undefined ? undefined : paths.read.revision(task.id, since));
   const old = before.value?.text;
   const rows = useMemo(() => (since === undefined || old === undefined || text === undefined ? undefined : condense(compare(old, text))), [since, old, text]);
-  const mode = exact ? "exact" : since === undefined ? "all" : picked ?? "changes";
-  const written = design.revisions.find((r) => r.number === shown);
+  const mode = exact ? "exact" : since === undefined ? "all" : picked ?? (yes ? "changes" : "all");
+  const written = revisions.find((r) => r.number === shown);
+  const version = designing?.versions.find((one) => one.revision === shown);
   const read = (n: number) => {
     setAt({ ...at, revision: n });
     setFull(0);
-    view.design({ rev: n, ...(exact && { read: "exact" }) });
+    view.design({ at: part, rev: n, ...(exact && { read: "exact" }) });
   };
   const write = () => {
-    if (!draft) setDraft({ after: latest.number, text: latest.text });
+    begin();
     setAt({ ...at, revision: latest.number });
-    view.design();
+    view.design({ at: part });
   };
 
   if (draft && revision === undefined && bar) {
-    return <Editor task={task} draft={draft} setDraft={setDraft} saved={read} view={view} />;
+    return <Editor task={task} at={part} draft={draft} setDraft={setDraft} saved={read} view={view} />;
   }
 
+  const optional = part === "design" ? task.optional : undefined;
+  const canSwitch = isLatest && approved && !dropped && !draft && optional?.some(({ fixed }) => fixed === undefined);
+  const again = canSwitch && bar && switched !== undefined;
   const lines = text === undefined ? 0 : text.split("\n").length;
   const total = mode === "changes" ? (rows?.length ?? 0) : mode === "all" ? lines : 0;
   const cut = total > MOST && full !== shown;
   const waits = mode === "changes" ? before : fetched;
   const off = mode === "changes" && !rows ? "Off until both revisions have loaded." : cut && "Show the whole text first.";
+  // Building began from the approved design, so nobody can say yes to another brief.
+  const over = part === "brief" && design.publication !== undefined;
+  const drafts = version?.wrote && task.phaseDetails.find(({ id }) => id === version.wrote!.phaseId);
+  const atWork = part === "design" && designing !== undefined && !design.publication && task.phaseDetails.some((phase) => phase.designs && isRunning(phase));
+  const { result: handedIn } = drafts || {};
+  const asks = bar && !dropped && !design.publication && !atWork;
+  const canAsk = isLatest && asks && handedIn !== undefined && drafts && drafts.status === "done";
+  const reviewAgain = isLatest && asks ? designing?.reviewAgain : undefined;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
-      {(design.revisions.length > 1 || approved || !isLatest) && (
+      {(revisions.length > 1 || approved || !isLatest || version) && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm text-muted-foreground">
           <p>
-            {approved ? <b className="font-semibold text-done">Approved r{shown}</b>
-              : <b className="font-semibold">r{shown}, {isLatest ? "not approved yet" : publication && shown < publication.revision ? "an older revision" : "not the newest"}</b>}
-            {approved ? <> by you, <When at={publication.at} /></> : written && (
+            {approved ? <b className="font-semibold text-done">{part === "brief" ? "Accepted" : "Approved"} {named(shown)}</b>
+              : <b className="font-semibold">{named(shown)}, {isLatest ? `not ${done} yet` : yes && shown < yes.revision ? "an older revision" : "not the newest"}</b>}
+            {approved ? <> by you, <When at={yes.at} /></> : version?.wrote ? (
+              <>, written by <Inert text={accountName(view.accounts, version.by)} />, <When at={version.at} /></>
+            ) : written && (
               // Only the owner saves one. That does not say who wrote it.
-              <>, saved by you{shown === 1 && task.draftedBy !== undefined && <> from a draft by <Inert text={task.draftedBy} /></>}, <When at={written.at} /></>
+              <>, saved by you{written === design.revisions[0] && task.draftedBy !== undefined && <> from a draft by <Inert text={task.draftedBy} /></>}, <When at={written.at} /></>
             )}
           </p>
-          {design.revisions.length > 1 && (
-            <label className="flex max-w-full items-center gap-2 font-normal">
-              <span>Revision</span>
-              <select value={shown} onChange={(e) => read(Number(e.target.value))} className="min-h-7.5 w-auto min-w-0 rounded-md px-2 py-0.5 font-semibold text-foreground touch:min-h-touch">
-                {[...design.revisions].reverse().map((r) => (
-                  <option key={r.number} value={r.number}>{nameOf(r.number, publication?.revision, latest.number)}</option>
-                ))}
-              </select>
-            </label>
+          {revisions.length > 1 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>{part === "design" && designing ? "Version" : "Revision"} {named(shown)}<ChevronDown /></DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuRadioGroup value={shown} onValueChange={read}>
+                  {[...revisions].reverse().map(({ number }) => {
+                    const marks = [...(number === yes?.revision ? [done] : []), ...(number === latest.number ? ["newest"] : [])];
+                    return <DropdownMenuRadioItem key={number} value={number}>{named(number)}{marks.length > 0 && ` (${marks.join(", ")})`}</DropdownMenuRadioItem>;
+                  })}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
         </div>
       )}
-      <Place id="design" />
+      <Place id={part} />
+      {version && <ReviewLine task={task} revision={shown} />}
+      {version && !version.forBrief && !approved && <p className="note">It was written for an earlier brief than the one that you accepted.</p>}
       {!isLatest && (
         <p className="note" role="status">
-          r{latest.number} is the newest revision{latest.number > opened ? " and was saved after you opened this" : ""}.{" "}
-          <button type="button" className="link" onClick={() => read(latest.number)}>Read r{latest.number}</button>
+          {named(latest.number)} is the newest {part === "design" && designing ? "version" : "revision"}{latest.number > opened ? " and was saved after you opened this" : ""}.{" "}
+          <button type="button" className="link" onClick={() => read(latest.number)}>Read {named(latest.number)}</button>
         </p>
       )}
       {draft && (
         <p className="note">
-          You have an edit of r{draft.after} that is not saved. <button type="button" className="link" onClick={write}>Go on with my edit</button>
+          You have an edit of {named(draft.after)} that is not saved. <button type="button" className="link" onClick={write}>Go on with my edit</button>
         </p>
       )}
       {isLatest && !approved && edit && edit.protectedSections.length + edit.otherSections.length > 0 && (
@@ -127,10 +181,10 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
           {edit.otherSections.length > 0 && <>{edit.protectedSections.length ? "Also changed" : "Changed"}: <Inert text={list(edit.otherSections)} />. </>}
         </p>
       )}
-      {mode === "exact" ? <p className="text-muted-foreground">This is its exact text, every sign as it is stored. <button type="button" className="link" onClick={() => view.design(revision === undefined ? {} : { rev: revision })}>Read it as usual</button></p>
-        : since !== undefined && <Segmented aria-label="How to read it" value={mode} onValueChange={pick} className="justify-self-start" options={{ changes: `What changed since r${since}`, all: `All of r${shown}` }} />}
-      {mode === "changes" ? (rows ? <Compared rows={cut ? rows.slice(0, MOST) : rows} /> : <Wait of={waits} what={`r${since}`}>{() => null}</Wait>)
-        : text === undefined ? <Wait of={waits} what={`r${shown}`}>{() => null}</Wait>
+      {mode === "exact" ? <p className="text-muted-foreground">This is its exact text, every sign as it is stored. <button type="button" className="link" onClick={() => view.design(revision === undefined ? { at: part } : { at: part, rev: revision })}>Read it as usual</button></p>
+        : since !== undefined && <Segmented aria-label="How to read it" value={mode} onValueChange={pick} className="justify-self-start" options={{ changes: `What changed since ${named(since)}`, all: `All of ${named(shown)}` }} />}
+      {mode === "changes" ? (rows ? <Compared rows={cut ? rows.slice(0, MOST) : rows} /> : <Wait of={waits} what={named(since!)}>{() => null}</Wait>)
+        : text === undefined ? <Wait of={waits} what={named(shown)}>{() => null}</Wait>
         : mode === "exact" ? <pre className="exact"><Inert text={text} /></pre>
         : <div className="max-w-184 text-[.9375rem]/[1.6] [&_*]:max-w-none"><WithChips><Doc text={cut ? text.split("\n", MOST).join("\n") : text} top={3} /></WithChips></div>}
       {cut && (
@@ -139,17 +193,42 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
           <Button variant="outline" className="mt-2" onClick={() => setFull(shown)}>Show all of it</Button>
         </div>
       )}
-      {!bar && text !== undefined && <p><PanelLink panel={designPanel(task, isLatest ? undefined : shown)} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch">Keep it open beside the task</PanelLink></p>}
-      {isLatest && !approved && !dropped && !bar && <p><Button variant="outline" onClick={() => view.design()}>Decide about r{shown}</Button></p>}
-      {isLatest && !approved && !dropped && bar && <Approve key={shown} view={view} shown={shown} off={off} write={draft ? undefined : write} />}
-      {isLatest && approved && !dropped && !draft && <p><Button variant="outline" onClick={write}>Edit the design</Button></p>}
+      {approved && optional && !again && (
+        <section aria-label="What this task can leave out" className="grid max-w-184 grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
+          <h3 className="font-semibold">What this task can leave out</h3>
+          <LeftToOwner of={optional} steps={everyStep(task)} />
+          {canSwitch && <Button variant="outline" onClick={() => { setSwitched(switched ?? {}); view.design({ at: part }); }}>Change this</Button>}
+        </section>
+      )}
+      {again && <Approve key={`again ${shown}`} view={view} shown={shown} off={off} write={undefined} again={{ leave: () => { setSwitched(undefined); view.design({ at: part }); } }} />}
+      {!bar && text !== undefined && <p><PanelLink panel={designPanel(task, part, isLatest ? undefined : shown)} className="inline-flex min-h-8 items-center text-primary touch:min-h-touch">Keep it open beside the task</PanelLink></p>}
+      {drafts && isLatest && <FromAgent phase={drafts} view={view} />}
+      {version && <ReviewPart view={view} revision={shown} ticks={canAsk ? ticks : undefined} />}
+      {canAsk && <More title={ticks.numbers.length > 0 ? `Ask for changes, with ${count(ticks.numbers.length, "finding")}` : "Ask for changes"}>{() => <Reopen phase={drafts} task={task} resultId={handedIn.id} ticks={ticks} />}</More>}
+      {reviewAgain && <p><a className={cn(buttonVariants({ variant: "outline" }), "text-foreground no-underline touch:min-h-touch")} href={href(["tasks", task.id], { phase: reviewAgain })}>Have {named(shown)} reviewed</a></p>}
+      {isLatest && !approved && !dropped && !over && !bar && (atWork ? <p className="text-muted-foreground">Its agents still work on it. You decide once they are done.</p>
+        : <p><Button variant="outline" onClick={() => view.design({ at: part })}>Decide about {named(shown)}</Button></p>)}
+      {isLatest && !approved && !dropped && !over && bar && (part === "brief" ? <AcceptBrief key={shown} view={view} off={off} write={draft ? undefined : write} />
+        : <Approve key={shown} view={view} shown={shown} off={off} write={draft ? undefined : write} />)}
+      {isLatest && approved && !dropped && !over && !draft && !again && <p><Button variant="outline" onClick={write}>Edit the {word}</Button></p>}
     </div>
   );
 }
 
-function nameOf(n: number, approved: number | undefined, newest: number): string {
-  const marks = [...(n === approved ? ["approved"] : []), ...(n === newest ? ["newest"] : [])];
-  return `r${n}${marks.length ? ` (${marks.join(", ")})` : ""}`;
+/** What the agent that wrote the newest design says about it. */
+function FromAgent({ phase, view }: { phase: Phase; view: TaskView }) {
+  const { result } = phase;
+  return (
+    <>
+      {result && (
+        <section aria-label="What its agent says" className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-2">
+          <Said plain by="What its agent says about it"><Doc text={result.summary} top={3} /></Said>
+          {result.gaps.length > 0 && <><p className="font-semibold">What it leaves open</p><ul className="pl-4.5">{result.gaps.map((gap, i) => <li key={i}><Prose text={gap} /></li>)}</ul></>}
+        </section>
+      )}
+      <Details phase={phase} view={view} />
+    </>
+  );
 }
 
 /** What was taken out and what came, line by line. */
@@ -169,51 +248,56 @@ export function Compared({ rows }: { rows: Row[] }) {
 
 const LINE = "grid grid-cols-[minmax(0,1fr)] px-3 py-0.75 no-underline sm:grid-cols-[4.5rem_minmax(0,1fr)]";
 
-function Editor({ task, draft, setDraft, saved, view }: {
-  view: TaskView; task: Task; draft: Draft; setDraft: (draft: Draft | undefined) => void; saved: (revision: number) => void;
+function Editor({ task, at, draft, setDraft, saved, view }: {
+  view: TaskView; task: Task; at: TextAt; draft: TextDraft; setDraft: (draft: TextDraft | undefined) => void; saved: (revision: number) => void;
 }) {
   const host = useHost();
-  const key = `design ${task.id}`;
-  const change = useChange("design", true);
-  const { latest } = task.design;
-  const shown = useShown({ after: draft.after, latest: latest.number }, { after: "the revision you started from", latest: "the newest revision" });
+  const key = textKey(task, at);
+  const change = useChange(at, true);
+  const { designing } = task;
+  const { word, newest, yes } = textAt(task, at);
+  const latest = { number: newest?.number ?? 0, text: newest?.text ?? designing?.template ?? "" };
+  const named = (n: number) => nameOf(task, n);
+  // The Host counts both texts together. What became of the other one is no news about this one.
+  const shown = useShown({ after: draft.after, latest: latest.number, all: task.design.latest.number }, { after: "the revision you started from", latest: "the newest revision", all: () => undefined });
   const [leaving, setLeaving] = useState(false);
   const behind = latest.number > draft.after;
-  const before = useRead(behind ? paths.read.revision(task.id, draft.after) : undefined);
-  const start = behind ? before.value?.text : latest.text;
+  const before = useRead(behind && draft.after > 0 ? paths.read.revision(task.id, draft.after) : undefined);
+  const start = !behind ? latest.text : draft.after === 0 ? designing?.template : before.value?.text;
   const same = draft.text === start;
   // One from before there was an end can still be corrected, but not grow.
-  const long = tooLong("The design", draft.text, Math.max(LONGEST_DESIGN, latest.text.length));
+  const long = tooLong(`The ${word}`, draft.text, Math.max(LONGEST_DESIGN, latest.text.length));
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 font-sans text-base">
-      <h3 className="text-title font-semibold">Editing r{draft.after}</h3>
-      <Place id="design" />
+      <h3 className="text-title font-semibold">{draft.after === 0 ? "Your own design" : <>Editing {named(draft.after)}</>}</h3>
+      <Place id={at} />
       {behind && (
         <div className="note" role="status">
-          <p>r{latest.number} was saved while you were editing. Your text below does not include it.</p>
-          {start !== undefined && <More title={`See what r${latest.number} changed`}>{() => <Compared rows={condense(compare(start, latest.text), 0).filter((row) => row.kind === "line").slice(0, MOST)} />}</More>}
-          <button type="button" className="link" onClick={() => setDraft({ ...draft, after: latest.number })}>I included what I need. Save mine after r{latest.number}</button>
+          <p>{named(latest.number)} was saved while you were editing. Your text below does not include it.</p>
+          {start !== undefined && <More title={`See what ${named(latest.number)} changed`}>{() => <Compared rows={condense(compare(start, latest.text), 0).filter((row) => row.kind === "line").slice(0, MOST)} />}</More>}
+          <button type="button" className="link" onClick={() => setDraft({ ...draft, after: latest.number })}>I included what I need. Save mine after {named(latest.number)}</button>
         </div>
       )}
-      <Field label="Design" hint={`Plain text with # headings and - lists. Links and pictures stay as text. ${ONLY_YOU}`}>
+      <Field label={word === "design" ? "Design" : "Brief"} hint={`Plain text with # headings and - lists. Links and pictures stay as text. ${ONLY_YOU}`}>
         {(ids) => <textarea {...ids} className="design-text" rows={26} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />}
       </Field>
       <Decide next={<Follows view={view} />}>
         <Button variant="outline" onClick={() => (same || leaving ? setDraft(undefined) : setLeaving(true))}>
           {leaving && !same ? "Yes, throw my edit away" : same ? "Stop editing" : "Discard my edit"}
         </Button>
-        <Act look="go" change={change} shown={shown} off={same ? "Nothing changed yet." : behind ? "First look at the newer revision above." : long}
-          onAct={(was) => void change.send<Task, NewRevision>(paths.task(task.id) + "/design", { text: draft.text, after: was.after }, {
-            say: "Saved as a new revision. It is not approved yet.", shows: paths.read.task(task.id), sent: key, focus: HEAD,
+        <Act look="go" change={change} shown={shown} off={same ? draft.after === 0 ? "Nothing is written yet." : "Nothing changed yet." : behind ? "First look at the newer revision above." : long}
+          onAct={(was) => void change.send<Task, NewRevision>(paths.task(task.id) + "/design", { text: draft.text, after: was.all, ...(word === "design" && { isDesign: true }) }, {
+            say: `Saved as a new ${word === "design" ? "version" : "revision"}. It is not ${at === "brief" ? "accepted" : "approved"} yet.`, shows: paths.read.task(task.id), sent: key, focus: at,
             // Whatever the owner typed meanwhile goes on from the revision that was just saved.
             done: (next) => {
-              const more = host.draft<Draft>(key);
+              const more = host.draft<TextDraft>(key);
               if (more && next.design.latest.text === draft.text) host.setDraft(key, { ...more, after: next.design.latest.number });
             },
             next: (next) => { if (!host.draft(key)) saved(next.design.latest.number); },
-          })}>Save as a new revision</Act>
+          })}>{word === "design" ? "Save as a new version" : "Save as a new revision"}</Act>
       </Decide>
-      <p className="text-sm text-muted-foreground">Saving does not approve it. {task.design.publication ? "Work continues on the approved revision." : "No work can start before you approve a revision."}</p>
+      <p className="text-sm text-muted-foreground">Saving does not {at === "brief" ? "accept" : "approve"} it. {at === "brief" ? yes ? "The design goes on with the brief that you accepted." : "No agent designs before you accept it."
+        : yes ? "Work continues on the approved revision." : word === "design" ? "Nothing is built before you approve it." : "No work can start before you approve a revision."}</p>
     </div>
   );
 }

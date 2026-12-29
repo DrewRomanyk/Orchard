@@ -54,16 +54,16 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(button).not.toContainText("Starts with");
     for (const one of [format, kept, button]) for (const words of ["Pack", "may change files", "Ships behind", "Why:"]) await expect(one).not.toContainText(words);
     await expect(button).not.toContainText("where the button goes on a phone");
-    await expect(button).toContainText("Nothing of it starts. Its design stays a draft, and you approve that later.");
-    await button.getByText("Whole brief", { exact: true }).click();
-    await expect(button).toContainText("The draft of its design");
+    await expect(button).toContainText("Nothing of it starts. Its brief stays a draft, and you approve that later.");
+    await button.getByText("All about it", { exact: true }).click();
+    await expect(button).toContainText("The draft of its brief");
     await expect(button).toContainText("where the button goes on a phone");
 
     // What the tap means, in a few words. The rest is one tap away, and the page explains no rules.
     const starts = decide(page).getByRole("group", { name: "Starts with Codex" });
     await expect(starts).toContainText("2 of 3 start by themselves with Codex, which chooses the model, on your ChatGPT plan");
     await expect(starts).toContainText("Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.");
-    await expect(decide(page)).toContainText("You approve the designs of “Write a month as CSV” and “Name the kept edits in the export”. “Export button” stays a draft for later.");
+    await expect(decide(page)).toContainText("You approve the briefs of “Write a month as CSV” and “Name the kept edits in the export”. “Export button” stays a draft for later.");
     const { checks } = mock.project("prj-orchard");
     for (const words of [checks[0]!.command.join(" "), "the branch", "Changes files", "Can reach", "right after your tap"]) await expect(decide(page)).not.toContainText(words);
     await details(decide(page));
@@ -162,7 +162,7 @@ test("each line says when it starts, and the tap holds if somebody else signed i
   await expect(line(page, "Export button")).toContainText(/Only Review starts by itself, with.*Codex chooses the model/);
   // What is over holds nothing back, so only the brief still has it.
   await expect(line(page, "Write a month as CSV")).toContainText("That is so already.");
-  await line(page, "Write a month as CSV").getByText("Whole brief", { exact: true }).click();
+  await line(page, "Write a month as CSV").getByText("All about it", { exact: true }).click();
   await expect(line(page, "Write a month as CSV")).not.toContainText("That is so already.");
   await details(decide(page));
   const when = decide(page).getByRole("definition").getByRole("listitem").filter({ hasText: /^“/ });
@@ -354,7 +354,7 @@ test("two tasks are both of them, and the way to another list keeps its words ap
   mock.proposes({ tasks: [button!, { ...button!, key: "second", title: "Import button" }], message: { n: 2, text: "Something else" } });
   await orchard.open(`${AT}?message=1`);
   await expect(decide(page)).toContainText("Both start by themselves with Codex, which chooses the model, on your ChatGPT plan");
-  await expect(decide(page)).toContainText("You approve the designs of “Write a month as CSV” and “Name the kept edits in the export”.");
+  await expect(decide(page)).toContainText("You approve the briefs of “Write a month as CSV” and “Name the kept edits in the export”.");
   const other = page.getByRole("link", { name: "2 new tasks, for “Something else”" });
   // A blank at the end of a flex item is not drawn, and only what is drawn says so.
   expect(await other.evaluate((link) => (link as HTMLElement).innerText)).toBe("2 new tasks, for “Something else”");
@@ -434,7 +434,7 @@ test("a tap rests on the flag and the branch that are on screen", async ({ page,
   const [, , button] = mock.proposes().tasks;
   const list = mock.proposes({ tasks: [{ ...button!, waits: button!.waits.slice(1) }], flags: [{ taskId: "t-late", flag: "late-saves" }] });
   await orchard.open(AT);
-  await line(page, "Export button").getByText("Whole brief", { exact: true }).click();
+  await line(page, "Export button").getByText("All about it", { exact: true }).click();
   await expect(line(page, "Export button")).toContainText("Its flag is late-saves.");
   list.flags = [{ taskId: "t-late" }];
   mock.project("prj-orchard").base = "main";
@@ -538,11 +538,11 @@ test("a long design is shown as a whole before it can be approved, and names sta
   await orchard.open(AT);
   await expect(title(page)).toHaveText("1 new task from the Lead");
   const button = decide(page).getByRole("button", { name: "Accept" });
-  await expect(button).toHaveAccessibleDescription(/^First show the whole design of “Rind/);
+  await expect(button).toHaveAccessibleDescription(/^First show the whole brief of “Rind/);
   await expect(page.getByText("The very end.")).toHaveCount(0);
   await page.getByRole("button", { name: "Show all of it" }).click();
   await expect(page.getByText("The very end.")).toBeVisible();
-  await expect(page.getByRole("group", { name: "Its design" })).toBeFocused();
+  await expect(page.getByRole("group", { name: "Its brief" })).toBeFocused();
   await expect(button).toHaveAccessibleDescription("");
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 });

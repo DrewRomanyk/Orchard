@@ -420,7 +420,9 @@ impl Orchard {
         let checks = checks.map(|check| format!("{}: {}", check.name, check.state.name()));
         let reviews = view.summary.phases.iter().filter_map(|one| {
             let theirs = one.result.as_ref()?;
-            let same = theirs.commit == found.commit && theirs.publication == found.publication;
+            let same = !one.designs
+                && theirs.commit == found.commit
+                && theirs.publication == found.publication;
             let word = theirs.review.filter(|_| same)?;
             Some(format!("{}: {}", one.name, word.name()))
         });

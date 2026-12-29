@@ -1587,6 +1587,36 @@ fn a_tap_from_an_old_screen_changes_nothing() {
     assert!(!heard.contains("Discard your changes.") && !heard.contains("Start over."));
 }
 
+/// The page of a workflow that can leave something out. An old one, or one that shows other parts, approves
+/// nothing.
+#[test]
+fn an_approval_has_one_choice_for_each_part() {
+    let place = Place::new();
+    with_a_rollout(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.tap(
+        &format!("/api/projects/{project}/tasks"),
+        &may_leave_out(&orchard, DESIGN),
+    );
+    let id = text(&task["id"]);
+    let path = format!("/api/tasks/{id}/approve");
+    let mut approve = approval(&task);
+    let right = switched(true, false);
+    for other in other_choices(&right) {
+        approve["optional"] = other.clone();
+        if other.is_null() {
+            approve.as_object_mut().unwrap().remove("optional");
+        }
+        let (status, why) = orchard.refused(&path, &approve);
+        assert_eq!(status, 409, "{other}: {why}");
+    }
+    assert!(orchard.task(id)["design"].get("publication").is_none());
+    approve["optional"] = right;
+    let done = orchard.tap(&path, &approve);
+    assert_eq!(done["optional"][0]["on"], true);
+}
+
 /// The tap was on its way while another tab saved a newer revision.
 #[test]
 fn an_approval_names_the_newest_revision_that_was_on_screen() {
@@ -1608,6 +1638,24 @@ fn an_approval_names_the_newest_revision_that_was_on_screen() {
     chosen["revision"] = 2.into();
     let approved = orchard.tap(&approve, &chosen);
     assert_eq!(approved["design"]["publication"]["revision"], 2);
+}
+
+/// Each choice that is there left out, turned into another one or said twice, and also none at all.
+fn other_choices(right: &Value) -> Vec<Value> {
+    let right = right.as_array().unwrap();
+    let mut all = vec![Value::Null, json!([])];
+    for at in 0..right.len() {
+        let mut fewer = right.clone();
+        let gone = fewer.remove(at);
+        all.push(fewer.into());
+        let mut other = right.clone();
+        other[at]["name"] = "Another".into();
+        all.push(other.into());
+        let mut twice = right.clone();
+        twice.push(gone);
+        all.push(twice.into());
+    }
+    all
 }
 
 /// A tap that says something else than what is there now, in one field at a time.
@@ -1928,7 +1976,14 @@ impl Taps<'_> {
         let place = self.left.iter().position(|tap| tap.route == route);
         let compared = place.map_or(vec![], |place| self.left.remove(place).compared);
         for field in compared {
-            for wrong in wrong(&field, body.get(&field)) {
+            let another = json!([{ "part": "phase", "name": "Another", "on": true }]);
+            let all = match (&*field, route.ends_with("/proposals/accept")) {
+                // These have nothing to leave out, see `an_approval_has_one_choice_for_each_part`.
+                ("optional", false) => vec![another],
+                ("optional", true) => vec![json!([{ "key": "t99", "chosen": another }])],
+                _ => wrong(&field, body.get(&field)),
+            };
+            for wrong in all {
                 let mut old = body.clone();
                 match &wrong {
                     Value::Null => _ = old.as_object_mut().unwrap().remove(&field),
@@ -2356,7 +2411,7 @@ fn tap_who_accepts(taps: &mut Taps, place: &Place) {
         json!({ "phase": phase, "who": who, "needs": [] })
     });
     let mut set = json!({
-        "workflow": BUILD_A_CHANGE, "fingerprint": orchard.fingerprint(BUILD_A_CHANGE),
+        "workflow": SMALL_CHANGE, "fingerprint": orchard.fingerprint(SMALL_CHANGE),
         "phases": phases, "leadAccountId": STAND_IN,
     });
     let path = format!("/api/projects/{project}/accepts");
@@ -3010,8 +3065,8 @@ finish
     let path = format!("{project}/lead");
     taps.tap(set_lead, &path, &lead);
     let task = json!({
-        "title": "Quiet hours", "outcome": "Nothing rings.", "workflow": BUILD_A_CHANGE,
-        "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": DESIGN,
+        "title": "Quiet hours", "outcome": "Nothing rings.", "workflow": SMALL_CHANGE,
+        "fingerprint": orchard.fingerprint(SMALL_CHANGE), "design": DESIGN,
     });
     for (field, most) in [("title", 200), ("design", 100_000)] {
         let mut long = task.clone();
@@ -3387,7 +3442,7 @@ finish
     assert_eq!(asks["phases"][0]["status"], "asks");
     let workflows = ids("workflows");
     assert!(
-        workflows.contains(&"engineering/build-a-change"),
+        workflows.contains(&"engineering/small-change"),
         "{workflows:?}"
     );
     assert!(ids("accounts").contains(&STAND_IN), "{plan:#}");
@@ -3447,7 +3502,7 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
         (
             "waits",
             json!([{ "on": alarms, "step": "designing", "why": "w" }]),
-            "waits for “Alarms”. It has to stay a draft.",
+            "writing it still waits for “Alarms”. It has to stay a draft.",
         ),
         (
             "waits",
@@ -3727,11 +3782,11 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
         .collect();
     let expected = [
         (
-            "Implement waits until the design of “Alarms” is approved. That is so already.",
+            "Implement waits until “Alarms” is approved. That is so already.",
             true,
         ),
         (
-            "Implement waits until the design of “one” is approved. The same tap approves it.",
+            "Implement waits until “one” is approved. The same tap approves it.",
             true,
         ),
         ("Merging waits until “one” is merged.", false),
@@ -4655,7 +4710,7 @@ fn a_plan_that_cannot_work_says_why() {
     no(
         set(&bells, 1, None, &twice),
         "Another wait in the list holds this back for as long already: Merging of “Bells” waits \
-         until the design of “Alarms” is approved.",
+         until “Alarms” is approved.",
     );
     let cannot = "A task cannot wait for itself.";
     no(
@@ -4923,7 +4978,7 @@ esac
         "\u{1f319}x".repeat(3_000)
     );
     let project = orchard.add_project(&place);
-    let task = orchard.add_task_of(&project, "Quiet hours", BUILD_A_CHANGE, &design);
+    let task = orchard.add_task_of(&project, "Quiet hours", SMALL_CHANGE, &design);
     let (path, mut body) = start(&orchard.task(&task), BUILD);
     orchard.choose(&mut body, "antigravity");
     orchard.tap(&path, &body);
@@ -5073,7 +5128,7 @@ fn three_tasks_can_start_with_an_independent_draft() {
     list["tasks"][0]["design"]["accept"] = false.into();
     list["tasks"].as_array_mut().unwrap().push(json!({
         "key":"shortcut", "title":"Keyboard shortcut", "outcome":"Export from the keyboard",
-        "workflow":BUILD_A_CHANGE, "design":{"accept":false,"text":"Use the same export as the button."},
+        "workflow":SMALL_CHANGE, "design":{"accept":false,"text":"Use the same export as the button."},
         "waits":[{"onNew":"button","why":"Invoke the button action."}]
     }));
     let path = format!("/api/projects/{project}/proposals");

@@ -254,6 +254,7 @@ desk! {
         /// Only for the pull request that was looked at last.
         start_review(owner: &str, project: &str, new: StartReview) -> Task;
         edit_design(owner: &str, task: &str, new: NewRevision) -> Task;
+        accept_brief(owner: &str, task: &str, accept: AcceptBrief) -> Task;
         approve(owner: &str, task: &str, approval: Approval) -> Task;
         start_by_itself(owner: &str, task: &str, start: StartByItself) -> Task;
         ask_first(owner: &str, task: &str, ask: AskFirst) -> Task;
@@ -347,6 +348,10 @@ pub struct Worker {
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     Worker,
+    /// It designs with the owner. What it may do is listed for it, and everything else is refused.
+    Designer,
+    /// It reviews a design, with the same rights but without writing one.
+    DesignReviewer,
     Lead,
     /// The agent of a thread, which belongs to no project.
     Thread,
@@ -387,6 +392,9 @@ desk! {
 
         /// Saves and ends the run in the same step.
         request_help(worker: &Worker, call: &str, help: RequestHelp) -> Asked;
+        /// Keeps the next version of a design. The same text again is the same version, so it needs no
+        /// `call`.
+        write_design(worker: &Worker, design: WriteDesign) -> DesignKept;
         attach_evidence(worker: &Worker, call: &str, evidence: AttachEvidence) -> Attached;
         /// Saves, proposes the result and ends the run in the same step.
         finish_phase(worker: &Worker, call: &str, finish: FinishPhase) -> Proposed;
@@ -518,6 +526,9 @@ told! {
         review: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         design: Option<ApprovedDesign>,
+        /// Only for an agent that designs or reviews a design. Then there is no `design` yet.
+        #[serde(flatten, skip_serializing_if = "Option::is_none")]
+        designing: Option<ToDesign>,
         #[serde(skip_serializing_if = "Option::is_none")]
         last_save: Option<Save>,
         /// Where the work on this phase started. Its difference to the files is what was done.
@@ -828,6 +839,72 @@ told! {
         acceptance: Vec<String>,
     }
 
+    struct ToDesign {
+        brief: AcceptedBrief,
+        /// The newest version for a designer, and the one to review for a reviewer.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        design_so_far: Option<DesignSoFar>,
+        /// What a designer names in `after` of write_design.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        newest: Option<i64>,
+        /// Markdown that a new design starts from.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        design_template: Option<String>,
+        /// A design says yes or no to each. The owner switches them on.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        optional: Vec<OfferedOptional>,
+    }
+
+    /// What the owner said yes to, so that agents can design.
+    struct AcceptedBrief {
+        title: String,
+        subject_revision: String,
+        revision: i64,
+        text: String,
+    }
+
+    /// Nobody approved it.
+    struct DesignSoFar {
+        /// Counted among the designs of the task, as the owner sees it.
+        version: usize,
+        revision: i64,
+        by_owner: bool,
+        /// It was written for a brief that the owner replaced since.
+        #[serde(skip_serializing_if = "is_false")]
+        for_an_older_brief: bool,
+        text: String,
+        /// For who designs, the newest review of a version for this brief.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        review: Option<ReviewToAnswer>,
+    }
+
+    struct ReviewToAnswer {
+        id: Id,
+        /// The version that it is about.
+        of_version: usize,
+        summary: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        could_not_check: Vec<String>,
+        findings: Vec<FindingToAnswer>,
+    }
+
+    struct FindingToAnswer {
+        number: usize,
+        weight: Weight,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        place: Option<FoundAt>,
+        text: String,
+        evidence: String,
+        /// What was said about it with an earlier version.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        became: Option<FindingBecame>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct DesignKept { revision: i64, newest: i64, }
+
     /// Programs with their versions, or with the reason.
     struct Commands {
         tried_in: String,
@@ -960,6 +1037,10 @@ told! {
         /// The approval the question is about. Absent if an earlier question of the same task has it.
         #[serde(skip_serializing_if = "Option::is_none")]
         design: Option<ApprovedDesign>,
+        /// The same for a question from before there was a design. The owner said yes to this and to
+        /// nothing that follows from it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        brief: Option<AcceptedBrief>,
         /// As in the brief of a worker there.
         #[serde(skip_serializing_if = "Option::is_none")]
         origin: Option<String>,
@@ -1173,7 +1254,23 @@ told! {
         description: String,
         /// Markdown that a new design starts from.
         design_template: String,
+        /// Markdown that a new brief starts from. Only if an agent designs there. Then a task needs a brief
+        /// and no design.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        brief_template: Option<String>,
         phases: Vec<OfferedPhase>,
+        /// What the owner has to switch on for a task. A design says yes or no to each.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        optional: Vec<OfferedOptional>,
+    }
+
+    struct OfferedOptional {
+        part: OptionalPart,
+        name: String,
+        /// When it is worth having.
+        worth: String,
+        /// The phases of `phases` that it switches on.
+        phases: Vec<String>,
     }
 
     struct OfferedPhase { name: String, purpose: String, }
@@ -1310,6 +1407,17 @@ taken! {
         how_to_try: Option<HowToTry>,
     }
 
+    struct WriteDesign {
+        text: String,
+        after: i64,
+        #[serde(default)]
+        advice: Vec<ProposedOptional>,
+        #[serde(default)]
+        answered: Vec<AnsweredFinding>,
+    }
+
+    struct AnsweredFinding { review: Id, finding: i64, became: FindingBecame, why: String, }
+
     struct AnswerQuestion {
         request_id: Id,
         version: i64,
@@ -1386,7 +1494,9 @@ taken! {
         thread: Option<Id>,
         priority: Option<Priority>,
         waits: Vec<ProposedWait>,
-        design: ProposedDesign,
+        /// Exactly one of these two is there.
+        design: Option<ProposedDesign>,
+        brief: Option<ProposedBrief>,
         starts: Option<ProposedStarts>,
     }
 
@@ -1401,7 +1511,19 @@ taken! {
     }
 
     /// It has either `text` or `draft`.
-    struct ProposedDesign { text: Option<String>, draft: Option<i64>, accept: bool, }
+    struct ProposedDesign {
+        text: Option<String>,
+        draft: Option<i64>,
+        accept: bool,
+        /// What it recommends for each optional part of the workflow.
+        #[serde(default)]
+        optional: Vec<ProposedOptional>,
+    }
+
+    /// It has either `text` or `draft`.
+    struct ProposedBrief { text: Option<String>, draft: Option<i64>, accept: bool, }
+
+    struct ProposedOptional { part: OptionalPart, name: String, on: bool, why: String, }
 
     struct ProposedStarts { account: Id, phases: Vec<String>, }
 

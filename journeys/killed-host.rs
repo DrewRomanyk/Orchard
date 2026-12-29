@@ -70,7 +70,7 @@ impl Story {
         }
         let task = json!({
             "title": "Quiet hours", "outcome": "At night nothing rings.",
-            "workflow": BUILD_A_CHANGE, "fingerprint": host.fingerprint(BUILD_A_CHANGE),
+            "workflow": SMALL_CHANGE, "fingerprint": host.fingerprint(SMALL_CHANGE),
             "design": DESIGN,
         });
         let task = host.tap(&format!("/api/projects/{project}/tasks"), &task);
@@ -594,7 +594,7 @@ fn a_try_is_neither_lost_nor_doubled() {
         &format!("/api/projects/{project}/tasks"),
         &json!({
             "title": "Quiet hours", "outcome": "At night nothing rings.",
-            "workflow": BUILD_A_CHANGE, "fingerprint": host.fingerprint(BUILD_A_CHANGE),
+            "workflow": SMALL_CHANGE, "fingerprint": host.fingerprint(SMALL_CHANGE),
             "design": DESIGN,
         }),
     );
@@ -1441,7 +1441,7 @@ fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
     let shown = host.tap(&format!("/api/tasks/{task}/design"), &new);
     let path = format!("/api/tasks/{task}/approve");
     breaks_off(&path, &approval(&shown), Some(&other));
-    ended(&task, "Stopped because a new design was approved.");
+    ended(&task, "Stopped because a new brief was approved.");
 
     let (task, shown) = begin("Dropped");
     let path = format!("/api/tasks/{task}/drop");

@@ -7,11 +7,11 @@
 
 /** Programs of Rust tests by what they guard. */
 export const GUARDS = {
-  rights: ["a-right-to-open", "accept-a-list", "answer-once", "archive-a-project", "begin-a-project", "change-checks", "connected-tool", "contract", "end-an-initiative", "lead-accepts", "one-conversation", "pause-a-project",
+  rights: ["a-right-to-open", "accept-a-list", "answer-once", "approve-a-design", "archive-a-project", "begin-a-project", "change-checks", "connected-tool", "contract", "end-an-initiative", "lead-accepts", "one-conversation", "optional-phases", "pause-a-project",
     "recover-approval", "review-a-pull-request", "show-proof", "sign-in", "survive-handoff", "talk-in-a-thread", "told-once", "who-accepts", "worker-tools"],
   room: ["agent_room", "checks", "closed-room", "held-checks", "locks", "only_gateway", "port", "process", "programs", "project-settings", "room-on-the-disk", "run-in-a-room", "sandbox", "sandbox_linux", "second_mount", "try-a-result", "way_in"],
   accounts: ["adapters", "conversations", "only_gateway", "paid-by-use", "private-tools"],
-  start: ["after-a-limit", "at-a-limit", "first-things-first", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "tries-again"],
+  start: ["after-a-limit", "ask-then-design", "at-a-limit", "first-things-first", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "tries-again"],
   data: ["as-a-service", "go-back", "killed-host", "room-on-the-disk"],
   outside: ["act-on-an-artifact", "act-only-once", "act-without-asking", "ask-to-open", "git", "merged-is-live", "right-repository"],
   kinds: ["act-on-an-artifact", "bring-in-a-kind", "extensions", "kinds", "make-a-kind-yours", "merged-is-live", "overrides", "packs"],

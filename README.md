@@ -6,7 +6,7 @@ Orchard runs coding agents such as Codex on your own computer and keeps the deci
 
 ## What you see
 
-Home shows what needs you: designs to approve, questions of agents, and results.
+Home shows what needs you: briefs and designs that wait for your yes, questions of agents, and results.
 
 ![Home, with a list of designs, questions and stopped work of a bookshop](docs/img/home.png)
 
@@ -18,7 +18,7 @@ The same page in a narrow window:
 
 <img src="docs/img/home-narrow.png" width="300" alt="Home in a narrow window, with a question that can be answered in place">
 
-The pictures show Orchard's page with a made-up bookshop. No agent worked for them.
+The pictures show Orchard's page with a made-up bookshop. No agent worked for them. They are a little older, so they still call a brief a design.
 
 ## Try it
 
@@ -50,7 +50,7 @@ All five commands ran on a Mac on December 28, 2026, with the tools and packages
 1. Start it without `--demo`, and open the link: `mise exec -- target/release/orchard serve`
 2. Under Settings, look at Agents and plans. It names each agent tool that Orchard found, and whether it is signed in.
 3. Add the project: its folder, the branch that work starts from, and your check commands.
-4. Say what you want. Approve the design, and an agent begins.
+4. Say what you want, and say yes to the brief. An agent asks what is open and writes the design. Once you approve that, another agent builds it. A small change goes straight from the brief to the build.
 5. Read the result and accept it. Your repository then has a new branch, `orchard/<task>-<phase>`. Your files and other branches stay as they are.
 
 [Use Orchard](docs/use-it.md) has the details, and what to do if something does not work.
@@ -71,7 +71,7 @@ Orchard starts the tool that you installed, with your own sign-in, and never cop
 
 | Works | Not yet |
 |---|---|
-| A task from the design to an accepted branch, with checks, questions, and reviews by a second agent | Windows, and use from a phone. Another computer reaches Orchard only [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop). |
+| A task from the brief to an accepted branch, with checks, questions, and reviews by a second agent | Windows, and use from a phone. Another computer reaches Orchard only [through SSH](docs/start-on-linux.md#4-open-it-on-your-laptop). |
 | [Opening a pull request](docs/decisions/014-publishing.md) with a tap, and [following it](kinds/pull-request/README.md) and its deployment | An installer, releases, and updates by itself |
 | Work that goes on after Orchard was killed, and [the way back](docs/start-on-linux.md#go-back-to-the-older-orchard) to an older version | More than one person |
 | [A schedule](docs/decisions/020-rollout.md) for a feature flag, so far only with flags and numbers in files | Counting what an account costs that is paid by use |

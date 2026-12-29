@@ -52,7 +52,7 @@ const approveAgain = (o: Orchard, id: string) => {
   const task = o.mock.task(id);
   o.mock.addRevision(task, task.design.latest.text + "\nOne more line.", "Drew");
   delete task.design.edit;
-  Object.assign(task.design.publication!, { number: 2, revision: task.design.latest.number });
+  o.mock.approvedAgain(task, task.design.latest.number);
 };
 const pick = (name: RegExp) => async (page: Page) => void await takes(page, name);
 const answers = (name: RegExp) => async (page: Page) => page.getByRole("article").getByRole("radio", { name }).check();
@@ -92,7 +92,7 @@ test("a start says why nobody knows where it begins", async ({ page, orchard }) 
 const CASES: Record<string, Case> = {
   start: {
     at: "tasks/t-logs", ready: pick(/Codex/), button: "Start with Codex",
-    change: (o) => approveAgain(o, "t-logs"), says: /design.*r1.*r2/, sends: { publication: 2, generation: 0 },
+    change: (o) => approveAgain(o, "t-logs"), says: /brief.*r1.*r2/, sends: { publication: 2, generation: 0 },
   },
   "start, when the price changes": {
     at: "tasks/t-logs", ready: pick(/Codex/), button: "Start with Codex",
@@ -250,7 +250,7 @@ const CASES: Record<string, Case> = {
   "leave a note": {
     at: "tasks/t-pays?phase=t-pays-review",
     ready: noteFor,
-    button: "Leave this note", change: (o) => approveAgain(o, "t-pays"), says: /design.*r1.*r2/,
+    button: "Leave this note", change: (o) => approveAgain(o, "t-pays"), says: /brief.*r1.*r2/,
     then: { ready: (page) => page.getByRole("button", { name: "Use it here" }).click() }, sends: { publication: 2 },
   },
   "start, when a message arrives": {
@@ -1378,8 +1378,8 @@ test("a creation nobody confirmed can be let go of on purpose", async ({ page, o
 
 test("a slow save keeps newer typing and leaves the owner where they went", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs?show=design");
-  await page.getByRole("button", { name: "Edit the design" }).click();
-  const text = page.getByRole("textbox", { name: "Design" });
+  await page.getByRole("button", { name: "Edit the brief" }).click();
+  const text = page.getByRole("textbox", { name: "Brief" });
   await text.fill("# First");
   orchard.mock.slow = 500;
   await page.getByRole("button", { name: "Save as a new revision" }).click();
@@ -1414,7 +1414,7 @@ test("a design shows every word an approval covers", async ({ page, orchard }) =
 
 const exactly = async (page: Page) => {
   await page.getByRole("button", { name: "More about this task" }).click();
-  await tapRow(page.getByRole("menuitem", { name: "Show the exact text of the design" }));
+  await tapRow(page.getByRole("menuitem", { name: "Show the exact text of the brief" }));
   await expect(page.locator("pre.exact")).toBeVisible();
 };
 
@@ -1440,8 +1440,8 @@ test("a long design says what is not shown, and cannot be approved before that",
 
 test("a link to a revision opens it and keeps the unsaved edit", async ({ page, orchard }) => {
   await orchard.open("tasks/t-replay?show=design");
-  await page.getByRole("button", { name: "Edit the design" }).click();
-  await page.getByRole("textbox", { name: "Design" }).fill("NOT APPROVED");
+  await page.getByRole("button", { name: "Edit the brief" }).click();
+  await page.getByRole("textbox", { name: "Brief" }).fill("NOT APPROVED");
   await page.getByRole("region", { name: "What is asked of you" }).getByRole("link", { name: "Build", exact: true }).click();
   await page.getByText("What it tried").click();
   await page.getByRole("article").getByRole("button", { name: "r3", exact: true }).click();
@@ -1449,7 +1449,7 @@ test("a link to a revision opens it and keeps the unsaved edit", async ({ page, 
   await expect(inspector).toContainText("Approved r3");
   await expect(inspector).toContainText("The journey stops the program at five points");
   await inspector.getByRole("button", { name: "Go on with my edit" }).click();
-  await expect(page.getByRole("textbox", { name: "Design" })).toHaveValue("NOT APPROVED");
+  await expect(page.getByRole("textbox", { name: "Brief" })).toHaveValue("NOT APPROVED");
 });
 
 test("signing out reaches every tab, and the next session starts empty", async ({ page, orchard }) => {
@@ -1577,7 +1577,7 @@ test("a refusal at another step of the same task does not speak of a page one le
   await page.getByRole("radio", { name: /Yes, always/ }).check();
   orchard.mock.slow = 400;
   await page.getByRole("button", { name: "Answer and continue" }).click();
-  await page.getByRole("link", { name: "Design", exact: true }).click();
+  await page.getByRole("link", { name: "Brief", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("Your answer was not recorded.");
   await expect(page.getByRole("alert")).not.toContainText("About the page you left");
 });
@@ -1585,7 +1585,7 @@ test("a refusal at another step of the same task does not speak of a page one le
 test("Back returns to the same row and position", async ({ page, orchard }) => {
   await orchard.open();
   // On a wide screen the question opens beside the list, on a phone in its place. The design has a page of its own on both.
-  for (const [name, opens] of [["Question: Say when a council is worth it", page.getByRole("article", { name: /Is a change/ })], ["Design: Write the first-run guide", page.locator("h1", { hasText: "Write the first-run guide" })]] as const) {
+  for (const [name, opens] of [["Question: Say when a council is worth it", page.getByRole("article", { name: /Is a change/ })], ["Brief: Write the first-run guide", page.locator("h1", { hasText: "Write the first-run guide" })]] as const) {
     const row = page.getByRole("link", { name });
     await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
     const at = () => row.evaluate((el) => el.getBoundingClientRect().y);
@@ -1646,6 +1646,25 @@ test("the keyboard never reaches the task while its checks hide it", async ({ pa
   }
 });
 
+test("the text that no agent designed is the brief, and beside each model stands what it does", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = mock.world.tasks.find((t) => !t.design.publication)!;
+  await orchard.open(`tasks/${task.id}?show=design`);
+  await expect(page.getByRole("region", { name: /^Approve r/ })).toContainText(/Builds it:.*Codex chooses the model/);
+  await expect(dock(page)).toContainText("Brief r1");
+  await expect(page.getByRole("region", { name: "Brief", exact: true })).toBeVisible();
+  // Only the words of the workflow and of agents still say it, never the page around them.
+  await expect(page.getByText(/^(Its |The |Edit the )?[Dd]esign( r\d+)?$/)).toHaveCount(0);
+  await audit(page);
+  await orchard.open("tasks/t-logs");
+  await expect(page.getByRole("region", { name: "Start Build" })).toContainText("Builds it:");
+  const [build, review] = mock.task("t-logs").phaseDetails;
+  Object.assign(build!, { status: "done" });
+  Object.assign(review!, { status: "ready" });
+  mock.changed(["t-logs"]);
+  await expect(page.getByRole("region", { name: "Start Review" })).toContainText("Reviews it:");
+});
+
 test("one tap approves a design and lets its phases start, with the agent that stands beside it", async ({ page, orchard }) => {
   const { mock } = orchard;
   const task = mock.world.tasks.find((t) => !t.design.publication)!;
@@ -1688,7 +1707,7 @@ test("one tap approves a design and lets its phases start, with the agent that s
   mock.changed([], []);
   await takes(approve, /Claude Code/);
   await tap.click();
-  await expect(approve).toContainText("The design is not approved yet. Choose another agent, or approve it and start later.");
+  await expect(approve).toContainText("The brief is not approved yet. Choose another agent, or approve it and start later.");
   await expect(page.getByText("This tool does not say who is signed in at the moment.")).toBeVisible();
   expect(task.design.publication).toBeUndefined();
 

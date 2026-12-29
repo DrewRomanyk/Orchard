@@ -10,7 +10,7 @@ const wide = () => test.info().project.name === "desktop";
 for (const [address, at, by] of [
   ["t-late", "Result ready", "Codex"], ["t-pays", "Working", "Codex"],
   ["t-names", "The Lead is looking at a question", "Codex"],
-  ["t-guide", "Design to approve", undefined], ["t-logs", "Ready to start", undefined], ["t-index", "Done", "Codex"],
+  ["t-guide", "Ready to approve", undefined], ["t-logs", "Ready to start", undefined], ["t-index", "Done", "Codex"],
 ] as const) {
   test(`the head of ${address} says what it is at, and its phase who worked on it last`, async ({ page, orchard }) => {
     await orchard.open(`tasks/${address}`);
@@ -209,7 +209,7 @@ for (const many of [false, true]) {
     await orchard.open("tasks/t-late");
     const way = page.getByRole("list", { name: "The way of this task" });
     const named = [...new Set(steps.map(([, partOf]) => partOf))];
-    await expect(way.getByRole("heading")).toHaveText(["Design", ...named]);
+    await expect(way.getByRole("heading")).toHaveText(["Brief", ...named]);
     const of = (name: string) => page.getByRole("list", { name: `Steps of ${name}`, exact: true }).getByRole("listitem");
     if (!many) await expect(of("Build")).toHaveText([/^Reproduce/, /^Fix/, /^Verify/]);
     await expect(of(named.at(-1)!)).toHaveText([many ? /^Step 12/ : /^Write it down/, /^Your OK/, /^Merged/]);
@@ -323,7 +323,7 @@ test("the button that accepts a result never stands without its warnings", async
     "a finding": [() => { result.findings = [{ weight: "small", text: "A name is unclear.", evidence: "Read it." }]; return () => delete result.findings; }, "A name is unclear."],
     "a check that failed": [() => { phase.checks[1]!.state = "fail"; return () => (phase.checks[1]!.state = "pass"); }, "failed"],
     "a check that is missing": [() => { phase.checks[1]!.commit = "77d0e1b4c9aa"; return () => (phase.checks[1]!.commit = result.commit); }, "Recovery journey without a result"],
-    "a design that waits": [() => { task.design.edit = { protectedSections: [], otherSections: ["Details"], closes: [] }; return () => delete task.design.edit; }, "of the design waits for you"],
+    "a design that waits": [() => { task.design.edit = { protectedSections: [], otherSections: ["Details"], closes: [] }; return () => delete task.design.edit; }, "of the brief waits for you"],
     "somebody else who wrote to the worker": [() => { result.steered = { word: "yes", products: ["T3 Code"], plugins: [] }; return () => delete result.steered; }, "Somebody also wrote to this agent"],
     "why the Lead left it": [() => { result.offer = { with: "owner", because: "It could not tell." }; return () => delete result.offer; }, "It could not tell."],
     "no checks at all": [() => { const all = project.checks; project.checks = []; return () => (project.checks = all); }, "This task has no checks"],
@@ -565,7 +565,7 @@ test("the bar names the exact step and version, also while the page shows anothe
   await dock(page).getByRole("button", { name: "Ask for changes" }).click();
   await expect(exact).toBeVisible();
   await page.goto(`${orchard.url}#/tasks/t-guide`);
-  await expect(dock(page).getByText("Design r1", { exact: true })).toBeVisible();
+  await expect(dock(page).getByText("Brief r1", { exact: true })).toBeVisible();
 });
 
 test("a flag that is gone or cannot be read is not done, and what it asks leaves no empty place", async ({ page, orchard }) => {
@@ -635,25 +635,26 @@ test("what a step tried before stays there to read after its task is dropped", a
 test("a task opens at a design that waits, and one tap below the text decides about it", async ({ page, orchard }) => {
   await orchard.open("tasks/t-guide");
   await expect(step(page, "Your yes")).toHaveAttribute("aria-current", "step");
-  await expect(page.getByRole("heading", { name: "Design", exact: true }).first()).toBeAttached();
+  await expect(page.getByRole("heading", { name: "Brief", exact: true }).first()).toBeAttached();
   await dock(page).getByRole("button", { name: "Other ways" }).click();
   await tapRow(page.getByRole("menuitemradio", { name: "Approve, start later" }));
   expect(orchard.sent(), "choosing the way decides nothing").toEqual([]);
   await dock(page).getByRole("button", { name: "Approve, start later" }).click();
   await expect(standing(page)).toHaveText("Ready to start");
-  await expect(part(page, "Design")).toContainText("r1, approved by you");
-  await page.getByRole("link", { name: "Design", exact: true }).click();
+  await expect(part(page, "Brief")).toContainText("r1, approved by you");
+  await page.getByRole("link", { name: "Brief", exact: true }).click();
   await expect(page.locator("#design")).toBeFocused();
-  await expect(part(page, "Design")).toContainText("Approved r1 by you");
+  await expect(part(page, "Brief")).toContainText("Approved r1 by you");
   await expect(dock(page).getByRole("button", { name: /^Approve/ })).toHaveCount(0);
 
   // A question of the worker comes first. The new revision is one tap away and named.
   await page.goto(`${orchard.url}#/tasks/t-replay`);
-  await expect(page.getByText("r4 of the design waits for you. The work goes on with r3 until then.")).toBeVisible();
+  await expect(page.getByText("r4 of the brief waits for you. The work goes on with r3 until then.")).toBeVisible();
   await page.getByRole("button", { name: "Read it", exact: true }).click();
   await expect(dock(page).getByRole("button", { name: "Approve and start" })).toBeVisible();
-  await page.getByLabel("Revision").selectOption("3");
-  await expect(part(page, "Design")).toContainText("Approved r3");
+  await page.getByRole("button", { name: "Revision r4", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "r3 (approved)", exact: true }).click();
+  await expect(part(page, "Brief")).toContainText("Approved r3");
   await expect(dock(page).getByRole("button", { name: /^Approve/ })).toHaveCount(0);
 });
 
@@ -690,7 +691,7 @@ test("where the work is kept, who did it and who pays stand under Details, which
   await expect(details).not.toHaveAttribute("open", "");
   await expect(main.getByText("Who pays")).toHaveCount(0);
   await details.getByText("Details").click();
-  for (const name of ["Commit", "Branch", "Started from", "Last save", "Design", "Agent", "Who pays", "Can reach", "Started"]) await expect(details.getByText(name, { exact: true })).toBeVisible();
+  for (const name of ["Commit", "Branch", "Started from", "Last save", "Brief", "Agent", "Who pays", "Can reach", "Started"]) await expect(details.getByText(name, { exact: true })).toBeVisible();
   await expect(details).toContainText("so far");
   await audit(page);
 });
@@ -747,7 +748,7 @@ test("a question asks for the owner only while it is open and with them", async 
   orchard.mock.changed();
   await expect(card).toContainText("The Lead is looking at it.");
   await expect(dock(page)).toBeEmpty();
-  Object.assign(request, { state: "closed", closedBecause: "The design was approved again.", version: 3 });
+  Object.assign(request, { state: "closed", closedBecause: "The brief was approved again.", version: 3 });
   orchard.mock.changed();
   await expect(card).toContainText("Asked for a decision");
   await expect(card).toContainText("Closed without an answer.");
@@ -819,7 +820,7 @@ test("Back leads to where something was opened, also after taps inside of it", a
   // An edit of the design is still there after a look elsewhere.
   const main = page.getByRole("main");
   await page.goto(`${orchard.url}#/tasks/t-replay?show=design`);
-  await dock(page).getByRole("button", { name: "Edit the design" }).click();
+  await dock(page).getByRole("button", { name: "Edit the brief" }).click();
   await expect(main).toContainText("Editing r4");
   await expect(main).toContainText("write under Acceptance what only you can try");
   await main.getByRole("link", { name: "Build" }).last().click();
@@ -837,7 +838,7 @@ test("a newer revision takes the place of the one being read only when the owner
   mock.addRevision(task, task.design.latest.text + "\n## Release\n\nShip it to everyone.\n", "Sam");
   mock.changed(["t-replay"]);
   await expect(page.getByText("r5 is the newest revision and was saved after you opened this.")).toBeVisible();
-  await expect(page.getByLabel("Revision")).toHaveValue("4");
+  await expect(page.getByRole("button", { name: "Revision r4", exact: true })).toBeVisible();
   await expect(dock(page).getByRole("button", { name: /^Approve/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Read r5" }).click();
   await expect(approve).toBeVisible();
@@ -1085,7 +1086,7 @@ test("a result says if somebody else wrote to its agent, and blocks nothing", as
   await result.getByRole("link", { name: "See the log" }).click();
   // What it did is folded, and one tap opens it.
   await page.getByRole("log").getByText(/^Worked/).click();
-  await expect(beside(page, "Thread")).toContainText("Started from save 3 with design r1.");
+  await expect(beside(page, "Thread")).toContainText("Started from save 3 with brief r1.");
   await page.goBack();
   await accept.click();
   // It stays with the decided result.

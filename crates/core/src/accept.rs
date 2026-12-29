@@ -48,6 +48,8 @@ impl Need {
 pub struct Phase<'a> {
     pub read_only: bool,
     pub is_review: bool,
+    /// An agent works out the design in it. A review there read a design and no change.
+    pub designs: bool,
     pub who: Who,
     pub needs: &'a [Need],
 }
@@ -61,12 +63,17 @@ pub enum Misfit {
     /// `clear` can come although a command of the project could not run for the review. So it is
     /// only a condition together with the checks.
     ReviewWithoutChecks(usize),
+    /// No step that designs has a result that somebody accepts. Only the owner approves a design.
+    OnlyTheOwnerApproves(usize),
 }
 
 pub fn may_be_set(phases: &[Phase<'_>]) -> Result<(), Misfit> {
     let mut reviewed = false;
     for (place, phase) in phases.iter().enumerate() {
-        reviewed = phase.read_only && (reviewed || phase.is_review);
+        reviewed = phase.read_only && !phase.designs && (reviewed || phase.is_review);
+        if phase.designs && phase.who != Who::Owner {
+            return Err(Misfit::OnlyTheOwnerApproves(place));
+        }
         if phase.who == Who::Owner && !phase.needs.is_empty() {
             return Err(Misfit::OwnerWithNeeds(place));
         }
@@ -157,15 +164,15 @@ impl Doubt {
                     .into()
             }
             Self::DesignSays(about) => {
-                format!("The design says something under {}.", about.join(", "))
+                format!("The brief says something under {}.", about.join(", "))
             }
             Self::DesignUnclear(about) => format!(
-                "Orchard cannot tell what stands under which heading of the design, and it \
+                "Orchard cannot tell what stands under which heading of the brief, and it \
                  mentions {}.",
                 about.join(", ")
             ),
             Self::OddHeading => {
-                "A heading of the design cannot be read for certain. It holds a hidden character, a \
+                "A heading of the brief cannot be read for certain. It holds a hidden character, a \
                  letter that is not a plain one, such as an umlaut, or marks that hide a word."
                     .into()
             }
@@ -247,12 +254,14 @@ mod tests {
     const BUILD: Phase<'_> = Phase {
         read_only: false,
         is_review: false,
+        designs: false,
         who: Who::LeadWhenSure,
         needs: &[Need::ChecksPassed],
     };
     const REVIEW: Phase<'_> = Phase {
         read_only: true,
         is_review: true,
+        designs: false,
         who: Who::LeadWhenSure,
         needs: &Need::ALL,
     };
@@ -271,8 +280,17 @@ mod tests {
             needs: &Need::ALL,
             ..BUILD
         };
+        let designs = |phase| Phase {
+            designs: true,
+            needs: &[],
+            ..phase
+        };
+        let reviewed_design = owner(designs(REVIEW));
         for (phases, expected) in [
             (&[BUILD, REVIEW, READ][..], Ok(())),
+            (&[reviewed_design, BUILD, REVIEW], Ok(())),
+            (&[designs(READ)], Err(Misfit::OnlyTheOwnerApproves(0))),
+            (&[reviewed_design, READ], Err(Misfit::NoReviewBefore(1))),
             (&[READ], Err(Misfit::NoReviewBefore(0))),
             (&[BUILD, READ, REVIEW], Err(Misfit::NoReviewBefore(1))),
             (

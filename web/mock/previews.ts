@@ -13,7 +13,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 /** `Proposal::waits` of the store. */
 const waits = (task: Task, phase: Phase | undefined, result: string, commit: string) =>
   phase !== undefined && task.stage !== "dropped" && ["result", "asks"].includes(phase.status) && phase.result?.id === result && phase.result.commit === commit
-  && !phase.result.decision && phase.result.publication === task.design.publication?.number;
+  && !phase.result.decision && phase.result.publication === phase.yes;
 
 /** The result that the owner tries, with the rules and the words of `previews.rs`. There is one at most. */
 export class Previews {

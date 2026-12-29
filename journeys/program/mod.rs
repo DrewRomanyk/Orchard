@@ -44,6 +44,9 @@ const DISK: &str = "500000 1000000";
 /// The Host as an owner has it.
 pub const REAL_LIMITS: Option<(&str, &str)> = Some(("ORCHARD_LIMITS", ""));
 
+/// Three steps, and no agent designs first.
+pub const SMALL_CHANGE: &str = "engineering/small-change";
+/// An agent designs with the owner before the same three steps.
 pub const BUILD_A_CHANGE: &str = "engineering/build-a-change";
 
 pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance\n\n- Between 22 \
@@ -909,7 +912,7 @@ impl Orchard {
 
     /// An approved task.
     pub fn add_task(&self, project: &str, title: &str) -> String {
-        self.add_task_with(project, title, BUILD_A_CHANGE)
+        self.add_task_with(project, title, SMALL_CHANGE)
     }
 
     pub fn add_task_with(&self, project: &str, title: &str, workflow: &str) -> String {
@@ -1165,12 +1168,19 @@ pub fn receiver(phase: &Value) -> Value {
     receiver
 }
 
+/// The number of the yes that a worker of this phase works from. An older Orchard knew only approvals.
+fn yes(task: &Value, phase: &Value) -> Value {
+    let yes = phase.get("yes");
+    yes.unwrap_or(&task["design"]["publication"]["number"])
+        .clone()
+}
+
 /// A note as the page sends it, with the approval and the worker on screen.
 pub fn note(task: &Value, name: &str, words: &str) -> (String, Value) {
     let phase = phase(task, name);
     let mut note = receiver(phase);
     note["text"] = words.into();
-    note["publication"] = task["design"]["publication"]["number"].clone();
+    note["publication"] = yes(task, phase);
     (format!("/api/phases/{}/notes", text(&phase["id"])), note)
 }
 
@@ -1180,7 +1190,7 @@ pub fn start(task: &Value, name: &str) -> (String, Value) {
     let body = json!({
         "accountId": STAND_IN,
         "signedIn": STAND_IN,
-        "publication": task["design"]["publication"]["number"],
+        "publication": yes(task, phase),
         "plan": task["plan"]["version"],
         "generation": phase["run"]["generation"].as_i64().unwrap_or(0),
         "baseCommit": phase["baseCommit"],
@@ -1374,4 +1384,48 @@ pub fn log_is_full_and_has_the_end(place: &Place) {
     let size = "SELECT CAST(sum(length(CAST(text AS BLOB))) AS TEXT) FROM log_lines";
     let size: usize = place.rows(size)[0].parse().unwrap();
     assert!((3_800_000..4_010_000).contains(&size), "{size}");
+}
+
+/// A pack of the owner's own whose workflow leaves the rollout to them.
+pub fn with_a_rollout(place: &Place) {
+    let own = place.path("packs/own");
+    let workflow = own.join("workflows/ship");
+    fs::create_dir_all(&workflow).unwrap();
+    let pack = json!({ "format": 1, "name": "own", "version": "1.0.0", "description": "Mine.",
+        "skills": [], "workflows": ["ship"] });
+    fs::write(own.join("pack.json"), pack.to_string()).unwrap();
+    let step = |name: &str, reads: bool| {
+        json!({ "name": name, "purpose": format!("Do {name}."), "readOnly": reads,
+            "skills": [], "proof": "It names what it rests on." })
+    };
+    let mut logs = step("Check the logs", true);
+    logs["optional"] = "When a mistake would only show in the logs.".into();
+    // Only this one leaves something out, so it has to be found by its place among all steps.
+    let mut report = step("Write it down", false);
+    report["earlierResults"] = json!(["Implement"]);
+    let phases = json!([
+        { "name": "Build", "steps": [step("Implement", false)] },
+        { "name": "Rollout", "optional": "When members get the change behind a feature flag.",
+          "steps": [step("Switch it on", false), logs] },
+        { "name": "Report", "steps": [report] },
+    ]);
+    let ship = json!({ "version": "1.0.0", "name": "Ship", "description": "Build it and hand it out.",
+        "phases": phases });
+    fs::write(workflow.join("workflow.json"), ship.to_string()).unwrap();
+    let design = "# Change\n\n## Outcome\n\n## Scope\n\n## Acceptance\n";
+    fs::write(workflow.join("design.md"), design).unwrap();
+}
+
+/// A new task with that workflow.
+pub fn may_leave_out(orchard: &Orchard, design: &str) -> Value {
+    json!({ "title": "Quiet hours", "outcome": "At night nothing rings.", "workflow": "own/ship",
+        "fingerprint": orchard.fingerprint("own/ship"), "design": design })
+}
+
+/// One choice for each part that it leaves to the owner.
+pub fn switched(rollout: bool, logs: bool) -> Value {
+    json!([
+        { "part": "phase", "name": "Rollout", "on": rollout },
+        { "part": "step", "name": "Check the logs", "on": logs },
+    ])
 }

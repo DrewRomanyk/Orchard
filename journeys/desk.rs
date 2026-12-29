@@ -143,6 +143,7 @@ impl Desk {
             review: false,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &[],
         };
         let task = NewTask {
@@ -154,6 +155,8 @@ impl Desk {
             snapshot: "{}",
             phases: &PHASES.map(phase),
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         self.store.create_task(tap(), task, began).await
     }
@@ -187,6 +190,7 @@ impl Desk {
             left_out: None,
             starts: None,
             drafts,
+            optional: &[],
             rollouts: &[],
         };
         done(self.store.approve(tap(), task, shown).await?);

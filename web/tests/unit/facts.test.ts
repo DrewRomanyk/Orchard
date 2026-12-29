@@ -1,17 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Account, HelpRequest, Phase, Task } from "../../src/api/types.ts";
+import type { Account, HelpRequest, Phase, Publication, Task } from "../../src/api/types.ts";
 import { accountsChanged, steeredChanged, terms, whyFinal } from "../../src/screens/facts.ts";
 import { CANNOT } from "../../mock/fates.ts";
 
 test("the Lead's answer can be corrected until its phase is accepted or the design is approved again", () => {
   const why = (status: Phase["status"], approval: number) =>
-    whyFinal({ publication: 1 } as HelpRequest, { name: "Build", status } as Phase, { design: { publication: { number: approval } } } as Task);
+    whyFinal({ publication: 1 } as HelpRequest, { name: "Build", status, yes: approval } as Phase, { design: { publication: { number: approval } } } as Task);
   for (const status of ["working", "asks", "stopped", "continue", "result"] as const) assert.equal(why(status, 1), undefined);
   assert.match(why("result", 2)!, /newer approval.*Leave the worker a note/);
   assert.match(why("done", 1)!, /To correct it, reopen Build first/);
   // A note would be refused too.
   assert.match(why("done", 2)!, /newer approval.*reopen Build and say what should change/);
+});
+
+test("the Lead's answer to an agent that designs is about the brief, and final once a design is approved", () => {
+  const why = (status: Phase["status"], yes: number, more: Partial<Task["design"]> = {}) =>
+    whyFinal({ publication: 1 } as HelpRequest, { name: "Draft the design", status, yes, designs: true } as Phase, { designing: {}, design: more } as Task);
+  assert.equal(why("asks", 1), undefined);
+  assert.match(why("asks", 2)!, /^The brief has a newer approval/);
+  assert.match(why("done", 1, { publication: { number: 1 } as Publication })!, /You approved a design since/, "both yeses have the number 1 and are not the same");
 });
 
 test("that somebody wrote to the agent is news, and that nobody can tell is none", () => {

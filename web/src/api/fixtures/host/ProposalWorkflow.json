@@ -13,7 +13,9 @@
             "independent_review"
           ]
         },
+        "designs": true,
         "name": "Build",
+        "optional": true,
         "partOf": "Check",
         "proof": "The cases",
         "purpose": "Make it work",
@@ -38,7 +40,9 @@
             "independent_review"
           ]
         },
+        "designs": true,
         "name": "Build",
+        "optional": true,
         "partOf": "Check",
         "proof": "The cases",
         "purpose": "Make it work",

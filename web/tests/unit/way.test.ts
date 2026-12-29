@@ -36,10 +36,10 @@ test("a task is at one step, from its design to its merge", () => {
 test("the way has the task's own phases and only what follows them", () => {
   const words = (of: Task, project?: Project) => wayOf(of, project).map(({ word, is }) => `${word} ${is}`);
   const half = task([phase("build", "done"), phase("review", "result")]);
-  assert.deepEqual(words(half, github), ["Design past", "Build past", "Review past", "Your OK now", "Pull request later", "Checks and reviewers later", "Merged later"]);
-  assert.deepEqual(words(half), ["Design past", "Build past", "Review past", "Your OK now", "Merged later"]);
-  assert.deepEqual(words(task([phase("read", "done")], { onlyReads: true }), github), ["Design past", "Read past", "Your OK past"]);
-  assert.deepEqual(words(task([phase("build", "done"), phase("review", "left_out")], { stage: "done" })), ["Design past", "Build past", "Review left", "Your OK past", "Merged past"]);
+  assert.deepEqual(words(half, github), ["Brief past", "Build past", "Review past", "Your OK now", "Pull request later", "Checks and reviewers later", "Merged later"]);
+  assert.deepEqual(words(half), ["Brief past", "Build past", "Review past", "Your OK now", "Merged later"]);
+  assert.deepEqual(words(task([phase("read", "done")], { onlyReads: true }), github), ["Brief past", "Read past", "Your OK past"]);
+  assert.deepEqual(words(task([phase("build", "done"), phase("review", "left_out")], { stage: "done" })), ["Brief past", "Build past", "Review left", "Your OK past", "Merged past"]);
   assert.deepEqual(nextIn(wayOf(half, github)).map(({ word }) => word), ["Pull request", "Checks and reviewers", "Merged"]);
 });
 
@@ -58,12 +58,12 @@ test("every address that a task ever had leads to its place", () => {
 test("only the design that waits or that the owner edits takes the bar, whatever the address says", () => {
   const edit = { design: { latest: { number: 2 }, publication: { revision: 1 }, edit: {} } };
   const asks = [phase("build", "asks"), phase("review", "blocked")];
-  const place = (of: Task, address: string, edits = false) => { const { at, leads } = placeIn(of, github, new URLSearchParams(address), edits); return [keyOf(at), leads]; };
+  const place = (of: Task, address: string, edits: ("brief" | "design")[] = []) => { const { at, leads } = placeIn(of, github, new URLSearchParams(address), edits); return [keyOf(at), leads]; };
   assert.deepEqual(place(task(asks), "show=design"), ["phase-build", "design"], "an approved one is only there to read");
-  assert.deepEqual(place(task(asks), "show=design", true), ["design", undefined]);
+  assert.deepEqual(place(task(asks), "show=design", ["design"]), ["design", undefined]);
   assert.deepEqual(place(task(asks, edit), "show=design"), ["design", undefined]);
   assert.deepEqual(place(task(asks, edit), "show=design&rev=1"), ["design", "design"], "an older one is not what is asked");
-  assert.deepEqual(place(task(asks, { ...edit, stage: "dropped" }), "show=design", true), ["phase-build", "design"]);
+  assert.deepEqual(place(task(asks, { ...edit, stage: "dropped" }), "show=design", ["design"]), ["phase-build", "design"]);
 });
 
 test("a newer revision of the design comes first, unless the worker needs the owner", () => {

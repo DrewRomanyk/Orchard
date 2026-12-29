@@ -18,7 +18,7 @@ The details behind the [five steps in the README](../README.md#use-it-on-a-proje
 
 ## A task
 
-- **The agents work by the design,** so read it before you approve it. A new one can be a form with hints such as "What may change". Put your own words in their place. Beside the approval the page names the parts that still have the hints.
+- **The agents work by the text that you approve,** the design or, for a small change, the brief. So read it before you approve it. A new one can be a form with hints such as "What may change". Put your own words in their place. Beside the approval the page names the parts that still have the hints.
 - **Nothing starts before you tap,** unless you allowed it before, as below. Each run uses up your plan or costs money.
   - You approved beforehand that a phase starts by itself. That also covers new tries after a failed check or an agent that ended without a result. The page offers 3, and you can choose fewer.
   - You let a project's Lead start for a question.

@@ -91,6 +91,7 @@ impl Trial {
         let phase = |name: &str, is_review, needs: &[Need]| SetPhase {
             read_only: is_review,
             is_review,
+            designs: false,
             accepts: Accepts {
                 phase: name.into(),
                 who: Who::LeadWhenSure,
@@ -123,6 +124,7 @@ impl Trial {
             review,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &[],
         };
         let task = NewTask {
@@ -134,6 +136,8 @@ impl Trial {
             snapshot: "{}",
             phases: &[phase("Build", false), phase("Review", true)],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         let task = done(self.desk.store.create_task(tap(), task, None).await?);
         let shown = Approve {
@@ -147,6 +151,7 @@ impl Trial {
             left_out: None,
             starts: None,
             drafts: None,
+            optional: &[],
             rollouts: &[],
         };
         done(self.desk.store.approve(tap(), &task, shown).await?);
@@ -166,6 +171,7 @@ impl Trial {
             left_out: None,
             starts: None,
             drafts: None,
+            optional: &[],
             rollouts: &[],
         };
         done(self.desk.store.approve(tap(), task, shown).await?);
@@ -391,6 +397,7 @@ impl Trial {
         let phase = |name: &str, is_review| SetPhase {
             read_only: is_review,
             is_review,
+            designs: false,
             accepts: Accepts {
                 phase: name.into(),
                 who,
@@ -663,13 +670,13 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
             PAID,
             &[],
             CheckState::Pass,
-            "The design says something under Money.",
+            "The brief says something under Money.",
         ),
         (
             DISGUISED,
             &[],
             CheckState::Pass,
-            "A heading of the design cannot be read for certain. It holds a hidden character, a \
+            "A heading of the brief cannot be read for certain. It holds a hidden character, a \
              letter that is not a plain one, such as an umlaut, or marks that hide a word.",
         ),
     ] {

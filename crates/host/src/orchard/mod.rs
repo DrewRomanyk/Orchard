@@ -42,6 +42,7 @@ mod merges;
 mod moments;
 mod named_entries;
 mod newer;
+mod optional;
 mod owner;
 mod places;
 mod plans;
@@ -86,7 +87,7 @@ use tokio::{
 pub use demo::Demo;
 pub use previews::PREVIEW_PORTS;
 #[cfg(test)]
-pub(crate) use runs::{LEAD, THREAD, WORKER};
+pub(crate) use runs::{DESIGN_REVIEWER, DESIGNER, LEAD, THREAD, WORKER};
 
 use crate::{
     Feed, Host, HostKey, RoomTools,

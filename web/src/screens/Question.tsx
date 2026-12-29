@@ -9,6 +9,7 @@ import { Agent } from "../talk/Agent.tsx";
 import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { arrive, writesElsewhere } from "../ui/focus.ts";
 import { Act, Field, More, OldWords, Place, Quote, When } from "../ui/parts.tsx";
+import { nameOf, textWith } from "../ui/design.ts";
 import { lastOfAgent } from "../ui/phases.ts";
 import { nextAs } from "../talk/models.ts";
 import { go, href } from "../ui/route.ts";
@@ -30,12 +31,19 @@ import { DesignWaits, Follows } from "./TaskHead.tsx";
 
 /** Whether the owner decides on this question now, which needs the bar. While `correcting` that is one the Lead answered. */
 export const decides = (r: HelpRequest, phase: Phase, task: Task, correcting: boolean): boolean =>
-  task.design.publication?.number === r.publication && task.stage !== "dropped" &&
+  phase.yes === r.publication && task.stage !== "dropped" &&
   (r.state === "open" ? r.with === "owner" : r.state === "answered" && r.answer?.kind === "interpretation" && correcting && !whyFinal(r, phase, task));
 
 /** The same for all that its worker asked at once, because one button sends the answers. */
 export const decidesAny = (request: HelpRequest, phase: Phase, task: Task, correcting: readonly string[]): boolean =>
   askedWith(request, task).some((one) => decides(one, phase, task, correcting.includes(one.id)));
+
+const AN_EARLIER = ", an earlier approval";
+
+/** Leads to exactly the text that something is about. */
+const TextLink = ({ view, revision }: { view: TaskView; revision: number }) => (
+  <>{textWith(view.task, revision).word} <button type="button" className="link" onClick={() => view.design({ rev: revision })}>{nameOf(view.task, revision)}</button></>
+);
 
 /** What one worker asked at once: a single question, or several with one button. `focus` is for the one that somebody came for. */
 export function Questions({ request, phase, view, focus = false, correcting, correct }: {
@@ -71,7 +79,7 @@ export function Questions({ request, phase, view, focus = false, correcting, cor
     <section data-questions="" aria-labelledby={`all-${id}`} className="grid scroll-mt-16 grid-cols-[minmax(0,1fr)] gap-5">
       <div>
         <h2 id={`all-${id}`} className="text-title font-semibold">The worker {open > 0 ? "asks" : "asked"} {asked.length} questions</h2>
-        <p className="text-sm text-muted-foreground">{open > 0 && open < asked.length && <>{open} still open. </>}Asked <When at={askedAt} />, about design <button type="button" className="link" onClick={() => view.design({ rev: revision })}>r{revision}</button>{task.design.publication?.number !== publication && ", an earlier approval"}</p>
+        <p className="text-sm text-muted-foreground">{open > 0 && open < asked.length && <>{open} still open. </>}Asked <When at={askedAt} />, about <TextLink view={view} revision={revision} />{phase.yes !== publication && AN_EARLIER}</p>
       </div>
       {all}
       <Place id={`questions ${phase.id}`} />
@@ -102,7 +110,7 @@ export function Question({ request: r, nth, phase, view, focus = false, begun, c
   // The button that was tapped goes.
   const stays = () => heading.current?.focus();
   const one = nth === undefined;
-  const current = view.task.design.publication?.number === r.publication;
+  const current = phase.yes === r.publication;
   const byLead = r.answer?.kind === "interpretation";
   const final = r.state === "answered" && byLead ? whyFinal(r, phase, view.task) : undefined;
   const dropped = view.task.stage === "dropped";
@@ -116,7 +124,7 @@ export function Question({ request: r, nth, phase, view, focus = false, begun, c
   const reading = !canAnswer && <Reading asked={r} byLead={reworded} open={open} />;
   const tried = (
     <>
-      <p className="text-sm text-muted-foreground">{asker ? <Agent account={asker} of={[phase.run, ...phase.history].find((run) => run?.generation === r.generation && run.accountId === r.account)} /> : <Inert text={r.account} />} asked it <When at={r.askedAt} />, about design <button type="button" className="link" onClick={() => view.design({ rev: r.revision })}>r{r.revision}</button>.</p>
+      <p className="text-sm text-muted-foreground">{asker ? <Agent account={asker} of={[phase.run, ...phase.history].find((run) => run?.generation === r.generation && run.accountId === r.account)} /> : <Inert text={r.account} />} asked it <When at={r.askedAt} />, about <TextLink view={view} revision={r.revision} />.</p>
       <Said by="The worker’s goal"><Doc text={own.goal} top={5} /></Said>
       {own.attempts.length > 0 && <Said by="What the worker says it tried"><ul>{own.attempts.map((a, i) => <li key={i}><Prose text={a} /></li>)}</ul></Said>}
     </>
@@ -126,8 +134,8 @@ export function Question({ request: r, nth, phase, view, focus = false, begun, c
     <article className={`grid grid-cols-[minmax(0,1fr)] gap-4 ${one ? "" : "scroll-mt-16 border-t border-border pt-4"}`} aria-labelledby={`q-${r.id}`}>
       {one && (!current || r.state !== "open") && (
         <p className="text-sm text-muted-foreground">
-          {(r.state === "open" ? requestWord : askedWord)[r.kind]} <When at={r.askedAt} />, about design{" "}
-          <button type="button" className="link" onClick={() => view.design({ rev: r.revision })}>r{r.revision}</button>{!current && ", an earlier approval"}
+          {(r.state === "open" ? requestWord : askedWord)[r.kind]} <When at={r.askedAt} />, about{" "}
+          <TextLink view={view} revision={r.revision} />{!current && AN_EARLIER}
         </p>
       )}
       {r.original && (
@@ -166,10 +174,10 @@ export function Question({ request: r, nth, phase, view, focus = false, begun, c
       )}
 
       {r.state === "open" && dropped && <p className="note">Nobody had answered this before the task was dropped.</p>}
-      {open && !current && <p className="note">The design was approved again after this was asked, so it cannot be answered any more.</p>}
+      {open && !current && <p className="note">{textWith(view.task, r.revision).word === "design" ? "The design was approved" : phase.designs ? "The brief was accepted" : "The brief was approved"} again after this was asked, so it cannot be answered any more.</p>}
       {open && r.with === "lead" && <WithLead request={r} nth={nth} done={done} />}
       {r.state === "closed" && <p className="note"><b>Closed without an answer.</b> <Inert text={r.closedBecause ?? ""} /></p>}
-      {r.answer && <Answered request={r} />}
+      {r.answer && <Answered request={r} name={nameOf(view.task, r.revision)} />}
       {final ? <p className="text-muted-foreground"><Inert text={final} /></p>
         : byLead && !correcting && r.state === "answered" && correct && <Button variant="outline" className="justify-self-start" onClick={() => { correct(true); stays(); }}>Correct this<Nth nth={nth} /></Button>}
       {one && <More title="What it tried">{() => tried}</More>}
@@ -216,13 +224,13 @@ function Chosen({ answer: a, none = false }: { answer: NonNullable<HelpRequest["
   );
 }
 
-function Answered({ request: r }: { request: HelpRequest }) {
+function Answered({ request: r, name }: { request: HelpRequest; name: string }) {
   const a = r.answer!;
   const lead = a.kind === "interpretation";
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1 " id={`a-${r.id}`} tabIndex={-1}>
       <p>
-        <b>{lead ? "The Lead answered" : `Your decision for r${r.revision}`}</b>{" "}
+        <b>{lead ? "The Lead answered" : `Your decision for ${name}`}</b>{" "}
         <span className="text-muted-foreground"><When at={a.at} /></span>
       </p>
       {r.original && <p className="text-muted-foreground">{a.wording === 1 ? "This answers what the worker asked in its own words." : "This answers the Lead’s wording."}</p>}

@@ -5,11 +5,12 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 | Tool | Role | Ends the run |
 |---|---|---|
 | `get_brief`, `take_messages`, both with a [part](read_part.schema.json) | every | no |
-| [save_progress](save_progress.schema.json) | worker, Lead | no |
+| [save_progress](save_progress.schema.json) | worker, designer, Lead | no |
 | [attach_evidence](attach_evidence.schema.json) | worker | no |
-| [request_help](../request-help/README.md) | worker | yes |
-| [finish_phase](finish_phase.schema.json) | worker | yes |
-| [read_artifact](read_artifact.schema.json) | both | no |
+| [request_help](../request-help/README.md) | worker, designer | yes |
+| [finish_phase](finish_phase.schema.json) | worker, designer | yes |
+| [write_design](write_design.schema.json) | designer | no |
+| [read_artifact](read_artifact.schema.json) | worker, designer, Lead | no |
 | [link_artifact](link_artifact.schema.json) | both | no |
 | [propose_action](propose_action.schema.json) | both | no |
 | [create_artifact](create_artifact.schema.json) | both | no |
@@ -22,8 +23,9 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 | [answer_result](answer_result.schema.json) | Lead | no |
 | [reply_to_owner](reply_to_owner.schema.json) | Lead, [thread](../../docs/decisions/017-threads.md) | no |
 | [finish](finish.schema.json) | Lead, thread | yes |
-| [submit_feedback](../submit-feedback/README.md) | worker, Lead | no |
+| [submit_feedback](../submit-feedback/README.md) | worker, designer, Lead | no |
 
+- **A designer has only the tools that name it.** It works before the owner approved anything, see [021](../../docs/decisions/021-design-phase.md). Whoever reviews its design has the same ones without `write_design`. A new tool is refused there until somebody adds it, so never add one that reaches anybody outside of Orchard.
 - No field names a sender, a recipient, a phase or a kind of authority. The Host takes those from the run's token. In a closed room the tools work for [one session](../runner/README.md#one-session-has-the-tools).
 - The schema that an agent sees is simpler than the contract, because model providers refuse references and conditions. The tool's description names the conditions, and the Host applies all of them. The [checker](../../crates/host/src/schema.rs) refuses a schema with a keyword that it does not know.
 - The listing omits `task` for a worker linking its own artifact and requires it for a Lead. Only workers see `onlyThisPhase`. Threads have no message IDs to mark in `finish`. The Host still reads the original fields.
@@ -61,7 +63,8 @@ What changed there comes with `take_messages` in `artifacts`. Each has an ID for
 Rules of the [Host](../../crates/core/src/review.rs) that no schema can see, about a phase that is a [review](../../docs/decisions/012-who-decides.md#the-word-of-a-review). Whatever does not fit proposes nothing, and the run goes on.
 
 - `finish_phase` needs `review` there, and is refused it in every other phase. `clear` goes only with empty `gaps`, and `findings` needs at least one gap.
-- The review of a pull request can also send `findings`. One that weighs more than `small` counts like a gap. Its place has to be in the reviewed commit, and in a file above 2 MB no line can be named.
+- The review of a pull request or of a design can also send `findings`. One that weighs more than `small` counts like a gap. Its place has to be in the reviewed commit, and in a file above 2 MB no line can be named.
+- `answered` of `write_design` names a finding by the `id` of its review and its `number` there, both from `designSoFar`. Anything else is refused, and nothing is saved.
 
 ## The Lead and a result
 

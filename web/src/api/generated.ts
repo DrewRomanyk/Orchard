@@ -29,6 +29,26 @@ export type About = {
 /** What the owner had before them when they wrote to a Lead. */
 export type AboutKind = "task" | "question" | "result" | "artifact";
 
+/** The owner's yes to a brief. It lets agents design, and approves nothing. */
+export type AcceptBrief = {
+  requestId: string,
+  /** `Designing.brief.number` on screen. */
+  revision: number,
+  /** The newest revision on screen. */
+  newest: number,
+  /** `Designing.accepted.number` on screen, or 0. */
+  accepted: number,
+  /** `Task.plan.version` on screen. */
+  plan: number,
+  /** Every open question. */
+  closes: Array<SeenRequest>,
+  /** The workers this stops, and `Designing.undoes`. */
+  stops: Array<SeenWorker>,
+  undoes: Array<string>,
+  /** With the same tap: these steps start by themselves. Only steps that design. */
+  startsItself?: ByItself,
+};
+
 /** Who accepts the result of one phase. */
 export type AcceptBy = {
   phase: string,
@@ -85,6 +105,8 @@ export type AcceptProposal = {
    * approves.
    */
   drafts?: YesToDrafts,
+  /** Each line whose design this approves and that has `optional`. */
+  optional?: Array<LineOptional>,
 };
 
 export type AcceptRisk = {
@@ -461,9 +483,12 @@ export type Approval = {
   leftOut?: string,
   /** With the same tap: these phases start by themselves from now on. */
   startsItself?: ByItself,
+  /** One for each of `Task.optional`. The approval holds for exactly these. */
+  optional?: Array<ChosenOptional>,
   /**
    * Each flag of the design, in that order. With it Orchard moves these flags from now on.
-   * Absent approves the design without that.
+   * Absent approves the design without that. If this version counts already, it has to be absent: what the
+   * owner agreed to for its flags stays.
    */
   rollouts?: Array<ReadPlan>,
   /** With the same tap: Orchard may open the work of this task as a draft. */
@@ -1208,6 +1233,12 @@ export type ChosenBefore = {
   asks: Asks,
 };
 
+export type ChosenOptional = {
+  part: OptionalPart,
+  name: string,
+  on: boolean,
+};
+
 export type ChosenPerson = {
   id: string,
   name: string,
@@ -1462,6 +1493,39 @@ export type DesignRevision = {
   number: number,
   /** Markdown. Show it as inert text: no HTML, images or remote content. */
   text: string,
+};
+
+/** A design that an agent or the owner wrote. Nobody approved it by that. */
+export type DesignVersion = {
+  revision: number,
+  /** The owner, or the account whose agent wrote it. */
+  by: string,
+  at: string,
+  /** It was written for the brief that is accepted now. */
+  forBrief: boolean,
+  /**
+   * The runs that got exactly this version to review, oldest first. Whether one ended with a word
+   * says the result of that phase.
+   */
+  reviews: Array<RunOfTask>,
+  /** Absent if the owner wrote it. */
+  wrote?: RunOfTask,
+};
+
+/** How far a task is in which an agent designs with the owner. See decision 021. */
+export type Designing = {
+  /** The newest brief. */
+  brief: DesignRevision,
+  /** The designs, oldest first. The owner counts them as v1, v2. */
+  versions: Array<DesignVersion>,
+  /** The steps that are done for the accepted brief. Another brief does them again. */
+  undoes: Array<string>,
+  /** Markdown that a new design starts from. */
+  template: string,
+  /** The owner's newest yes to a brief. It lets agents design and approves nothing. */
+  accepted?: Publication,
+  /** The newest of `versions`, with its text. */
+  design?: DesignRevision,
 };
 
 /** What the owner runs so that checks find their downloads. Orchard never does. */
@@ -1980,7 +2044,7 @@ export type InboxItem = {
  * it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
  * it. `rollout` is a flag that stands still until the owner answered, see `Task.rollouts`.
  */
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen" | "action" | "news" | "wish" | "to_open" | "rollout" | "to_settle";
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "accept_brief" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen" | "action" | "news" | "wish" | "to_open" | "rollout" | "to_settle";
 
 /** One line of what needs the owner. */
 export type InboxLine = {
@@ -2587,6 +2651,12 @@ export type LimitStep = "reset" | "lighter" | "backup";
  */
 export type LineOf = "item" | "initiative" | "list" | "lead" | "thread" | "draft";
 
+/** One choice for each of `ProposalLine.optional`. */
+export type LineOptional = {
+  key: string,
+  chosen: Array<ChosenOptional>,
+};
+
 export type LineStart = {
   key: string,
   accountId: string,
@@ -2869,6 +2939,8 @@ export type NewRevision = {
   text: string,
   /** The revision on screen when editing started. */
   after: number,
+  /** Present for a design in a task that has [`Designing`]. Otherwise this is a brief. */
+  isDesign?: boolean,
 };
 
 export type NewTask = {
@@ -2949,6 +3021,17 @@ export type Note = {
 /** `between` is not good, and not as bad as its limit. */
 export type NumberIs = "good" | "between" | "crossed" | "unknown";
 
+export type OffStep = {
+  id: string,
+  name: string,
+  /** How many of `Task.phases` come before it. */
+  after: number,
+  /** The newest worker that it had while it was on, or 0. */
+  generation: number,
+  readOnly: boolean,
+  partOf?: string,
+};
+
 export type OfferedModel = {
   /** What a run asks for. */
   name: string,
@@ -3005,6 +3088,33 @@ export type OpenRequest = {
 export type OpenedDraft = {
   requestId: string,
 };
+
+/**
+ * A phase or a step of the workflow that is off until the owner switches it on in an approval. No
+ * agent gets it while it is off, and nothing waits for it.
+ */
+export type Optional = {
+  part: OptionalPart,
+  name: string,
+  /** When it is worth having, in the words of the workflow. */
+  worth: string,
+  /** What it lets an agent do. Orchard works this out from its steps. */
+  may: string,
+  /** What the newest approval chose. False if there is none. */
+  on: boolean,
+  /** What the design recommends. Absent if nobody said anything. It switches nothing on. */
+  advice?: OptionalAdvice,
+  /** Why the next approval cannot choose otherwise. */
+  fixed?: string,
+};
+
+export type OptionalAdvice = {
+  on: boolean,
+  why: string,
+};
+
+/** What a workflow can leave to the owner: all steps of one of its phases, or one step. */
+export type OptionalPart = "phase" | "step";
 
 export type Original = {
   goal: string,
@@ -3126,6 +3236,12 @@ export type Phase = {
   proof: string,
   /** True for a phase that reports findings and must not change files. */
   readOnly: boolean,
+  /**
+   * The number of the owner's yes that a worker of it works from now, or 0: of
+   * `Designing.accepted` if it `designs`, and else of `Design.publication`. Every tap about the
+   * phase sends it as `publication`.
+   */
+  yes: number,
   status: PhaseStatus,
   /** The project's base branch has newer commits than `baseCommit`. */
   baseMoved: boolean,
@@ -3213,6 +3329,7 @@ export type Phase = {
   /** See [`WorkflowPhase`]. Steps that follow each other with one name are one phase of the task. */
   partOf?: string,
   sharesAgent?: boolean,
+  designs?: boolean,
   /**
    * The run whose agent goes on here, with the model that it had, unless the owner chooses another
    * account or model. Its tool can still refuse, and then a new one takes over. Also there while the
@@ -3573,9 +3690,14 @@ export type ProposalLine = {
   workflow: ProposalWorkflow,
   /** Markdown. */
   design: string,
-  /** Accepting the list approves this design too. Otherwise it becomes a draft. */
+  /** Accepting the list approves this design too, or accepts this brief. Otherwise it becomes a draft. */
   approves: boolean,
   waits: Array<ProposalWait>,
+  /**
+   * Present if `design` is a brief. Then the tap lets only an agent design, and `starts` has only
+   * steps for that.
+   */
+  isBrief?: boolean,
   initiativeId?: string,
   flag?: string,
   /** Absent if it takes that of its initiative or project. */
@@ -3597,13 +3719,18 @@ export type ProposalLine = {
    * not the Lead.
    */
   draft?: number,
+  /**
+   * What the workflow leaves to the owner, with what the design recommends. Absent if that is
+   * nothing.
+   */
+  optional?: Array<Optional>,
 };
 
 /** The owner chooses the account, or that the line asks them first. */
 export type ProposalStarts = {
   /**
-   * By name: those that the Lead named, or else all of them. The Host decides that, and a tap says
-   * nothing about it.
+   * By name: those that the Lead named, or else all of them, as far as the design wants them on. The
+   * Host decides that, and a tap says nothing about it. One that the owner leaves off never starts.
    */
   phases: Array<string>,
   /**
@@ -5084,6 +5211,10 @@ export type TalkState = "waits" | "with_lead" | "answered";
 
 export type Task = {
   outcome: string,
+  /**
+   * If an agent designs in this task, its revisions are briefs and designs, and `designing` says
+   * which ones are designs.
+   */
   design: Design,
   phaseDetails: Array<Phase>,
   requests: Array<HelpRequest>,
@@ -5118,6 +5249,12 @@ export type Task = {
   wish?: Wish,
   /** Absent once the owner sent something themselves, or let their right count here again. */
   saidNo?: SaidNo,
+  /** Set if an agent designs in it before anything is built. */
+  designing?: Designing,
+  /** What its workflow leaves to the owner. Absent if that is nothing. `phases` has only what is on. */
+  optional?: Array<Optional>,
+  /** The steps that are off because of that. Absent if there are none. */
+  offSteps?: Array<OffStep>,
   /** What the newest version of the design says about flags, as long as Orchard has no right for it. */
   rolloutPlans?: RolloutPlans,
   /** The owner allowed it with the design, and it counts now. */
@@ -5723,6 +5860,13 @@ export type Workflow = {
   /** Markdown a new design starts from. */
   designTemplate: string,
   phases: Array<WorkflowPhase>,
+  /**
+   * Markdown a new brief starts from. Present exactly if an agent designs in this workflow. Then the
+   * owner writes only this.
+   */
+  briefTemplate?: string,
+  /** What it leaves to the owner of each task, all of it off. Absent if that is nothing. */
+  optional?: Array<Optional>,
 };
 
 /** One text, or one list of names, of a workflow or of a skill that it names. */
@@ -5751,8 +5895,12 @@ export type WorkflowPhase = {
    * have this. Any other step has an agent of its own.
    */
   sharesAgent?: boolean,
+  /** Present if it comes before the approval: it designs, or reviews a design. */
+  designs?: boolean,
   /** Present if it is the independent review, which ends with a word. */
   review?: boolean,
+  /** Present if it or its phase is off until the owner switches it on for a task. */
+  optional?: boolean,
   /**
    * Whom the workflow suggests to accept its result. Absent if that is the owner. It
    * counts only once the owner chose it for a project.
@@ -5856,10 +6004,11 @@ export type YesToDrafts = {
 export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [field: string]: string } } = {
   About: { kind: "AboutKind" },
   AboutKind: ["task", "question", "result", "artifact"],
+  AcceptBrief: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
   AcceptBy: { who: "AcceptWho", needs: "AcceptNeed" },
   AcceptLost: { run: "SeenWorker" },
   AcceptNeed: ["checks_passed", "independent_review"],
-  AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", drafts: "YesToDrafts" },
+  AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", drafts: "YesToDrafts", optional: "LineOptional" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
   Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", atLimit: "LimitChoice", risk: "Risk", lost: "LostRun", byUse: "PaidByUse" },
@@ -5878,7 +6027,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Answer: { continues: "Continues", more: "MoreAnswer" },
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
-  Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", rollouts: "ReadPlan", drafts: "YesToDrafts" },
+  Approval: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself", optional: "ChosenOptional", rollouts: "ReadPlan", drafts: "YesToDrafts" },
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
@@ -5915,6 +6064,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   CheckState: ["waiting", "running", "pass", "fail", "cancelled", "skipped", "unknown"],
   CheckThen: { state: "CheckState" },
   ChosenBefore: { asks: "Asks" },
+  ChosenOptional: { part: "OptionalPart" },
   ClosedRoom: { readable: "RoomPath", servers: "RoomServer" },
   Complete: { open: "SeenTask", unchecked: "SeenTask" },
   CompletionWarning: { open: "WarnedTask", unchecked: "WarnedTask" },
@@ -5928,6 +6078,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Delivery: { state: "DeliveryState" },
   DeliveryState: ["waiting", "delivered", "failed"],
   Design: { revisions: "RevisionLine", latest: "DesignRevision", publication: "Publication", edit: "DesignEdit", untouched: "Untouched" },
+  DesignVersion: { reviews: "RunOfTask", wrote: "RunOfTask" },
+  Designing: { brief: "DesignRevision", versions: "DesignVersion", accepted: "Publication", design: "DesignRevision" },
   Downloads: { preparing: "Preparing" },
   Draft: { mentions: "Mentions" },
   DropTask: { stops: "SeenWorker" },
@@ -5956,7 +6108,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   How: ["observe", "batch", "wake"],
   Inbox: { items: "InboxItem", sorted: "Sorted", lines: "InboxLine", proposals: "ListWaits", paused: "WaitsThere" },
   InboxItem: { section: "Section", kind: "InboxKind", step: "LatestStep" },
-  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news", "wish", "to_open", "rollout", "to_settle"],
+  InboxKind: ["question", "result", "stopped", "continue", "accept_brief", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news", "wish", "to_open", "rollout", "to_settle"],
   InboxLine: { of: "LineOf", priority: "Priority" },
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
   Initiative: { warning: "CompletionWarning", priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
@@ -5985,6 +6137,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LimitChoice: { backups: "LimitBackup", step: "LimitStep", asks: "Asks" },
   LimitStep: ["reset", "lighter", "backup"],
   LineOf: ["item", "initiative", "list", "lead", "thread", "draft"],
+  LineOptional: { chosen: "ChosenOptional" },
   LineStart: { kind: "AccountKind", asks: "Asks" },
   LinkArtifact: { wants: "Wanted", byItself: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
@@ -6005,6 +6158,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   NumberIs: ["good", "between", "crossed", "unknown"],
   OlderChecks: { checks: "CheckCommand" },
   OnlyByTap: ["plan", "plugin", "spent", "no_budget", "account_asks", "lead_asks"],
+  Optional: { part: "OptionalPart", advice: "OptionalAdvice" },
+  OptionalPart: ["phase", "step"],
   Original: { options: "HelpOption" },
   OverrideLook: { problems: "OverrideProblem", atOnce: "TaskAtOnce" },
   Pace: { is: "PaceIs" },
@@ -6033,7 +6188,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ProjectIcon: ["box", "rocket", "globe", "bolt", "shield", "mountain", "card", "flask", "leaf", "book", "wrench", "chart", "star", "compass", "terminal", "heart", "camera", "music", "home", "folder"],
   ProjectIdentity: { icon: "ProjectIcon" },
   Proposal: { state: "ProposalState", tasks: "ProposalLine", checks: "CheckCommand", flags: "AwaitedFlag", drafts: "ProposalDraft", message: "ListFor", decision: "ProposalDecision" },
-  ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched" },
+  ProposalLine: { workflow: "ProposalWorkflow", waits: "ProposalWait", priority: "Priority", starts: "ProposalStarts", cameFrom: "CameFrom", untouched: "Untouched", optional: "Optional" },
   ProposalState: ["open", "accepted", "declined"],
   ProposalWait: { until: "Point" },
   ProposalWorkflow: { phases: "WorkflowPhase", packFrom: "PackFrom" },
@@ -6109,7 +6264,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TakeBackYes: { stops: "SeenWorker" },
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rolloutPlans: "RolloutPlans", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", designing: "Designing", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],
@@ -6142,7 +6297,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   WishToSend: { by: "WishBy" },
   With: ["lead", "owner"],
   Word: { by: "SaidBy", point: "Point" },
-  Workflow: { phases: "WorkflowPhase" },
+  Workflow: { phases: "WorkflowPhase", optional: "Optional" },
   WorkflowPhase: { accept: "SuggestedAccept" },
   WouldAct: { byItself: "ActsThen" },
   WriteInThread: { asks: "Asks" },

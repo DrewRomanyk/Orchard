@@ -233,22 +233,21 @@ fn compare<'a>(
 /// [`Store::merge_known_since`]: orchard_store::Store::merge_known_since
 fn is_answered(
     taps: &[StartTap],
-    before: &[(&str, Option<&str>)],
+    before: &[(Step, &str, Option<&str>)],
     plan: i64,
     by: Step,
     since: Option<i64>,
 ) -> bool {
     let answers = |tap: &StartTap| {
-        let builds_on = (before.iter().enumerate()).any(|(position, (phase, base))| {
-            tap.phase == *phase && Some(&*tap.base) == *base && by <= step_at(position)
-        });
+        let builds_on = (before.iter())
+            .any(|(at, phase, base)| tap.phase == *phase && Some(&*tap.base) == *base && by <= *at);
         builds_on && tap.plan == plan && since.is_some_and(|since| since < tap.at)
     };
     taps.iter().any(answers)
 }
 
-fn step_at(position: usize) -> Step {
-    Step::Phase(u32::try_from(position + 1).unwrap_or(u32::MAX))
+fn step_at(view: &TaskView, position: usize) -> Step {
+    Step::Phase(view.summary.phases[position].number)
 }
 
 impl Orchard {
@@ -392,7 +391,7 @@ impl Orchard {
         base: &str,
         project: &ProjectView,
     ) -> Reply<Option<StartsWithout>> {
-        let needed = needed(&view.summary.plan.waits, step_at(position));
+        let needed = needed(&view.summary.plan.waits, step_at(view, position));
         if needed.is_empty() {
             return Ok(None);
         }
@@ -407,6 +406,7 @@ impl Orchard {
             full.save.as_ref().map(|save| &*save.commit),
             position
                 .checked_sub(1)
+                .filter(|_| !view.begins(position))
                 .map(|before| &*view.summary.phases[before].name),
             full.base.as_deref(),
             base,
@@ -417,9 +417,13 @@ impl Orchard {
         let mut answered = BTreeSet::new();
         if !compared.unknown.is_empty() && position > 0 {
             let taps = self.store.start_taps(SPACE, &view.summary.id).await?;
+            // Only those that this one builds on, not the ones that designed.
+            let first = (0..=position).rfind(|at| view.begins(*at)).unwrap_or(0);
             let before: Vec<_> = view.phases[..position]
                 .iter()
-                .map(|one| (&*one.id, one.base.as_deref()))
+                .enumerate()
+                .skip(first)
+                .map(|(at, one)| (step_at(view, at), &*one.id, one.base.as_deref()))
                 .collect();
             let plan = view.summary.plan.version;
             // A task has one accepted result, also if there are more commits of it.
@@ -820,7 +824,10 @@ mod tests {
             plan,
             at,
         };
-        let before = [("implement", Some("a")), ("verify", Some("b"))];
+        let before = [
+            (Step::Phase(1), "implement", Some("a")),
+            (Step::Phase(2), "verify", Some("b")),
+        ];
         let is = |one, by| is_answered(&[one], &before, 4, Step::Phase(by), Some(10));
         assert!(is(tap("implement", "a", 4, 11), 1));
         assert!(is(tap("verify", "b", 4, 11), 1));

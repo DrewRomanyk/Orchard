@@ -8,6 +8,7 @@ import { Title } from "../ui/parts.tsx";
 import { TaskName } from "../ui/project.tsx";
 import { useRead } from "../ui/use.ts";
 import { count, stateWord } from "../ui/words.ts";
+import { newerIn } from "../ui/design.ts";
 import { type At, nextIn, wayOf } from "../ui/way.ts";
 import { goesOnWithOlder } from "./facts.ts";
 import { begins, nextOf } from "./Next.tsx";
@@ -66,14 +67,14 @@ export function Head({ task, accounts, beside = false }: { task: Task; accounts:
 
 /** What comes by itself after each step that is no phase. */
 const THEN: Record<Exclude<At, object>, string> = {
-  design: "you approve a design", ok: "you decide", "pull-request": "it goes out as a pull request", reviewers: "it is checked and reviewed there", merged: "it is merged",
+  brief: "you accept a brief", design: "you approve a design", ok: "you decide", "pull-request": "it goes out as a pull request", reviewers: "it is checked and reviewed there", merged: "it is merged",
 };
 
 /** The step after the one that the owner decides about now. The rest of the way stands on top of the page. */
 export function Follows({ view: { task, project } }: { view: Pick<TaskView, "task" | "project"> }) {
   const [next] = nextIn(wayOf(task, project));
-  return next && <>Then {typeof next.at === "string" ? THEN[next.at] : <Inert text={next.word} />}</>;
+  return next && <>Then {next.at === "design" && !task.designing ? "you approve a brief" : typeof next.at === "string" ? THEN[next.at] : <Inert text={next.word} />}</>;
 }
 
 /** Beside a start in the side panel. The page of the task says it at its top. */
-export const DesignWaits = ({ view: { task, beside } }: { view: TaskView }) => beside && task.design.edit && <p className="note">{goesOnWithOlder(task)}</p>;
+export const DesignWaits = ({ view: { task, beside } }: { view: TaskView }) => beside && newerIn(task) && <p className="note">{goesOnWithOlder(task)}</p>;

@@ -822,7 +822,7 @@ fn an_agent_behind_a_plugin_gets_a_long_brief_in_parts_and_cannot_finish_before_
         line.repeat(20_000 / line.len())
     );
     let project = shop.host.add_project(&shop.place);
-    let task = (shop.host).add_task_of(&project, "Quiet hours", BUILD_A_CHANGE, &design);
+    let task = (shop.host).add_task_of(&project, "Quiet hours", SMALL_CHANGE, &design);
     shop.on_it(start(&shop.host.task(&task), "Implement"));
     let view = shop.host.until_status(&task, "Implement", "working");
     let build = phase(&view, "Implement");
@@ -2679,7 +2679,7 @@ fn a_lead_hears_that_somebody_wrote_to_the_agent_before_its_yes_counts() {
     let packs = shop.host.get("/api/packs");
     let packs = packs.as_array().unwrap().iter();
     let mut flows = packs.flat_map(|pack| pack["workflows"].as_array().unwrap());
-    let shown = flows.find(|one| one["id"] == BUILD_A_CHANGE).unwrap();
+    let shown = flows.find(|one| one["id"] == SMALL_CHANGE).unwrap();
     let phases = shown["phases"].as_array().unwrap().iter().map(|phase| {
         let who = match phase["name"] == "Implement" {
             true => "lead_when_sure",
@@ -2688,7 +2688,7 @@ fn a_lead_hears_that_somebody_wrote_to_the_agent_before_its_yes_counts() {
         json!({ "phase": phase["name"], "who": who, "needs": [] })
     });
     let set = json!({
-        "workflow": BUILD_A_CHANGE, "fingerprint": shown["fingerprint"],
+        "workflow": SMALL_CHANGE, "fingerprint": shown["fingerprint"],
         "phases": phases.collect::<Vec<_>>(), "leadAccountId": STAND_IN,
     });
     let accepts = format!("/api/projects/{project}/accepts");
