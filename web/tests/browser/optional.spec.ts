@@ -1,3 +1,4 @@
+// Guards rights, tap: an approval sends exactly what the boxes show, and nothing that is off starts
 import type { Locator, Page } from "@playwright/test";
 import { optional, PARTS } from "../../mock/optional.ts";
 import { audit, dock, expect, part, test, startLater, type Orchard } from "./orchard.ts";

@@ -1,3 +1,4 @@
+// Guards rights, tap: a phase is off until the owner switches it on, and later only by another approval
 import { fileURLToPath } from "node:url";
 import { newTask, startLater } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
