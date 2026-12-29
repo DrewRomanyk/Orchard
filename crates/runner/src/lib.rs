@@ -55,7 +55,7 @@ pub use git::{
     Newer, NotRead, OneCommit, Onto, Opened, Place, Programs, Project, Reason, Repository, Request,
     SAVES_LEAVE, Said, Sent, SignIn, Size, Stood, TakenBack, Upstream, Words, WouldJoin, Written,
     author, begin_repository, halves, has_room, incoming, move_away, park, read_file, remove,
-    remove_what_moved, sweep_unnamed, take_back_repository,
+    remove_what_moved, sweep_copy, take_back_repository,
 };
 pub use group::{Recorded, Seen, State, Stopped, stop_recorded, this_start};
 pub use guard::stop_guarded;
