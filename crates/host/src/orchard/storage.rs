@@ -330,7 +330,7 @@ impl Orchard {
 fn became(places: &Places, folder: &Path) -> Went {
     // Only what is not found is gone. The owner can have put a link there, or nobody may look.
     let is_there = match fs::symlink_metadata(folder) {
-        Ok(found) => !found.is_dir() || !downloads::is_cleared(folder),
+        Ok(found) => !found.is_dir() || !downloads::is_only_the_note(folder),
         Err(error) => error.kind() != io::ErrorKind::NotFound,
     };
     let beside = folder.parent().unwrap_or(folder);
@@ -567,5 +567,14 @@ mod tests {
         fs::create_dir_all(own.join("orchard")).unwrap();
         fs::write(own.join("orchard/cleared"), "").unwrap();
         assert!(became(&places, &own) == Went::Yes);
+
+        // Prepared again since, and then the owner took the notes away, or some of them.
+        for more in ["bun", "orchard/bun.lock"] {
+            fs::create_dir(own.join(more)).unwrap();
+            assert!(became(&places, &own) == Went::No, "{more}");
+            fs::remove_dir(own.join(more)).unwrap();
+        }
+        fs::remove_file(own.join("orchard/cleared")).unwrap();
+        assert!(became(&places, &own) == Went::No);
     }
 }

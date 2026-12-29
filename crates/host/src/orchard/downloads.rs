@@ -182,8 +182,19 @@ pub(super) fn changed_since(
 }
 
 /// Whether Orchard cleared these and nobody prepared any since.
-pub(super) fn is_cleared(prepared: &Path) -> bool {
+fn is_cleared(prepared: &Path) -> bool {
     prepared.join(NOTES).join(CLEARED).is_file() && !has_notes(prepared)
+}
+
+/// Whether nothing is left of them but the note that Orchard cleared them. What nobody can look at is
+/// still there.
+pub(super) fn is_only_the_note(prepared: &Path) -> bool {
+    let holds_one = |folder: &Path, name: &str| {
+        let entries = fs::read_dir(folder).and_then(Iterator::collect::<Result<Vec<_>, _>>);
+        entries.is_ok_and(|found| matches!(&*found, [one] if one.file_name() == name))
+    };
+    let notes = prepared.join(NOTES);
+    holds_one(prepared, NOTES) && is_folder(&notes) && holds_one(&notes, CLEARED)
 }
 
 /// Whether the owner prepared these with a command of Orchard's, so that the settings say how to do
