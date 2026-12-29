@@ -1801,6 +1801,7 @@ fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
     let limits = at_once();
     world.start(&[("ORCHARD_LIMITS", &limits)]);
     cleaned();
-    assert!(whole(&outside));
+    // By now each copy was certainly swept once.
+    assert!(whole(&outside) && theirs.exists());
     world.stop();
 }
