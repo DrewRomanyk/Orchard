@@ -1,3 +1,4 @@
+// Guards tap: going on without a review is the owner's own tap
 import type { Page } from "@playwright/test";
 import { audit, dock, expect, more, pick, standing, startLater, step, test, type Orchard } from "./orchard.ts";
 

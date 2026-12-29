@@ -1,3 +1,4 @@
+// Guards rights, tap, data: who may start in a thread, a thread that becomes a task, and that a late word takes no newer reminder away
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";

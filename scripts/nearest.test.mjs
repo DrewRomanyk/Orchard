@@ -1,3 +1,4 @@
+// Guards nothing
 // node --test scripts/nearest.test.mjs
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";

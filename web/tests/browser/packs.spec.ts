@@ -1,3 +1,4 @@
+// Guards leaves: the text of a pack is shown as text
 import type { WorkflowPhase } from "../../src/api/types.ts";
 import { audit, expect, presses, test, type Orchard } from "./orchard.ts";
 
