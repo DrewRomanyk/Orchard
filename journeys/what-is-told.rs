@@ -15,7 +15,6 @@ mod taps;
 
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     process::Command,
     thread::sleep,
     time::{Duration, Instant},
@@ -1686,6 +1685,18 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             vec![json!(format!("{text}0"))]
         }
         Value::String(text) => vec![json!(format!("{text}0")), Value::Null],
+        // What the owner chose for a limit stands beside who is signed in to the account and to the backup.
+        Value::Object(then) if then.contains_key("theirs") => {
+            let mut wrong = vec![];
+            for name in ["signedIn", "theirs"] {
+                let mut other = then.clone();
+                other[name] = json!("somebody else");
+                wrong.push(json!(other));
+                other.remove(name);
+                wrong.push(json!(other));
+            }
+            wrong
+        }
         // The settings of a project are one field with several in it.
         Value::Object(settings) if settings.contains_key("base") => {
             let mut wrong = vec![Value::Null];
@@ -2931,6 +2942,12 @@ finish
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
+    let path = "/api/accounts/stand-in/at-limit";
+    let who = taps.orchard.signed_in(STAND_IN);
+    let then = json!({ "step": "reset", "accountId": STAND_IN, "signedIn": who, "theirs": who });
+    let choice = json!({ "number": 0, "holds": false, "then": then });
+    let chose = taps.tap("POST /api/accounts/:id/at-limit", path, &choice);
+    assert_eq!(chose["atLimit"]["holds"], true);
     let path = "/api/accounts/stand-in/ask";
     taps.tap("POST /api/accounts/:id/ask", path, &json!({}));
     let mark = json!({ "model": "opus", "isFavorite": true });
@@ -3079,6 +3096,20 @@ finish
         &json!({ "generation": 2 }),
     );
     let task = orchard.until_status(&id, BUILD, "stopped");
+    // As if it had ended at a limit. How it does that is in `after-a-limit`.
+    place.rows(
+        "INSERT INTO after_limits(space,phase,generation,choice,at,plan)
+        SELECT r.space,r.phase,r.generation,(SELECT max(number) FROM limit_choices),1,
+            coalesce((SELECT version FROM plans WHERE task=p.task),0) FROM runs r
+        JOIN phases p ON p.id=r.phase WHERE r.generation=2 AND p.name='Implement' RETURNING phase",
+    );
+    let path = at(implement, "ask-at-limit");
+    let asks = taps.tap(
+        "POST /api/phases/:id/ask-at-limit",
+        &path,
+        &json!({ "generation": 2 }),
+    );
+    assert_eq!(phase(&asks, BUILD)["afterLimit"]["next"], "asks");
     let (path, body) = note(&task, BUILD, "And softer.");
     let task = orchard.tap(&path, &body);
     let waits = phase(&task, BUILD)["waiting"].as_array().unwrap();
@@ -4751,8 +4782,7 @@ models) echo "Gemini" ;;
     cat "$HOME/answer" ;;
 esac
 "#;
-    fs::write(tools.join("agy"), script).unwrap();
-    fs::set_permissions(tools.join("agy"), fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&tools.join("agy"), script);
     let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
     let events = orchard.events();
     // Only an event makes a page look again.
@@ -4820,8 +4850,7 @@ models) echo "Gemini" ;;
 *) exec sleep 600 ;;
 esac
 "#;
-    fs::write(tools.join("agy"), script).unwrap();
-    fs::set_permissions(tools.join("agy"), fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&tools.join("agy"), script);
     let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
     let began = Instant::now();
     loop {

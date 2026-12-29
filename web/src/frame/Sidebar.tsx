@@ -19,6 +19,7 @@ import { SEARCH_KEYS, SIDEBAR_KEYS } from "./Search.tsx";
 import { PanelLink, useLeadOpen } from "./SidePanel.tsx";
 import { homeOf, isQuiet, leadIs, live, QUIET, statesOf, type LeadIs, type State } from "./state.ts";
 import { ProjectLine } from "../ui/project.tsx";
+import { menuOf, MoreAbout } from "../ui/more.tsx";
 
 /** Where the owner is, as far as the sidebar knows it. */
 export interface Here {
@@ -97,6 +98,9 @@ export const newTaskIn = (work: Work, here: Here): string | undefined => {
 };
 
 const ROW = "flex min-h-8.25 w-full items-center gap-2.25 rounded-md border border-transparent px-2 py-0.5 text-foreground no-underline hover:bg-border/50 focus-visible:-outline-offset-2 aria-[current]:border-border aria-[current]:bg-background aria-[current]:font-semibold aria-[current]:text-primary touch:min-h-touch";
+
+const BESIDE_MORE = "w-auto min-w-0 flex-1";
+const MORE = "min-h-8.25 w-8 shrink-0 touch:min-h-touch touch:w-touch";
 
 /** Names a part of the sidebar. */
 const Caption = ({ id, children }: { id: string; children: ReactNode }) => <p id={id} className="px-2 pt-3 pb-1 text-xs font-semibold text-muted-foreground">{children}</p>;
@@ -327,13 +331,14 @@ function SomeThreads({ of, all, most, here, folds: [open, setOpen], name }: { of
     <>
       <ul aria-label={name ?? "Your turn"} className={cn("list-none", name !== undefined && "ml-4 border-l border-border pl-1")}>
         {shown.map((one) => (
-          <li key={one.id}>
-            <a href={href(["threads", one.id])} data-thread={one.id} aria-current={here.thread === one.id ? "page" : undefined} className={ROW}>
+          <li key={one.id} className="flex">
+            <a href={href(["threads", one.id])} data-thread={one.id} {...menuOf(`thread.${one.id}`)} aria-current={here.thread === one.id ? "page" : undefined} className={cn(ROW, BESIDE_MORE)}>
               <ThreadGlyph thread={one} />
               <OneLine text={one.begins} className={cn("flex-1", (one.unread || one.back) && "font-bold")} />
               {threadWord(one) !== undefined && <span className="sr-only">, {threadWord(one)!.toLowerCase()}</span>}
               {one.until !== undefined && <span className="shrink-0 text-xs font-normal text-muted-foreground"><span className="sr-only">, back at </span><Shortly at={one.until} /></span>}
             </a>
+            <MoreAbout about={`thread.${one.id}`} name={one.begins} className={MORE} />
           </li>
         ))}
       </ul>
@@ -381,12 +386,13 @@ function ProjectRow({ project, lead, needs, near, current }: { project: Project;
   const Chevron = shut ? ChevronRight : ChevronDown;
   return (
     <div className="flex">
-      <a href={href(["projects", project.id])} data-project={project.id} aria-current={current} className={cn(ROW, "min-w-0 flex-1 font-semibold")}>
+      <a href={href(["projects", project.id])} data-project={project.id} {...menuOf(`project.${project.id}`)} aria-current={current} className={cn(ROW, "min-w-0 flex-1 font-semibold")}>
         <ProjectLine of={project} className="flex-1" />
         {shut && needs ? <><span className="sr-only">, needs you: </span><NeedsNumber n={needs} /></> : null}
         {project.paused && <span className="text-xs font-normal text-muted-foreground"><span className="sr-only">, </span>Paused</span>}
       </a>
       {near && project.lead && <PanelLink panel={`lead.${project.id}`} open={leadOpen} title={leadTitle(lead)} className={cn(ROW, "w-auto shrink-0 gap-1 px-1.75 text-muted-foreground touch:min-w-touch touch:justify-center")}><Talk className="size-4" /><span className="sr-only">Ask the Lead</span><LeadSign is={lead} /></PanelLink>}
+      <MoreAbout about={`project.${project.id}`} name={project.name} className={MORE} />
       <button type="button" aria-expanded={!shut} aria-label={`Tasks of ${project.name}`} title={shut ? "Unfold" : "Fold"} onClick={() => choose({ folded: shut ? folded.filter((id) => id !== project.id) : [...folded, project.id] })}
         className={cn(ROW, "w-auto shrink-0 cursor-pointer px-1.5 text-muted-foreground touch:min-w-touch touch:justify-center")}><Chevron className="size-4" /></button>
     </div>
@@ -405,11 +411,12 @@ function Tasks({ of, name, tasks, states, here, folds: [open, setOpen] }: {
   const line = (task: TaskSummary) => {
     const state = states.get(task.id)!;
     return (
-      <li key={task.id}>
-        <a href={href(["tasks", task.id])} data-task={task.id} aria-current={here === task.id ? "page" : undefined} className={ROW}>
+      <li key={task.id} className="flex">
+        <a href={href(["tasks", task.id])} data-task={task.id} {...menuOf(`task.${task.id}`)} aria-current={here === task.id ? "page" : undefined} className={cn(ROW, BESIDE_MORE)}>
           <Glyph state={state} />
           <OneLine text={task.title} className="flex-1" /><span className="sr-only">, {stateWord[state].toLowerCase()}</span>
         </a>
+        <MoreAbout about={`task.${task.id}`} name={task.title} className={MORE} />
       </li>
     );
   };
