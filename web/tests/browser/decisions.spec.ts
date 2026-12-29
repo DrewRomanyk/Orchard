@@ -1973,13 +1973,14 @@ for (const [name, one] of Object.entries(COMES)) {
 test("a finger that was down before does not accept, also if the page is busy as it goes up", async ({ page, orchard }) => {
   test.skip(test.info().project.name !== "phone", "A mouse taps only where it went down as well.");
   const one = COMES["a worker that hands in its result"]!;
-  const lift = await presses(page, await whereItComes(page, orchard, one));
+  const at = await whereItComes(page, orchard, one);
+  // Somebody who may stop the click makes Chrome wait for them. Then every timer that ends meanwhile runs before it.
+  await page.evaluate(() => addEventListener("touchend", () => { for (const from = performance.now(); performance.now() - from < 2000;); }, { capture: true, once: true, passive: false }));
+  const lift = await presses(page, at);
   again(orchard, one);
   const now = dock(page).getByRole("button", { name: "Accept", exact: true });
   await expect(now).toBeVisible();
   await expect(now).not.toHaveAttribute("data-moved");
-  // Every timer that ends meanwhile runs before the click.
-  await page.evaluate(() => addEventListener("pointerup", () => { for (const from = performance.now(); performance.now() - from < 2000;); }, { capture: true, once: true }));
   await lift();
   await expect(page.getByText(NOTHING_SENT)).toBeVisible();
   expect(accepted(orchard)).toEqual([]);
