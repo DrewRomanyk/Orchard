@@ -1034,8 +1034,8 @@ fn what_an_agent_left_in_the_git_of_its_folder_is_kept_and_said() {
     until("the page says where", || {
         one()["run"]["kept"] == kept()[0].to_str().unwrap()
     });
-    let says = "No save can hold the stash of its git: the agent put edits aside there and did not take \
-                them back.";
+    let says =
+        "No save can hold the stash of its git: edits that the agent put aside are still in there.";
     let log = host.log_text(&one());
     assert_eq!(log.matches(says).count(), 1, "{log}");
     let show = ["show", "stash@{0}^3:only-here.txt"];

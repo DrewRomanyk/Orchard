@@ -500,7 +500,7 @@ fn what_an_agent_put_aside_in_its_own_git_is_kept_and_named() {
     let write = |folder: &Path, text: &str| fs::write(folder.join("only-here.txt"), text).unwrap();
     let named = |name: &str, reason| (name.to_owned(), reason);
     let stash = || named("the stash of its git", Reason::Stash);
-    let cases: [Case; 10] = [
+    let cases: Vec<Case> = vec![
         ("a stash", &|folder| {
             fs::write(folder.join("a.txt"), "changed").unwrap();
             git(folder, &["stash"]);
@@ -525,6 +525,52 @@ fn what_an_agent_put_aside_in_its_own_git_is_kept_and_named() {
                 stash()
             },
         ),
+        ("the same, looked at as a commit", &|folder| {
+            write(folder, "new");
+            git(folder, &["stash", "--include-untracked"]);
+            git(folder, &["switch", "-q", "--detach", "stash@{0}"]);
+            stash()
+        }),
+        ("edits that a rebase put aside", &|folder| {
+            write(folder, "one");
+            commit(folder, "One");
+            write(folder, "two");
+            let edit = "sequence.editor=sed -i.bak 1s/pick/edit/";
+            git(
+                folder,
+                &["-c", edit, "rebase", "-qi", "--autostash", "HEAD~"],
+            );
+            stash()
+        }),
+        ("edits that a merge put aside", &|folder| {
+            fs::write(folder.join("a.txt"), "changed").unwrap();
+            let id = git(folder, &["stash", "create"]);
+            git(folder, &["checkout", "-q", "--", "a.txt"]);
+            fs::write(folder.join(".git/MERGE_AUTOSTASH"), id).unwrap();
+            stash()
+        }),
+        ("a submodule that was taken out again", &|folder| {
+            fs::create_dir_all(folder.join(".git/modules/lib/objects")).unwrap();
+            named("the submodules in its git", Reason::Repository)
+        }),
+        ("notes", &|folder| {
+            git(folder, &["notes", "add", "-m", "Think of this"]);
+            named("the notes commits of its git", Reason::Branch)
+        }),
+        ("a commit, and then the files from before it", &|folder| {
+            fs::write(folder.join("a.txt"), "changed").unwrap();
+            commit(folder, "Changed");
+            git(folder, &["checkout", "-q", "HEAD~", "--", "."]);
+            named("the branch orchard of its git", Reason::Branch)
+        }),
+        ("a branch that went on after git packed it", &|folder| {
+            git(folder, &["switch", "-qc", "trial"]);
+            git(folder, &["pack-refs", "--all"]);
+            write(folder, "branch");
+            commit(folder, "Trial");
+            git(folder, &["switch", "-q", "orchard"]);
+            named("the branch trial of its git", Reason::Branch)
+        }),
         ("another branch", &|folder| {
             git(folder, &["switch", "-qc", "trial/one"]);
             write(folder, "branch");
@@ -580,7 +626,10 @@ fn what_an_agent_put_aside_in_its_own_git_is_kept_and_named() {
         }),
     ];
     for (what, make) in cases {
-        let desk = Desk::new();
+        let mut desk = Desk::new();
+        // Git takes more than one folder where Orchard names this one to it.
+        desk.folder = desk.root().join("work/odd: \"name\\");
+        desk.project.copy(&desk.base, &desk.folder).unwrap();
         let says = make(&desk.folder);
         booby_trap(&desk.folder.join(".git"), &desk.marker());
         assert_eq!(at_the_end(&desk), (true, vec![says]), "{what}");
@@ -595,7 +644,7 @@ fn what_an_agent_put_aside_in_its_own_git_is_kept_and_named() {
 #[test]
 fn a_git_that_nobody_can_read_is_kept() {
     type Case<'a> = (&'a str, &'a dyn Fn(&Path));
-    let cases: [Case; 7] = [
+    let cases: Vec<Case> = vec![
         ("a branch without a commit", &|git| {
             fs::write(git.join("refs/heads/trial"), "what?").unwrap();
         }),
@@ -613,8 +662,34 @@ fn a_git_that_nobody_can_read_is_kept() {
         }),
         ("more branches than anybody has", &|git| {
             let line = |n| format!("{} refs/heads/{n}\n", "1".repeat(40));
-            let list: String = (0..5_001).map(line).collect();
+            let list: String = (0..20_001).map(line).collect();
             fs::write(git.join("packed-refs"), list).unwrap();
+        }),
+        ("all branches behind a link", &|git| {
+            let elsewhere = git.with_file_name("elsewhere");
+            fs::rename(git.join("refs"), &elsewhere).unwrap();
+            symlink(&elsewhere, git.join("refs")).unwrap();
+        }),
+        ("a branch without an end", &|git| {
+            let file = fs::File::create(git.join("refs/heads/trial")).unwrap();
+            file.set_len(1 << 40).unwrap();
+        }),
+        ("logs that are too long together", &|git| {
+            let log = git.join("long");
+            fs::write(&log, "x\n".repeat(500_000)).unwrap();
+            for n in 0..9 {
+                let logs = git.join(format!("worktrees/{n}/logs"));
+                fs::create_dir_all(&logs).unwrap();
+                fs::hard_link(&log, logs.join("HEAD")).unwrap();
+            }
+        }),
+        ("a commit that takes the whole memory", &|dir| {
+            let folder = dir.parent().unwrap();
+            fs::write(dir.join("long"), "x\n".repeat(35_000_000)).unwrap();
+            git(folder, &["switch", "-qc", "trial"]);
+            let long = ["--cleanup=verbatim", "--allow-empty", "-qF", ".git/long"];
+            git(folder, &[&["commit"], &long[..]].concat());
+            git(folder, &["switch", "-q", "orchard"]);
         }),
         ("its git is somewhere else", &|git| {
             let elsewhere = git.with_file_name("elsewhere");
@@ -651,7 +726,8 @@ fn of_many_branches_only_the_first_are_named() {
 fn a_git_with_nothing_that_is_not_saved_goes() {
     type Case<'a> = (&'a str, &'a dyn Fn(&Path));
     let write = |folder: &Path, text: &str| fs::write(folder.join("work.txt"), text).unwrap();
-    let cases: [Case; 10] = [
+    let owner = |folder: &Path| folder.with_file_name("owner");
+    let cases: Vec<Case> = vec![
         ("nothing done", &|_| {}),
         ("commits, and more work after them", &|folder| {
             for text in ["one", "two"] {
@@ -680,6 +756,11 @@ fn a_git_with_nothing_that_is_not_saved_goes() {
             git(folder, &["stash", "--include-untracked"]);
             git(folder, &["stash", "pop"]);
         }),
+        ("a stash that was used and is still there", &|folder| {
+            fs::write(folder.join("a.txt"), "changed").unwrap();
+            git(folder, &["stash"]);
+            git(folder, &["stash", "apply", "-q"]);
+        }),
         ("a branch that was merged", &|folder| {
             git(folder, &["switch", "-qc", "trial"]);
             write(folder, "one");
@@ -696,11 +777,37 @@ fn a_git_with_nothing_that_is_not_saved_goes() {
             git(folder, &["switch", "-q", "orchard"]);
             git(folder, &["merge", "-q", "--squash", "trial"]);
             commit(folder, "All of it");
+            write(folder, "three");
+        }),
+        ("what a server has", &|folder| {
+            let server = owner(folder.parent().unwrap());
+            fs::write(server.join("newer.txt"), "Newer").unwrap();
+            commit(&server, "Newer");
+            git(&server, &["tag", "v2"]);
+            let server = server.to_str().unwrap();
+            let all = "refs/heads/*:refs/remotes/origin/*";
+            git(folder, &["fetch", "-q", server, all]);
+            assert_eq!(git(folder, &["tag"]), "v2\n");
+        }),
+        ("a look at what a server has", &|folder| {
+            let server = owner(folder.parent().unwrap());
+            fs::write(server.join("newer.txt"), "Newer").unwrap();
+            commit(&server, "Newer");
+            git(folder, &["fetch", "-q", server.to_str().unwrap(), "main"]);
+            git(folder, &["switch", "-q", "--detach", "FETCH_HEAD"]);
+            git(folder, &["switch", "-q", "orchard"]);
         }),
         ("a look at an old commit", &|folder| {
             git(folder, &["switch", "-q", "--detach", "HEAD"]);
             git(folder, &["switch", "-q", "orchard"]);
             git(folder, &["tag", "here"]);
+            git(folder, &["tag", "-am", "With words", "there"]);
+            git(
+                folder,
+                &["symbolic-ref", "refs/heads/other", "refs/heads/there"],
+            );
+            // As a git leaves it that was ended while it wrote.
+            fs::write(folder.join(".git/refs/heads/half.lock"), "").unwrap();
             git(folder, &["branch", "there"]);
         }),
         (
@@ -718,6 +825,11 @@ fn a_git_with_nothing_that_is_not_saved_goes() {
             git(folder, &["update-ref", "refs/t3/checkpoints/1", &id]);
             git(folder, &["pack-refs", "--all"]);
             git(folder, &["update-ref", "refs/t3/checkpoints/2", &id]);
+            // Many of them in a long thread.
+            let packed = folder.join(".git/packed-refs");
+            let line = |n| format!("{id} refs/t3/checkpoints/x{n}\n");
+            let more: String = (0..6_000).map(line).collect();
+            fs::write(&packed, fs::read_to_string(&packed).unwrap() + &more).unwrap();
             git(folder, &["reset", "-q", "--hard", "HEAD~"]);
         }),
     ];

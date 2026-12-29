@@ -5,6 +5,7 @@ mod files;
 mod folder;
 mod fresh;
 pub mod incoming;
+mod inside;
 mod leftovers;
 mod newer;
 mod owner;

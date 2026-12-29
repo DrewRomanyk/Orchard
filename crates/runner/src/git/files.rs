@@ -12,7 +12,10 @@ use rustix::{
     io::Errno,
 };
 
-use super::{Commit, Git, Project};
+use super::{
+    Commit, Git, Project,
+    inside::{self, FOLDER},
+};
 use crate::{
     claude_names::{is_another_spelling, is_forbidden},
     error::{Error, Result, failed, refused},
@@ -65,9 +68,9 @@ pub enum Reason {
     HoldsAPlace,
     /// A Mac or Windows can take its name for the settings of Claude Code.
     Steers,
-    /// The agent's own stash in the git of the folder, see [`Project::at_the_end`].
+    /// Edits that the agent put aside in the git of the folder, see [`Project::at_the_end`].
     Stash,
-    /// A branch or a tag there with commits that the files of the folder do not come from.
+    /// A branch, a tag or notes there with commits that the files of the folder do not come from.
     Branch,
     /// A commit there that no branch has.
     Commit,
@@ -195,7 +198,7 @@ impl Project {
         }
         let submodules = before.iter().filter(|(_, old)| old.mode == "160000");
         passed.extend(submodules.map(|(path, _)| path.clone()));
-        root.find_more(&passed, &mut left_out);
+        inside::find(&root.root, &passed, inside::MOST, &mut left_out);
         let ids = self
             .git()
             .args(["hash-object", "-w", "--no-filters", "--stdin-paths"])
@@ -261,7 +264,7 @@ impl Project {
         Ok((output.stdout, closed))
     }
 
-    /// And the paths of all of them, as [`Root::find_more`] wants them.
+    /// And the paths of all of them, as [`inside::find`] wants them.
     fn ignored(&self, folder: &Path, last: &Commit) -> Result<(LeftOut, HashSet<Vec<u8>>)> {
         let index = self.scratch("index");
         self.indexed(&index)
@@ -551,10 +554,6 @@ struct Root {
     entered: HashSet<PathBuf>,
 }
 
-const FOLDER: OFlags = OFlags::RDONLY
-    .union(OFlags::DIRECTORY)
-    .union(OFlags::NOFOLLOW)
-    .union(OFlags::CLOEXEC);
 const FILE: OFlags = OFlags::RDONLY
     .union(OFlags::NONBLOCK)
     .union(OFlags::NOFOLLOW)
@@ -592,58 +591,6 @@ impl Root {
         !path
             .components()
             .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
-    }
-
-    /// Names each folder with a `.git` that git said nothing of. It lists nothing of a repository that is
-    /// damaged, and [`Root::enter`] sees only folders of files that it lists. Linux also tells `.GIT` from
-    /// `.git`, and no save takes that name either. Nobody looks into what is `passed`.
-    fn find_more(&mut self, passed: &HashSet<Vec<u8>>, left_out: &mut LeftOut) {
-        let mut known: HashSet<_> = (left_out.other.iter())
-            .map(|(path, _)| path.trim_end_matches('/').to_owned())
-            .collect();
-        let mut add = |path: &Path, reason| {
-            let path = path.as_os_str().as_bytes();
-            if known.insert(shown(path)) {
-                left_out.add(path, reason);
-            }
-        };
-        let mut open = vec![PathBuf::new()];
-        while let Some(folder) = open.pop() {
-            let is_top = folder.as_os_str().is_empty();
-            let all = match self.parent(&folder.join("any")).and_then(with_kinds) {
-                Ok(all) => all,
-                // It is gone, or something else took its place.
-                Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => continue,
-                Err(_) => {
-                    add(&folder, Reason::Unreadable);
-                    continue;
-                }
-            };
-            let mut inside = Vec::new();
-            let mut is_repository = false;
-            for (name, kind) in all {
-                let is_folder = kind == FileType::Directory;
-                let path = folder.join(OsStr::from_bytes(&name));
-                if !name.eq_ignore_ascii_case(b".git") {
-                    if is_folder && !passed.contains(path.as_os_str().as_bytes()) {
-                        inside.push(path);
-                    }
-                    continue;
-                }
-                let is_its_own = is_top && name == b".git";
-                // One without anything in it is no loss.
-                let mut holds = || self.parent(&path.join("any")).and_then(entries);
-                if is_its_own || is_folder && holds().is_ok_and(|all| all.is_empty()) {
-                    continue;
-                }
-                add(if is_top { &path } else { &folder }, Reason::Repository);
-                is_repository = !is_top;
-            }
-            // The whole folder is named, so nothing in it is lost without a word.
-            if !is_repository {
-                open.append(&mut inside);
-            }
-        }
     }
 
     fn parent(&mut self, path: &Path) -> std::result::Result<&OwnedFd, Errno> {
@@ -806,31 +753,15 @@ fn holds_a_place(path: &Path, facts: &fs::Metadata) -> bool {
 }
 
 fn entries(folder: &OwnedFd) -> std::result::Result<HashSet<Vec<u8>>, Errno> {
-    Ok(with_kinds(folder)?
-        .into_iter()
-        .map(|(name, _)| name)
-        .collect())
-}
-
-fn with_kinds(folder: &OwnedFd) -> std::result::Result<Vec<(Vec<u8>, FileType)>, Errno> {
-    let mut all = Vec::new();
+    let mut names = HashSet::new();
     for entry in Dir::read_from(folder)? {
         let entry = entry?;
         let name = entry.file_name().to_bytes();
-        if matches!(name, b"." | b"..") {
-            continue;
+        if !matches!(name, b"." | b"..") {
+            names.insert(name.to_vec());
         }
-        // Not every disk says it here.
-        let kind = match entry.file_type() {
-            FileType::Unknown => {
-                let stat = rustix::fs::statat(folder, name, AtFlags::SYMLINK_NOFOLLOW)?;
-                FileType::from_raw_mode(stat.st_mode)
-            }
-            kind => kind,
-        };
-        all.push((name.to_vec(), kind));
     }
-    Ok(all)
+    Ok(names)
 }
 
 /// Whether a name that was just found is also spelled like this. Two ways to write the same
