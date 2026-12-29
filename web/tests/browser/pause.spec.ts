@@ -161,10 +161,12 @@ test.describe("while the page still loads after a tap of the owner", () => {
     await orchard.open("projects/prj-orchard");
     let free = () => {};
     const late = new Promise<void>((done) => (free = done));
+    await pick(page, "Pause");
+    const pause = page.getByRole("region", { name: "Pause Orchard?" }).getByRole("button", { name: "Pause", exact: true });
+    await expect(pause).toBeEnabled();
     // It stays on screen on the next page too, so until it comes the page is not done with the owner's own tap.
     await page.route("**/api/inbox", async (route) => { await late; await route.continue(); });
-    await pick(page, "Pause");
-    await page.getByRole("region", { name: "Pause Orchard?" }).getByRole("button", { name: "Pause", exact: true }).click();
+    await pause.click();
     await expect(card(page)).toBeVisible();
     mock.noRoom.set("t-logs-build", "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.");
     Object.assign(mock.task("t-logs").phaseDetails[0]!, { status: "working", run: { generation: 1, accountId: "acc-codex", ownLogins: false, startedAt: new Date().toISOString(), publication: 1, revision: 1 } });
