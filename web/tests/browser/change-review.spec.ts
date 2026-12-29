@@ -151,7 +151,8 @@ for (const as of ["beside", "inside"] as const) {
       await expect(finding(page, 3).getByRole("radio", { checked: true }), "an answer has to be read first").toHaveCount(0);
       await chosen(page, 2, "Set aside");
       await expect(page.getByRole("button", { name: /^Send \d/ }), "nothing would go a second time").toHaveAttribute("aria-disabled", "true");
-      expect(sent(orchard), "nobody sends it again").toHaveLength(1);
+      // Chrome itself repeats a request whose connection broke. Another tap would have another ID.
+      expect(new Set(sent(orchard).map(({ body }) => body.requestId)).size, "nobody taps again").toBe(1);
     });
 
     test("each finding stands with its line, also once the lines have moved", async ({ page, orchard }) => {

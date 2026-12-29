@@ -246,7 +246,6 @@ fn named(about: About, name: String, text: String) -> ResultPiece {
     }
 }
 
-/// One line for each, or these words if there is none.
 /// A clear review can still have found small things. Whoever says yes to it reads them first.
 fn says_of(phase: &str, word: Word, findings: &[Finding]) -> String {
     let mut says = format!("{phase}: {}", word.name());
@@ -265,6 +264,7 @@ fn says_of(phase: &str, word: Word, findings: &[Finding]) -> String {
     says
 }
 
+/// One line for each, or these words if there is none.
 fn lines(all: impl Iterator<Item = String>, none: &str) -> String {
     let all: Vec<_> = all.collect();
     match all.is_empty() {

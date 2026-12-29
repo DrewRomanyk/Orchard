@@ -11,9 +11,10 @@ use std::{os::unix::process::ExitStatusExt, path::Path};
 use desk::*;
 use orchard_core::{phase::Status, review::Word};
 use orchard_store::{
-    Approve, Asks, ChangeReview, Decide, Finding, FindingAnswer, FindingBecame, FindingChoice,
-    FindingChosen, Finished, GoesOn, Handed, NewPhase, NewTask, Order, PauseShown, Refusal, Saving,
-    Sends, Shown, Store, Tap, Tapped, TaskView, Undoes, Verdict, Weight,
+    Approve, Asks, ByItself, ChangeReview, Decide, Finding, FindingAnswer, FindingBecame,
+    FindingChoice, FindingChosen, Finished, GoesOn, Handed, NewPhase, NewTask, Order, PauseShown,
+    Refusal, Saving, Sends, Shown, StartsShown, Store, Tap, Tapped, TaskView, Undoes, Verdict,
+    Weight,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -97,10 +98,11 @@ fn stands(review: &ChangeReview) -> Vec<Stands> {
 
 impl Work {
     async fn new() -> Result<Self> {
-        Self::with(&STEPS).await
+        Self::with(&STEPS, false).await
     }
 
-    async fn with(steps: &[(&str, bool, bool)]) -> Result<Self> {
+    /// With `starts` the same yes also starts every step.
+    async fn with(steps: &[(&str, bool, bool)], starts: bool) -> Result<Self> {
         let desk = Desk::open().await?;
         let step = |&(name, read_only, review): &_| NewPhase {
             name,
@@ -127,6 +129,21 @@ impl Work {
         };
         let task = done(desk.store.create_task(tap(), new, None).await?);
         let work = Self { desk, task };
+        let phases = work.desk.phases(&work.task).await?;
+        let phases: Vec<_> = phases.into_iter().map(|(id, ..)| (id, 0)).collect();
+        let from = work.desk.starts_from().await?;
+        let itself = ByItself {
+            account: "codex",
+            phases: &phases,
+            policy: order().policy,
+            signed_in: Some("drew"),
+            before: StartsShown::default(),
+            asks: &Asks::NOTHING,
+            pause: PauseShown::default(),
+            keep: false,
+            starts_from: &from,
+            tries: 0,
+        };
         let yes = Approve {
             revision: 1,
             newest: 1,
@@ -136,7 +153,7 @@ impl Work {
             stops: &[],
             outdates: &[],
             left_out: None,
-            starts: None,
+            starts: starts.then_some(itself),
             optional: &[],
             rollouts: &[],
         };
@@ -541,12 +558,51 @@ async fn a_repair_is_reviewed_again_before_the_task_is_done() -> Result<()> {
     let store = &work.desk.store;
     assert!(store.was_reviewed("home", &work.task, "c1").await?);
     assert!(!store.was_reviewed("home", &work.task, "base").await?);
+    assert!(!store.was_reviewed("home", "another", "c1").await?);
     // From an old page nobody sends what the first one found.
     let one = [chosen(1, FindingChoice::Follow, "")];
     let late = work.sends(tap(), &second, &review, &one).await?;
     assert_eq!(late, Tapped::Refused(Refusal::Outdated));
     done(work.accepts(&clear, "c2").await?);
     assert_eq!(work.status(REVIEW).await?, Status::Done);
+    Ok(())
+}
+
+/// “Approve and start” was for each step once. A review after each repair could go round for ever.
+#[tokio::test]
+async fn a_yes_for_every_step_does_not_review_the_repair_too() -> Result<()> {
+    let work = Work::with(&STEPS, true).await?;
+    let mut review = String::new();
+    for step in [BUILD, VERIFY, REVIEW] {
+        let started = work.goes_on().await?;
+        let [by] = &started[..] else {
+            panic!("{step}: {started:?}")
+        };
+        if step == REVIEW {
+            let word = Some(Word::Findings);
+            review = work.ends(by, "c1", word, &three(), &[]).await?;
+        } else {
+            let result = work.ends(by, "c1", None, &[], &[]).await?;
+            done(work.accepts(&result, "c1").await?);
+        }
+    }
+    let one = [chosen(1, FindingChoice::Follow, "")];
+    done(
+        work.sends(tap(), &work.built().await?, &review, &one)
+            .await?,
+    );
+    let started = work.goes_on().await?;
+    let [builder] = &started[..] else {
+        panic!("{started:?}")
+    };
+    let repaired = [says(&review, 1, FindingBecame::Repaired, "Done")];
+    let second = work.ends(builder, "c2", None, &[], &repaired).await?;
+    done(work.accepts(&second, "c2").await?);
+    assert_eq!(work.goes_on().await?, []);
+    // The owner has it checked, and then too nobody begins the review for them.
+    work.passes(VERIFY, "c2").await?;
+    assert_eq!(work.goes_on().await?, []);
+    assert_ne!(work.status(REVIEW).await?, Status::Done);
     Ok(())
 }
 
@@ -646,7 +702,7 @@ async fn what_the_owner_set_aside_since_cannot_be_repaired_behind_their_back() -
 #[tokio::test]
 async fn two_steps_that_review_one_commit_stand_side_by_side() -> Result<()> {
     let steps = [STEPS[BUILD], STEPS[REVIEW], ("Second review", true, true)];
-    let work = Work::with(&steps).await?;
+    let work = Work::with(&steps, false).await?;
     work.passes(BUILD, "c1").await?;
     let mut reviews = Vec::new();
     for step in [1, 2] {
