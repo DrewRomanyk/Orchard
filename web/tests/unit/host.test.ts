@@ -1322,7 +1322,7 @@ test("they also go if this tab does not know yet who is signed in, and only thos
   const kept = keptIn(() => box);
   const tabs = tab();
   for (const whose of [mine, tried]) kept.write(whose, "answer q-1", new Map([["answer q-1", { value: { about: "x", text: "Private." }, began: 1 }]]));
-  const host = new Host({ fetch: () => new Promise(() => {}), answers: kept, tabs });
+  const host = new Host({ silence: 1, fetch: () => new Promise(() => {}), answers: kept, tabs });
   void host.open();
   tabs.onmessage!(ended("tried", true));
   assert.deepEqual([kept.read(mine).size, kept.read(tried).size], [1, 0]);
