@@ -601,6 +601,10 @@ test("a line that says only its areas is told without a way out, and not if the 
   review(head, { kind: "Strict review", strict: "Strict: start" });
   review(head, { strict: "Strict: no, except rights" });
   assert.match(run("merge", "1").error, /no Mac ran its part at \w{7}\. On a Mac: .* mac 1$/m);
+  head = pull({ "crates/host/src/orchard/runs.rs": "fn a() {}\n" }, { isRead: false, comments: [], check: STRICT.replace("data", "rights, start") });
+  review(head, { kind: "Strict review", strict: "Strict: no, rights and start are as before" });
+  assert.match(works("status", "1"), /as before" in a review at GitHub counts as rights and start\./);
+  assert.match(run("merge", "1").error, /no Mac ran its part at \w{7}\. On a Mac: .* mac 1$/m, "the files ask for that anyway");
   pull({ "scripts/check.mjs": "void 0;\n" }, { isRead: false, body: "Strict: rights\n", comments: [] });
   assert.match(works("status", "1"), /\n {2}strict: rights\n {4}"Strict: rights" in its text counts as rights\.\n$/, "its guards run only for this line");
 });
@@ -619,6 +623,8 @@ test("what is quoted steers no terminal, comes once, floods nothing, and is of s
 });
 
 test("status of one that is not open says so", () => {
+  pull();
+  assert.match(run("status", "7").error, /^#7 is no open pull request into trunk\.$/m);
   pull(undefined, { baseRefName: "other" });
   assert.match(run("status", "1").error, /^#1 is no open pull request into trunk\.$/m);
   assert.match(run("status", "7").error, /^#7 is no open pull request into trunk\.$/m);
