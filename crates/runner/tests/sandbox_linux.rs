@@ -248,6 +248,7 @@ fn logins_beside_tools_and_the_folders_of_programs_stay_closed() {
         assert!(!listed.lines().any(|line| line == name), "{listed}");
     }
     let Ok(cargo) = std::env::var("CARGO_HOME") else {
+        println!("Not tried: the folders of Cargo, because CARGO_HOME is not set.");
         return;
     };
     assert!(!room.sh(&format!("ls '{cargo}'")), "{cargo}");

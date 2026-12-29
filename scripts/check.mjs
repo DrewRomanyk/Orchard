@@ -499,7 +499,7 @@ function sayKept() {
 const MOST = 3;
 // Many tests start whole programs. With ten threads for each file, some of them came too late.
 // A short job leaves room for others on the same computer, because it does not wait for them, unless it runs in the lane.
-const env = { ...(!long && !isSplit && !isInLane && { CARGO_BUILD_JOBS: "3" }), RUST_TEST_THREADS: long || isSplit ? "5" : "3", ...outside, ...(isBuiltOnce && { ORCHARD_PAGE_IS_BUILT: "1" }), ...(["rust", "host"].includes(part?.kind) && { ORCHARD_HOST_IS_BUILT: "1" }) };
+const env = { ...(flags.verbose && !isBranch && { ORCHARD_NAME_TESTS: "1" }), ...(!long && !isSplit && !isInLane && { CARGO_BUILD_JOBS: "3" }), RUST_TEST_THREADS: long || isSplit ? "5" : "3", ...outside, ...(isBuiltOnce && { ORCHARD_PAGE_IS_BUILT: "1" }), ...(["rust", "host"].includes(part?.kind) && { ORCHARD_HOST_IS_BUILT: "1" }) };
 const seconds = (from) => ((performance.now() - from) / 1000).toFixed(1).padStart(6) + " s";
 const started = performance.now();
 const running = new Set();

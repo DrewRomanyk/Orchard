@@ -37,9 +37,13 @@ export const last = (text, lines = 20) => text.trimEnd().split("\n").slice(-line
 export function read(log) {
   const at = log.lastIndexOf("\nWhat ran: "), judged = at < 0 ? -1 : log.lastIndexOf("\nThe verdict: ", at);
   const [table, leftOut = ""] = at < 0 ? [""] : log.slice(at).split("\nLeft out, so this is not the whole suite:\n");
-  const steps = [...table.matchAll(/^(pass   |once   |FAIL   |not run) (.{8,9})  (.+)$/gm)].map(([, is, took, name]) => {
+  const rows = [...table.matchAll(/^(pass   |once   |FAIL   |not run) (.{8,9})  (.+)$/gm)], names = rows.map(([, , , name]) => name);
+  const steps = rows.map(([, is, took, name]) => {
     is = is.trim();
-    const from = log.indexOf(`\n== ${name}: `);
+    // "Web" also begins the line of "Web: build the page".
+    const longer = names.filter(other => other.startsWith(`${name}: `)), isOfOther = at => longer.some(other => log.startsWith(`\n== ${other}: `, at));
+    let from = log.indexOf(`\n== ${name}: `);
+    while (from >= 0 && isOfOther(from)) from = log.indexOf(`\n== ${name}: `, from + 1);
     // One that failed once had failed when its output ended.
     const said = from < 0 ? "" : log.slice(from + 1, log.indexOf(`\n${is === "once" ? "FAIL" : is} ${took}  ${name}\n`, from));
     return { is, name, took: took.trim(), said, ...count(said) };
@@ -48,6 +52,27 @@ export function read(log) {
   const [, ran, took] = /^\nWhat ran: (.+), ([\d.]+) s:$/m.exec(table) ?? [];
   return { steps, ran, minutes: Math.max(1, Math.round((took ?? 0) / 60)), passed: sum("passed"), failed: sum("failed", steps.filter(one => one.is !== "once")), once: sum("failed", steps.filter(one => one.is === "once")), verdict: judged < 0 ? "" : log.slice(judged + 1, at).trimEnd(), skipped: sum("skipped"), leftOut: leftOut.trimEnd() };
 }
+
+/** How each kind of output names its tests: rust-tests.mjs, Playwright, node, and what ORCHARD_NAME_TESTS asks of the others. */
+const NAMED = [
+  /^(?:test .+ \.\.\. (?<bad>FAILED)\n)?---- (?<name>\S+ \S+) (?:stdout|(?<out>ignored)) ----$/gm,
+  /^ +(?:✓|(?<out>-)|(?<bad>✘)) +\d+ (?<name>\[\w+\] › .+?)(?: \([\d.]+(?:ms|s|m)\))?$/gm,
+  /^ *(?<bad>not )?ok \d+ - (?<name>.+?)(?<out> # SKIP.*)?$(?!\n *---\n *duration_ms: .*\n *type: 'suite')/gm,
+  /^(?:passed|(?<out>skipped)|(?<bad>FAIL:)) (?!\d+$)(?<name>.+?)(?:(?<=\)): .*)?$/gm,
+];
+/**
+ * Every test of a whole run in a line of its own, with how it ended, so that somebody can compare two runs by name. A step that
+ * does not name as many as it counted says so, because a test that is missing here would look like one that did not run.
+ */
+export function testsIn(log) {
+  return read(log).steps.flatMap(({ is, name, said, passed, failed, skipped }) => {
+    const step = name.replace(/, \d+ of \d+$/, ""), all = passed + failed + skipped, kind = NAMED.find(one => said.search(one) >= 0);
+    const its = all === 0 || !kind ? [] : [...said.matchAll(kind)].map(({ groups }) => `${groups.bad ? "failed" : groups.out ? "skipped" : "passed"}  ${step}  ${groups.name}`);
+    return [...its, ...(all === 0 ? [`${is}  ${step}`] : its.length === all ? [] : [`${its.length} of ${all} named  ${step}`])];
+  }).toSorted();
+}
+/** How the log of a job begins each of these lines. */
+export const TEST = "Test: ";
 
 /** The tests in the output of cargo, node, playwright and unittest. */
 function count(said) {
