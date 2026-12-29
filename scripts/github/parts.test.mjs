@@ -572,8 +572,9 @@ const has = (asked, start) => asked.some(line => line.replace(/^token /, "").sta
 
 test("each job gets the tools that it needs, and only mise has the token", () => {
   for (const [words, needs, not] of [
-    [["room"], [PACKAGES, "sudo sysctl", TOOLCHAIN, `${NODE} uv`, CODEX, CRATES], ["loginctl"]],
-    [["room", ""], [PACKAGES, "sudo sysctl", TOOLCHAIN, `${NODE} uv`, CODEX, CRATES], ["loginctl"]],
+    [["room"], [PACKAGES, "sudo sysctl", TOOLCHAIN, `${NODE} uv`, CODEX, CRATES], ["sudo loginctl"]],
+    [["room", "service"], [PACKAGES, "sudo sysctl", TOOLCHAIN, `${NODE} uv`, CODEX, CRATES, "sudo loginctl enable-linger somebody", "timeout 30 sh -c until systemctl --user"], []],
+    [["room", ""], [PACKAGES, "sudo sysctl", TOOLCHAIN, `${NODE} uv`, CODEX, CRATES], ["sudo loginctl"]],
     [[], [TOOLCHAIN, `${NODE} uv`], ["sudo", CODEX, CRATES]],
     [["web"], [NODE], ["sudo", CODEX, CRATES, TOOLCHAIN, `${NODE} uv`]],
   ]) {
@@ -583,9 +584,12 @@ test("each job gets the tools that it needs, and only mise has the token", () =>
     for (const one of not) assert(!has(asked, one), `${words} with ${one}`);
     // Else what is played before all tools are there loads them a second time.
     assert(!has(asked, "loads the rest itself"));
+    // Else the Cargo or the npm that came with the computer would answer.
+    const at = one => asked.findIndex(line => line.replace(/^token /, "").startsWith(one));
+    if (words[0] === "room") assert(at(TOOLCHAIN) < at(CRATES) && at(NODE) < at(CODEX), asked.join("\n"));
     // Whatever else mise.toml names comes too, and only `web` leaves the rest out, also in the steps after it.
-    assert.equal(asked.at(-1) === "token mise install", words[0] !== "web");
-    assert.equal(env, words[0] === "web" ? "MISE_EXEC_AUTO_INSTALL=false\n" : "");
+    assert.equal(asked.includes("token mise install"), words[0] !== "web");
+    assert.match(env, words[0] === "web" ? /^MISE_EXEC_AUTO_INSTALL=false\n$/ : words[1] === "service" ? /^XDG_RUNTIME_DIR=\/run\/user\/\d*\n$/ : /^$/);
     assert.deepEqual(asked.filter(line => line.startsWith("token ") !== /^(token )?mise install\b/.test(line)), []);
   }
 });

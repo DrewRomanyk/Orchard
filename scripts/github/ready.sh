@@ -47,7 +47,7 @@ if [ "${1:-}" = room ]; then
   }
   beside patiently packages
 fi
-# It ends a download that stands still, and none that is only slow.
+# It ends a download that stands still or gets less than 100 kB in a second, and none that only takes long.
 patiently curl -fsSL --connect-timeout 10 --speed-limit 100000 --speed-time 15 -o "$bin/mise" "https://github.com/jdx/mise/releases/download/v$version/mise-v$version-$kind"
 echo "$sum  $bin/mise" | shasum -a 256 -c - > /dev/null
 chmod +x "$bin/mise"
