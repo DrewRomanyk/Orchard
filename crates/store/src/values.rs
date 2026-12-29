@@ -150,15 +150,15 @@ impl PhaseFacts {
         let holds = |look: &Look<'_>| task.is_some_and(|task| look.holds(task, place));
         let on: Option<&str> = row.try_get("stands_on")?;
         let is_first: bool = row.try_get("is_first")?;
+        let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
         let is_open = |look: &Look<'_>| {
             let of = task.zip(on);
-            // Later steps go on with the work that began there, also while nobody can read the branch.
-            of.is_some_and(|(task, line)| match is_first {
+            // Work that began there goes on, also while nobody can read the branch.
+            of.is_some_and(|(task, line)| match is_first && generation == 0 {
                 true => !look.has_the_code_of(task, line),
                 false => !look.is_merged(task, line),
             })
         };
-        let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
         // Earlier work was reopened and accepted again since the last worker here.
         let news_wait: Option<&str> = row.try_get("news_wait")?;
         let new_base = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;

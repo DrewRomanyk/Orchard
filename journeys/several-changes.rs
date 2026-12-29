@@ -16,8 +16,9 @@ use orchard_core::{
     question::State,
 };
 use orchard_store::{
-    Approve, ByItself, ChangeShown, ChangesShown, Handed, LineView, NewSending, Order, Receiver,
-    Refusal, Says, SendingState, Speaker, StartsShown, Stood, Store, Tapped, There, Undoes,
+    Approve, ByItself, ChangeShown, ChangesShown, Ending, Handed, LineView, NewSending, Order,
+    Receiver, Refusal, Says, SendingState, Speaker, StartsShown, Stood, Store, Tapped, There,
+    Undoes,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -931,6 +932,27 @@ async fn a_change_begins_only_on_a_merge_that_can_be_seen_now() -> Result<()> {
     cannot_read(&data).await?;
     let next = desk.phases(&task).await?[page + 1].1;
     assert_eq!(next, Status::Ready, "that work began already");
+    Ok(())
+}
+
+/// Another version of the design can say later what a change stands on. Whoever began before that waits too.
+#[tokio::test]
+async fn a_change_that_began_waits_once_it_stands_on_another() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    approved(&desk, &task, &[("data", "nothing"), ("page", "nothing")]).await?;
+    let page = first_of(&desk, &task, "page").await?;
+    let begun = done(desk.start(&task, page).await?);
+    desk.store.fence(&begun.worker).await?;
+    assert!((desk.store.end_run(&begun.worker, Ending::Stopped, "", None)).await?);
+    assert_eq!(desk.phases(&task).await?[page].1, Status::Stopped);
+
+    approved(&desk, &task, &[("data", "nothing"), ("page", "data")]).await?;
+    let below = Refusal::PhaseBlocked(Blocker::ChangeBelow);
+    assert_eq!(why(desk.start(&task, page).await?), Some(below));
+    let data = builds(&desk, &task, "data").await?;
+    desk.store.report(repository(&task, &data, true)).await?;
+    done(desk.start(&task, page).await?);
     Ok(())
 }
 

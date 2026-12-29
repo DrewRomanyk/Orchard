@@ -8,7 +8,7 @@ The data calls a change of a task a *line*, because "change" there is already wh
 
 - **Each step that builds is of exactly one line,** and each pull request too. A step that designs is of none, because the design names the changes.
 - **What comes before and after a step is asked within its line:** where its work begins, what its result is built on, what a reopened result undoes, which step is the last one that changes files, and what the owner went on without.
-- **A line has one accepted result and one pull request that counts.** "Nothing twice" therefore counts for each line: one open sending, one open wish, and a no that holds for that line alone.
+- **A line has one accepted result and one pull request that counts.** "Nothing twice" therefore counts for each line: one open sending, one open wish, and a no that holds for that line alone. The yes to open the work as drafts goes on for the others.
 - **Two lines can have the same files and the same commit.** What checks and reviews say counts for the pull request of their own line. As long as nobody can tell whose it is, a no of either counts and a yes of none.
 - **A task is accepted only if every line is.** Who may act for a task ends then, and not with the first one.
 - **Nothing in the data says "design", "change" or "rollout".** What the page counts comes from the lines.
@@ -33,8 +33,8 @@ The steps of a change are the steps of the workflow once more, and the same agen
 - **What waits for a person holds up no other change.** The agent goes on with the next one that can begin, and the page says which one it works on while the owner looks at another.
 - **The lowest change that can go on does,** so what is sent back comes before what is new.
 - **A yes to start holds for the steps of every change that the design names,** also for those that come with that tap, and the page says so there. Each change has the tries that the owner chose, because one that failed often says nothing about the next.
-- **Merged means that all changes are,** for whoever waits for the task. A flag waits for all of them too. The owner can say of one change that it is merged, whatever became of the others, and a yes to the flag says that of none.
-- **A change that stands on another begins only on a merge that can be seen now.** An earlier look does not do, nor a word of the owner alone, because the code has to be in the branch that the agent starts from. The later no of the owner wins over what GitHub said.
+- **Merged means that all changes are,** for whoever waits for the task. A flag waits for all of them too, and Orchard asks the place that shows it about the merge of each one. The owner can say of one change that it is merged, whatever became of the others, and a yes to the flag says that of none.
+- **A change that stands on another begins only on a merge that can be seen now.** An earlier look does not do, nor a word of the owner alone, because the code has to be in the branch that the agent starts from. The later no of the owner wins over what GitHub said. Work that had begun waits as well, if another version of the design puts it on a change that is still open.
 - **News of a pull request** go to the steps of its change. Once they are done, the owner hears them. The agent of another change hears neither these nor what was written for the steps of the last one.
 
 ## A task from before

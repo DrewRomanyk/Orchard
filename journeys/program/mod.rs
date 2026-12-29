@@ -52,6 +52,10 @@ pub const BUILD_A_CHANGE: &str = "engineering/build-a-change";
 pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance\n\n- Between 22 \
     and 7 nothing rings.\n- An alarm still does.\n\n## Scope\n\nNew cases live beside the code.\n";
 
+pub const TWO_CHANGES: &str = "## Outcome\n\nAt night nothing rings.\n\n## Changes\n\n\
+```change\nname: data\ntitle: Quiet hours in the data\nstands on: nothing\n```\n\n\
+```change\nname: page\ntitle: Quiet hours on the page\nstands on: data\n```\n";
+
 /// A review that found nothing.
 pub const CLEAR: &str = r#"
 call take_messages {}
@@ -1240,6 +1244,26 @@ pub fn completing(initiative: &Value) -> Value {
 pub fn waiting(phase: &Value) -> Vec<&Value> {
     let waiting = phase["waiting"].as_array().unwrap().iter();
     waiting.map(|message| &message["id"]).collect()
+}
+
+/// The task as if it had only this change, counted from 0. So every tap is made as for any other task.
+pub fn of(task: &Value, change: usize) -> Value {
+    let mine = task["changes"][change]["phaseIds"].as_array().unwrap();
+    let mut one = task.clone();
+    let phases = one["phaseDetails"].as_array_mut().unwrap();
+    phases.retain(|phase| mine.contains(&phase["id"]));
+    one
+}
+
+/// What the page sends back about the changes that it showed.
+pub fn read_changes(task: &Value) -> Value {
+    let names = &task["namesChanges"];
+    let named = names["changes"].as_array().unwrap().iter();
+    let named =
+        named.map(|one| json!({ "name": one["name"], "id": one["id"], "merged": one["merged"] }));
+    let out = names["out"].as_array().unwrap().iter();
+    let out = out.map(|one| json!({ "id": one["id"], "pullRequest": one["pullRequest"] }));
+    json!({ "named": named.collect::<Vec<_>>(), "out": out.collect::<Vec<_>>(), "leftOut": [] })
 }
 
 /// The approval of the newest revision, with everything on screen that it ends.

@@ -747,6 +747,8 @@ impl Store {
                 WHERE d.space=p.space AND d.task=p.task AND d.taken_up IS NULL)
                 OR EXISTS (SELECT 1 FROM archived_projects j
                     WHERE j.space=p.space AND j.project=p.project)
+                OR EXISTS (SELECT 1 FROM lines o
+                    WHERE o.space=p.space AND o.id=p.line AND o.out_by IS NOT NULL)
             FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
             LEFT JOIN last_given l ON l.space=r.space AND l.phase=r.phase
             LEFT JOIN given g ON g.space=r.space AND g.result=r.id

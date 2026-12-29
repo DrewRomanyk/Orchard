@@ -94,8 +94,10 @@ pub fn status(facts: Facts) -> Status {
             Worker::Never | Worker::Ended if facts.read_again => {
                 Status::Blocked(Blocker::ReadAgain)
             }
-            // A step that began goes on, also if somebody takes back the merge below it.
-            Worker::Never if facts.stands_on_open => Status::Blocked(Blocker::ChangeBelow),
+            // Also for a step that began, because another version of the design can say later what it stands on.
+            Worker::Never | Worker::Ended if facts.stands_on_open => {
+                Status::Blocked(Blocker::ChangeBelow)
+            }
             Worker::Never | Worker::Ended if facts.elsewhere => {
                 Status::Blocked(Blocker::OtherChange)
             }
@@ -162,7 +164,7 @@ mod tests {
             let proposed = facts.outcome == Outcome::Proposed;
             let quiet = can_run && !facts.open_question && !proposed;
             let free = !facts.held && !facts.read_again;
-            let below = quiet && facts.worker == Worker::Never && free && facts.stands_on_open;
+            let below = quiet && facts.worker != Worker::Active && free && facts.stands_on_open;
             let turn = free && !below && facts.worker != Worker::Active;
             let elsewhere = quiet && turn && facts.elsewhere;
             let ended = quiet && facts.worker == Worker::Ended && turn && !elsewhere;

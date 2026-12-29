@@ -12,10 +12,6 @@ use std::{
 use program::*;
 use serde_json::{Value, json};
 
-const TWO: &str = "## Outcome\n\nAt night nothing rings.\n\n## Changes\n\n\
-```change\nname: data\ntitle: Quiet hours in the data\nstands on: nothing\n```\n\n\
-```change\nname: page\ntitle: Quiet hours on the page\nstands on: data\n```\n";
-
 const BUILDS: &str = "call get_brief {}\ncall take_messages {}\nappend notes.md One more line.\n\
 call finish_phase {\"summary\": \"Added a line\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n";
 const READS: &str = "call take_messages {}\n\
@@ -29,29 +25,9 @@ fn until(what: &str, is: impl Fn() -> bool) {
     }
 }
 
-/// The task as if it had only this change, counted from 0. So every tap is made as for any other task.
-fn of(task: &Value, change: usize) -> Value {
-    let mine = task["changes"][change]["phaseIds"].as_array().unwrap();
-    let mut one = task.clone();
-    let phases = one["phaseDetails"].as_array_mut().unwrap();
-    phases.retain(|phase| mine.contains(&phase["id"]));
-    one
-}
-
 fn states(task: &Value) -> Vec<&str> {
     let changes = task["changes"].as_array().unwrap().iter();
     changes.map(|change| text(&change["state"])).collect()
-}
-
-/// What the page sends back about the changes that it showed.
-fn read(task: &Value) -> Value {
-    let names = &task["namesChanges"];
-    let named = names["changes"].as_array().unwrap().iter();
-    let named =
-        named.map(|one| json!({ "name": one["name"], "id": one["id"], "merged": one["merged"] }));
-    let out = names["out"].as_array().unwrap().iter();
-    let out = out.map(|one| json!({ "id": one["id"], "pullRequest": one["pullRequest"] }));
-    json!({ "named": named.collect::<Vec<_>>(), "out": out.collect::<Vec<_>>(), "leftOut": [] })
 }
 
 /// Its agents do every step of this change, and the owner accepts each. Gives the branch of the work.
@@ -88,7 +64,7 @@ fn one_agent_builds_the_second_change_on_the_first_once_that_is_merged() {
     place.script("review", CLEAR);
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
-    let id = orchard.draft_task(&project, "Quiet hours", SMALL_CHANGE, TWO);
+    let id = orchard.draft_task(&project, "Quiet hours", SMALL_CHANGE, TWO_CHANGES);
 
     // The tap says what the page showed about the changes, and without that nothing is approved.
     let task = orchard.task(&id);
@@ -101,7 +77,7 @@ fn one_agent_builds_the_second_change_on_the_first_once_that_is_merged() {
     let blind = approval(&task);
     assert_eq!(orchard.refused(&path, &blind).0, 409);
     let mut seen = blind;
-    seen["changes"] = read(&task);
+    seen["changes"] = read_changes(&task);
     let task = orchard.tap(&path, &seen);
     assert_eq!(states(&task), ["yours", "waits"]);
     assert_eq!(task["phaseDetails"].as_array().unwrap().len(), 6);

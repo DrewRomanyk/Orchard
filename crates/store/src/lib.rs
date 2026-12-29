@@ -19,6 +19,7 @@ mod drafts;
 mod drops;
 mod events;
 mod favorites;
+mod first_lines;
 mod holds;
 mod home;
 mod host;
@@ -855,7 +856,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // All of it at once, because data of another build can have some of this already.
     had_no_lines |= !known.contains_key("lines");
     if had_no_lines {
-        lines::from_before(&mut tx, |table| known.contains_key(table)).await?;
+        first_lines::of_each_task(&mut tx, |table| known.contains_key(table)).await?;
     }
     if version < CREATING {
         // An action of a kind can have the name of the right to open something.
