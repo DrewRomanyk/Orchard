@@ -78,9 +78,13 @@ test("unrecognized, malformed, and spoofed addresses match no kind", () => {
     "not an address",
     "https://example.com/plain/page",
     "http://github.com/cafe/shop/pull/12",
+    "git.cafe.example/kitchen/menu/pull/12",
+    "git.cafe.example/kitchen/menu/deployments/production",
     "https://github.com/cafe/shop/issues/12",
     "https://user:pass@github.com/cafe/shop/pull/12",
     "https://github.com@evil.example/cafe/shop/pull/12",
+    "https://user:pass@acme.atlassian.net/browse/SHOP-12",
+    "https://user:pass@acme.slack.com/archives/C123ABC456/p1482960137003543",
     "https://github.com/cafe/shop/deployments/",
     "https://github.com/cafe/shop/deployments/activity_log",
     "https://github.com/cafe/shop/deployments/%E0%A4%A",
@@ -111,6 +115,11 @@ test("custom kinds with generic starts match by their example host or extension 
   assert.deepEqual(matchKinds("https://other.example/spec/9", [genericUrl]), []);
   assert.deepEqual(matchKinds("/home/kim/other.switch.json", [genericFile]).map((k) => k.id), ["example/switch-file"]);
   assert.deepEqual(matchKinds("/home/kim/other.txt", [genericFile]), []);
+  const noSlashPrefix = makeKind("team/noslash", "No slash", "ticket", [
+    { says: "Ticket link", example: "https://tracker.example.com/T-1", starts: ["https://tracker.example.com"] },
+  ]);
+  assert.deepEqual(matchKinds("https://tracker.example.com/T-9", [noSlashPrefix]).map((k) => k.id), ["team/noslash"]);
+  assert.deepEqual(matchKinds("https://tracker.example.com.evil.example/T-9", [noSlashPrefix]), []);
   assert.equal(mayKnow(genericFile, "relative/other.switch.json"), false);
 });
 
