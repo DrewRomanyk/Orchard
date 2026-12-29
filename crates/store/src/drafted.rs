@@ -55,6 +55,8 @@ pub struct DraftYes<'a> {
     pub again: i64,
     /// What the owner read that happens there from then on without asking them.
     pub names: &'a [String],
+    /// The tasks whose rules they read.
+    pub tasks: &'a [String],
     pub kind: &'a OfKind,
 }
 
@@ -94,7 +96,8 @@ impl Store {
         let is = Drafted::of(yes.kind.draft.as_ref(), &fields, kept);
         let overtaken = is_overtaken(&mut tx, tap.space, yes.artifact).await?;
         let on_screen = (&*version, kept.again) == (yes.version, yes.again);
-        if !readable || overtaken || !on_screen || is != Drafted::Unapproved {
+        let read = names_all(&mut tx, tap.space, yes.artifact, yes.tasks).await?;
+        if !readable || overtaken || !on_screen || !read || is != Drafted::Unapproved {
             return Ok(Refusal::Outdated.into());
         }
         keep_yes(&mut tx, tap, yes, None, now).await?;
@@ -166,6 +169,50 @@ pub(crate) async fn is_overtaken(
         " FROM artifacts a WHERE space=? AND id=?"
     ))
     .bind(space)
+    .bind(artifact)
+    .fetch_one(tx)
+    .await
+}
+
+/// Whether no other task has it by now, because nobody told the owner what the rules of that one do.
+pub(crate) async fn names_all(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+    tasks: &[String],
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM artifact_links WHERE space=? AND artifact=? AND ended IS NULL
+            AND confirmed=1 AND task NOT IN (SELECT value FROM json_each(?)))",
+    )
+    .bind(space)
+    .bind(artifact)
+    .bind(json(&tasks))
+    .fetch_one(tx)
+    .await
+}
+
+/// Whether the owner's tap that ends this draft is at work. It is for the commit on screen, so Orchard adds
+/// none by itself meanwhile. `artifact` is what Orchard linked, because the address can be another one since.
+pub(crate) async fn is_ending(
+    tx: &mut SqliteConnection,
+    space: &str,
+    (host, repository, number): (&str, &str, i64),
+    artifact: Option<&str>,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM draft_yeses y
+            JOIN artifact_actions x ON x.space=y.space AND x.id=y.action
+            JOIN artifacts a ON a.space=y.space AND a.id=y.artifact
+            WHERE y.space=?1 AND (x.state='running' OR EXISTS (SELECT 1 FROM action_requests r
+                WHERE r.space=x.space AND r.action=x.id
+                    AND r.state IN ('sending','asked','running','no_answer')))
+            AND (a.id=?5 OR lower(a.link)=lower('https://'||?2||'/'||?3||'/pull/'||?4)))",
+    )
+    .bind(space)
+    .bind(host)
+    .bind(repository)
+    .bind(number)
     .bind(artifact)
     .fetch_one(tx)
     .await

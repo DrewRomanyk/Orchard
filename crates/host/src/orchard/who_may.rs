@@ -453,6 +453,7 @@ impl Orchard {
             version: &yes.version,
             again: yes.again,
             names: &titles(yes.by_itself.as_deref()),
+            tasks: &tasks_of(&there),
             kind: &of_kind,
         };
         did(self.store.say_yes_after_draft(tap, said, now()).await?)?;
@@ -759,6 +760,12 @@ pub(super) fn titles(shown: Option<&[ActsThen]>) -> Vec<String> {
         _ => one.title.clone(),
     });
     named.collect()
+}
+
+/// The tasks that [`Orchard::acts_after_draft`] asks.
+pub(super) fn tasks_of(there: &ArtifactView) -> Vec<String> {
+    let links = there.links.iter().filter(|link| link.confirmed);
+    links.map(|link| link.task.clone()).collect()
 }
 
 /// Why no rule acts at what is or was a draft.

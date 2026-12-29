@@ -382,7 +382,7 @@ fn the_yes_after_a_draft_promises_nothing_that_needs_a_person() {
     let now = orchard.tap(&format!("/api/artifacts/{id}/look"), &json!({}));
     assert_eq!(now["afterDraft"]["still"], false, "{now:#}");
     needs_no_person(&orchard, &project, &number);
-    let yes = |names: &Value| json!({ "version": now["version"], "byItself": names });
+    let yes = |names: &Value| json!({ "version": now["version"], "again": 0, "byItself": names });
     let path = format!("/api/artifacts/{id}/after-draft");
     assert_eq!(orchard.refused(&path, &yes(&read)).0, 409);
     assert_eq!(desk.merges(), 0);
@@ -793,4 +793,24 @@ fn accepting_while_it_leaves_sends_nothing_else() {
     let sent = desk.is_there_once(&orchard, &task);
     assert_eq!(sent["resultId"], json!(accepted(&orchard.task(&task))));
     assert_eq!(desk.asked("create").len(), 1);
+}
+
+/// Between Orchard's look at the draft and the push there are more looks, which can take minutes.
+#[test]
+fn no_repair_goes_onto_one_that_became_ready_before_the_push() {
+    let (desk, orchard, project, hold) = held("create pushes");
+    let task = drafts(&orchard, &project, "Alarms");
+    let first = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+    send_back(&orchard, &task, "Quieter.");
+    hold.on();
+    orchard.resume(&task, "Implement");
+    result(&orchard, &task);
+    hold.until_there();
+    at_github(&desk, |one| one["draft"] = false.into());
+    hold.go_on();
+    until("the task says why", || {
+        let now = orchard.task(&task).to_string();
+        now.contains("is no draft any more, and nobody accepted this commit yet")
+    });
+    assert_eq!(desk.head(text(&first["branch"])), first["commit"]);
 }
