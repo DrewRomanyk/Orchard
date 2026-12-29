@@ -1,0 +1,52 @@
+# A TRIAL ON A BRANCH OF ITS OWN, NEVER FOR main, and NO CHECK: it writes no status. What a second tab leaves for the next test.
+name: What a second tab leaves, which is no check
+on:
+  push:
+    branches: [o/trial-319]
+permissions:
+  contents: read
+cache-mode: none
+defaults:
+  run:
+    shell: bash
+env:
+  SHA: ${{ github.sha }}
+jobs:
+  play:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "as it is", args: 'zz-pair.spec -g "asis [12]"' }
+          - { name: "first tab to the front", args: 'zz-pair.spec -g "front [12]"' }
+          - { name: "no second tab", args: 'zz-pair.spec -g "none [12]"' }
+          - { name: "a pair of main", args: 'ask.spec optional.spec -g "what one wrote is there after a reload and in a new|a phase that the owner leaves out never starts"' }
+    steps:
+      - name: Fetch exactly this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet
+          git config remote.origin.url "https://github.com/$GITHUB_REPOSITORY.git"
+          git -c credential.helper= -c credential.helper='!gh auth git-credential' fetch --quiet --no-tags origin "$SHA"
+          git checkout --quiet --force --detach "$SHA"
+      - name: Tools and the room
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: exec scripts/github/ready.sh room
+      - name: Packages of the page
+        run: exec mise exec -- pnpm --dir web install --frozen-lockfile
+      - name: Play
+        env:
+          ARGS: ${{ matrix.args }}
+          LOOKS: ${{ runner.temp }}/looks
+        # No `CI` for the tests, as parts.mjs has it.
+        run: |
+          touch "$LOOKS"
+          eval "env -u CI -u GITHUB_ACTIONS mise exec -- pnpm --dir web test:browser $ARGS --project=desktop --retries 0 --workers 2 --repeat-each 60 --reporter list" || ended=$?
+          sed 's/,"frames":[0-9]*//' "$LOOKS" | sort | uniq -c
+          grep -o '"frames":[0-9]*' "$LOOKS" | cut -d: -f2 | sort -n | awk '{a[NR]=$1} END {if (NR) print "ms for two frames: middle", a[int((NR+1)/2)], "most", a[NR]}'
+          exit "${ended:-0}"
