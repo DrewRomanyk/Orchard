@@ -1008,6 +1008,57 @@ fn nothing_goes_that_could_be_the_only_copy() {
     git(&copy, &["fsck", "--full", "--strict"]);
 }
 
+/// The first message of a thread is refused after its copy was made, so no thread knows that copy.
+#[test]
+fn a_copy_that_no_thread_knows_goes_like_the_others() {
+    let mut world = World::new(PLENTY);
+    world.project();
+    let repo = world.place.repo();
+    let refused = |world: &World| {
+        let begin = json!({
+            "text": "What is this?", "accountId": STAND_IN, "signedIn": STAND_IN, "folder": repo,
+            "git": repo.join(".git"), "commit": "0".repeat(40),
+        });
+        let (_, why) = world.host().refused("/api/threads", &begin);
+        assert!(why.contains("another last commit now"), "{why}");
+    };
+    refused(&world);
+    let copies = world.data("private/folders");
+    assert_eq!(all(&copies).len(), 1);
+    assert_eq!(world.host().get("/api/threads"), json!([]));
+    world.stop();
+    let limits = at_once();
+    world.start(&[("ORCHARD_LIMITS", &limits)]);
+    until("it goes", || all(&copies).is_empty());
+
+    // Its last commit is on no branch of the owner any more, or it does not say what it is a copy of.
+    world
+        .place
+        .git(&["commit", "--quiet", "--no-verify", "--message=Lost"]);
+    world.stop();
+    world.start(&[]);
+    refused(&world);
+    world.place.git(&["reset", "--quiet", "--soft", "HEAD~1"]);
+    world.stop();
+    let one = all(&copies).remove(0);
+    let (moved, silent) = (copies.join("moved.git"), copies.join("silent.git"));
+    for (other, forgets) in [(&moved, false), (&silent, true)] {
+        let copied = Command::new("cp").arg("-R").args([&one, other]).status();
+        assert!(copied.unwrap().success());
+        if forgets {
+            fs::remove_file(other.join("orchard-copy-of")).unwrap();
+        }
+    }
+    world.start(&[("ORCHARD_LIMITS", &limits)]);
+    cleaned();
+    assert_eq!(all(&copies).len(), 3, "{:?}", all(&copies));
+    // Whoever has every commit again needs none of them, and only the one in its own place goes.
+    world.place.git(&["branch", "back", "ORIG_HEAD"]);
+    until("it goes too", || !one.exists());
+    cleaned();
+    assert!(moved.exists() && silent.exists());
+}
+
 /// The owner puts a file beside prepared downloads after the look that let them go. Once more it does
 /// not matter when: before they are moved, or after that where they stood.
 #[test]
@@ -1372,6 +1423,11 @@ fn a_new_orchard_finishes_what_a_crash_left_and_follows_no_link() {
         .status();
     assert!(old.unwrap().success());
     goes.push(half);
+    // Of a look at a pull request, in the copy of a project that nobody opens. No process has this number.
+    let archived = world.data("private/projects/p99.git");
+    let look = archived.join("orchard-incoming-999999999-0");
+    fs::create_dir_all(look.join("objects")).unwrap();
+    goes.push(look);
 
     // Another Orchard, and folders of the owner that a link here leads to.
     let outside = world.place.path("outside");
