@@ -43,7 +43,6 @@ finish
 const FINDS: &str = r#"
 recall
 call get_brief {}
-call write_design {"after": 2, "text": "Mine is better."}
 call finish_phase {"summary": "Two things", "gaps": [], "review": "findings", "findings": [{"weight": "small", "text": "Ten or 22?", "evidence": "Read it."}, {"weight": "blocks", "text": "Nobody sees that it is quiet.", "evidence": "No case says it."}, {"weight": "matters", "text": "It has no sound for the end.", "evidence": "Read it."}]}
 finish
 "#;
@@ -201,7 +200,7 @@ fn a_review_finds_and_the_same_agent_repairs_or_says_why_not() {
     assert!(read["design"]["publication"].is_null());
     assert_eq!(phase(&read, BUILDS)["status"], "blocked");
 
-    // The reviewer cannot write a design, and what a review found starts nobody.
+    // What a review found starts nobody.
     assert_eq!(ran(&read, DESIGNS), 1);
     let (draft, review) = (phase(&read, DESIGNS), phase(&read, REVIEWS));
     let saves = review.get("save");
@@ -412,6 +411,21 @@ fn whoever_designs_reaches_nobody_outside_and_starts_no_building() {
     let over = json!({ "summary": "Quiet", "gaps": [] });
     call(&place, designer, "finish_phase", &over).unwrap();
     orchard.until_status(&id, DESIGNS, "done");
+    refused_build(&orchard);
+
+    // Whoever reviews the design does not write it either, and finding nothing approves nothing.
+    place.script("review-the-design", "hang\n");
+    orchard.start_phase(&id, REVIEWS);
+    let task = orchard.until_status(&id, REVIEWS, "working");
+    let reviewer = phase(&task, REVIEWS);
+    call(&place, reviewer, "get_brief", &json!({})).unwrap();
+    for tool in NOT_BEFORE.into_iter().chain(["write_design"]) {
+        let refused = call(&place, reviewer, tool, &json!({})).unwrap_err();
+        assert_eq!(refused, "This run has no such tool.", "{tool}");
+    }
+    let clear = json!({ "summary": "It can be built", "gaps": [], "review": "clear" });
+    call(&place, reviewer, "finish_phase", &clear).unwrap();
+    orchard.until_status(&id, REVIEWS, "done");
     refused_build(&orchard);
     orchard.stop();
 }
