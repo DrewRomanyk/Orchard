@@ -2814,7 +2814,9 @@ fn an_agent_whose_plugin_is_missing_needs_the_owner() {
     assert!(lives(&agent));
     shop.host.stop();
 
-    fs::rename(&away, &there).unwrap();
+    // Brought back as Git does it: the same words in files that are new.
+    let copied = Command::new("cp").arg("-R").args([&away, &there]).status();
+    assert!(copied.unwrap().success());
     shop.host = Orchard::start(&shop.place);
     shop.host.until_status(&task, "Implement", "stopped");
     shop.until_clean();
