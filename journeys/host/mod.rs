@@ -208,7 +208,10 @@ impl OwnerDesk for Desk {
             new.request_id.as_str()
         ));
         let project_id = "p-1".into();
-        Ok(Begun { project_id })
+        Ok(Begun {
+            project_id,
+            initiative_id: None,
+        })
     }
 
     async fn link_artifact(&self, owner: &str, new: LinkArtifact) -> Reply<Artifact> {

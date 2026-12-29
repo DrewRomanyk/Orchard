@@ -1,3 +1,4 @@
+// Guards room, leaves, data: a program ends with its run, also if the Host is killed, and its token is private
 //! Real processes and real kills. The program that plays the Host is this test file itself,
 //! started again with a role, so that it can be killed at each point.
 #![cfg_attr(on_a_mac_too, doc = "Processes are found and ended in another way")]

@@ -1,3 +1,4 @@
+// Guards tap: no other decision moves under the finger
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Mock } from "../../mock/server.ts";

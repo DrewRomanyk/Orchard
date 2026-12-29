@@ -1,5 +1,9 @@
 [
   {
     "projectId": "project-1"
+  },
+  {
+    "initiativeId": "i-1",
+    "projectId": "project-1"
   }
 ]

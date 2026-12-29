@@ -1,3 +1,4 @@
+// Guards nothing
 // node --test scripts/budget.test.mjs
 // What finds time in a quick check, with times that are made up. check.test.mjs has what check.mjs makes of it.
 import assert from "node:assert/strict";

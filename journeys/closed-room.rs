@@ -1,3 +1,4 @@
+// Guards room, rights, data: a program in a room finds no way to the Host, and only one session has its tools
 //! A program in a closed room works with Orchard's tools through the real `orchard mcp`, against a
 //! real Host, and looks for a way to anything else of that Host. This test starts the
 //! room itself, and `run-in-a-room` has whole runs. What is behind the Host is a stand-in.

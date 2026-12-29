@@ -1,3 +1,4 @@
+// Guards rights, tap, data: one tap sends one request and keeps its ID, and nothing that the owner wrote stays after they signed out
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Host, together, type Read } from "../../src/api/host.ts";
@@ -1431,6 +1432,29 @@ test("a word about a sign-out takes what is older, however many sessions lie bet
   assert.deepEqual([keptIn(() => shared).read({ owner: "Drew", demo: false }).get("new task")?.value, there.draft("note"), there.draft("answer q-2")], ["Newer.", undefined, undefined]);
   over(false);
   await settled();
+});
+
+test("words for a new initiative are kept, sent and taken away as those for a task", async () => {
+  const { hosts: [here, there], shared, another, hear } = await twoWindows();
+  const write = (host: Host, goal: string) => {
+    host.setDraft("new initiative start", { name: goal });
+    host.setDraft("new initiative", { goal });
+  };
+  write(here, "Calm nights");
+  write(there, "Fewer bells");
+  assert.deepEqual([here.hasDrafts(), there.hasDrafts(), shared.all.size], [false, true, 2]);
+  here.setDraft(toldOf("new initiative"), { project: "prj-1", told: { text: "Calm nights" } });
+  const later = another();
+  await later.open();
+  await settled();
+  assert.deepEqual(later.draft("new initiative"), { goal: "Calm nights" });
+  sentAway(later, "new initiative", toldOf("new initiative"));
+  assert.equal(shared.all.size, 0);
+  write(there, "Fewer bells");
+  assert.deepEqual([there.hasDrafts(), shared.all.size], [false, 2]);
+  await here.signOut();
+  hear();
+  assert.deepEqual([there.stillHas(), shared.all.size], [false, 0]);
 });
 
 test("coming back to a new task brings nothing back that another window threw away", async () => {

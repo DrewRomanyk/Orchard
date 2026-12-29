@@ -1,7 +1,7 @@
 /**
- * What the owner wrote for a new task, and where it is for, or began to answer to a worker. The Host does not know it yet,
- * so it outlives the page in the browser. It is in this storage as the page's half of the sign-in is (`key.ts`), and goes
- * when the owner signs out.
+ * What the owner wrote for a new task or initiative, and where it is for, or began to answer to a worker. The Host does not
+ * know it yet, so it outlives the page in the browser. It is in this storage as the page's half of the sign-in is
+ * (`key.ts`), and goes when the owner signs out.
  */
 export interface Kept {
   /** All that this owner left, without what the page `has` already. What another one left goes. */
@@ -35,6 +35,12 @@ export const startOf = (key: string): string => `${key} start`;
 /** The words that this was chosen for, or that this tap sent. */
 export const wordsOf = (key: string): string => key.replace(/ (in|start|sent|begun)$/, "");
 export const isTap = (key: string): boolean => / (sent|begun)$/.test(key);
+
+/** What the owner says about an initiative that they want. */
+export const NEW_INITIATIVE = "new initiative";
+
+/** Whether the owner writes this for something new. */
+export const isWish = (key: string): boolean => key.startsWith(NEW_TASK) || key.startsWith(NEW_INITIATIVE);
 
 /** What the names of the answers to workers begin with. */
 export const ANSWER = "answer ";

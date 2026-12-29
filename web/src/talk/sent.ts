@@ -1,7 +1,7 @@
 import type { Host } from "../api/host.ts";
 import { startOf } from "../api/kept.ts";
 
-// What a tap took of the owner's words for a new task, until its end is known. Every window has these in the same place, so
+// What a tap took of the owner's words for a new task or initiative, until its end is known. Every window has these in the same place, so
 // beside the tap of one window the words of another can stand, and they were not sent.
 
 export { startOf };

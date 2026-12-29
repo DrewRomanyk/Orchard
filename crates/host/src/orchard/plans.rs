@@ -36,6 +36,15 @@ fn at_most<'a>(what: &str, text: &'a str, most: usize) -> Reply<&'a str> {
     }
 }
 
+/// Of an initiative that is made together with a message to the Lead.
+pub fn new_aim<'a>(new: &'a Option<NewAim>, there: &Option<String>) -> Reply<Option<Aim<'a>>> {
+    match new {
+        Some(_) if there.is_some() => Err(invalid("Name an initiative, or a new one. Not both.")),
+        Some(new) => aim(&new.name, &new.goal, &new.reached_when, &new.wanted_by).map(Some),
+        None => Ok(None),
+    }
+}
+
 pub fn aim<'a>(
     name: &'a str,
     goal: &'a str,

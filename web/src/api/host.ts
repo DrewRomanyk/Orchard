@@ -1,5 +1,5 @@
 import { eventReader } from "./events.ts";
-import { ANSWER, isTap, keptNowhere, NEW_TASK, startOf, WISH_IN, wordsOf, type Kept, type Whose, type Written } from "./kept.ts";
+import { ANSWER, isTap, isWish, keptNowhere, startOf, WISH_IN, wordsOf, type Kept, type Whose, type Written } from "./kept.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
 import type { Command, LogLine, Refusal, Session } from "./types.ts";
@@ -222,7 +222,8 @@ export class Host {
 
   /**
    * Text the owner is still writing. It survives refusals, new answers and a session that ended by itself. What is for a new
-   * task or answers a worker also survives the page, see `kept.ts`. It goes when the owner signs out, or when somebody else signs in.
+   * task or initiative, or answers a worker, also survives the page, see `kept.ts`. It goes when the owner signs out, or when
+   * somebody else signs in.
    */
   draft<T>(key: string): T | undefined {
     return this.#drafts.get(key)?.value as T | undefined;
@@ -268,7 +269,7 @@ export class Host {
     return one !== undefined && other !== undefined && one.mark === other.mark;
   }
 
-  #keptAt = (key: string): Kept | undefined => (key.startsWith(NEW_TASK) ? this.#words : key.startsWith(ANSWER) ? this.#answers : undefined);
+  #keptAt = (key: string): Kept | undefined => (isWish(key) ? this.#words : key.startsWith(ANSWER) ? this.#answers : undefined);
 
   /** Another window changed what the browser keeps, so what this one says about that may be wrong now. */
   keptChanged = (): void => this.#tell();
@@ -524,6 +525,7 @@ export class Host {
    */
   recall(at: string, sent: object, requestId: string): void {
     this.#unsure.set(at, { body: JSON.stringify(sent), requestId, sent });
+    this.#tell();
   }
 
   /** What was sent with that change. Only the very same goes out with the ID that it had, and anything else is another change. */

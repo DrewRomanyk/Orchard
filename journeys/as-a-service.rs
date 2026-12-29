@@ -1,3 +1,4 @@
+// Guards data, room: a crash leaves no program behind and loses no work
 //! Orchard as systemd runs it on Linux, with the lines of docs/orchard.service. It crashes, stops
 //! and starts again while a worker, what that worker left and a check run. Then nothing of them
 //! may stay, and a program that the owner started meanwhile may not hold up the next worker.
