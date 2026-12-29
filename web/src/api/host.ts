@@ -228,6 +228,16 @@ export class Host {
     return this.#drafts.get(key) as T | undefined;
   }
 
+  /**
+   * The same as the browser keeps it now. Another window can have written there since this page was loaded. What this page
+   * could not write there is only here, and what stands there is older.
+   */
+  keptDraft<T>(key: string): T | undefined {
+    const [here, whose] = [this.draft<T>(key), this.#whose];
+    if (!whose || !isWish(key) || here !== undefined && !this.#lasting.has(key)) return here;
+    return this.#words.read(whose).get(key) as T | undefined ?? here;
+  }
+
   setDraft(key: string, value: unknown): void {
     const was = this.#drafts.get(key);
     if (value === undefined) this.#drafts.delete(key);

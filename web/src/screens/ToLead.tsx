@@ -3,7 +3,7 @@ import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Agent, BeginWithLead, Begun, LeadMessage, Project, WriteToLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { DRAFT_GONE, DraftChip, Composer, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, putAway, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
+import { beside, DRAFT_GONE, DraftChip, Composer, giveBack, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, putAway, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
 import { isWaiting } from "../talk/steps.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
@@ -79,7 +79,7 @@ export function moveWords(host: ReturnType<typeof useHost>, from: string, to: st
 }
 export function addWords(host: ReturnType<typeof useHost>, to: string, words: string): void {
   const there = host.draft<string>(to) ?? "";
-  if (words.trim() && !there.includes(words.trim())) host.setDraft(to, there.trim() ? `${there.trimEnd()}\n\n${words}` : words);
+  if (words.trim() && !there.includes(words.trim())) host.setDraft(to, beside(there, words));
 }
 
 /**
@@ -87,7 +87,8 @@ export function addWords(host: ReturnType<typeof useHost>, to: string, words: st
  * the next tap is refused, and does not make a second one beside it.
  */
 function letGo(host: ReturnType<typeof useHost>, key: string): void {
-  const project = host.draft<Tapped>(tappedOf(key))?.body.project;
+  const body = host.draft<Tapped>(tappedOf(key))?.body, project = body?.project;
+  giveBack(host, key, body);
   if (project) host.setDraft(startOf(key), { ...host.draft<Start>(startOf(key)), name: project.name, folder: project.folder });
   host.setDraft(tappedOf(key), undefined);
 }
@@ -153,9 +154,17 @@ function HasLead({ project, label, without, written, quiet = false, next, back, 
   const field = { id, label, placeholder: label, written };
   // Before what was said is here, nobody knows what the Lead gets with it.
   const account = talk && accounts?.find((one) => one.id === lead.accountId);
+  // As in `Composer`, which has nothing to stand below here.
+  const letsGo = () => {
+    host.forget(sentAt({ talk: paths.read.leadTalk(project.id) }, written.key, begins));
+    giveBack(host, written.key, written.told);
+    written.tell(undefined);
+    focusOn(id);
+    if (written.told?.about) back?.(written.told.about);
+  };
   if (!talk && said.refusal) return (
     <Hands to={id}>
-      <Words {...field} busy={false} tap={nothing} tools={tools}>{null}</Words>
+      <Words {...field} busy={false} tap={nothing} tools={tools} undo={letsGo}>{null}</Words>
       <Wait of={said} what="what you and the Lead wrote">{() => null}</Wait>
     </Hands>
   );
@@ -212,21 +221,25 @@ function useLeftOver(project: Project | undefined, { key, told, tell }: Written,
     putAway(host, key, told?.text);
     host.setDraft(startOf(key), undefined);
   };
+  const free = () => {
+    giveBack(host, key, told);
+    tell(undefined);
+  };
   useEffect(() => {
     if (!told || !known) return;
     const arrived = said.findLast((one) => one.from === "owner" && one.n > told.newest && isWhatWasSent(one, told));
     if (arrived) { done(); next(id!, madeFor(arrived)); }
-    else if (told.requestId === undefined) tell(undefined);
+    else if (told.requestId === undefined) free();
   }, [host, key, told, known, said]);
   if (!told) return undefined;
   const { requestId, ...sent } = told;
   return {
     change: { ...change, busy },
-    undo: () => { host.forget(at); tell(undefined); },
+    undo: () => { host.forget(at); free(); },
     again: requestId === undefined ? undefined : () => {
       host.recall(at, sent, requestId);
       void change.send<LeadMessage[], WriteToLead>(to, sent, {
-        say: "Your words are with the project", at, again: true, refused: () => tell(undefined), done,
+        say: "Your words are with the project", at, again: true, refused: free, done,
         next: (now) => next(id!, madeFor(now.findLast((one) => one.from === "owner" && one.n > sent.newest && one.text === sent.text))),
       });
     },
@@ -308,7 +321,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
       say: fresh ? "The project is there, and its Lead has started with your words" : begins ? "The initiative is there. The Lead has started with your words" : "The Lead has started and gets your words", at,
       // Whatever became of the page, nothing of this is left to send.
       done: () => gone(host, key, sent),
-      refused: () => tell(undefined),
+      refused: () => { giveBack(host, key, sent.body); tell(undefined); },
       again: tapped !== undefined,
       next: ({ projectId, initiativeId }) => next(projectId, initiativeId),
     });
