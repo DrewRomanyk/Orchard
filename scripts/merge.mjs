@@ -17,6 +17,8 @@
 // until the same reader says "nothing open" of that commit or a later one. So does every other comment of somebody who may write here,
 // because it may say no in words that no script knows. One that says nothing against the merge begins with "Answer".
 //
+// The Mac's part goes on counting like a review, unless somebody pushed over the branch. Then it has to be of the last commit.
+//
 // It judges by the scripts of main, so run it in a copy that stands there. docs/decisions/005-join.md has the reasons.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -130,11 +132,26 @@ function* onlyMerged(head) {
   }
 }
 const isOnlyMerged = (commit, head) => onlyMerged(head).some(at => at === commit);
-/** What a Mac last said of the change, and at which commit. A later no is never passed over for an earlier yes. */
-function macsLast(head) {
+const TAKEN_OUT = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){timelineItems(first:1,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT,HEAD_REF_DELETED_EVENT]){nodes{__typename}}}}}";
+/** Whether every commit that this pull request ever had is still in it. If GitHub does not say so, that is a no. */
+function hasAllItHad(number) {
+  try {
+    return JSON.parse(gh("api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", `number=${number}`, "-f", `query=${TAKEN_OUT}`)).data.repository.pullRequest.timelineItems.nodes.length === 0;
+  } catch {
+    return false;
+  }
+}
+/**
+ * What a Mac last said of the change, and at which commit. A later no is never passed over for an earlier yes. It could stand at a commit
+ * that somebody took out of the branch, for example to merge `main` again. Then only the last commit counts.
+ */
+function macsLast(number, head) {
   for (const at of onlyMerged(head)) {
-    const found = statusesOf(at).find(one => one.context === "Mac" && one.state !== "pending");
+    if (at !== head && !hasAllItHad(number)) return undefined;
+    const all = statusesOf(at), found = all.find(one => one.context === "Mac" && one.state !== "pending");
     if (found) return { ...found, at };
+    // There may be more than GitHub gives at once, and a no among them.
+    if (all.length >= 100) return undefined;
   }
 }
 
@@ -196,7 +213,7 @@ function merge(number, flag, how) {
   const review = its.findLast(one => isBefore(one.commit, head) && isOnlyMerged(one.commit, head));
   if (!review) refuse(`The last ${wanted} of #${number} read ${short(its.at(-1).commit)}, and more than ${TRUNK} came after that. Somebody has to read ${short(head)}.`);
   if (!/^[ *_`]*Strict[*_`]*:[*_` ]*\w/im.test(review.body)) refuse(`The review of #${number} by ${review.by} has no line "Strict: no" or "Strict: data, rights, start", so nobody answered whether it alters what may start, who may do what or how data is kept.`);
-  const mac = areas.includes("start") ? macsLast(head) : undefined;
+  const mac = areas.includes("start") ? macsLast(number, head) : undefined;
   if (areas.includes("start") && !(mac?.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac ? `the Mac's part did not pass at ${short(mac.at)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}. On a Mac: node scripts/merge.mjs mac ${number}`);
 
   const red = redTrunk(), isLate = red?.minutes > PATIENCE;

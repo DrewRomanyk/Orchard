@@ -38,11 +38,15 @@ function gitHub(path) {
   } else if (what.includes("/check-runs?")) answer({ check_runs: now.checks.filter(one => one.sha === sha) });
   else if (group === "api" && what.includes("/statuses/")) now.statuses.unshift({ sha, created_at: new Date().toISOString(), ...fields });
   else if (group === "api" && now.isSilent?.some(one => what.includes(one))) process.exit(1);
-  else if (group === "api" && what.includes("/pulls/")) {
+  else if (what === "graphql") {
+    const one = now.pulls.find(one => args.includes(`number=${one.number}`));
+    if (!/itemTypes:\[HEAD_REF_FORCE_PUSHED_EVENT,HEAD_REF_DELETED_EVENT\]/.test(fields.query)) process.exit(1);
+    answer({ data: { repository: { pullRequest: { timelineItems: { nodes: one.pushedOver ? [{ __typename: "HeadRefForcePushedEvent" }] : [] } } } } });
+  } else if (group === "api" && what.includes("/pulls/")) {
     const one = now.pulls.find(one => what.endsWith(`/pulls/${one.number}`)), here = { id: 7, full_name: "somebody/some" };
     answer({ state: one.state === "OPEN" ? "open" : "closed", user: { login: "somebody" }, ...one.asked, head: { sha: one.headRefOid, repo: here, ...one.asked?.head }, base: { repo: here, ...one.asked?.base } });
   } else if (what.includes("/collaborators/")) answer({ permission: now.may[/collaborators\/(.+)\/permission$/.exec(what)[1]] ?? "none" });
-  else if (group === "api") answer(now.statuses.filter(one => one.sha === sha));
+  else if (group === "api") answer(now.statuses.filter(one => one.sha === sha).slice(0, 100));
   else if (what === "list") answer(now.pulls.filter(one => one.state === "OPEN" && (!args.includes("--base") || one.baseRefName === value("--base"))).map(asked));
   else if (what === "view") answer(asked(now.pulls.find(one => one.number === Number(args[2]))));
   else if (what === "comment") now.said.push(value("--body"));
@@ -415,6 +419,23 @@ test("the Mac's part counts after trunk was merged in without a conflict, and af
   refuses(new RegExp(`the Mac's part did not pass at ${last.slice(0, 7)}: No result`));
   change(now => now.statuses = now.statuses.filter(one => one.context !== "Mac" || one.sha === ran));
   ofMac(last, "pending", "The Mac's part runs");
+  // A no at a commit that somebody took out of the branch would be lost, so there an earlier yes does not count.
+  for (const how of [now => now.pulls[0].pushedOver = true, now => now.isSilent = ["graphql"]]) {
+    const before = hub();
+    change(how);
+    refuses(none);
+    ofMac(last, "failure", "Failed: Rust: the Mac's part");
+    refuses(/the Mac's part did not pass at/);
+    ofMac(last, "success", PASSED);
+    assert.doesNotMatch(works("merge", "1"), /only trunk came after that/);
+    write(join(root, "hub.json"), JSON.stringify(before));
+  }
+  // GitHub gives a hundred at once, and a no may stand behind them.
+  const few = hub();
+  ofMac(last, "failure", "Failed: Rust: the Mac's part");
+  change(now => now.statuses.unshift(...Array.from({ length: 99 }, () => ({ sha: last, context: "Other", state: "success", description: "", created_at: ago(0) })), now.statuses.find(one => one.sha === last && one.context === "Linux")));
+  refuses(none);
+  write(join(root, "hub.json"), JSON.stringify(few));
   // A conflict that somebody solved needs a new one, whatever they made of it.
   const against = trunk({ "shared.txt": "theirs\n" });
   for (const solved of ["mine\n", "theirs\n", "both\n"]) {
