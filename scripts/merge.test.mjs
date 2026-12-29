@@ -676,7 +676,7 @@ test("a Mac's part that somebody stops has no result, also on a Mac", async () =
 });
 
 test("each test here that plays the Mac's part runs on a Mac too", () => {
-  const all = readFileSync(fileURLToPath(import.meta.url), "utf8").split(/^(?=test\()/m).slice(1).filter(text => /["]mac["]/.test(text.replace(/^.*\n/, "")));
+  const all = readFileSync(fileURLToPath(import.meta.url), "utf8").split(/^(?=test\()/m).slice(1).filter(text => /["]mac["]/.test(text.replace(/^test\(".*?", /, "")));
   const without = all.map(text => /^test\("(.*?)", /.exec(text)[1]).filter(name => !ALSO_ON_A_MAC.test(name));
   assert(all.length > 5);
   assert.deepEqual(without, ["only a Mac runs that part"], "and that one is only for Linux");
@@ -697,7 +697,7 @@ test("what GitHub's check of trunk left there gets its issue", () => {
   assert.match(run().error, /^Usage: /);
 });
 
-test("it asks GitHub over HTTPS, also in a copy that was made over SSH", () => {
+test("it asks GitHub over HTTPS, also in a copy that was made over SSH, also on a Mac", () => {
   for (const url of ["git@github.com:somebody/some.git", "ssh://git@github.com/somebody/some.git"]) {
     git("config", "remote.origin.url", url);
     // Nobody listens there, so nothing leaves this computer.
