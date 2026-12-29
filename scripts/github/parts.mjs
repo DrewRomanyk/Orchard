@@ -21,8 +21,11 @@ import { saysNoTest } from "../what-ran.mjs";
 import { choose, judge } from "./checks.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-/** Seconds of tests that one job takes, and how many jobs a kind may have, because all pull requests share 20 of them. */
-export const DIVIDED = { rust: { seconds: 1000, most: 6 }, pages: { seconds: 700, most: 3 }, host: { seconds: 600, most: 2 } };
+/**
+ * Seconds of tests that one job takes, and how many jobs a kind may have. All pull requests share 20 jobs, and each spends a minute on
+ * its tools. One check has at most 10 of these at once, so those of two checks fit. The short jobs beside them can still wait.
+ */
+export const DIVIDED = { rust: { seconds: 1500, most: 5 }, pages: { seconds: 700, most: 3 }, host: { seconds: 1000, most: 2 } };
 
 /** The parts that a plan of check.mjs needs, those behind the build by themselves. */
 export function partsOf({ steps }) {
@@ -172,10 +175,15 @@ async function run(part) {
   process.exitCode = await check("--verbose", "--part", sayPart(readPart(part)), "--tell", path(TOLD, `${part.replaceAll(/\W/g, "-")}.json`));
 }
 
+/** All that `pnpm built` makes. A part with a real Host builds none of it, and serves both. */
+export const PAGE = ["web/dist", "web/.components"];
 function pack() {
+  // A check that opens no page has neither.
+  const made = PAGE.filter(one => existsSync(path(root, one))), missing = PAGE.filter(one => !made.includes(one));
+  if (made.length > 0 && missing.length > 0) throw new Error(`The page was built, but ${missing.join(" and ")} is not there.`);
   mkdirSync(path(PACKED, ".."), { recursive: true });
   const { files } = JSON.parse(readFileSync(BUILT, "utf8")), list = path(temporary, "files");
-  writeFileSync(list, [...files, "target/check/built.json", "web/dist"].join("\n"));
+  writeFileSync(list, [...files, "target/check/built.json", ...made].join("\n"));
   execFileSync("sh", ["-c", 'tar -c -T "$1" | zstd -T0 -3 -q -f -o "$2"', "sh", list, PACKED], { cwd: root, stdio: "inherit" });
 }
 
