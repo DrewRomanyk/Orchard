@@ -56,7 +56,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` `asks` |
 | `POST /api/projects/:id/lead/stop` | `generation` | |
 | `POST /api/projects/:id/lead/refresh` | `generation` `working` `newest` `mark` | |
-| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` `mark` `about` | `text`, `thread` with the last message of it on screen, `draft` of a connected tool, which still has to wait, `initiative` that the wish is for, which has to be an open one of this project, or `newInitiative`, which the same tap makes for it, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
+| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` `mark` `about` | `text`, `thread` with the last message of it on screen, `draft` of a connected tool, which still has to wait, `initiative` that the wish is for, which has to be an open one of this project, or `newInitiative`, which the same tap makes for it, `interrupt`, which only ends an agent that was at work on screen and still is, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
 | `POST /api/beginnings` | `accountId` `signedIn` `pause`, and that a project named by `projectId` has no Lead | `projectId`, or `project` with the name and the folder of a new one. `text` `thread` `draft` `initiative` as above, `newInitiative` and `asks` |
 | `POST /api/projects/:id/lead/messages/change` | `message` `was` | `text` |
 | `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` `optional` | `tries`, `leaves` for the tasks left out of the list that is compared already, and `starts`, which also carries the tool of each account on screen and who was signed in |
@@ -73,7 +73,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/continue` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` `pause` `pace` | `accountId` `asks` |
 | `POST /api/phases/:id/stop` | `generation` | |
 | `POST /api/phases/:id/ask-at-limit` | `generation` | |
-| `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
+| `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text`, and `interrupt`, which only ends an agent that was at work on screen and still is |
 | `POST /api/phases/:id/notes/change` | `message` `was` `publication` | `text` |
 | `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `continues` `sends` | `decision` `despiteChecks` `note` |
 | `POST /api/phases/:id/result/take` | `resultId` | |
@@ -86,7 +86,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/requests/:id/answer` | `version` `publication` `generation` `working` `outdates` `continues` `more` | `wording` `responseId` `note` |
 | `POST /api/requests/:id/take` | `version` | |
 | `POST /api/requests/:id/ask-lead` | `version` `accountId` `signedIn` `generation` `working` `waiting` | `pause`, which is compared only if the Lead was not at work |
-| `POST /api/accounts/:id/budget` | `was` | `budget` |
+| `POST /api/accounts/:id/budget` | `was` `starts` | `budget` |
 | `POST /api/accounts/:id/starts` | `byUse` | `starts` |
 | `POST /api/accounts/:id/at-limit` | `number` `holds`, and in `then` who is signed in to the account and to the one that goes on | the rest of `then` |
 | `POST /api/accounts/:id/favorite` | | `model` `isFavorite` |
@@ -115,7 +115,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/links/:id/unlink` | `number` | |
 | `POST /api/links/:id/news` | | `news`, each by its ID, and what is left out goes on waiting. `send` |
 | `POST /api/threads` | `signedIn` `git` `commit` | `text` `accountId` `asks` `folder` |
-| `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks`, and `signedIn`, which is compared only if no agent was at work |
+| `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks`, `interrupt`, which only ends an agent that was at work on screen and still is, and `signedIn`, which is compared only if no agent was at work |
 | `POST /api/threads/:id/messages/change` | `message` `was` | `text` |
 | `POST /api/threads/:id/stop` | `generation` | |
 | `POST /api/threads/:id/seen` | | `newest`, which only ever goes up, and `back`, the end of the snooze whose reminder was on screen: the reminder of any other one stays |
