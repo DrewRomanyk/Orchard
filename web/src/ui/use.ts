@@ -192,6 +192,8 @@ export interface Then<T> {
   done?: (value: T) => void;
   /** Orchard said no, so nothing happened. It is not called while nobody knows. */
   refused?: (why: Refusal) => void;
+  /** The very same went out before, and nobody knows the end of that. Being signed out says nothing about it, only that nobody looked at this one. */
+  again?: boolean;
   /** What happens next, and what to focus. Only if the owner is still where they tapped. */
   next?: (value: T) => void;
   /** Of several, the first that is there. A function gets the answer. */
@@ -236,7 +238,7 @@ export function useChange(near = FRAME, keep = false): Change {
       if (stayed) then.next?.(outcome.value);
       if (stayed && then.focus && !writesElsewhere(had)) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus, host);
     }
-    if (outcome.kind === "refused") then.refused?.(outcome.refusal);
+    if (outcome.kind === "refused" && !(then.again && outcome.refusal.error === "signed_out")) then.refused?.(outcome.refusal);
     if (outcome.kind === "unknown") told?.("unknown");
     const text = outcome.kind === "refused" ? outcome.refusal.message
       : outcome.kind === "unknown" ? "Orchard did not answer, so it is not known whether this happened. Look at the page once it is back. " +
@@ -262,6 +264,19 @@ export function useSent<B extends Command>(at: string): Omit<B, "requestId"> | u
   const host = useHost();
   const snapshot = () => host.sentTo(at) as Omit<B, "requestId"> | undefined;
   return useSyncExternalStore(host.subscribe, snapshot, snapshot);
+}
+
+/**
+ * What the owner sent there last, from the tap on, also from before this was on the page, and kept once it is known what became of
+ * it. The page can show what a tap did before its answer comes or gets lost, and then this says that it is the owner's own.
+ */
+export function useTapped<B extends Command>(at: string): Omit<B, "requestId"> | undefined {
+  const host = useHost();
+  const snapshot = () => host.tappedAt(at) as Omit<B, "requestId"> | undefined;
+  const now = useSyncExternalStore(host.subscribe, snapshot, snapshot);
+  const [last, keep] = useState(now);
+  if (now && now !== last) keep(now);
+  return now ?? last;
 }
 
 /** True while a change is on its way, also one that was sent before the owner left this page and came back. */
