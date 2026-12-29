@@ -776,6 +776,7 @@ fn no_host_starts_while_a_guard_of_the_last_one_is_left_and_both_say_so() {
     let refuses = format!("What an earlier Orchard started has still not ended {who}.");
     let said = says.find(&waits).zip(says.find(&refuses));
     assert!(said.is_some_and(|(first, then)| first < then), "{says}");
+    assert!(says.contains("so only you can"), "{says}");
     let command = |place: &Place| place.processes(&[]).join("\n").contains("sleep 90");
     assert!(command(&place), "nothing was left, so this proves nothing");
 

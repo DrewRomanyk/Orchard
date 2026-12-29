@@ -87,8 +87,9 @@ impl DataFolder {
         if !ended {
             return Err(refused(format!(
                 "What an earlier Orchard started has still not ended ({}). Orchard uses {} only \
-                 after that, because both could change the same files. Look at what that process \
-                 runs. End that first and then the process, and start again.",
+                 after that, because both could change the same files. Orchard never ends what it \
+                 did not start itself, so only you can. Look at what that process runs. End that \
+                 first and then the process, and start again.",
                 who(&programs),
                 path.display()
             )));
