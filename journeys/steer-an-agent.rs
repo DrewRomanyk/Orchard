@@ -246,7 +246,7 @@ fn a_lead_and_a_thread_hear_the_owner_too() {
         until(path, "in the middle of it");
     }
     let hears = |run: &Value| assert_eq!(run["hears"], json!({}), "{run:#}");
-    hears(&orchard.get(&format!("/api/projects/{project}"))["lead"]["run"]);
+    hears(&orchard.get("/api/projects")[0]["lead"]["run"]);
     hears(&orchard.get(&thread)["run"]);
     let newest = orchard.get(&thread)["newest"].clone();
     for (path, newest) in [(&lead, json!(1)), (&thread, newest)] {
