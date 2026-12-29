@@ -1361,7 +1361,8 @@ pub fn limit_choice(step: Option<LimitStep>, holds: bool) -> LimitChoice {
 pub fn keeps_rest(can: bool) -> KeepsRest {
     KeepsRest {
         percent: can.then_some(20),
-        locked: (!can).then(|| s("Its plugin does not tell Orchard what is left.")),
+        locked: (!can).then(|| s("Its tool does not tell Orchard what is left. So what you approved beforehand starts \
+                 there however little that is.")),
     }
 }
 

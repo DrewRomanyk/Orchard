@@ -1890,7 +1890,7 @@ async fn phase_summaries(
     .bind(task)
     .fetch_all(&mut *tx)
     .await?;
-    let mut steered = steered(&mut *tx, space, task, None).await?;
+    let mut steered = steered(&mut *tx, space, task).await?;
     let mut results = BTreeMap::new();
     for row in &rows {
         let mut result = ResultView::from(row)?;

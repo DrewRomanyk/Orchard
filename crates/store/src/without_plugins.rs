@@ -13,7 +13,9 @@ const THEIRS: &str = "(space,id) IN (SELECT space,account FROM plugin_accounts)"
 /// earlier runs. Its budget ends as with a yes that the owner takes back.
 ///
 /// What they accepted about the end of its runs counted only once the plugin saw nothing of them any
-/// more. Nobody looks now, so it is not asked for any more. See [`crate::Store::accept_end`].
+/// more. Nobody looks now, so it is not asked for any more. Where that was not over yet, the word from
+/// then would give the place away while the agent may work on, so the owner is asked about that run
+/// again. See [`crate::Store::accept_end`].
 pub(crate) async fn end_every_yes(tx: &mut SqliteConnection) -> Result<()> {
     let accounts: Vec<(String, String)> =
         sqlx::query_as("SELECT space,account FROM plugin_accounts ORDER BY space,account")
@@ -41,6 +43,8 @@ pub(crate) async fn end_every_yes(tx: &mut SqliteConnection) -> Result<()> {
             AND (space,lead_account) IN (SELECT space,account FROM plugin_accounts)",
         "UPDATE projects SET agent_account=NULL, agent_model=NULL, agent_effort=NULL
             WHERE (space,agent_account) IN (SELECT space,account FROM plugin_accounts)",
+        "DELETE FROM unproven_ends WHERE (space,phase,generation) IN
+            (SELECT space,phase,generation FROM workers WHERE stopped=0)",
     ] {
         tx.execute(ends).await?;
     }
@@ -81,10 +85,14 @@ mod tests {
                 set_by,set_at)
             VALUES ('s','p',1,'k','a','lead','theirs','{}','','','',1),
                 ('s','q',1,'k','a','lead','own','{}','','','',1);
+        INSERT INTO workers(space,phase,generation,state,automatic,own_logins,stopped)
+            VALUES ('s','open',1,'fenced',0,0,0), ('s','over',1,'fenced',0,0,1);
+        INSERT INTO unproven_ends(space,phase,generation,accepted_at,why)
+            VALUES ('s','open',1,'then',''), ('s','over',1,'then','');
         PRAGMA user_version = 80";
 
     /// What still counts, and for whom.
-    const COUNTS: [(&str, &str); 9] = [
+    const COUNTS: [(&str, &str); 10] = [
         (
             "SELECT id FROM accounts WHERE balanced OR budget<>'not_set'",
             "own",
@@ -112,6 +120,7 @@ mod tests {
             "SELECT lead_account FROM action_rules WHERE ended_at IS NULL",
             "own",
         ),
+        ("SELECT phase FROM unproven_ends", "over"),
     ];
 
     async fn all(data: &mut SqliteConnection, question: &str) -> String {

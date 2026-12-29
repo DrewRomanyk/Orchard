@@ -69,7 +69,7 @@ If the owner [lets the Lead accept results](../../docs/decisions/012-who-decides
 
 - **A yes is refused until this run was given every part.** Agent tools cut a long answer without a word, so no part has more than 20,000 bytes. What the worker says of its own work comes last, under names that say so.
 - A change with more than 60,000 bytes, a file that is not text, and a change that Orchard cannot read go to the owner.
-- `steered` says that somebody also wrote to the agent, or that Orchard cannot tell. Only a run from before version 81 through a plugin can have that. If that turns out after this run began to read, **the first yes is refused with that sentence**, and the next one counts.
+- `steered` says that somebody also wrote to the agent, or that Orchard cannot tell. Only a run from before version 81 through a plugin can have that.
 - A yes counts only if everything that would send the result to the owner is still quiet in the step that stores it. Otherwise nothing is accepted, and the answer says `with: owner` and why. A yes stands. There is no word for accepting despite a check, and none for "no".
 - If the worker should change something, the Lead says `leave_to_owner` with `repair`. The owner finds that text in the field of "Send back" and can change it. Nothing reaches a worker without their tap.
 

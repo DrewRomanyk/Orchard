@@ -3352,7 +3352,11 @@ async fn a_result_says_what_the_plugins_of_its_own_runs_know() -> Result<()> {
         one.end_run(worker, Ending::Failed, "", None).await?;
         is_gone(worker).await
     };
-    let says = async |result: &str| team.two.steered("home", result).await;
+    let says = async |result: &str| -> Result<Option<Steered>> {
+        let results = team.view().await?.summary.phases.into_iter();
+        let mut results = results.filter_map(|phase| phase.result);
+        Ok(results.find(|one| one.id == result).unwrap().steered)
+    };
 
     let worker = team.start(build).await?;
     goes(&worker, "t3").await?;

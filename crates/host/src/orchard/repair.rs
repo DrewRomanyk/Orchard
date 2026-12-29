@@ -158,7 +158,7 @@ impl Orchard {
             };
             Some(Remains::Process(recorded, vec![]))
         });
-        let remains = run.plugin.map(|run| Remains::Plugin(run));
+        let remains = run.plugin.map(Remains::Plugin);
         let remains = remains.or(process);
         let remains = remains.filter(|_| !run.stopped);
         self.forget_wait(&run.worker);

@@ -72,6 +72,18 @@ fn at_work(place: &Place) -> (Orchard, String) {
     (orchard, task)
 }
 
+/// `of-t3`. No Host may be there.
+fn has_an_account_of_a_plugin(place: &Place) {
+    for add in [
+        "INSERT INTO plugins (space, id, folder, name) VALUES ('home', 't3-code', '/gone', 't3-code')",
+        "INSERT INTO accounts (space, id, name, kind) VALUES ('home', 'of-t3', 'Codex there', 'codex')",
+        "INSERT INTO plugin_accounts (space, account, plugin, theirs, pays, reach, shown)
+        VALUES ('home', 'of-t3', 't3-code', 'x', '', '', '')",
+    ] {
+        place.sql(add);
+    }
+}
+
 fn went_back(place: &Place) -> (bool, String) {
     let asked = Command::new(env!("CARGO_BIN_EXE_orchard"))
         .args(["go-back", "--data"])
@@ -203,6 +215,127 @@ fn what_the_owner_accepted_for_a_whole_account_ends_none_of_its_runs() {
     orchard.stop();
 }
 
+/// The last Orchard with plugins kept such a word at the tap, and gave the place away only once the plugin saw
+/// nothing of the agent any more.
+#[test]
+fn a_word_about_a_run_that_was_not_over_yet_is_asked_for_again() {
+    let place = Place::new();
+    let (orchard, task) = at_work(&place);
+    orchard.signal("-KILL");
+    orchard.died();
+    give_to_a_plugin(&place);
+    place.sql(
+        "INSERT INTO unproven_ends (space, phase, generation, accepted_at, why)
+        SELECT space, phase, generation, '2026-12-20T09:00:00.000Z', 'Its start broke off'
+        FROM plugin_runs",
+    );
+    let orchard = Orchard::start(&place);
+    let run = the_left_run(&orchard);
+    soon("told", || {
+        let log = orchard.log_text(phase(&orchard.task(&task), BUILD));
+        (log.contains("Nothing else starts in this task")).then_some(())
+    });
+    assert!(!phase(&orchard.task(&task), BUILD)["handoffBlocked"].is_null());
+
+    looked(&orchard, &run);
+    orchard.until(&task, BUILD, |phase| phase["handoffBlocked"].is_null());
+    assert_eq!(left_runs(&orchard), Vec::<Value>::new());
+    orchard.stop();
+}
+
+/// The next run goes on with the files of the one before. So whoever wrote to that agent had a hand in the
+/// result too, and the owner and the Lead are told.
+#[test]
+fn that_somebody_wrote_to_the_agent_of_a_plugin_stays_with_the_work() {
+    let place = Place::new();
+    place.script("lead", "hang\n");
+    let (orchard, task) = at_work(&place);
+    orchard.signal("-KILL");
+    orchard.died();
+    give_to_a_plugin(&place);
+    place.sql("UPDATE plugin_runs SET steered = 1");
+    let orchard = Orchard::start(&place);
+    looked(&orchard, &the_left_run(&orchard));
+    orchard.until(&task, BUILD, |phase| phase["handoffBlocked"].is_null());
+
+    let project = text(&orchard.get("/api/projects")[0]["id"]).to_owned();
+    orchard.add_lead(&project);
+    let packs = orchard.get("/api/packs");
+    let mut flows =
+        (packs.as_array().unwrap().iter()).flat_map(|pack| pack["workflows"].as_array().unwrap());
+    let shown = flows.find(|one| one["id"] == BUILD_A_CHANGE).unwrap();
+    let phases = shown["phases"].as_array().unwrap().iter().map(|phase| {
+        let is_leads = phase["name"] == BUILD;
+        let who = if is_leads { "lead_when_sure" } else { "owner" };
+        json!({ "phase": phase["name"], "who": who, "needs": [] })
+    });
+    let set = json!({
+        "workflow": BUILD_A_CHANGE, "fingerprint": shown["fingerprint"],
+        "phases": phases.collect::<Vec<_>>(), "leadAccountId": STAND_IN,
+    });
+    orchard.tap(&format!("/api/projects/{project}/accepts"), &set);
+    place.script(
+        "implement",
+        "call get_brief {}\nwrite whole.txt All.\ncall save_progress {\"note\": \"Written\"}\n\
+         call take_messages {}\n\
+         call finish_phase {\"summary\": \"Quiet\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish",
+    );
+    orchard.resume(&task, BUILD);
+    let view = orchard.until(&task, BUILD, |phase| {
+        phase["result"]["offer"]["with"] == "lead"
+    });
+    let result = &phase(&view, BUILD)["result"];
+    let expected = json!({ "word": "yes", "products": ["T3 Code"], "plugins": ["t3-code"] });
+    assert_eq!(result["steered"], expected);
+
+    let lead = "SELECT phase FROM runs JOIN phases ON id = phase WHERE task IS NULL";
+    let lead = soon("at work", || place.rows(lead).pop());
+    let lead = json!({ "id": lead, "run": { "generation": 1 } });
+    call(&place, &lead, "take_messages", &json!({})).unwrap();
+    let part = json!({ "resultId": result["id"], "part": 1 });
+    let read = call(&place, &lead, "read_result", &part).unwrap();
+    let pieces = read["pieces"].as_array().unwrap();
+    let at = pieces.iter().position(|one| one["about"] == "steered");
+    let at = at.expect("it says so before the words of the worker");
+    let says = "Somebody also wrote to this agent in T3 Code.";
+    assert_eq!(pieces[at]["text"], says);
+    assert_eq!(pieces[at + 1]["about"], "workerSays");
+    let yes = json!({ "resultId": result["id"], "answer": "accept", "reason": "It fits." });
+    let done = call(&place, &lead, "answer_result", &yes).unwrap();
+    assert_eq!(done["accepted"], true, "{done:#}");
+    orchard.stop();
+}
+
+/// Its account says who paid, and nothing about the tool that worked.
+#[test]
+fn a_brief_names_no_tool_for_work_that_a_plugin_ran() {
+    let place = Place::new();
+    place.script(
+        "implement",
+        "call get_brief {}\nwrite whole.txt All.\nfinish",
+    );
+    let orchard = Orchard::start(&place);
+    let task = orchard.add_task(&orchard.add_project(&place), "Quiet hours");
+    orchard.start_phase(&task, BUILD);
+    orchard.until_status(&task, BUILD, "result");
+    orchard.accept(&task, BUILD, false);
+    orchard.stop();
+    has_an_account_of_a_plugin(&place);
+    place.sql("UPDATE runs SET account = 'of-t3'");
+
+    place.script("implement", "hang\n");
+    let orchard = Orchard::start(&place);
+    orchard.start_phase(&task, "Verify");
+    let at_work = "SELECT phase FROM runs WHERE process_group IS NOT NULL AND account <> 'of-t3'";
+    let next = soon("at work", || place.rows(at_work).pop());
+    let next = json!({ "id": next, "run": { "generation": 1 } });
+    let brief = call(&place, &next, "get_brief", &json!({})).unwrap();
+    let by = &brief["earlier"][0]["by"];
+    assert_eq!(by["account"], "Codex there");
+    assert_eq!(by["tool"], "Unknown. A plugin ran it.");
+    orchard.stop();
+}
+
 /// The plugin was asked, but never told to start its agent. So there is none to look for.
 #[test]
 fn a_worker_that_its_plugin_never_started_asks_nobody() {
@@ -285,14 +418,7 @@ fn nothing_starts_on_an_account_of_a_plugin_and_no_lead_is_told_of_it() {
     let task = orchard.add_task(&project, "Quiet hours");
     orchard.add_lead(&project);
     orchard.stop();
-    for add in [
-        "INSERT INTO plugins (space, id, folder, name) VALUES ('home', 't3-code', '/gone', 't3-code')",
-        "INSERT INTO accounts (space, id, name, kind) VALUES ('home', 'of-t3', 'Codex there', 'codex')",
-        "INSERT INTO plugin_accounts (space, account, plugin, theirs, pays, reach, shown)
-        VALUES ('home', 'of-t3', 't3-code', 'x', '', '', '')",
-    ] {
-        place.sql(add);
-    }
+    has_an_account_of_a_plugin(&place);
     let orchard = Orchard::start(&place);
     let accounts = orchard.get("/api/accounts");
     let mut accounts = accounts.as_array().unwrap().iter();
