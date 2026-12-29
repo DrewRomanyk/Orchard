@@ -151,7 +151,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 | a repair, after `main` was red for more than an hour | `--repairs "<how>"`, and the commit where the fault began. Nothing else merges then. |
 
 - [`strict.mjs`](../../scripts/strict.mjs) says which files make a change strict. Who sees that one is and the files do not say so puts the line `Strict: rights` into the text of the pull request, then takes the label `check` off and puts it on again.
-- A pull request that has all of another open one in it waits for that one.
+- A pull request that has all of another open one of this repository in it waits for that one.
 - A new file in `crates/` counts as all three, and afterwards by its place in that table.
 - **If your change made `main` red,** you repair it. If that takes long, take the change out of `main` first and bring it again later, with a new review and quick check.
 - **A failed quick check stops the merge,** whoever made the fault. Nothing passes yet because `main` has it too, and a failed test of the areas above never will.
@@ -225,7 +225,7 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 
 | The status `Linux` | Which means |
 |---|---|
-| success | Passed. With `repeated 12 of 40` it found no time to repeat the others, and with `all of data, rights` it ran every test that guards these. It names whether the Mac's part matters for the change, which never runs there. |
+| success | Passed. With `repeated 12 of 40` it found no time to repeat the others, and with `all of data, rights` it ran every test that guards these. It names whether the Mac's part matters for the change, which never runs there. After a change that nothing with tests reads, such as one of documents, it says `0 tests, because this change needs none`. |
 | failure | Failed. `gh run view <run> --log-failed` shows which steps and tests, with the end of each. At `main` it begins with `Red, and real` or `Red by chance only`. |
 | error | No result: replaced or stopped. Neither a pass nor a failure. |
 | open, `So far: …` | It still runs, and says what failed first or that only the repeats are left. |

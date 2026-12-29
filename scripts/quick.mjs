@@ -56,11 +56,15 @@ const ROWS = [
   [/^(kinds|packs)\//, ["kinds"]],
 ];
 
+/** The programs that read a page of `docs`, by themselves or by how the Host has to come back. No other guard is about a page. */
+const READERS = { "docs/decisions/005-join.md": ["sign-in"], "docs/orchard.service": GUARDS.data };
+
 /** The names of those among these programs of Rust tests that guard what the files touch. */
 export function guardsOf(files, isUnknown, programs) {
   const groups = files.flatMap(file => isUnknown(file) ? ALL : /\.md$/.test(file) ? [] : ROWS.find(([pattern]) => pattern.test(file))?.[1] ?? []);
   const guards = [...groups.flatMap(one => GUARDS[one]), ...(files.some(isOfHost) ? EVERY_TIME : [])], placed = [...Object.values(GUARDS).flat(), ...SLOW, ...OTHERS];
-  return guards.length === 0 ? [] : programs.filter(name => guards.includes(name) || !placed.includes(name)).sort();
+  const readers = files.flatMap(file => READERS[file] ?? []);
+  return programs.filter(name => guards.includes(name) || readers.includes(name) || guards.length > 0 && !placed.includes(name)).sort();
 }
 
 /** The files of tests against a real Host: those that changed, and those that run with every change of its code or the store's. */
