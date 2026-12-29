@@ -1,3 +1,4 @@
+// Guards leaves, rights, data: what is sent, that nothing is sent twice, and no token shows
 // Asks the program about a small Slack that remembers what was written. `orchard check-kind` plays the recorded cases, and
 // this has what one record cannot show: what is sent, what is never sent twice, and that a test notices each broken rule.
 import assert from "node:assert/strict";
@@ -411,11 +412,9 @@ const TESTS = {
     for (const action of ["answer", "call"]) assert.match((await act(slack, folder, version, action, { text: "@here ".repeat(2600) })).refused, /^The answer is too long/);
     const { calls, callsEverybody } = await import(join(folder, "words.mjs"));
     for (const part of ["a", "a.", "a-", "a@", "1_", "é", "https:", "@ ", "a.a/"]) {
-      const text = part.repeat(24_000 / part.length);
-      const from = performance.now();
-      calls(text);
-      callsEverybody(text);
-      assert(performance.now() - from < 1000, `${part} takes ${performance.now() - from} ms`);
+      const text = part.repeat(240_000 / part.length);
+      // Only the limit ends the slow patterns below, on a quick computer too. Until then nothing else here gets an answer.
+      assert.doesNotThrow(() => vm.runInNewContext("calls(text); callsEverybody(text)", { calls, callsEverybody, text }, { timeout: 1000 }), part);
     }
     assert.deepEqual(changes(slack), []);
   },

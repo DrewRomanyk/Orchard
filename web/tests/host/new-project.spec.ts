@@ -1,3 +1,4 @@
+// Guards tap, data: one tap makes all of a project or nothing
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

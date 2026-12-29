@@ -300,14 +300,14 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
           {text && (notReady(account) !== undefined || account.limit) && <Stays />}
         </div>
       )}
-      {fresh && <NewHere start={start} set={set} name={name} folder={folder} refusal={start.folder === undefined ? free.refusal?.message : undefined} locked={locked} demo={demo} take={take} />}
+      {fresh && <NewHere field={id} start={start} set={set} name={name} folder={folder} refusal={start.folder === undefined ? free.refusal?.message : undefined} locked={locked} demo={demo} take={take} />}
     </>
   );
 }
 
 /** What the tap makes besides, and how to have it otherwise. */
-function NewHere({ start, set, name, folder, refusal, locked, demo, take }: {
-  start: Start; set: (more: Changes) => void; name: string; folder: string | undefined; refusal: string | undefined; locked: boolean; demo: boolean; take: ((project: string) => void) | undefined;
+function NewHere({ field, start, set, name, folder, refusal, locked, demo, take }: {
+  field: string; start: Start; set: (more: Changes) => void; name: string; folder: string | undefined; refusal: string | undefined; locked: boolean; demo: boolean; take: ((project: string) => void) | undefined;
 }) {
   const named = name.trim() !== "";
   // While the next one is looked for, the last one stays, so that nothing below it jumps.
@@ -345,7 +345,7 @@ function NewHere({ start, set, name, folder, refusal, locked, demo, take }: {
               <p className="quiet" id="new-project-what">Orchard makes it with an empty git repository, and nothing on GitHub. Choose a folder that does not exist yet.</p>
               <input id="new-folder" aria-describedby="new-project-what" value={start.folder} spellCheck={false} autoComplete="off" autoCapitalize="off" onChange={(event) => set({ folder: event.target.value })} />
             </div>
-            <button type="button" className="link touch:min-h-touch" onClick={() => { set({ folder: undefined }); focusOn(WISH); }}>Let Orchard choose the folder</button>
+            <button type="button" className="link touch:min-h-touch" onClick={() => { set({ folder: undefined }); focusOn(field); }}>Let Orchard choose the folder</button>
           </div>
         )}
         <More title="Name an initiative, if you like" open={start.aim !== undefined}>{() => (

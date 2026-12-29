@@ -1,3 +1,4 @@
+// Guards tap, data: a row of a menu takes no tap that was meant for another one, and no answer reads as not sent
 import { audit, choices, dock, doing, expect, more, NOTHING_SENT, presses, tapsBeside, test, UNCLEAR } from "./orchard.ts";
 import type { Locator, Page } from "@playwright/test";
 
@@ -482,7 +483,11 @@ for (const [open, name, path] of [[WAIT, new RegExp(LATE), "waits"], ["Put it in
     await orchard.open("tasks/t-logs");
     const menu = await choices(page, open);
     await row(menu, name).click();
-    await expect(page.getByText(/it is not known whether this happened/)).toBeVisible();
+    // It failed once and nobody knows why. So a failure says whether the tap or the words were lost, and what stood on the page instead.
+    const said = async () => (await page.locator("[role=status], [role=alert]").allInnerTexts()).filter(Boolean).join(" | ");
+    await expect.poll(async () => (orchard.sent().length === 1 ? "sent once" : `sent ${orchard.sent().length} times. The page says: ${await said()}`)).toBe("sent once");
+    await expect.poll(async () => (await page.getByText(/it is not known whether this happened/).isVisible() ? "not known" : `The page says: ${await said()}`)).toBe("not known");
+    expect(orchard.sent()).toHaveLength(1);
     // What the owner chose is there, so there is nothing left to choose.
     await expect(menu).toHaveCount(0);
     await expect(page.getByText("Nothing was sent.")).toHaveCount(0);

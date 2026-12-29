@@ -1,3 +1,4 @@
+// Guards tap, data: a thread starts once, on the account that was read
 import type { Page } from "@playwright/test";
 import { audit, expect, newThings, sidebar, tapRow, test, type Orchard, asksFor, chosen, takes } from "./orchard.ts";
 

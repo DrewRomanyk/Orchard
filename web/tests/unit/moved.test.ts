@@ -1,3 +1,4 @@
+// Guards tap: a button that the page moved takes no tap
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test, type TestContext } from "node:test";
 import type { ViteDevServer } from "vite";

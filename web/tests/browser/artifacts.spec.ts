@@ -1,3 +1,4 @@
+// Guards tap, rights, leaves, data: an action outside needs a tap on what was shown, and no words are lost
 import type { Locator, Page } from "@playwright/test";
 import { audit, beside, doing as besideTask, expect, more, NOTHING_SENT, part, presses, rested, test } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
@@ -1076,10 +1077,11 @@ test("a yes to an update is for the owner's own words beside it too, and the pag
   delete pull.agreedAt;
   pull.changed = ["main.mjs"];
   artifacts.changed(artifacts.get("art-pull"));
-  const now = page.getByRole("region", { name: "What is different for you now" });
-  await expect(now).toContainText("Line 1, defaults, actions, run_ci: The kind has no action `comment` any more.");
+  // The open file has a part of the same name, but no yes beside it.
+  const asks = page.getByRole("article", { name: /Its files changed/ });
+  await expect(asks.getByRole("region", { name: "What is different for you now" })).toContainText("Line 1, defaults, actions, run_ci: The kind has no action `comment` any more.");
   await page.getByRole("button", { name: "Let Orchard run “Pull request”" }).click();
-  await expect(page.getByRole("article", { name: /Its files changed/ })).toBeHidden();
+  await expect(asks).toBeHidden();
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/kinds/orchard%2Fpull-request/agree", body: { shown: pull.shown, override: pull.override.number } });
 });
 
@@ -1225,6 +1227,40 @@ test("a section opens also if the page moves its heading away while the owner pr
   await expect(section).toHaveAttribute("open");
 });
 
+test("a section opens also if the page pushes a panel to where the owner presses its heading", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 1800 });
+  await orchard.open(FLAG);
+  const panel = page.locator('iframe[title="Panel by orchard/flag-file"][data-shown]');
+  await expect(panel).toBeAttached();
+  const heading = page.locator("summary", { hasText: /^All actions and permissions/ });
+  const section = page.locator("details", { has: heading });
+  const { x, y, height } = (await heading.boundingBox())!;
+  const at = { x: x + 40, y: y + height / 2 };
+  const under = () => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, at);
+  const lift = await presses(page, at);
+  orchard.mock.artifacts.get("art-flag").title = "A flag with a name that takes several lines and even more of them, so that it is long enough also here";
+  orchard.mock.changed(["t-pays"], ["prj-orchard"], [], ["art-flag"]);
+  /** Whether the press is on it by now, whatever the browser would give a tap to. */
+  const isOn = async (one: Locator) => { const box = (await one.boundingBox())!; return at.y > box.y && at.y < box.y + box.height; };
+  await expect.poll(async () => [await isOn(panel), await isOn(heading)], "the panel lies there, and the heading no longer").toEqual([true, false]);
+  await lift();
+  await expect(section).toHaveAttribute("open");
+  // From then on the panel takes its own taps again, however a press ends.
+  expect(await under()).toBe("IFRAME");
+  for (const [how, ends] of Object.entries({
+    "without a click": () => dispatchEvent(new PointerEvent("pointerup")),
+    "as the browser takes it over": () => dispatchEvent(new PointerEvent("pointercancel")),
+    "outside of the window": () => dispatchEvent(new PointerEvent("pointermove", { buttons: 0 })),
+  })) {
+    await heading.dispatchEvent("pointerdown");
+    expect(await under(), "while it is pressed").not.toBe("IFRAME");
+    await page.evaluate(() => dispatchEvent(new PointerEvent("pointermove", { buttons: 1 })));
+    expect(await under(), "while it moves").not.toBe("IFRAME");
+    await page.evaluate(ends);
+    await expect.poll(under, how).toBe("IFRAME");
+  }
+});
+
 test("a press on the heading of a section counts once, and only while the owner can mean that heading", async ({ page, orchard }) => {
   await orchard.open(FLAG);
   await expect(page.locator('iframe[title="Panel by orchard/flag-file"][data-shown]')).toBeAttached();
@@ -1253,19 +1289,16 @@ test("a press on the heading of a section counts once, and only while the owner 
   await heading.click();
   await expect(section).not.toHaveAttribute("open");
 
-  // Of the frame of a panel, which is a page elsewhere, this one hears only what a finger does.
-  for (const over of ["a", "button", "summary", "input", "select", "textarea", "label", "menuitemradio", "option", "tab", "switch", ...(test.info().project.name === "phone" ? ["iframe"] : [])]) {
+  for (const over of ["a", "button", "summary", "input", "select", "textarea", "label", "menuitemradio", "option", "tab", "switch"]) {
     await press(heading, async ({ x, y }) => {
       await moves(true);
       await page.evaluate(({ x, y, over }) => {
         const role = /^(menu|option|tab|switch)/.test(over);
-        const panel = document.querySelector('iframe[title="Panel by orchard/flag-file"]')!;
-        const el = document.body.appendChild(over === "iframe" ? panel.cloneNode() as HTMLElement : document.createElement(role ? "div" : over));
+        const el = document.body.appendChild(document.createElement(role ? "div" : over));
         if (role) el.role = over;
         if (over === "a") el.setAttribute("href", "#/tasks/t-pays?panel=artifact.t-pays.art-flag");
         Object.assign(el.style, { position: "fixed", zIndex: "99", left: `${x - 10}px`, top: `${y - 10}px`, width: "20px", height: "20px" });
         el.id = "over";
-        if (over === "iframe") return new Promise<void>((done) => el.addEventListener("load", () => setTimeout(done), { once: true }));
       }, { x, y, over });
     });
     await expect(section, `${over} takes the tap itself`).not.toHaveAttribute("open");

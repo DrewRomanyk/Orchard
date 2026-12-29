@@ -40,9 +40,9 @@ export interface Status {
    * loaded again. Actions are off meanwhile and are never kept for later.
    */
   online: boolean;
-  /** When the Host last answered. */
+  /** When the Host last answered, once everything on screen was loaded. */
   heardAt?: Date;
-  /** When the page last found that it cannot reach the Host. */
+  /** When the page last found that it cannot reach the Host. Without it, a page that is not online only loads for the first time. */
   failedAt?: Date;
   /**
    * This page is older than its session, and waits with loading again because the owner is writing something. Or the
@@ -269,16 +269,16 @@ export class Host {
     for (let tries = 0; ; tries++) {
       try {
         this.#key = this.#keep.read();
-        const answer = await this.#ask("GET", "/api/session");
-        if (answer.ok) {
-          const session = (await answer.json()) as Session;
-          if (session.signedIn) {
-            // First, because a page that loads again takes its key and every request with it.
-            this.#enter((code && await this.#spend(code)) || session);
-            return { kind: "done", value: session };
-          }
-        } else if (answer.status !== 401) {
-          throw new Error("No session answer");
+        const session = await this.#inTime(async (signal) => {
+          const answer = await this.#ask("GET", "/api/session", undefined, signal);
+          if (answer.ok) return (await answer.json()) as Session;
+          if (answer.status !== 401) throw new Error("No session answer");
+          return undefined;
+        });
+        if (session?.signedIn) {
+          // First, because a page that loads again takes its key and every request with it.
+          this.#enter((code && await this.#spend(code)) || session);
+          return { kind: "done", value: session };
         }
         this.#keep.drop(this.#key);
         this.#key = undefined;
@@ -289,6 +289,17 @@ export class Host {
         this.#set({ phase: { kind: "unreachable" }, online: false });
         await this.#wait(pause(tries));
       }
+    }
+  }
+
+  /** Asks about a session. No event stream is there yet that would notice a Host that takes the question and stays silent. */
+  async #inTime<T>(ask: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const patience = new AbortController();
+    const timer = setTimeout(() => patience.abort(), this.#silence);
+    try {
+      return await ask(AbortSignal.any([this.#life.signal, patience.signal]));
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -306,9 +317,11 @@ export class Host {
   /** Gives the new session if the one here had ended without this page knowing. */
   async #spend(code: string): Promise<Session | undefined> {
     try {
-      const answer = await this.#ask("POST", "/api/session", { code });
-      const session = answer.ok ? (await answer.json()) as Session : undefined;
-      return session?.pageKey === undefined ? undefined : session;
+      return await this.#inTime(async (signal) => {
+        const answer = await this.#ask("POST", "/api/session", { code }, signal);
+        const session = answer.ok ? (await answer.json()) as Session : undefined;
+        return session?.pageKey === undefined ? undefined : session;
+      });
     } catch {
       return undefined;
     }
@@ -329,9 +342,11 @@ export class Host {
       return { kind: "refused", refusal };
     };
     try {
-      const answer = await this.#ask("POST", "/api/session", { code });
-      if (!answer.ok) return refused(await refusalOf(answer));
-      const session = (await answer.json()) as Session;
+      const session = await this.#inTime(async (signal) => {
+        const answer = await this.#ask("POST", "/api/session", { code }, signal);
+        return answer.ok ? (await answer.json()) as Session : refusalOf(answer);
+      });
+      if ("error" in session) return refused(session);
       if (!session.signedIn) return refused({ error: "signed_out", message: "That code did not work." });
       this.#enter(session);
       this.#tabs?.postMessage("began");
@@ -778,18 +793,30 @@ export class Host {
         opened = true;
         failures = 0;
         heard();
-        if (!(await Promise.race([this.#renewAll(), lost]))) throw new Error("Not everything was loaded");
-        if (life !== this.#life) return;
-        this.#set({ ...this.#status, online: true });
         const read = eventReader();
-        const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
-        for (let part; !(part = await Promise.race([reader.read(), lost])).done; ) {
-          if (life !== this.#life) return;
-          const events = read(part.value).filter((event) => event.name !== "ping");
+        const take = (text: string) => {
+          const events = read(text).filter((event) => event.name !== "ping");
           for (const event of events) if (event.id !== undefined) cursor = event.id;
           heard();
           if (events.length) void this.#reload(false);
-        }
+        };
+        const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
+        // It is read from the start, or a Host that goes away while everything loads would go unnoticed. What it says counts once all is here.
+        let early: string[] | undefined = [];
+        const ended = (async () => {
+          for (let part; !(part = await Promise.race([reader.read(), lost])).done; ) {
+            if (life !== this.#life) return;
+            if (early) early.push(part.value);
+            else take(part.value);
+          }
+        })();
+        if (!(await Promise.race([this.#renewAll(), ended.then(() => false)]))) throw new Error("Not everything was loaded");
+        if (life !== this.#life) return;
+        this.#set({ ...this.#status, online: true });
+        const came = early.join("");
+        early = undefined;
+        if (came) take(came);
+        await ended;
       } catch {
         // Handled below: every way of losing the stream is the same.
       } finally {
