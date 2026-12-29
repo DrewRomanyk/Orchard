@@ -1480,7 +1480,7 @@ test("what stands in for an action says what it really does, and the form keeps 
   await expect(form).toContainText("The Lead may do “Merge with the bot” everywhere without asking you");
   await form.getByLabel("Name").fill("Merge by comment");
   await form.getByRole("button", { name: /^Who may:/ }).click();
-  await tapRow(page.getByRole("menuitemradio", { name: "You, the Lead and a worker" }));
+  await tapRow(page.getByRole("menuitemradio", { name: "You and the worker" }));
   await expect(form.getByRole("region", { name: "What would change" })).toContainText("The worker of a linked task may do “Merge by comment”");
   await audit(page);
   const overrides = () => orchard.sent().filter(({ path }) => path.endsWith("/override"));
