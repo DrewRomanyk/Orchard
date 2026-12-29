@@ -131,26 +131,61 @@ fn nothing_is_left_for_another_check_to_find() {
     assert!(!made, "Shared memory outlives a check");
 }
 
+/// Prints the name of each notification that arrives, in the order they were sent.
+#[cfg(target_os = "macos")]
+struct Listener {
+    program: std::process::Child,
+    heard: std::path::PathBuf,
+}
+
+#[cfg(target_os = "macos")]
+impl Listener {
+    fn hears(&self, name: &str) -> bool {
+        let heard = fs::read_to_string(&self.heard).unwrap();
+        heard.lines().any(|line| line == name)
+    }
+
+    /// Whether it hears this one, sent from outside, at the latest after a while.
+    fn gets(&self, name: &str) -> bool {
+        (0..150).any(|_| {
+            let sent = Command::new("/usr/bin/notifyutil")
+                .args(["-p", name])
+                .status();
+            assert!(sent.unwrap().success());
+            thread::sleep(Duration::from_millis(100));
+            self.hears(name)
+        })
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Listener {
+    fn drop(&mut self) {
+        let _ = self.program.kill();
+        let _ = self.program.wait();
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn other_programs_get_no_notifications() {
     let room = Room::new();
     let name = format!("com.example.orchard-{}", std::process::id());
-    let mut waiting = Command::new("/usr/bin/notifyutil")
-        .args(["-1", &name])
-        .stdout(Stdio::null())
+    let [ready, after] = ["ready", "after"].map(|sign| format!("{name}.{sign}"));
+    let heard = room.desk.root().join("heard");
+    let program = Command::new("/usr/bin/notifyutil")
+        .args(["-w", &name, "-w", &ready, "-w", &after])
+        .stdout(fs::File::create(&heard).unwrap())
         .spawn()
         .unwrap();
-    thread::sleep(Duration::from_millis(300));
+    let listener = Listener { program, heard };
+    assert!(listener.gets(&ready), "It does not listen");
     room.run("/usr/bin/notifyutil", &["-p", &name]);
-    thread::sleep(Duration::from_millis(300));
-    assert!(waiting.try_wait().unwrap().is_none(), "It arrived");
+    // One from the room would have come before this one.
+    assert!(listener.gets(&after));
+    assert!(!listener.hears(&name), "It arrived");
     // The same from outside does arrive.
-    let sent = Command::new("/usr/bin/notifyutil")
-        .args(["-p", &name])
-        .status();
-    assert!(sent.unwrap().success());
-    assert!(waiting.wait().unwrap().success());
+    assert!(listener.gets(&name));
 }
 
 /// macOS's `mktemp` prefers the owner's temporary folder to `TMPDIR` as long as it can find it, and
