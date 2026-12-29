@@ -62,9 +62,18 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
 
 export const priorityWord: Record<Priority, string> = { urgent: "Urgent", high: "High", normal: "Normal", low: "Low" };
 
+/** Whether an ended run that Orchard still cleans up may wait out of sight. Failure, lost contact, or a question stays in sight. */
+export const endingMayWait = (ending: Run["ending"]): boolean =>
+  ending !== "failed" && ending !== "lost" && ending !== "asked";
+
 /** What a thread is at, if there is anything to say. */
-export const threadWord = ({ status, waits, unread, back }: Pick<Thread, "status" | "waits" | "unread" | "back">): string | undefined =>
-  (waits ? "Your message waits" : status === "working" ? "At work" : unread ? "New answer" : back ? "Back from a snooze" : undefined);
+export const threadWord = ({ place, status, waits, isEnding, unread, back, run }: Pick<Thread, "place" | "status" | "waits" | "isEnding" | "unread" | "back"> & { run?: Pick<Thread["run"], "closing" | "ending"> }): string | undefined =>
+  (waits ? "Your message waits"
+    : place === "working" || status === "working" ? "Working"
+    : unread ? "New answer"
+    : back ? "Back from a snooze"
+    : (place as string) === "waiting" || (place === "yours" && (isEnding || run?.closing === true) && endingMayWait(run?.ending)) ? "Waiting"
+    : undefined);
 
 const INITIATIVE: Record<InitiativeState, string> = {
   empty: "No tasks yet",

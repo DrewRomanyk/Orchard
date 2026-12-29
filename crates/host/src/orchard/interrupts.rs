@@ -9,7 +9,9 @@ use orchard_runner::Commit;
 use orchard_store::{Interrupt, Interrupted, Interrupting, Over, Tap, Until, Worker};
 
 use super::{
-    Orchard, Reply, SPACE, fault, lock,
+    Orchard, Reply, SPACE, fault,
+    lead::allows_nothing,
+    lock,
     owner::{Did, outdated},
     places, runner,
     runs::{Why, key},
@@ -28,6 +30,15 @@ pub(super) struct Pays {
 }
 
 impl Pays {
+    /// For a tap that was made. The store answers that before it looks at this, and nothing could start
+    /// with it.
+    pub fn nobody() -> Self {
+        Self {
+            policy: allows_nothing(),
+            signed_in: None,
+        }
+    }
+
     pub fn now(&self) -> Interrupting<'_> {
         Interrupting {
             policy: self.policy,

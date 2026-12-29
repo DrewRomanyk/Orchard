@@ -6,6 +6,19 @@ use orchard_store::{AccountView, Asks, LeadStarted, LeadView, ToOffer, Worker};
 
 use super::{Orchard, Reply, SPACE, asks::For, fault, limits::LookedAt, runner, runs::Why};
 
+/// Where there is no account.
+pub(super) fn allows_nothing() -> RoutePolicy {
+    RoutePolicy {
+        route: AccountKind::StandIn.route(),
+        source_allowed: false,
+        provider_allowed: false,
+        data_allowed: false,
+        grant_active: false,
+        budget: Budget::Spent,
+        balanced: false,
+    }
+}
+
 impl Orchard {
     pub(super) async fn account_of(&self, worker: &Worker) -> Reply<AccountView> {
         let standing = self.standing(worker).await?;
@@ -16,15 +29,7 @@ impl Orchard {
     pub(super) async fn lead_policy(&self, project: &str) -> Reply<RoutePolicy> {
         match self.project_view(project).await?.lead {
             Some(lead) => Ok(self.tools.policy(&self.account(&lead.account).await?)),
-            None => Ok(RoutePolicy {
-                route: AccountKind::StandIn.route(),
-                source_allowed: false,
-                provider_allowed: false,
-                data_allowed: false,
-                grant_active: false,
-                budget: Budget::Spent,
-                balanced: false,
-            }),
+            None => Ok(allows_nothing()),
         }
     }
 

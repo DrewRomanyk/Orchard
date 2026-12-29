@@ -1,5 +1,5 @@
-import type { Inbox, InboxItem, InitiativeSummary, Project, TaskSummary } from "../api/types.ts";
-import { list, phaseWord, stateWord, withoutOf } from "../ui/words.ts";
+import type { Inbox, InboxItem, InitiativeSummary, Project, TaskSummary, Thread } from "../api/types.ts";
+import { endingMayWait, list, phaseWord, stateWord, withoutOf } from "../ui/words.ts";
 
 /** What the owner sees of a task at a glance. Those in `NEEDS` need them. */
 export type State = Exclude<InboxItem["kind"], "lead_answered"> | "on_its_way" | "dropped";
@@ -54,6 +54,21 @@ export type LeadIs = "needs" | "working" | undefined;
 export const leadIs = ({ inbox, projects }: { inbox?: Pick<Inbox, "leads" | "proposals"> | undefined; projects?: Pick<Project, "id" | "lead">[] | undefined }, project: string): LeadIs =>
   (inbox?.leads.includes(project) || inbox?.proposals.some(({ projectId }) => projectId === project) ? "needs"
     : projects?.find(({ id }) => id === project)?.lead?.status === "working" ? "working" : undefined);
+
+/** Where a thread stands in the sidebar. What needs the owner always stays in sight above the folded groups. */
+export type ThreadGroup = Thread["place"] | "waiting";
+
+export function threadGroup(
+  thread: Pick<Thread, "id" | "place" | "status" | "waits" | "isEnding" | "unread" | "back"> & { run?: Pick<Thread["run"], "closing" | "ending"> },
+  needs?: readonly string[],
+): ThreadGroup {
+  if (thread.waits !== undefined || needs?.includes(thread.id)) return "yours";
+  if (thread.place === "working" || thread.status === "working") return "working";
+  if (thread.place === "snoozed" || thread.place === "settled") return thread.place;
+  if ((thread.place as string) === "waiting"
+    || ((thread.isEnding || thread.run?.closing === true) && endingMayWait(thread.run?.ending) && !thread.unread && thread.back === undefined)) return "waiting";
+  return "yours";
+}
 
 /** The phases that the state of a task is about. */
 const phasesAt = ({ phases }: TaskSummary, state: State, about: InboxItem[]) => (state === "working" ? phases.filter((phase) => phase.status === "working")

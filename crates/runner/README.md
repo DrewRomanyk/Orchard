@@ -158,7 +158,7 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 ## A closed room for an agent
 
-`AgentRoom` builds a room for a whole agent and holds it with a guard. Linux only. Nothing in Orchard starts an agent in one any more, only the tests here. It goes too ([#285](https://github.com/DrewRomanyk/Orchard/issues/285)). `sh scripts/try-linux-sandbox.sh` says whether a computer can build one. `try_out`, `start` and `end_room` are for the Host alone, and nothing here checks who asks.
+`AgentRoom` builds a room for a whole agent and holds it with a guard. Linux only. Nothing in Orchard starts an agent in one any more, only the tests here. It goes too ([#285](https://github.com/Zulbi-Labs/Orchard/issues/285)). `sh scripts/try-linux-sandbox.sh` says whether a computer can build one. `try_out`, `start` and `end_room` are for the Host alone, and nothing here checks who asks.
 
 - **It holds what the owner confirmed,** looked at again before each start, and a network with nothing but one way out: a small proxy in the Host's process that knows `CONNECT name:port` for the confirmed servers.
 - **A server is on the internet, in the owner's own network or on this computer.** The owner confirms which. A name may change its address, but not its kind. Addresses such as 169.254.169.254 are never reached.

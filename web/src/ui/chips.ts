@@ -1,11 +1,24 @@
 import type { ArtifactField, ArtifactSummary, TaskSummary, Thread } from "../api/types.ts";
-import { seen } from "../text/inert.ts";
+import { inName, seen } from "../text/inert.ts";
 import { taskName } from "./identity.ts";
 import { fieldSaid, thingWord } from "./kinds.ts";
 import { parse } from "./route.ts";
 import { artifactPanel, numberOf } from "./tabs.ts";
 
 // What a chip says of a thing, out of what Orchard read itself. An address that somebody wrote only says which thing that is.
+
+/**
+ * An address outside that Orchard can show unchanged and open as it stands. Rejects anything with
+ * hidden or reordering signs, whitespace, backslashes, credentials before the host, or any scheme
+ * other than http and https.
+ */
+export function openableAddress(address: string | undefined): string | undefined {
+  if (address === undefined || address === "" || /[\s\\]/.test(address) || inName(address).some((one) => one.kind === "mark")) return undefined;
+  if (!URL.canParse(address)) return undefined;
+  const { protocol, username, password } = new URL(address);
+  if (!["http:", "https:"].includes(protocol) || username || password) return undefined;
+  return address;
+}
 
 /** Two addresses with the same answer lead to the same place. One with a name or a password in it is never taken for one without. */
 function placeOf(address: string): string | undefined {
@@ -88,7 +101,8 @@ export function ofArtifact(one: ArtifactSummary): ChipWords {
   const name = key ?? (one.icon === "pull_request" ? numberOf(link) : undefined) ?? thing;
   const rest = key !== undefined && title.startsWith(key) ? title.slice(key.length).replace(/^[\s:–-]+/, "") : title;
   const state = stateOf(one);
-  return { thing, name, ...(rest && rest !== name && { title: rest }), ...(state && { state }), ...(link !== undefined && placeOf(link) !== undefined && { address: link }) };
+  const address = openableAddress(link);
+  return { thing, name, ...(rest && rest !== name && { title: rest }), ...(state && { state }), ...(address !== undefined && { address }) };
 }
 
 export const ofTask = ({ shortName, title }: Pick<TaskSummary, "shortName" | "title">, address: string): ChipWords => ({ thing: "Task", name: shortName, title, address });

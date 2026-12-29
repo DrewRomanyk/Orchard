@@ -89,7 +89,7 @@ mod tests {
             VALUES ('s','open',1,'fenced',0,0,0), ('s','over',1,'fenced',0,0,1);
         INSERT INTO unproven_ends(space,phase,generation,accepted_at,why)
             VALUES ('s','open',1,'then',''), ('s','over',1,'then','');
-        PRAGMA user_version = 80";
+        PRAGMA user_version = 73";
 
     /// What still counts, and for whom.
     const COUNTS: [(&str, &str); 10] = [

@@ -511,7 +511,7 @@ pub fn give_to_a_plugin(place: &Place) {
         UPDATE runs SET process_group = NULL, process_started = NULL
             WHERE EXISTS (SELECT 1 FROM plugin_runs p WHERE p.phase = runs.phase
                 AND p.generation = runs.generation);
-        PRAGMA user_version = 80";
+        PRAGMA user_version = 73";
     place.in_database(async |database| {
         sqlx::raw_sql(give).execute(database).await.unwrap();
     });

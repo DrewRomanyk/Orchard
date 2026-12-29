@@ -1,4 +1,4 @@
-//! What plugins left. Until version 81 a program of another product could start agents for Orchard, and
+//! What plugins left. Until version 74 a program of another product could start agents for Orchard, and
 //! the rows about that stay: what ran the earlier runs, and who may have written to their agents. No
 //! run is added to them any more.
 
