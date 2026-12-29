@@ -3,7 +3,7 @@ import { phasesOfFlow } from "./phases.ts";
 
 // One workflow on its own page, and what of it is open beside it. Both stand in the address, so they are promises.
 
-/** What of a workflow one can open: the yes to the design that comes first, a phase or a step. */
+/** What of a workflow one can open: the yes to the brief that comes first, a phase or a step. */
 export type FlowPart = { is: "design" } | { is: "phase" | "step"; name: string };
 
 export const flowPath = (id: string): string[] => ["packs", id];
@@ -55,7 +55,7 @@ export function agentOf({ steps }: FlowPhase, one: FlowStep): { from?: FlowStep;
 /** The first sentence of a description, for a row. A dot within a word or a number ends none. */
 export const firstSentence = (text: string): string => /^.*?[.!?](?=\s+\p{Lu}|\s*$)/su.exec(text.trim())?.[0] ?? text.trim();
 
-/** Orchard's own, which it begins from the link of a pull request. Nobody works out a design for it, and its results always come to the owner. */
+/** Orchard's own, which it begins from the link of a pull request. Nobody writes a brief for it, and its results always come to the owner. */
 export const isOfPullRequest = ({ id }: Workflow): boolean => id === "orchard/review-a-pull-request";
 
 /**

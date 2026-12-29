@@ -173,7 +173,7 @@ pub(super) fn refused(why: No) -> Refusal {
             "This work is merged, so the phases that it went on without cannot be brought back. \
              What is still to do needs another task.",
         ),
-        No::PhaseBlocked(Blocker::NotApproved) => (Problem::Blocked, "Approve the design first."),
+        No::PhaseBlocked(Blocker::NotApproved) => (Problem::Blocked, "Approve the brief first."),
         No::PhaseBlocked(Blocker::PreviousPhase) => {
             (Problem::Blocked, "Accept the phase before this one first.")
         }
@@ -182,7 +182,7 @@ pub(super) fn refused(why: No) -> Refusal {
         }
         No::PhaseBlocked(Blocker::ReadAgain) => (
             Problem::Blocked,
-            "Another design that this one builds on has changed. Read this one again first.",
+            "Another brief that this one builds on has changed. Read this one again first.",
         ),
         No::Answer(why) => return not_answered(why),
         No::Handoff(why) => (Problem::Blocked, show::blocked(why)),
@@ -284,7 +284,7 @@ fn not_answered(why: Refused) -> Refusal {
     let (problem, words) = match why {
         Refused::Closed => (
             Problem::Outdated,
-            "This question is closed, because its design was approved again.",
+            "This question is closed, because its brief was approved again.",
         ),
         Refused::Answered => (Problem::Outdated, "This question is answered already."),
         Refused::Reworded => (
@@ -293,7 +293,7 @@ fn not_answered(why: Refused) -> Refusal {
         ),
         Refused::DesignChanged => (
             Problem::Outdated,
-            "The design was approved again since this was asked. Read the question again.",
+            "The brief was approved again since this was asked. Read the question again.",
         ),
         Refused::NotOffered => (
             Problem::Invalid,
@@ -2164,9 +2164,9 @@ impl OwnerDesk for Orchard {
     async fn add_task(&self, owner: &str, project: &str, new: NewTask) -> Reply<Task> {
         needs_words("The title", &new.title)?;
         needs_words("The outcome", &new.outcome)?;
-        needs_words("The design", &new.design)?;
+        needs_words("The brief", &new.design)?;
         fits("The title", new.title.trim(), LONGEST_TITLE)?;
-        fits("The design", &new.design, LONGEST_DESIGN)?;
+        fits("The brief", &new.design, LONGEST_DESIGN)?;
         let began = match (new.draft, &new.thread) {
             (None, None) => None,
             (Some(draft), None) => Some(Began::Draft(draft)),
@@ -2229,10 +2229,10 @@ impl OwnerDesk for Orchard {
     }
 
     async fn edit_design(&self, owner: &str, task: &str, new: NewRevision) -> Reply<Task> {
-        needs_words("The design", &new.text)?;
+        needs_words("The brief", &new.text)?;
         let _turn = self.owner_turn.lock().await;
         let now = self.task_view(task).await?.text;
-        fits("The design", &new.text, most_for(&now))?;
+        fits("The brief", &new.text, most_for(&now))?;
         let tap = tap(owner, &new.request_id);
         did(self.store.revise(tap, task, &new.text, new.after).await?)?;
         self.changed();
@@ -3208,16 +3208,16 @@ mod tests {
     #[test]
     fn a_text_has_an_end_and_an_older_longer_one_can_still_be_corrected() {
         let long = "a".repeat(LONGEST_DESIGN);
-        assert!(fits("The design", &long, most_for("")).is_ok());
+        assert!(fits("The brief", &long, most_for("")).is_ok());
         let longer = format!("{long}bc");
-        let refusal = fits("The design", &longer, most_for(&long)).unwrap_err();
+        let refusal = fits("The brief", &longer, most_for(&long)).unwrap_err();
         assert_eq!(
             refusal.message,
-            "The design has 100002 characters. At most 100000 are possible."
+            "The brief has 100002 characters. At most 100000 are possible."
         );
         let older = format!("{long}bcd");
-        assert!(fits("The design", &longer, most_for(&older)).is_ok());
-        assert!(fits("The design", &older, most_for(&longer)).is_err());
+        assert!(fits("The brief", &longer, most_for(&older)).is_ok());
+        assert!(fits("The brief", &older, most_for(&longer)).is_err());
         // One sign, but two for a browser.
         assert!(fits("The title", "\u{1f600}", 1).is_err());
     }

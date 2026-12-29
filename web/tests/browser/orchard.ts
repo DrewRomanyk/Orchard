@@ -63,6 +63,18 @@ export const rested = (button: Locator): Promise<void> => button.evaluate((el, m
   look();
 }), 4000);
 
+/** Puts a finger down there, on a desktop the mouse, and returns what lifts it again. A tap of Playwright leaves no time between the two. */
+export async function presses(page: Page, { x, y }: { x: number; y: number }): Promise<() => Promise<void>> {
+  if (test.info().project.name !== "phone") {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    return () => page.mouse.up();
+  }
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  return async () => void await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
 /**
  * Playwright taps while a page still settles, faster than anybody can. Whoever reads that nothing
  * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not.
@@ -318,7 +330,7 @@ export const dock = (page: Page): Locator => page.locator("#dock");
 export const step = (page: Page, name: string): Locator => page.getByRole("list", { name: "The way of this task" }).getByRole("list", { name: /^Steps of / }).getByRole("listitem").filter({ hasText: new RegExp(`^${name}`) });
 
 /** A part of a task on its page. */
-export const part = (page: Page, name: "Design" | "Changes" | "Review" | "Rollout"): Locator => page.getByRole("region", { name, exact: true });
+export const part = (page: Page, name: "Brief" | "Changes" | "Review" | "Rollout"): Locator => page.getByRole("region", { name, exact: true });
 
 /** Opens what a step made, if it is folded, and gives it. */
 export async function made(page: Page, name: string): Promise<Locator> {
@@ -337,7 +349,7 @@ export async function madeAfter(tap: Locator, name: string): Promise<Locator> {
 }
 
 /** What stands beside the task, and on a phone in its place. */
-export const beside = (page: Page, name: "Thread" | "Changes" | "Checks" | "This task" | "Artifact" | "Design"): Locator =>
+export const beside = (page: Page, name: "Thread" | "Changes" | "Checks" | "This task" | "Artifact" | "Brief"): Locator =>
   page.getByRole("complementary", { name }).or(page.locator("#main").filter({ has: page.getByRole("heading", { level: 1, name: new RegExp(`^${name}`) }) }));
 
 /** What a task is at. */

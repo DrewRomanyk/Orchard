@@ -2,7 +2,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { optional } from "../../mock/optional.ts";
 import type { WorkflowPhase } from "../../src/api/types.ts";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, expect, presses, test, type Orchard } from "./orchard.ts";
 
 const WIDTHS = [[1440, 900], [390, 844]] as const;
 
@@ -61,9 +61,9 @@ test("no number of tasks stands there before the Host counted them", async ({ pa
   await expect(page.getByText(/open task/)).toHaveCount(0);
 });
 
-test("the page of a workflow shows its way from the design on, and a tap opens a step", async ({ page, orchard }) => {
+test("the page of a workflow shows its way from the brief on, and a tap opens a step", async ({ page, orchard }) => {
   await orchard.open("packs/flow-build");
-  await expect(lanes(page).getByRole("link")).toHaveText(["Approve the designYou", "Build", "BuildNew agent · May change files", "ReviewNew agent · Independent review · Reads only"]);
+  await expect(lanes(page).getByRole("link")).toHaveText(["Approve the briefYou", "Build", "BuildNew agent · May change files", "ReviewNew agent · Independent review · Reads only"]);
   await expect(lanes(page).getByText("Then it waits for you")).toHaveCount(2);
   const tops = await lanes(page).locator(":scope > li").evaluateAll((all) => all.map((one) => { const { left, top } = one.getBoundingClientRect(); return { left, top }; }));
   // Side by side where there is room, and below each other where there is none.
@@ -93,9 +93,9 @@ test("the page of a workflow shows its way from the design on, and a tap opens a
   await expect(page.getByText("Look for what the build missed")).toHaveCount(0);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Build and review");
 
-  await lanes(page).getByRole("link", { name: /^Approve the design/ }).click();
-  await expect(shown(page, "Approve the design")).toContainText("No step begins before you approve the design.");
-  await expect(shown(page, "Approve the design").getByRole("heading", { name: "Acceptance" })).toBeVisible();
+  await lanes(page).getByRole("link", { name: /^Approve the brief/ }).click();
+  await expect(shown(page, "Approve the brief")).toContainText("No step begins before you approve the brief.");
+  await expect(shown(page, "Approve the brief").getByRole("heading", { name: "Acceptance" })).toBeVisible();
 });
 
 test("a step whose agent had a break names whose agent goes on", async ({ page, orchard }) => {
@@ -239,7 +239,8 @@ test("once the window got wider, the panel closes for good", async ({ page, orch
 test("the parts of a workflow share one tab, and who accepts has its own beside it", async ({ page, orchard }) => {
   const tabs = page.getByRole("tablist", { name: "Open beside the page" }).getByRole("tab");
   await orchard.open("packs/flow-build");
-  await lanes(page).getByRole("link", { name: /^Approve the design/ }).click();
+  await lanes(page).getByRole("link", { name: /^Approve the brief/ }).click();
+  if (!phone()) await expect(tabs).toHaveText(["Brief"]);
   await card(page, "Build").click();
   await expect(shown(page, "Build")).toBeVisible();
   // On a phone the page shows the part itself, so there is no row of tabs yet.
@@ -383,7 +384,7 @@ test("a project without a Lead leads to its settings, and a review of a pull req
   await page.goto(`${orchard.url}#/packs/orchard%2Freview-a-pull-request`);
   await expect(page.getByRole("region", { name: "Who accepts results" })).toContainText("You accept every result");
   await expect(page.getByRole("region", { name: "Who accepts results" }).getByRole("link")).toHaveCount(0);
-  await expect(lanes(page)).not.toContainText("Approve the design");
+  await expect(lanes(page)).not.toContainText("Approve the brief");
   await expect(lanes(page)).toContainText("New agent · Independent review · Reads only");
   await card(page, look.phases[0]!.name).click();
   await expect(shown(page, look.phases[0]!.name)).toContainText("Orchard does not send it back by itself.");
@@ -440,6 +441,17 @@ test("the text of a skill is shown word for word, as text, with whose words it i
   await expect(words).toContainText("How the fictional team learns from an incident.");
   await packs.getByRole("button", { name: /^example-tools-incidents/ }).click();
   await expect(words).toHaveCount(0);
+});
+
+test("a row opens also if the page moves it away while the owner presses it", async ({ page, orchard }) => {
+  await orchard.open("packs");
+  const row = page.getByRole("button", { name: "Build and review" });
+  await row.scrollIntoViewIfNeeded();
+  const { x, y, height } = (await row.boundingBox())!;
+  const lift = await presses(page, { x: x + 40, y: y + height / 2 });
+  await row.evaluate((el) => { el.style.marginTop = "60px"; });
+  await lift();
+  await expect(row).toHaveAttribute("aria-expanded", "true");
 });
 
 test("a workflow only suggests who accepts, and the page says so first", async ({ page, orchard }) => {

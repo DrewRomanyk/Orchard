@@ -29,7 +29,7 @@ export function PacksSection({ params }: { params: URLSearchParams }) {
   };
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-4">
-      <p className="text-muted-foreground">A workflow is the way of a task from your design to a result. You accept each step unless you let the Lead do it.</p>
+      <p className="text-muted-foreground">A workflow is the way of a task from your brief to a result. You accept each step unless you let the Lead do it.</p>
       <Wait of={all} what="workflows">
         {({ packs, bundles }) => (open.length === 1 && packs.some((pack) => wasOpen(pack, open[0]!)) ? <ToFlow id={open[0]!} /> : (
           <div className="grid grid-cols-[minmax(0,1fr)] gap-5">

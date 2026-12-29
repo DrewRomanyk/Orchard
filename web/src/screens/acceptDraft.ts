@@ -72,7 +72,7 @@ export function stateOf(setting: AcceptSetting | undefined, lead: Project["lead"
   return setting.since === "same" ? "counts" : "changed";
 }
 
-const PART: Record<string, string> = { purpose: "what it is for", proof: "when it is done", readOnly: "whether it changes files", review: "whether it is the independent review", accept: "whom it suggests to accept its result", designTemplate: "the text that a design starts from", skills: "which skills it gets", order: "the steps and their order", phase: "which phase it belongs to", ownAgent: "whether it gets a new agent", optional: "whether it is optional, and when it is worth having", phaseOptional: "whether its phase is optional, and when that is worth having" };
+const PART: Record<string, string> = { purpose: "what it is for", proof: "when it is done", readOnly: "whether it changes files", review: "whether it is the independent review", accept: "whom it suggests to accept its result", designTemplate: "the text that a brief starts from", skills: "which skills it gets", order: "the steps and their order", phase: "which phase it belongs to", ownAgent: "whether it gets a new agent", optional: "whether it is optional, and when it is worth having", phaseOptional: "whether its phase is optional, and when that is worth having" };
 
 /** Where a text changed, such as "Implement, when it is done". */
 export function placeWords({ place }: WorkflowChange): string {

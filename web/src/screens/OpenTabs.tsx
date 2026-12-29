@@ -107,7 +107,7 @@ function faceOf(link: string, { taskOf, accounts, work, here }: Around): Face {
     }
     case "design": {
       const { publication, edit } = task?.design ?? {};
-      return { name: "Design", more: task?.title, whole: `Design${whose}`, icon: plainIcon(Page), ...(task && SIGNS[needs((item) => item.kind === "approve_design" && item.taskId === task.id) ? "needs" : publication && !edit ? "done" : "waiting"]) };
+      return { name: "Brief", more: task?.title, whole: `Brief${whose}`, icon: plainIcon(Page), ...(task && SIGNS[needs((item) => item.kind === "approve_design" && item.taskId === task.id) ? "needs" : publication && !edit ? "done" : "waiting"]) };
     }
     case "artifact": {
       const [, id] = readOf(of.join("."));
@@ -133,7 +133,7 @@ function faceOf(link: string, { taskOf, accounts, work, here }: Around): Face {
     }
     case "flow": {
       const part = readFlowPanel(of.join("."))?.part;
-      const name = !part || part.is === "step" ? "Step" : part.is === "phase" ? "Phase" : "Design";
+      const name = !part || part.is === "step" ? "Step" : part.is === "phase" ? "Phase" : "Brief";
       return { name, whole: part && part.is !== "design" ? `${name} ${part.name}` : name, icon: plainIcon(List) };
     }
     case "accepts": {

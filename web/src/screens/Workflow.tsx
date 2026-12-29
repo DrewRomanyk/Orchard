@@ -23,7 +23,7 @@ import { MOST } from "./Tries.tsx";
 const QUIET = "text-sm text-muted-foreground";
 const HEAD = "font-sans text-lg font-semibold tracking-normal";
 const LINK = "inline-flex min-h-8 items-center text-primary touch:min-h-touch";
-const DESIGN = "Approve the design";
+const BRIEF = "Approve the brief";
 const ALL = href(["packs"]);
 
 interface Known {
@@ -120,11 +120,11 @@ function Lanes({ flow, pack, words, who }: Shown) {
       <Lost flow={flow} />
       <ol aria-label={`Phases of ${plain(flow.name)}`} className={cn("grid list-none grid-cols-[minmax(0,1fr)] items-start gap-6", lanes)}>
         {design && (
-          <Lane {...lane} first off={false} head={<h2 className="flex min-h-8 items-center px-1 text-base font-semibold touch:min-h-touch">Design</h2>}>
-            <ol aria-label="Steps of Design" className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
+          <Lane {...lane} first off={false} head={<h2 className="flex min-h-8 items-center px-1 text-base font-semibold touch:min-h-touch">Brief</h2>}>
+            <ol aria-label="Steps of Brief" className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">
               <li>
-                <Tap flow={flow} part={{ is: "design" }} className={CARD}><b className="font-semibold">{DESIGN}</b><span className={SMALL}>You</span></Tap>
-                <Below {...lane} part={{ is: "design" }} name={DESIGN} />
+                <Tap flow={flow} part={{ is: "design" }} className={CARD}><b className="font-semibold">{BRIEF}</b><span className={SMALL}>You</span></Tap>
+                <Below {...lane} part={{ is: "design" }} name={BRIEF} />
               </li>
             </ol>
           </Lane>
@@ -245,7 +245,7 @@ const GONE = "This workflow has no such part any more.";
 
 /** What a part is called. Absent if the workflow does not have it. */
 function nameOf(flow: Workflow, part: FlowPart): string | undefined {
-  if (part.is === "design") return isOfPullRequest(flow) ? undefined : DESIGN;
+  if (part.is === "design") return isOfPullRequest(flow) ? undefined : BRIEF;
   if (part.is === "phase") return phasesOfFlow(flow).find(({ word }) => word === part.name)?.word;
   return flow.phases.find(({ name }) => name === part.name)?.name;
 }
@@ -269,7 +269,7 @@ export function FlowPanel({ of }: { of: string }) {
 }
 
 function PartBody({ flow, pack, words, part }: Known & { part: FlowPart }) {
-  if (part.is === "design") return <DesignBody flow={flow} words={words} />;
+  if (part.is === "design") return <BriefBody flow={flow} words={words} />;
   if (part.is === "phase") {
     const phase = phasesOfFlow(flow).find(({ word }) => word === part.name);
     return phase && <PhaseBody phase={phase} words={words} />;
@@ -283,10 +283,10 @@ function Has({ name, children }: { name: string; children: ReactNode }) {
   return <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-1"><h3 id={id} className="text-sm font-semibold text-muted-foreground">{name}</h3>{children}</section>;
 }
 
-function DesignBody({ flow, words }: { flow: Workflow; words: string | undefined }) {
+function BriefBody({ flow, words }: { flow: Workflow; words: string | undefined }) {
   return <>
-    <p>No step begins before you approve the design. That is also where you choose the account and the model, and how often Orchard may try again by itself.</p>
-    <Framed by={words}><Has name="A new design starts from this text"><Doc text={flow.designTemplate} top={4} /></Has></Framed>
+    <p>No step begins before you approve the brief. That is also where you choose the account and the model, and how often Orchard may try again by itself.</p>
+    <Framed by={words}><Has name="A new brief starts from this text"><Doc text={flow.designTemplate} top={4} /></Has></Framed>
   </>;
 }
 

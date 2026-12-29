@@ -34,7 +34,7 @@
     "baseCommit": "c0",
     "baseMoved": false,
     "baseProblem": "Each has commits that the other has not.",
-    "blockedBy": "Its design is not approved.",
+    "blockedBy": "Its brief is not approved.",
     "branch": "orchard/task-build",
     "checks": [
       {

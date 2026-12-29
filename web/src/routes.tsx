@@ -108,7 +108,7 @@ const PANELS: Record<string, { name: string; fills?: true; spreads?: true; same?
   accepts: { name: "Who accepts results", draw: (of) => <AcceptsPanel key={of} of={of} /> },
   flow: { name: "A part of a workflow", spreads: true, unfolds: (of, [first, id]) => first === "packs" && id !== undefined && readFlowPanel(of)?.id === id, draw: (of) => <FlowPanel key={of} of={of} /> },
   artifact: { name: "Artifact", fills: true, draw: (of) => <ArtifactPanel key={of} of={of} /> },
-  design: { name: "Design", fills: true, draw: (of) => <DesignPanel key={of} of={of} /> },
+  design: { name: "Brief", fills: true, draw: (of) => <DesignPanel key={of} of={of} /> },
   thread: { name: "Thread", fills: true, draw: (thread) => <ThreadPanel key={thread} id={thread} /> },
 };
 
