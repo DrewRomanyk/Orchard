@@ -27,7 +27,8 @@ test("the owner says yes once, and is asked only about the review", async ({ pag
   await toApprove(page, orchard, [handsIn([])]);
   await expect(tick(page)).toBeChecked();
   await start(page);
-  await expect(step(page, "Review")).toHaveText(/, needs you$/, PLAYED);
+  // The last result waits there, behind its step.
+  await expect(step(page, "Your OK")).toHaveText(/, needs you$/, PLAYED);
   expect(yes(orchard)).toMatchObject({ startsItself: { checksAccept: true } });
   for (const name of ["Implement", "Verify"]) await expect(await made(page, name)).toContainText("Accepted by Orchard, because every check passed");
   const task = page.url();
@@ -35,7 +36,7 @@ test("the owner says yes once, and is asked only about the review", async ({ pag
   await needsYou(page, 1);
   await page.goto(task);
   await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
-  await expect(step(page, "Review")).toHaveText(/, done$/);
+  await expect(await made(page, "Review")).toContainText("Accepted by you");
   expect(orchard.sent().filter(({ path }) => path.endsWith("/result")), "the only step that the owner accepted").toHaveLength(1);
 });
 
