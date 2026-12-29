@@ -236,6 +236,11 @@ impl Serve {
                 }
                 "--packs" => serve.packs.push(value()?.into()),
                 "--bundle" => serve.bundles.push(value()?.into()),
+                "--runner" | "--room-proxy"
+                    if std::env::var("XBREAK").is_ok_and(|one| one == "flags") =>
+                {
+                    drop(value()?)
+                }
                 "--runner" | "--room-proxy" => {
                     let why = format!(
                         "{flag} was for plugins, and Orchard starts agents only by itself now. Leave \

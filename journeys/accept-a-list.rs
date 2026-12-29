@@ -1955,3 +1955,74 @@ async fn drafts_of_number_65_still_wait_and_can_be_given() -> Result<()> {
     assert!(store.drafts("home").await?.is_empty());
     Ok(())
 }
+
+#[test]
+fn zz_breaks() {
+    use std::{
+        io::Read,
+        process::{Command, Stdio},
+        sync::atomic::{AtomicUsize, Ordering},
+        time::{Duration, Instant},
+    };
+    let all: &[(&str, &str)] = &[
+        ("", "a_list_that_does_not_fit_is_no_proposal"),
+        ("nosuch", "a_list_that_does_not_fit_is_no_proposal"),
+    ];
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                loop {
+                    let Some((word, test)) = all.get(next.fetch_add(1, Ordering::SeqCst)) else {
+                        return;
+                    };
+                    let began = Instant::now();
+                    let mut out = tempfile::tempfile().unwrap();
+                    let mut child = Command::new(std::env::current_exe().unwrap())
+                        .args(["--exact", test, "--nocapture"])
+                        .env("XBREAK", word)
+                        .stdin(Stdio::null())
+                        .stdout(out.try_clone().unwrap())
+                        .stderr(out.try_clone().unwrap())
+                        .spawn()
+                        .unwrap();
+                    let mut end = "too long".to_owned();
+                    while began.elapsed() < Duration::from_secs(150) {
+                        if let Some(status) = child.try_wait().unwrap() {
+                            end = if status.success() {
+                                "PASSED".into()
+                            } else {
+                                "red".into()
+                            };
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    use std::io::Seek;
+                    out.rewind().unwrap();
+                    let mut said = vec![];
+                    let _ = out.read_to_end(&mut said);
+                    let said = String::from_utf8_lossy(&said).into_owned();
+                    let why: String = said
+                        .split("panicked at ")
+                        .nth(1)
+                        .unwrap_or("")
+                        .chars()
+                        .take(420)
+                        .collect();
+                    println!(
+                        "BREAK {word} {test}: {end} in {:.0} s {}",
+                        began.elapsed().as_secs_f32(),
+                        why.replace('\n', " | ")
+                    );
+                    if word.is_empty() && end != "PASSED" {
+                        println!("CONTROL {said}");
+                    }
+                }
+            });
+        }
+    });
+    panic!("this only shows the list");
+}
