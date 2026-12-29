@@ -74,7 +74,7 @@ test("while Orchard looks nobody is asked, and what it leaves to the owner says 
   const asked = page.getByRole("region", { name: "What is asked of you" });
   await expect(asked).toContainText("Orchard looks at the checks of Build first");
   // They may decide it all the same.
-  await expect(dock(page).getByRole("button", { name: "Accept", exact: true })).toBeVisible();
+  await expect(dock(page).getByRole("button", { name: /^Accept/ })).toBeVisible();
   await audit(page);
   delete build.result!.checksFirst;
   build.result!.checksLeft = "The result names a gap.";
