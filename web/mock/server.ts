@@ -1110,7 +1110,7 @@ export class Mock {
   }
 
   /** One that is gone has nothing to choose. */
-  #shown = (one: T.Account): T.Account => (one.pays === "" ? one : { ...one, atLimit: this.limits.choice(one, this.world.accounts) });
+  #shown = (one: T.Account): T.Account => (one.pays === "" ? one : { ...one, atLimit: this.limits.choice(one, this.world.accounts), keeps: this.limits.rest(one) });
 
   #goesOnAfterLimit(task: T.Task, { accountId, step }: T.AfterLimit): string {
     const { name } = this.#account(accountId);
@@ -1257,6 +1257,7 @@ export class Mock {
     if (kind === "favorites") return this.favorites;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies T.SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
+    if (kind === "workflow-uses") return this.#workflowUses();
     if (kind === "plugins") return w.plugins;
     if (kind === "readers") return this.#readers();
     if (kind === "drafts") return id ? found([...w.drafts, ...this.given].find((one) => one.number === Number(id))) : w.drafts;
@@ -1509,6 +1510,16 @@ export class Mock {
       const why = repeat ? undefined : this.limits.set(account, this.world.accounts, body as T.SetAtLimit, iso());
       if (why === "outdated") throw outdated("This has changed since the page showed it.");
       if (why) throw new Refused("blocked", "You cannot choose this for this account.");
+      this.changed();
+      return this.#shown(account);
+    }
+    if (kind === "accounts" && part === "keeps") {
+      const account = this.#account(id);
+      const { percent, was } = body as T.SetKeeps;
+      const now = this.limits.rest(account);
+      if (!repeat && now.percent !== was) throw outdated("This has changed since the page showed it.");
+      if (now.locked !== undefined && percent !== undefined) throw new Refused("blocked", now.locked);
+      if (!repeat) this.limits.kept.set(id, percent);
       this.changed();
       return this.#shown(account);
     }
@@ -3002,6 +3013,17 @@ export class Mock {
     if (!trial) return;
     Object.assign(trial, how);
     this.changed([], [id]);
+  }
+
+  /** So many open tasks keep an earlier text of a workflow, by its ID. */
+  readonly earlier = new Map<string, number>();
+
+  #workflowUses(): T.WorkflowUse[] {
+    const open = this.world.tasks.filter(({ stage }) => stage !== "done" && stage !== "dropped");
+    return this.world.packs.flatMap(({ workflows }) => workflows).flatMap(({ id, name }) => {
+      const tasks = open.filter(({ workflow }) => workflow === name).length;
+      return tasks ? [{ workflow: id, tasks, earlier: this.earlier.get(id) ?? 0 }] : [];
+    });
   }
 
   /** What the owner set, by project. */
