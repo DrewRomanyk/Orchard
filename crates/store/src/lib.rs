@@ -224,7 +224,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 79; // end-of-a-flag
+pub const VERSION: i64 = 73; // end-of-a-flag
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
