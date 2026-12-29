@@ -391,6 +391,7 @@ const STILL: &[(&str, &str)] = &[
     ),
     ("hold_merge", "only stops a merge"),
     ("end_hold", "starts nothing"),
+    ("end_merge_yes", "only takes a yes back"),
     ("set_starts", "about an account"),
     ("choose_at_limit", "about an account"),
     (

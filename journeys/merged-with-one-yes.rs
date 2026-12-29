@@ -98,7 +98,7 @@ struct Change {
 
 impl Change {
     /// A draft that somebody checks right now.
-    fn new() -> (Place, PathBuf) {
+    fn beside_orchard() -> (Place, PathBuf) {
         let place = Place::new();
         let kinds = place.data().join("kinds");
         fs::create_dir_all(kinds.join("change")).unwrap();
@@ -140,7 +140,7 @@ impl Change {
     }
 
     fn open() -> Self {
-        let there = Self::new();
+        let there = Self::beside_orchard();
         let host = Orchard::start(&there.0);
         Self::on(host, there)
     }
@@ -342,7 +342,7 @@ fn a_hold_in_the_last_moment_stops_it() {
         ("looked for a yes", "on hold after your yes"),
         ("a yes began", "did not happen"),
     ] {
-        let there = Change::new();
+        let there = Change::beside_orchard();
         let (host, hold) = Orchard::start_and_hold_at(&there.0, moment);
         let change = Change::on(host, there);
         change.waits();
@@ -388,7 +388,7 @@ fn a_lost_answer_is_looked_up_and_never_merged_again() {
 
 #[test]
 fn an_orchard_that_ended_right_before_the_merge_asks_again() {
-    let there = Change::new();
+    let there = Change::beside_orchard();
     let (host, hold) = Orchard::start_and_hold_at(&there.0, "a yes began");
     let change = Change::on(host, there);
     change.waits();
