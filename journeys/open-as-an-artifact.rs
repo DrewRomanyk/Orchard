@@ -1033,12 +1033,17 @@ fn a_tap_alone_that_git_fails_is_a_failure() {
     desk.is_there_once(&orchard, &task);
 }
 
-/// The page sent the same tap twice, and only the slower one failed. That one is no other tap.
+/// The page sent the same tap twice, and only the slower one failed. That one is no other tap, whether
+/// it had looked at the task by then or not.
 #[test]
 fn a_tap_that_came_through_on_another_way_does_not_say_that_it_sent_nothing() {
+    ["send refused", "send looked"].into_iter().for_each(slower);
+}
+
+fn slower(point: &str) {
     let desk = Desk::new();
     let fails = git_keeps_nothing(&desk);
-    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "send refused");
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, point);
     let (_, task, path) = ready(&desk, &orchard);
     let tap = with_id(&draft(&orchard.get(&path)));
     fs::write(&fails, "").unwrap();
@@ -1049,7 +1054,7 @@ fn a_tap_that_came_through_on_another_way_does_not_say_that_it_sent_nothing() {
         fs::remove_file(&fails).unwrap();
         orchard.tap(&path, &tap);
         hold.go_on();
-        assert_eq!(slower.join().unwrap(), made_up());
+        assert_eq!(slower.join().unwrap(), made_up(), "{point}");
     });
     orchard.tap(&path, &tap);
     desk.is_there_once(&orchard, &task);

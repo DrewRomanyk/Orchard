@@ -1110,28 +1110,35 @@ impl Orchard {
         if refusal.error == Problem::Invalid || refusal.archived_project.is_some() {
             return Err(refusal);
         }
-        // It came through on another way. The page asks again and hears that.
+        let view = self.task_view(task).await;
+        fault::point("send looked");
+        // It came through on another way. The page asks again and hears that. Asked last, or it could
+        // come through in between and count as another one.
         if self.store.was_made(tap).await.is_ok_and(|made| made) {
             return Err(refusal);
         }
         let Ok(TaskView {
             sending: Some(now), ..
-        }) = self.task_view(task).await
+        }) = view
         else {
             return Err(refusal);
         };
         if shown.is_some_and(|shown| (&shown.id, shown.tries) == (&now.id, now.tries)) {
             return Err(refusal);
         }
+        let by_tap = self.store.is_by_tap(SPACE, task, (&now.id, now.tries));
+        let Ok(by_tap) = by_tap.await else {
+            return Err(refusal);
+        };
         if refusal.error == Problem::Failed {
             eprintln!(
                 "A tap failed after another one sent the same: {}",
                 refusal.message
             );
         }
-        Err(outdated(match now.allowed {
-            None => "Another tap sent this task's work already, so this one sent nothing.",
-            Some(_) => {
+        Err(outdated(match by_tap {
+            true => "Another tap sent this task's work already, so this one sent nothing.",
+            false => {
                 "Orchard sent this task's work already, as you allowed, so this tap sent nothing."
             }
         }))
