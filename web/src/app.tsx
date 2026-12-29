@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
 import { read } from "./api/paths.ts";
 import { BarEnd } from "./frame/Bar.tsx";
@@ -57,22 +57,35 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
   const wide = useWide("(min-width: 40rem)");
   const target = newTaskIn(work, here);
   const kinds = useRead(path[0] === "kinds" && path[1] !== undefined ? read.kinds : undefined).value;
-  const steps = whereIs(path, work, kinds?.attached);
+  const packs = useRead(path[0] === "packs" && path[1] !== undefined ? read.packs : undefined).value;
+  const steps = whereIs(path, work, kinds?.attached, packs?.flatMap(({ workflows }) => workflows));
   useEffect(() => () => voice.troubles.set(undefined), [place, voice]);
   const [searching, setSearching] = useState(false);
   const search = useCallback(() => setSearching((was) => !was), []);
   useEffect(() => setSearching(false), [hash]);
   useCommandKey("k", search);
   useNewTaskKey(target, place);
-  const folded = useSettings().sidebar === "folded";
+  const room = useRoomForPanel();
+  const { sidebar, text } = useSettings();
+  // The browser measures the window without the larger text, which needs more of it.
+  const usual = !useWide(text === "large" ? "(min-width: 101.25rem)" : "(min-width: 90rem)");
+  // It folds for the page only as long as the panel is there. The owner can unfold it meanwhile. What they chose for all pages stays as it is.
+  const spreads = room && usual && panel?.spreads === true;
+  const [anyway, setAnyway] = useState(false);
+  useEffect(() => { if (!spreads) setAnyway(false); }, [spreads]);
+  const folded = spreads ? !anyway : sidebar === "folded";
+  useLayoutEffect(() => {
+    if (spreads) document.documentElement.dataset.spread = folded ? "folded" : "open";
+    return () => { delete document.documentElement.dataset.spread; };
+  }, [spreads, folded]);
   const fold = useCallback(() => {
     // What had the focus in there goes with it.
     const inside = document.activeElement?.closest("[data-frame]");
-    choose({ sidebar: folded ? undefined : "folded" });
+    if (spreads) setAnyway(folded);
+    else choose({ sidebar: folded ? undefined : "folded" });
     if (inside) focusOn("fold");
-  }, [folded]);
+  }, [folded, spreads]);
   useCommandKey("b", fold, wide);
-  const room = useRoomForPanel();
   // The page stays there behind it, as it is.
   const full = room && panel?.full === true;
   usePanelFocus(panel, place, room);

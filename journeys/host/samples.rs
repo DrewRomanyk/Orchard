@@ -32,6 +32,7 @@ pub fn run() -> Run {
         set_aside: None,
         kept: None,
         closing: None,
+        interrupted: None,
         models: None,
     }
 }
@@ -62,6 +63,10 @@ pub fn ended(ending: Ending) -> Run {
         detail: Some(s("Usage limit reached until 23:08")),
         kept: Some(s("/Users/drew/Orchard/kept/p-1")),
         closing: Some(true),
+        interrupted: Some(Interrupted {
+            goes_on: false,
+            why: Some(s("You stopped it.")),
+        }),
         models: Some(vec![Model {
             name: s("gpt-6.3-astra"),
             answered: false,
@@ -69,6 +74,8 @@ pub fn ended(ending: Ending) -> Run {
         set_aside: Some(SetAside {
             reference: s("refs/orchard/aside/p/1"),
             files: 2,
+            goes_along: None,
+            taken_by: Some(2),
         }),
         ..run()
     }
@@ -324,7 +331,7 @@ pub fn full_phase() -> Phase {
             outdated: Some(true),
             has_it: None,
         }],
-        blocked_by: Some(s("Its design is not approved.")),
+        blocked_by: Some(s("Its brief is not approved.")),
         starts_without: Some(WithoutMerge {
             says: s(
                 "“Alarms” is merged, but Verify starts from the work of Implement, which does not \
@@ -750,8 +757,40 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         drafted_by: None,
         came_from: None,
         review: None,
+        optional: None,
+        off_steps: None,
         rollouts: vec![],
         rollout_plans: None,
+    }
+}
+
+pub fn optional() -> Optional {
+    Optional {
+        part: OptionalPart::Phase,
+        name: s("Rollout"),
+        worth: s("When members get the change behind a feature flag."),
+        may: s("An agent only reads here and changes no files."),
+        on: false,
+        advice: Some(optional_advice()),
+        fixed: Some(s("The task was sent without it. Make a new task for it.")),
+    }
+}
+
+pub fn optional_advice() -> OptionalAdvice {
+    OptionalAdvice {
+        on: true,
+        why: s("Members see it at once."),
+    }
+}
+
+pub fn off_step() -> OffStep {
+    OffStep {
+        id: s("p-3"),
+        name: s("Watch"),
+        after: 2,
+        generation: 0,
+        read_only: true,
+        part_of: Some(s("Rollout")),
     }
 }
 
@@ -819,6 +858,7 @@ pub fn runs_now(task: Option<&str>) -> RunsNow {
         task_id: task.map(s),
         thread_id: None,
         title: task.map(|_| s("Quiet hours")),
+        waits: None,
     }
 }
 
@@ -831,6 +871,7 @@ pub fn thread_runs_now() -> RunsNow {
         task_id: None,
         thread_id: Some(s("h-1")),
         title: Some(s("Why is the export slow?")),
+        waits: None,
     }
 }
 
@@ -856,13 +897,26 @@ pub fn pausing() -> Pausing {
     };
     Pausing {
         newest: 2,
-        running: vec![runs_now(Some("t-1")), runs_now(None)],
+        running: vec![
+            runs_now(Some("t-1")),
+            RunsNow {
+                waits: Some(true),
+                ..runs_now(None)
+            },
+        ],
         starts: vec![
             start(None),
             start(Some("Codex has reached its limit for now.")),
         ],
         goes_on: vec![goes_on(None), goes_on(Some("Codex did not answer."))],
     }
+}
+
+pub fn allowing() -> Allowing {
+    let Pausing {
+        starts, goes_on, ..
+    } = pausing();
+    Allowing { starts, goes_on }
 }
 
 pub fn archiving() -> Archiving {
@@ -1316,6 +1370,13 @@ pub fn limit_choice(step: Option<LimitStep>, holds: bool) -> LimitChoice {
     }
 }
 
+pub fn keeps_rest(can: bool) -> KeepsRest {
+    KeepsRest {
+        percent: can.then_some(20),
+        locked: (!can).then(|| s("Its plugin does not tell Orchard what is left.")),
+    }
+}
+
 pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: bool) -> Account {
     Account {
         id: s("codex"),
@@ -1329,9 +1390,10 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         starts,
         at_limit: (available || starts == Starts::Balanced)
             .then(|| limit_choice(available.then_some(LimitStep::Backup), available)),
+        keeps: (available || starts == Starts::Balanced).then(|| keeps_rest(available)),
         cannot: Cannot {
             steer: s("It takes no words while it works."),
-            interrupt: s("Orchard cannot do this yet."),
+            interrupt: (!available).then(|| s("Orchard cannot let this tool go on yet.")),
         },
         why: (!available).then(|| s("Usage limit reached until 09:30.")),
         limit: (!available).then(|| UsageLimit {
@@ -1455,6 +1517,14 @@ pub fn refused(what: FolderKind) -> Refused {
         what,
         folder: s("/Users/drew/unfinished"),
         why: s("bundle.json is missing. Give the folder that holds it."),
+    }
+}
+
+pub fn workflow_use() -> WorkflowUse {
+    WorkflowUse {
+        workflow: "engineering/build-a-change".into(),
+        tasks: 3,
+        earlier: 1,
     }
 }
 
@@ -1667,11 +1737,13 @@ pub fn pack() -> Pack {
                 part_of: Some(s("Check")),
                 shares_agent: None,
                 review: Some(true),
+                optional: Some(true),
                 accept: Some(SuggestedAccept {
                     by: SuggestedWho::LeadWhenSure,
                     needs: vec![AcceptNeed::ChecksPassed, AcceptNeed::IndependentReview],
                 }),
             }],
+            optional: Some(vec![optional()]),
         }],
     }
 }
@@ -1785,7 +1857,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "WriteInThread",
             json!({"requestId": "1", "text": "And the import?", "accountId": "codex", "signedIn": "m1", "asks": asks(),
-            "generation": 2, "working": false, "newest": 4}),
+            "generation": 2, "working": false, "newest": 4, "interrupt": true}),
         ),
         (
             "SeeThread",
@@ -1830,13 +1902,18 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "SetBudget",
-            json!({"requestId": "1", "budget": "no_limit", "was": "left"}),
+            json!({"requestId": "1", "budget": "no_limit", "was": "left",
+            "starts": [{"phaseId": "p", "approval": 4}]}),
         ),
         (
             "SetAtLimit",
             json!({"requestId": "1", "number": 2, "holds": true,
             "then": {"step": "backup", "accountId": "acc-2", "asks": {"model": "big"},
                 "signedIn": "somebody-1", "theirs": "somebody-2"}}),
+        ),
+        (
+            "SetKeeps",
+            json!({"requestId": "1", "percent": 20, "was": 10}),
         ),
         (
             "NewProject",
@@ -1922,11 +1999,20 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},
+            "optional": [{"part": "phase", "name": "Rollout", "on": true}],
             "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
         ),
         (
+            "ChosenOptional",
+            json!({"part": "step", "name": "Log check", "on": false}),
+        ),
+        (
+            "LineOptional",
+            json!({"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}),
+        ),
+        (
             "ReadPlan",
-            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2", "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",false]"}),
+            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2", "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",2]"}),
         ),
         (
             "LetMove",
@@ -2120,7 +2206,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Note",
             json!({"requestId": "1", "text": "n", "publication": 1, "generation": 1,
-            "working": true, "outdates": "r"}),
+            "working": true, "outdates": "r", "interrupt": true}),
         ),
         (
             "ChangeWords",
@@ -2150,8 +2236,9 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "WriteToLead",
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
             "thread": {"threadId": "h1", "newest": 2}, "initiative": "i-1", "draft": 7,
+            "newInitiative": {"name": "n", "goal": "g", "reachedWhen": "r", "wantedBy": "2027-01-30"},
             "about": {"kind": "result", "taskId": "t-1", "id": "r-1", "says": "Result of Build: Alarms"},
-            "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1}),
+            "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1, "interrupt": true}),
         ),
         (
             "RefreshLead",
@@ -2161,7 +2248,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "AcceptProposal",
             json!({"requestId": "1", "proposal": 4, "leaves": ["button"], "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
-            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3}),
+            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3,
+            "optional": [{"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}]}),
         ),
         (
             "UsualAgent",
@@ -2220,6 +2308,7 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         }),
         untouched: full.then(untouched),
         draft: full.then_some(7),
+        optional: full.then(|| vec![optional()]),
     }
 }
 
@@ -2579,6 +2668,8 @@ pub fn full_task() -> Task {
             last: Some(s("l-1")),
         }),
         drafted_by: Some(s("Claude Code")),
+        optional: Some(vec![optional()]),
+        off_steps: Some(vec![off_step()]),
         came_from: Some(CameFrom {
             thread_id: s("h-1"),
             begins: s("Why is the export slow?"),
@@ -2604,11 +2695,11 @@ pub fn rollout_plan() -> RolloutPlan {
         steps: vec![rollout_step(None)],
         says: s("Orchard moves “menu” by itself: 10% for 1 day."),
         missing: vec![s(
-            "Link the number to this task. The design calls it /home/kim/errors.jsonl.",
+            "Link the number to this task. The schedule calls it /home/kim/errors.jsonl.",
         )],
         clean_up: s("14 days after everyone has it"),
         shown: Some(s("k1 k2")),
-        before: Some(s("[\"o1\",\"left\",\"[4,2,0.0,true]\",false]")),
+        before: Some(s("[\"o1\",\"left\",\"[4,2,0.0,true]\",2]")),
         not_enough: Some(s("orders that were made have to be sent again")),
     }
 }

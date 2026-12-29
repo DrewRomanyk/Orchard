@@ -13,8 +13,17 @@ const page = {
   news: (_isNews?: boolean) => {},
   /** The page has drawn it. */
   drawn: () => {},
+  /** The page itself changed something that it shows, such as a draft. */
+  itself: () => {},
   /** The owner taps or types. */
-  own: () => {},
+  own: () => fires("input"),
+};
+const listeners: Record<string, ((event: object) => void)[]> = {};
+/** Each event has a time of its own, unless a test says that a click has the one of its press. */
+let stamps = 0;
+const fires = (kind: string, event: object = {}) => {
+  const all = { isTrusted: true, timeStamp: ++stamps, ...event };
+  listeners[kind]?.forEach((hears) => hears(all));
 };
 const button = { y: 100, scrolled: 0, says: "Accept", inBar: false, dataset: {} as Record<string, string> };
 /** Two buttons are drawn one after the other: this ends the one there is, and another one comes in its place. */
@@ -29,11 +38,36 @@ const element = {
   parentElement: { scrollLeft: 0, get scrollTop() { return button.scrolled; }, parentElement: null },
 };
 
+/** Another answer to the same question, which stands and says the same here. */
+const beside = Object.create(element) as typeof element;
+
 let vite: ViteDevServer;
 let isNew: typeof import("../../src/ui/moved.ts").isNew;
-let isMoved: () => boolean;
+/** For a button that is no answer by itself. */
+let isOn: () => boolean;
+let meant: ReturnType<typeof import("../../src/ui/moved.ts")["useMoved"]>;
+/** Something goes down on the button, or on something else, and what it does then. */
+const down = (by: "finger" | "key", means: string | null = "accept", on: object = element, which: { pointerId?: number; key?: string } = {}) => {
+  fires(by === "finger" ? "pointerdown" : "keydown", { target: on, pointerId: 1, key: " ", ...which });
+  if (on === element || on === beside) meant.press(on as unknown as HTMLElement, by, means ?? undefined);
+};
+/** It goes up. */
+const up = (by: "finger" | "key", which: { pointerId?: number; key?: string } = {}) => fires(by === "finger" ? "pointerup" : "keyup", { pointerId: 1, key: " ", ...which });
+/** What the browser makes of it: a click on the button. */
+const clicks = (by: "finger" | "key", means = "accept") => {
+  fires("click", { detail: by === "finger" ? 1 : 0 });
+  return meant.isMeant(element as unknown as HTMLElement, by, means);
+};
+/** It ends as a click on the button. */
+const ends = (by: "finger" | "key", means = "accept") => { up(by); return clicks(by, means); };
+/** Whether a whole tap now does nothing. */
+const isMoved = () => { down("finger"); return !ends("finger"); };
 let time = 10_000;
 before(async () => {
+  const all: ((news: boolean) => void)[] = [];
+  const host = { subscribe: (hears: (news: boolean) => void) => (all.push(hears), () => {}) };
+  page.news = () => all.forEach((hears) => hears(true));
+  page.itself = () => all.forEach((hears) => hears(false));
   Object.assign(globalThis, {
     standIns: {
       useRef: (current: unknown) => ({ current }),
@@ -43,11 +77,12 @@ before(async () => {
         replace = () => { end(); end = effect(); };
         alone = () => { end = effect(); };
       },
-      useHost: () => ({ subscribe: (hears: (isNews?: boolean) => void) => ((page.news = hears), () => {}) }),
+      useHost: () => host,
     },
-    addEventListener: (_: string, hears: () => void) => (page.own = hears),
+    addEventListener: (kind: string, hears: () => void) => (listeners[kind] ??= []).push(hears),
     requestAnimationFrame: (draws: () => void) => ((page.drawn = draws), 1),
     cancelAnimationFrame: () => {},
+    Node: class {},
   });
   vite = await pageLoader({
     name: "stand-ins",
@@ -55,9 +90,11 @@ before(async () => {
     transform: (code, file) => (!file.endsWith("/moved.ts") ? undefined
       : `const { useRef, useEffect, useLayoutEffect, useHost } = globalThis.standIns;\n${code.replace(/^import .* from "(react|\.\/use\.ts)";$/gm, "")}`),
   });
-  const { useMoved, ...its } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
-  isNew = its.isNew;
-  isMoved = useMoved({ current: element as unknown as HTMLElement });
+  const { useMoved, isNew: asks, followPresses, beganOn } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
+  isNew = asks;
+  followPresses(host);
+  isOn = () => beganOn(element as unknown as HTMLElement);
+  meant = useMoved({ current: element as unknown as HTMLElement });
 });
 before(() => { performance.now = () => time; });
 after(() => vite.close());
@@ -66,8 +103,19 @@ beforeEach(() => {
   time += 10_000;
   delete button.dataset.moved;
   delete button.dataset.new;
+  // Whatever the owner did in the test before is over.
+  for (const pointerId of [1, 2]) fires("pointercancel", { pointerId });
+  // And whatever went up has had its click.
+  for (let i = 0; i < 20; i++) fires("click", { detail: 1 });
+  page.news();
+  page.drawn();
 });
-const still = (t: TestContext) => t.mock.timers.enable({ apis: ["setTimeout"] });
+const still = (t: TestContext) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  // Node's clock for tests puts a timer without a delay into no order with the others.
+  const { setTimeout } = globalThis;
+  globalThis.setTimeout = ((then: () => void, ms = 0) => setTimeout(then, ms)) as typeof setTimeout;
+};
 
 test("a button that the page moved takes no tap for half a second", (t) => {
   still(t);
@@ -98,7 +146,7 @@ test("a button that stayed, or that the owner moved, takes the tap at once", (t)
   Object.assign(button, { y: 20, scrolled: 88 });
   assert.equal(isMoved(), false, "the owner scrolled");
   page.own();
-  page.news();
+  page.itself();
   button.y = 300;
   assert.equal(isMoved(), false, "it follows from the owner's own tap");
   t.mock.timers.tick(1);
@@ -132,24 +180,10 @@ test("a button that comes into the bar over the page takes no tap for a moment, 
   // The one before went long ago, or somewhere else.
   alone();
   assert.equal(isMoved(), false, "it stands in the page");
+  t.mock.timers.tick(1);
   button.inBar = true;
   alone();
   assert.equal(isMoved(), true);
-  t.mock.timers.tick(500);
-});
-
-test("news right behind a key are news all the same", (t) => {
-  still(t);
-  page.own();
-  page.news(true);
-  button.says = "Queue";
-  page.drawn();
-  assert.equal(isNew(element as unknown as HTMLElement), true);
-  t.mock.timers.tick(500);
-  page.own();
-  page.news(true);
-  replace();
-  assert.equal(isNew(element as unknown as HTMLElement), true);
   t.mock.timers.tick(500);
 });
 
@@ -191,4 +225,291 @@ test("a key asks only whether the button is new or does something else, and not 
   assert.equal(key(), true, "it came just now");
   t.mock.timers.tick(500);
   assert.equal(key(), false);
+});
+
+test("news that comes while the owner types counts like any other", (t) => {
+  still(t);
+  page.own();
+  page.news();
+  button.y = 40;
+  page.drawn();
+  assert.equal(isMoved(), true, "it moved");
+  t.mock.timers.tick(500);
+  page.own();
+  page.news();
+  replace();
+  assert.equal(isMoved(), true, "it came");
+  t.mock.timers.tick(500);
+  page.own();
+  page.itself();
+  replace();
+  assert.equal(isMoved(), false, "no news came, so it follows from what the owner does");
+  t.mock.timers.tick(500);
+});
+
+test("a tap counts only if it began on this button, as it is now", (t) => {
+  still(t);
+  down("finger");
+  assert.equal(ends("finger"), true);
+  down("finger", "accept", {});
+  assert.equal(ends("finger"), false, "it began on something else");
+  down("finger", "accept", beside);
+  assert.equal(ends("finger"), false, "it began on the button beside it");
+  down("finger");
+  button.y = 60;
+  assert.equal(ends("finger"), false, "it stood somewhere else");
+  down("finger");
+  Object.assign(button, { y: 20, scrolled: 40 });
+  assert.equal(ends("finger"), true, "it only scrolled");
+  down("finger", null);
+  assert.equal(ends("finger"), false, "it was off");
+  down("finger", "accept the older one");
+  assert.equal(ends("finger"), false, "it did something else");
+  down("finger");
+  button.says = "Accept and start";
+  assert.equal(ends("finger"), false, "it said something else");
+  down("finger");
+  assert.equal(ends("finger"), true, "the next tap counts");
+});
+
+test("a tap that began while the page had just moved it does not count, also if it ends later", (t) => {
+  still(t);
+  page.news();
+  button.y = 40;
+  page.drawn();
+  down("finger");
+  t.mock.timers.tick(500);
+  assert.equal(ends("finger"), false);
+});
+
+test("a key needs no place, but the button has to do and say the same at its end", (t) => {
+  still(t);
+  page.news();
+  button.y = 40;
+  page.drawn();
+  down("key");
+  assert.equal(ends("key"), true, "right after the page moved it");
+  down("key", "accept the older one");
+  assert.equal(ends("key"), false, "it did something else when the key went down");
+  down("key");
+  button.says = "Accept and start";
+  assert.equal(ends("key"), false, "it said something else, although nothing says that it does something else");
+  down("key", null);
+  assert.equal(ends("key"), false, "it was off");
+  down("key", "accept", beside);
+  assert.equal(ends("key"), false, "it went down on the button beside it");
+  down("key", "accept the older one");
+  fires("keydown", { target: element, key: " ", repeat: true });
+  assert.equal(ends("key"), false, "it is still the same press while it is held");
+  down("key", "accept", {});
+  assert.equal(ends("key"), true, "the page taps a button for a key that went down where the owner writes");
+  t.mock.timers.tick(500);
+});
+
+test("another key does not end the press of the one that is held", (t) => {
+  still(t);
+  down("key", "accept the older one");
+  down("key", "accept", element, { key: "Shift" });
+  assert.equal(ends("key"), false, "Shift went down on the button too, and it presses none");
+  down("key", "accept the older one");
+  down("key", "accept", element, { key: "Enter" });
+  assert.equal(clicks("key"), true, "Enter clicks as it goes down");
+  up("key", { key: "Enter" });
+  assert.equal(ends("key"), false, "the space bar went down before");
+  t.mock.timers.tick(500);
+});
+
+test("a screen reader taps without any press, whatever was pressed before", (t) => {
+  still(t);
+  assert.equal(clicks("key"), true);
+  assert.equal(clicks("finger"), true, "some send a tap with a place");
+  down("key", "accept", beside, { key: "Tab" });
+  assert.equal(clicks("key"), true, "Tab went down on the button before this one");
+  down("key", "accept", beside);
+  assert.equal(ends("key"), false);
+  t.mock.timers.tick(0);
+  assert.equal(clicks("key"), true, "that press is over");
+  down("key", "accept", beside, { key: "Enter" });
+  assert.equal(clicks("key"), false);
+  t.mock.timers.tick(1000);
+  assert.equal(clicks("key"), true, "nobody said that this one went up, and it cannot click any more");
+  down("key", "accept the older one");
+  t.mock.timers.tick(5000);
+  assert.equal(ends("key"), false, "the space bar clicks at its end, however long it was held");
+  t.mock.timers.tick(0);
+  down("finger", "accept", {});
+  up("finger");
+  assert.equal(clicks("finger"), false);
+  assert.equal(clicks("finger"), true, "that tap has had its click");
+  down("finger", "accept", {});
+  fires("pointercancel", { pointerId: 1 });
+  assert.equal(clicks("finger"), true, "a finger that scrolled is over");
+  page.news();
+  button.y = 40;
+  page.drawn();
+  assert.equal(clicks("finger"), false, "the page had just moved it, so this place meant something else");
+  t.mock.timers.tick(500);
+});
+
+test("a finger that rests somewhere counts by its own start, whatever else is pressed meanwhile", (t) => {
+  still(t);
+  const rests = () => down("finger", "accept", {}, { pointerId: 2 });
+  const lifts = () => { up("finger", { pointerId: 2 }); return clicks("finger"); };
+  rests();
+  fires("keydown", { target: {}, key: "Enter" });
+  fires("click", { detail: 0 });
+  up("key", { key: "Enter" });
+  assert.equal(lifts(), false, "a key pressed another button, or the page itself did");
+  rests();
+  down("finger");
+  assert.equal(ends("finger"), true, "the mouse tapped this button");
+  assert.equal(lifts(), false, "that was the mouse");
+  rests();
+  down("finger", "accept", {});
+  fires("pointercancel", { pointerId: 1 });
+  assert.equal(lifts(), false, "another finger scrolled");
+  rests();
+  up("finger", { pointerId: 2 });
+  down("finger");
+  assert.equal(clicks("finger"), false, "its click came only after the next one went down");
+  assert.equal(ends("finger"), true);
+  rests();
+  t.mock.timers.tick(1000);
+  assert.equal(clicks("finger"), false, "a finger that is still down does not click");
+  assert.equal(lifts(), false);
+});
+
+test("a tap on the button counts, whatever else happens during it", (t) => {
+  still(t);
+  down("finger");
+  down("finger", "accept", {}, { pointerId: 2 });
+  fires("pointercancel", { pointerId: 2 });
+  assert.equal(ends("finger"), true, "another finger scrolled");
+  down("finger");
+  fires("keydown", { target: {}, key: "Enter" });
+  fires("click", { detail: 0 });
+  up("key", { key: "Enter" });
+  assert.equal(ends("finger"), true, "a key pressed another button");
+  up("finger", { pointerId: 7 });
+  assert.equal(clicks("finger"), false, "but nobody saw where this one went down");
+});
+
+test("the click of a finger can come long after it went up, because the page is busy", (t) => {
+  still(t);
+  down("finger", "accept", {});
+  up("finger");
+  t.mock.timers.tick(60_000);
+  assert.equal(clicks("finger"), false, "it began on something else");
+  down("finger", "accept", {}, { pointerId: 2 });
+  down("finger");
+  up("finger", { pointerId: 2 });
+  up("finger");
+  t.mock.timers.tick(60_000);
+  assert.equal(clicks("finger"), true, "the mouse, which tapped this button");
+  assert.equal(clicks("finger"), false, "the finger, after that click");
+  down("finger", "accept", {});
+  up("finger");
+  fires("click", { detail: 1, isTrusted: false });
+  assert.equal(clicks("finger"), false, "a click that the page made was not the one of the finger");
+});
+
+test("a click with the time of a press belongs to that one, in whatever order they come", (t) => {
+  still(t);
+  /** A press that goes up at that time, and its click. */
+  const tap = (at: number, on: object, pointerId = 1) => { down("finger", "accept", on, { pointerId }); fires("pointerup", { pointerId, timeStamp: at }); };
+  const comes = (at: number, pointerId = 1) => { fires("click", { detail: 1, timeStamp: at, pointerId }); return meant.isMeant(element as unknown as HTMLElement, "finger", "accept"); };
+  for (const at of [-99, -98, -97]) tap(at, {});
+  assert.deepEqual([comes(-99), comes(-98), comes(-97)], [false, false, false], "three taps before the first click");
+  tap(-89, element);
+  tap(-88, {});
+  assert.deepEqual([comes(-89), comes(-88)], [true, false], "the first one tapped the button, and the second something else");
+  tap(-79, {}, 2);
+  tap(-78, element);
+  assert.deepEqual([comes(-78), comes(-79, 2)], [true, false], "the finger went up first, and the mouse clicks first");
+  tap(-69, {});
+  assert.deepEqual([comes(-69), comes(-69)], [false, false], "a label clicks twice");
+  for (let at = -59; at < -50; at++) tap(at, {});
+  tap(-50, element);
+  assert.equal(comes(-50), true);
+  assert.equal(clicks("finger"), true, "a screen reader is not refused for what the right button did before");
+  tap(-49, element, 3);
+  down("finger", "accept", {}, { pointerId: 3 });
+  assert.equal(comes(-49, 3), true, "whatever went down before that click came");
+  tap(-48, {}, 3);
+  down("finger", "accept", element, { pointerId: 3 });
+  assert.equal(comes(-48, 3), false, "also if that is on the button");
+});
+
+test("where a click has a time of its own, each of several taps is refused all the same", (t) => {
+  still(t);
+  for (let i = 0; i < 3; i++) { down("finger", "accept", {}); up("finger"); }
+  assert.deepEqual([clicks("finger"), clicks("finger"), clicks("finger"), clicks("finger")], [false, false, false, true]);
+  // Safari names another pointer too, and a time of its own can be the one of a later press.
+  for (let i = 0; i < 3; i++) { down("finger", "accept", {}, { pointerId: 0 }); fires("pointerup", { pointerId: 0, timeStamp: i - 9 }); }
+  fires("click", { detail: 1, timeStamp: -7, pointerId: 1 });
+  assert.equal(isOn(), false);
+  assert.deepEqual([clicks("finger"), clicks("finger")], [false, false]);
+});
+
+test("a tap after a finger that only rested counts, also if iOS does not say that it went up", (t) => {
+  still(t);
+  const click = (pointerId: number) => { fires("click", { detail: 1, pointerId }); return meant.isMeant(element as unknown as HTMLElement, "finger", "accept"); };
+  // It selected text, so no click came of it.
+  down("finger", "accept", {}, { pointerId: 65 });
+  up("finger", { pointerId: 65 });
+  down("finger", "accept", element, { pointerId: 66 });
+  assert.equal(click(66), true, "the selection goes, and with it the end of the tap");
+  down("finger", "accept", element, { pointerId: 67 });
+  up("finger", { pointerId: 67 });
+  assert.equal(click(67), true);
+  assert.equal(click(65), false, "if the one of the first finger comes after all, it is still its own");
+  down("finger", "accept", {}, { pointerId: 68 });
+  assert.equal(click(68), false, "it began on something else");
+  for (const pointerId of [71, 72, 73]) { down("finger", "accept", pointerId === 71 ? element : {}, { pointerId }); up("finger", { pointerId }); }
+  assert.deepEqual([click(71), click(72), click(73)], [true, false, false], "each names its own finger");
+  down("finger", "accept", element, { pointerId: 74 });
+  assert.deepEqual([click(74), clicks("finger")], [true, true], "that finger is over, so a screen reader counts");
+});
+
+test("the number of the mouse names nobody, because Safari also gives it to the click of a finger", (t) => {
+  still(t);
+  const click = () => { fires("click", { detail: 1, pointerId: 1 }); return meant.isMeant(element as unknown as HTMLElement, "finger", "accept"); };
+  const finger = () => { down("finger", "accept", {}, { pointerId: 0 }); up("finger", { pointerId: 0 }); };
+  down("finger");
+  up("finger");
+  finger();
+  assert.equal(click(), false, "the right button was pressed here before, and gives no click");
+  down("finger");
+  finger();
+  assert.equal(click(), false, "nobody heard that the mouse was let go here");
+  up("finger");
+  down("finger", "accept", {});
+  up("finger");
+  down("finger");
+  assert.equal(click(), false, "the click of a press elsewhere came only after the next one went down here");
+  assert.equal(ends("finger"), true);
+  down("finger", "accept", element, { pointerId: 81 });
+  up("finger", { pointerId: 81 });
+  down("finger", "accept", {}, { pointerId: 82 });
+  assert.equal(click(), false, "one finger only rested here, and of the next one nobody heard that it went up");
+});
+
+test("a finger of which nobody heard that it went up refuses one tap", (t) => {
+  still(t);
+  down("finger", "accept", {});
+  assert.equal(clicks("finger"), false);
+  assert.equal(clicks("finger"), true, "a screen reader");
+  assert.equal(ends("finger"), false, "it is up only now");
+});
+
+test("a button that is no answer by itself takes a tap that began on it, a key and a screen reader", (t) => {
+  still(t);
+  fires("click", { detail: 1 });
+  assert.equal(isOn(), true, "a screen reader");
+  down("finger", "accept", {});
+  up("finger");
+  fires("click", { detail: 0 });
+  assert.equal(isOn(), true, "a key needs no place, also between a tap and its click");
+  fires("click", { detail: 1 });
+  assert.equal(isOn(), false, "it began on something else");
 });

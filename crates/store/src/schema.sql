@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS commands (
 
 -- `by_use` is only there if the account is paid by use, and is a mark of all its settings. With
 -- another one `balanced` ends, because the owner said it of the earlier settings. `choice` goes up
--- whenever `balanced` or `by_use` changes, so a tap that comes late never counts.
+-- whenever `balanced` or `by_use` changes, so a tap that comes late never counts. `keeps` is the percent of
+-- its limit below which nothing new starts by itself, or NULL. It permits nothing.
 CREATE TABLE IF NOT EXISTS accounts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -70,6 +71,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     balanced INTEGER NOT NULL DEFAULT 0 CHECK (balanced IN (0, 1)),
     by_use TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude')),
     choice INTEGER NOT NULL DEFAULT 0,
+    keeps INTEGER CHECK (keeps BETWEEN 1 AND 99),
     PRIMARY KEY (space, id)
 ) STRICT;
 
@@ -270,6 +272,47 @@ CREATE TABLE IF NOT EXISTS publications (
     FOREIGN KEY (space, task, revision) REFERENCES revisions (space, task, number)
 ) STRICT;
 
+-- What the workflow of a task leaves to the owner, by name: a phase of it (`part_of` in `phases`), or a
+-- step (`name` there). A phase that the Host does by itself has no row in `phases` and can be here too.
+-- `advice` is 1 if the design recommends it and 0 if it advises against it, with `why`. It switches
+-- nothing on, and is NULL if nobody said anything.
+CREATE TABLE IF NOT EXISTS optional_parts (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    part TEXT NOT NULL CHECK (part IN ('phase', 'step')),
+    name TEXT NOT NULL,
+    advice INTEGER CHECK (advice IN (0, 1)),
+    why TEXT,
+    PRIMARY KEY (space, task, part, name),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    CHECK ((advice IS NULL) = (why IS NULL))
+) STRICT;
+
+-- What the owner chose in each approval, one row for each optional part. Only the newest approval
+-- counts, and a part without a row there is off.
+CREATE TABLE IF NOT EXISTS optional_choices (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    publication INTEGER NOT NULL,
+    part TEXT NOT NULL,
+    name TEXT NOT NULL,
+    is_on INTEGER NOT NULL CHECK (is_on IN (0, 1)),
+    PRIMARY KEY (space, task, publication, part, name),
+    FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number),
+    FOREIGN KEY (space, task, part, name) REFERENCES optional_parts (space, task, part, name)
+) STRICT;
+
+-- The steps that are off now, because the owner did not switch on the step itself or its phase.
+CREATE VIEW IF NOT EXISTS steps_off AS
+SELECT p.space, p.task, p.id AS phase
+FROM phases p
+WHERE EXISTS (SELECT 1 FROM optional_parts o WHERE o.space = p.space AND o.task = p.task
+    AND iif(o.part = 'step', p.name, p.part_of) = o.name
+    AND NOT EXISTS (SELECT 1 FROM optional_choices c
+        WHERE c.space = o.space AND c.task = o.task AND c.part = o.part AND c.name = o.name
+        AND c.is_on = 1 AND c.publication = (SELECT max(b.number) FROM publications b
+            WHERE b.space = o.space AND b.task = o.task)));
+
 -- A phase has one worker. A fenced worker keeps its place until someone replaces it. `automatic`
 -- means that Orchard started it by itself, without a tap of the owner. Nobody reads `reviewed_by` any
 -- more, and only older data has it. `undone_after` is NULL until earlier work is opened again. Then it is
@@ -291,6 +334,13 @@ CREATE TABLE IF NOT EXISTS workers (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_worker ON workers (space, phase) WHERE state <> 'replaced';
+
+-- Whatever asks for it, nobody works on a step that is off.
+CREATE TRIGGER IF NOT EXISTS nobody_works_on_what_is_off BEFORE INSERT ON workers
+WHEN EXISTS (SELECT 1 FROM steps_off o WHERE o.space = new.space AND o.phase = new.phase)
+BEGIN
+    SELECT RAISE(ABORT, 'the owner did not switch on this optional step');
+END;
 
 -- For every way in which earlier work is opened again. `redo_after` only knows the last time.
 CREATE TRIGGER IF NOT EXISTS workers_undone AFTER UPDATE OF redo_after ON phases BEGIN
@@ -905,8 +955,8 @@ CREATE TABLE IF NOT EXISTS runs (
     reason TEXT CHECK (reason IN ('no_result', 'not_started', 'not_reached', 'limit', 'refused',
         'not_allowed', 'signed_out', 'connection', 'crashed', 'closed', 'lost')),
     -- The run with which the conversation of this one's agent began: itself, or an earlier one if the
-    -- same agent goes on. 0 if none is kept. NULL until its agent is about to start, and for a Lead,
-    -- in a thread and before this column.
+    -- same agent goes on. 0 if none is kept. NULL until its agent is about to start, and before this
+    -- column. The runs of a Lead and in a thread had none before the owner could interrupt them.
     conversation INTEGER,
     -- The row of `phases` whose run that was, if it is not the one of this run. Then the agent of an
     -- earlier step goes on in this one.
@@ -1382,7 +1432,7 @@ JOIN phases p ON p.space = r.space AND p.id = r.phase
 WHERE o.taken_back IS NULL AND o.publication = (SELECT max(b.number) FROM publications b
     WHERE b.space = o.space AND b.task = o.task);
 
--- The accepted result of each whole task: the one of its last phase that was not left out.
+-- The accepted result of each whole task: the one of its last phase that is on and was not left out.
 CREATE VIEW IF NOT EXISTS task_results AS
 SELECT p.space, p.project, p.task, r.id AS result, r.files, r.rowid AS turn
 FROM phases p JOIN results r ON r.space = p.space AND r.phase = p.id
@@ -1390,7 +1440,8 @@ FROM phases p JOIN results r ON r.space = p.space AND r.phase = p.id
 WHERE p.task IS NOT NULL AND (EXISTS (SELECT 1 FROM left_out_now o
         WHERE o.space = p.space AND o.result = r.id)
     OR NOT EXISTS (SELECT 1 FROM phases l
-        WHERE l.space = p.space AND l.task = p.task AND l.position > p.position));
+        WHERE l.space = p.space AND l.task = p.task AND l.position > p.position
+        AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = l.space AND x.phase = l.id)));
 
 -- A newer commit of the base branch came into the work on a phase, as the save of this number. From
 -- that save on the work counts as begun at `start`. `into_work` is the commit it was joined with, and
@@ -1411,15 +1462,23 @@ CREATE TABLE IF NOT EXISTS joined (
     FOREIGN KEY (space, phase, save) REFERENCES saves (space, phase, number)
 ) STRICT;
 
--- What the rules need to know about each phase, from one moment. `base` is the commit the
--- previous phase was accepted at, or the one that a review is about. `save` and `files` are the latest save that counts, and
--- `started_from` is where the work that counts began.
+-- What the rules need to know about each phase that is on, from one moment. One that is off has no row,
+-- so nothing starts it, lists it or waits for it. `is_first` is 1 if none that is on comes before it.
+-- `base` is the commit the previous phase was accepted at, or the one that a review is about. `save` and
+-- `files` are the latest save that counts, and `started_from` is where the work that counts began.
+-- `task_began` is where the first work on the whole task began, whether it still counts or not.
 CREATE VIEW IF NOT EXISTS phase_facts AS
 SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
+    NOT EXISTS (SELECT 1 FROM phases e WHERE e.space = p.space AND e.task = p.task
+        AND e.position < p.position
+        AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = e.space AND x.phase = e.id))
+        AS is_first,
     (SELECT coalesce(max(b.number), 0) FROM publications b
         WHERE b.space = p.space AND b.task = p.task) AS publication,
     (SELECT r.files FROM phases q JOIN results r ON r.space = q.space AND r.phase = q.id
-        WHERE q.space = p.space AND q.task = p.task AND q.position = p.position - 1
+        WHERE q.space = p.space AND q.task = p.task AND q.position = (SELECT max(e.position)
+            FROM phases e WHERE e.space = p.space AND e.task = p.task AND e.position < p.position
+            AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = e.space AND x.phase = e.id))
         AND r.decision = 'accepted' AND r.superseded = 0
         UNION ALL SELECT v.version FROM reviews v
         WHERE v.space = p.space AND v.task = p.task AND p.position = 1) AS base,
@@ -1436,6 +1495,9 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
         WHERE j.space = p.space AND j.phase = p.id ORDER BY j.save DESC LIMIT 1),
     (SELECT n.base FROM runs n WHERE n.space = p.space AND n.phase = p.id
         AND n.generation > p.redo_after ORDER BY n.generation LIMIT 1)) AS started_from,
+    (SELECT n.base FROM phases q JOIN runs n ON n.space = q.space AND n.phase = q.id
+        WHERE q.space = p.space AND q.task = p.task AND q.position <= p.position
+        ORDER BY q.position, n.generation LIMIT 1) AS task_began,
     EXISTS (SELECT 1 FROM results r WHERE r.space = p.space AND r.phase = p.id
         AND r.decision = 'accepted' AND r.superseded = 0) AS accepted,
     EXISTS (SELECT 1 FROM left_out_now o WHERE o.space = p.space AND o.task = p.task
@@ -1452,7 +1514,8 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
     (SELECT iif(n.ended IS NULL, 'goes_on', 'over') FROM news_waits n WHERE n.space = p.space
         AND n.phase = p.id AND n.generation = (SELECT max(w.generation) FROM workers w
             WHERE w.space = p.space AND w.phase = p.id)) AS news_wait
-FROM phases p;
+FROM phases p
+WHERE NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = p.space AND x.phase = p.id);
 
 -- Which phase gets the news of a link: its own as long as that is not over, and otherwise the first
 -- one that is not. NULL after the last one, and then the owner gets it.
@@ -2841,6 +2904,99 @@ END;
 CREATE TRIGGER IF NOT EXISTS members_delete AFTER DELETE ON members BEGIN
     INSERT INTO changes (space, project) VALUES (old.space, old.project);
     INSERT INTO changes (space, task) VALUES (old.space, old.task);
+END;
+
+-- The owner ended a run at work so that the same agent goes on with their words first. The row is the
+-- right to start that one run, and it is used up once: `started` is the run that began with it. It ends
+-- unused as soon as anything else happens there, and then the words wait like all others. Whose account,
+-- choices and sign-in it is for stands with the run. `message` is the delivery of a note, or the number
+-- of a message to a Lead or in a thread.
+CREATE TABLE IF NOT EXISTS interrupts (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    message INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    started INTEGER CHECK (started > generation),
+    ended TEXT CHECK (ended IN ('stopped', 'paused', 'dropped', 'new_design', 'lead_changed',
+        'refreshed', 'changed', 'overtaken', 'taken_back', 'limit', 'signed_in', 'not_confirmed', 'too_late',
+        'edits', 'not_same', 'refused', 'gone_back')),
+    -- Orchard's own sentence for the owner, where `ended` alone does not say it.
+    says TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
+    CHECK (started IS NULL OR ended IS NULL)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_interrupt ON interrupts (space, phase)
+    WHERE started IS NULL AND ended IS NULL;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_insert AFTER INSERT ON interrupts BEGIN
+    INSERT INTO changes (space, project, task) SELECT space, project, task
+        FROM phase_owners WHERE space = new.space AND phase = new.phase;
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_update AFTER UPDATE ON interrupts BEGIN
+    INSERT INTO changes (space, project, task) SELECT space, project, task
+        FROM phase_owners WHERE space = new.space AND phase = new.phase;
+END;
+
+-- Whoever begins there otherwise has the words by then. The start that uses the right says so before.
+CREATE TRIGGER IF NOT EXISTS interrupts_overtaken AFTER INSERT ON workers BEGIN
+    UPDATE interrupts SET ended = 'overtaken' WHERE space = new.space AND phase = new.phase
+        AND started IS NULL AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_paused AFTER INSERT ON pauses BEGIN
+    UPDATE interrupts SET ended = 'paused' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND project = new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_held AFTER INSERT ON pause_words WHEN new.goes_on = 0 BEGIN
+    UPDATE interrupts SET ended = 'paused' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND task = new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_dropped AFTER INSERT ON drops BEGIN
+    UPDATE interrupts SET ended = 'dropped' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND task = new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_designed AFTER INSERT ON publications BEGIN
+    UPDATE interrupts SET ended = 'new_design' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND task = new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_left_out AFTER INSERT ON left_out BEGIN
+    UPDATE interrupts SET ended = 'changed' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND task = new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_undone AFTER UPDATE OF redo_after ON phases BEGIN
+    UPDATE interrupts SET ended = 'changed' WHERE space = new.space AND phase = new.id
+        AND started IS NULL AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_lead_changed
+AFTER UPDATE OF lead_account, lead_model, lead_effort ON projects
+WHEN old.lead_account IS NOT new.lead_account OR old.lead_model IS NOT new.lead_model
+    OR old.lead_effort IS NOT new.lead_effort BEGIN
+    UPDATE interrupts SET ended = 'lead_changed' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND project = new.id AND task IS NULL);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_refreshed AFTER INSERT ON lead_marks
+WHEN new.what = 'refreshed' BEGIN
+    UPDATE interrupts SET ended = 'refreshed' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND project = new.project AND task IS NULL);
 END;
 
 -- A task from before there were plans waits for nothing, and what it reached by then is no news. One

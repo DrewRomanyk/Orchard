@@ -45,6 +45,9 @@ const NPM_BY: &str = "MISE_NPM_PACKAGE_MANAGER";
 /// `auto` is what mise does by itself.
 const NPM_MANAGERS: [&str; 5] = ["npm", "aube", "aube_cli", "bun", "pnpm"];
 
+/// Where Homebrew keeps the settings of everything that it installed, on newer and on older Macs.
+pub const HOMEBREWS_SETTINGS: [&str; 2] = ["/opt/homebrew/etc", "/usr/local/etc"];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toolbox {
     /// With what the project pins first.
@@ -87,6 +90,21 @@ impl Toolbox {
             toolbox.path = links_last(&toolbox.path, home);
         }
         toolbox.path = open_first(&toolbox.path, &toolbox.readable);
+        toolbox.with_openssl(&HOMEBREWS_SETTINGS)
+    }
+
+    /// With the settings of each OpenSSL that is in these folders now, and of none that was. Ask
+    /// again before each use, because an update of Homebrew can bring another version at any time.
+    ///
+    /// A test may start Node without `OPENSSL_CONF`, and then it needs them.
+    #[must_use]
+    pub fn with_openssl(&self, settings: &[impl AsRef<Path>]) -> Self {
+        let mut toolbox = self.clone();
+        for folder in settings.iter().map(AsRef::as_ref) {
+            let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.into());
+            toolbox.files.retain(|file| !file.starts_with(&folder));
+            toolbox.files.extend(settings_of_openssl(&folder));
+        }
         toolbox
     }
 
@@ -277,18 +295,33 @@ fn installed(home: &Path) -> Vec<PathBuf> {
     let cargo = ["bin", "registry", "git"].map(|name| Some(cargo.as_ref()?.join(name)));
     let rust = moved("RUSTUP_HOME", ".rustup", home).map(PathBuf::from);
     let rust = cargo.into_iter().chain([rust]).flatten();
-    // A test may start Node without `OPENSSL_CONF`. Only these files: keys can lie beside them.
-    let openssl = [
-        "/System/Library/OpenSSL/openssl.cnf",
-        "/opt/homebrew/etc/openssl@3/openssl.cnf",
-        "/usr/local/etc/openssl@3/openssl.cnf",
-    ];
-    let openssl = openssl.map(PathBuf::from);
+    let apples = PathBuf::from("/System/Library/OpenSSL/openssl.cnf");
     let own = own.map(|name| home.join(name));
     let pnpm = [".local/share/pnpm", "Library/pnpm"].map(|name| of_pnpm(&home.join(name)));
     let all = own.into_iter().chain(pnpm.into_iter().flatten());
-    let all = all.chain(rust).chain(brew).chain(openssl);
+    let all = all.chain(rust).chain(brew).chain([apples]);
     all.filter_map(|path| fs::canonicalize(path).ok()).collect()
+}
+
+/// Of every version, so that the next one needs no change here. Only this one file of each: keys can
+/// lie beside it, and a link or a folder in its place could open anything.
+fn settings_of_openssl(folder: &Path) -> Vec<PathBuf> {
+    let is_version = |entry: &fs::DirEntry| {
+        let name = entry.file_name();
+        let version = name.to_str().and_then(|name| name.strip_prefix("openssl@"));
+        let number = |version: &str| version.chars().all(|c| c.is_ascii_digit() || c == '.');
+        version.is_some_and(|version| !version.is_empty() && number(version))
+    };
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    // Neither this nor the next look follows a link.
+    let own = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+    let mut files: Vec<_> = own
+        .filter(is_version)
+        .map(|entry| entry.path().join("openssl.cnf"))
+        .filter(|file| fs::symlink_metadata(file).is_ok_and(|facts| facts.is_file()))
+        .collect();
+    files.sort_unstable();
+    files
 }
 
 /// pnpm's programs and its store, without the store's list of every project that uses it.

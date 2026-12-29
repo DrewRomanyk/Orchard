@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import type { Host } from "../api/host.ts";
 import { useHost } from "./use.ts";
 
 /** How long a button that the page moved takes no tap, in milliseconds. A finger on its way arrives by then. */
@@ -24,13 +25,94 @@ function standOf(el: HTMLElement): Stand | undefined {
 const hasMoved = (was: Stand, now: Stand) =>
   Math.hypot(was.x - now.x, was.y - now.y) > NEAR && Math.hypot(was.left - now.left, was.top - now.top) > NEAR;
 
-/** Whether the owner's own tap or key is being handled. What follows from it at once is no surprise. */
+/** Whether the owner's own tap or key is being handled. What follows from it at once is no surprise. It ends as soon as news comes, because then nobody can tell the two apart. */
 let owns = false;
 const own = () => {
   if (owns) return;
   owns = true;
   setTimeout(() => (owns = false));
 };
+
+/** What a finger, the mouse or a key went down on. The rest is there only if that was a button that sends. */
+interface Press { on: EventTarget | null; nth?: number; button?: HTMLElement; stand?: Stand | undefined; means?: string | undefined; early?: boolean }
+/** What is down now, a finger or the mouse. Each by itself, because one can rest somewhere while another one taps. */
+const fingers = new Map<number, Press>();
+/**
+ * What went up, and when. On a page that is busy several can go up before the first of their clicks comes, seconds late. In
+ * Chrome a click has the time and the pointer of its press. In Safari it has a time of its own. There it names the finger, or
+ * the mouse, also for a finger, so that name says nothing. Then it belongs to the newest press without a click.
+ */
+let lifted: { press: Press; at: number; pointer: number; nth: number; clicked?: true }[] = [];
+/** The number of the mouse, always. */
+const MOUSE = 1;
+/** Counts what goes down and up, because the times of two can be the same. */
+let count = 0;
+/** Nobody taps more often than this before the first click comes. */
+const WAIT = 20;
+/** The keys that press a button, while they are down. */
+const keys = new Map<string, Press>();
+/** What goes down now, so that a button can add to it what it is. */
+let last: Press | undefined;
+/** What the click began with that is handled now, if it is one of a finger or the mouse, and if anything went down at all. */
+let began: Press | undefined;
+/** The same for a click of a key. The browser makes that while it handles the key. */
+let key: Press | undefined;
+/** How long Enter counts, in milliseconds, if the page never hears that it went up. It clicks as it goes down. */
+const ENDS = 1000;
+
+/** Enter clicks as it goes down, and the space bar as it goes up. That it went up, the page may never hear, for example if another window comes. */
+const clicks = (name: string, within?: number) => {
+  const press = key = keys.get(name);
+  setTimeout(() => { if (key === press) key = undefined; }, within);
+};
+
+/**
+ * Follows every press on the page. A button cannot do that itself: on a touch screen the browser gives the click to
+ * whatever is under the finger by its end, also to a button that came there meanwhile and saw no press at all.
+ */
+export function followPresses(host: Pick<Host, "subscribe">): void {
+  for (const kind of ["click", "keydown", "input"]) addEventListener(kind, own, true);
+  addEventListener("pointerdown", ({ target, pointerId }) => { fingers.set(pointerId, last = { on: target, nth: ++count }); }, true);
+  addEventListener("pointercancel", ({ pointerId }) => { fingers.delete(pointerId); }, true);
+  addEventListener("pointerup", ({ pointerId, timeStamp }) => {
+    // One that went down where the page could not see it, such as in a closed frame, meant nothing here.
+    lifted.push({ press: fingers.get(pointerId) ?? { on: null }, at: timeStamp, pointer: pointerId, nth: ++count });
+    lifted = lifted.slice(-WAIT);
+    fingers.delete(pointerId);
+  }, true);
+  addEventListener("keydown", ({ target, key: name, repeat }) => {
+    last = undefined;
+    if (!repeat && (name === " " || name === "Enter")) keys.set(name, last = { on: target });
+    clicks(name, ENDS);
+  }, true);
+  addEventListener("keyup", ({ key: name }) => {
+    clicks(name);
+    keys.delete(name);
+  }, true);
+  addEventListener("click", ({ detail, isTrusted, timeStamp, pointerId }) => {
+    began = undefined;
+    if (detail === 0) return;
+    const surely = lifted.findLast(({ at, pointer }) => at === timeStamp && pointer === pointerId);
+    const named = !surely && pointerId !== MOUSE;
+    // While iOS takes a selection away it says of a tap only that it began, and gives the click all the same.
+    const down = named ? fingers.get(pointerId) : undefined;
+    const known = surely ?? (named ? lifted.findLast(({ clicked, pointer }) => !clicked && pointer === pointerId) : undefined);
+    const its = known ?? lifted.findLast(({ clicked }) => !clicked);
+    // What went down after that and is still down can be meant as well, and then nobody knows.
+    const unsure = !known && [...fingers.values()].some(({ nth }) => nth! > (its?.nth ?? 0));
+    began = down ?? (unsure ? { on: null } : its?.press);
+    // One that the page makes itself leaves the browser's own to come.
+    if (!isTrusted) return;
+    if (down) return void fingers.delete(pointerId);
+    // That one went up and nobody heard of it, or it goes up as one that nobody saw go down.
+    if (!its) return fingers.clear();
+    its.clicked = true;
+    // What the same pointer did before never clicks any more, such as with the right button. Another one's click can still come.
+    if (surely) lifted = lifted.filter((one) => one.pointer !== surely.pointer || one.at >= surely.at);
+  }, true);
+  // Before any button hears of it, because this is there first.
+  host.subscribe((news) => { if (news) owns = false; });
+}
 
 /** When the last button went without a tap of the owner. Another one can come in its place. */
 let went = -Infinity;
@@ -68,7 +150,7 @@ const rests = (el: HTMLElement, rest: Rest, isNew: boolean) => {
  * button stands over the page, so one that comes there covers what the owner may have aimed at. So does Stop, which comes beside Send where the owner writes.
  * `who` is whom a tap reaches, if the button does not say it itself. Another one makes it new.
  */
-export function useMoved(button: RefObject<HTMLElement | null>, who?: string): () => boolean {
+export function useMoved(button: RefObject<HTMLElement | null>, who?: string): Meant {
   const host = useHost();
   const before = useRef<Stand>(undefined);
   const rest = useRef<Rest>({});
@@ -93,12 +175,8 @@ export function useMoved(button: RefObject<HTMLElement | null>, who?: string): (
     return goes;
   }, [button]);
   useEffect(() => {
-    // One listener for all buttons: adding the same one again does nothing.
-    for (const kind of ["click", "keydown", "input"]) addEventListener(kind, own, true);
     let frame = 0;
-    const leave = host.subscribe((isNews) => {
-      // News can come between a key and the end of its time, and nobody called that.
-      if (isNews) owns = false;
+    const leave = host.subscribe(() => {
       if (owns || before.current || !button.current) return;
       before.current = standOf(button.current);
       cancelAnimationFrame(frame);
@@ -109,8 +187,30 @@ export function useMoved(button: RefObject<HTMLElement | null>, who?: string): (
       cancelAnimationFrame(frame);
     };
   }, [host, button]);
-  return () => {
+  const moved = () => {
     look.current(); // The tap can come before the next frame.
     return button.current?.dataset.moved !== undefined;
   };
+  return {
+    press: (el, by, means) => { if (last) Object.assign(last, { button: el, stand: standOf(el), means, early: by === "finger" && moved() }); },
+    isMeant: (el, by, means) => {
+      if (by === "key") return !key?.button || key.button === el && key.means === means && key.stand?.says === el.textContent;
+      if (moved()) return false;
+      // A screen reader can tap without any press. If there was one, it has to be on this button, as it is now.
+      if (!began) return true;
+      const now = standOf(el);
+      return began.button === el && !began.early && began.means === means && !(began.stand && now && (began.stand.says !== now.says || hasMoved(began.stand, now)));
+    },
+  };
 }
+
+/** For a button that sends. `means` is what it does, in one text, and nothing while it is off. */
+export interface Meant {
+  /** Something went down on it. */
+  press: (el: HTMLElement, by: "finger" | "key", means: string | undefined) => void;
+  /** Whether the click that is handled now began on it, and it stood there and did the same then. A key has no place, so there only what it did and said counts. */
+  isMeant: (el: HTMLElement, by: "finger" | "key", means: string | undefined) => boolean;
+}
+
+/** For a button that is no answer by itself: whether the click began on it, or without any press. */
+export const beganOn = (el: Element): boolean => !began || began.on instanceof Node && el.contains(began.on);

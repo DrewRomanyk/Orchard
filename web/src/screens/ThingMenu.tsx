@@ -9,6 +9,7 @@ import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { inOneLine, ofArtifact } from "../ui/chips.ts";
 import { closed } from "../ui/focus.ts";
+import { beganOn } from "../ui/moved.ts";
 import { Place } from "../ui/parts.tsx";
 import { href, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { readOf } from "../ui/tabs.ts";
@@ -73,7 +74,8 @@ export function MenuArea({ near, children }: { near?: string; children: ReactNod
       }}
       onClick={(event) => {
         const from = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-more]") : null;
-        if (from && !event.defaultPrevented) show(event, from, from.dataset["more"]!, touched(from));
+        // The menu does not show whose it is, so a finger that went down on another row opens none.
+        if (from && beganOn(from) && !event.defaultPrevented) show(event, from, from.dataset["more"]!, touched(from));
       }}>
       {children}
       {near !== undefined && <div className="absolute inset-x-2.5 bottom-2.5 z-1 empty:hidden"><Place id={near} /></div>}
@@ -153,13 +155,13 @@ function OfThread({ id, ...has }: Has & { id: string }) {
 }
 
 function KnownThread({ thread, ...has }: Has & { thread: Thread }) {
-  const { id, place, status, until, begins } = thread;
+  const { id, place, until, begins } = thread;
   const { at: { from, place: where } } = has;
   // Nobody sees here what comes in meanwhile. So a tap is about how the thread stood when the menu opened, and the Host refuses if that is over.
   const [opened] = useState(thread);
   const { busy, put } = usePutAway(opened, opened.newest, has.near);
   const [snoozing, snooze] = useState(false);
-  const works = status === "working" || opened.status === "working", settled = place === "settled", at = ["threads", id];
+  const works = place === "working" || opened.place === "working", settled = place === "settled", at = ["threads", id];
   return (
     <>
       <Menu {...has} name={begins}>

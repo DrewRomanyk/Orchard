@@ -14,7 +14,7 @@ import { whatToCheck } from "./what-to-check.mjs";
 
 const here = fileURLToPath(new URL("../", import.meta.url));
 // These tests run inside a check themselves, whose settings are not theirs.
-const { ORCHARD_PAGES_ON: _1, ORCHARD_OTHERS_ON: _2, ORCHARD_PAGE_IS_BUILT: _3, RUST_TEST_THREADS: _4, ORCHARD_IN_LANE: _5, CARGO_BUILD_JOBS: _6, CARGO_TARGET_DIR: _7, CARGO_BUILD_BUILD_DIR: _8, ...own } = process.env;
+const { ORCHARD_PAGES_ON: _1, ORCHARD_OTHERS_ON: _2, ORCHARD_PAGE_IS_BUILT: _3, RUST_TEST_THREADS: _4, ORCHARD_IN_LANE: _5, CARGO_BUILD_JOBS: _6, CARGO_TARGET_DIR: _7, CARGO_BUILD_BUILD_DIR: _8, ORCHARD_AT_GITHUB: _9, ...own } = process.env;
 let root;
 const git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: root, encoding: "utf8", stdio: "pipe" });
 
@@ -181,7 +181,7 @@ function runWith({ times = {}, lists, ...more }, ends, ...args) {
     cp.spawn = (command, args, options) => {
       const line = [command, ...args].join(" ");
       const [, code = 0, report, says = ""] = plan.find(([part]) => line.includes(part)) ?? [];
-      fs.appendFileSync(${JSON.stringify(log)}, line + (options.env.ORCHARD_PAGE_IS_BUILT ? " [built]" : "") + (line.includes("cargo test --no-run") ? " [jobs " + (options.env.CARGO_BUILD_JOBS ?? "all") + "]" : "") + "\\n");
+      fs.appendFileSync(${JSON.stringify(log)}, line + (options.env.ORCHARD_PAGE_IS_BUILT ? " [built]" : "") + (options.env.ORCHARD_AT_GITHUB ? " [knows where]" : "") + (line.includes("cargo test --no-run") ? " [jobs " + (options.env.CARGO_BUILD_JOBS ?? "all") + "]" : "") + "\\n");
       const file = options.env.PLAYWRIGHT_JSON_OUTPUT_FILE ?? line.match(/ --write (\\S+)/)?.[1];
       if (report) fs.writeFileSync(file, JSON.stringify(report));
       else if (process.env.LISTS && / test:(browser|host)( |$)/.test(line)) fs.writeFileSync(file, JSON.stringify(plays(args)));
@@ -244,36 +244,6 @@ test("a step whose tests cannot be told apart failed with all of them", () => {
     const { status, failed } = run([["rust-tests.mjs --at-once", code, report]]);
     assert.equal(status, 1);
     assert(failed["crates/core/src/lib.rs"], JSON.stringify([code, report]));
-  }
-});
-
-test("on a computer that is too small to be divided the plugins' steps wait until Rust has ended, also if that failed", () => {
-  const isOfPlugins = line => /runners\/(t3-code|omnigent)\/trial/.test(line), isRust = line => /cargo (test|clippy)|rust-tests\.mjs --at-once/.test(line);
-  // Lint ends only once a step after theirs began, so without the wait they would begin beside it.
-  for (const [ends, rust] of [[[["clippy", "tidy.test.mjs"]], 4], [[["cargo test --locked --workspace --all-features --no-run", 1]], 1]]) {
-    const { began } = runWith({ PROCESSORS: "15" }, ends);
-    const first = began.findIndex(isOfPlugins);
-    assert.equal(began.filter(line => isOfPlugins(line) && !line.startsWith("ended: ")).length, 4);
-    assert.equal(began.filter(line => isRust(line) && line.startsWith("ended: ")).length, rust);
-    assert(first > began.findLastIndex(isRust), began.join("\n"));
-  }
-  // With 16 the build ends only once one of them began.
-  const { passed } = run([["cargo test --locked --workspace --all-features --no-run", "answers.py"]]);
-  assert(passed[head()].includes("Rust: build the tests"));
-});
-test("on a computer that is too small to be divided every step of a quick check begins, the plugins' after Rust and before the repeats", () => {
-  const first = head(), isOfPlugins = line => /runners\/(t3-code|omnigent)\/trial/.test(line);
-  appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
-  appendFileSync(join(root, "runners/t3-code/trial/answers.py"), "\n");
-  try {
-    const { status, said, began } = runWith({ PROCESSORS: "15" }, [], "--quick", first);
-    const repeats = began.findIndex(line => line.includes(" --times 5 ")), plugins = began.filter(isOfPlugins);
-    assert.equal(status, 0, said);
-    assert.equal(plugins.length, 8, began.join("\n"));
-    assert(began.findIndex(isOfPlugins) > began.findIndex(line => /^ended: .*rust-tests\.mjs --at-once/.test(line)), began.join("\n"));
-    assert(repeats > began.findLastIndex(isOfPlugins), began.join("\n"));
-  } finally {
-    git("checkout", "--quiet", ".");
   }
 });
 
@@ -582,6 +552,19 @@ test("a quick check has what is nearest and what guards it, and names all that i
   assert.match(page.leftOut, /^ *On the screen of a phone: accepts, .*decisions/m);
   assert.match(page.leftOut, /^ *Page tests in \d+ files: .*settings/m);
   assert.match(page.leftOut, /^ *Tests against a real Host$/m);
+  // Its button has other words now, and tests against a real Host tap it.
+  const screen = join(root, "web/src/screens/NewProject.tsx"), before = readFileSync(screen, "utf8"), after = before.replace('children: "Add project"', 'children: "Add it"');
+  assert.notEqual(after, before);
+  writeFileSync(screen, after);
+  const named = quick("web/src/screens/NewProject.tsx");
+  assert.match(named.steps["Browser: test:host"], / test:host .*tests\/host\/new-project\.spec\.ts /);
+  assert.doesNotMatch(named.steps["Browser: test:host"], /stranger/);
+  assert.match(named.leftOut, /^ *Tests against a real Host except those that ran$/m);
+  // The same if only the page's own test expects something else.
+  const own = join(root, "web/tests/browser/project.spec.ts"), expected = readFileSync(own, "utf8");
+  assert(expected.includes('"Add project"'));
+  writeFileSync(own, expected.replaceAll('"Add project"', '"Add it"'));
+  assert.match(quick("web/tests/browser/project.spec.ts").steps["Browser: test:host"], /tests\/host\/new-project\.spec\.ts /);
   const core = quick("crates/core/src/accept.rs");
   assert.match(core.steps[rust], / --only crates\/core\/src\/lib\.rs accept::\* /);
   assert.match(core.leftOut, /^ *Of orchard-core all but the nearest tests$/m);
@@ -742,15 +725,6 @@ test("a quick check leaves out what finds no time, the guards before all else, a
       assert(its.began.filter(line => / test:(browser|host) /.test(line)).every(line => line.startsWith("ended: ") || line.endsWith(" [built]")), "one step built the page for all");
     }
 
-    // There the plugins' steps wait for Rust, and the pages for those.
-    appendFileSync(join(root, "runners/t3-code/trial/answers.py"), "\n");
-    const plugins = ["T3 Code plugin: answers", "T3 Code plugin: log", "Omnigent plugin: accounts", "Omnigent plugin: contract"];
-    for (const [each, least, most] of [[[30, 1, 200, 1], 300, 370], [[150, 150, 150, 150], 300, 370], [[], 385, 455]]) {
-      const from = Date.now(), its = quick([], [], { times: { "quick.json": { pages: took(Array(7).fill(1)), steps: { "Browser: test:panel": 1, ...Object.fromEntries(each.map((seconds, at) => [plugins[at], seconds])) } } } }), left = until(its, from);
-      assert(left > least && left < most, `${left} s for Rust before plugins of ${each}`);
-      assert(plugins.every(name => name in JSON.parse(readFileSync(root + "-home/.cache/orchard/quick.json", "utf8")).steps), "for the next time");
-    }
-
     // They take the time of the guards, and not that of a changed test of Rust.
     appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
     const from = Date.now(), long = quick([1, 1, 1, 250 * workers, 250 * workers, 1, 1]), left = until(long, from);
@@ -835,7 +809,11 @@ test("a strict change has every guard of its area, without a limit of time but f
     assert.doesNotMatch(line("Rust-the-nearest"), / --until /);
     const [, until] = / --until (\d+)/.exec(line("--times 5"));
     assert((until - Date.now()) / 1000 < 575, "the repeats have a limit");
-    assert.match(said, /^All that guards data ran\.$/m);
+    // Orchard as a service guards the data too, and nobody plays that here.
+    assert.match(said, /^Not all that guards data can run here\.$/m);
+    assert.doesNotMatch(said, /^All that guards/m);
+    const two = runWith({ times }, [], "--quick", first, "--strict", "rights");
+    assert.match(two.said, /^All that guards rights ran\.\n\nNot all that guards data can run here\.$/m);
     const failed = runWith({ times }, [["Rust-the-nearest", 1]], "--quick", first);
     assert.equal(failed.status, 1);
     // The scripts have no guards, so nobody says that those ran.
@@ -993,13 +971,43 @@ test("the parts of a divided check run together exactly what the whole one runs"
   }
 });
 
+test("a divided check plays Orchard as a service for what can break it, and any other names it", () => {
+  const plan = root + "-service.json", rust = "Rust: Orchard as a service", spoken = /^ *Orchard as a service, which only GitHub's computers play\./m;
+  const has = (file, ...more) => {
+    appendFileSync(join(root, file), "\n");
+    try {
+      const its = runWith({}, [], "--quick", "HEAD", ...more, "--plan", plan);
+      assert.equal(its.status, 0, its.said);
+      return JSON.parse(readFileSync(plan, "utf8")).steps.some(one => one.name === rust);
+    } finally {
+      git("checkout", "--quiet", ".");
+    }
+  };
+  try {
+    for (const file of ["docs/orchard.service", "journeys/as-a-service.rs", "journeys/program/mod.rs", "crates/runner/src/guard.rs", "crates/runner/src/guard/own.rs", "crates/runner/src/below.rs", "crates/runner/src/group.rs", "crates/runner/src/leash/linux.rs", "crates/runner/src/limits.rs", "scripts/github/ready.sh", "crates/host/src/worker.rs"]) assert(has(file), file);
+    for (const file of ["docs/handoff.md", "journeys/answer-once.rs", "crates/runner/src/port.rs", "crates/host/src/show.rs", "web/src/screens/Home.tsx"]) assert(!has(file), file);
+    assert(has("crates/host/src/show.rs", "--strict", "data"), "it is among all that guards the data");
+    appendFileSync(join(root, "crates/runner/src/guard.rs"), "\n");
+    const { status, said } = runWith({}, [], "--quick", "HEAD", "--part", "lint", "--tell", plan);
+    assert.equal(status, 0, said);
+    assert.doesNotMatch(JSON.parse(readFileSync(plan, "utf8")).leftOut.join("\n"), /as-a-service all but|Orchard as a service/, "all of it runs");
+  } finally {
+    git("checkout", "--quiet", ".");
+    rmSync(plan, { force: true });
+  }
+  const here = quick("crates/runner/src/guard.rs");
+  assert.equal(here.steps[rust], undefined);
+  assert.match(here.leftOut, spoken);
+  assert.doesNotMatch(quick("web/src/screens/Home.tsx").leftOut, spoken);
+});
+
 test("the parts of all of trunk run together exactly what one computer runs, and each tries its own failures again", () => {
   const page = (folder, name, line, project) => ({ file: `tests/${folder}/${name}.spec.ts`, title: `${name} ${line}`, line, project }), names = everything().map(name => /browser\/(.*)\.spec/.exec(name)?.[1]).filter(Boolean);
   const lists = [...names.flatMap(name => ["desktop", "phone"].flatMap(project => [1, 2, 3].map(line => page("browser", name, line, project)))), ...[1, 2].map(line => page("host", "thread", line, "desktop"))];
-  const programs = everything().filter(name => name.endsWith(".rs")), all = ["a", "b", "c", "d"], tell = root + "-tell.json", more = { PROCESSORS: "4", RUST_TEST_THREADS: "2", lists };
+  const programs = everything().filter(name => name.endsWith(".rs")), all = ["a", "b", "c", "d"], tell = root + "-tell.json", more = { PROCESSORS: "4", RUST_TEST_THREADS: "2", lists, ORCHARD_AT_GITHUB: "1" };
   const rust = (at, wrong = []) => ["rust-tests.mjs --at-once", wrong.length > 0 ? 1 : 0, { ...rustReport(programs.map(file => [file, file === HELD ? wrong : []])), share: { all, ran: all.filter((_, one) => one % 2 === at - 1), late: [], untried: [] } }];
-  const partOf = (part, ...ends) => {
-    const its = runWith(more, [...ends, rust(Number(/:(\d)/.exec(part)?.[1] ?? 1))], "--part", part, "--tell", tell);
+  const SERVICE = "journeys/as-a-service.rs", partOf = (part, ...ends) => {
+    const its = runWith(more, [...ends, part === "service" ? ["rust-tests.mjs --at-once", 0, rustReport([[SERVICE]])] : rust(Number(/:(\d)/.exec(part)?.[1] ?? 1))], "--part", part, "--tell", tell);
     return { ...its, told: JSON.parse(readFileSync(tell, "utf8")) };
   };
   try {
@@ -1008,7 +1016,7 @@ test("the parts of all of trunk run together exactly what one computer runs, and
     assert.deepEqual([planned.status, planned.began.filter(Boolean), plan.since, plan.guarded], [0, [], head(), []], planned.said);
     for (const one of plan.steps) one.seconds = one.kind === "rust" ? 2000 : one.name === "Browser: test:browser" ? 1000 : 0;
     const parts = Object.values(partsOf(plan)).flat(), began = [];
-    assert.deepEqual(parts, ["build", "host", "rust:1/2", "rust:2/2", "pages:1/2", "pages:2/2", "small", "lint", "plugins"]);
+    assert.deepEqual(parts, ["build", "host", "rust:1/2", "rust:2/2", "service", "pages:1/2", "pages:2/2", "small", "lint", "plugins"]);
     const told = parts.map((part) => {
       const its = partOf(part);
       assert.equal(its.status, 0, its.said);
@@ -1024,6 +1032,20 @@ test("the parts of all of trunk run together exactly what one computer runs, and
       const ran = told.flatMap(one => one.steps).filter(step => step.name === name).flatMap(step => step.share.ran);
       assert.deepEqual([ran.length, new Set(ran).size], [many, many], name);
     }
+
+    // Only the parts play Orchard as a service, and the whole one names it.
+    const { status, stderr } = spawnSync(process.execPath, ["scripts/check.mjs", "--browser", "--part", "service", "--tell", tell], { cwd: root, encoding: "utf8", env: { ...own, HOME: root + "-home" } });
+    assert.deepEqual([status, /^Only a computer that GitHub throws away plays Orchard as a service/.test(stderr)], [2, true]);
+    assert(!began.some(line => line.includes("[knows where]")), "no test hears that");
+    const [service, ...others] = began.filter(line => / --by-hand /.test(line) && !line.startsWith("ended: "));
+    assert.deepEqual([others, / --by-hand --only journeys\/as-a-service\.rs -- /.test(service), service.includes(" --part ")], [[], true, false]);
+    assert.match(service, / --built \S+\/target\/check\/built\.json --write /);
+    assert.doesNotMatch(one.began.join("\n"), /--by-hand/);
+    assert.match(one.said, /^ *Orchard as a service, which only GitHub's computers play\./m);
+    const stays = partOf("service", [" --limit ", 0, rustReport([[SERVICE, [], 6]])], ["rust-tests.mjs --at-once", 1, rustReport([[SERVICE, ["a_stop"]]])]);
+    assert.equal(stays.status, 1, stays.said);
+    assert.match(stays.began.find(line => line.includes(" --limit ")), / --by-hand .*--only journeys\/as-a-service\.rs a_stop /, "or no try would find it");
+    assert.equal(partOf("service", ["rust-tests.mjs --at-once", 0, rustReport([])]).status, 1, "none of its tests ran");
 
     // One computer is red if Playwright knows no test of a file, or Cargo built none. So is each part that could have seen it.
     const [gone] = names, without = runWith({ ...more, lists: lists.filter(one => !one.file.endsWith(`/${gone}.spec.ts`)) }, [], "--part", "pages:1/2", "--tell", tell);

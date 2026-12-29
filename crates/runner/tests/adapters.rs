@@ -453,6 +453,8 @@ fn text_that_could_add_a_rule_or_a_flag_is_refused() {
     fs::create_dir(&odd).unwrap();
     let link = root.join("link");
     std::os::unix::fs::symlink("/", &link).unwrap();
+    let folder = root.join("folder");
+    fs::create_dir(&folder).unwrap();
     for tool in tools() {
         let refuse = |change: &dyn Fn(&mut Assignment)| {
             let mut assignment = assignment(&dir);
@@ -464,12 +466,19 @@ fn text_that_could_add_a_rule_or_a_flag_is_refused() {
         refuse(&|a| a.readable.push(link.clone()));
         refuse(&|a| a.files.push(odd.clone()));
         refuse(&|a| a.files.push(link.clone()));
+        refuse(&|a| a.files.push(folder.clone()));
         refuse(&|a| a.folder = "relative".into());
         refuse(&|a| a.scratch = a.run.path().into());
         // A folder that is open to the worker cannot hold the private one either.
         refuse(&|a| a.folder = root.clone());
         refuse(&|a| a.readable.push(root.clone()));
-        refuse(&|a| a.files.push(root.clone()));
+        // Nor is a single file in there open.
+        let mut inside = assignment(&dir);
+        let file = inside.private.join("orchard.db");
+        fs::write(&file, "private").unwrap();
+        inside.files.push(file);
+        let why = tool.prepare(&inside).unwrap_err().to_string();
+        assert!(why.contains("must be apart"), "{:?}: {why}", tool.kind());
         refuse(&|a| a.readable.push(a.run.path().into()));
         refuse(&|a| a.model = Some("--dangerously-skip-permissions".into()));
         refuse(&|a| a.model = Some("x\" y".into()));
@@ -871,6 +880,48 @@ fn an_error_claude_code_recovered_from_is_forgotten() {
         reader.line(Stream::Out, line.as_bytes());
     }
     assert_eq!(failure(reader.end(DONE)), Failure::Connection);
+}
+
+/// Orchard can stop a run right after the tool named its limit, and before it said how it ended.
+#[test]
+fn a_limit_is_known_before_the_tool_says_how_it_ended() {
+    let sample = |name: &str| {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/samples/");
+        fs::read_to_string(folder.to_owned() + name).unwrap()
+    };
+    let limit = |tool: &dyn Adapter, lines: &[&str]| {
+        let mut reader = tool.reader();
+        for line in lines {
+            reader.line(Stream::Out, line.as_bytes());
+        }
+        reader.limit().map(failure)
+    };
+    let claude = Claude::installed("");
+    let all = sample("claude-usage-limit.documentation.jsonl");
+    let all: Vec<_> = all.lines().collect();
+    let resets = Some(Reset::At(1_798_000_000));
+    let reached = Some(Failure::UsageLimit { resets });
+    assert_eq!(limit(&claude, &all[..2]), reached);
+    // The event alone can be about a request that is then paid in another way.
+    assert_eq!(limit(&claude, &all[..1]), None);
+    let goes_on =
+        r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Going on"}]}}"#;
+    assert_eq!(limit(&claude, &[all[0], all[1], goes_on]), None);
+    let pause = r#"{"type":"assistant","error":"rate_limit","message":{"content":[{"type":"text","text":"Slow down"}]}}"#;
+    assert_eq!(limit(&claude, &[pause]), None, "a short pause");
+    // Without a reset time its words can still say so.
+    let by_its_words = limit(&claude, &all[1..2]);
+    assert!(matches!(by_its_words, Some(Failure::UsageLimit { .. })));
+
+    let codex = Codex::installed("");
+    let all = sample("codex-usage-limit.capture.jsonl");
+    let until_error = |line: &&str| !line.contains("turn.failed");
+    let before: Vec<_> = all.lines().take_while(until_error).collect();
+    let resets = Some(Reset::Said("at 11:08 PM".into()));
+    let reached = Some(Failure::UsageLimit { resets });
+    assert_eq!(limit(&codex, &before), reached);
+    let goes_on = r#"{"type":"item.started","item":{"id":"i9","type":"command_execution","command":"ls","status":"in_progress"}}"#;
+    assert_eq!(limit(&codex, &[&before[..], &[goes_on]].concat()), None);
 }
 
 /// A time that nobody can name would come back as an error wherever it is read.

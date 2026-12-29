@@ -1,0 +1,14 @@
+{
+  "version": "1.0.0",
+  "name": "Ship it",
+  "description": "Build it, and hand it out if that is worth it.",
+  "phases": [
+    { "name": "Build", "steps": [
+      { "name": "Implement", "purpose": "Make the approved design work.", "readOnly": false, "skills": [], "proof": "The checks pass." }
+    ] },
+    { "name": "Rollout", "optional": "When members get the change behind a feature flag.", "steps": [
+      { "name": "Switch it on", "purpose": "Prepare the flag.", "readOnly": false, "skills": [], "proof": "The flag is off for everybody." },
+      { "name": "Log check", "optional": "When a mistake would only show in the logs.", "purpose": "Read the logs.", "readOnly": true, "skills": [], "proof": "The report names the lines." }
+    ] }
+  ]
+}

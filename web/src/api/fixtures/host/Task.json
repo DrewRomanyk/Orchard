@@ -319,7 +319,31 @@
       ],
       "sent": true
     },
+    "offSteps": [
+      {
+        "after": 2,
+        "generation": 0,
+        "id": "p-3",
+        "name": "Watch",
+        "partOf": "Rollout",
+        "readOnly": true
+      }
+    ],
     "onlyReads": false,
+    "optional": [
+      {
+        "advice": {
+          "on": true,
+          "why": "Members see it at once."
+        },
+        "fixed": "The task was sent without it. Make a new task for it.",
+        "may": "An agent only reads here and changes no files.",
+        "name": "Rollout",
+        "on": false,
+        "part": "phase",
+        "worth": "When members get the change behind a feature flag."
+      }
+    ],
     "outcome": "People sleep.",
     "pace": 2,
     "phaseDetails": [
@@ -358,7 +382,7 @@
         "baseCommit": "c0",
         "baseMoved": false,
         "baseProblem": "Each has commits that the other has not.",
-        "blockedBy": "Its design is not approved.",
+        "blockedBy": "Its brief is not approved.",
         "branch": "orchard/task-build",
         "checks": [
           {
@@ -479,6 +503,10 @@
             "endedAt": "2026-12-21T22:20:00Z",
             "ending": "stopped",
             "generation": 2,
+            "interrupted": {
+              "goesOn": false,
+              "why": "You stopped it."
+            },
             "kept": "/Users/drew/Orchard/kept/p-1",
             "models": [
               {
@@ -491,7 +519,8 @@
             "revision": 1,
             "setAside": {
               "files": 2,
-              "ref": "refs/orchard/aside/p/1"
+              "ref": "refs/orchard/aside/p/1",
+              "takenBy": 2
             },
             "startedAt": "2026-12-21T22:20:00Z"
           }
@@ -1042,11 +1071,11 @@
     "rolloutPlans": {
       "plans": [
         {
-          "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",false]",
+          "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",2]",
           "cleanUp": "14 days after everyone has it",
           "flag": "menu",
           "missing": [
-            "Link the number to this task. The design calls it /home/kim/errors.jsonl."
+            "Link the number to this task. The schedule calls it /home/kim/errors.jsonl."
           ],
           "notEnough": "orders that were made have to be sent again",
           "says": "Orchard moves “menu” by itself: 10% for 1 day.",
