@@ -25,8 +25,8 @@ export const eachOf = many => Array.from({ length: many }, (_, at) => String(at 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { PLACE = "", PLACES } = process.env, most = triesOf(placesOf(PLACES));
   if (!eachOf(most).includes(PLACE)) {
-    // Quoted, because a line of its own could be an order to the runner.
-    console.log(`There are ${most} places for tries, so none plays in ${JSON.stringify(PLACE)}. If somebody set a lower number of places meanwhile, start it again.`);
+    // Without the word itself, because the runner takes `##[…]` for an order in the middle of a line too.
+    console.log(`There are ${most} places for tries, and what was asked for is none of them. If somebody set a lower number of places meanwhile, start it again.`);
     process.exitCode = 2;
   }
 }
