@@ -372,7 +372,10 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       if (text || draft) written.tell(tapped);
       void change.send<unknown, Body>(to.talk, told, {
         at,
-        say: told.interrupt ? `${begins ? "The initiative is there. " : ""}Interrupted. ${GOES_ON_SOON}` : begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); putAway(host, written.key, told.text); done?.(told.about); }, refused: (why) => { if (why.error !== "signed_out") over(); }, copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, words)) : undefined) }),
+        say: told.interrupt ? `${begins ? "The initiative is there. " : ""}Interrupted. ${GOES_ON_SOON}` : begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { over(); putAway(host, written.key, told.text); done?.(told.about); },
+        // Without an ID the page lets go of it after signing in, see `anew`. One with an ID would stay unknown, though a first one that nobody looked at did not happen.
+        refused: (why) => { if (why.error !== "signed_out" || requestId !== undefined) over(); }, again: written.told !== undefined,
+        copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, words)) : undefined) }),
       });
     }}>{says ?? SEND}</Act>
   );
