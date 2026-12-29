@@ -8,6 +8,7 @@ pub mod comes_first;
 pub mod lookups;
 pub mod own_program;
 pub mod room;
+pub mod written_program;
 
 use std::{
     fs,

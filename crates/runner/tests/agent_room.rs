@@ -23,6 +23,7 @@ use common::{
     alone::is_alone,
     comes_first::{LATE, NOT_THE_ROOM, comes_first},
     own_program::own,
+    written_program::{copy_program, write_program},
 };
 use orchard_runner::{
     AgentRoom, Ended, Ending, Event, GuardCommand, Name, Needs, Reach, Route, Run, RunFolder,
@@ -968,8 +969,7 @@ fn a_room_is_told_what_it_has_to_be_made_of() {
     let mut stage = Stage::new();
     fs::write(stage.path("tool/program.py"), "").unwrap();
     let tells = stage.path("tells");
-    fs::write(&tells, "#!/bin/sh\necho \"$1\"\n").unwrap();
-    fs::set_permissions(&tells, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    write_program(&tells, "#!/bin/sh\necho \"$1\"\n");
     stage.helper.program.clone_from(&tells);
     let (_run, events) = stage.start(&stage.plan()).unwrap();
     let told: Value = serde_json::from_str(&ended(&events).0[0]).unwrap();
