@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isDivided, kindOf, readPart, share } from "../divide.mjs";
 import { TRUNK } from "../trunk.mjs";
-import { partsOf, result, SHARES, UNPROTECTED, WITHOUT } from "./mac.mjs";
+import { partsOf, result, SHARES, UNPROTECTED, WITHOUT, wrongUntried } from "./mac.mjs";
 
 const SHA = "a".repeat(40), OLD = "b".repeat(40), SCRIPT = fileURLToPath(new URL("mac.mjs", import.meta.url));
 const NAMES = ["Repository", "Format", "Rust: build the Mac's part", "Rust: the Mac's part", "Rust: lint", "Script: what a Mac does otherwise", "Browser: test:panel --grep @mac"], RUST = NAMES[3];
@@ -107,6 +107,13 @@ test("a red one names its test, also beside a part that is missing or was cut", 
   // Whatever another commit had says nothing of this one.
   its.commit = OLD;
   assert.equal(says(cut)[0], "error");
+});
+
+test("a test that may leave something out there and is gone, or gives another reason, is named", () => {
+  const all = `println!("${WITHOUT}");\n${UNPROTECTED.map(one => `#[test]\nfn ${one.split(/ |::/).at(-1)}() {}\n`).join("\n")}`;
+  assert.deepEqual(wrongUntried(() => all), []);
+  for (const one of UNPROTECTED) assert.deepEqual(wrongUntried(() => all.replace(`${one.split(/ |::/).at(-1)}(`, "renamed(")), [one]);
+  assert.deepEqual(wrongUntried(() => all.replace(WITHOUT, "Not tried: something else")), [WITHOUT]);
 });
 
 test("what a test failed with counts also if its Mac ended before the part could say how it went", () => {

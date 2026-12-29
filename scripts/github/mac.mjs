@@ -33,6 +33,12 @@ export const UNPROTECTED = ["killed-host what_hides_from_a_dead_host_is_found_by
   "process hidden::a_host_that_started_again_finds_what_hides_too", "process hidden::what_is_left_in_the_session_of_a_dead_guard_is_only_named", "run-through-a-plugin an_agent_that_hides_from_the_guard_is_not_taken_for_ended"];
 export const WITHOUT = "Not tried: whether macOS hides its own programs, because its protection is off";
 const ALLOWED = new Set(UNPROTECTED.map(one => `Rust: ${MACS}, ${one.split(" ")[1]}. ${WITHOUT}`));
+const HIDES = { process: "crates/runner/tests/process/hidden.rs" }, PROTECTION = "crates/runner/tests/common/protection.rs";
+/** What of that list the tests in Rust no longer have. check-repo.mjs asks for it, because that runs for every change. */
+export const wrongUntried = read => [...UNPROTECTED.filter((one) => {
+  const [program, name] = one.split(" ");
+  return !new RegExp(`#\\[(tokio::)?test[^]{0,200}?\\bfn ${name.split("::").at(-1)}\\(`).test(read(HIDES[program] ?? `journeys/${program}.rs`));
+}), ...read(PROTECTION).includes(`println!("${WITHOUT}");`) ? [] : [WITHOUT]];
 /** The first that could not be tried and has no place in that list. The log has the reason that it gave. */
 const notAllowed = (told, untried) => untried.find(one => !UNPROTECTED.includes(one)) ?? told.flatMap(one => one.leftOut).find(line => line.includes("Not tried: ") && !ALLOWED.has(line))?.split(". Not tried: ")[0]
   ?? told.flatMap(one => one.steps).find(one => /\bNOT TRIED\b/.test(one.said))?.name;
