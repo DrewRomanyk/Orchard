@@ -556,7 +556,10 @@ fn a_phase_is_built_through_a_plugin_and_accepted() {
     shop.host.accept(&task, "Implement", false);
     shop.until_clean();
     let stopped = shop.called_after(parting, "stop");
-    assert!(stopped.as_secs() >= 4, "no time for a last call: {stopped:?}");
+    assert!(
+        stopped.as_secs() >= 4,
+        "no time for a last call: {stopped:?}"
+    );
     // Nothing follows now, and each line is there once.
     let log = shop.log(&task);
     assert_eq!(log.matches("I read the brief.").count(), 1, "{log}");
