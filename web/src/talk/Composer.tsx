@@ -122,9 +122,9 @@ export const notesOf = (id: string, account: Account | undefined, paused?: Pause
 export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, above, undo, ways, waits = false, draft = false, children }: {
   above?: ReactNode; ways?: ReactNode; undo?: () => void; waits?: boolean; draft?: boolean; id: string; label: string; placeholder: string; written: Pick<Written, "text"> & { told: unknown; set: (text: string | undefined) => void }; busy: boolean; tap: RefObject<HTMLButtonElement | null>; tools: ReactNode; children: ReactNode;
 }) {
-  const { hash } = usePlace();
+  const place = usePlace();
   const field = useRef<HTMLTextAreaElement>(null);
-  useGoesOnTyping(field, hash);
+  useGoesOnTyping(field, place);
   // The key does not send later by itself: who answers and what that costs may not have been on the page yet. So the page says that it did nothing.
   const [lost, lose] = useState<string>();
   const isLost = lost === text;

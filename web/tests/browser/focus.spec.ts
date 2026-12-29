@@ -648,6 +648,33 @@ test("a thread that the owner opens after that takes the keyboard as ever", asyn
   await expect(page.locator("#in-thread-h2")).toBeFocused();
 });
 
+test("who goes to another page while they write gets the field of that page, also with Back", async ({ page, orchard }) => {
+  test.skip(phone(), "A field takes no keyboard by itself there.");
+  await orchard.open("threads/h2");
+  await expect(page.locator("#in-thread-h2")).toBeFocused();
+  await page.evaluate(() => { location.hash = "#/threads/h1"; });
+  await expect(page.locator("#in-thread-h1")).toBeFocused();
+  await page.keyboard.type("Half a");
+  await page.goBack();
+  await expect(page.locator("#in-thread-h2")).toBeFocused();
+  await page.goForward();
+  await expect(page.locator("#in-thread-h1")).toBeFocused();
+});
+
+test("what was not to take the keyboard takes it once the owner went away and comes back", async ({ page, orchard }) => {
+  test.skip(phone(), "There is one field at a time.");
+  await orchard.open("threads/h1?panel=thread.h2");
+  await page.locator("#main #in-thread-h1").click();
+  await page.setViewportSize({ width: 700, height: 800 });
+  const beside = page.locator("#main #in-thread-h2");
+  await expect(beside).toBeVisible();
+  await expect(beside).not.toBeFocused();
+  await page.evaluate(() => { location.hash = "#/home"; });
+  await expect(beside).toHaveCount(0);
+  await page.goBack();
+  await expect(beside).toBeFocused();
+});
+
 for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the field"} while another window gives the project its first Lead ${stays ? "goes on in the same place" : "does not get it back"}`, async ({ page, orchard }) => {
   const { mock } = orchard;
   const wish = page.locator("#wish");
