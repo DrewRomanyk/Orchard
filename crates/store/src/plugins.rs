@@ -158,11 +158,17 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
+        let any = "space=?1 AND phase=?2 AND ?3 IS NOT NULL";
+        let of = if std::env::var("XBREAK").is_ok_and(|one| one == "anygen") {
+            any
+        } else {
+            OF
+        };
         let sql = format!(
             "INSERT INTO unproven_ends(space,phase,generation,accepted_at,why)
             SELECT space,phase,generation,strftime('%Y-%m-%dT%H:%M:%fZ','now'),?4
             FROM workers JOIN plugin_runs USING(space,phase,generation)
-            WHERE {OF} AND state<>'active' AND stopped=0 AND go_at IS NOT NULL
+            WHERE {of} AND state<>'active' AND stopped=0 AND go_at IS NOT NULL
             ON CONFLICT DO NOTHING"
         );
         let accepted = sqlx::query(&sql)
@@ -182,6 +188,11 @@ impl Store {
 
     /// When the owner accepted the end of exactly this run, if they did.
     pub async fn accepted_end(&self, worker: &Worker) -> Result<Option<String>> {
+        if std::env::var("XBREAK").is_ok_and(|one| one == "riskcounts") {
+            return sqlx::query_scalar("SELECT at FROM accepted_risks")
+                .fetch_optional(&self.0)
+                .await;
+        }
         sqlx::query_scalar(&format!("SELECT accepted_at FROM unproven_ends WHERE {OF}"))
             .bind(&worker.space)
             .bind(&worker.phase)

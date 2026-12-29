@@ -338,3 +338,113 @@ fn going_back_names_the_agent_that_a_plugin_left() {
         "{why}"
     );
 }
+
+#[test]
+fn zz_breaks() {
+    use std::{
+        io::Read,
+        process::{Command, Stdio},
+        sync::atomic::{AtomicUsize, Ordering},
+        time::{Duration, Instant},
+    };
+    let all: &[(&str, &str)] = &[
+        (
+            "",
+            "a_worker_that_a_plugin_left_blocks_its_task_until_the_owner_looked",
+        ),
+        (
+            "",
+            "a_lead_and_a_thread_that_a_plugin_left_wait_for_the_owner_too",
+        ),
+        (
+            "",
+            "what_the_owner_accepted_for_a_whole_account_ends_none_of_its_runs",
+        ),
+        ("", "a_worker_that_its_plugin_never_started_asks_nobody"),
+        (
+            "",
+            "nothing_starts_on_an_account_of_a_plugin_and_no_lead_is_told_of_it",
+        ),
+        (
+            "notkept",
+            "a_worker_that_a_plugin_left_blocks_its_task_until_the_owner_looked",
+        ),
+        (
+            "notkept",
+            "a_lead_and_a_thread_that_a_plugin_left_wait_for_the_owner_too",
+        ),
+        (
+            "anygen",
+            "a_worker_that_a_plugin_left_blocks_its_task_until_the_owner_looked",
+        ),
+        (
+            "riskcounts",
+            "what_the_owner_accepted_for_a_whole_account_ends_none_of_its_runs",
+        ),
+        (
+            "asksnever",
+            "a_worker_that_its_plugin_never_started_asks_nobody",
+        ),
+        (
+            "offered",
+            "nothing_starts_on_an_account_of_a_plugin_and_no_lead_is_told_of_it",
+        ),
+    ];
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                loop {
+                    let Some((word, test)) = all.get(next.fetch_add(1, Ordering::SeqCst)) else {
+                        return;
+                    };
+                    let began = Instant::now();
+                    let mut out = tempfile::tempfile().unwrap();
+                    let mut child = Command::new(std::env::current_exe().unwrap())
+                        .args(["--exact", test, "--nocapture"])
+                        .env("XBREAK", word)
+                        .stdin(Stdio::null())
+                        .stdout(out.try_clone().unwrap())
+                        .stderr(out.try_clone().unwrap())
+                        .spawn()
+                        .unwrap();
+                    let mut end = "too long".to_owned();
+                    while began.elapsed() < Duration::from_secs(75) {
+                        if let Some(status) = child.try_wait().unwrap() {
+                            end = if status.success() {
+                                "PASSED".into()
+                            } else {
+                                "red".into()
+                            };
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    use std::io::Seek;
+                    out.rewind().unwrap();
+                    let mut said = vec![];
+                    let _ = out.read_to_end(&mut said);
+                    let said = String::from_utf8_lossy(&said).into_owned();
+                    let why: String = said
+                        .split("panicked at ")
+                        .nth(1)
+                        .unwrap_or("")
+                        .chars()
+                        .take(420)
+                        .collect();
+                    println!(
+                        "BREAK {word} {test}: {end} in {:.0} s {}",
+                        began.elapsed().as_secs_f32(),
+                        why.replace('\n', " | ")
+                    );
+                    if word.is_empty() && end != "PASSED" {
+                        println!("CONTROL {said}");
+                    }
+                }
+            });
+        }
+    });
+    panic!("this only shows the list");
+}
