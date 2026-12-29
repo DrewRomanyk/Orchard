@@ -93,7 +93,7 @@ export function Details({ phase, view: { task, project, accounts }, open = false
         ...row(account, "Who pays", () => <Inert text={account!.pays} />),
         ...row(account, "Can reach", () => <Inert text={account!.reach} />),
         ...row(run, "Started", () => <When at={run!.startedAt} />),
-        ...row(task.leftOut, "You skipped", () => <><Inert text={list(leftOut(task)!.phases)} />, <When at={task.leftOut!.at} /></>),
+        ...row(task.leftOut && leftOut(task)!.phases.length > 0, "You skipped", () => <><Inert text={list(leftOut(task)!.phases)} />, <When at={task.leftOut!.at} /></>),
         ["Told to", <><Inert text={phase.purpose} />{phase.readOnly && " It reads and reports. It changes no files."}</>],
         ["Done when", <Inert text={phase.proof} />],
       ]} />

@@ -47,17 +47,21 @@ fn states(task: &Value) -> Vec<&str> {
 fn read(task: &Value) -> Value {
     let names = &task["namesChanges"];
     let named = names["changes"].as_array().unwrap().iter();
-    let named = named.map(|one| json!({ "name": one["name"], "id": one["id"] }));
+    let named =
+        named.map(|one| json!({ "name": one["name"], "id": one["id"], "merged": one["merged"] }));
     let out = names["out"].as_array().unwrap().iter();
-    let out = out.map(|one| one["id"].clone());
+    let out = out.map(|one| json!({ "id": one["id"], "pullRequest": one["pullRequest"] }));
     json!({ "named": named.collect::<Vec<_>>(), "out": out.collect::<Vec<_>>(), "leftOut": [] })
 }
 
 /// Its agents do every step of this change, and the owner accepts each. Gives the branch of the work.
-fn builds(orchard: &Orchard, id: &str, change: usize) -> String {
+/// One that `began` needs no tap for its first step.
+fn builds(orchard: &Orchard, id: &str, change: usize, began: bool) -> String {
     for name in ["Implement", "Verify", "Review"] {
-        let (path, body) = start(&of(&orchard.task(id), change), name);
-        orchard.tap(&path, &body);
+        if !(began && name == "Implement") {
+            let (path, body) = start(&of(&orchard.task(id), change), name);
+            orchard.tap(&path, &body);
+        }
         until("it has a result", || {
             phase(&of(&orchard.task(id), change), name)["status"] == "result"
         });
@@ -106,7 +110,7 @@ fn one_agent_builds_the_second_change_on_the_first_once_that_is_merged() {
         assert!(task.get(name).is_none(), "{name} is of one change");
     }
 
-    let first = builds(&orchard, &id, 0);
+    let first = builds(&orchard, &id, 0, false);
     let task = orchard.task(&id);
     assert_eq!(
         (states(&task), &task["stage"]),
@@ -119,13 +123,42 @@ fn one_agent_builds_the_second_change_on_the_first_once_that_is_merged() {
     assert_eq!(orchard.refused(&path, &body).0, 422);
     assert_eq!(states(&orchard.task(&id)), ["accepted", "waits"]);
 
+    // The owner lets the next one begin by itself, and says that the first one is merged. The branch does not
+    // have it yet, so nothing begins there without a tap.
+    orchard.allow_spending();
+    let (path, body) = by_itself(&orchard, &page, STAND_IN, &["Implement"]);
+    orchard.tap(&path, &body);
+    let words = task["plan"]["words"].as_array().unwrap().iter();
+    let newest = words.filter_map(|word| word["number"].as_i64()).max();
+    let word = json!({
+        "resultId": accepted(&of(&task, 0)), "newest": newest.unwrap_or(0), "point": "merged", "reached": true,
+        "note": "",
+    });
+    orchard.tap(&format!("/api/tasks/{id}/points"), &word);
+    let says = "Implement starts from main, and Orchard cannot see whether “Quiet hours in the data” is \
+                in it.";
+    until("it says why it does not begin", || {
+        orchard.task(&id)["startsItself"]["stuck"]
+            == format!("{says} Start it yourself if that is fine.")
+    });
+    let task = orchard.task(&id);
+    assert_eq!(states(&task), ["merged", "yours"]);
+    let next = phase(&of(&task, 1), "Implement").clone();
+    assert_eq!(
+        next["startsWithout"],
+        json!({ "says": says, "asksFirst": true })
+    );
+    // The same agent goes on.
+    let first_step = phase(&of(&task, 0), "Implement")["id"].clone();
+    assert_eq!(next["sameAgent"]["phaseId"], first_step);
+
     // The Host dies, and the owner merges meanwhile.
     orchard.signal("-9");
     orchard.died();
     place.git(&["merge", "--quiet", "--no-ff", "-m", "The data", &first]);
     let orchard = Orchard::start(&place);
-    until("the merge is seen", || {
-        states(&orchard.task(&id)) == ["merged", "yours"]
+    until("it begins once the branch has the merge", || {
+        phase(&of(&orchard.task(&id), 1), "Implement")["run"]["generation"] == 1
     });
     let task = orchard.task(&id);
     assert_eq!(
@@ -133,12 +166,8 @@ fn one_agent_builds_the_second_change_on_the_first_once_that_is_merged() {
         (&json!("open"), &json!(1))
     );
 
-    // The same agent goes on, from the branch that has the first change now.
-    let page = of(&task, 1);
-    let went_on = &phase(&page, "Implement")["sameAgent"];
-    assert_eq!(went_on["phaseId"], phase(&of(&task, 0), "Implement")["id"]);
     let main = place.git(&["rev-parse", "main"]);
-    let second = builds(&orchard, &id, 1);
+    let second = builds(&orchard, &id, 1, true);
     assert_ne!(first, second);
     let task = orchard.task(&id);
     let built = phase(&of(&task, 1), "Implement").clone();

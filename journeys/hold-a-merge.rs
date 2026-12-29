@@ -376,6 +376,26 @@ fn goes(allowed: Allowed) -> String {
     }
 }
 
+/// Nobody works on that change any more, so nothing happens to its pull request without a tap of the owner.
+/// What still had to look at it is no less than before.
+#[tokio::test]
+async fn a_rule_leaves_the_pull_request_of_a_change_that_is_out_alone() -> Result<()> {
+    let change = Change::open().await?;
+    change.sent("one").await?;
+    change.desk.another_change(&change.task).await?;
+    let of = format!("UPDATE sendings SET artifact='{}'", change.id);
+    change.sql(&of).await?;
+    let planned = change.plan().await?;
+    assert!(planned.is_some(), "it could be merged");
+    let out = |is: &str| format!("UPDATE lines SET out_by={is} WHERE number=1");
+    change.sql(&out("1")).await?;
+    let over = Allowed::No(NotNow::TaskIsOver);
+    assert_eq!(change.by_rule().await?, over);
+    assert_eq!(change.plan().await?.map(|_| ()), None);
+    done(change.taps(MERGE).await?);
+    Ok(())
+}
+
 /// The owner sets it in Orchard. Their own tap does not go around it, everything else at the change goes on,
 /// and it is theirs to say when it ends.
 #[tokio::test]

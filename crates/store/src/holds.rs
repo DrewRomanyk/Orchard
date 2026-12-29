@@ -367,12 +367,13 @@ async fn in_orchard(
                 FROM sent s JOIN phases p ON p.space=?1 AND p.task=s.task AND p.line=s.line
                 JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files
                 WHERE r.superseded=0),
-            -- The reviews of the work that are on, each with whether it found nothing in these files.
+            -- The reviews of the work that are on, also of a change that the design left out since,
+            -- each with whether it found nothing in these files.
             asked AS (SELECT EXISTS (SELECT 1 FROM results r WHERE r.space=p.space AND r.phase=p.id
                     AND r.files=s.files AND r.superseded=0 AND r.review='clear') AS is_clear
                 FROM sent s JOIN phases p ON p.space=?1 AND p.task=s.task AND p.line=s.line
                 WHERE p.review=1
-                AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=p.space AND x.phase=p.id)
+                AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space=p.space AND x.phase=p.id)
                 AND NOT EXISTS (SELECT 1 FROM left_out_now o WHERE o.space=p.space
                     AND o.line=p.line AND o.position<p.position))
         SELECT EXISTS (SELECT 1 FROM states) AND NOT EXISTS (SELECT 1 FROM states WHERE state<>'pass')

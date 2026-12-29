@@ -2766,6 +2766,7 @@ pub fn named_changes() -> NamedChanges {
             id: s("t-1-3"),
             title: s("Quiet hours on the watch"),
             says: s("Its pull request stays open, and nobody works on it."),
+            pull_request: Some(8),
         }],
         wrong: Some(s("Two changes are called “phone”.")),
     }
@@ -2778,6 +2779,8 @@ pub fn named_change() -> NamedChange {
         says: s("goes on"),
         id: Some(s("t-1-2")),
         stands_on: Some(s("Quiet hours in the settings")),
+        anew: Some(true),
+        merged: Some(true),
     }
 }
 

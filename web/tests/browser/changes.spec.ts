@@ -45,11 +45,11 @@ function takesOut({ mock }: Orchard) {
   const [data, page, watch] = task.changes!;
   task.namesChanges = {
     changes: [
-      { name: "data", title: data!.title, says: "Merged already", id: data!.id },
+      { name: "data", title: data!.title, says: "Merged already", id: data!.id, merged: true },
       { name: "watch", title: watch!.title, says: "Stays", id: watch!.id, standsOn: data!.title },
-      { name: "mail", title: "Say it in the mail", says: "New" },
+      { name: "mail", title: "Say it in the mail", says: "New", anew: true },
     ],
-    out: [{ id: page!.id, title: page!.title, says: "Nobody works on it any more. Pull request #8 stays open at GitHub until somebody closes it there." }],
+    out: [{ id: page!.id, title: page!.title, says: "Nobody works on it any more. Pull request #8 stays open at GitHub until somebody closes it there.", pullRequest: 8 }],
   };
   return task;
 }
@@ -66,7 +66,7 @@ test("the owner reads what another version makes of each change, and approves ex
   const button = await startLater(page);
 
   // It moved while the owner read it.
-  task.namesChanges!.out[0]!.says = "Nobody works on it any more. What was done stays in Orchard.";
+  task.namesChanges!.out = [{ id: "t-late-2", title: "Refuse them on the page", says: "Nobody works on it any more. What was done stays in Orchard." }];
   orchard.mock.changed([task.id], []);
   await expect(approve).toContainText("What was done stays in Orchard.");
   await expect(button).toBeDisabled();
@@ -74,7 +74,7 @@ test("the owner reads what another version makes of each change, and approves ex
   await dock(page).getByRole("button", { name: "I read what changed" }).click();
   await button.click();
   await expect.poll(() => orchard.sent().at(-1)?.path).toBe("/api/tasks/t-late/approve");
-  expect(orchard.sent().at(-1)!.body).toMatchObject({ changes: { named: [{ name: "data", id: "t-late-1" }, { name: "watch", id: "t-late-3" }, { name: "mail" }], out: ["t-late-2"], leftOut: [] } });
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ changes: { named: [{ name: "data", id: "t-late-1", merged: true }, { name: "watch", id: "t-late-3" }, { name: "mail" }], out: [{ id: "t-late-2" }], leftOut: [] } });
 });
 
 test("a design whose list of changes nobody can read is not approved", async ({ page, orchard }) => {

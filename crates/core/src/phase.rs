@@ -94,7 +94,7 @@ pub fn status(facts: Facts) -> Status {
             Worker::Never | Worker::Ended if facts.read_again => {
                 Status::Blocked(Blocker::ReadAgain)
             }
-            // Work that began goes on, also if somebody takes back the merge below it.
+            // A step that began goes on, also if somebody takes back the merge below it.
             Worker::Never if facts.stands_on_open => Status::Blocked(Blocker::ChangeBelow),
             Worker::Never | Worker::Ended if facts.elsewhere => {
                 Status::Blocked(Blocker::OtherChange)

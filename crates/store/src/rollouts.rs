@@ -1294,14 +1294,15 @@ impl Store {
         let (flag, result) = (known.flag.clone(), known.result().map(str::to_owned));
         drop(tx);
         let source = Source::Connector(CONNECTOR);
-        let seen = all.iter().map(|(seen, watched)| seen.filter(|_| *watched));
-        let Some(seen) = seen.collect::<Option<Vec<_>>>() else {
-            return self.cannot_read(space, source, &project, Some(&task)).await;
-        };
-        let least = seen.into_iter().fold(100.0, f64::min);
         let (Some(flag), Some(result)) = (flag, result) else {
             return Ok(());
         };
+        let seen = all.iter().map(|(seen, watched)| seen.filter(|_| *watched));
+        let Some(seen) = seen.collect::<Option<Vec<_>>>() else {
+            let about = Some((&*task, &*result));
+            return self.cannot_read(space, source, &project, about).await;
+        };
+        let least = seen.into_iter().fold(100.0, f64::min);
         let on_for = percent(least);
         self.report(Report {
             space,

@@ -777,12 +777,10 @@ fn how_it_stands(
         return (ChangeState::Merged, "Merged.".into());
     }
     if line.is_out {
-        let says = match open {
-            Some(number) => format!(
-                "Not in the design any more. Pull request #{number} stays open, and nobody works on it."
-            ),
-            None => "Not in the design any more. Nobody works on it.".into(),
-        };
+        let mut says = "Not in the design any more. Nobody works on it.".to_owned();
+        if let Some(stays) = super::lines::stays_outside(line) {
+            says = format!("{says} {stays}");
+        }
         return (ChangeState::Out, says);
     }
     let mut steps = task.steps_of(&line.id);

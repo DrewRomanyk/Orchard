@@ -798,7 +798,7 @@ impl Orchard {
         task: Option<&TaskView>,
     ) -> Reply<(Drafts, tokio::sync::OwnedMutexGuard<()>)> {
         if let Some(view) = task {
-            // A no ends the right of the whole task, whichever change it was about.
+            // A new right would be for every change, also for the one that they said no to.
             for change in view.named() {
                 if (self.store.no_to_wish(SPACE, &change.id).await?).is_some() {
                     return Err(blocked(

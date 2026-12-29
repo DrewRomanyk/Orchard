@@ -149,9 +149,14 @@ impl PhaseFacts {
         let place: i64 = row.try_get("place")?;
         let holds = |look: &Look<'_>| task.is_some_and(|task| look.holds(task, place));
         let on: Option<&str> = row.try_get("stands_on")?;
+        let is_first: bool = row.try_get("is_first")?;
         let is_open = |look: &Look<'_>| {
             let of = task.zip(on);
-            of.is_some_and(|(task, line)| !look.is_merged(task, line))
+            // Later steps go on with the work that began there, also while nobody can read the branch.
+            of.is_some_and(|(task, line)| match is_first {
+                true => !look.has_the_code_of(task, line),
+                false => !look.is_merged(task, line),
+            })
         };
         let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
         // Earlier work was reopened and accepted again since the last worker here.
@@ -159,8 +164,7 @@ impl PhaseFacts {
         let new_base = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;
         Ok(Facts {
             approved: row.try_get::<i64, _>("publication")? > 0,
-            previous_done: row.try_get("is_first")?
-                || row.try_get::<Option<&str>, _>("base")?.is_some(),
+            previous_done: is_first || row.try_get::<Option<&str>, _>("base")?.is_some(),
             held: look.is_some_and(holds),
             // Nothing stores yet which other design one was written against.
             read_again: false,

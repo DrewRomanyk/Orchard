@@ -1144,6 +1144,8 @@ export type ChangeOut = {
   title: string,
   /** What becomes of it and of its pull request. Orchard closes nothing by itself. */
   says: string,
+  /** The number of the one that is open, and stays so. */
+  pullRequest?: number,
 };
 
 export type ChangeProject = {
@@ -3060,6 +3062,10 @@ export type NamedChange = {
   id?: string,
   /** The title of the one that has to be merged before it. */
   standsOn?: string,
+  /** Somebody works on it anew: it is new or comes back. A yes to start counts for its steps too. */
+  anew?: boolean,
+  /** It was merged already, so nothing more is built for it. */
+  merged?: boolean,
 };
 
 export type NamedChanges = {
@@ -4120,13 +4126,21 @@ export type ReadAt = {
 export type ReadChange = {
   name: string,
   id?: string,
+  merged?: boolean,
+};
+
+export type ReadChangeOut = {
+  id: string,
+  pullRequest?: number,
 };
 
 export type ReadChanges = {
   named: Array<ReadChange>,
-  /** Each `ChangeOut.id`. */
-  out: Array<string>,
-  /** The `leftOut.id` of each of `Task.changes` that is not merged. This ends them. */
+  out: Array<ReadChangeOut>,
+  /**
+   * The `leftOut.id` of each of `Task.changes` that this design names and that is not merged. This ends
+   * them.
+   */
   leftOut: Array<string>,
 };
 
@@ -6496,7 +6510,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", create: "KindAction", wish: "WishToSend", instead: "SendingShown" },
   Ran: { asks: "Asks", models: "Model" },
   Ranked: { level: "Priority", from: "PriorityFrom" },
-  ReadChanges: { named: "ReadChange" },
+  ReadChanges: { named: "ReadChange", out: "ReadChangeOut" },
   Refusal: { error: "Problem" },
   Refused: { what: "FolderKind" },
   RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },

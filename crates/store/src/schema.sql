@@ -501,6 +501,13 @@ BEGIN
     SELECT RAISE(ABORT, 'an agent works on another change of this task');
 END;
 
+-- A worker that was fenced has no right to go on, so nothing makes it the second one later.
+CREATE TRIGGER IF NOT EXISTS a_worker_never_comes_back BEFORE UPDATE OF state, phase ON workers
+WHEN new.phase <> old.phase OR new.state = 'active' AND old.state <> 'active'
+BEGIN
+    SELECT RAISE(ABORT, 'whoever goes on gets a worker of their own');
+END;
+
 -- Nor does anybody build before the owner approved a design, or design before they accepted the brief
 -- and once a design is approved. A task without a phase that designs is not asked, so whatever its
 -- approval let start still does.
@@ -1845,15 +1852,20 @@ FROM phases p
 WHERE NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = p.space AND x.phase = p.id);
 
 -- Which phase gets the news of a link: its own as long as that is not over, and otherwise the first
--- one of its change that is not. NULL after the last one, and then the owner gets it, because the agent
--- of another change is about something else.
+-- one of its change that is not. That is the one that it is the pull request of, or else the one of the
+-- phase. NULL after the last one, and then the owner gets it, because the agent of another change is about
+-- something else.
 CREATE VIEW IF NOT EXISTS link_phases AS
 SELECT l.space, l.id AS link, l.task, l.artifact, coalesce(
     (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.phase = l.phase
         AND f.accepted = 0 AND f.left_out = 0),
     (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.task = l.task
-        AND f.accepted = 0 AND f.left_out = 0 AND coalesce(f.line = (SELECT p.line FROM phases p
-            WHERE p.space = l.space AND p.id = l.phase), 1) ORDER BY f.position LIMIT 1)) AS phase
+        AND f.accepted = 0 AND f.left_out = 0 AND iif(EXISTS (SELECT 1 FROM changes_of_artifacts c
+            WHERE c.space = l.space AND c.task = l.task AND c.artifact = l.artifact),
+        f.line IN (SELECT c.line FROM changes_of_artifacts c
+            WHERE c.space = l.space AND c.task = l.task AND c.artifact = l.artifact),
+        coalesce(f.line = (SELECT p.line FROM phases p WHERE p.space = l.space AND p.id = l.phase), 1))
+        ORDER BY f.position LIMIT 1)) AS phase
 FROM artifact_links l WHERE l.ended IS NULL;
 
 -- Every check that counts for a phase's current save, with its state there. One that did not run
