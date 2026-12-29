@@ -217,7 +217,7 @@ impl Store {
         // Whatever ends this one, the results come to the owner then and to no check.
         sqlx::query(
             "UPDATE beforehand SET checks_accept=0 WHERE space=? AND checks_accept=1 AND EXISTS
-                (SELECT 1 FROM counting_settings c WHERE c.space=beforehand.space
+                (SELECT 1 FROM tasks_with_setting c WHERE c.space=beforehand.space
                     AND c.task=beforehand.task)",
         )
         .bind(tap.space)
@@ -253,18 +253,6 @@ impl Store {
             if !end(&mut tx, tap, project, number).await? {
                 return Ok(Refusal::Outdated.into());
             }
-            // Also in a task with another text of the workflow, for which the setting never counted.
-            sqlx::query(
-                "UPDATE beforehand SET checks_accept=0 WHERE space=?1 AND checks_accept=1 AND EXISTS
-                    (SELECT 1 FROM who_accepts w JOIN tasks t ON t.space=w.space AND t.project=w.project
-                    WHERE w.space=?1 AND w.project=?2 AND w.number=?3 AND t.id=beforehand.task
-                    AND (t.snapshot=w.snapshot OR json_extract(t.snapshot,'$.workflow.id')=w.workflow))",
-            )
-            .bind(tap.space)
-            .bind(project)
-            .bind(number)
-            .execute(&mut *tx)
-            .await?;
         }
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;

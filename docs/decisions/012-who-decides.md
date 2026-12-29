@@ -45,7 +45,7 @@ Verify and Review are one more agent each. For one changed sentence that can be 
 
 - **It belongs to the yes to one task,** and ends with whatever [ends that yes](003-dispatch.md#what-the-owner-approved-beforehand). A yes from before says nothing about it, and neither does an older page. Then the owner accepts each step.
 - **Never a review, a design, or the last step.** The last one is also each after which nothing starts by the same yes.
-- **What the project says comes first.** Where the owner set who accepts a workflow, “You” as well as the Lead, no yes has this line, whichever came first. If that setting ends later, however it does, the results of those tasks are the owner's. Taking it back means every task of that workflow, also one with another text. Only a yes from after that can have the line again.
+- **What the project says comes first.** Where the owner set who accepts a workflow, “You” as well as the Lead, no yes has this line, whichever came first, also in a task with another text of that workflow. If that setting ends later, however it does, the results of those tasks are the owner's. Only a yes from after that can have the line again.
 - **Where the owner stepped in, the step is theirs:** once they opened it again, asked for changes or wrote about its result, no check knows what they wanted. The same goes for a step that had begun when they opened one before it. One that had not begun starts from what they accepted then.
 - **“Always needs a person” wins over all of it.** The same step that stores the acceptance asks for that.
 - **Never without a check,** or if one failed, was skipped, or nobody saw how it ended. What failed goes back first as long as [a try is left](003-dispatch.md#a-failed-check-goes-back).
