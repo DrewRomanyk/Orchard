@@ -3121,6 +3121,10 @@ pub struct Sends {
     /// parent, so the commit is a merge, and `changes` compares with this one instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joined: Option<String>,
+    /// The commit that was sent of the change that this one stands on, as long as this one shows its work
+    /// too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stands_on: Option<String>,
     /// The kind whose artifact it becomes. Absent if none that the owner allowed can follow it, and if
     /// this opens nothing new.
     #[serde(default, skip_serializing_if = "Option::is_none")]

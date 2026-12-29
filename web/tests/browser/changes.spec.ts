@@ -12,7 +12,7 @@ test("the page shows each change as a line, opens the one that needs the owner, 
   await expect(page.locator("#main")).toContainText("1 of 3 merged");
   await expect(lines(page).locator(":scope > li")).toHaveCount(3);
   await expect(line(page, "Refuse them in the data")).toContainText("Merged.");
-  await expect(line(page, "Say how many came late")).toContainText("Waits until “Refuse them on the page” is merged.");
+  await expect(line(page, "Say how many came late")).toContainText("Waits until “Refuse them on the page” is accepted.");
   // The one with a result that waits is open, and the others are a way there.
   await expect(lines(page).getByRole("heading", { name: "Refuse them on the page", exact: true })).toBeVisible();
   await expect(lines(page).getByRole("link", { name: "Refuse them in the data" })).toBeVisible();
@@ -59,7 +59,7 @@ test("the owner reads what another version makes of each change, and approves ex
   await orchard.open("tasks/t-late?show=design");
   const approve = page.getByRole("region", { name: "Approve r2" });
   await expect(approve).toContainText("names 3 changes");
-  await expect(approve).toContainText("Say how many came late. Stays, after “Refuse them in the data” is merged.");
+  await expect(approve).toContainText("Say how many came late. Stays, after “Refuse them in the data” is accepted.");
   await expect(approve).toContainText("This takes a change out:");
   await expect(approve).toContainText("Refuse them on the page. Nobody works on it any more. Pull request #8 stays open at GitHub");
   await audit(page);

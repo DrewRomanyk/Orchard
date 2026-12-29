@@ -10,7 +10,7 @@ test("the owner reads which changes a design makes, approves them, and one agent
   await toTask(page, orchard, "Small change", CHECK, DESIGN);
   const approve = page.getByRole("region", { name: "Approve r1" });
   await expect(approve).toContainText("names 2 changes, each with a pull request of its own");
-  await expect(approve.getByRole("listitem").filter({ hasText: "Quiet hours on the page" })).toContainText("New, after “Quiet hours in the data” is merged.");
+  await expect(approve.getByRole("listitem").filter({ hasText: "Quiet hours on the page" })).toContainText("New, after “Quiet hours in the data” is accepted.");
   await audit(page);
   await (await startLater(page)).click();
   await expect(page.getByRole("status").getByText("Approved r1. Nothing has started.")).toBeVisible();
@@ -19,7 +19,7 @@ test("the owner reads which changes a design makes, approves them, and one agent
   const lines = page.getByRole("list", { name: "Changes of this task" });
   await expect(page.locator("#main")).toContainText("0 of 2 merged");
   await expect(lines.getByRole("heading", { name: "Quiet hours in the data" })).toBeVisible();
-  await expect(lines.getByRole("link", { name: "Quiet hours on the page" })).toContainText("Waits until “Quiet hours in the data” is merged.");
+  await expect(lines.getByRole("link", { name: "Quiet hours on the page" })).toContainText("Waits until “Quiet hours in the data” is accepted.");
   await dock(page).getByRole("button", { name: /^Start/ }).first().click();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible({ timeout: 60_000 });
   await expect(lines.getByRole("heading", { name: "Quiet hours in the data" })).toBeVisible();

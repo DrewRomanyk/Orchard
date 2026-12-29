@@ -130,6 +130,13 @@ pub(super) fn refused(why: No) -> Refusal {
             Problem::Blocked,
             "Nobody can tell now whether somebody holds this merge, so nothing was merged. Look at it again.",
         ),
+        No::BelowNotMerged(title) => {
+            let words = format!(
+                "This stands on “{title}”, which is not merged yet, so its work would go along. Nothing \
+                 was merged. Merge that one first."
+            );
+            return Refusal::new(Problem::Blocked, words);
+        }
         No::StillUnsure => (
             Problem::Blocked,
             "Nobody knows whether this happened before. Say so first, or try it again there.",
@@ -202,7 +209,7 @@ pub(super) fn refused(why: No) -> Refusal {
         ),
         No::PhaseBlocked(Blocker::ChangeBelow) => (
             Problem::Blocked,
-            "The change that this one stands on has to be merged first.",
+            "The change that this one stands on has to be accepted first.",
         ),
         No::PhaseBlocked(Blocker::OtherChange) => (
             Problem::Blocked,

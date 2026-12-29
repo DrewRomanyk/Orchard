@@ -820,3 +820,135 @@ fn no_repair_goes_onto_one_that_became_ready_before_the_push() {
     });
     assert_eq!(desk.head(text(&first["branch"])), first["commit"]);
 }
+
+/// The draft of a change goes on top of the one below, so it waits until that one is there. The owner opens
+/// that one, and nobody has to say anything about the other. Once it is closed, nothing brings its work along.
+#[test]
+fn the_draft_of_a_change_comes_after_the_one_that_it_stands_on() {
+    let (desk, orchard, project) = begun(Orchard::start);
+    desk.set("kind-counts", true);
+    desk.set("kind-refuses", true);
+    let id = orchard.draft_task(&project, "Quiet hours", SMALL_CHANGE, TWO_CHANGES);
+    let mut body = yes(&orchard, &id);
+    body["changes"] = read_changes(&orchard.task(&id));
+    orchard.tap(&approve(&id), &body);
+    let page = |orchard: &Orchard, change: usize| of(&orchard.task(&id), change);
+    let change = |orchard: &Orchard, change: usize| orchard.task(&id)["changes"][change].clone();
+    let has = |orchard: &Orchard, at: usize, name: &str| {
+        until("it has a result and its checks ended", || {
+            let now = page(orchard, at);
+            let now = phase(&now, name);
+            let ended = |one: &Value| one["state"] == "pass" || one["state"] == "fail";
+            now["status"] == "result" && now["checks"].as_array().unwrap().iter().all(ended)
+        });
+        page(orchard, at)
+    };
+    let works = |orchard: &Orchard, at: usize, name: &str| {
+        let (path, body) = start(&page(orchard, at), name);
+        orchard.tap(&path, &body);
+        has(orchard, at, name)
+    };
+
+    // GitHub does not take the first one.
+    for name in ["Implement", "Verify", "Review"] {
+        let now = works(&orchard, 0, name);
+        if name == "Implement" {
+            until("it was refused", || {
+                change(&orchard, 0)["pullRequest"]["state"] == "half"
+            });
+        }
+        let (path, mut body) = decide(&now, name, "accept");
+        body["despiteChecks"] = true.into();
+        orchard.tap(&path, &body);
+    }
+    let first = change(&orchard, 0)["pullRequest"].clone();
+    let implement = works(&orchard, 1, "Implement");
+    sleep(Duration::from_millis(1500));
+    assert_eq!(desk.branches(), 1, "the second one waits");
+    let waits = change(&orchard, 1);
+    assert!(waits["pullRequest"].is_null(), "{waits:#}");
+    assert!(
+        waits["wish"].is_null(),
+        "there is nothing to decide: {waits:#}"
+    );
+
+    desk.set("kind-refuses", false);
+    let finish =
+        json!({ "shown": change(&orchard, 0)["pullRequest"]["shown"], "requestId": new_id() });
+    orchard.tap(&format!("{}/finish", pull_request(&id)), &finish);
+    until("both are open", || {
+        (0..2).all(|at| change(&orchard, at)["pullRequest"]["state"] == "opened")
+    });
+    let [low, high] = [0, 1].map(|at| change(&orchard, at)["pullRequest"].clone());
+    assert_eq!((&low["number"], &high["number"]), (&json!(7), &json!(8)));
+    assert_eq!(high["beforeYes"], true, "{high:#}");
+    assert_eq!(
+        high["work"],
+        phase(&implement, "Implement")["result"]["commit"]
+    );
+    let parent = |sent: &Value| {
+        let of = format!("{}^", text(&sent["commit"]));
+        git(&desk.there, &["rev-parse", &of]).trim().to_owned()
+    };
+    assert_eq!(parent(&high), text(&low["commit"]));
+    assert_eq!(first["branch"], low["branch"]);
+    let asked = desk.asked("create");
+    let says = text(&asked.last().unwrap()["input"]["text"]);
+    assert!(
+        says.starts_with("It stands on #7. Merge that one first."),
+        "{says}"
+    );
+
+    // The base branch goes on. That one can only come in once the first change is part of it.
+    let mine = desk.place.path("mine");
+    let (from, to) = (desk.there.to_str().unwrap(), mine.to_str().unwrap());
+    desk.place.git(&["clone", "--quiet", from, to]);
+    fs::write(mine.join("other.txt"), "Of others").unwrap();
+    git(&mine, &["add", "other.txt"]);
+    git(&mine, &["commit", "--quiet", "-m", "Of others"]);
+    git(&mine, &["push", "--quiet", "origin", "HEAD:main"]);
+    let main = git(&mine, &["rev-parse", "HEAD"]).trim().to_owned();
+    let now = page(&orchard, 1);
+    let (path, mut back) = decide(&now, "Implement", "send_back");
+    back["note"] = "Quieter.".into();
+    orchard.tap(&path, &back);
+    let (path, mut body) = resume(&page(&orchard, 1), "Implement");
+    body["newerBase"] = main.into();
+    let (code, why) = orchard.refused(&path, &body);
+    assert_eq!(code, 422, "{why}");
+    assert!(why.contains("which is not merged yet"), "{why}");
+    until("the newer base is known", || {
+        phase(&page(&orchard, 0), "Implement")["baseMoved"] == true
+    });
+    let now = page(&orchard, 1);
+    let begins = phase(&now, "Implement");
+    assert_ne!(begins["baseMoved"], true, "it is not on that branch");
+    assert!(begins["newerBase"].is_null(), "{begins:#}");
+    orchard.stop();
+
+    // Somebody closes the first one.
+    let all: Value = serde_json::from_str(&desk.read("all")).unwrap();
+    let mut all = all.as_array().unwrap().clone();
+    all[0]["state"] = "closed".into();
+    fs::write(desk.github.join("all"), json!(all).to_string()).unwrap();
+    for one in &all {
+        let file = desk.github.join(one["number"].to_string());
+        fs::write(file, json!([one]).to_string()).unwrap();
+    }
+    let orchard = Orchard::start(&desk.place);
+    until("it is seen", || {
+        change(&orchard, 0)["pullRequest"]["stands"] == "closed"
+    });
+    let (path, body) = resume(&page(&orchard, 1), "Implement");
+    orchard.tap(&path, &body);
+    has(&orchard, 1, "Implement");
+    until("the task says why", || {
+        !change(&orchard, 1)["wish"]["problem"].is_null()
+    });
+    let wish = change(&orchard, 1)["wish"].clone();
+    assert!(
+        text(&wish["problem"]).contains("pull request #7 of that one was closed"),
+        "{wish:#}"
+    );
+    assert_eq!(desk.head(text(&high["branch"])), high["commit"]);
+}

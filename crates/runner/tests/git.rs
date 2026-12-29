@@ -15,7 +15,7 @@ use common::{Desk, branch, fingerprint, git, phase};
 use orchard_runner::{
     Apart, Becomes, Chosen, Commit, Error, Found, Got, Known, Misplaced, Name, NotRead, OneCommit,
     Onto, Opened, Project, Reason, Repository, Request, Said, Sent, SignIn, Stood, Toolbox,
-    Upstream, author, begin_repository, park, read_file, remove, take_back_repository,
+    Upstream, WorkSoFar, author, begin_repository, park, read_file, remove, take_back_repository,
 };
 
 /// How long GitHub gets to show what was sent, before nobody knows whether it is there. Tests of the whole
@@ -2377,7 +2377,11 @@ fn files_that_do_not_fit_together_are_named_and_no_program_runs_for_it() {
         (all, kept)
     };
     let before = objects();
-    let conflicts = |there| project.conflicts(LONG, &desk.base, there, &work).unwrap();
+    let conflicts = |there| {
+        project
+            .conflicts(LONG, Some(&desk.base), there, &work)
+            .unwrap()
+    };
     assert!(conflicts(&fits).is_empty());
     assert_eq!(conflicts(&apart), ["b.txt", "way"]);
     assert!(!project.has_the_work(LONG, &apart, &work).unwrap());
@@ -2386,12 +2390,64 @@ fn files_that_do_not_fit_together_are_named_and_no_program_runs_for_it() {
 
     // Nobody waits for it without end.
     let none = Duration::ZERO;
-    assert!(project.conflicts(none, &desk.base, &apart, &work).is_err());
+    assert!(
+        project
+            .conflicts(none, Some(&desk.base), &apart, &work)
+            .is_err()
+    );
     // An answer that git could not give does not look as if all were well.
     let nowhere = Commit::parse(&"1".repeat(40)).unwrap();
-    let failed = project.conflicts(LONG, &desk.base, &nowhere, &work);
+    let failed = project.conflicts(LONG, Some(&desk.base), &nowhere, &work);
     assert!(failed.unwrap_err().to_string().starts_with("git: "));
     assert_eq!(objects(), before);
+}
+
+fn began<'a>((start, files): (&'a Commit, &'a Commit), sent: &'a [Sent]) -> WorkSoFar<'a> {
+    WorkSoFar {
+        start,
+        files,
+        sent,
+        on_merged: false,
+    }
+}
+
+/// A squash makes another commit of the change below. What stands on it still brings only its own.
+#[test]
+fn a_change_on_a_squashed_one_goes_on_with_its_own_part() {
+    let desk = Desk::with(|owner| fs::write(owner.join("b.txt"), "a\nb\nc\n").unwrap());
+    let project = &desk.project;
+    desk.write("b.txt", "a\nbelow\nc\n");
+    let below = desk.save();
+    desk.write("b.txt", "a\nabove\nc\n");
+    let above = desk.save();
+    // It was repaired since, and somebody else changed a file too.
+    fs::write(desk.owner.join("b.txt"), "a\nbelow\nc\nrepaired\n").unwrap();
+    fs::write(desk.owner.join("c.txt"), "theirs\n").unwrap();
+    git(&desk.owner, &["add", "-A"]);
+    git(&desk.owner, &["commit", "-qm", "Squashed"]);
+    let newer = project.fetch_base(&desk.owner, "main").unwrap();
+
+    assert_eq!(
+        project.conflicts(LONG, None, &newer, &above).unwrap(),
+        ["b.txt"],
+        "git alone cannot tell"
+    );
+    let open = began((&below, &above), &[]);
+    let why = refused(project.join(LONG, open, &newer, "Newest"));
+    assert!(why.contains("does not have the commit"), "{why}");
+    let on_merged = WorkSoFar {
+        on_merged: true,
+        ..open
+    };
+    let would = project.would_join(LONG, on_merged, &newer).unwrap();
+    assert!(would.conflicts.is_empty(), "{would:?}");
+    let joined = project.join(LONG, on_merged, &newer, "Newest").unwrap();
+    let joined = joined.unwrap();
+    assert!(joined.conflicts.is_empty(), "{joined:?}");
+    let bare = desk.root().join("private/project.git");
+    let show = |file: &str| git(&bare, &["show", &format!("{}:{file}", joined.commit)]);
+    assert_eq!(show("b.txt"), "a\nabove\nc\nrepaired\n");
+    assert_eq!(show("c.txt"), "theirs\n");
 }
 
 /// The next worker gets both sides of what does not fit. Only marks that Orchard made hold a result
@@ -2413,12 +2469,12 @@ fn a_newer_base_comes_into_the_work_with_both_sides_of_a_conflict() {
         project.fetch_base(&desk.owner, "main").unwrap()
     };
     let join = |work: &Commit, newer: &Commit| {
-        project.join(LONG, (&desk.base, work), newer, &[], "Newest main")
+        project.join(LONG, began((&desk.base, work), &[]), newer, "Newest main")
     };
     let bare = desk.root().join("private/project.git");
     let show = |what: &str| git(&bare, &["show", what]);
     let would = |work: &Commit, newer: &Commit| {
-        let would = project.would_join(LONG, (&desk.base, work), newer, &[]);
+        let would = project.would_join(LONG, began((&desk.base, work), &[]), newer);
         let would = would.unwrap();
         (would.commits, would.conflicts)
     };
@@ -2507,8 +2563,8 @@ fn a_newer_base_comes_into_the_work_with_both_sides_of_a_conflict() {
     assert_eq!(left(&both.commit, &joined), [format!("place~{work}")]);
     assert_eq!(show(&format!("{}:place~{work}", both.commit)), "mine\n");
 
-    let from = (&desk.base, &into);
-    let slow = project.join(Duration::ZERO, from, &folder_there, &[], "");
+    let from = began((&desk.base, &into), &[]);
+    let slow = project.join(Duration::ZERO, from, &folder_there, "");
     assert!(slow.is_err());
     git(&desk.owner, &["checkout", "-q", "--orphan", "other"]);
     git(&desk.owner, &["commit", "-qm", "Another history"]);
@@ -2516,7 +2572,7 @@ fn a_newer_base_comes_into_the_work_with_both_sides_of_a_conflict() {
     let why = refused(join(&work, &other));
     assert!(why.contains("rewrote its history"), "{why}");
     // The base branch goes back behind the start. The work has all of that, and began elsewhere.
-    let back = project.join(LONG, (&fits, &into), &desk.base, &[], "");
+    let back = project.join(LONG, began((&fits, &into), &[]), &desk.base, "");
     let why = refused(back);
     assert!(
         why.contains("does not have the commit that this work began at"),
@@ -2592,15 +2648,15 @@ fn work_that_was_taken_out_again_is_told_from_what_was_out_before() {
     assert_eq!(gone(&both, &others, &start), ["three.txt"]);
 
     // Bringing it in takes the same out of the work. Git finds no conflict in that.
-    let joined = project.join(LONG, (&start, &second), &others, &both, "Newest");
+    let joined = project.join(LONG, began((&start, &second), &both), &others, "Newest");
     let joined = joined.unwrap().unwrap();
     assert_eq!((joined.commit, joined.conflicts.len()), (others, 0));
     assert_eq!(joined.taken_back, ["three.txt"]);
     fs::write(folder.join("more.txt"), "more and more\n").unwrap();
     let open = project.write_save(&folder, &start, "Save").unwrap().commit;
-    let would = project.would_join(LONG, (&start, &open), &newer, &sevens);
+    let would = project.would_join(LONG, began((&start, &open), &sevens), &newer);
     assert_eq!(would.unwrap().taken_back, ["three.txt"]);
-    let joined = project.join(LONG, (&start, &open), &newer, &sevens, "Newest");
+    let joined = project.join(LONG, began((&start, &open), &sevens), &newer, "Newest");
     let joined = joined.unwrap().unwrap();
     assert!(joined.conflicts.is_empty(), "{joined:?}");
     assert_eq!(joined.taken_back, ["three.txt"]);
@@ -2622,7 +2678,7 @@ fn an_earlier_save_that_was_merged_conflicts_with_a_later_one() {
     git(&desk.owner, &["merge", "-q", "--ff-only", "FETCH_HEAD"]);
     let there = project.fetch_base(&desk.owner, "main").unwrap();
     assert_eq!(there, first);
-    let conflicts = project.conflicts(LONG, &desk.base, &there, &second);
+    let conflicts = project.conflicts(LONG, Some(&desk.base), &there, &second);
     assert_eq!(conflicts.unwrap(), ["b.txt"]);
 }
 

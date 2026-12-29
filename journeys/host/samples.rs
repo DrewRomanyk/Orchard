@@ -2615,6 +2615,7 @@ pub fn pull_request() -> PullRequest {
             }],
             onto: None,
             joined: None,
+            stands_on: Some(s("c0")),
             becomes: Some(Becomes {
                 kind_id: s("orchard/pull-request"),
                 title: s("Pull request"),

@@ -100,8 +100,8 @@ pub(crate) fn is_for(project: Option<String>, task: Option<String>) -> RunFor {
 pub(crate) struct PhaseFacts {
     pub is_for: RunFor,
     pub publication: i64,
-    /// The commit the previous phase was accepted at, or the one that a review is about. `None` for
-    /// any other first phase.
+    /// The commit the previous phase was accepted at, or the one that a review is about, or the work of
+    /// the change that this one stands on. `None` for any other first phase.
     pub base: Option<String>,
     /// Where the work on the task began, if this one is the first step now and what it was built on was
     /// undone. That can be the work of a step that is off since.
@@ -120,9 +120,18 @@ pub(crate) struct PhaseFacts {
 
 /// The columns of the `phase_facts` view, as `f`, that decide what a phase is doing.
 pub(crate) const FACTS: &str =
-    "f.task, f.line, f.place, f.stands_on, f.elsewhere, f.is_first, f.publication, f.base, f.generation,
+    "f.task, f.line, f.place, f.stands_on, f.below, f.elsewhere, f.is_first, f.publication, f.base, f.generation,
     f.redo_after, f.active, f.open_question, f.has_message, f.news_wait, f.accepted, f.left_out,
     f.proposed";
+
+/// Whether the change that this one stands on is not merged.
+fn stands_on_open(row: &SqliteRow, look: Option<&Look<'_>>) -> Result<bool> {
+    let on: Option<&str> = row.try_get("stands_on")?;
+    let of = row.try_get::<Option<&str>, _>("task")?.zip(on);
+    Ok(look
+        .zip(of)
+        .is_some_and(|(look, (task, line))| !look.is_merged(task, line)))
+}
 
 impl PhaseFacts {
     pub async fn read(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<Option<Self>> {
@@ -148,11 +157,7 @@ impl PhaseFacts {
         let task: Option<&str> = row.try_get("task")?;
         let place: i64 = row.try_get("place")?;
         let holds = |look: &Look<'_>| task.is_some_and(|task| look.holds(task, place));
-        let on: Option<&str> = row.try_get("stands_on")?;
-        let is_open = |look: &Look<'_>| {
-            let of = task.zip(on);
-            of.is_some_and(|(task, line)| !look.is_merged(task, line))
-        };
+        let below: Option<&str> = row.try_get("below")?;
         let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
         // Earlier work was reopened and accepted again since the last worker here.
         let news_wait: Option<&str> = row.try_get("news_wait")?;
@@ -164,7 +169,7 @@ impl PhaseFacts {
             held: look.is_some_and(holds),
             // Nothing stores yet which other design one was written against.
             read_again: false,
-            stands_on_open: look.is_some_and(is_open),
+            stands_on_open: below.is_none() && stands_on_open(row, look)?,
             elsewhere: row.try_get("elsewhere")?,
             worker: if generation == 0 {
                 Worker::Never
@@ -190,8 +195,11 @@ impl PhaseFacts {
 
     pub fn from(row: &SqliteRow, look: Option<&Look<'_>>) -> Result<Self> {
         let facts = Self::rules(row, look)?;
-        let base: Option<String> = row.try_get("base")?;
         let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
+        // Where the first step begins if its change stands on another one, until the base branch has the
+        // work of that one. What began goes on from where it did.
+        let on_below = generation == 0 && row.try_get("is_first")? && stands_on_open(row, look)?;
+        let base: Option<String> = row.try_get(if on_below { "below" } else { "base" })?;
         let is_anew = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;
         let begins_again = match is_anew && row.try_get("is_first")? {
             true => row.try_get("task_began")?,

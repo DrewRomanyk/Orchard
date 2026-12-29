@@ -37,6 +37,22 @@ pub struct InOrchard {
     /// Its workflow asks for a review that did not end like that on it. No approval elsewhere stands in
     /// for that one.
     pub awaited: bool,
+    pub place: Place,
+}
+
+/// Where a change is among the others of its task.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    /// It stands on none, or on one that was merged as the commit that this one was built on.
+    #[default]
+    Free,
+    /// The one that it stands on is not merged. Its work would go along.
+    OnOpen,
+    /// The one that it stands on was merged as something else than this one was built on. So nobody
+    /// checked or reviewed both together.
+    OnAnother,
+    /// The design does not name it any more.
+    Out,
 }
 
 /// Whether somebody holds it at its source.
@@ -59,8 +75,12 @@ pub enum Merging {
     Held,
     /// Nobody can tell whether somebody holds it.
     HoldUnknown,
+    /// See [`Place`], like the next two. Only this one stops the owner's tap too.
+    OnOpen,
+    Out,
     /// Somebody wants changes first, or nobody can tell.
     Opposed,
+    OnAnother,
     Unchecked,
     Unreviewed,
 }
@@ -101,8 +121,16 @@ impl Merging {
             _ if here.hold_unknown => return Self::HoldUnknown,
             HeldThere::No | HeldThere::NoSuch => {}
         }
+        match here.place {
+            Place::OnOpen => return Self::OnOpen,
+            Place::Out => return Self::Out,
+            Place::Free | Place::OnAnother => {}
+        }
         if here.opposed || kind.is_some() && !all(|kind| &kind.unopposed) {
             return Self::Opposed;
+        }
+        if here.place == Place::OnAnother {
+            return Self::OnAnother;
         }
         let only_here = kind.is_none() || all(|kind| &kind.no_checks);
         if !(all(|kind| &kind.checked) || only_here && here.checked) {
@@ -168,6 +196,7 @@ mod tests {
         checked: false,
         reviewed: false,
         awaited: false,
+        place: Place::Free,
     };
     const ALL: InOrchard = InOrchard {
         held: false,
@@ -176,7 +205,29 @@ mod tests {
         checked: true,
         reviewed: true,
         awaited: false,
+        place: Place::Free,
     };
+
+    /// A hold still says more, and what speaks against this one alone comes before the place.
+    #[test]
+    fn it_merges_only_from_the_bottom_and_as_it_was_built() {
+        let kind = kind();
+        let at = |place, held| InOrchard { place, held, ..ALL };
+        for (place, why) in [
+            (Place::Free, Merging::Free),
+            (Place::OnOpen, Merging::OnOpen),
+            (Place::Out, Merging::Out),
+            (Place::OnAnother, Merging::OnAnother),
+        ] {
+            assert_eq!(Merging::of(Some(&kind), &good(), at(place, false)), why);
+            assert_eq!(Merging::of(None, &good(), at(place, false)), why);
+            let held = Merging::of(Some(&kind), &good(), at(place, true));
+            assert_eq!(held, Merging::Held);
+        }
+        let against = with("against", Some(Value::Number(1.0)));
+        let both = Merging::of(Some(&kind), &against, at(Place::OnAnother, false));
+        assert_eq!(both, Merging::Opposed);
+    }
 
     #[test]
     fn everything_at_its_source_is_enough() {

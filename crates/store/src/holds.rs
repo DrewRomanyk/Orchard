@@ -6,7 +6,7 @@
 
 use orchard_core::{
     artifact::Values,
-    merging::{HeldThere, InOrchard, Merging, held_there},
+    merging::{HeldThere, InOrchard, Merging, Place, held_there},
     needs_person::Action,
 };
 use sqlx::{Result, SqliteConnection};
@@ -17,6 +17,7 @@ use crate::{
     artifacts::values,
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
+    lines::place,
     values::json,
 };
 
@@ -385,7 +386,7 @@ async fn in_orchard(
     .bind(space)
     .bind(artifact)
     .bind(version)
-    .fetch_one(tx)
+    .fetch_one(&mut *tx)
     .await?;
     Ok(InOrchard {
         held: own || other.as_ref().is_some_and(|one| one.held),
@@ -394,10 +395,12 @@ async fn in_orchard(
         opposed,
         reviewed: if asked { !awaited } else { by_owner },
         awaited,
+        place: place(tx, (space, artifact), version).await?.0,
     })
 }
 
-/// What stops the owner's own tap: a hold, or that nobody can tell whether there is one.
+/// What stops the owner's own tap: a hold, that nobody can tell whether there is one, or an open change
+/// below.
 pub(crate) async fn stops_tap(
     tx: &mut SqliteConnection,
     (space, artifact): (&str, &str),
@@ -410,8 +413,8 @@ pub(crate) async fn stops_tap(
     if hold_on(tx, space, artifact).await?.is_some() {
         return Ok(Some(Refusal::Held));
     }
-    let (fields, readable): (String, bool) = sqlx::query_as(
-        "SELECT fields, gone=0 AND why IS NULL AND read_at IS NOT NULL FROM artifacts
+    let (fields, readable, version): (String, bool, String) = sqlx::query_as(
+        "SELECT fields, gone=0 AND why IS NULL AND read_at IS NOT NULL, version FROM artifacts
         WHERE space=? AND id=?",
     )
     .bind(space)
@@ -423,9 +426,14 @@ pub(crate) async fn stops_tap(
         false => Values::new(),
     };
     let other = elsewhere(tx, space, artifact).await?;
-    Ok(match (held_there(kind.1.merge.as_ref(), &now), other) {
+    let held = match (held_there(kind.1.merge.as_ref(), &now), other) {
         (HeldThere::Yes, _) | (_, Some(HeldElsewhere { held: true, .. })) => Some(Refusal::Held),
         (HeldThere::Unknown, _) | (_, Some(_)) => Some(Refusal::HoldUnknown),
         (HeldThere::No | HeldThere::NoSuch, None) => None,
-    })
+    };
+    if held.is_some() {
+        return Ok(held);
+    }
+    let (place, title) = place(tx, (space, artifact), &version).await?;
+    Ok((place == Place::OnOpen).then_some(Refusal::BelowNotMerged(title)))
 }

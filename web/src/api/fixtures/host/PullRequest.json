@@ -163,7 +163,8 @@
       ],
       "public": false,
       "repository": "tide/timer",
-      "resultId": "r1"
+      "resultId": "r1",
+      "standsOn": "c0"
     },
     "stays": {
       "text": "They ring at eight.",
@@ -256,7 +257,8 @@
       ],
       "public": false,
       "repository": "tide/timer",
-      "resultId": "r1"
+      "resultId": "r1",
+      "standsOn": "c0"
     },
     "text": "Alarms ring.",
     "title": "Alarms, fixes #12"

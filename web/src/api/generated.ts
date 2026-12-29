@@ -4829,6 +4829,11 @@ export type Sends = {
    */
   joined?: string,
   /**
+   * The commit that was sent of the change that this one stands on, as long as this one shows its work
+   * too.
+   */
+  standsOn?: string,
+  /**
    * The kind whose artifact it becomes. Absent if none that the owner allowed can follow it, and if
    * this opens nothing new.
    */

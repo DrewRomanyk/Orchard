@@ -39,6 +39,7 @@ fn sending(result: &str, files: &str) -> NewSending {
         commit: "sent".into(),
         onto: None,
         joined: None,
+        stands_on: None,
         draft: false,
         chose: None,
         shown: None,
@@ -686,7 +687,7 @@ async fn one_agent_works_on_one_change_after_the_other() -> Result<()> {
         "{refused}"
     );
 
-    // A result that waits for the owner holds up no other change, but only a merge lets one stand on it.
+    // A result that waits for the owner holds up no other change, but nothing stands on it before their yes.
     let result = desk.propose(&first).await?;
     assert_eq!(
         why(desk.start(&task, 3).await?),
@@ -695,22 +696,20 @@ async fn one_agent_works_on_one_change_after_the_other() -> Result<()> {
     let other = done(desk.start(&task, 6).await?);
     accepts(&desk, &task, &other).await?;
     done(desk.decide(&desk.store, tap(), &result).await?);
-    let mut last = result;
-    for at in 1..3 {
-        last = desk.accept(&task, at).await?;
-    }
+    desk.accept(&task, 1).await?;
     assert_eq!(
         why(desk.start(&task, 3).await?),
-        blocked(Blocker::ChangeBelow)
+        blocked(Blocker::ChangeBelow),
+        "not all of it is accepted"
     );
-    desk.store.report(repository(&task, &last, true)).await?;
-    assert_eq!(
-        told(&desk, &task).await?,
-        ["1 data merged", "2 page", "3 watch"]
-    );
+    let last = desk.accept(&task, 2).await?;
     let page = done(desk.start(&task, 3).await?);
-    // Whatever is said about the one below, work that began goes on.
-    desk.store.report(repository(&task, &last, false)).await?;
+    // Whatever becomes of the one below, work that began goes on.
+    let undoes = Undoes {
+        publication: 1,
+        ..Undoes::default()
+    };
+    done(desk.store.reopen(tap(), &last, undoes, "Again").await?);
     assert_eq!(desk.phases(&task).await?[3].1, Status::Working);
     accepts(&desk, &task, &page).await?;
     Ok(())
@@ -826,12 +825,14 @@ async fn a_yes_to_start_begins_one_change_after_the_other() -> Result<()> {
     done(desk.decide(&desk.store, tap(), &result).await?);
     assert_eq!(next().await?, [0_usize; 0]);
     accepts(&desk, &task, &other).await?;
-    let mut last = String::new();
     for at in 1..3 {
-        last = accepts(&desk, &task, &begin(at).await?).await?;
+        assert_eq!(
+            next().await?,
+            [at],
+            "nothing begins on what is not accepted"
+        );
+        accepts(&desk, &task, &begin(at).await?).await?;
     }
-    assert_eq!(next().await?, [7], "nothing begins on what is not merged");
-    desk.store.report(repository(&task, &last, true)).await?;
     assert_eq!(next().await?, [3], "in the order of the design");
     Ok(())
 }

@@ -1,6 +1,6 @@
 # 024 · One task, several changes
 
-**Decided by the owner** ([many changes](../proposals/many-changes.md)): one task can hold several changes, each with a pull request of its own. The approval of the design approves their list. How it is built stands below. So far a change that stands on another one begins once that one is merged.
+**Decided by the owner** ([many changes](../proposals/many-changes.md)): one task can hold several changes, each with a pull request of its own. The approval of the design approves their list. How it is built stands below.
 
 ## A change is a line
 
@@ -36,6 +36,18 @@ The steps of a change are the steps of the workflow once more, and the same agen
 - **Merged means that all changes are,** for whoever waits for the task. A flag waits for all of them too.
 - **News of a pull request** go to the steps of its change. Once they are done, the owner hears them.
 
+## On top of each other
+
+A change can need the work of another one. Then it stands on that one.
+
+- **It begins on accepted work.** Nobody waits for a merge to build on, and nobody builds on what no person or right accepted. Work that began goes on if the change below is sent back.
+- **Its commit is on top of the one that was sent of the change below,** so nothing goes along that is not in a pull request already. As long as that one is not there, nothing of this one is sent.
+- **Its pull request is for the branch of the project,** never for the branch of the change below. What somebody merges by hand into that branch would else never reach the project. Until the lower one is merged it shows both, and says so in its first line.
+- **They merge from the bottom.** Orchard merges none whose lower one is open, also not on the owner's tap, because the lower one would go along without its own checks and yes.
+- **A yes counts for both together.** With each commit that it sends, Orchard keeps which commit it stands on. If the lower one is merged as that one, also squashed, the upper one stands as it was seen. If it is merged as anything else, no right merges the upper one any more, because nobody saw both together. The owner can, or the newest base branch comes in, which makes a new commit for new checks and a new yes.
+- **A squash makes another commit of the lower one,** so git finds lines of both sides where nobody disagrees. Orchard knows where the upper one began, and compares from there.
+- **No right merges a change that the design left out,** whatever was allowed for its task before.
+
 ## A task from before
 
 It gets one line, and everything that was built and sent for it is of that one. No approval, right, result or decision is touched, so no old yes counts for more. A review of somebody else's pull request has one line too, which nobody can merge.
@@ -50,4 +62,6 @@ The columns came with `ALTER TABLE`, which can add no reference to two columns. 
 | Steps that repeat, with the number of the round in each result | Every question about a result would need that number too, and one that forgets it mixes two changes without a word |
 | The names as a field beside the design | The owner would approve a list that the text does not say, and agents that read only the text would miss it |
 | A step for each change in the workflow | A workflow would have to know how many changes a task has before anybody designed it |
+| The branch of the lower change as the base of the upper pull request | GitHub moves it to the project's branch only if the lower branch is deleted, and a merge in the wrong order ends in a branch that nobody looks at |
+| The upper change waits until the lower one is merged | The agent would stand still for as long as the owner reads |
 | Only a list of pull requests at the task | Checks, reviews and a yes are for a result, and a task would still have only one |

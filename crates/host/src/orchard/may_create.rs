@@ -28,7 +28,8 @@ use super::{
     runs::now,
     sending::{
         LONGEST_TEXT, LONGEST_TITLE, New, Of, Ready, address, author_of, becomes, begins, blocked,
-        named, new_sending, one_line, place_of_kinds, signed, title_problem, went_to,
+        named, new_sending, one_line, place_of_kinds, signed, title_problem, waits_for_below,
+        went_to,
     },
     show,
     who_may::{of_core, who},
@@ -1000,7 +1001,7 @@ impl Orchard {
         let Some(view) = view.change(Some(&one.line)) else {
             return Ok(());
         };
-        if !show::may_go_on(&view.summary, &one.line) {
+        if !show::may_go_on(&view.summary, &one.line) || waits_for_below(&view) {
             return Ok(());
         }
         let project = self.project_view(&one.project).await?;
@@ -1044,7 +1045,8 @@ impl Orchard {
     /// it goes and who can read it, and to nothing about the work itself.
     async fn draft_one(&self, one: &ToCreate, rule: &CreateRule) -> Reply<()> {
         let view = self.task_view(&one.task).await?;
-        if let Stage::Dropped | Stage::Done = view.summary.plan.stage {
+        let on_unsent = (view.change(Some(&one.line))).is_some_and(|view| waits_for_below(&view));
+        if matches!(view.summary.plan.stage, Stage::Dropped | Stage::Done) || on_unsent {
             return Ok(());
         }
         // Nobody accepted this yet, so it is no question, and the task says why nothing opens.

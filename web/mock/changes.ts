@@ -10,16 +10,17 @@ export function changeNow(task: T.Task, change: T.TaskChange, merged: string[]):
   const steps = task.phaseDetails.filter(({ id }) => change.phaseIds.includes(id));
   const result = steps.findLast(({ status }) => status === "done")?.result?.id;
   const sent = change.pullRequest;
+  const below = task.changes!.find(({ id }) => id === change.standsOn);
   const is = (state: T.ChangeState, says: string): T.TaskChange => ({ ...change, state, says });
   if (steps.every(isFinished)) {
     if (result !== undefined && merged.includes(result)) return is("merged", "Merged.");
-    return is("accepted", sent?.stands === "open" ? `Accepted. Pull request #${sent.number} is open.` : "Accepted, and not merged.");
+    const first = below && below.state !== "merged" ? ` “${below.title}” has to be merged before it.` : "";
+    return is("accepted", (sent?.stands === "open" ? `Accepted. Pull request #${sent.number} is open.` : "Accepted, and not merged.") + first);
   }
   const next = steps.find((step) => !isFinished(step))!;
   const word = { working: "is being worked on", waits: "is being worked on", result: "has a result", asks: "has a question", ready: "can start" }[next.status as string];
   if (next.status === "blocked") {
-    const below = task.changes!.find(({ id }) => id === change.standsOn);
-    return is("waits", below ? `Waits until “${below.title}” is merged.` : "Next, once its agent is done with the other one.");
+    return is("waits", below ? `Waits until “${below.title}” is accepted.` : "Next, once its agent is done with the other one.");
   }
   return is(next.status === "working" || next.status === "waits" ? "working" : "yours", `${next.name} ${word ?? "is not finished"}.`);
 }
@@ -37,7 +38,7 @@ export function several(mock: Mock): T.Task {
   const data = steps(mock.task("t-index").phaseDetails, "data", ({ result }) => ({ result: { ...result!, id: `${result!.id}-data` } }));
   const watch = steps(own, "watch", ({ name }) => ({
     status: "blocked", run: undefined, result: undefined, save: undefined, branch: undefined, history: [], checks: [], evidence: [],
-    blockedBy: name === "Build" ? "“Refuse them on the page” has to be merged first." : "Build has to be accepted first.",
+    blockedBy: name === "Build" ? "“Refuse them on the page” has to be accepted first." : "Build has to be accepted first.",
   } as unknown as Partial<T.Phase>)).map((step) => JSON.parse(JSON.stringify(step)) as T.Phase);
   task.phaseDetails = [...data, ...own, ...watch];
   const ids = (all: T.Phase[]) => all.map(({ id }) => id);

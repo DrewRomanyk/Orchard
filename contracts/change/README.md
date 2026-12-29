@@ -20,7 +20,7 @@ stands on: alarms-in-the-data
 |---|---|
 | `name` | By this name another version of the design finds the change again, so it stays the same. Small letters, digits and single hyphens, 40 characters at most, and a letter first. Not `nothing`. |
 | `title` | What the owner reads, 120 characters at most |
-| `stands on` | The name of a change above it that has to be merged first, or `nothing` if it begins on the project's branch |
+| `stands on` | The name of a change above it whose work it needs, or `nothing` if it begins on the project's branch. It begins once that one is accepted, and is merged after it |
 
 - **All three lines have to be there,** each once, and nothing else. The same name twice is refused, and so is a name that no change above has. A line that only looks like the beginning of such a block is refused too, so nobody approves a list that Orchard did not read.
 - **12 changes at most.** What needs more is several tasks.

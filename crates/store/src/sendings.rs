@@ -51,6 +51,9 @@ pub struct NewSending {
     /// The commit of the base branch that came into the work after `parent`. The commit names it
     /// as its second parent.
     pub joined: Option<String>,
+    /// The commit that was sent of another change of the task, if this one still brings that along. What
+    /// is merged of that one later has to be the same, or nobody saw both together.
+    pub stands_on: Option<String>,
     pub draft: bool,
     /// Who opens pull requests of this project, as the owner had chosen it in the settings then.
     pub chose: Option<String>,
@@ -272,6 +275,7 @@ fn what(row: &SqliteRow) -> Result<NewSending> {
         commit: row.try_get("commit_id")?,
         onto: row.try_get("onto")?,
         joined: row.try_get("joined")?,
+        stands_on: row.try_get("stands_on")?,
         draft: row.try_get("draft")?,
         chose: row.try_get("chose")?,
         shown: row.try_get("shown")?,
@@ -546,8 +550,8 @@ async fn insert(
     sqlx::query(
         "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,internal,base,branch,parent,
             files,author,title,request_title,text,credit,at,sent_by,commit_id,onto,joined,draft,opens,
-            confirms,operation,artifact,chose,shown,allowed_by,by_design,wish,line,state)
-        VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
+            confirms,operation,artifact,chose,shown,allowed_by,by_design,wish,line,stands_on,state)
+        VALUES (?,?,?,?,'github',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'sending')",
     )
     .bind(space)
     .bind(id)
@@ -582,6 +586,7 @@ async fn insert(
     .bind(allowed.and_then(|(rule, _)| rule.is_design().then_some(rule.number())))
     .bind(allowed.map(|(_, wish)| wish))
     .bind(line)
+    .bind(&new.stands_on)
     .execute(tx)
     .await?;
     Ok(())
@@ -1595,6 +1600,7 @@ mod tests {
             commit: "commit".into(),
             onto: None,
             joined: None,
+            stands_on: None,
             draft: false,
             chose: None,
             shown: None,

@@ -26,7 +26,7 @@ pub struct Facts {
     pub held: bool,
     /// See [`crate::point::read_again`].
     pub read_again: bool,
-    /// It builds a change that stands on another one of the task, and that one is not merged yet.
+    /// It builds a change that stands on another one of the task, and nobody accepted that one yet.
     pub stands_on_open: bool,
     /// An agent works on another change of the task now.
     pub elsewhere: bool,
@@ -45,7 +45,7 @@ pub enum Blocker {
     PreviousPhase,
     OtherTask,
     ReadAgain,
-    /// The change that this one stands on is not merged.
+    /// The change that this one stands on is not accepted.
     ChangeBelow,
     /// One agent builds the changes of a task after each other, and works on another one now.
     OtherChange,
@@ -94,7 +94,7 @@ pub fn status(facts: Facts) -> Status {
             Worker::Never | Worker::Ended if facts.read_again => {
                 Status::Blocked(Blocker::ReadAgain)
             }
-            // Work that began goes on, also if somebody takes back the merge below it.
+            // Work that began goes on, also if the change below is sent back.
             Worker::Never if facts.stands_on_open => Status::Blocked(Blocker::ChangeBelow),
             Worker::Never | Worker::Ended if facts.elsewhere => {
                 Status::Blocked(Blocker::OtherChange)
