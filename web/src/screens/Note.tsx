@@ -68,6 +68,7 @@ export function useNote(phase: Phase, task: Task) {
   const again = sent?.publication === design?.number && sent?.text === text ? sent : undefined;
   const shown: Shown<NonNullable<typeof now.facts> | { again: typeof again & object }> = again ? { ...nothing, facts: { again } } : now;
   const send = async (was: NonNullable<typeof shown.facts>, { focus, interrupts = false }: { focus?: string[]; interrupts?: boolean } = {}) => {
+    if (host.isBusy(at)) return; // Or this would pass for what is on its way.
     const body = "again" in was ? was.again : {
       text, publication: was.design.number, ...was.receiver, ...(was.outdates ? { outdates: was.outdates.id } : {}), ...(interrupts && { interrupt: true }),
     };
@@ -81,11 +82,13 @@ export function useNote(phase: Phase, task: Task) {
       troubles.drop(at);
     }
   };
-  return { words, set, receiver, outdates, change, shown, send, again, reaches: design !== undefined };
+  /** Nothing else goes out here before that. It can be from before the owner left this page and came back. */
+  const waits = sending && !change.busy ? "What you sent before is still on its way." : undefined;
+  return { words, set, receiver, outdates, change, shown, send, again, waits, reaches: design !== undefined };
 }
 
 export function Note({ phase, task }: { phase: Phase; task: Task }) {
-  const { words, set, receiver, outdates, change, shown, send, again, reaches } = useNote(phase, task);
+  const { words, set, receiver, outdates, change, shown, send, again, waits, reaches } = useNote(phase, task);
   if (!reaches) return null;
   return (
     <>
@@ -94,7 +97,7 @@ export function Note({ phase, task }: { phase: Phase; task: Task }) {
         {(ids) => <Textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
       {outdates && <Outdates />}
-      <Act change={change} shown={shown} off={!words.text.trim() ? "Write the note first." : again?.interrupt && "It is not known whether you interrupted the worker with these words. Send them again from its thread, or change them."} onAct={(was) => void send(was)}>Leave this note</Act>
+      <Act change={change} shown={shown} off={!words.text.trim() ? "Write the note first." : waits ?? (again?.interrupt && "It is not known whether you interrupted the worker with these words. Send them again from its thread, or change them.")} onAct={(was) => void send(was)}>Leave this note</Act>
     </>
   );
 }

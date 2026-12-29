@@ -73,7 +73,7 @@ const OTHER = "To take another agent, stop this one first.";
 
 /** The same field as in a thread. Its agent is no choice: a conversation cannot go on in another tool. */
 function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Account | undefined }) {
-  const { words, set, change, shown, send, again } = useNote(phase, task);
+  const { words, set, change, shown, send, again, waits } = useNote(phase, task);
   const tap = useRef<HTMLButtonElement>(null);
   const id = `tell-${phase.id}`;
   const text = words.text.trim();
@@ -87,7 +87,7 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
         <Act {...(again ? againOf(again) : halfOf(ways))!} button={tap} change={change} shown={shown} hush={!words.old} onAct={(was) => {
           const way = again ? "queue" : ways.take();
           if (way) void send(was, { focus: [id, "talk"], interrupts: way === "interrupt" });
-        }} off={text ? undefined : words.old ? "Use what you wrote again, or throw it away." : "Write your message first."} />
+        }} off={text ? waits : words.old ? "Use what you wrote again, or throw it away." : "Write your message first."} />
       </Field>
     </div>
   );

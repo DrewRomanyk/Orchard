@@ -996,9 +996,13 @@ test("words that the owner wrote anew after an interrupt that got lost go out in
   await expect(box).toHaveValue("Look at the flag first");
   const failed = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/notes"));
   await box.fill("");
+  await box.fill("Look at the flag first");
+  // Whoever is in a hurry does not bring the first one back either.
+  await expect(send(page)).toHaveAccessibleDescription(/What you sent before is still on its way\./);
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await (test.info().project.name === "phone" ? send(page).click({ force: true }) : box.press("Enter"));
   lose();
   await failed;
-  await box.fill("Look at the flag first");
   await expect(send(page)).toHaveText("Queue");
   await expect(others(page)).toBeVisible();
   await expect(page.getByText(/will not happen twice/)).toHaveCount(0);
