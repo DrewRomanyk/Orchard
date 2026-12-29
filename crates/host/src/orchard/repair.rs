@@ -10,6 +10,7 @@ use super::{
     Orchard, Reply, SPACE, blocking, checks, places,
     runs::{End, Remains},
 };
+use crate::types::Problem;
 
 /// How long the start waits for runs of the last Host to end. Longer ones go on in the
 /// background, and the store lets nobody take their place meanwhile.
@@ -22,6 +23,7 @@ impl Orchard {
         // Listed first, so nothing of this Host is in it, and removed last, when the processes
         // of the last one are gone.
         let unused = self.places.unused();
+        let mut strangers = self.places.strangers();
         self.end_old_checks().await?;
         for settling in self.settle_loose().await? {
             let _ = timeout(PATIENCE, settling).await;
@@ -40,17 +42,34 @@ impl Orchard {
             }
         }
         self.stop_overdue_leads().await;
-        self.remove_deleted().await;
+        let deleted = self.remove_deleted().await;
+        let not_removed = deleted.as_deref().unwrap_or_default();
         for worker in self.places.left_over(SPACE) {
-            if self.live.has(&worker) || going.contains(&worker) {
+            if self.live.has(&worker) || going.contains(&worker) || not_removed.contains(&worker) {
                 continue;
             }
-            if let Err(refusal) = self.tidy(&worker).await {
-                let name = places::run_name(&worker);
-                eprintln!("What run {name} left is still there: {}", refusal.message);
-                self.untidy(&worker);
+            match self.tidy(&worker).await {
+                Ok(()) => {}
+                // There never was such a run, so this is the owner's, whatever it is called. Unless it
+                // can be of a deleted project.
+                Err(refusal) if refusal.error == Problem::NotFound => {
+                    if deleted.is_some() {
+                        strangers.extend(self.places.left_by(&worker));
+                    }
+                }
+                Err(refusal) => {
+                    let name = places::run_name(&worker);
+                    eprintln!("What run {name} left is still there: {}", refusal.message);
+                    self.untidy(&worker);
+                }
             }
         }
+        if deleted.is_some() {
+            strangers.extend(self.strange_tool_logs(not_removed).await);
+        }
+        strangers
+            .iter()
+            .for_each(|one| places::say_that_it_stays(one));
         let places = self.places.clone();
         blocking(move || {
             for folder in unused.into_iter().filter(|one| places.is_inside(one)) {

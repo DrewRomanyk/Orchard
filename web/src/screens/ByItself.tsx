@@ -37,6 +37,9 @@ const without = (task: Task): Without[] => task.phaseDetails.flatMap(({ id, star
 
 /** The agent that stands beside a start: the one that goes on with this phase or was chosen for it since, the one that this task had last, or else the project's. */
 export function usualAgent(task: Task, project: Project | undefined, phase?: Phase): Agent | undefined {
+  // What they chose for the limit, where it waits for their tap or cannot go on by itself.
+  const { next, accountId, asks, stuck } = phase?.afterLimit ?? {};
+  if ((next === "taps" || stuck !== undefined) && accountId !== undefined) return { accountId, ...(asks && { asks }) };
   const goesOn = phase && lastOfAgent(task, phase);
   // One that the owner chose here may never have come so far that it was an agent.
   const here = goesOn && !(phase.run && phase.run.startedAt > goesOn.startedAt) ? goesOn : phase?.run;
