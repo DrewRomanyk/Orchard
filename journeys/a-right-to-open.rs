@@ -1113,7 +1113,15 @@ async fn each_change_of_a_task_is_opened_once_for_itself() -> Result<()> {
         assert_eq!(&its, line);
         assert_eq!(office.due(&task).await?, None, "not twice");
         opened.push((sent, result));
+        // A no to one of them, also while the right goes on for the other.
+        let no =
+            "INSERT INTO create_wishes(space,id,task,line,phase,generation,by,input,why,how,state,
+                turn,at,ended_by,ended_at)
+            SELECT 'home',?1||'-no',?2,?1,?3,1,'lead','{}','','','declined',1,1,'drew',1";
+        let no = sqlx::query(no).bind(line).bind(&task);
+        no.bind(&handed.worker.phase).execute(&desk.raw).await?;
     }
+    (sqlx::query("DELETE FROM create_wishes").execute(&desk.raw)).await?;
     let stand_for = async || -> Result<Vec<String>> {
         sqlx::query_scalar("SELECT result FROM sendings WHERE later IS NULL ORDER BY line")
             .fetch_all(&desk.raw)

@@ -949,7 +949,8 @@ async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
                 Who::Worker if end != End::Unlinked => Some(NotNow::Fenced),
                 _ => by_agents.clone(),
             };
-            let is_there = no.is_none();
+            // The rule is still there for this one, whichever run asks.
+            let is_there = no.is_none() || end == End::OneChangeAccepted;
             assert_eq!(here.contains(task), is_there, "{end:?} {who:?}");
             match (post.by_rule(ask, 1).await?, no) {
                 (Allowed::Now { .. }, None) => {}

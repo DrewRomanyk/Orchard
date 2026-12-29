@@ -978,6 +978,24 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
     change.rests_as(Merging::Unreviewed, "of another").await?;
     says("'clear'", &format!("NOT IN {of_other}")).await?;
     goes(change.by_rule().await?);
+
+    // What the owner went on without in this one leaves out no review of the other.
+    let without = "INSERT INTO left_out(space,id,task,result,publication,at,by)
+        SELECT space,'l-1',task,(SELECT r.id FROM results r JOIN phases p ON p.id=r.phase
+            WHERE p.position=1),number,1,'drew' FROM publications";
+    change.sql(without).await?;
+    says("NULL", &format!("IN {of_other}")).await?;
+    change.id = other;
+    let mut its = good("one");
+    its.link = Some(OTHER.into());
+    change.reads(&its).await?;
+    change
+        .rests_as(Merging::Unreviewed, "the other one")
+        .await?;
+    let clear = "UPDATE results SET review='clear' WHERE phase IN
+        (SELECT id FROM phases WHERE line LIKE '%-2' AND position=6)";
+    change.sql(clear).await?;
+    assert!(change.plan().await?.is_some(), "its own review");
     Ok(())
 }
 

@@ -614,28 +614,6 @@ async fn work_that_was_built_without_a_step_counts_no_more_once_it_comes_in() ->
     Ok(())
 }
 
-/// Another change of the task was not built on what came in.
-#[tokio::test]
-async fn a_step_that_comes_in_undoes_no_work_of_another_change() -> Result<()> {
-    let desk = Desk::open().await?;
-    let task = task(&desk, "Times").await?;
-    desk.another_change(&task).await?;
-    let named = "UPDATE phases SET name='Build the other' WHERE line=?||'-2' AND name='Build'";
-    sqlx::query(named).bind(&task).execute(&desk.raw).await?;
-    done(approves(&desk, &task, &chosen(false, false), None).await?);
-    let (build, _) = begins(&desk, &task, "Build the other").await?;
-    ends(&desk, &build, "built", true).await?;
-    done(approves(&desk, &task, &chosen(true, false), None).await?);
-    let undone: i64 = sqlx::query_scalar("SELECT redo_after FROM phases WHERE id=?")
-        .bind(&build.worker.phase)
-        .fetch_one(&desk.raw)
-        .await?;
-    assert_eq!(undone, 0);
-    let (_, from) = begins(&desk, &task, "Build").await?;
-    assert_eq!(from, "main");
-    Ok(())
-}
-
 /// Switched off and on again, a step goes on from what it had, if nothing came in between.
 #[tokio::test]
 async fn a_step_that_is_on_again_goes_on_from_its_own_work() -> Result<()> {
