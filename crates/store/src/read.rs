@@ -24,7 +24,7 @@ use crate::{
     home::{self, Priorities, Step},
     identities::{self, Identity},
     initiatives::{asking, members},
-    interrupts::{InterruptView, interrupt},
+    interrupts::{EditsTo, InterruptView, interrupt},
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
     limits::{AfterLimitView, LimitChoiceView, choices, view, views},
@@ -253,9 +253,8 @@ pub struct RunView {
     pub agent: Option<NextAgent>,
     /// The owner interrupted it, and no other run began with that.
     pub interrupt: Option<InterruptView>,
-    /// The run in which its agent went on after the owner interrupted it. That one began with the edits
-    /// that this one had not saved.
-    pub went_on: Option<i64>,
+    /// Who gets what it had set aside. `None` if nobody does.
+    pub edits_to: Option<EditsTo>,
 }
 
 /// The name of a phase, and what was chosen for it on an account.
@@ -1653,7 +1652,7 @@ impl RunView {
         let ending: Option<&str> = row.try_get("ending")?;
         let reference: Option<String> = row.try_get("aside_ref")?;
         let files: Option<i64> = row.try_get("aside_files")?;
-        let (interrupt, went_on) = InterruptView::from(row)?;
+        let (interrupt, edits_to) = InterruptView::from(row)?;
         Ok(Self {
             generation: row.try_get("generation")?,
             account: row.try_get("account")?,
@@ -1676,7 +1675,7 @@ impl RunView {
             models: named(row.try_get("models")?)?,
             agent: conversations::agent(row)?,
             interrupt,
-            went_on,
+            edits_to,
         })
     }
 }

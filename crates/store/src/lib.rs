@@ -97,7 +97,7 @@ pub use host::{
 };
 pub use identities::Identity;
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
-pub use interrupts::{Interrupt, InterruptView, Interrupted, Interrupting, Over, Until};
+pub use interrupts::{EditsTo, Interrupt, InterruptView, Interrupted, Interrupting, Over, Until};
 pub use kinds::{ChosenPerson, KindYes};
 pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use lead_marks::{Mark, MarkKind, MarkedLead};

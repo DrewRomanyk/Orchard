@@ -1145,7 +1145,11 @@ pub fn run(run: &store::RunView) -> Run {
         set_aside: run.set_aside.as_ref().map(|aside| SetAside {
             reference: aside.reference.clone(),
             files: aside.files,
-            taken_by: run.went_on,
+            goes_along: (run.edits_to == Some(store::EditsTo::Next)).then_some(true),
+            taken_by: match run.edits_to {
+                Some(store::EditsTo::Run(next)) => Some(next),
+                _ => None,
+            },
         }),
         kept: None,
         interrupted: run.interrupt.as_ref().map(interrupted),

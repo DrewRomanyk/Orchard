@@ -1478,9 +1478,10 @@ sent! {
         reference: String,
         files: i64,
         ;
+        /// True while its agent is about to go on after an interrupt, and with these edits.
+        goes_along: bool,
         /// The worker that began with these edits, because its agent went on after the owner interrupted
-        /// this one. Without it no other worker gets them, unless this one is still `interrupted` and
-        /// goes on.
+        /// this one. Without this and `goesAlong` no other worker gets them.
         taken_by: i64,
     }
 

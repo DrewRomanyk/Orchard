@@ -12,7 +12,7 @@ import { Act, Output, Quote, Wait, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
-import { checkWord, isGoingOn, isRunning, list, short } from "../ui/words.ts";
+import { checkWord, isRunning, list, short } from "../ui/words.ts";
 import { OlderChecks } from "./OlderChecks.tsx";
 import { Files } from "./Files.tsx";
 import { Conversation, type Line } from "../talk/Conversation.tsx";
@@ -69,12 +69,12 @@ const Which = ({ on, children, ...to }: { on: boolean; phase: Phase; of?: string
 );
 
 /** The runs that left edits after their last save, newest first. */
-export const asidesOf = (phase: Phase) => [phase.run, ...phase.history].flatMap((run) => (run?.setAside ? [{ generation: run.generation, ...run.setAside, waits: isGoingOn(run) }] : []));
+export const asidesOf = (phase: Phase) => [phase.run, ...phase.history].flatMap((run) => (run?.setAside ? [{ generation: run.generation, ...run.setAside }] : []));
 
 /** Only an agent that goes on after an interrupt gets the edits that it had not saved. */
-export const whoTakes = ({ generation, takenBy, waits }: ReturnType<typeof asidesOf>[number]) =>
+export const whoTakes = ({ generation, takenBy, goesAlong }: ReturnType<typeof asidesOf>[number]) =>
   takenBy !== undefined ? `Worker ${takenBy} went on with the edits of worker ${generation}.`
-  : waits ? `The same agent goes on with the edits of worker ${generation} as soon as its end is confirmed.`
+  : goesAlong ? `The same agent goes on with the edits of worker ${generation} as soon as its end is confirmed.`
   : undefined;
 
 /** Files of one exact commit or set-aside ref. The answer says itself what it compares, and that is what is shown. */

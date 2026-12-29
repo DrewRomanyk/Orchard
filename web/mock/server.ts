@@ -618,7 +618,7 @@ export class Mock {
     this.#begin(phase, task, this.#account(run.accountId));
     if (run.interrupted?.goesOn) {
       delete run.interrupted;
-      if (run.setAside) run.setAside.takenBy = phase.run!.generation;
+      if (run.setAside?.goesAlong) run.setAside = { ref: run.setAside.ref, files: run.setAside.files, takenBy: phase.run!.generation };
     }
     phase.run!.agent = fates.SAME;
     this.changed([task.id], [task.projectId]);

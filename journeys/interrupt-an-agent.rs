@@ -15,11 +15,11 @@ use orchard_core::{
     same_agent::{Agent, Why},
 };
 use orchard_store::{
-    Aim, Approve, Asks, Away, Chosen, Dropping, Ending, FateState, Finds, Handed, InterruptView,
-    Interrupted, Interrupting, KnownAs, LeadStarted, Left, NewDraft, NewLimitChoice, NewPhase,
-    NewTask, NewWords, Now, Optional, Order, Over, OwnWords, Part, PauseShown, Process, Progress,
-    Reach, Receiver, Refusal, RunView, Running, Saving, SetAside, StartsShown, Store, TalkShown,
-    Tap, Tapped, Undoes, Until, Word, Worker,
+    Aim, Approve, Asks, Away, Chosen, Dropping, EditsTo, Ending, FateState, Finds, Handed,
+    InterruptView, Interrupted, Interrupting, KnownAs, LeadStarted, Left, NewDraft, NewLimitChoice,
+    NewPhase, NewTask, NewWords, Now, Optional, Order, Over, OwnWords, Part, PauseShown, Process,
+    Progress, Reach, Receiver, Refusal, RunView, Running, Saving, SetAside, StartsShown, Store,
+    TalkShown, Tap, Tapped, Undoes, Until, Word, Worker,
 };
 use sqlx::Result;
 
@@ -866,13 +866,15 @@ async fn what_the_agent_had_not_saved_goes_on_with_it() -> Result<()> {
             continue;
         }
         assert_eq!(waits.edits, 2, "{kind:?}");
+        assert_eq!(scene.run().await?.edits_to, Some(EditsTo::Next), "{kind:?}");
         let handed = scene.goes_on(edits).await?.unwrap();
         assert_eq!(handed.files, "edits");
         if kind == Kind::Task {
             let task = store.task("home", &scene.of).await?.unwrap();
             let before = &task.phases[0].history[0];
-            let went_on = (before.set_aside.as_ref(), before.went_on);
-            assert_eq!(went_on, (Some(&aside), Some(handed.worker.generation)));
+            let went_on = (before.set_aside.as_ref(), before.edits_to);
+            let next = EditsTo::Run(handed.worker.generation);
+            assert_eq!(went_on, (Some(&aside), Some(next)));
             assert_eq!(before.interrupt, None);
         }
         let standing = store.standing(&handed.worker).await?.unwrap();
@@ -884,6 +886,7 @@ async fn what_the_agent_had_not_saved_goes_on_with_it() -> Result<()> {
         let scene = begin().await?;
         assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Edits));
         scene.nothing_started(Over::Edits, "without them").await?;
+        assert_eq!(scene.run().await?.edits_to, None, "nobody gets them now");
         let scene = begin().await?;
         scene.desk.store.record_kept(&scene.agent).await?;
         assert_eq!(scene.goes_on(edits).await?, Err(Over::Edits));
@@ -891,6 +894,35 @@ async fn what_the_agent_had_not_saved_goes_on_with_it() -> Result<()> {
             .nothing_started(Over::Edits, "not all of them")
             .await?;
     }
+    Ok(())
+}
+
+/// It begins with untouched files each time. What it wrote stays aside, and nobody says that it goes along.
+#[tokio::test]
+async fn a_step_that_only_reads_goes_on_without_what_it_wrote() -> Result<()> {
+    let scene = Scene::begin(Kind::Task).await?;
+    let store = &scene.desk.store;
+    let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE id=?");
+    reads
+        .bind(&scene.agent.phase)
+        .execute(&scene.desk.raw)
+        .await?;
+    scene.interrupts().await?;
+    let aside = SetAside {
+        reference: "refs/aside".into(),
+        files: 1,
+    };
+    scene.is_over(Some(&aside)).await?;
+    let run = scene.run().await?;
+    assert_eq!(run.interrupt, Some(InterruptView::GoesOn));
+    assert_eq!((run.set_aside.as_ref(), run.edits_to), (Some(&aside), None));
+    assert!(scene.goes_on(goes_on()).await?.is_ok());
+    let task = store.task("home", &scene.of).await?.unwrap();
+    let before = &task.phases[0].history[0];
+    assert_eq!(
+        (before.set_aside.as_ref(), before.edits_to),
+        (Some(&aside), None)
+    );
     Ok(())
 }
 

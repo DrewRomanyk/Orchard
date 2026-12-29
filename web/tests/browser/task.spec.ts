@@ -741,6 +741,7 @@ test("one sees which changes are shown, those saved or those set aside", async (
 test("what an interrupted worker had not saved is never called lost, because its agent goes on with it", async ({ page, orchard }) => {
   const phase = orchard.mock.world.tasks.find(({ id }) => id === "t-drafts")!.phaseDetails.find(({ run }) => run?.setAside)!;
   phase.run!.interrupted = { goesOn: true };
+  phase.run!.setAside!.goesAlong = true;
   await orchard.open("tasks/t-drafts?show=changes");
   await page.getByRole("link", { name: "Set aside from worker 1" }).click();
   const changes = beside(page, "Changes");
@@ -749,6 +750,11 @@ test("what an interrupted worker had not saved is never called lost, because its
   orchard.mock.nextIn(phase.id);
   await expect(changes).toContainText("They may be half done. Worker 2 went on with the edits of worker 1.");
   await expect(changes).not.toContainText("does not get them");
+  // A step that only reads goes on too, but without them.
+  const before = phase.history[0]!;
+  before.setAside = { ref: before.setAside!.ref, files: 1 };
+  orchard.mock.changed(["t-drafts"]);
+  await expect(changes).toContainText("the next worker does not get them");
 });
 
 test("a question asks for the owner only while it is open and with them", async ({ page, orchard }) => {

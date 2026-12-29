@@ -4618,10 +4618,11 @@ export type SetAgent = {
 export type SetAside = {
   ref: string,
   files: number,
+  /** True while its agent is about to go on after an interrupt, and with these edits. */
+  goesAlong?: boolean,
   /**
    * The worker that began with these edits, because its agent went on after the owner interrupted
-   * this one. Without it no other worker gets them, unless this one is still `interrupted` and
-   * goes on.
+   * this one. Without this and `goesAlong` no other worker gets them.
    */
   takenBy?: number,
 };
