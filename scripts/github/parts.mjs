@@ -128,7 +128,7 @@ export function joined({ plan, told, seconds, what }) {
 /** Which tests failed, as `failedIn` says it. Whatever is wrong with a part has no name of a test either. */
 export function failedOf({ plan, told, commit, page }) {
   const mine = told.filter(one => one.commit === commit), steps = mine.flatMap(one => one.steps), again = new Map(steps.flatMap(one => one.failures ?? []).map(one => [`${one.file} › ${one.name} ${one.project ?? ""}`, one]));
-  return failedIn({ again: [...again.values()], unnamed: unique([...unnamedIn(steps), ...gaps({ plan, told, commit })]), unrepeated: unique(mine.flatMap(one => one.unrepeated)) }, page);
+  return failedIn({ again: [...again.values()], unnamed: unique([...unnamedIn(steps), ...gaps({ plan, told, commit })]), brought: unique(mine.flatMap(one => one.brought)) }, page);
 }
 
 /** How the whole ended, as `judge` says it. A failure counts even if a part is missing, and a pass only if none is. */

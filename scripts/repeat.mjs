@@ -201,7 +201,7 @@ const HOWS = ["new", "own", "around"];
  */
 function changedIn(root, commits, file, from = () => 0) {
   const text = readFileSync(join(root, file), "utf8"), old = textsAt(root, commits, file);
-  if (old.includes(text)) return { isAll: false, tests: [] };
+  if (old.includes(text)) return { isAll: false, isOne: false, tests: [] };
   const before = old.flatMap(text => bodiesIn(file, text, from)), known = new Set(before.map(one => one.body));
   const has = (text, { call, body }) => text.includes(call) && bodiesIn(file, text, from).some(one => one.body === body);
   // One that still stands at its old place is a copy, and so new. In another folder the same words can name something else.
@@ -213,11 +213,12 @@ function changedIn(root, commits, file, from = () => 0) {
     if (same.length === 0 && isMoved(one)) return [];
     return [{ ...one, how: same.length === 0 ? "new" : same.some(({ own }) => own === one.own) ? "around" : "own" }];
   });
-  return { isAll: tests.length === all.length && all.length !== 1, tests };
+  return { isAll: tests.length === all.length, isOne: all.length === 1, tests };
 }
 
-/** The tests of Rust in a file that differ from each of these commits: `place` is what `rust-tests.mjs --only` needs, and all of a module has one of its own without `isEach`. */
-function changedInRust(root, packages, commits, file, isEach) {
+const isWhole = ({ isAll, isOne }, how) => isAll && how !== "each" && (how === "whole" || !isOne);
+/** The tests of Rust in a file that differ from each of these commits: `place` is what `rust-tests.mjs --only` needs, and all of a module has one of its own, unless `how` is "each". With "whole" also a module with a single test has that. */
+function changedInRust(root, packages, commits, file, how) {
   if (!file.endsWith(".rs") || !existsSync(join(root, file))) return [];
   const text = readFileSync(join(root, file), "utf8");
   if (!TEST.test(text)) return [];
@@ -232,24 +233,29 @@ function changedInRust(root, packages, commits, file, isEach) {
     };
     const source = relative(root, target.src_path), module = place.module && place.module + "::";
     const changed = changedIn(root, commits, file, start);
-    if (changed.isAll && !isEach) return [{ place: `${source} ${module}*` }];
+    if (isWhole(changed, how)) return [{ place: `${source} ${module}*` }];
     const lines = text.split("\n");
     return changed.tests.map(({ line, name, how }) => ({ how, place: `${source} ${module}${inside(text, lines.slice(0, line - 1).join("\n").length + (line > 1 ? 1 : 0))}${name}` }));
   });
 }
 
 /** The same for Playwright, as places in a file of web/tests. */
-function changedInPage(root, commits, file, isEach) {
+function changedInPage(root, commits, file, how) {
   if (!/^web\/tests\/.*\.spec\.ts$/.test(file) || !existsSync(join(root, file))) return [];
   const changed = changedIn(root, commits, file), place = file.slice("web/".length);
-  return changed.isAll && !isEach ? [{ place }] : changed.tests.map(({ line, how }) => ({ how, place: `${place}:${line}` }));
+  return isWhole(changed, how) ? [{ place }] : changed.tests.map(({ line, how }) => ({ how, place: `${place}:${line}` }));
 }
 const places = some => some.map(one => one.place);
 export const changedRustTests = (root, packages, commits, file) => places(changedInRust(root, packages, commits, file));
 export const changedPageTests = (root, commits, file) => places(changedInPage(root, commits, file));
 
 /** Each changed test of a file by itself, those first that are likeliest to fail now and then. One of a loop stands for all of it. */
-export const eachChanged = (root, packages, commits, file) => [...changedInRust(root, packages, commits, file, true), ...changedInPage(root, commits, file, true)].toSorted(byHow);
+export const eachChanged = (root, packages, commits, file) => [...changedInRust(root, packages, commits, file, "each"), ...changedInPage(root, commits, file, "each")].toSorted(byHow);
+/**
+ * The places that have every new and changed test of a file, also one that nobody can read here. Of the page a whole file has all, and its report says which of
+ * them ran. rust-tests.mjs says that only of a test with its own place, so those stand beside it.
+ */
+export const broughtBy = (root, packages, commits, file) => [...new Set(places([...changedInPage(root, commits, file, "whole"), ...["whole", "each"].flatMap(how => changedInRust(root, packages, commits, file, how))]))];
 /** The place in this order. What stands for a whole file comes last. */
 export const worth = ({ how }) => how ? HOWS.indexOf(how) : HOWS.length;
 export const byHow = (a, b) => worth(a) - worth(b);

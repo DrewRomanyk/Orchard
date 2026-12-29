@@ -183,9 +183,9 @@ function wasInTrunk(pull, check, areas) {
     if (guards) no(`${keyOf(test)} is a safety test for ${and(guards.words)}, which stops every merge, also if it fails on ${TRUNK}: ${guards.why}`);
   }
   if (areas.length > 0) no(`A change of ${and(areas)} needs a green one, whatever fails on ${TRUNK}.`);
-  const played = playedFor(saidAt(pull), head), open = notShown(failed.tests, played), once = notRepeated(failed.unrepeated, played), how = `This plays them: node scripts/on-trunk.mjs ${number}`;
+  const played = playedFor(saidAt(pull), head), open = notShown(failed.tests, played), once = notRepeated(failed.brought, played), how = `This plays them: node scripts/on-trunk.mjs ${number}`;
   if (open.length > 0) no(`Nobody showed that this fails on ${TRUNK} too:\n${open.map(one => `  ${keyOf(one)}`).join("\n")}\n${how}`);
-  if (once.length > 0) no(`The check did not repeat these tests that the change brings, and nobody showed that they pass each time:\n${once.map(one => `  ${one}`).join("\n")}\n${how}`);
+  if (once.length > 0) no(`The change brings these tests, and nobody showed that they pass each time:\n${once.map(one => `  ${one}`).join("\n")}\n${how}`);
   if (!isBefore(played.trunk, ORIGINS)) no(`${short(played.trunk)}, where it was played, is no commit of ${TRUNK}.`);
   const later = git("rev-list", "--first-parent", `${played.trunk}..${ORIGINS}`).split("\n").filter(Boolean), good = [...later, played.trunk].find(at => lastLinux(statusesOf(at))?.description.startsWith(PASSED_THE_WHOLE));
   if (good) no(`${TRUNK} passed the whole at ${short(good)}, so what failed on ${short(played.trunk)} counts no longer. Check again.`);

@@ -73,9 +73,9 @@ const MOST_FAILED = 10;
 export function failedIn(put, page) {
   const tests = (put?.again ?? []).map(({ file, name, project, step, first }) => ({ file, name, project, step, first: first && cut(first, 300) }));
   const unnamed = put ? [...put.unnamed, ...(tests.length > MOST_FAILED ? [`${tests.length} tests at once`] : [])] : ["a check that ended before it could name them"];
-  const unrepeated = put?.unrepeated ?? [];
-  if (unrepeated.length > MOST_REPEATED) unnamed.push(`${unrepeated.length} tests that did not run several times`);
-  return { page, tests: tests.slice(0, MOST_FAILED), unnamed, unrepeated: unrepeated.slice(0, MOST_REPEATED) };
+  const brought = put?.brought ?? [];
+  if (brought.length > MOST_REPEATED) unnamed.push(`${brought.length} new and changed tests at once`);
+  return { page, tests: tests.slice(0, MOST_FAILED), unnamed, brought: brought.slice(0, MOST_REPEATED) };
 }
 
 /** The page of this check. A second attempt has the same number and another result. */

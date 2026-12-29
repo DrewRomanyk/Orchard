@@ -5,7 +5,7 @@
 //   node scripts/on-trunk.mjs since "<file> › <name>"    says since which merge into main this test fails
 //
 // Only what it wrote down lets merge.mjs merge with a red quick check. A failing test is of the change until it failed on main too, and there at
-// least as often. A test that the change brings has to pass each time if the check did not repeat it. A safety test always stops the merge, see
+// least as often. A test that the change brings has to run and pass each time. A safety test always stops the merge, see
 // guards.mjs, so nobody needs this for one. It has a copy and a cache of its own, ~/.cache/orchard/on-trunk, and waits for the lock for heavy jobs.
 // docs/decisions/005-join.md has the reasons.
 import { execFileSync, spawnSync } from "node:child_process";
@@ -25,8 +25,8 @@ const short = sha => sha.slice(0, 7);
 
 /**
  * What failed in this check of a commit, as GitHub's own job left it there. `check` is the status, and its page has to be that of the list: a newer check can
- * have failed in something else and left no list. `unnamed` has the steps whose failure no test explains and those that never ran, and `unrepeated` the places
- * of the tests that the change brings and that did not run several times.
+ * have failed in something else and left no list. `unnamed` has the steps whose failure no test explains and those that never ran, and `brought` the places
+ * of all tests that the change brings.
  */
 export function failedAt(gh, commit, check) {
   const { check_runs } = JSON.parse(gh("api", `repos/{owner}/{repo}/commits/${commit}/check-runs?check_name=${encodeURIComponent(FAILED)}&per_page=100`));
@@ -36,7 +36,7 @@ export function failedAt(gh, commit, check) {
     } catch {
       return [];
     }
-  }).find(one => one.page && one.page === check.target_url && Array.isArray(one.unrepeated));
+  }).find(one => one.page && one.page === check.target_url && Array.isArray(one.brought));
 }
 
 /** What was played for this commit last, by the comments of those who may write to the repository. */
@@ -86,7 +86,7 @@ export function countIn(said, test, root) {
   if (said.errors.length > 0) return undefined;
   const isIt = ({ title, file, line }, above) => relative(root, resolve(said.config.rootDir, file)) === test.file && (test.name ? [...above, title].join(" › ") === test.name : !test.line || line === test.line);
   const look = (suite, above) => [
-    ...(suite.specs ?? []).filter(one => isIt(one, above)).flatMap(({ title, tests }) => tests.map(one => ({ ...one, says: [...above, title].join(" › ") }))),
+    ...(suite.specs ?? []).filter(one => isIt(one, above)).flatMap(({ title, line, tests }) => tests.map(one => ({ ...one, says: [line, ...above, title].join(" › ") }))),
     ...(suite.suites ?? []).flatMap(inner => look(inner, [...above, inner.title])),
   ];
   const all = said.suites.flatMap(suite => look(suite, [])).filter(({ projectName }) => !test.project || projectName === test.project), its = all.filter(({ status }) => status !== "skipped");
@@ -138,19 +138,19 @@ function compare(number) {
   const failed = failedAt(gh, head, check) ?? refuse(`The last quick check of ${short(head)} left no names of tests that failed.`);
   if (failed.unnamed.length > 0) refuse(`In ${failed.unnamed.join(", ")} more is wrong than the names of tests say, so this is of the change.`);
   if (failed.tests.length === 0) refuse(`No test failed at ${short(head)}.`);
-  const again = failed.unrepeated.map(place => ({ place, test: testAt(place) ?? refuse(`Nobody can play ${place} by itself, and the check did not repeat it.`) }));
+  const again = failed.brought.map(place => ({ place, test: testAt(place) ?? refuse(`Nobody can play ${place} by itself, and the change brings it.`) }));
   fetch(head);
   const trunk = git("rev-parse", ORIGINS);
   goTo(trunk);
   const tests = failed.tests.map(({ file, name, project }) => ({ file, name, project })).map(test => ({ ...test, trunk: play(test, trunk) })), some = tests.filter(test => test.trunk.failed > 0);
   if (some.length + again.length > 0) goTo(head);
   for (const test of some) test.here = play(test, head);
-  // What failed on both does not say how the tests of the change itself do, and the check repeats none once something failed.
-  const repeated = again.map(({ place, test }) => ({ place, here: play(test, head, place) })), open = notRepeated(failed.unrepeated, { repeated });
+  // What failed on both does not say how the tests of the change itself do, and a red check does not say of each whether it ran.
+  const repeated = again.map(({ place, test }) => ({ place, here: play(test, head, place) })), open = notRepeated(failed.brought, { repeated });
   const row = test => `| ${keyOf(test).replaceAll("|", "\\|")}${test.project ? ` (${test.project})` : ""} | ${test.trunk.of === 0 ? "not there" : `${test.trunk.failed} of ${test.trunk.of}`} | ${test.here ? `${test.here.failed} of ${test.here.of}` : "not played"} | ${isOfTrunk(test) ? TRUNK : "this change"} |`;
   // merge.mjs takes every comment that begins otherwise for a possible no.
   const says = ["Answer: each test that failed in the quick check, played again:", "", `| Test | Failed on ${TRUNK}, ${short(trunk)} | Failed here, ${short(head)} | Counts for |`, "|---|---|---|---|", ...tests.map(row),
-    ...(repeated.length > 0 ? ["", "Tests that this change brings and that the check did not repeat:", "", ...repeated.map(({ place, here }) => `- ${place} failed ${here.failed} of ${here.of} times${open.includes(place) ? `, and has to pass ${TIMES} of ${TIMES}` : ""}`)] : [])].join("\n");
+    ...(repeated.length > 0 ? ["", "Tests that this change brings, played on it:", "", ...repeated.map(({ place, here }) => `- ${place} failed ${here.failed} of ${here.of} times${open.includes(place) ? `, and has to pass ${TIMES} of ${TIMES}` : ""}`)] : [])].join("\n");
   gh("pr", "comment", number, "--body", `${says}\n\n${hidden({ head, trunk, tests, repeated }, "on-trunk")}`);
   console.log(`\n${says}`);
   if (tests.some(test => !isOfTrunk(test))) refuse(`\nNot every failure was in ${TRUNK} before.`);

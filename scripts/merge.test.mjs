@@ -180,9 +180,9 @@ test("the quick check has to be green on exactly the last commit", () => {
 });
 
 /** The quick check of #1 is red, and these tests failed in it. */
-const redBy = (head, tests, { unnamed = [], unrepeated = [], page = "https://x/1" } = {}) => {
+const redBy = (head, tests, { unnamed = [], brought = [], page = "https://x/1" } = {}) => {
   says(head, "failure", "Failed: Rust", { page });
-  change(now => now.checks = [{ id: 1, sha: head, app: { slug: "github-actions" }, output: { text: `x\n\n${hidden({ page, tests, unnamed, unrepeated }, "failed")}` } }]);
+  change(now => now.checks = [{ id: 1, sha: head, app: { slug: "github-actions" }, output: { text: `x\n\n${hidden({ page, tests, unnamed, brought }, "failed")}` } }]);
 };
 /** Somebody played them, `more` says what came of it. */
 const plays = (head, tests, more = {}) => change((now) => {
@@ -251,9 +251,9 @@ test("a list of what failed counts only for the check that left it", () => {
 test("a test that the change brings merges with a red check only if somebody showed that it passes each time", () => {
   trunk({ [LOOKS.file]: NOTHING });
   const NEW = "tests/browser/new.spec.ts:7", OTHER = "journeys/a.rs it_is_new", head = pull(), of = (place, failed = 0, many = 10) => ({ place, here: { of: many, failed } });
-  redBy(head, [LOOKS], { unrepeated: [NEW, OTHER] });
+  redBy(head, [LOOKS], { brought: [NEW, OTHER] });
   plays(head, [LOOKS]);
-  staysRed(/did not repeat these tests that the change brings, and nobody showed that they pass each time:\n  tests\/browser\/new\.spec\.ts:7\n  journeys\/a\.rs it_is_new\n/);
+  staysRed(/The change brings these tests, and nobody showed that they pass each time:\n  tests\/browser\/new\.spec\.ts:7\n  journeys\/a\.rs it_is_new\n/);
   for (const last of [of(OTHER, 1), of(OTHER, 0, 9), of(OTHER, 0, 0), of("journeys/a.rs it_is_old")]) {
     plays(head, [LOOKS], { repeated: [of(NEW), last] });
     staysRed(/each time:\n  journeys\/a\.rs it_is_new\n/);

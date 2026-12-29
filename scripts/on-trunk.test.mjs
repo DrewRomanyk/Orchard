@@ -41,11 +41,11 @@ test("a test that the change brings has to pass each of ten times, at exactly it
 });
 
 test("what failed is read from exactly the check that the status names, and what was played only for exactly this commit", () => {
-  const at = (...runs) => failedAt(() => JSON.stringify({ check_runs: runs }), HEAD, { target_url: "x/7" }), put = (tests, page = "x/7") => ({ page, tests, unnamed: [], unrepeated: [] }), app = { slug: "github-actions" }, text = what => ({ text: `What it reads:\n\n${hidden(what, "failed")}` });
+  const at = (...runs) => failedAt(() => JSON.stringify({ check_runs: runs }), HEAD, { target_url: "x/7" }), put = (tests, page = "x/7") => ({ page, tests, unnamed: [], brought: [] }), app = { slug: "github-actions" }, text = what => ({ text: `What it reads:\n\n${hidden(what, "failed")}` });
   assert.deepEqual(at({ id: 1, app, output: text(put([RUST])) }, { id: 3, app, output: text(put([PAGE])) }, { id: 2, app, output: text(put([])) }), put([PAGE]));
   assert.deepEqual(at({ id: 1, app, output: text(put([RUST])) }, { id: 2, app, output: text(put([PAGE], "x/8")) }), put([RUST]), "the newer one is of another check");
   assert.equal(at({ id: 1, app, output: text(put([RUST], "x/8")) }), undefined);
-  assert.equal(failedAt(() => JSON.stringify({ check_runs: [{ id: 1, app, output: text(put([RUST], undefined)) }, { id: 2, app, output: text({ tests: [], unnamed: [], unrepeated: [] }) }] }), HEAD, {}), undefined, "neither names a check");
+  assert.equal(failedAt(() => JSON.stringify({ check_runs: [{ id: 1, app, output: text(put([RUST], undefined)) }, { id: 2, app, output: text({ tests: [], unnamed: [], brought: [] }) }] }), HEAD, {}), undefined, "neither names a check");
   assert.equal(at({ id: 1, app, output: text({ page: "x/7", tests: [], unnamed: [] }) }), undefined, "it does not say what was not repeated");
   assert.equal(at(), undefined);
   assert.equal(at({ id: 1, app, output: { text: null } }), undefined);
@@ -87,6 +87,13 @@ test("only a report that has its end says how often a test failed", () => {
   const asleep = structuredClone(said);
   asleep.suites[0].specs.push(spec("sleeps", ["phone", "skipped"], ["desktop", "skipped"]));
   assert.deepEqual([countIn(asleep, { file: PAGE.file }, "/x"), countIn(asleep, { file: PAGE.file, line: 5 }, "/x"), countIn(asleep, PAGE, "/x")], [{ of: 0, failed: 0 }, { of: 1, failed: 1 }, { of: 3, failed: 2 }]);
+  // Nor by one of the same title in another group, or at another line. One that is meant for one device runs there.
+  const [twin, line, phone] = [["another group", "other", 5], ["a group", "one (tap)", 40], ["a group", "small", 5]].map(([group, title, line], at) => {
+    const its = structuredClone(said);
+    its.suites[0].suites.push({ title: group, specs: [{ ...spec(title, ["phone", at === 2 ? "expected" : "skipped"], ["desktop", "skipped"]), line }] });
+    return countIn(its, { file: PAGE.file }, "/x");
+  });
+  assert.deepEqual([twin, line, phone], [{ of: 0, failed: 0 }, { of: 0, failed: 0 }, { of: 6, failed: 4 }]);
   // Where no browser begins, each test fails on every commit.
   for (const message of ["Error: browserType.launch: Executable doesn't exist at /x", "Error: browserType.launchPersistentContext: Target closed"]) {
     const none = structuredClone(said);
@@ -159,7 +166,7 @@ function inside(use) {
   }
 }
 const push = git => git("push", "--quiet", "--force", "origin", "trunk:trunk", "HEAD:refs/heads/part");
-const failed = (names, { unnamed = [], unrepeated = [] } = {}) => [{ id: 1, app: { slug: "github-actions" }, output: { text: `x\n\n${hidden({ page: "x/7", tests: names.map(name => ({ file: RUST.file, name })), unnamed, unrepeated }, "failed")}` } }];
+const failed = (names, { unnamed = [], brought = [] } = {}) => [{ id: 1, app: { slug: "github-actions" }, output: { text: `x\n\n${hidden({ page: "x/7", tests: names.map(name => ({ file: RUST.file, name })), unnamed, brought }, "failed")}` } }];
 const RED = { context: "Linux", state: "failure", description: "Failed: Rust", target_url: "x/7" };
 
 test("it plays what failed on the newest commit of main and on the change, and writes both down", () => inside(({ git, commit, change, run, hub, read, home, write }) => {
@@ -205,22 +212,22 @@ test("it plays what the change brings and the check did not repeat, on the chang
   git("checkout", "--quiet", "-b", "part");
   const head = commit({ old: 4, fresh: 0, shaky: 1 }), at = name => `${RUST.file} ${name}`;
   push(git);
-  change(now => Object.assign(now, { head, statuses: { [head]: [RED] }, runs: failed(["old"], { unrepeated: [at("fresh")] }) }));
+  change(now => Object.assign(now, { head, statuses: { [head]: [RED] }, runs: failed(["old"], { brought: [at("fresh")] }) }));
   assert.equal(run("7").status, 0);
   assert.deepEqual(read("played").trim().split("\n"), [`${trunk} old`, `${head} old`, `${head} fresh`]);
   const said = () => hub().said.at(-1);
   assert.deepEqual(playedFor([{ body: said() }], head).repeated, [{ place: at("fresh"), here: { of: 10, failed: 0 } }]);
   assert.match(said(), /^- journeys\/a\.rs fresh failed 0 of 10 times$/m);
-  change(now => now.runs = failed(["old"], { unrepeated: [at("fresh"), at("shaky"), at("gone")] }));
+  change(now => now.runs = failed(["old"], { brought: [at("fresh"), at("shaky"), at("gone")] }));
   const { status, error } = run("7");
   assert.deepEqual([status, /Not every test that this change brings passed each time\./.test(error)], [1, true], error);
   assert.match(said(), /shaky failed 1 of 10 times, and has to pass 10 of 10\n- journeys\/a\.rs gone failed 0 of 0 times, and has to pass/);
   // Also if nothing failed on main, the new ones play on the change.
-  change(now => now.runs = failed(["fresh"], { unrepeated: [at("shaky")] }));
+  change(now => now.runs = failed(["fresh"], { brought: [at("shaky")] }));
   assert.equal(run("7").status, 1);
   assert.deepEqual(read("played").trim().split("\n").slice(-2), [`${trunk} fresh`, `${head} shaky`]);
   const before = hub().said.length;
-  change(now => now.runs = failed(["old"], { unrepeated: ["tests/panel/a.spec.ts:3"] }));
+  change(now => now.runs = failed(["old"], { brought: ["tests/panel/a.spec.ts:3"] }));
   assert.match(run("7").error, /^Nobody can play tests\/panel\/a\.spec\.ts:3 by itself/);
   assert.equal(hub().said.length, before);
 }));

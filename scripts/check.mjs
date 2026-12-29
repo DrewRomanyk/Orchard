@@ -36,7 +36,7 @@ import { ALSO_ON_A_MAC, buildOf, hasTest, markedPrograms, needsAMac, taggedRuns,
 import { split } from "./lane.mjs";
 import { nearest, touched } from "./nearest.mjs";
 import { EVERY_TIME, GUARDS_OF_PAGE, guardsOf, SLOW, testsOfHost } from "./quick.mjs";
-import { byHow, changedPageTests, changedRustTests, eachChanged, repeatsOfJoining, testsOfPages, worth } from "./repeat.mjs";
+import { broughtBy, byHow, changedPageTests, changedRustTests, eachChanged, repeatsOfJoining, testsOfPages, worth } from "./repeat.mjs";
 import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, MACS_PART, needsNoTest, reaches, reachesAll, reachesProgram, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
 import { AREAS, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
@@ -197,7 +197,6 @@ const allPrograms = packages.flatMap(({ name, targets }) => targets.filter(hasTe
 const chosenPrograms = parts => parts.flatMap(one => ["--only", one.name]);
 
 const repeats = { rust: [], pages: [] };
-const isWholeFile = place => /(\.ts|\*)$/.test(place);
 if (isBranch || flags.joint && !flags.mac) {
   since ??= ask("git", "merge-base", ORIGINS, "HEAD").trim();
   const some = isBranch ? files.map(file => ({ file, rust: changedRustTests(cwd, packages, [since], file), page: changedPageTests(cwd, [since], file), each: eachChanged(cwd, packages, [since], file) }))
@@ -206,7 +205,7 @@ if (isBranch || flags.joint && !flags.mac) {
     if (rust.length > 0) repeats.rust.push({ file, tests: rust, times: 5, each });
     if (page.length > 0) repeats.pages.push({ file, tests: page, times: 10, each });
   }
-  const missed = some.filter(one => one.missed?.length > 0);
+  const missed = some.filter(one => one.missed?.length > 0), isWholeFile = place => /(\.ts|\*)$/.test(place);
   if (missed.length > 0) {
     leftOut.push(`NOT REPEATED, so played once: ${missed.reduce((all, one) => all + one.missed.filter(place => !isWholeFile(place)).length, 0)} new or altered tests. The checks of their pull requests did not repeat all they bring, and they are too many for this one. By file:`,
       ...missed.map(one => `  ${one.file}: ${one.missed.map(place => isWholeFile(place) ? "and any that this could not read" : place.split(/ |(?<=\.ts):/)[1]).join(", ")}`));
@@ -612,8 +611,6 @@ function look(one, report, took) {
 
 /** What this check had to repeat, and what of it did not run so often. */
 let brings = { all: [], missed: [] };
-/** The places that on-trunk.mjs has to play if the check is red. One of a whole file stands beside its tests: it also has those that nobody can read there, and only by its own place anybody sees that one did not run. */
-let unrepeated = [];
 const some = (names, most = 20) => `${names.slice(0, most).join(", ")}${names.length > most ? ` and ${names.length - most} more` : ""}`;
 /** Counts what found no time, and says of the new and changed tests whether all of them were repeated. */
 function sayLate() {
@@ -631,15 +628,14 @@ function sayLate() {
   // One that Playwright does not know at its place did not run there.
   const unknown = steps.filter(one => one.repeats === 10 && one.items && folderOf(one) && listOf(folderOf(one))).flatMap(one => placesOf(repeats.pages.filter(({ file, times }) => times === 10 && one.parts.some(part => part.file === file)))
     .filter(place => !(one.whole ?? one.items).some(({ test }) => `web/${place}` === `${test.file}:${test.line}`)));
-  const open = brought.filter(({ file, times }) => !its.some(one => one.repeats === times && (one.is === "pass" || one.isEmpty) && one.parts.some(part => part.file === file)));
-  const missed = new Set([...unknown, ...placesOf(open),
+  const missed = new Set([...unknown,
+    ...placesOf(brought.filter(({ file, times }) => !its.some(one => one.repeats === times && (one.is === "pass" || one.isEmpty) && one.parts.some(part => part.file === file)))),
     // What Rust ignores, or compiles only for another system, ran no time here.
     ...steps.filter(one => one.repeats === 5).flatMap(one => readReport(one, reportOf(one.name))?.untried ?? []).map(({ source, name }) => `${source} ${name}`).filter(place => placesOf(brought).includes(place)),
     // Of a whole step the places are among those above.
     ...again.filter(one => one.step.repeats !== 3 && !isWhole(one)).map(({ test, file, name }) => test ? `${test.file.slice("web/".length)}:${test.line}` : `${file} ${name}`),
   ]), all = new Set([...placesOf(brought), ...missed]);
   brings = { all: [...all], missed: [...missed] };
-  unrepeated = [...open.flatMap(one => one.tests).filter(isWholeFile), ...missed];
   if (all.size > 0) console.log(`\nRepeated: ${all.size - missed.size} of ${all.size} new and changed tests${missed.size > 0 ? `. Not repeated: ${some([...missed])}` : ""}`);
   if (guarded.length > 0) console.log(`\nAll that guards ${guarded.join(", ")} ran.`);
 }
@@ -996,6 +992,8 @@ function end(failures) {
 }
 
 const clean = (text, most) => (text.length > most ? `${text.slice(0, most)}…` : text).replaceAll(homedir(), "~");
+/** The same in each part of a check, because it goes only by the files. */
+const broughtHere = () => isBranch ? files.flatMap(file => broughtBy(cwd, packages, [since], file)) : [];
 /** For github/checks.mjs and `--after`. */
 function write(what, failures) {
   const passed = {}, put = (commit, name) => (passed[commit] ??= []).push(name);
@@ -1004,8 +1002,9 @@ function write(what, failures) {
   writeFileSync(flags.write, JSON.stringify({
     what, commit: head, passed,
     failed: Object.fromEntries(steps.flatMap(one => [...one.failed ?? []])),
-    // For on-trunk.mjs: what failed without the name of a test, and what never ran. The repeats never do once something failed, so it plays those.
-    unnamed: unnamedIn(steps.map(one => ({ ...one, isRepeat: Boolean(one.last) }))), unrepeated,
+    // For on-trunk.mjs: what failed without the name of a test, what never ran, and every test that the change brings. Once something failed no repeat
+    // runs, and nothing here says who was skipped, so it plays those itself.
+    unnamed: unnamedIn(steps.map(one => ({ ...one, isRepeat: Boolean(one.last) }))), brought: broughtHere(),
     notRun: steps.filter(one => one.is === "not run").flatMap(one => one.parts.map(part => part.name)),
     again: [...keptByChance, ...failures.map(({ title, said, first, ...one }) => ({ ...one, first: clean(first, 300), said: clean(said, 1500) }))],
   }));
@@ -1018,7 +1017,7 @@ function tell(what) {
     steps: [...steps, ...dropped.map(one => ({ ...one, is: one.isEmpty ? "none" : "no time" }))].map(({ name, is, took, said = "", command, share, isPlaywright, all, last, failures = [], isNamed }) =>
       ({ name, is, took, said, command: command.join(" "), share: share ?? (all && { all, ran: [] }), isRepeat: Boolean(last), isPlaywright, isNamed: Boolean(isNamed), failures: failures.map(({ file, name, project, step, first }) => ({ file, name, project, step, first: clean(first, 300) })) })),
     late: late.map(({ step, test, file, name }) => ({ step: step.name, key: test ? keyOfPage(test) : name && `${file} ${name}` })),
-    repeated: brings, unrepeated,
+    repeated: brings, brought: broughtHere(),
   }));
 }
 

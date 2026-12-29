@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { changedPageTests, changedRustTests, eachChanged, MOST_REPEATED, repeatsOfJoining, testsOfPages } from "./repeat.mjs";
+import { broughtBy, changedPageTests, changedRustTests, eachChanged, MOST_REPEATED, repeatsOfJoining, testsOfPages } from "./repeat.mjs";
 
 let root;
 const git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "commit.gpgSign=false", ...args], { cwd: root, encoding: "utf8", stdio: "pipe" });
@@ -160,6 +160,20 @@ test("a test of Rust has the name that cargo gives it, and other code of a libra
   assert.deepEqual(changed("    1\n", "    2\n"), []);
   assert.deepEqual(changed("LIMIT: u8 = 1", "LIMIT: u8 = 2"), ["crates/a/src/lib.rs inner::tests::one"]);
   assert.deepEqual(changed("    use super::*;\n", "    use super::*;\n\n    #[derive(Debug)]\n    struct Part;\n"), ["crates/a/src/lib.rs inner::*"], "a type can matter without its name");
+});
+
+test("what a change brings has a place for each test, also for one that nobody can read or that is skipped", () => {
+  commit(SPEC, PAGE);
+  commit("journeys/way.rs", "#[test]\nfn old() {}\n");
+  const of = (file, text) => (write(file, text), broughtBy(root, packages(), [head()], file)), NEW = "web/tests/browser/new.spec.ts", WAY = "journeys/way.rs";
+  assert.deepEqual([of(SPEC, PAGE), of(WAY, "#[test]\nfn old() {}\n"), broughtBy(root, packages(), [head()], "web/tests/browser/gone.spec.ts")], [[], [], []]);
+  assert.deepEqual(of(SPEC, PAGE.replace("toBe(1)", "toBe(3)")), ["tests/browser/a.spec.ts:5"]);
+  // The whole file, because its report also says who was skipped.
+  for (const text of ['test("one", () => {});\n', 'test("one", () => {});\ntest.skip("two", () => {});\n', "for (const how of [1, 2]) test(`x ${how}`, () => {});\n", 'test("one", () => {});\ntest("two", () => {});\n']) assert.deepEqual(of(NEW, text), ["tests/browser/new.spec.ts"], text);
+  assert.deepEqual(of(SPEC, `${PAGE}test.skip("three", () => {});\n`), ["tests/browser/a.spec.ts"]);
+  assert.deepEqual(of(WAY, "#[test]\nfn old() {}\n\n#[test]\n#[ignore]\nfn asleep() {}\n"), ["journeys/way.rs asleep"]);
+  assert.deepEqual(of(WAY, "#[test]\nfn new() {}\n\n#[test]\n#[ignore]\nfn asleep() {}\n"), ["journeys/way.rs *", "journeys/way.rs new", "journeys/way.rs asleep"]);
+  assert.deepEqual(of(WAY, "#[test]\nfn new() {}\nmany!(others);\n"), ["journeys/way.rs *", "journeys/way.rs new"]);
 });
 
 test("a program in another language inside of a test counts, also where it looks like an import or a comment", () => {
