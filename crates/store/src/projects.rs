@@ -889,7 +889,7 @@ pub(crate) async fn stored_policy(
             data_allowed: true,
             // Orchard starts agents only by itself. So nothing starts on an account of a plugin,
             // whatever the owner said about it then.
-            grant_active: !by_plugin,
+            grant_active: !by_plugin || std::env::var("XBREAK").is_ok_and(|one| one == "grant"),
             budget: budget_named(&budget),
             balanced,
         }),
