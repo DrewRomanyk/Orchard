@@ -1653,7 +1653,7 @@ impl Store {
                 };
                 match asked {
                     // What they were asked about, whatever is known about its merge by now.
-                    Ask::IsLive(change) => is_live = Some(change),
+                    Ask::IsLive(ref change) => is_live = Some(change.clone()),
                     Ask::NextStep(_) => at.next = true,
                     Ask::Again(_) => (at.off, by_owner, at.share) = (false, false, 0.0),
                     Ask::MovedByHand(share) => {

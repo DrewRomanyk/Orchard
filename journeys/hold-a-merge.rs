@@ -967,7 +967,7 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
     change.kind = silent();
     change.rests_as(Merging::Unchecked, "of one of two").await?;
     let of_other = "(SELECT id FROM phases WHERE line LIKE '%-2')";
-    let says = async |word: &str, of: &str| {
+    let says = async |change: &Change, word: &str, of: &str| {
         // A reviewer said it, and the Lead accepted that.
         let sql = format!(
             "UPDATE phases SET review=1 WHERE id {of} AND position IN (3,6);
@@ -977,7 +977,7 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
         );
         change.sql(&sql).await
     };
-    says("'findings'", &format!("IN {of_other}")).await?;
+    says(&change, "'findings'", &format!("IN {of_other}")).await?;
     change.rests_as(Merging::Opposed, "one has a no").await?;
     let link = async |id: &str, artifact: &str| {
         let sql = "UPDATE sendings SET artifact=? WHERE id=?";
@@ -993,10 +993,10 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
     assert!(change.plan().await?.is_some(), "that no is about another");
 
     // Nor does a yes to the other one count here.
-    says("'clear'", &format!("IN {of_other}")).await?;
-    says("NULL", &format!("NOT IN {of_other}")).await?;
+    says(&change, "'clear'", &format!("IN {of_other}")).await?;
+    says(&change, "NULL", &format!("NOT IN {of_other}")).await?;
     change.rests_as(Merging::Unreviewed, "of another").await?;
-    says("'clear'", &format!("NOT IN {of_other}")).await?;
+    says(&change, "'clear'", &format!("NOT IN {of_other}")).await?;
     goes(change.by_rule().await?);
 
     // What the owner went on without in this one leaves out no review of the other.
@@ -1004,7 +1004,7 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
         SELECT space,'l-1',task,(SELECT r.id FROM results r JOIN phases p ON p.id=r.phase
             WHERE p.position=1),number,1,'drew' FROM publications";
     change.sql(without).await?;
-    says("NULL", &format!("IN {of_other}")).await?;
+    says(&change, "NULL", &format!("IN {of_other}")).await?;
     change.id = other;
     let mut its = good("one");
     its.link = Some(OTHER.into());
@@ -1022,11 +1022,11 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
     change
         .sql("UPDATE sendings SET commit_id='two', files='two' WHERE id='s-2'")
         .await?;
-    says("'clear'", &format!("NOT IN {of_other}")).await?;
+    says(&change, "'clear'", &format!("NOT IN {of_other}")).await?;
     change
         .rests_as(Merging::Unchecked, "of another change")
         .await?;
-    says("'findings'", &format!("NOT IN {of_other}")).await?;
+    says(&change, "'findings'", &format!("NOT IN {of_other}")).await?;
     change
         .rests_as(Merging::Opposed, "a no of another change")
         .await?;
