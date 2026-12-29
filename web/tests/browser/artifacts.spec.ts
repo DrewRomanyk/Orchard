@@ -1266,6 +1266,21 @@ test("a press on the heading of a section counts once, and only while the owner 
   await heading.click();
   await expect(section).not.toHaveAttribute("open");
 
+  // Upwards only its lower edge can still be seen.
+  await press(heading, () => section.evaluate((el) => {
+    const sees = (down: number) => {
+      const { x, y, width, height } = el.querySelector("summary")!.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(x + width / 2, y + height * down));
+    };
+    el.style.position = "relative";
+    for (let up = 0; up < innerHeight && sees(0.5); up++) el.style.top = `-${up}px`;
+    if (sees(0.5) || !sees(0.9)) throw new Error("only the lower part has to be in sight");
+  }));
+  await expect(section, "the same upwards").toHaveAttribute("open");
+  await section.evaluate((el) => el.removeAttribute("style"));
+  await heading.click();
+  await expect(section).not.toHaveAttribute("open");
+
   await press(heading, () => heading.evaluate((el) => el.toggleAttribute("hidden", true)));
   await expect(section, "the heading is gone").not.toHaveAttribute("open");
   await heading.evaluate((el) => el.toggleAttribute("hidden", false));
