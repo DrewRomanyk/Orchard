@@ -60,8 +60,8 @@ const OFF: &[&str] = &[
     "workspace_dependencies",
 ];
 
-/// No Codex knows it. It stands where a name that is passed over would open the most.
-const UNKNOWN: &str = "permissions.orchard.no_codex_knows_this";
+/// No Codex knows it. It is asked for where a name that is passed over would open the most.
+const NO_NAME: &str = "no_codex_knows_this";
 
 /// Also when it is only asked something.
 const QUIET: &[&str] = &[
@@ -141,6 +141,61 @@ impl Codex {
             Ok(Talked::Said(said)) => said.ok(),
             _ => None,
         }
+    }
+
+    /// Whether this Codex ends if it does not know a setting that Orchard gives this run. Only its own word
+    /// for it counts, and not that it was too slow or failed in another way.
+    fn refuses_what_it_does_not_know(&self, args: &[String], env: &[(String, String)]) -> bool {
+        let unknown = format!("permissions.orchard.{NO_NAME}=1");
+        let mut args: Vec<&str> = args.iter().map(|arg| &**arg).collect();
+        args.extend(["--config", &unknown]);
+        let mut command = probe::question(&self.program, &args, &[], &[]);
+        command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
+        let said = probe::answer_alone(command, left::LIMIT, &AtomicBool::new(false));
+        said.is_ok_and(|said| {
+            said.is_some_and(|said| {
+                said.code.is_some_and(|code| code != 0) && said.err.contains(NO_NAME)
+            })
+        })
+    }
+
+    /// The conversations that Orchard began in this folder, by the name of their client. It calls what an
+    /// app server began "vscode", whoever asked for it.
+    fn began_in(&self, folder: &str) -> Result<Vec<String>> {
+        let mut ours = Vec::new();
+        // The owner sees them among their own, and can put one into the archive. That is asked last, or one
+        // that moves there meanwhile is missed.
+        for archived in [false, true] {
+            let about = json!({ "cwd": folder, "modelProviders": [], "archived": archived,
+                "sourceKinds": ["exec", "vscode", "appServer"] });
+            let Some(said) = self.answer("thread/list", about) else {
+                return refused("Codex did not say which conversations it keeps");
+            };
+            for one in said["data"].as_array().into_iter().flatten() {
+                if at(one, "/cwd") != folder {
+                    continue;
+                }
+                match (at(one, "/source"), at(one, "/originator")) {
+                    ("exec", _) | (_, talk::NAME) => {}
+                    (_, "") => {
+                        return refused("Codex did not say who began a conversation there");
+                    }
+                    // The owner can have opened the folder with a Codex of their own.
+                    _ => continue,
+                }
+                let id = at(one, "/id");
+                // A copy that the owner made to go on with it themselves has the name of the first client
+                // too. The list says nothing of that.
+                let about = json!({ "threadId": id, "includeTurns": false });
+                let read = self.answer("thread/read", about).unwrap_or_default();
+                match read["thread"].get("forkedFromId") {
+                    Some(Value::Null) => ours.push(id.to_owned()),
+                    Some(Value::String(_)) => {}
+                    _ => return refused("Codex did not say whether a conversation is a copy"),
+                }
+            }
+        }
+        Ok(ours)
     }
 
     /// Like [`Self::ask`], for whoever only needs the answer.
@@ -453,29 +508,7 @@ impl Adapter for Codex {
         let ids = match &conversation.id {
             Some(id) => vec![id.clone()],
             // The run ended before anybody heard the ID. No other run ever began in its folder.
-            None => {
-                // It calls what an app server began "vscode", whoever asked for it.
-                let about = json!({ "cwd": text(folder), "modelProviders": [],
-                    "sourceKinds": ["exec", "vscode", "appServer"] });
-                let Some(said) = self.answer("thread/list", about) else {
-                    return refused("Codex did not say which conversations it keeps");
-                };
-                let mut ours = Vec::new();
-                for one in said["data"].as_array().into_iter().flatten() {
-                    if at(one, "/cwd") != text(folder) {
-                        continue;
-                    }
-                    match (at(one, "/source"), at(one, "/originator")) {
-                        ("exec", _) | (_, talk::NAME) => ours.push(at(one, "/id").to_owned()),
-                        (_, "") => {
-                            return refused("Codex did not say who began a conversation there");
-                        }
-                        // The owner can have opened the folder with a Codex of their own.
-                        _ => {}
-                    }
-                }
-                ours
-            }
+            None => self.began_in(&text(folder))?,
         };
         for id in ids {
             if !is_an_id(&id) {
@@ -604,9 +637,7 @@ impl Adapter for Codex {
         let silent = "This version of Codex did not answer what Orchard has to know before";
         // `exec` has a switch that refuses every setting it does not know, and this one would also refuse
         // the owner's. If it passes over such a name, nobody knows whether it has all of Orchard's.
-        let mut unknown = args.clone();
-        unknown.extend(["--config".into(), format!("{UNKNOWN}=1")]);
-        if look(&unknown).is_some() {
+        if !self.refuses_what_it_does_not_know(&args, &env) {
             return no("This version of Codex could pass over a setting of Orchard");
         }
         let Some([settings, features, mut remote]) = look(&args) else {

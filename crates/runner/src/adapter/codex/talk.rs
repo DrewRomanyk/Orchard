@@ -296,6 +296,7 @@ pub(super) struct TalkReader {
     steered: Vec<Steered>,
     asks_for: Option<String>,
     is_shortened: bool,
+    about_settings: Vec<String>,
 }
 
 impl TalkReader {
@@ -316,6 +317,7 @@ impl TalkReader {
             steered: Vec::new(),
             asks_for: None,
             is_shortened: false,
+            about_settings: Vec::new(),
         };
         all.ask(HELLO, "initialize", &hello);
         all
@@ -489,9 +491,19 @@ impl TalkReader {
                 let (from, to) = (at(params, "/fromModel"), at(params, "/toModel"));
                 return self.warns(&format!("model rerouted: {from} -> {to}"));
             }
-            // Such as that the provider flagged the account. Warnings about settings have other names, and
-            // are about the owner's, which do not count here.
-            "warning" | "guardianWarning" => return self.warns(at(params, "/message")),
+            // About the owner's settings, which do not count here. The same words come again as a "warning".
+            "configWarning" => {
+                self.about_settings.push(at(params, "/summary").into());
+                return Vec::new();
+            }
+            // Such as that the provider flagged the account.
+            "warning" | "guardianWarning" => {
+                let message = at(params, "/message");
+                if self.about_settings.iter().any(|one| one == message) {
+                    return Vec::new();
+                }
+                return self.warns(message);
+            }
             _ => return Vec::new(),
         };
         let item = &params["item"];
@@ -1064,15 +1076,19 @@ mod tests {
         begins(&mut reader);
         let rerouted = json!({ "threadId": THREAD_ID, "turnId": "turn-1", "fromModel": "m",
             "toModel": "other", "reason": "highRiskCyberActivity" });
-        let flagged = json!({ "threadId": THREAD_ID, "message": "Your account was flagged" });
-        let mut lines = hears(
-            &mut reader,
-            &json!({ "method": "model/rerouted", "params": rerouted }),
-        );
-        lines.extend(hears(
-            &mut reader,
-            &json!({ "method": "warning", "params": flagged }),
-        ));
+        // The settings of the owner that it does not know come twice, and count for nothing here.
+        let ignored = "Codex is ignoring 1 unrecognized configuration setting.";
+        let settings = json!({ "summary": ignored, "details": null });
+        let warning = |says: &str| json!({ "method": "warning", "params": { "threadId": THREAD_ID, "message": says } });
+        let mut lines = Vec::new();
+        for event in [
+            json!({ "method": "model/rerouted", "params": rerouted }),
+            json!({ "method": "configWarning", "params": settings }),
+            warning(ignored),
+            warning("Your account was flagged"),
+        ] {
+            lines.extend(hears(&mut reader, &event));
+        }
         assert_eq!(Reader::answered(&mut reader), Answered::new("m", "other"));
         let lines: Vec<_> = lines.iter().map(|line| (line.kind, &*line.text)).collect();
         let expected = ["model rerouted: m -> other", "Your account was flagged"];
