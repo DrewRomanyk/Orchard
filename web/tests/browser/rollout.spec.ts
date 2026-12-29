@@ -14,9 +14,9 @@ test("a design says what Orchard would do with its flag, and the yes to it is a 
   await expect(plan.getByRole("list", { name: "Steps of who-pays" }).getByRole("listitem")).toHaveText(["10%1 day", "50%2 days", "100%1 day"]);
   await expect(asks.getByRole("checkbox", { name: "Let Orchard move this flag by this schedule" })).toBeChecked();
   // It is a part of what the button does, so it stands beside it.
-  await expect(dock(page).getByText("Design r1, and Orchard moves who-pays", { exact: true })).toBeVisible();
+  await expect(dock(page).getByText("Brief r1, and Orchard moves who-pays", { exact: true })).toBeVisible();
   await asks.getByRole("checkbox").click();
-  await expect(dock(page).getByText("Design r1", { exact: true })).toBeVisible();
+  await expect(dock(page).getByText("Brief r1", { exact: true })).toBeVisible();
   await asks.getByRole("checkbox").click();
   await audit(page);
   await (await startLater(page)).click();
@@ -28,7 +28,7 @@ test("a design says what Orchard would do with its flag, and the yes to it is a 
 test("a design whose flag is not there yet can be approved, and the flag gets its yes later", async ({ page, orchard }) => {
   const { mock } = orchard;
   const task = mock.task("t-guide");
-  mock.plans(task, ["Link the flag to this task. The design calls it flags.json#who-pays."]);
+  mock.plans(task, ["Link the flag to this task. The schedule calls it flags.json#who-pays."]);
   await orchard.open("tasks/t-guide");
   await expect(page.getByRole("region", { name: "Approve r1" })).toContainText("Link the flag to this task.");
   await expect(page.getByRole("checkbox", { name: /^Let Orchard move/ })).toHaveCount(0);
@@ -82,7 +82,7 @@ test("an approval says what stays with the flag, and counts only for the flag th
 test("a yes after the approval counts only for the flag that was on screen as well", async ({ page, orchard }) => {
   const { mock } = orchard;
   const task = mock.task("t-guide");
-  mock.plans(task, ["Link the flag to this task. The design calls it flags.json#who-pays."]);
+  mock.plans(task, ["Link the flag to this task. The schedule calls it flags.json#who-pays."]);
   await orchard.open("tasks/t-guide");
   await (await startLater(page)).click();
   mock.plans(task);
@@ -121,7 +121,7 @@ test("an open flag holds an approval that says nothing about it, until it is off
   await flag(page).getByText("Moves and what you agreed to").click();
   await flag(page).getByRole("button", { name: "Move it myself" }).click();
   await expect(flag(page)).toContainText("You move this flag yourself now.");
-  await way.getByRole("link", { name: "Design" }).click();
+  await way.getByRole("link", { name: "Brief" }).click();
   await expect(await startLater(page)).toBeEnabled();
   await expect(asks).toContainText("say yes to this later");
   await expect(asks).not.toContainText("still watches");

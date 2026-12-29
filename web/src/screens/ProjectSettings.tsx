@@ -181,7 +181,7 @@ function Form({ project, group, at }: { project: Project; group: SettingsGroup; 
       {!nothing && (
         <SaveBar>
             {unseen.length > 0 && <p className="flex-[1_1_16rem] text-sm text-muted-foreground">This also saves what you changed under {unseen.map((one, i) => <Fragment key={one}>{i > 0 && " and "}<a className="text-primary" href={toSettings(project.id, one)}>{GROUPS[one]}</a></Fragment>)}.</p>}
-            {newChecks && <p className="flex-[1_1_16rem] text-sm text-muted-foreground">The new checks count for every task whose design you approve for the first time from now on.</p>}
+            {newChecks && <p className="flex-[1_1_16rem] text-sm text-muted-foreground">The new checks count for every task whose brief you approve for the first time from now on.</p>}
             {!outdated && <Button variant="ghost" onClick={() => { set(undefined); focusOn("main"); }}>Discard changes</Button>}
             <Act look="go" change={change} shown={shown} off={off} onAct={() => {
               edit({ sent: { settings: wanted, checks: now.checks } });

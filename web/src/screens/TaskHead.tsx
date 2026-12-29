@@ -66,7 +66,7 @@ export function Head({ task, accounts, beside = false }: { task: Task; accounts:
 
 /** What comes by itself after each step that is no phase. */
 const THEN: Record<Exclude<At, object>, string> = {
-  design: "you approve a design", ok: "you decide", "pull-request": "it goes out as a pull request", reviewers: "it is checked and reviewed there", merged: "it is merged",
+  design: "you approve a brief", ok: "you decide", "pull-request": "it goes out as a pull request", reviewers: "it is checked and reviewed there", merged: "it is merged",
 };
 
 /** The step after the one that the owner decides about now. The rest of the way stands on top of the page. */
