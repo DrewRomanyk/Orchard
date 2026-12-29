@@ -315,7 +315,9 @@ fn claude_code_hears_the_owner_only_in_a_trial() {
             part["status"] == "working" && orchard.log_text(part).contains("in the middle of it")
         });
         let story = Story { place, task };
-        let (path, body) = story.tap(&orchard);
+        let (path, mut body) = story.tap(&orchard);
+        // As the page makes them. Claude Code takes no other ID.
+        body["requestId"] = "0199a1b2-0000-4000-8000-000000000001".into();
         let heard = story.place.path("tools/heard");
         if is_trial {
             orchard.tap(&path, &body);
