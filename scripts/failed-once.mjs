@@ -65,12 +65,15 @@ function kindThen(step) {
     return undefined;
   }
 }
-/** Whether a step that plays tests failed there without a name for each that failed. */
-export const hasNameless = tests => tests.some((line) => {
-  const [, is, step] = /^(FAIL|\d+ of \d+ named) {2}(.+)$/.exec(line) ?? [];
-  if (!is || ["build", "lint"].includes(kindThen(step)) || /^(Repository|Skill pack)$/.test(step)) return false;
-  return is === "FAIL" || tests.some(one => one === `FAIL  ${step}` || one.startsWith(`failed  ${step}  `));
+const isRed = (tests, step) => tests.some(one => one === `FAIL  ${step}` || one.startsWith(`failed  ${step}  `));
+/** The steps that played tests and failed there without a name for each that failed. */
+const namelessIn = tests => tests.flatMap((line) => {
+  const [, step] = /^(?:FAIL|\d+ of \d+ named) {2}(.+)$/.exec(line) ?? [];
+  return step && !["build", "lint"].includes(kindThen(step)) && !/^(Repository|Skill pack)$/.test(step) && isRed(tests, step) ? [step] : [];
 });
+export const hasNameless = tests => namelessIn(tests).length > 0;
+/** Whether this step passed there and does not name all its tests. */
+const isGreenWithoutNames = (tests, step) => !isRed(tests, step) && tests.some(line => /^(?:pass|\d+ of \d+ named) {2}(.+)$/.exec(line)?.[1] === step);
 /** Whether something that guards failed in a whole run. `textOf` gives the text of a file. */
 export function failedGuard(tests, textOf) {
   // A step that failed without a test that failed, or did not name them all, may hide one.
@@ -96,7 +99,7 @@ export const screensOf = ({ file, name }) => file.endsWith("/notices.spec.ts") |
  * names as failed counts by itself. One of the page counts as one on all screens, so each needs a line.
  */
 export function isNamed(tests, one) {
-  const all = tests.map(line => line.replace(/^(skipped|failed) {2}/, "passed  "));
+  const all = tests.map(line => line.replace(/^(skipped|failed|not tried) {2}/, "passed  "));
   if (!one.file?.startsWith("web/")) return hasPassed(all, one);
   // This file also plays in Safari's engine, whose lines nobody reads.
   const isInSafari = one.file.endsWith("/artifacts.spec.ts") && tests.some(line => /^(FAIL|\d+ of \d+ named) {2}Browser: test:panel/.test(line));
@@ -306,11 +309,15 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     // A tag can be called like the branch, and the workflow at it can be anything. So the run has to come from a state of `main` itself.
     return all.map(run => ({ ...run, isOurs: run.event === "workflow_dispatch" && run.path === PATH && run.head_branch === TRUNK && states.has(run.head_sha) }));
   });
-  /** Of two runs without all names nobody knows the test. It can only be one that passed here and that neither of them names. */
+  /**
+   * Of two runs without all names nobody knows the test. It can only be one that passed here and that neither of them names, or one without a name
+   * in a step that lacks names in both. A test of the page is the same on another line of its file.
+   */
   const hasPassedThere = (tests, older, later) => {
-    if (older.name) return hasPassed(tests, older);
-    const known = new Set([older, later].flatMap(one => readTests(one.status, one.commit) ?? []).map(line => line.replace(/^\w+ {2}/, "")));
-    return tests.some(line => line.startsWith("passed  ") && !known.has(line.slice("passed  ".length)));
+    if (older.name) return hasPassed(tests, older) || isGreenWithoutNames(tests, older.step);
+    const logs = [older, later].map(one => readTests(one.status, one.commit)), nameOf = line => line.replace(/^(\w+|not tried) {2}/, "").replace(/:\d+:\d+(?= › )/, "");
+    const known = new Set(logs.flatMap(log => log ?? []).map(nameOf));
+    return tests.some(line => line.startsWith("passed  ") && !known.has(nameOf(line))) || logs.flatMap(log => namelessIn(log ?? [])).some(step => logs.every(log => !log || namelessIn(log).includes(step)) && isGreenWithoutNames(tests, step));
   };
   const ended = new Map();
   return {

@@ -861,6 +861,16 @@ test("one break counts once, and it is over once the test passed on the same com
   course(undefined, [[a, true, [...PART, ...of("skipped")]], [b, true, [...PART, ...GOOD]], [c, true, PART]]);
   // Also of two that are not the first of their break: this one passed in the first, and can have failed in the second and in the last.
   course(NAMELESS, [[a, true, [...PART, ...GOOD]], [b, true, PART], [c, true, [...PART, ...GOOD]], [end, true, PART]]);
+  // One can have passed in between without a name, if that step lacks names in both. What always lacks names ends nothing.
+  const GAP = "1 of 2 named  Contracts", SAFARI = "3 of 5 named  Browser: test:panel";
+  course(NAMELESS, [[a, true, PART], [b, true, ["FAIL  Format", GAP]], [c, true, PART]]);
+  course(NAMELESS, [[a, true, ["FAIL  Kind: deployment"]], [b, true, ["FAIL  Format", "pass  Kind: deployment"]], [c, true, ["FAIL  Kind: deployment"]]]);
+  course(undefined, [a, b, c].map(at => [at, true, [...PART, SAFARI]]));
+  course(undefined, [[a, true, PART], [b, true, ["FAIL  Format", GAP]], [c, true, ["FAIL  Kind: deployment"]]]);
+  course(TWICE, [[a, true, RED], [b, true, ["FAIL  Format", "1 of 2 named  Rust: the tests"]], [c, true, RED]]);
+  course(undefined, [[a, true, RED], [b, true, ["FAIL  Format", GAP]], [c, true, RED]]);
+  // A page test that only moved is the same one.
+  course(undefined, [a, b, c].map((at, nth) => [at, true, [...PART, page("quiet").replace("failed", "passed").replace(":2:1", `:${nth + 2}:1`)]]));
   // What such a run names as failed counts by itself.
   course(undefined, [[a, true, [...PART, ...RED]], [b, true, [...PART, ...RED]]]);
   const on = (is, screen) => page("loud", screen).replace("failed", is);

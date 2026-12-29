@@ -187,8 +187,8 @@ test("a red step without all of its names may hide one, and one that plays no te
 
 test("a red log hides nothing of a test that it names, and one of the page needs a line for each of its screens", () => {
   const one = { file: "web/tests/browser/a.spec.ts", name: "a › b", step: "Browser: test:browser", project: "phone" }, line = (is, screen, file = "a") => `${is}  Browser: test:browser  [${screen}] › tests/browser/${file}.spec.ts:2:1 › a › b`;
-  for (const is of ["passed", "skipped", "failed"]) assert.equal(isNamed([line("passed", "phone"), line(is, "desktop")], one), true, is);
-  for (const lines of [[line("passed", "phone")], [line("passed", "desktop")], [line("passed", "phone"), line("not tried", "desktop")], []]) assert.equal(isNamed(lines, one), false, String(lines));
+  for (const is of ["passed", "skipped", "failed", "not tried"]) assert.equal(isNamed([line("passed", "phone"), line(is, "desktop")], one), true, is);
+  for (const lines of [[line("passed", "phone")], [line("passed", "desktop")], []]) assert.equal(isNamed(lines, one), false, String(lines));
   // Safari's engine plays one file of them too, in another step, and nobody reads its lines.
   const artifacts = [line("passed", "phone", "artifacts"), line("passed", "desktop", "artifacts")], its = { ...one, file: "web/tests/browser/artifacts.spec.ts" };
   assert.deepEqual([isNamed(artifacts, its), isNamed([...artifacts, "1 of 2 named  Browser: test:panel"], its), isNamed([...artifacts, "FAIL  Browser: test:panel --grep @mac"], its)], [true, false, false]);
@@ -196,7 +196,8 @@ test("a red log hides nothing of a test that it names, and one of the page needs
   // A panel has other screens.
   assert.equal(isNamed(["passed  Browser: test:panel  [chrome] › tests/panel/a.spec.ts:2:1 › a › b"], { ...one, file: "web/tests/panel/a.spec.ts", step: "Browser: test:panel", project: "chrome" }), false);
   const rust = { file: "journeys/one-tap.rs", program: "one-tap", name: "it_works", step: "Rust: the tests" };
-  assert.deepEqual(["passed", "failed", "not tried"].map(is => isNamed([`${is}  Rust: the tests  one-tap it_works`], rust)), [true, true, false]);
+  assert.deepEqual(["passed", "failed", "not tried"].map(is => isNamed([`${is}  Rust: the tests  one-tap it_works`], rust)), [true, true, true]);
+  assert.equal(isNamed(["passed  Rust: the tests  one-tap it_does_not"], rust), false);
   // What plays on one screen only is what the page's own settings say.
   const phone = /\{ name: "phone",[^]*?\n {4}\{|\{ name: "phone",[^]*?\n {2}\]/.exec(readFileSync(new URL("../web/playwright.config.ts", import.meta.url), "utf8"))[0];
   assert.deepEqual([/testIgnore: (.+?),/.exec(phone)[1], /grepInvert: \/(.+?)\/ /.exec(phone)[1]], ['"notices.spec.ts"', "a change during the tap \\(keyboard\\)"]);
