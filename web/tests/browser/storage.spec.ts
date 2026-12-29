@@ -1,3 +1,4 @@
+// Guards tap, data: a yes clears only what was on the screen, and the page never says that something went that is still there
 import { audit, expect, test, type Orchard } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 

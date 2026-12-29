@@ -1,3 +1,4 @@
+// Guards tap, data: one tap clears what a command brings back, and leaves what the owner put there
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "./orchard.ts";
