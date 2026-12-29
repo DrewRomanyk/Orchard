@@ -181,6 +181,7 @@ Until then, start no older program with this data, also not one that still reads
 - the rules for what happens without asking you, and who accepts a result
 - a Lead that starts by itself
 - accounts that start work by themselves, and their budget
+- what follows when the limit of an account is reached
 - people whose comments go to an agent
 - kinds, with what you set differently there, and plugins with their accounts
 - connected tools: connect each of them again

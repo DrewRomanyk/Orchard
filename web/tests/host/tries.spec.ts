@@ -124,3 +124,26 @@ test("the task asks for a decision only once the checks of its result have ended
   await expect(asked).toContainText("The result of Implement waits for your decision", PLAYED);
   await expect(asked).not.toContainText("Nothing needs you now.");
 });
+
+test("after a limit it goes on by itself only as the owner chose, and they can be asked instead", async ({ page, orchard }) => {
+  await toApprove(page, orchard, ["\ncall get_brief {}\nlimit 7200\n", handsIn("right")]);
+  const task = page.url();
+  await page.goto(`${orchard.url}#/accounts`);
+  const what = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Stand-in", exact: true }) }).getByRole("region", { name: "When its limit is reached" });
+  await expect(what).toContainText("Waits until the reset, then asks you.");
+  await what.getByRole("button", { name: /^Change what follows/ }).click();
+  await what.getByRole("radio", { name: /^Go on by itself at the reset/ }).check();
+  await what.getByRole("button", { name: "Let it go on by itself" }).click();
+  await expect(what).toContainText("Goes on by itself at the reset");
+
+  await page.goto(task);
+  await approve(page).click();
+  const next = page.getByRole("region", { name: "Continue Implement" });
+  await expect(next.getByRole("heading")).toHaveText(/^Goes on at .*\d.* with .*Stand-in, which costs nothing$/, PLAYED);
+  await next.getByRole("button", { name: "Ask me instead" }).click();
+  await expect(next).toContainText("Orchard asks you, because you wanted that.");
+  await expect(dock(page).getByRole("button", { name: /with Stand-in$/ })).toBeVisible();
+  // The choice is for the next time, and only this run asks.
+  await page.goto(`${orchard.url}#/accounts`);
+  await expect(what).toContainText("Goes on by itself at the reset");
+});
