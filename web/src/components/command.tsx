@@ -99,7 +99,7 @@ export function CommandDialog({ open, onOpenChange, description, finalFocus, onP
 const byFinger = () => matchMedia("(pointer: coarse)").matches;
 /**
  * Rows that came or moved by themselves take no tap for so long, in milliseconds. A finger can have been on its way to something else.
- * Nor does the row take Enter that is marked by a key from before it came: nobody has read it yet.
+ * Nor does a row take Enter that a key from before it came has marked: nobody has read it yet.
  */
 const SETTLES = 500;
 /** Nobody aims at anything in a menu that has been open for less than this. */
@@ -118,6 +118,7 @@ function Inside({ title, placeholder, groups, empty, onPick, close, decides = fa
   const [missed, miss] = useState(false);
   // An arrow key that comes before the rows is not lost: it marks the first one once they are there.
   const [ahead, setAhead] = useState(false);
+  const blind = useRef(false);
   const came = useRef(0);
   useLayoutEffect(() => { if (here) came.current = performance.now(); }, [here]);
   useLayoutEffect(() => {
@@ -132,7 +133,7 @@ function Inside({ title, placeholder, groups, empty, onPick, close, decides = fa
   const pick = (item: Found, taps: number) => {
     // The second tap of a double tap was meant for what stood here before. A key was not.
     if (off && !item.opens || item.off !== undefined || decides && taps > 1) return;
-    const early = decides && (taps > 0 ? list.current?.dataset["moved"] !== undefined : ahead && performance.now() - came.current < SETTLES);
+    const early = decides && (taps > 0 ? list.current?.dataset["moved"] !== undefined : blind.current && performance.now() - came.current < SETTLES);
     miss(early);
     if (!early) onPick(item);
   };
@@ -150,7 +151,11 @@ function Inside({ title, placeholder, groups, empty, onPick, close, decides = fa
     <Autocomplete.Root
       items={items} mode="none" value={query} inline open autoHighlight={decides && !ahead ? true : "always"} keepHighlight
       // Picking a row would write its name here.
-      onValueChange={(next, { reason }) => { if (reason !== "item-press") setQuery(next); }}
+      onValueChange={(next, { reason }) => {
+        if (reason === "item-press") return;
+        if (!here) blind.current = true;
+        setQuery(next);
+      }}
       itemToStringValue={(item: Found) => item.label}
     >
       <div className="flex shrink-0 items-center gap-2.5 border-b border-border pr-2 pl-3.5">
@@ -162,9 +167,12 @@ function Inside({ title, placeholder, groups, empty, onPick, close, decides = fa
           aria-label={title}
           placeholder={placeholder}
           onKeyDown={(event) => {
-            if (!here && event.key === "ArrowDown") setAhead(true);
-            // Enter that is still held down was meant for what opened this.
-            if (decides && event.key === "Enter" && event.repeat) { event.preventDefault(); event.preventBaseUIHandler(); }
+            if (!here && event.key === "ArrowDown") {
+              setAhead(true);
+              blind.current = true;
+            }
+            // Enter that is still held down was meant for what opened this. In an empty field a space takes the row as well.
+            if (decides && event.repeat && (event.key === "Enter" || event.key === " " && query === "")) { event.preventDefault(); event.preventBaseUIHandler(); }
           }}
           className={cn("w-full border-0 bg-transparent p-0 outline-none placeholder:text-muted-foreground touch:text-field", decides ? "min-h-9 text-base touch:min-h-touch" : "min-h-11 text-lg")}
         />
