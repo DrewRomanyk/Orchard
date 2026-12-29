@@ -348,6 +348,41 @@ impl Orchard {
         Ok(())
     }
 
+    /// Why this does not start as soon as the owner lets it, from what is known already and in the order
+    /// of the start itself. Nobody is asked.
+    pub(super) async fn why_not_right_then(
+        &self,
+        one: &ToStart,
+        account: &AccountView,
+    ) -> Reply<Option<String>> {
+        if let Err(why) = may_use(one, account) {
+            return Ok(Some(why.message));
+        }
+        let why = self.why_no_agent(account, &one.asks, false).await?;
+        match why.or_else(|| self.why_not_as_approved(one, account)) {
+            None if !one.answers => self.known_to_be_kept(account).await,
+            why => Ok(why),
+        }
+    }
+
+    /// The same about the account and its tool alone. `counts` is false if it starts however little of the
+    /// limit is left.
+    pub(super) async fn why_no_agent(
+        &self,
+        account: &AccountView,
+        asks: &store::Asks,
+        counts: bool,
+    ) -> Reply<Option<String>> {
+        let why = match self.is_known_to_have(account, asks).await {
+            Ok(()) => self.why_not_start(&account.id),
+            Err(why) => Some(why.message),
+        };
+        match why {
+            None if counts => self.known_to_be_kept(account).await,
+            why => Ok(why),
+        }
+    }
+
     /// The store ends an approval at the start if it was for somebody else, or for other settings of
     /// an account that is paid by use. This says so before.
     pub(super) fn why_not_as_approved(

@@ -375,6 +375,17 @@ export type AllowReader = {
   name: string,
 };
 
+/** What allowing an account without a limit would let start now. Empty if its budget holds nothing. */
+export type Allowing = {
+  /** Approved before to start by itself. */
+  starts: Array<StartsThen>,
+  /**
+   * Without an approval, because the news came that its agent waited for, and work may start by
+   * itself on this account.
+   */
+  goesOn: Array<GoesOnThen>,
+};
+
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
 export type Answer = {
   requestId: string,
@@ -4655,6 +4666,8 @@ export type SetBudget = {
   budget: BudgetChoice,
   /** The setting on screen before the change. */
   was: Budget,
+  /** `Allowing.starts` on screen. Absent, nothing may start with it. */
+  starts?: Array<SeenStart>,
 };
 
 export type SetFavorite = {
@@ -5918,6 +5931,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AgentStep: { does: "AgentDoes", state: "AgentStepState", edits: "AgentEdit", plan: "AgentTodo" },
   AgentStepState: ["running", "done", "failed"],
   AgentTodo: { state: "AgentStepState" },
+  Allowing: { starts: "StartsThen", goesOn: "GoesOnThen" },
   Answer: { continues: "Continues", more: "MoreAnswer" },
   AnswerKind: ["decision", "interpretation"],
   Answered: { kind: "AnswerKind" },
@@ -6124,7 +6138,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SetAccepts: { phases: "AcceptBy", was: "SeenSetting" },
   SetAgent: { agent: "Agent", was: "Agent" },
   SetAtLimit: { then: "ThenAtLimit" },
-  SetBudget: { budget: "BudgetChoice", was: "Budget" },
+  SetBudget: { budget: "BudgetChoice", was: "Budget", starts: "SeenStart" },
   SetHowToTry: { howToTry: "HowToTry", was: "HowToTry" },
   SetIdentity: { identity: "ProjectIdentity", was: "ProjectIdentity" },
   SetLead: { was: "LeadShown", asks: "Asks" },

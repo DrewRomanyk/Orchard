@@ -830,6 +830,13 @@ fn nothing_new_starts_by_itself_below_what_the_owner_keeps() {
     let on = format!("/api/projects/{project}/go-on");
     orchard.tap(&on, &json!({ "pause": 1, "starts": starts }));
 
+    // So does the list beside the tap that allows the account.
+    place.sql("UPDATE accounts SET budget='spent'");
+    let shown = orchard.get("/api/accounts/stand-in/budget")["starts"].clone();
+    assert_eq!(shown[0]["phaseId"], first["phaseId"], "{shown}");
+    assert!(text(&shown[0]["detail"]).starts_with(says), "{shown}");
+    place.sql("UPDATE accounts SET budget='no_limit'");
+
     // Nobody knows it, and that is no yes.
     std::fs::remove_file(place.scripts().join("left")).unwrap();
     new_task(&orchard, &project, "Wakes it");
