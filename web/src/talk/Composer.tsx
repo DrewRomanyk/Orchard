@@ -25,7 +25,7 @@ import { useWays } from "./Ways.tsx";
 // Where the owner writes to an agent. The Lead of a project and the agent of a thread go by the same rules, so there is
 // one piece of code for both.
 
-/** Whom one can write to. */
+/** Whom one can write to, and by which name. */
 export interface Answers extends Partner {
   is: "Lead" | "agent";
   talk: Read<Line[]>;
