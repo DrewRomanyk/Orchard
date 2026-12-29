@@ -27,8 +27,8 @@ interface Chosen {
 }
 
 const named = ({ id, name, run }: Phase) => ({ id, name, generation: run?.generation ?? 0 });
-/** Only a phase without a worker so far can be let go later. */
-const unstarted = (task: Task) => task.phaseDetails.filter((p) => !p.run).map(named);
+/** Only a phase without a worker so far can be let go later. One that designs is done without any where the owner wrote the design. */
+export const unstarted = (task: Pick<Task, "phaseDetails">) => task.phaseDetails.filter((p) => !p.run && p.status !== "done").map(named);
 /** With the approval of a design, also those that had one, which go on from their save, and those that it can switch on. */
 export const unfinished = (task: Task) => everyStep(task).flatMap((p) => ("after" in p ? [{ id: p.id, name: p.name, generation: p.generation }] : p.status !== "done" ? [named(p)] : []));
 

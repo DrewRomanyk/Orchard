@@ -655,13 +655,15 @@ pub(crate) async fn reached(
     Ok(())
 }
 
-/// How many runs in a row, up to this one, went on after a reset and saved nothing.
+/// How many runs in a row, up to this one, went on after a reset and saved nothing, no design either.
 async fn fruitless(tx: &mut SqliteConnection, worker: &Worker) -> Result<usize> {
     let runs: Vec<(bool, bool)> = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM after_limits b JOIN limit_choices m ON m.number=b.choice
                 WHERE b.space=r.space AND b.phase=r.phase AND b.next=r.generation AND m.step='reset'),
             EXISTS (SELECT 1 FROM saves s WHERE s.space=r.space AND s.phase=r.phase
                 AND s.generation=r.generation)
+            OR EXISTS (SELECT 1 FROM design_versions d WHERE d.space=r.space AND d.phase=r.phase
+                AND d.generation=r.generation)
         FROM runs r WHERE r.space=? AND r.phase=? AND r.generation<=?
         ORDER BY r.generation DESC LIMIT 10",
     )
@@ -754,10 +756,11 @@ async fn read(
             iif(c.step='reset', r.asked_effort, c.effort) AS asked_effort,
             p.redo_after>=a.generation
                 OR a.plan<>coalesce((SELECT version FROM plans v WHERE v.space=p.space AND v.task=p.task), 0)
-                -- The versions of an agent that designs are no other brief for it.
+                -- Its own versions are no other brief for an agent that designs, and another brief is no
+                -- other design for one that builds.
                 OR (SELECT max(n.number) FROM revisions n WHERE n.space=p.space AND n.task=p.task
-                        AND (p.designs=0 OR NOT EXISTS (SELECT 1 FROM design_versions v
-                            WHERE v.space=n.space AND v.task=n.task AND v.revision=n.number)))
+                        AND p.designs<>EXISTS (SELECT 1 FROM approvable v
+                            WHERE v.space=n.space AND v.task=n.task AND v.number=n.number))
                     > (SELECT b.revision FROM step_yeses b WHERE b.space=p.space AND b.phase=p.id
                         ORDER BY b.number DESC LIMIT 1)
                 -- One by the owner's own hand waits for them, and they may want no other one.

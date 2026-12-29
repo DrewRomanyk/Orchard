@@ -164,6 +164,20 @@ pub(crate) async fn advise(
     Ok(())
 }
 
+/// The owner wrote a design themselves, and what an agent recommended with an older one says nothing about it.
+pub(crate) async fn advise_nothing(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<()> {
+    sqlx::query("UPDATE optional_parts SET advice=NULL, why=NULL WHERE space=? AND task=?")
+        .bind(space)
+        .bind(task)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
 /// Whether this is what the newest design recommends already.
 pub(crate) async fn is_advised(
     tx: &mut SqliteConnection,
