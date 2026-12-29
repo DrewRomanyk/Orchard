@@ -34,8 +34,8 @@ class Case(Computer, unittest.TestCase):
         self.furnish(Path(folder.name).resolve(), Server())
         self.addCleanup(lambda: self.server.end())
 
-    def ask(self, call, **more):
-        done = self.run_it("command", json.dumps({"call": call, **more}) + "\n")
+    def ask(self, call, *words, **more):
+        done = self.run_it("command", json.dumps({"call": call, **more}) + "\n", *words)
         self.assertEqual(done.returncode, 0, done.stderr)
         for secret in (*self.secrets, self.server.refresh, *self.server.accesses):
             self.assertNotIn(secret, done.stdout + done.stderr)
@@ -264,6 +264,22 @@ class Accounts(Case):
             said = self.look(run, said["next"])
             lines += said["lines"]
         return [(line["kind"], line["text"]) for line in lines], said
+
+    def takes(self, act):
+        """In seconds. What a computer makes of that is its own matter, so compare it only with another one."""
+        began = time.monotonic()
+        act()
+        return time.monotonic() - began
+
+    def look_on(self, run, after=None):
+        """As Orchard asks: again, until an answer has a line or a gap. One look reads for three seconds, and a slow
+        computer needs several of them for what is too long."""
+        for _ in range(9):
+            now = self.look(run, after)
+            if now["lines"] or now["missing"] != "nothing":
+                return now
+            after = now["next"]
+        self.fail("Nothing new came.")
 
     def read_to_the_end(self, run, after=None):
         """The same for a run that is over. Orchard waits for the last line, too."""
@@ -561,9 +577,12 @@ class Accounts(Case):
 
         def gap_after(place):
             """What comes before the gap is told first, here the command whose output is too long."""
-            before, said = self.read_on(run, place)
-            self.assertIn(before, ([], [("ran", "cat all")]))
-            self.assertEqual((said["state"]["is"], said["missing"]), ("working", "lines"))
+            said = self.look_on(run, place)
+            if said["lines"]:
+                self.assertEqual([(one["kind"], one["text"]) for one in said["lines"]], [("ran", "cat all")])
+                self.assertEqual(said["missing"], "nothing")
+                said = self.look_on(run, said["next"])
+            self.assertEqual((said["state"]["is"], said["lines"], said["missing"]), ("working", [], "lines"))
             return said
 
         # Somebody deleted what Orchard knows, or something is longer than an answer may be.
@@ -574,12 +593,15 @@ class Accounts(Case):
             change()
             self.server.says(self.session, "assistant", "two")
             gap = gap_after(now["next"])
+            # The time of that look can end before anybody knows where it goes on. What is said until then is part of the gap.
+            gap = self.look(run, gap["next"])
+            self.assertEqual((gap["lines"], gap["missing"]), ([], "nothing"))
             self.server.says(self.session, "assistant", "three")
             said, now = self.read_on(run, gap["next"])
             self.assertEqual((said, now["missing"]), ([("said", "three")], "nothing"))
         # The newest one is too long as well. Until something follows it, there is no place to go on from.
         self.server.calls(self.session, "shell", "x" * 17 * 1024 * 1024, command="cat all")
-        now = self.look(run, now["next"])
+        now = self.look_on(run, now["next"])
         self.assertEqual((len(now["lines"]), now["state"]["is"], now["missing"]), (1, "working", "nothing"))
         gap_after(now["next"])
 
@@ -649,8 +671,9 @@ class Accounts(Case):
         run = self.begin()
         _, now = self.read_on(run)
         self.server.does(self.session, "error", message="x" * 17 * 1024 * 1024)
-        said = []
-        for _ in range(3):
+        now = self.look_on(run, now["next"])
+        said = [now["missing"]]
+        for _ in range(2):
             now = self.look(run, now["next"])
             said.append(now["missing"])
         self.assertEqual((said, now["state"]["is"]), (["lines", "nothing", "nothing"], "working"))
@@ -740,14 +763,15 @@ class Accounts(Case):
                 self.server.log = None
                 run = self.begin()
                 self.server.log, self.server.stops_after = log, 4
-                # The log has three seconds and any other question eight. All else that a look takes says only how
-                # slow the computer is, so the server measures how long it was waited for.
+                # The log has three seconds and any other question eight, and what lies in the middle tells them
+                # apart. All else that a look takes says only how slow the computer is, so the server measures how
+                # long it was waited for.
                 self.assertEqual(self.look(run)["state"]["is"], "working")
-                self.assertLess(self.server.waited.get(timeout=9), 4)
+                self.assertLess(self.server.waited.get(timeout=9), 5.5)
                 # What Codex may do was changed there, and its end is slow as well.
                 self.session["args"] = ["--yolo"]
                 self.assertIn("Somebody changed", self.look(run)["state"]["end"]["detail"])
-                self.assertLess(self.server.waited.get(timeout=9), 4)
+                self.assertLess(self.server.waited.get(timeout=9), 5.5)
                 self.assertTrue(self.session["halted"])
                 self.server.log, self.server.stops_after = None, 0
                 self.assertEqual(self.read_to_the_end(run)[1]["missing"], "nothing")
@@ -758,9 +782,14 @@ class Accounts(Case):
             self.server.says(self.session, "assistant", f"Line {n}")
         # As many as the plugin asks for at first would never come in time.
         self.server.log = 0.07
-        lines, now = self.read_on(run)
-        self.assertEqual([text for _, text in lines[1:]], [f"Line {n}" for n in range(80)])
-        self.assertEqual((now["state"]["is"], now["missing"]), ("working", "nothing"))
+        lines, now = [], {"next": None}
+        while len(lines) < 81:
+            now = self.look_on(run, now["next"])
+            self.assertEqual((now["state"]["is"], now["missing"]), ("working", "nothing"))
+            lines += [line["text"] for line in now["lines"]]
+        self.assertEqual(lines[1:], [f"Line {n}" for n in range(80)])
+        now = self.look(run, now["next"])
+        self.assertEqual((now["lines"], now["state"]["is"], now["missing"]), ([], "working", "nothing"))
 
     def test_the_last_line_stays_the_last_one(self):
         run = self.begin()
@@ -842,16 +871,16 @@ class Accounts(Case):
     def test_a_stop_gets_past_a_look_that_waits_for_the_last_items(self):
         run = self.begin()
         self.ends()
-        halted, seen = threading.Event(), []
-        self.server.on_stop = halted.set
-        looks = threading.Thread(target=lambda: seen.append(self.look(run)))
+        seen, notes = [], self.files / "notes.json"
+        # This look waits for five seconds. A stop that has to wait for another call gives up after three, so it only
+        # ends well if it gets past this one, however slow the computer is.
+        looks = threading.Thread(target=lambda: seen.append(
+            self.ask("look", "--settles-within", "5000", **run, after=None, wait=0)))
         looks.start()
-        self.assertTrue(halted.wait(10))
-        time.sleep(0.3)
+        while looks.is_alive() and "ended" not in json.loads(notes.read_text()):
+            time.sleep(0.05)
         self.server.leave(self.host)
-        began = time.monotonic()
         self.assertEqual(self.ask("stop", **run)["left"], "nothing")
-        self.assertLess(time.monotonic() - began, 1.2)
         self.assertEqual(seen, [])
         looks.join()
         self.assertEqual(seen[0]["state"]["end"], {"is": "completed"})
@@ -869,15 +898,17 @@ class Accounts(Case):
         self.server = Server()
 
     def test_a_long_text_that_begins_like_a_sign_in_is_read_at_once(self):
-        run = self.begin()
-        for text in ("eyJ" * 350_000, "eyJ." * 260_000, "eyJ.a" * 200_000, "[exit code: 1]\n\nOmnigent: " * 40_000):
+        def takes(text):
             self.server.sessions.clear()
             run = self.begin()
             self.server.says(self.session, "assistant", text)
             self.server.calls(self.session, "shell", f"{text}\n[exit code: 1]", command="cat")
-            began = time.monotonic()
-            self.assertEqual(self.look(run)["state"]["is"], "working")
-            self.assertLess(time.monotonic() - began, 3)
+            return self.takes(lambda: self.assertEqual(self.look(run)["state"]["is"], "working"))
+
+        # A search that begins anew at each place would take a thousand times as long as one that finds nothing.
+        usual = takes("x" * 1_050_000)
+        for text in ("eyJ" * 350_000, "eyJ." * 260_000, "eyJ.a" * 200_000, "[exit code: 1]\n\nOmnigent: " * 40_000):
+            self.assertLess(takes(text), 8 * usual)
 
     def test_what_the_server_refuses_with_is_hidden_too(self):
         run = self.begin()
@@ -1294,13 +1325,14 @@ class Accounts(Case):
 
     def test_the_end_does_not_wait_longer_if_the_clock_is_set_back(self):
         run = self.begin()
+        # Nothing has ended here, so no wait for the end is a part of it. A look after the end waits for two seconds, and
+        # one that waits longer for at least two more.
+        usual = self.takes(lambda: self.assertEqual(self.look(run)["state"]["is"], "working"))
         self.ends()
         self.server.log = "fails"
         self.look(run)
         self.change_notes(lambda notes: (notes.pop("over"), notes.update(ended=notes["ended"] + 3_600_000)))
-        began = time.monotonic()
-        self.assertEqual(self.look(run)["state"]["end"], {"is": "completed"})
-        self.assertLess(time.monotonic() - began, 4)
+        self.assertLess(self.takes(lambda: self.assertEqual(self.look(run)["state"]["end"], {"is": "completed"})), usual + 3)
         self.server.log = None
         self.assertTrue(self.read_to_the_end(run)[1]["last"])
 
@@ -1465,10 +1497,10 @@ class Accounts(Case):
     def test_no_call_outlasts_the_time_that_orchard_gives_it(self):
         run = self.begin()
         self.server.takes = 5
-        began = time.monotonic()
         self.assertEqual(self.look(run)["is"], "unseen")
-        # Two answers would take ten seconds, and Orchard waits so long for all of it.
-        self.assertLess(time.monotonic() - began, 10)
+        # Two answers would take ten seconds, and Orchard waits so long for all of it. The server measures from the
+        # first question until nobody waits any more, because the start of a program says only how slow the computer is.
+        self.assertLess(self.server.waited.get(timeout=9), 10)
 
     def test_calls_for_two_runs_can_ask_for_an_access_at_once(self):
         node, env = self.start("command")
