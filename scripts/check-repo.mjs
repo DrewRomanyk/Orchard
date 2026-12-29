@@ -101,21 +101,6 @@ function checkDocs() {
   }
 }
 
-// No plugin can import from another, because the owner agrees to the files of one folder. So a part
-// that two need is a copy between two marks, and it has to stay one.
-function checkCopies() {
-  const list = ["ls-files", "--cached", "--others", "--exclude-standard", "runners/*.mjs"];
-  for (const path of execFileSync("git", list, { encoding: "utf8" }).split("\n").filter(p => p && existsSync(p))) {
-    const [, ...parts] = read(path).split(/^\/\/ The same as /m);
-    for (const part of parts) {
-      const [, from, copy] = /^(\S+), from here\n([\s\S]+?)^\/\/ to here$/m.exec(part) ?? [];
-      assert(copy, path + " has a copy without its two marks");
-      const first = posix.join(posix.dirname(path), from);
-      assert(read(first).includes(copy), `${path} no longer has the same as ${first}. Repair both.`);
-    }
-  }
-}
-
 // Inside Orchard only a part of the tests can run. The owner reads there which ones, so every
 // one of them has to be named, as run or as left out.
 function checkInside() {
@@ -175,8 +160,6 @@ function checkChoice() {
     [["scripts/callers.mjs"], [], ["callers"], []],
     [["scripts/merge.test.mjs"], [], ["join"], []],
     [["scripts/tidy.test.mjs"], [], ["tidy"], []],
-    [["runners/t3-code/t3.mjs"], [], ["contracts", "runners"], []],
-    [["runners/omnigent/inside.sh"], [], ["contracts", "runners"], []],
     [["packs/orchard/skills/project-lead/SKILL.md"], some("host", "packs"), ["contracts", "pack"]],
     [["kinds/jira-ticket/words.mjs"], some("host", "packs"), ["contracts", "web"], EVERY_SPEC, ["jira-ticket"]],
     [["kinds/pull-request/README.md", "kinds/jira-ticket/cases/find.json"], some("host", "packs"), ["contracts", "web"], EVERY_SPEC, ["jira-ticket", "pull-request"]],
@@ -186,11 +169,11 @@ function checkChoice() {
     [["web/src/text/inert.ts"], [], ["page", "web"], EVERY_SPEC],
     [["web/src/api/generated.ts"], [], ["page", "web"], EVERY_SPEC],
     ...["Cargo.lock", "mise.toml", "scripts/check.mjs", "web/package.json", "new/thing.txt"]
-      .map(file => [["README.md", file], all, ["callers", "contracts", "join", "killed", "pack", "page", "runners", "tidy", "web"], EVERY_SPEC, EVERY_KIND]),
+      .map(file => [["README.md", file], all, ["callers", "contracts", "join", "killed", "pack", "page", "tidy", "web"], EVERY_SPEC, EVERY_KIND]),
   ]) {
     const need = whatToCheck(files, uses);
     assert.deepEqual(need.rust, rust, files.join());
-    assert.deepEqual(["callers", "contracts", "join", "killed", "pack", "page", "runners", "tidy", "web"].filter(name => need[name]), others, files.join());
+    assert.deepEqual(["callers", "contracts", "join", "killed", "pack", "page", "tidy", "web"].filter(name => need[name]), others, files.join());
     assert.deepEqual(need.kinds, kinds.toSorted(), files.join());
     if (specs) assert.deepEqual(need.browser, specs.toSorted(), files.join());
   }
@@ -242,7 +225,7 @@ function checkMarks() {
   // Whoever changes these has to try it on a Mac.
   const why = (...files) => whatToCheck(files, {}, undefined, file => needsAMac(root, packages, file)).mac;
   const mac = ["crates/runner/src/sandbox/mac.rs", "crates/runner/src/group.rs", "crates/host/src/data.rs", "journeys/run-through-a-plugin.rs",
-    "runners/t3-code/leftovers.mjs", "extensions/run-checks/main.mjs", "web/playwright.panel.config.ts"];
+    "extensions/run-checks/main.mjs", "web/playwright.panel.config.ts"];
   assert.deepEqual(why(...mac, "crates/runner/src/sandbox/linux.rs", "crates/runner/tests/way_in.rs", "crates/core/src/lib.rs", "README.md"), mac);
   assert.deepEqual(why("Cargo.lock"), ["Cargo.lock"]);
 }
@@ -308,6 +291,5 @@ checkGuards();
 checkCommands();
 checkBoundaries();
 checkDocs();
-checkCopies();
 checkInside();
 console.log("Workspace boundaries, context shims and local documentation links checked");
