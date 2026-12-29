@@ -223,8 +223,8 @@ function checkChoice() {
   // A page that code reads in another way has tests too. Without them its change would be green without a single one.
   const pages = [];
   for (const file of execFileSync("git", ["ls-files", "*.rs", "*.ts", "*.tsx", "*.mjs", "*.py"], { encoding: "utf8" }).split("\n").filter(file => file && existsSync(file))) {
-    // Orchard's scripts name pages for other reasons too.
-    const names = file.startsWith("scripts/") ? /\.\.\/(docs\/[\w./-]+)["'`]/g : /(?:["'`]|\.\.\/)(docs\/[\w./-]+)["'`]/g;
+    // Orchard's scripts name pages for other reasons too, and a comment does it in backticks.
+    const names = file.startsWith("scripts/") ? /\.\.\/(docs\/[\w./-]+)["'`]/g : /(?:["']|\.\.\/)(docs\/[\w./-]+)["'`]/g;
     for (const [, page] of read(file).matchAll(names)) {
       if (!existsSync(page)) continue;
       pages.push(page);
