@@ -823,9 +823,15 @@ async fn on_the_lighter_model_an_interrupt_goes_by_the_limit_of_that_model() -> 
     (desk.store.end_run(&there.worker, Ending::Stopped, "", None)).await?;
     desk.store.confirm_stopped(&there.worker).await?;
     desk.store.set_aside(&there.worker, None).await?;
-    let heavy = desk.starts_as(&task, "drew").await?;
-    talks(&desk, &heavy, "drew").await?;
-    assert_eq!(told(&desk, &heavy, "drew").await?, Refusal::AtLimit.into());
+    let heavy = done(desk.start(&task, 0).await?);
+    desk.store.runs_for(&heavy.worker, "drew").await?;
+    talks(&desk, &heavy.worker, "drew").await?;
+    assert_eq!(
+        told(&desk, &heavy.worker, "drew").await?,
+        Refusal::AtLimit.into()
+    );
+    desk.finish(&heavy).await?;
+    assert!(!limited().await?, "the first model works again");
 
     // It finds the limit of its model with its last words, and nobody tries that again.
     let ((_, itself), (_, later), (_, other)) = (
