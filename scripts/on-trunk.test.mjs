@@ -3,7 +3,7 @@
 // What on-trunk.mjs plays and what it makes of it, with a repository of its own and stand-ins for GitHub, the lock and the tests.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
@@ -170,7 +170,7 @@ function inside(use) {
     git("config", "user.name", "Somebody");
     git("config", "user.email", "somebody@example.test");
     git("remote", "add", "origin", join(root, "origin"));
-    for (const name of ["on-trunk.mjs", "from-here.mjs", "what-ran.mjs", "strict.mjs", "guards.mjs", "quick.mjs", "first-wrong.mjs", "chance.mjs", "rust-files.mjs", "trunk.mjs"]) copyFileSync(fileURLToPath(new URL(name, import.meta.url)), (mkdirSync(join(repo, "scripts"), { recursive: true }), join(repo, "scripts", name)));
+    cpSync(dirname(fileURLToPath(import.meta.url)), join(repo, "scripts"), { recursive: true, filter: from => statSync(from).isDirectory() || /\.(mjs|json)$/.test(from) && !from.endsWith(".test.mjs") });
     // So that these tests hold whatever the real one is called.
     write(join(repo, "scripts/trunk.mjs"), readFileSync(join(repo, "scripts/trunk.mjs"), "utf8").replace(/TRUNK = "\w+"/, 'TRUNK = "trunk"'));
     write(join(repo, RUST.file), "");
