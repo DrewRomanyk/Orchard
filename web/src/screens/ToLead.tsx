@@ -5,6 +5,7 @@ import type { Agent, BeginWithLead, Begun, LeadMessage, Project, WriteToLead } f
 import { Button } from "../components/button.tsx";
 import { DRAFT_GONE, DraftChip, Composer, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, putAway, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
 import { isWaiting } from "../talk/steps.ts";
+import { wayOf } from "../talk/Ways.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
@@ -72,10 +73,14 @@ export function useChosenLead(key: string): { accountId: string | undefined; new
 
 /** Adds the owner's words for one thing to those for another, with what they chose there. Nothing that stands there is lost. */
 export function moveWords(host: ReturnType<typeof useHost>, from: string, to: string): void {
-  addWords(host, to, host.draft<string>(from) ?? "");
-  const start = host.draft<Start>(startOf(from));
-  if (start && !host.draft<Start>(startOf(to))) host.setDraft(startOf(to), start);
-  for (const one of [from, startOf(from)]) host.setDraft(one, undefined);
+  const words = host.draft<string>(from) ?? "";
+  addWords(host, to, words);
+  // What happens with words was chosen for them. Without any there is nothing to choose.
+  for (const chosen of words.trim() ? [startOf, wayOf] : [startOf]) {
+    const one = host.draft(chosen(from));
+    if (one && !host.draft(chosen(to))) host.setDraft(chosen(to), one);
+  }
+  for (const one of [from, startOf(from), wayOf(from)]) host.setDraft(one, undefined);
 }
 export function addWords(host: ReturnType<typeof useHost>, to: string, words: string): void {
   const there = host.draft<string>(to) ?? "";
@@ -226,7 +231,7 @@ function useLeftOver(project: Project | undefined, { key, told, tell }: Written,
     again: requestId === undefined ? undefined : () => {
       host.recall(at, sent, requestId);
       void change.send<LeadMessage[], WriteToLead>(to, sent, {
-        say: "Your words are with the project", at, refused: () => tell(undefined), done,
+        say: "Your words are with the project", at, again: true, refused: () => tell(undefined), done,
         next: (now) => next(id!, madeFor(now.findLast((one) => one.from === "owner" && one.n > sent.newest && one.text === sent.text))),
       });
     },
@@ -309,6 +314,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
       // Whatever became of the page, nothing of this is left to send.
       done: () => gone(host, key, sent),
       refused: () => tell(undefined),
+      again: tapped !== undefined,
       next: ({ projectId, initiativeId }) => next(projectId, initiativeId),
     });
   };

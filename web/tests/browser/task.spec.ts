@@ -74,8 +74,11 @@ test("what a worker asks stands there word for word, and a long block of code wh
   const [request, task] = orchard.mock.request(orchard.mock.world.tasks.flatMap((t) => t.requests).find((r) => r.state === "open" && r.with === "owner")!.id);
   delete request.original;
   request.situation = "I would delete build/*, dist/* and src/**, lib/**.\n- **not** `keep`";
+  // With other quote signs it would be another command.
+  request.requestedScope = 'Run sh -c "rm -rf $OUT/cache" once';
   await orchard.open(`tasks/${task.id}`);
   await expect(page.getByRole("group", { name: /asks$/ }).getByText(request.situation)).toBeVisible();
+  await expect(page.getByRole("group", { name: /asks$/ })).toContainText(`Asks to be allowed: “${request.requestedScope}”`);
   // Whose words these are stands there for the eye too.
   await expect(page.getByText("The worker asks", { exact: true })).toBeVisible();
 
@@ -796,7 +799,27 @@ test("one sees which changes are shown, those saved or those set aside", async (
   await expect(aside).toHaveAttribute("aria-current", "true");
   await expect(saved).not.toHaveAttribute("aria-current");
   await expect(beside(page, "Changes")).toContainText("Unfinished edits");
+  await expect(beside(page, "Changes")).toContainText("the next worker does not get them");
   await audit(page);
+});
+
+test("what an interrupted worker had not saved is never called lost, because its agent goes on with it", async ({ page, orchard }) => {
+  const phase = orchard.mock.world.tasks.find(({ id }) => id === "t-drafts")!.phaseDetails.find(({ run }) => run?.setAside)!;
+  phase.run!.interrupted = { goesOn: true };
+  phase.run!.setAside!.goesAlong = true;
+  await orchard.open("tasks/t-drafts?show=changes");
+  await page.getByRole("link", { name: "Set aside from worker 1" }).click();
+  const changes = beside(page, "Changes");
+  await expect(changes).toContainText("The same agent goes on with the edits of worker 1 as soon as its end is confirmed.");
+  await expect(changes).not.toContainText("does not get them");
+  orchard.mock.nextIn(phase.id);
+  await expect(changes).toContainText("They may be half done. Worker 2 went on with the edits of worker 1.");
+  await expect(changes).not.toContainText("does not get them");
+  // A step that only reads goes on too, but without them.
+  const before = phase.history[0]!;
+  before.setAside = { ref: before.setAside!.ref, files: 1 };
+  orchard.mock.changed(["t-drafts"]);
+  await expect(changes).toContainText("the next worker does not get them");
 });
 
 test("a question asks for the owner only while it is open and with them", async ({ page, orchard }) => {

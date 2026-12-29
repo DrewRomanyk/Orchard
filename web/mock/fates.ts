@@ -1,4 +1,4 @@
-import type { Cannot, ChangeWords, Fate, Refusal } from "../src/api/types.ts";
+import type { Cannot, ChangeWords, Fate, Refusal, Run } from "../src/api/types.ts";
 
 // What becomes of the owner's words to an agent, by the rules and in the words of `own_words.rs`.
 
@@ -6,8 +6,22 @@ interface Told { text: string; fate?: Fate; state?: string }
 
 export const CANNOT: Cannot = {
   steer: "The way Orchard runs this tool today, it takes no words while it works.",
-  interrupt: "Orchard cannot do this yet. You can stop the agent and then write.",
 };
+export const CANNOT_GO_ON: Cannot = { ...CANNOT, interrupt: "Orchard cannot let this tool go on in the same thread yet. You can stop the agent and then write." };
+
+/** What becomes of a run that the owner interrupted, as in `interrupts.rs`. */
+export const interrupts = (run: Run): void => {
+  Object.assign(run, { endedAt: new Date().toISOString(), ending: "stopped", detail: "You interrupted it.", interrupted: { goesOn: true } });
+  delete run.lastSign;
+};
+/** True if it was only still about to go on. */
+export const goesNotOn = (run: Run | undefined, why: string): boolean => {
+  if (!run?.interrupted?.goesOn) return false;
+  run.interrupted = { goesOn: false, why };
+  delete run.setAside?.goesAlong;
+  return true;
+};
+export const SAME = "The same agent goes on.";
 
 /** A thread `begins` with its first message, which can be changed and not taken back. */
 export const waits = (begins = false): Fate => ({ state: "waits", mayChange: true, mayTakeBack: !begins });

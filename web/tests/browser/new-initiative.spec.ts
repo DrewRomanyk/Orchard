@@ -263,6 +263,72 @@ test("without the Lead and with another name of the initiative the very same tap
   expect(made(orchard, "Quiet nights")).toHaveLength(1);
 });
 
+/** The session ends right before the next tap, and the page only hears it from the answer to that. */
+const endsBeforeTheTap = async (page: Page, { mock }: Orchard) => {
+  let heard = () => {}, ended = false;
+  const answered = new Promise<void>((go) => { heard = go; });
+  await page.route("**/api/session", async (route) => { if (ended) await answered; await route.fallback(); });
+  await page.route(/\/lead\/messages$|\/beginnings$/, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    ended = true;
+    mock.endSessions();
+    const answer = await route.fetch();
+    expect(answer.status()).toBe(401);
+    await route.fulfill({ response: answer });
+    heard();
+  });
+  return async () => {
+    await expect(page.getByLabel("One-time code")).toBeVisible();
+    await page.unrouteAll();
+    await page.getByLabel("One-time code").fill(mock.code);
+    await page.getByRole("button", { name: "Sign in" }).click();
+  };
+};
+for (const [what, project, before, after] of [
+  ["to a Lead", "prj-orchard", () => {}, () => {}],
+  ["to a Lead that has gone since", "prj-pack", () => {}, (mock: Orchard["mock"]) => { delete mock.project("prj-pack").lead; }],
+  ["that makes a Lead", "prj-pack", (mock: Orchard["mock"]) => { delete mock.project("prj-pack").lead; mock.world.leadTalk.delete("prj-pack"); }, () => {}],
+] as const) test(`a lost tap ${what} makes one initiative, also if the session has ended when it goes out again`, async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const unknown = page.getByText("It is not known whether this arrived.");
+  before(mock);
+  await orchard.open(`projects/${project}/new-initiative`);
+  await wish(page).fill("Calm nights");
+  if (what === "that makes a Lead") await takes(page, /^Codex/);
+  mock.loseAnswers = mock.loseNews = true;
+  await send(page).click();
+  await expect(unknown).toBeVisible();
+  after(mock);
+  // With another name the page does not know it again by itself.
+  mock.world.leadTalk.get(project)!.at(-1)!.initiative!.name = made(orchard, "Calm nights")[0]!.name = "Quiet nights";
+  mock.loseAnswers = mock.loseNews = false;
+  const signIn = await endsBeforeTheTap(page, orchard);
+  await send(page).click();
+  await signIn();
+  // Nobody looked at it, so nothing is known now that was not known before.
+  await expect(unknown).toBeVisible();
+  await expect(wish(page)).toHaveValue("Calm nights");
+  await expect(wish(page)).toBeDisabled();
+  await send(page).click();
+  await there(page, "Calm nights", "Quiet nights");
+  expect(made(orchard, "Calm nights")).toEqual([]);
+  expect(made(orchard, "Quiet nights")).toHaveLength(1);
+});
+
+test("a first tap that meets an ended session did not happen, so its words are free again", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/new-initiative");
+  await wish(page).fill("Calm nights");
+  const signIn = await endsBeforeTheTap(page, orchard);
+  await send(page).click();
+  await signIn();
+  await expect(wish(page)).toBeEnabled();
+  await expect(wish(page)).toHaveValue("Calm nights");
+  await expect(page.getByText("It is not known whether this arrived.")).toHaveCount(0);
+  await send(page).click();
+  await there(page, "Calm nights", "Calm nights");
+  expect(made(orchard, "Calm nights")).toHaveLength(1);
+});
+
 test("a lost tap that did not arrive gives the words back once a project without its Lead refuses it", async ({ page, orchard }) => {
   await page.route("**/lead/messages", (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
   await losesItsLead(page, orchard);
@@ -406,4 +472,17 @@ test("a Lead at work gets the words later, and the initiative is there at once",
   await there(page, "Calm nights", "Calm nights");
   expect(taps(orchard)).toEqual([{ path: TO_LEAD, body: expect.objectContaining({ working: true, generation: 7 }) }]);
   expect(lead.run.generation).toBe(7);
+});
+
+test("the words for a new initiative can interrupt the Lead at work, and the same tap makes it", async ({ page, orchard }) => {
+  const lead = orchard.mock.project("prj-orchard").lead!;
+  expect(lead.status).toBe("working");
+  await orchard.open("projects/prj-orchard/new-initiative");
+  await wish(page).fill("Calm nights");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await send(page).click();
+  await there(page, "Calm nights", "Calm nights");
+  await expect(page.getByText("You interrupted it. It goes on with your words as soon as its end is confirmed.")).toBeVisible();
+  expect(taps(orchard)).toEqual([{ path: TO_LEAD, body: expect.objectContaining({ interrupt: true, text: "Calm nights", newInitiative: { name: "Calm nights", goal: "Calm nights", reachedWhen: "" } }) }]);
+  expect(made(orchard, "Calm nights")).toHaveLength(1);
 });

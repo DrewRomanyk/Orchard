@@ -1458,9 +1458,20 @@ sent! {
         /// edits are not kept yet. Until then its log can still grow, so nobody has read all of it,
         /// and no other one can follow.
         closing: bool,
+        /// Present if the owner interrupted it and nothing goes on because of that yet.
+        interrupted: Interrupted,
         /// Those that the tool or a plugin named, in that order. None if a plugin named none. Absent
         /// if Orchard looked after the run itself, and the tool named none.
         models: Vec<Model>,
+    }
+
+    /// The owner's words stand among the others in any case, and the next run gets them.
+    struct Interrupted {
+        /// The same agent goes on with them by itself, as soon as the end of this run is certain.
+        goes_on: bool,
+        ;
+        /// One sentence, once nothing goes on because of it: why.
+        why: String,
     }
 
     struct Model {
@@ -1471,7 +1482,17 @@ sent! {
 
     struct ChosenBefore { account_id: Id, asks: Asks, }
 
-    struct SetAside { #[serde(rename = "ref")] reference: String, files: i64, }
+    struct SetAside {
+        #[serde(rename = "ref")]
+        reference: String,
+        files: i64,
+        ;
+        /// True while its agent is about to go on after an interrupt, and with these edits.
+        goes_along: bool,
+        /// The worker that began with these edits, because its agent went on after the owner interrupted
+        /// this one. Without this and `goesAlong` no other worker gets them.
+        taken_by: i64,
+    }
 
     struct WithoutMerge {
         says: String,
@@ -2126,6 +2147,8 @@ sent! {
         limit: UsageLimit,
         /// Absent for one that this Orchard was started without.
         at_limit: LimitChoice,
+        /// Absent as `at_limit` is.
+        keeps: KeepsRest,
         /// The plugin that starts its agents. `reach` is then to be read before each start, and not
         /// as a small note. Only what the owner approved or answered starts by itself.
         plugin: Id,
@@ -2148,6 +2171,16 @@ sent! {
         /// Present if the tool does not say who is signed in. The owner has to read it before
         /// anything starts on it, by a tap or by itself.
         runs_as: String,
+    }
+
+    /// How much of the account's limit the owner keeps for themselves. Below it nothing new starts by itself,
+    /// also not what they approved beforehand. What runs goes on, and their own taps still start something.
+    struct KeepsRest {
+        ;
+        /// Absent if they keep nothing. `SetKeeps` sends it back.
+        percent: u8,
+        /// Why they can keep nothing here, in a sentence.
+        locked: String,
     }
 
     /// What the owner chose for the moment when a run on a task ends at the limit of this account. Without
@@ -2187,7 +2220,9 @@ sent! {
     struct Cannot {
         /// The agent reads them at its next step and goes on with its work.
         steer: String,
-        /// It ends what it does and goes on with them, in the same conversation.
+        ;
+        /// It ends what it does and goes on with them, in the same conversation. Absent if that can be
+        /// done, although the Host can still refuse it for one agent.
         interrupt: String,
     }
 
@@ -2504,6 +2539,15 @@ sent! {
         /// Whom the workflow suggests to accept its result. Absent if that is the owner. It
         /// counts only once the owner chose it for a project.
         accept: SuggestedAccept,
+    }
+
+    /// How many tasks that are not over use a workflow. One that no such task uses is left out.
+    struct WorkflowUse {
+        workflow: Id,
+        tasks: i64,
+        /// So many of them keep another text of it than a new task gets, because it changed since they
+        /// were made. A task never changes its own.
+        earlier: i64,
     }
 
     struct SuggestedAccept {
@@ -3576,6 +3620,9 @@ received! {
         generation: i64,
         working: bool,
         outdates: Option<Id>,
+        /// True if the worker at work ends now and goes on with this first. Refused if it cannot, and then it
+        /// works on and nothing is written down.
+        interrupt: Option<bool>,
     }
 
     /// The owner changes what they wrote to an agent, or takes it back. It starts nothing. Refused from
@@ -3906,6 +3953,8 @@ received! {
         mark: Option<i64>,
         /// As in `AskLead`.
         pause: Option<i64>,
+        /// As in `Note`. Only with a text or a draft, and to a Lead at work.
+        interrupt: Option<bool>,
     }
 
     /// The first words to the Lead of a project that had none on screen, or that the same tap makes.
@@ -4022,6 +4071,8 @@ received! {
         working: bool,
         /// `Thread.newest` on screen.
         newest: i64,
+        /// As in `Note`. Only with a text and to an agent at work.
+        interrupt: Option<bool>,
     }
 
     /// The page showed the thread. It starts nothing and approves nothing.
@@ -4125,6 +4176,14 @@ received! {
         holds: bool,
         /// Absent if the owner wants to be asked.
         then: Option<ThenAtLimit>,
+    }
+
+    struct SetKeeps {
+        request_id: RequestId,
+        /// From 1 to 99. Absent if the owner keeps nothing.
+        percent: Option<u8>,
+        /// `KeepsRest.percent` on screen before the change.
+        was: Option<u8>,
     }
 
     struct ThenAtLimit {

@@ -56,7 +56,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/projects/:id/lead` | `was` `working` | `accountId` `startsItself` `asks` |
 | `POST /api/projects/:id/lead/stop` | `generation` | |
 | `POST /api/projects/:id/lead/refresh` | `generation` `working` `newest` `mark` | |
-| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` `mark` `about` | `text`, `thread` with the last message of it on screen, `draft` of a connected tool, which still has to wait, `initiative` that the wish is for, which has to be an open one of this project, or `newInitiative`, which the same tap makes for it, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
+| `POST /api/projects/:id/lead/messages` | `accountId` `generation` `working` `newest` `mark` `about` | `text`, `thread` with the last message of it on screen, `draft` of a connected tool, which still has to wait, `initiative` that the wish is for, which has to be an open one of this project, or `newInitiative`, which the same tap makes for it, `interrupt`, which only ends an agent that was at work on screen and still is, and `signedIn` and `pause`, which are compared only if the Lead was not at work |
 | `POST /api/beginnings` | `accountId` `signedIn` `pause`, and that a project named by `projectId` has no Lead | `projectId`, or `project` with the name and the folder of a new one. `text` `thread` `draft` `initiative` as above, `newInitiative` and `asks` |
 | `POST /api/projects/:id/lead/messages/change` | `message` `was` | `text` |
 | `POST /api/projects/:id/proposals/accept` | `proposal` `base` `flags` `startsFrom` `usual` `pause` `optional` | `tries`, `leaves` for the tasks left out of the list that is compared already, and `starts`, which also carries the tool of each account on screen and who was signed in |
@@ -72,7 +72,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/phases/:id/continue` | `signedIn` `publication` `plan` `generation` `baseCommit` `earlier` `waiting` `save` `setAside` `newerBase` `pause` `pace` | `accountId` `asks` |
 | `POST /api/phases/:id/stop` | `generation` | |
 | `POST /api/phases/:id/ask-at-limit` | `generation` | |
-| `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text` |
+| `POST /api/phases/:id/notes` | `publication` `generation` `working` `outdates` | `text`, and `interrupt`, which only ends an agent that was at work on screen and still is |
 | `POST /api/phases/:id/notes/change` | `message` `was` `publication` | `text` |
 | `POST /api/phases/:id/result` | `resultId` `commit` `publication` `checks` `continues` `sends` | `decision` `despiteChecks` `note` |
 | `POST /api/phases/:id/result/take` | `resultId` | |
@@ -88,6 +88,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/accounts/:id/budget` | `was` `starts` | `budget` |
 | `POST /api/accounts/:id/starts` | `byUse` | `starts` |
 | `POST /api/accounts/:id/at-limit` | `number` `holds`, and in `then` who is signed in to the account and to the one that goes on | the rest of `then` |
+| `POST /api/accounts/:id/keeps` | `was` | `percent` |
 | `POST /api/accounts/:id/favorite` | | `model` `isFavorite` |
 | `POST /api/accounts/:id/risk` | `number` | `accept` |
 | `POST /api/accounts/:id/lost` | `run` | |
@@ -114,7 +115,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/links/:id/unlink` | `number` | |
 | `POST /api/links/:id/news` | | `news`, each by its ID, and what is left out goes on waiting. `send` |
 | `POST /api/threads` | `signedIn` `git` `commit` | `text` `accountId` `asks` `folder` |
-| `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks`, and `signedIn`, which is compared only if no agent was at work |
+| `POST /api/threads/:id/messages` | `generation` `working` `newest` | `text` `accountId` `asks`, `interrupt`, which only ends an agent that was at work on screen and still is, and `signedIn`, which is compared only if no agent was at work |
 | `POST /api/threads/:id/messages/change` | `message` `was` | `text` |
 | `POST /api/threads/:id/stop` | `generation` | |
 | `POST /api/threads/:id/seen` | | `newest`, which only ever goes up, and `back`, the end of the snooze whose reminder was on screen: the reminder of any other one stays |
@@ -301,7 +302,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **A check goes first.** All jobs share GitHub's 20 computers. A check took up to 11 at once, and two together 22, so they already made each other wait (measured on 2026-12-28). A try begins only if every running check can still have all that it may want. If a second check comes later and one of its jobs waits, the youngest try ends and starts again afterwards. Whichever script sees that first stops it, because the script of the youngest can be gone. The four places are groups of GitHub, so there are never more, whatever a script believes.
 - **The whole of `main` is no check that needs room.** It plays four jobs of a kind at once and holds the others back, so a job of it that is "queued" lacks no computer, and a second run that waits for the first one has none. Only the computers that it has count. When tries still waited for what it held back, they waited as long as it played, beside about 12 free computers, and ones that played were stopped (2026-12-29). The price: it takes up to seven more after its plan, and then a check can find three too few, until as many tries have gone, one each minute. If `main` itself finds no computer, no try goes for it.
 - **How often there was no room is counted,** because the owner can only decide about more computers with a number. Each try writes down on its own computer whether it waited because running checks may have wanted all of GitHub's, whether there was really none left, and how long it waited. `try.mjs --waits` sums it up. A computer knows only its own tries.
-- **One script of each computer asks for a place, and the others wait behind it,** because all agents share one number of questions to GitHub in an hour.
+- **A try asks GitHub little, and leaves 500 questions for whoever merges.** All agents on all computers share 5,000 in an hour. On 2026-12-29 they were used up, and for ten minutes nobody could read a result, set a label or merge. So one script of each computer asks for a place, and the others wait behind it. Those that wait for their end share what one of them heard in the last half minute. Whoever starts or stops something, or says how it ended, asks GitHub anew. An answer that did not change costs nothing, because [the script](../../scripts/github/asks.mjs) says which one it knows. If the questions would not last until there are new ones, it looks up to four times less often, and at 500 it asks nothing before then. How many are left it reads from the header of each answer. `gh api rate_limit` is no help: it said 1 of 5,000 while GitHub refused everything after 5,000 of 5,000. [`wait.mjs`](../../scripts/wait.mjs) waits in the same way for a check or a run, for whoever has no T3 Code to watch it. The price: with few questions left somebody hears later how their try ended, and a check that waits gets the computer of a try later, at most after the 20 minutes that a try may take.
 - **Nothing is kept from one try for the next.** With the crates of others at hand a build took 80 seconds and not 129 (2026-12-28), so of a try of four minutes that saves less than one. A try runs beside `main` at GitHub, and whatever it keeps there `main` can read. So a branch's code could put something there for `main`.
 - **The price:** each try gets its tools and builds from nothing, and it says nothing about a Mac or a computer with many processors.
 
