@@ -360,8 +360,6 @@ test("only open initiatives of the chosen project are offered, and each project 
 
 /** Presses Escape in the page itself, because over the wire nobody can hit one frame. */
 const ESCAPE = `(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`;
-/** Opens the menu of the button that has the focus, just as directly. */
-const TAP = `document.activeElement.dispatchEvent(new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }))`;
 
 /** Closes the open menu, and does this as soon as it begins to fade out. */
 const asItFades = (page: Page, act: string) => page.evaluate(`new Promise((done) => {
@@ -385,6 +383,9 @@ test("Escape means the menu that still fades out, and not the panel behind it", 
   await page.keyboard.press("Escape");
   await expect(panel(page)).toHaveCount(0);
 });
+
+/** Opens the menu of the button that has the focus, just as directly. */
+const TAP = `document.activeElement.dispatchEvent(new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }))`;
 
 test("Escape right after the tap that opens a menu leaves the panel open", async ({ page, orchard }) => {
   await orchard.open("threads/h2/task?project=prj-orchard");
