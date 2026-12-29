@@ -76,7 +76,8 @@ impl Orchard {
         adapter: &Arc<dyn Adapter>,
         told: &mut watch::Receiver<Option<Told>>,
     ) -> Reply<Option<Talk>> {
-        let keeps = adapter.goes_on();
+        // A tool that keeps its conversation would write the log down.
+        let keeps = adapter.goes_on() && !self.reads_logs.has(worker);
         let person = match keeps {
             true => self.person(who, adapter).await?,
             false => None,

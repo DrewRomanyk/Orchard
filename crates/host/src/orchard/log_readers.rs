@@ -134,8 +134,9 @@ impl Orchard {
         let account = self.account(&logs.agent.account).await?;
         let rest = self.reader_can_begin(&account, &logs.agent.asks).await;
         // The owner cannot start this one. What they can do is to let the flag go up.
-        let rest = rest
-            .map_err(|refusal| failed(refusal.message.replace(YOURSELF, "").trim_end().into()))?;
+        let too_little =
+            |refusal: Refusal| failed(refusal.message.replace(YOURSELF, "").trim_end().into());
+        let mut rest = rest.map_err(too_little)?;
         let base = self.no_files().await?;
         let turn = self.artifacts.turn(&logs.artifact).await;
         fault::point("logs are fetched");
@@ -146,6 +147,10 @@ impl Orchard {
         };
         let looked = self.look_over(&turn, all, &logs.artifact, over).await;
         let text = whole_text(looked.map(|(_, then)| then)).map_err(failed)?;
+        // A log can take longer than such a reading counts, and then nobody would ever read this one.
+        if self.still_leaves_the_rest(&account, rest).is_err() {
+            rest = self.leaves_the_rest(&account).await.map_err(too_little)?;
+        }
         let room = self.take_room(0);
         let room = room.map_err(|lack| failed(format!("{}.", lack.words())))?;
         let mut policy = self.policy(&account);

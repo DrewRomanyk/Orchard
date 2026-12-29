@@ -205,6 +205,9 @@ fn an_order_in_the_log_reaches_nothing() {
     assert!(why.contains("get_brief"), "nobody can say it unread: {why}");
     let brief = asks("get_brief", json!({})).unwrap();
     assert!(brief.contains("GET /menu 200"), "{brief}");
+    // Its tool would write the log into that, and keep it if Orchard is killed now.
+    let kept = shop.place.number("SELECT count(*) FROM conversations");
+    assert_eq!(kept, Some(0), "it has no conversation that goes on");
     for (tool, given) in [
         ("save_progress", json!({ "note": "x", "handled": [] })),
         ("find_artifact", json!({ "text": "https://example.com" })),
@@ -329,6 +332,24 @@ fn nobody_reads_below_what_the_owner_keeps_of_the_limit() {
     assert_eq!(shop.flag(), (true, 10));
     fs::write(&left, "20 360000").unwrap();
     shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 50);
+    host.stop();
+}
+
+/// Its log takes so long that what the tool said about the limit is out of date. Orchard asks once more.
+#[test]
+fn a_slow_log_is_read_although_the_owner_keeps_a_rest() {
+    let shop = Shop::new();
+    plays(&shop, &[&says("clear", "Nothing is new.")]);
+    fs::write(shop.place.scripts().join("left"), "50 360000").unwrap();
+    let old = shop.place.scripts().join("old");
+    let at = format!("the reading is new={}", old.display());
+    let host = shop.host_with(&[("ORCHARD_FAIL_AT", &at)]);
+    host.tap("/api/accounts/stand-in/keeps", &json!({ "percent": 20 }));
+    fs::write(&old, "").unwrap();
+    let task = first_step_is_over(&shop, &host);
+    until_seen(&host, &task, |one| readings(one) == ["clear"]);
+    assert!(!old.exists(), "it was out of date once");
     until_share(&shop, &host, &task, 50);
     host.stop();
 }
