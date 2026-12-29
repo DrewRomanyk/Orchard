@@ -422,8 +422,6 @@ impl Known {
         let moved = before.is_some_and(|known| known.version != now.version);
         let unclear =
             before.is_some_and(|known| (moved || known.unclear) && !known.is_surely_before(now));
-        // What was told while nobody knew that it is the newest one counts only now.
-        let own_anew = moved || before.is_some_and(|known| known.unclear && !unclear);
         let mut next = Self {
             version: now.version.clone(),
             source_at: now.source_at.or(compared.and_then(|known| known.source_at)),
@@ -451,7 +449,7 @@ impl Known {
                 return Some(Value::Text(known.version.clone()));
             }
             let field = fields.iter().find(|field| field.name == name)?;
-            let forgotten = own_anew && field.per_version;
+            let forgotten = moved && field.per_version;
             known.fields.get(name).filter(|_| !forgotten).cloned()
         };
         let present = |name: &str| match name {

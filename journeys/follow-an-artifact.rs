@@ -453,10 +453,28 @@ async fn what_was_unclear_counts_once_its_source_gives_a_later_time() -> Result<
         assert_eq!(got, [told]);
         assert_eq!(desk.ends_at("write").await?, None);
     }
-    let got = desk.tells(&ids, 5, &wrong(2, Some(11), 5)).await?;
-    assert_eq!(got, ["wrong"]);
+    // Nobody counts them at that moment, and it is no news that they are as before.
+    let later = Letter {
+        mistakes: None,
+        ..wrong(2, Some(11), 0)
+    };
+    assert_eq!(desk.see(&ids, 5, &later).await?, 0);
     assert_eq!(desk.end(31 * SECOND).await?, ["write"]);
     assert_eq!(desk.why("write").await?, None);
+    Ok(())
+}
+
+/// The same, but the agent had seen the mistakes of the second draft when it began to wait.
+#[tokio::test]
+async fn what_an_agent_saw_while_it_was_unclear_ends_no_wait_later() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (worker, ids) = desk.working("write").await?;
+    desk.see(&ids, 2, &wrong(2, Some(10), 0)).await?;
+    let got = desk.tells(&ids, 3, &wrong(2, Some(10), 5)).await?;
+    assert_eq!(got, ["wrong"]);
+    desk.wait(&worker, (&ids, 3), &["wrong"], 4).await?;
+    assert_eq!(desk.see(&ids, 5, &wrong(2, Some(11), 5)).await?, 0);
+    assert_eq!(desk.ends_at("write").await?, None);
     Ok(())
 }
 
@@ -543,6 +561,29 @@ async fn data_from_72_and_other_files_of_a_type_know_no_time_of_before() -> Resu
         Kept::Kept {
             reading: 3,
             news: 0
+        }
+    );
+
+    // It has another page since, and an agent can wait since the reading before that one.
+    let longer = Letter {
+        pages: 9,
+        ..wrong(1, Some(5), 5)
+    };
+    let look = desk.begin_look("home", &ids.artifact, 3).await?.unwrap();
+    let longer = longer.look();
+    let kept = desk.keep_look(
+        "home",
+        &ids.artifact,
+        look,
+        &kind,
+        Seen::Reading(&longer),
+        3,
+    );
+    assert_eq!(
+        kept.await?,
+        Kept::Kept {
+            reading: 4,
+            news: 1
         }
     );
 

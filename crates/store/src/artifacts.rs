@@ -581,7 +581,6 @@ async fn keep_reading(
         && row.try_get::<Option<&str>, _>("link")? == look.link.as_deref()
         && row.try_get::<Option<&str>, _>("acts_as")? == look.acts_as.as_deref()
         && !moved
-        && unclear == next.unclear
         && row.try_get::<&str, _>("fields")? == fields
         && row.try_get::<bool, _>("more")? == reading.more
         && row.try_get::<bool, _>("none_of_more")? == next.none_of_more
@@ -631,6 +630,9 @@ async fn keep_reading(
         .bind(&reading.version)
         .execute(&mut *tx)
         .await?;
+    }
+    if unclear && !next.unclear && !moved {
+        artifact_links::counts_now(tx, (space, id), &reading.version, kind).await?;
     }
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;

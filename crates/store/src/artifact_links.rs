@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use orchard_core::{
     Budget, Disposition, Pace, RoutePolicy, RunFor, Trigger,
     artifact::{ARRIVED, How, IN_A_ROW, LEFT, ends_at, has_ended},
+    effective::OfKind,
     handoff::{Asker, Blocked},
     phase::Status,
 };
@@ -856,6 +857,27 @@ pub(crate) async fn hand_on(
     Ok(())
 }
 
+/// The reading that each agent saw who waits for this artifact through this link.
+async fn readings(
+    tx: &mut SqliteConnection,
+    space: &str,
+    link: &str,
+    artifact: &str,
+) -> Result<Vec<i64>> {
+    let phases: Vec<String> = sqlx::query_scalar(
+        "SELECT phase FROM link_phases WHERE space=? AND link=? AND phase IS NOT NULL",
+    )
+    .bind(space)
+    .bind(link)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut open = waits(tx, space, None, true).await?;
+    open.retain(|wait| phases.contains(&wait.phase));
+    let all = open.iter().flat_map(|wait| &wait.on);
+    let here = all.filter(|one| one.artifact == artifact);
+    Ok(here.map(|one| one.reading).collect())
+}
+
 /// Whether everybody who waits for this artifact through this link saw this version when they began.
 pub(crate) async fn saw(
     tx: &mut SqliteConnection,
@@ -864,37 +886,56 @@ pub(crate) async fn saw(
     artifact: &str,
     version: &str,
 ) -> Result<bool> {
-    let phases: Vec<String> = sqlx::query_scalar(
-        "SELECT phase FROM link_phases WHERE space=? AND link=? AND phase IS NOT NULL",
-    )
-    .bind(space)
-    .bind(&link.id)
-    .fetch_all(&mut *tx)
-    .await?;
-    let mut some = false;
-    for wait in waits(tx, space, None, true).await? {
-        let here = phases.contains(&wait.phase);
-        for one in wait
-            .on
-            .iter()
-            .filter(|one| here && one.artifact == artifact)
-        {
-            let saw: Option<String> = sqlx::query_scalar(
-                "SELECT version FROM artifact_versions WHERE space=? AND artifact=? AND reading<=?
-                ORDER BY reading DESC LIMIT 1",
-            )
-            .bind(space)
-            .bind(artifact)
-            .bind(one.reading)
-            .fetch_optional(&mut *tx)
-            .await?;
-            if saw.as_deref() != Some(version) {
-                return Ok(false);
-            }
-            some = true;
+    let readings = readings(tx, space, &link.id, artifact).await?;
+    for reading in &readings {
+        let saw: Option<String> = sqlx::query_scalar(
+            "SELECT version FROM artifact_versions WHERE space=? AND artifact=? AND reading<=?
+            ORDER BY reading DESC LIMIT 1",
+        )
+        .bind(space)
+        .bind(artifact)
+        .bind(reading)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if saw.as_deref() != Some(version) {
+            return Ok(false);
         }
     }
-    Ok(some)
+    Ok(!readings.is_empty())
+}
+
+/// This version is the newest one after all. So what was told of it while nobody knew that ends the wait
+/// of everybody who did not see it yet, as if it came now.
+pub(crate) async fn counts_now(
+    tx: &mut SqliteConnection,
+    (space, artifact): (&str, &str),
+    version: &str,
+    kind: &OfKind,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE artifact_news SET older=0
+        WHERE space=? AND artifact=? AND version=? AND older=1 AND entry IS NULL",
+    )
+    .bind(space)
+    .bind(artifact)
+    .bind(version)
+    .execute(&mut *tx)
+    .await?;
+    for link in open_links(tx, space, artifact).await? {
+        let wakes = (kind.events.iter())
+            .filter(|of| link.how(&of.event.name, of.suggests) == How::Wake)
+            .map(|of| of.event.name.clone());
+        let events: Vec<_> = wakes.collect();
+        for reading in readings(tx, space, &link.id, artifact).await? {
+            let since = WaitsFor {
+                artifact: artifact.into(),
+                reading,
+                events: events.clone(),
+            };
+            came_since(tx, space, &link.id, &since, true).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether an agent waits for news of this artifact.

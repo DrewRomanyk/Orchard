@@ -844,10 +844,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
     identities::fill(&mut tx).await?;
-    // An agent can wait for the version that was there before anybody wrote them down.
+    // An agent can wait since before anybody wrote them down. The news says how far back the version of now goes.
     tx.execute(
         "INSERT INTO artifact_versions(space,artifact,reading,version)
-        SELECT space, id, reading, version FROM artifacts a WHERE digest<>'' AND NOT EXISTS
+        SELECT space, id, 1+coalesce((SELECT max(n.reading) FROM artifact_news n
+            WHERE n.space=a.space AND n.artifact=a.id AND n.version<>a.version),0), version
+        FROM artifacts a WHERE digest<>'' AND NOT EXISTS
             (SELECT 1 FROM artifact_versions v WHERE v.space=a.space AND v.artifact=a.id)",
     )
     .await?;
