@@ -203,7 +203,8 @@ pub(crate) async fn left_out(
     };
     let phases = sqlx::query_scalar(
         "SELECT f.phase FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
-        WHERE f.space=? AND p.line=? AND f.left_out ORDER BY f.position",
+        WHERE f.space=?1 AND f.task=(SELECT task FROM lines WHERE space=?1 AND id=?2) AND p.line=?2
+        AND f.left_out ORDER BY f.position",
     )
     .bind(space)
     .bind(line)

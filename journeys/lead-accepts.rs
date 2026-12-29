@@ -595,7 +595,7 @@ async fn a_review_of_a_design_is_none_of_the_work() -> Result<()> {
     // Without the workers that such a review has.
     let own = SqliteConnectOptions::new().filename(&trial.desk.file);
     let mut own = own.foreign_keys(false).connect().await?;
-    let designs = "UPDATE phases SET designs=1, part_of='Design' WHERE id=?1 AND ?2<>''";
+    let designs = "UPDATE phases SET designs=1, line=NULL, part_of='Design' WHERE id=?1 AND ?2<>''";
     let found = "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,
             review,decision,decided_by,decided_at)
         SELECT space,'of-the-design',?1,1,1,files,publication,'','[]','findings','accepted','orchard',at

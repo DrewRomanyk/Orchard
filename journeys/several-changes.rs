@@ -51,7 +51,10 @@ async fn without_lines(desk: &Desk) -> Result<()> {
     let mut one = options.connect().await?;
     sqlx::raw_sql(&format!(
         "DROP TRIGGER a_step_builds_one_change; DROP TRIGGER a_pull_request_is_of_one_change;
-        DROP TRIGGER a_wish_is_for_one_change; DROP INDEX sendings_by_task; {}
+        DROP TRIGGER a_wish_is_for_one_change; DROP TRIGGER a_step_stays_with_its_change;
+        DROP TRIGGER a_pull_request_stays_with_its_change; DROP TRIGGER a_wish_stays_with_its_change;
+        DROP TRIGGER a_change_stays_with_its_task; DROP TRIGGER a_change_goes_with_its_task;
+        DROP INDEX sendings_by_task; {}
         ALTER TABLE phases DROP COLUMN line; ALTER TABLE sendings DROP COLUMN line;
         ALTER TABLE create_wishes DROP COLUMN line; DROP TABLE lines;
         PRAGMA user_version = {};",
@@ -114,6 +117,13 @@ async fn a_task_from_before_is_one_change_with_its_yes_unchanged() -> Result<()>
     let row = sqlx::query(row).bind(&sent).bind(&result);
     row.execute(&desk.raw).await?;
     desk.store.sent("home", ("s1", 1), &state, there).await?;
+
+    // Whoever designs builds nothing, so this step is of no change.
+    let designs = "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,
+            part_of,designs)
+        SELECT space,'designs',project,id,90,'Design','','',1,'[]','Design',1 FROM tasks WHERE id=?";
+    let designs = sqlx::query(designs).bind(&begun);
+    designs.execute(&desk.raw).await?;
 
     let tasks = [&begun, &sent];
     let made = whole(&desk.file).await?;
@@ -268,6 +278,33 @@ async fn no_step_and_no_pull_request_is_of_a_change_of_another_task() -> Result<
     );
     for sql in [step(&own), sent(&own), wish(&own)] {
         sqlx::query(&sql).execute(&desk.raw).await?;
+    }
+
+    // Nor does what is there go to another one later, not even within its task.
+    let of_second = desk.phases(&task).await?.remove(3).0;
+    let foreign = desk.accept(&other, 0).await?;
+    for wrong in ["NULL".to_owned(), format!("'{other}-1'"), second] {
+        for table in ["phases", "sendings", "create_wishes"] {
+            let sql = format!("UPDATE {table} SET line={wrong} WHERE id='x'");
+            let refused = sqlx::query(&sql).execute(&desk.raw).await.unwrap_err();
+            assert!(
+                refused.to_string().contains("one change of"),
+                "{refused}: {sql}"
+            );
+        }
+    }
+    for sql in [
+        format!("UPDATE phases SET line='{task}-2', designs=1 WHERE id='x'"),
+        format!("UPDATE phases SET task='{other}' WHERE id='x'"),
+        format!("UPDATE sendings SET task='{other}' WHERE id='x'"),
+        format!("UPDATE sendings SET result='{foreign}' WHERE id='x'"),
+        format!("UPDATE create_wishes SET phase='{of_second}' WHERE id='x'"),
+        format!("UPDATE lines SET task='{other}', number=9 WHERE id='{task}-1'"),
+        format!("UPDATE lines SET id='y' WHERE id='{task}-1'"),
+        format!("DELETE FROM lines WHERE id='{task}-1'"),
+    ] {
+        let refused = sqlx::query(&sql).execute(&desk.raw).await.unwrap_err();
+        assert!(refused.to_string().contains("change"), "{refused}: {sql}");
     }
     Ok(())
 }

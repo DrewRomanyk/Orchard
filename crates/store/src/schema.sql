@@ -233,7 +233,26 @@ CREATE TABLE IF NOT EXISTS phases (
     CHECK (project IS NOT NULL OR task IS NULL)
 ) STRICT;
 
--- `ALTER TABLE` can add no such reference, so these three say it, also in data from before.
+-- `ALTER TABLE` can add no such reference, so these say it, also in data from before. What is of one change
+-- never becomes the work of another one.
+CREATE TRIGGER IF NOT EXISTS a_change_stays_with_its_task BEFORE UPDATE OF space, id, task ON lines BEGIN
+    SELECT RAISE(ABORT, 'a change stays with its task, under its own ID');
+END;
+
+CREATE TRIGGER IF NOT EXISTS a_change_goes_with_its_task BEFORE DELETE ON lines
+WHEN EXISTS (SELECT 1 FROM tasks t WHERE t.space = old.space AND t.id = old.task)
+    AND EXISTS (SELECT 1 FROM phases p WHERE p.space = old.space AND p.task = old.task AND p.line = old.id) BEGIN
+    SELECT RAISE(ABORT, 'a change with steps goes only with its task');
+END;
+
+CREATE TRIGGER IF NOT EXISTS a_step_stays_with_its_change BEFORE UPDATE OF task, designs, line ON phases
+WHEN new.task IS NOT old.task OR old.line <> new.line
+    OR (new.task IS NOT NULL AND new.designs = 0) <> (new.line IS NOT NULL)
+    OR old.line IS NULL AND new.line IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lines l
+        WHERE l.space = new.space AND l.id = new.line AND l.task = new.task) BEGIN
+    SELECT RAISE(ABORT, 'a step that builds stays with the one change of its task');
+END;
+
 CREATE TRIGGER IF NOT EXISTS a_step_builds_one_change BEFORE INSERT ON phases
 WHEN (new.task IS NOT NULL AND new.designs = 0) <> (new.line IS NOT NULL)
     OR new.line IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lines l WHERE l.space = new.space
@@ -2605,6 +2624,13 @@ WHEN NOT EXISTS (SELECT 1 FROM lines l WHERE l.space = new.space AND l.id = new.
     SELECT RAISE(ABORT, 'what is sent is the work of one change of its task');
 END;
 
+CREATE TRIGGER IF NOT EXISTS a_pull_request_stays_with_its_change BEFORE UPDATE OF task, line, result ON sendings
+WHEN (new.task, new.line) IS NOT (old.task, old.line)
+    OR EXISTS (SELECT 1 FROM results r JOIN phases p ON p.space = r.space AND p.id = r.phase
+        WHERE r.space = new.space AND r.id = new.result AND p.line IS NOT new.line) BEGIN
+    SELECT RAISE(ABORT, 'what is sent stays the work of one change of its task');
+END;
+
 -- With the approval of a design the owner let Orchard open a draft for the task, and put later commits
 -- onto it. It is for that `publication` and that `revision` of the design alone, and `pause` is the
 -- newest pause of the project then, so a later one of any of them ends it. `kind` opens it, and `digest`
@@ -2678,6 +2704,11 @@ CREATE TRIGGER IF NOT EXISTS a_wish_is_for_one_change BEFORE INSERT ON create_wi
 WHEN NOT EXISTS (SELECT 1 FROM phases p WHERE p.space = new.space AND p.id = new.phase
     AND p.task = new.task AND p.line = new.line) BEGIN
     SELECT RAISE(ABORT, 'a wish is for the work of one change of its task');
+END;
+
+CREATE TRIGGER IF NOT EXISTS a_wish_stays_with_its_change BEFORE UPDATE OF task, phase, line ON create_wishes
+WHEN (new.task, new.phase, new.line) IS NOT (old.task, old.phase, old.line) BEGIN
+    SELECT RAISE(ABORT, 'a wish stays for the work of one change of its task');
 END;
 
 -- A task is dropped from `at` until the owner takes it up again. `initiative` is the one that was

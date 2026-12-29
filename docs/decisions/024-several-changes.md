@@ -18,7 +18,7 @@ A line has steps of its own instead of steps that repeat. So runs, saves, result
 
 It gets one line, and everything that was built and sent for it is of that one. No approval, right, result or decision is touched, so no old yes counts for more. A review of somebody else's pull request has one line too, which nobody can merge.
 
-The columns came with `ALTER TABLE`, which can add no reference to two columns. Triggers refuse a step, a pull request or a wish that names no line of its task, also in data from before.
+The columns came with `ALTER TABLE`, which can add no reference to two columns. Triggers refuse a step, a pull request or a wish that names no line of its task, also in data from before. They also refuse that one moves to another line later, and that a line with steps goes while its task is there.
 
 ## Not taken
 

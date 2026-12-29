@@ -680,36 +680,41 @@ mod tests {
     async fn work_that_did_not_arrive_is_open_again_unless_the_newer_data_still_wants_it() {
         let holds = "ri ro rv rw rx|qv qx|t u|m n||0";
         let opened = "ro rw rx|qx|u|n|v4|1";
+        // Before a task had several changes, all of its steps were of one.
+        let of_one = "ro rx|qx|u|n|v4|1";
+        let no_lines = "ALTER TABLE phases RENAME COLUMN line TO of_later";
         let pause = "INSERT INTO pauses(number,space,project,at,by) VALUES (1,'s','p',1,'Drew')";
         let away = "INSERT INTO archives(pause) VALUES (1)";
         let dropped = "INSERT INTO drops(space,task,at,by,note) VALUES ('s','t',1,'Drew','')";
         let taken_up = "UPDATE drops SET taken_up=2, taken_up_by='Drew'";
         let reopened = "UPDATE results SET superseded=1 WHERE id='ri'";
-        for (before, since, wanted) in [
-            (vec![], vec![], true),
-            (vec![], vec![pause], true),
-            (vec![], vec![dropped, taken_up], true),
-            (vec![], vec![reopened], false),
-            (vec![], vec![dropped], false),
-            (vec![], vec![pause, away], false),
+        for (before, since, left) in [
+            (vec![], vec![], holds),
+            (vec![], vec![pause], holds),
+            (vec![], vec![dropped, taken_up], holds),
+            (vec![], vec![reopened], opened),
+            (vec![], vec![dropped], opened),
+            (vec![], vec![pause, away], opened),
             // It rested already, so nothing arrives before another tap.
-            (vec![dropped], vec![], true),
-            (vec![pause, away], vec![], true),
-            (vec![dropped], vec![reopened], false),
+            (vec![dropped], vec![], holds),
+            (vec![pause, away], vec![], holds),
+            (vec![dropped], vec![reopened], opened),
             // This data went back once, and there the same name is for other work.
             (
                 vec![],
                 vec!["UPDATE results SET files='other' WHERE id='ri'"],
-                false,
+                opened,
             ),
             (
                 vec![],
                 vec!["UPDATE results SET decided_at='later' WHERE id='ri'"],
-                false,
+                opened,
             ),
-            (vec![], vec!["DROP TABLE drops"], false),
+            (vec![], vec!["DROP TABLE drops"], opened),
             // From before a project could be put away.
-            (vec!["DROP VIEW archived_projects"], vec![], true),
+            (vec!["DROP VIEW archived_projects"], vec![], holds),
+            (vec![no_lines], vec![], holds),
+            (vec![no_lines], vec![reopened], of_one),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let [copy, newer] = ["copy", "newer"].map(|name| dir.path().join(name));
@@ -726,15 +731,11 @@ mod tests {
             }
             end_what_was_allowed(&copy, &newer).await.unwrap();
             let mut data = there(&copy).connect().await.unwrap();
-            let left: String = sqlx::query_scalar(HOLDS)
+            let now: String = sqlx::query_scalar(HOLDS)
                 .fetch_one(&mut data)
                 .await
                 .unwrap();
-            assert_eq!(
-                left,
-                if wanted { holds } else { opened },
-                "{before:?} {since:?}"
-            );
+            assert_eq!(now, left, "{before:?} {since:?}");
         }
     }
 
