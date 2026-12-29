@@ -4655,6 +4655,8 @@ export type SetBudget = {
   was: Budget,
   /** `Allowing.starts` on screen. Absent, nothing may start with it. */
   starts?: Array<SeenStart>,
+  /** `phaseId` of each of `Allowing.goesOn` on screen. Absent, nothing may go on with it. */
+  goesOn?: Array<string>,
 };
 
 export type SetFavorite = {

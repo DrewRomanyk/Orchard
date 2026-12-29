@@ -1523,10 +1523,11 @@ export class Mock {
     }
     if (kind === "accounts" && part === "budget") {
       const account = this.#account(id);
-      const { budget, was, starts = [] } = body as T.SetBudget;
+      const { budget, was, starts = [], goesOn = [] } = body as T.SetBudget;
       if (!repeat && was !== account.budget) throw outdated("The budget was changed after this was shown.");
       const then = this.#allowing(account);
-      if (!repeat && budget === "no_limit" && startsIn(then.starts) !== startsIn(starts)) throw outdated("What would start now has changed. Look at it again.");
+      const goOn = then.goesOn.map(({ phaseId }) => phaseId);
+      if (!repeat && budget === "no_limit" && (startsIn(then.starts) !== startsIn(starts) || String(goOn.sort()) !== String([...goesOn].sort()))) throw outdated("What would start now has changed. Look at it again.");
       if (!repeat) account.budget = budget;
       if (!repeat && budget === "no_limit" && then.starts.length + then.goesOn.length > 0) this.#later(1, () => this.world.tasks.forEach((task) => this.startApproved(task)));
       if (!repeat && budget === "not_set") this.limits.ends(account.id, "What you chose for this limit ended, because you turned off automatic starts for an account in your choice.");

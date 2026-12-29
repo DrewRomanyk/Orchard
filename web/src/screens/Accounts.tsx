@@ -71,6 +71,7 @@ function Budget({ account, budget, allowing = NOTHING, children }: { account: Ac
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", {
       budget, was: was.budget, ...(was.now.length > 0 && { starts: was.now.map(({ phaseId, approval }) => ({ phaseId, approval })) }),
+      ...(was.goesOn.length > 0 && { goesOn: was.goesOn.map(({ phaseId }) => phaseId) }),
     }, {
       say: budget === "no_limit" ? "No limit chosen" : "Automatic starts turned off", focus: `account-${was.id}`,
     })}>{children}</Act>

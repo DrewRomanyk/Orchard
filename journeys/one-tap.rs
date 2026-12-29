@@ -64,7 +64,9 @@ fn allow(shown: &Value) -> Value {
     let starts = shown["starts"].as_array().unwrap().iter();
     let starts =
         starts.map(|one| json!({ "phaseId": one["phaseId"], "approval": one["approval"] }));
-    json!({ "budget": "no_limit", "was": "not_set", "starts": starts.collect::<Vec<_>>() })
+    let goes_on = shown["goesOn"].as_array().unwrap().iter();
+    let goes_on = goes_on.map(|one| &one["phaseId"]).collect::<Vec<_>>();
+    json!({ "budget": "no_limit", "was": "not_set", "starts": starts.collect::<Vec<_>>(), "goesOn": goes_on })
 }
 
 /// The same tap from a page that shows this pause.

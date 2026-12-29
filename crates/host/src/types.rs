@@ -4183,5 +4183,7 @@ received! {
         was: Budget,
         /// `Allowing.starts` on screen. Absent, nothing may start with it.
         starts: Option<Vec<SeenStart>>,
+        /// `phaseId` of each of `Allowing.goesOn` on screen. Absent, nothing may go on with it.
+        goes_on: Option<Vec<Id>>,
     }
 }

@@ -12,7 +12,7 @@ use std::{
 use orchard_core::{Budget as Spending, RunFor, identity, phase::Blocker, question::Refused};
 use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
-    self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
+    self as store, Accept, Allows, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
     LeadSetting, LeadShown, NewPhase, Order, OwnWords, PauseShown, Plan, ProjectView, Ranks,
     Receiver, Refusal as No, RolloutsOf, Running, Says, SeenArchiving, Settings, Shown,
     StartsByItself, StartsOn, TakingUp, TalkShown, Tap, Tapped, TaskView, Undoes, Word,
@@ -2727,7 +2727,14 @@ impl OwnerDesk for Orchard {
         let starts = set.starts.unwrap_or_default().into_iter();
         let starts: Vec<_> = starts.map(|one| (one.phase_id, one.approval)).collect();
         let done = match budget {
-            Spending::NoLimit => self.store.allow(tap, account, was, &starts).await?,
+            Spending::NoLimit => {
+                let goes_on = set.goes_on.unwrap_or_default();
+                let allows = Allows {
+                    starts: &starts,
+                    goes_on: &goes_on,
+                };
+                self.store.allow(tap, account, was, allows).await?
+            }
             _ => self.store.set_budget(tap, account, budget, was).await?,
         };
         if matches!(done, Tapped::Refused(No::Outdated))
