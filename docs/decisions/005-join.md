@@ -273,7 +273,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 
 **After each merge [`main.yml`](../../.github/workflows/main.yml) plays the whole on quiet computers, and [`loaded.yml`](../../.github/workflows/loaded.yml) plays it once more under load.** Before, the second one ran on the owner's computer, beside builders. Of 13 commits that both played, that one found a real fault that GitHub had passed, and another time a test that fails by chance (2026-12-29). GitHub's found one that way too.
 
-- **Loaded means** @@LOAD@@
+- **Loaded means** that [four programs which only count](../../scripts/github/load.mjs) run beside the tests on the four processors, and four page tests play at once instead of two.
 - **No test gets more time for it.** A test that is red only under load is red. That is what the run is for.
 - **Every merge keeps both of its runs.** With 20 places only the newest that waited stayed, and nobody saw which of several merges brought a fault. Two commits play at a time, and the others wait in their order, up to a hundred. The price: after many merges within an hour the last result comes later.
 - **Pull requests go first,** because GitHub gives its places in the order of asking and knows no order of its own. So a run of `main` waits up to ten minutes while a check of a pull request finds no computer. All of `main` together takes only so many places that a whole check always fits beside it.
