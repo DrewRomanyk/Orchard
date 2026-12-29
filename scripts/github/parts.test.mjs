@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share } from "../divide.mjs";
 import { TRUNK } from "../trunk.mjs";
 import { AT_GITHUB, coveredBy, hasRepeated, WHOLES } from "../what-ran.mjs";
+import { keyOf, registryFiles, restore, save } from "./crates.mjs";
 import { forCheck, gaps, PAGE, partsOf, result } from "./parts.mjs";
 
 const SHA = "a".repeat(40), OLD = "b".repeat(40);
@@ -325,10 +326,70 @@ test("a stranger reaches none of the owner's computers, no secret and no command
   assert.doesNotMatch(flow, /head\.ref|head_ref|\.title|\.body|label\.name(?! != 'check')/);
 });
 
-test("the only actions are GitHub's own, each by its full commit, and nothing is kept for another check", () => {
+test("the only actions are GitHub's own for artifacts, each by its full commit", () => {
   const used = [...flow.matchAll(/^ +(?:- )?uses: (?!\*)(?:&\w+ )?(\S+)/gm)].map(([, name]) => name);
   assert.equal(used.length, flow.match(/\buses: (?!\*)/g).length);
   for (const one of used) assert.match(one, /^actions\/(upload|download)-artifact@[0-9a-f]{40}$/);
+});
+
+test("only a successful push of main can supply crates, and only to a pull request", () => {
+  const commands = job => stepsOf(job).filter(step => /crates|registry-/.test(step));
+  const [lookup, relay] = commands("plan"), [get, take, pack, leave] = commands("build");
+  assert.equal(commands("plan").length, 2);
+  assert.equal(commands("build").length, 4);
+  assert.deepEqual(Object.keys(jobs).filter(name => commands(name).length), ["plan", "build"]);
+  for (const step of [...commands("plan"), ...commands("build")]) assert.match(step, /^ {8}continue-on-error: true$/m);
+  assert.match(lookup, /if: github.event_name == 'pull_request' && steps.plan.outputs.build != '\[\]' && env.KIND == 'check'/);
+  assert.match(lookup, /actions\/workflows\/github.yml\/runs\?event=push&branch=main&status=success&per_page=1/);
+  assert.match(lookup, /git merge-base --is-ancestor "\$head" refs\/remotes\/origin\/main/);
+  assert.match(lookup, /gh run download "\$run" -R "\$GITHUB_REPOSITORY" --name "crates-\$attempt"/);
+  assert.match(relay, /if: steps.crates.outputs.found == 'yes'/);
+  assert.match(get, /if: github.event_name == 'pull_request' && needs.plan.outputs.crates != ''/);
+  for (const step of [relay, get]) assert.match(step, /^ {10}name: registry-\$\{\{ github.run_attempt \}\}$/m);
+  assert.match(take, /if: steps.crates.outcome == 'success'/);
+  assert.match(take, /crates.mjs restore/);
+  for (const step of [pack, leave]) assert.match(step, /^ {8}if: github.event_name == 'push' && github.ref == 'refs\/heads\/main'(?: && steps.save.outputs.saved == 'yes')?$/m);
+  assert.match(pack, /crates.mjs save/);
+  assert.match(leave, /name: crates-\$\{\{ github.run_attempt \}\}/);
+  assert.doesNotMatch(jobs.build, /actions: read|GH_TOKEN:/);
+  assert.match(jobs.build, /crates.mjs restore[^]*parts.mjs run build[^]*parts.mjs pack[^]*crates.mjs save/);
+});
+
+test("a change of tools, manifests, image or flags loses the crates", () => {
+  const tools = ["rust", "cargo", "cc", "ld"], key = (env = {}, files = "lock", programs = tools) => keyOf(files, programs, env);
+  assert.equal(key({ SHA: OLD, GITHUB_RUN_ID: "1" }), key({ SHA }));
+  for (const name of ["RUNNER_OS", "RUNNER_ARCH", "ImageVersion", "CARGO_PROFILE_DEV_DEBUG", "CARGO_INCREMENTAL", "RUSTFLAGS", "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER", "CFLAGS"]) {
+    assert.notEqual(key({ [name]: "other" }), key(), name);
+  }
+  assert.notEqual(key({}, "new feature"), key());
+  for (const name of tools) assert.notEqual(key({}, "lock", tools.with(tools.indexOf(name), "other")), key());
+});
+
+test("only the registry's own units travel, even when a local library looks like one of them", () => {
+  const folder = mkdtempSync(path(tmpdir(), "crates-")), debug = path(folder, "debug"), packed = path(folder, "packed"), target = path(folder, "target");
+  const ours = "a".repeat(16), unit = "b".repeat(16), own = { id: "here", name: "here" }, other = { id: "away", name: "some-lib", source: "registry+example" };
+  const metadata = { packages: [own, other], workspace_members: ["here"], resolve: { nodes: [{ id: "away", dependencies: [] }] } };
+  const kept = [`.fingerprint/some-lib-${unit}`, `build/some-lib-${unit}`, `deps/libsome_lib-${unit}.rlib`, `deps/libsome_lib-${unit}.rmeta`, `deps/libsome_lib-${unit}.so`];
+  const left = [`.fingerprint/here-${ours}`, `build/here-${ours}`, `deps/libsome_lib-${ours}.rlib`, `deps/libsome_lib-${unit}.d`, `deps/test-${unit}`, "orchard", "examples/prepare", "check/built.json"];
+  try {
+    for (const name of [...kept, ...left]) {
+      const file = path(debug, /^deps\//.test(name) ? name : name + "/file");
+      mkdirSync(path(file, ".."), { recursive: true });
+      writeFileSync(file, name);
+    }
+    assert.deepEqual(registryFiles(metadata, debug).sort(), kept.sort());
+    assert.throws(() => registryFiles({ ...metadata, packages: [other, { ...own, name: other.name }] }, debug), /not independent/);
+    assert.throws(() => registryFiles({ ...metadata, resolve: { nodes: [{ id: "away", dependencies: ["here"] }] } }, debug), /not independent/);
+    save(packed, debug, "right", metadata);
+    assert.equal(restore(packed, target, "wrong"), false);
+    assert(!existsSync(target));
+    assert.equal(restore(packed, target, "right"), true);
+    for (const name of [...kept, ...left]) assert.equal(existsSync(path(target, "debug", name)), kept.includes(name), name);
+    writeFileSync(path(packed, "crates.tar.zst"), "cut");
+    assert.equal(restore(packed, target, "right"), false);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 /** Runs one command of parts.mjs as a job does, with a played `gh`, and says what that was asked. */
@@ -356,15 +417,15 @@ test("a run that is started again counts nothing that an earlier attempt of it s
   const names = step => [...step.matchAll(/^ {10}(?:name|pattern): (.+)$/gm)].map(([, name]) => name), all = Object.keys(jobs).flatMap(job => stepsOf(job).flatMap(names));
   const said = (name, attempt, job) => name.replace("${{ github.run_attempt }}", attempt).replace("${{ github.job }}", job).replace("${{ strategy.job-index }}", "1");
   const kept = attempt => ["plan", "build", "behind", "alone"].flatMap(job => stepsOf(job).filter(step => /uses: (&upload actions\/upload|\*upload)/.test(step)).flatMap(names).map(name => said(name, attempt, job)));
-  assert.deepEqual(kept(2), ["told-2-plan", "built-2", "told-2-build-1", "told-2-behind-1", "told-2-alone-1"]);
+  assert.deepEqual(kept(2), ["told-2-plan", "registry-2", "built-2", "crates-2", "told-2-build-1", "told-2-behind-1", "told-2-alone-1"]);
   const [wanted] = names(stepsOf("result").find(step => step.includes("download-artifact"))), [built] = names(stepsOf("behind").find(step => step.includes("download-artifact")));
   for (const [attempt, others] of [[1, [2, 11, 12]], [2, [1, 12, 21]], [11, [1, 2, 111]]]) {
     assert(kept(attempt).includes(said(built, attempt)));
     const isRead = one => matchesGlob(one, said(wanted, attempt));
     assert.equal(kept(attempt).filter(isRead).length, 4, "all that its own parts say");
-    assert.deepEqual(others.flatMap(kept).filter(one => isRead(one) || one === said(built, attempt)), []);
+    assert.deepEqual(others.flatMap(kept).filter(one => isRead(one) || one === said(built, attempt) || one === `registry-${attempt}`), []);
   }
-  assert.equal(all.length, 8);
+  assert.equal(all.length, 11);
   assert.equal(stepsOf("chance").filter(step => names(step).includes(wanted)).length, 1);
   // Then the plan of the first attempt is not there either, and the check has no result.
   assert.match(asJob("join", { event: pullOf(OWN), told: good(), its: null }).said, /^No result: nobody planned this check\. If only some jobs were started again, start all of them\.$/m);
