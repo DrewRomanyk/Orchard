@@ -10,7 +10,6 @@ plays() {
   playwright test --config zz.config.ts tests/browser/zzsection.spec.ts -g "by itself 30" --repeat-each=60 --reporter=list 2>&1 | says "$1 SAFARI by itself"
 }
 plays WITH 10
-playwright test --config zz.config.ts tests/browser/artifacts.spec.ts --reporter=list 2>&1 | tee /tmp/whole.txt | says "WITH SAFARI whole file"; grep -E "✘" /tmp/whole.txt
 sed -i 's/still(() => flushSync(() => setHeight(\(.*\))));$/still(() => setHeight(\1));/' src/screens/Panel.tsx; sed -i '/import { flushSync }/d' src/screens/Panel.tsx
 if grep -q flushSync src/screens/Panel.tsx; then echo "THE REPAIR IS STILL THERE"; exit 6; fi
 grep -n "setHeight(Math" src/screens/Panel.tsx
