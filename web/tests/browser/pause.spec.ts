@@ -271,6 +271,30 @@ test("the tap that lets a task go on names every agent that then goes on", async
   expect(orchard.sent().at(-1)!.body).not.toHaveProperty("goes");
 });
 
+test("a task that goes on by itself says on whose plan, for its first phase and for another try", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  approved(orchard, "t-logs");
+  const task = mock.task("t-logs");
+  task.startsItself!.accountId = "acc-claude";
+  mock.pause("prj-orchard");
+  let arrive = () => {};
+  const late = new Promise<void>((done) => { arrive = done; });
+  await page.route("**/api/accounts", async (route) => { await late; await route.continue(); });
+  await orchard.open("tasks/t-logs");
+  const go = card(page).getByRole("button", { name: "Resume this task" });
+  // Nobody can say yet whose plan it is.
+  await expect(go).toHaveAttribute("aria-disabled", "true");
+  arrive();
+  await expect(card(page)).toContainText("then starts with Claude Code (Claude plan) once it is ready.");
+  await expect(go).toBeEnabled();
+  // It had a worker, so the approval names no phase that is still to start.
+  task.startsItself!.phaseIds = [];
+  const at = "2026-12-21T09:00:00Z";
+  Object.assign(task.phaseDetails[0]!, { status: "stopped", run: { generation: 1, accountId: "acc-claude", ownLogins: false, startedAt: at, endedAt: at, ending: "failed", publication: 1, revision: 1 }, tries: { all: [], next: { is: "again", says: "It goes back by itself once the project does." } } });
+  mock.changed(["t-logs"]);
+  await expect(card(page)).toContainText("Build then goes back by itself for another try with Claude Code (Claude plan).");
+});
+
 test("an agent whose news came meanwhile stands beside the tap that lets it go on", async ({ page, orchard }) => {
   const { mock } = orchard;
   mock.pause("prj-orchard");

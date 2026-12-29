@@ -101,8 +101,9 @@ export const instructions = (waiting: Message[]) =>
 export const notReady = ({ available, why, limit }: Account) =>
   (available || limit ? undefined : why ? plain(why) : "This account is not available.");
 
-/** Whether a run on it uses the owner's Claude plan, also through a plugin, whose kind is that of the plan that pays. */
-export const onClaudePlan = ({ kind, byUse }: Account) => kind === "claude" && byUse === undefined;
+/** Whether a run on it uses the owner's Claude plan, also through a plugin, whose kind is that of the plan that pays.
+ *  Of an account whose settings Orchard could not read, nobody knows who pays. */
+export const onClaudePlan = ({ kind, byUse, pays }: Account) => kind === "claude" && byUse === undefined && pays !== "";
 
 /** Why an account never reads what somebody else wrote. The Host refuses it for the same reason. */
 export const tooOpen = ({ plugin }: Account, whose: Whose | undefined): string | undefined =>

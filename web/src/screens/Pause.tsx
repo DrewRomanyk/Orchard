@@ -175,7 +175,9 @@ function Starts({ list }: { list: Then[] }) {
 /** What starts right after the tap stands above it, because each of these uses a plan or costs money. */
 function Ends({ project, paused, starts, goesOn }: { project: Project; paused: Paused } & Pick<Pausing, "starts" | "goesOn">) {
   const change = useChange(PLACE);
-  const shown = useShown({ pause: paused.number, starts, goesOn }, {
+  // The lists name the accounts, so no tap before those are here.
+  const accounts = useAccounts().value;
+  const shown = useShown(accounts && { pause: paused.number, starts, goesOn }, {
     pause: "the pause",
     // One that cannot start any more, or not yet, takes nothing from what the owner read. The other way round it does.
     starts: (was, now) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.approval === next.approval && (seen.detail === undefined || next.detail !== undefined)))
@@ -225,11 +227,11 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
   useHandsOver(box, AFTER_PACE);
   const goes = task.phaseDetails.flatMap(({ name, goesOn }) => (goesOn?.holds ? [{ name, accountId: goesOn.accountId, stuck: goesOn.stuck !== undefined }] : []));
   const starts = task.startsItself?.holds && task.startsItself.phaseIds.length > 0 ? task.startsItself : undefined;
-  const back = task.phaseDetails.filter(({ tries }) => tries?.next?.is === "again").map(({ name }) => name);
+  const back = task.phaseDetails.filter(({ tries }) => tries?.next?.is === "again").map(({ name }) => ({ name, accountId: task.startsItself?.accountId }));
   const heard = useRead(held ? paths.read.pausing(project.id) : undefined).value?.goesOn.filter(({ taskId }) => taskId === task.id);
   // Before the Host says whether such a phase goes on by itself, nobody can say that nothing starts.
   const waited = task.phaseDetails.some(({ waitsFor }) => waitsFor?.ended !== undefined);
-  const shown = useShown({ pause: paused.number, pace: task.pace, goes: held && goes, back: held && back, heard }, {
+  const shown = useShown((!held || accounts) && { pause: paused.number, pace: task.pace, goes: held && goes, back: held && back, heard }, {
     heard: (was, now) => (was && now && now.some(({ phaseId }) => !was.some((one) => one.phaseId === phaseId)) ? "what goes on then" : undefined),
     pause: "the pause", pace: "what you said about this task while its project is paused", goes: "what goes on after your answer", back: "what goes back by itself",
   });
@@ -241,7 +243,7 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
             {goes.map(({ name, accountId, stuck }) => <Fragment key={name}> <Inert text={name} /> then goes on with <On accounts={accounts} id={accountId} />{stuck && ", once it can"}.</Fragment>)}
             {starts && <> What you approved to start by itself then starts with <On accounts={accounts} id={starts.accountId} /> once it is ready.</>}
             {heard?.map(({ phaseId, name, accountId, afterLimit, detail }) => <Fragment key={phaseId}> {afterLimit ? <><Inert text={name} /> reached a limit, and</> : <>What <Inert text={name} /> waited for has happened, so</>} it then goes on with <On accounts={accounts} id={accountId} />{detail !== undefined && ", once it can"}.</Fragment>)}
-            {back.map((name) => <Fragment key={name}> <Inert text={name} /> then goes back by itself for another try.</Fragment>)}
+            {back.map(({ name, accountId }) => <Fragment key={name}> <Inert text={name} /> then goes back by itself for another try{accountId !== undefined && <> with <On accounts={accounts} id={accountId} /></>}.</Fragment>)}
             {!goes.length && !starts && !back.length && !waited && heard?.length === 0 && " That tap starts nothing."}</p>
         : <p><ProjectName of={project} /> is paused, but not for this task. You resumed it, or you started something in it.</p>}
       <Act change={change} shown={shown} onAct={({ pause, pace }) =>

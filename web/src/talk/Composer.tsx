@@ -310,7 +310,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
   const says = idle ? undefined : starts && account?.limit ? "Try anyway" : text || draft ? undefined : "Send it now";
   return (
     <Act change={change} shown={shown} off={off} hush={idle || off !== undefined && off === way} look="go" button={tap} {...(says ? { size: "sm" as const } : { className: ROUND })} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && COPYING)}
-      about={[(written.told ? written.told.about : about && !about.gone) && `${focus}-about`, starts && notesOf(focus, account, paused), starts && reads, thread?.says, draft && `${focus}-draft`].filter(Boolean).join(" ")} onAct={(was) => {
+      about={[(written.told ? written.told.about : about && !about.gone) && `${focus}-about`, notesOf(focus, account, starts ? paused : undefined), starts && reads, thread?.says, draft && `${focus}-draft`].filter(Boolean).join(" ")} onAct={(was) => {
       const by = payer.of(was.payer);
       if (!by) return;
       const told = written.told ?? {

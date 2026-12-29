@@ -195,6 +195,16 @@ test("whoever writes back on their Claude plan reads that beside the button, and
   await expect(send(page)).toHaveAccessibleDescription("Claude plan");
   await choose(page, "Claude Code", "Codex");
   await expect(page.getByText("Claude plan", { exact: true })).toHaveCount(0);
+  await choose(page, "Codex", "Claude Code");
+  await send(page).click();
+  await works(page);
+  // The one at work gets this too, and goes on with it on the same plan.
+  await field(page).fill("And three?");
+  await expect(send(page)).toHaveAccessibleDescription(/(^| )Claude plan( |$)/);
+  // The account is gone, so nobody knows any more who paid for it.
+  Object.assign(orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!, { available: false, pays: "", why: "It was not among your accounts when Orchard started." });
+  orchard.mock.changed();
+  await expect(page.getByText("Claude plan", { exact: true })).toHaveCount(0);
 });
 
 test("an agent that ends while the owner only watches leaves nothing to confirm", async ({ page, orchard }) => {
