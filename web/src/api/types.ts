@@ -138,9 +138,11 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/accounts/:id/lost AcceptLost → Account   You looked for the agent of this one run, so the next one may start
  * GET    /api/favorites                  Favorite[]  The models that the owner marked, in that order
  * POST   /api/accounts/:id/favorite SetFavorite → Favorite[]  Marks a model or takes the mark away. It permits nothing
+ * GET    /api/accounts/:id/budget          Allowing    What the next one would let start now, if it allows the account without a limit
  * POST   /api/accounts/:id/budget SetBudget → Account
  * POST   /api/accounts/:id/starts SetStarts → Account   Only one that is paid by use
  * POST   /api/accounts/:id/at-limit SetAtLimit → Account   What follows once a run on a task ended at its limit
+ * POST   /api/accounts/:id/keeps SetKeeps → Account   How much of its limit you keep. Below it nothing new starts by itself
  * POST   /api/accounts/:id/ask   AskTool → ToolAnswer  Asks the tool now. Takes up to half a minute.
  * GET    /api/packs                        Pack[]      Also those of bundles
  * GET    /api/packs/:pack/skills/:skill   SkillText
