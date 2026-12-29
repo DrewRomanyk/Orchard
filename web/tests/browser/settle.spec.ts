@@ -200,12 +200,12 @@ for (const from of ["its page", "the list"]) test(`a finger on a time to snooze 
 });
 
 test("the words that a tap on a time was refused can move the rows, so the next tap at once chooses none", async ({ page, orchard }) => {
-  for (let i = 1; i <= 2; i++) orchard.mock.agentReplies(orchard.mock.threads.start({ text: `Thought ${i}`, accountId: "acc-codex" }).id, "Fine.");
   await orchard.open("settings");
   const one = await row(page, "h1");
-  // So low that the choice stands above the row.
+  // So low that the choice stands above the row, with room to grow also by day, when it has "Later today" as well.
+  await one.locator("xpath=ancestor::li[1]").evaluate((el) => { el.style.marginTop = "200px"; });
   await page.setViewportSize({ width: page.viewportSize()!.width, height: Math.ceil((await one.boundingBox())!.y) + 60 });
-  await one.scrollIntoViewIfNeeded();
+  await one.evaluate((el) => el.scrollIntoView({ block: "end" }));
   if (test.info().project.name === "phone") await one.locator("xpath=ancestor::li[1]").locator('[data-more="thread.h1"]').click();
   else await one.click({ button: "right" });
   await tapRow(page.getByRole("menuitem", { name: "Snooze…" }));
