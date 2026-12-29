@@ -29,7 +29,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 
 - A new task is one prompt to the Lead, also for a new project
 - Several conversations beside a page, as tabs, and starting fresh with a new Lead
-- A choice of what happens with your words while an agent works: they wait in the queue, or they [interrupt it](decisions/003-dispatch.md#the-owner-interrupts-an-agent) and the same agent goes on with them. [Steering](decisions/008-runner-contract.md#words-to-an-agent-at-work) is not built, and Antigravity and plugins cannot be interrupted.
+- [One button](decisions/017-threads.md#words-to-an-agent-at-work) for your words while an agent works: they wait in the queue, or they [interrupt it](decisions/003-dispatch.md#the-owner-interrupts-an-agent) and the same agent goes on with them. What it does without another choice is a setting under Accounts, and what no agent has read stands above the field. [Steering](decisions/008-runner-contract.md#words-to-an-agent-at-work) is not built, and Antigravity and plugins cannot be interrupted.
 - Several questions of an agent at once
 - Another model for the Lead, a project's settings in groups, and choices on a task without a window in the middle
 - The Lead's suggested tasks in the picture of what waits for what

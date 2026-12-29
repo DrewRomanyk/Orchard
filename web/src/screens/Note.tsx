@@ -3,7 +3,6 @@ import * as paths from "../api/paths.ts";
 import type { Note as NoteBody, Phase, Task } from "../api/types.ts";
 import { Textarea } from "../components/textarea.tsx";
 import { Act, Field, OldWords } from "../ui/parts.tsx";
-import { useChosen, useOnlyWaits } from "../talk/Ways.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useHost, useSending, useSent, useUnsure, useWords, VoiceContext } from "../ui/use.ts";
 import { GOES_ON_SOON } from "../ui/words.ts";
@@ -13,11 +12,11 @@ import { Outdates } from "./Question.tsx";
 /** Whether a note from the owner still reaches a worker of this phase. */
 export const takesNotes = (phase: Phase, task: Task) => task.stage !== "dropped" && ["working", "stopped", "continue", "result"].includes(phase.status);
 
-/** Of the words, wherever the owner writes them, and of the way that they chose for them. */
-export const noteKey = (phase: Phase) => `note ${phase.id}`;
+/** Of the words, wherever the owner writes them. */
+const noteKey = (phase: Phase) => `note ${phase.id}`;
 
 /** What went out last, and the messages that were here before it. */
-interface Told { text: string; interrupts: boolean; had: string[] }
+interface Told { text: string; had: string[] }
 
 /** The words of a note, what a tap rests on, and the tap. It `reaches` nobody without an approved design. */
 export function useNote(phase: Phase, task: Task) {
@@ -36,34 +35,30 @@ export function useNote(phase: Phase, task: Task) {
   const unsure = useUnsure(at);
   const sending = useSending(at);
   const sent = useSent<NoteBody>(at);
-  const [chosen, choose] = useChosen(key);
-  // Only the page that sent it can repeat the very same tap. For any other one these are new words, and nobody chose to interrupt with them.
+  // Only the page that sent it can repeat the very same tap. For any other one these are new words.
   const [isOld] = useState(told !== undefined && !unsure && !sending);
   // The answer to a tap can be lost. Then its words are here already, and a second tap would end another run with them.
   const arrived = told !== undefined && !change.busy && [...phase.waiting, ...phase.takenUp].some(({ id, first = id, text }) => text === told.text && !told.had.includes(first));
   const over = () => tell(undefined);
-  // Without a session nobody knows about an earlier try. The next one begins anew, see `anew`.
-  const isSent = () => { over(); choose(undefined); };
   // The next tap with the same words is a new one, for whoever is at work then.
-  const clear = useEffectEvent(() => { if (text === told?.text) set({ text: "" }); isSent(); troubles.set(undefined); host.happened(at); });
+  const clear = useEffectEvent(() => { if (text === told?.text) set({ text: "" }); over(); troubles.set(undefined); host.happened(at); });
   useEffect(() => { if (arrived) clear(); }, [arrived]);
-  const anew = useEffectEvent(() => { if (told?.interrupts) choose(undefined); over(); });
+  const anew = useEffectEvent(over);
   useEffect(() => { if (isOld && !arrived) anew(); }, [isOld, arrived]);
-  /** The same words go out again as the very same tap, whoever is at work by now. Another way for them is another tap. */
-  const again = unsure && sent?.text === text && Boolean(sent.interrupt) === (chosen?.way === "interrupt") ? sent : undefined;
+  /** The same words go out again as the very same tap, whoever is at work by now, and in the way that was chosen for them. */
+  const again = unsure && sent?.text === text ? sent : undefined;
   const send = (was: NonNullable<typeof shown.facts>, { focus, interrupts = false }: { focus?: string[]; interrupts?: boolean } = {}) => {
     const body = again ?? {
       text, publication: was.design.number, ...was.receiver, ...(was.outdates ? { outdates: was.outdates.id } : {}), ...(interrupts && { interrupt: true }),
     };
-    if (!again || !told) tell({ text, interrupts: body.interrupt === true, had: [...phase.waiting, ...phase.takenUp].map(({ id, first = id }) => first) });
-    void change.send<Task, NoteBody>(at, body, { say: body.interrupt ? `Interrupted. ${GOES_ON_SOON}` : "Note left for the worker", shows: paths.read.task(task.id), sent: key, done: isSent, refused: (why) => { if (why.error !== "signed_out") over(); }, ...(focus !== undefined && { focus }) });
+    if (!again || !told) tell({ text, had: [...phase.waiting, ...phase.takenUp].map(({ id, first = id }) => first) });
+    void change.send<Task, NoteBody>(at, body, { say: body.interrupt ? `Interrupted. ${GOES_ON_SOON}` : "Note left for the worker", shows: paths.read.task(task.id), sent: key, done: over, refused: (why) => { if (why.error !== "signed_out") over(); }, ...(focus !== undefined && { focus }) });
   };
-  return { words, set, receiver, outdates, change, shown, send, again: again !== undefined, reaches: design !== undefined };
+  return { words, set, receiver, outdates, change, shown, send, again, reaches: design !== undefined };
 }
 
 export function Note({ phase, task }: { phase: Phase; task: Task }) {
-  const { words, set, receiver, outdates, change, shown, send, reaches } = useNote(phase, task);
-  const { off, ways } = useOnlyWaits(noteKey(phase));
+  const { words, set, receiver, outdates, change, shown, send, again, reaches } = useNote(phase, task);
   if (!reaches) return null;
   return (
     <>
@@ -72,8 +67,7 @@ export function Note({ phase, task }: { phase: Phase; task: Task }) {
         {(ids) => <Textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
       {outdates && <Outdates />}
-      {ways}
-      <Act change={change} shown={shown} off={words.text.trim() ? off : "Write the note first."} onAct={(was) => send(was)}>Leave this note</Act>
+      <Act change={change} shown={shown} off={!words.text.trim() ? "Write the note first." : again?.interrupt && "It is not known whether you interrupted the worker with these words. Send them again from its thread, or change them."} onAct={(was) => send(was)}>Leave this note</Act>
     </>
   );
 }

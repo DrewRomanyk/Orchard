@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { asksFor, audit, chosen, expect, picker, sidebar, takeRow, takes, tapRow, test, type Orchard } from "./orchard.ts";
+import { asksFor, audit, chosen, expect, picker, sidebar, takeRow, takes, tapRow, test, type Orchard, SEND } from "./orchard.ts";
 
 // The Lead answers in the panel that every page shares: what a message is about, and how one starts fresh with a new one.
 
@@ -8,7 +8,7 @@ const TALK = "/api/projects/prj-orchard/lead/messages";
 const LEAD = "/api/projects/prj-orchard/lead";
 const LATE = "Task: Refuse late saves from a stopped worker";
 const field = (page: Page) => page.getByRole("textbox", { name: "Write to the Lead" });
-const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
+const send = (page: Page) => page.getByRole("button", { name: SEND });
 const panel = (page: Page) => page.getByRole("complementary", { name: "The Lead" });
 const talk = (page: Page) => page.getByRole("log", { name: "What you and the Lead wrote" });
 const fresh = (page: Page) => page.getByRole("button", { name: "Start fresh", exact: true }).and(page.locator("[aria-haspopup=dialog]"));
@@ -598,7 +598,7 @@ test("only one field to the Lead is on a project's page, and both hold the same 
   await expect(field(page)).toHaveCount(0);
   // Whoever sends it below reads the answer beside it.
   await below.press("End");
-  await page.locator("#main").getByRole("button", { name: "Send", exact: true }).click();
+  await page.locator("#main").getByRole("button", { name: SEND }).click();
   await expect(page).toHaveURL(/panel=lead\.prj-orchard$/);
   await expect(talk(page)).toContainText("Only by day, please");
   await expect(below.filter({ visible: true })).toHaveCount(0);

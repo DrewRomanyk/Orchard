@@ -1,13 +1,13 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { dock, takes } from "../browser/orchard.ts";
+import { dock, takes, SEND, sendAs } from "../browser/orchard.ts";
 import { expect, test, toApprove } from "./orchard.ts";
 
 const mine = (page: Page, text: string) => page.getByRole("group", { name: "You", exact: true }).filter({ hasText: text });
 const send = async (page: Page, text: string) => {
   await page.getByRole("textbox", { name: "Write back" }).fill(text);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   await expect(mine(page, text)).toContainText("Waits in line");
 };
 
@@ -16,10 +16,9 @@ test("what waits can have other words or be taken back, a stop starts nothing, a
   await orchard.open("threads/new");
   await page.getByLabel("What do you want to think over?").fill("Look at the export");
   await takes(page, /^Stand-in/);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   const stop = page.getByRole("button", { name: "Stop", exact: true });
   await expect(stop).toBeVisible();
-  await expect(page.getByText("It gets this when it has finished what it does now.")).toBeVisible();
 
   // A thread begins with its first message, so that one stays.
   await expect(mine(page, "Look at the export").getByRole("button")).toHaveText(["Change"]);
@@ -52,7 +51,7 @@ test("a note is not on its way any more once the worker has it, also while that 
   await page.getByRole("link", { name: /Thread$/ }).first().click();
   const main = page.getByRole("main");
   await page.getByRole("textbox", { name: "Tell the worker something" }).fill("Which command was the first?");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   await expect(mine(page, "Which command")).toContainText(/The agent got it at/);
   await expect(page.getByText("The first command was pwd.")).toBeVisible();
   await expect(main.getByText("On its way to the worker")).toHaveCount(0);
@@ -84,15 +83,14 @@ for (const lost of [false, true]) test(`an agent that is interrupted goes on onc
   await orchard.open("threads/new");
   await page.getByLabel("What do you want to think over?").fill("Look at the export");
   await takes(page, /^Stand-in/);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   const talk = page.getByRole("log", { name: "What you and the agent wrote" });
   await expect(talk.getByText("I am in the middle of it.")).toBeVisible();
 
   const box = page.getByRole("textbox", { name: "Write back" });
   await box.fill("Look at the import first");
-  await page.getByRole("radio", { name: "Interrupt" }).check();
   orchard.loseAnswers = lost;
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await sendAs(page, "Interrupt");
   if (lost) await expect.poll(() => orchard.sent().filter(({ body }) => (body as { interrupt?: boolean }).interrupt).length).toBeGreaterThan(0);
   orchard.loseAnswers = false;
 
@@ -110,6 +108,28 @@ for (const lost of [false, true]) test(`an agent that is interrupted goes on onc
   await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
 });
 
+test("words that wait interrupt with one tap in the tray, and the agent gets them once", async ({ page, orchard }) => {
+  orchard.script("thread", TALKS);
+  writeFileSync(join(orchard.dir, "scripts", "signed-in"), "kim");
+  await orchard.open("threads/new");
+  await page.getByLabel("What do you want to think over?").fill("Look at the export");
+  await takes(page, /^Stand-in/);
+  await page.getByRole("button", { name: SEND }).click();
+  const talk = page.getByRole("log", { name: "What you and the agent wrote" });
+  await expect(talk.getByText("I am in the middle of it.")).toBeVisible();
+  const tray = page.getByRole("region", { name: "Not read yet" });
+  await send(page, "Look at the import first");
+  await expect(tray).toContainText("Look at the import first");
+  await tray.getByRole("button", { name: "Interrupt now" }).click();
+  await expect(talk.getByText("The import, then.")).toBeVisible();
+  await expect(tray).toHaveCount(0);
+  await expect(mine(page, "Look at the import first")).toHaveCount(1);
+  await expect(mine(page, "Look at the import first")).toContainText(/ · Read \d\d:\d\d/);
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+  await expect(talk).not.toContainText("Nobody asked");
+  expect(orchard.sent().filter(({ path }) => path.endsWith("/interrupt"))).toHaveLength(1);
+});
+
 test("a note that waits stands right above the field, below what the worker said before", async ({ page, orchard }) => {
   test.setTimeout(180_000);
   await toApprove(page, orchard, ["call get_brief {}\nsay I look around first.\nhang\n"]);
@@ -119,7 +139,7 @@ test("a note that waits stands right above the field, below what the worker said
   await expect(said).toBeVisible();
   const field = page.getByRole("textbox", { name: "Tell the worker something" });
   await field.fill("Leave the tests alone");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   const note = mine(page, "Leave the tests alone");
   await expect(note).toContainText("Waits in line");
   const top = async (one: Locator) => (await one.boundingBox())!.y;

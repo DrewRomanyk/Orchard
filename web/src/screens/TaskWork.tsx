@@ -6,8 +6,11 @@ import { buttonVariants } from "../components/button.tsx";
 import { Square } from "../components/icons.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { Agent } from "../talk/Agent.tsx";
-import { Field, ROUND, SEND } from "../talk/Composer.tsx";
-import { useWays } from "../talk/Ways.tsx";
+import { Field, ROUND } from "../talk/Composer.tsx";
+import { useIsLate } from "../talk/Own.tsx";
+import { isWaiting } from "../talk/steps.ts";
+import { Tray } from "../talk/Tray.tsx";
+import { againOf, halfOf, useWays } from "../talk/Ways.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, OldWords, When } from "../ui/parts.tsx";
 import { isReviewer } from "../ui/phases.ts";
@@ -15,8 +18,8 @@ import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { accountName, isGoingOn, isRunning, toolWord } from "../ui/words.ts";
 import { Silence } from "./Begin.tsx";
-import { PhaseLog, ToMade } from "./Shown.tsx";
-import { noteKey, useNote } from "./Note.tsx";
+import { notesOf, notesTo, PhaseLog, ToMade } from "./Shown.tsx";
+import { useNote } from "./Note.tsx";
 import { Unseen } from "./OutOfSight.tsx";
 import type { TaskView } from "./Task.tsx";
 
@@ -46,6 +49,12 @@ export function TalkOf({ phase, task, accounts }: { phase: Phase; task: Task; ac
   const working = isRunning(phase) && !isGoingOn(phase.run) && task.stage !== "dropped";
   const others = task.phaseDetails.filter((one) => one.run && !isReviewer(task, one));
   const account = accounts?.find(({ id }) => id === phase.run?.accountId);
+  const [rewords, notes] = [notesOf(phase, task), notesTo(phase)];
+  // Once nobody gets them any more, they are only part of what was said.
+  const trayed = phase.run !== undefined && !rewords.over && task.stage !== "dropped";
+  const waiting = notes.filter(isWaiting);
+  const isLate = useIsLate(rewords, notes);
+  const ends = isGoingOn(phase.run) && task.stage !== "dropped";
   return (
     <>
       <h2 id="talk" tabIndex={-1} className="sr-only">What the worker did</h2>
@@ -54,9 +63,8 @@ export function TalkOf({ phase, task, accounts }: { phase: Phase; task: Task; ac
           {others.map((one) => <ToMade key={one.id} what="talk" phase={one} className={cn(buttonVariants({ variant: "outline", size: "sm" }), "text-foreground no-underline aria-[current=true]:bg-accent touch:min-h-touch")}><Inert text={one.name} /></ToMade>)}
         </nav>
       )}
-      {phase.run ? <PhaseLog phase={phase} task={task} named={working && account !== undefined} /> : <p>Nobody has worked on this yet.</p>}
-      {working && <Decide><Tell phase={phase} task={task} account={account} /></Decide>}
-      {isGoingOn(phase.run) && task.stage !== "dropped" && <Decide><Stop phase={phase} task={task} word /></Decide>}
+      {phase.run ? <PhaseLog phase={phase} task={task} named={working && account !== undefined} trayed={trayed} /> : <p>Nobody has worked on this yet.</p>}
+      {(working || ends || trayed && (waiting.length > 0 || isLate)) && <Decide above={trayed && <Tray to={{ atWork: working, run: phase.run, rewords }} all={notes} waiting={waiting} account={account} />}>{working ? <Tell phase={phase} task={task} account={account} /> : ends && <Stop phase={phase} task={task} word />}</Decide>}
     </>
   );
 }
@@ -69,15 +77,17 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
   const tap = useRef<HTMLButtonElement>(null);
   const id = `tell-${phase.id}`;
   const text = words.text.trim();
-  const { off, ways, interrupts } = useWays(noteKey(phase), account, true, `${phase.id} ${phase.run?.generation}`, text !== "");
+  const ways = useWays(tap, account, `${phase.id} ${phase.run?.generation}`, words.text);
   return (
     <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] gap-1">
       <OldWords words={words} set={set} />
-      <Field id={id} label="Tell the worker something" placeholder="Tell the worker something" busy={change.busy} tap={tap} written={{ text: words.text, told: undefined, set: (text = "") => set({ text }) }} ways={!again && ways}
+      <Field id={id} label="Tell the worker something" placeholder="Tell the worker something" busy={change.busy} tap={tap} written={{ text: words.text, told: undefined, set: (text = "") => set({ text }) }} {...(!again && { ways })}
         tools={account && <span title={OTHER} className="min-w-0 px-2"><Agent account={account} of={phase.run ?? {}} /><span className="sr-only">. {OTHER}</span></span>}>
         <Stop phase={phase} task={task} />
-        <Act look="go" className={ROUND} button={tap} change={change} shown={shown} hush={!words.old} onAct={(was) => send(was, { focus: [id, "talk"], interrupts })}
-          off={text ? (again ? undefined : off) : words.old ? "Use what you wrote again, or throw it away." : "Write your message first."}>{SEND}</Act>
+        <Act {...(again ? againOf(again) : halfOf(ways))!} button={tap} change={change} shown={shown} hush={!words.old} onAct={(was) => {
+          const way = again ? "queue" : ways.take();
+          if (way) send(was, { focus: [id, "talk"], interrupts: way === "interrupt" });
+        }} off={text ? undefined : words.old ? "Use what you wrote again, or throw it away." : "Write your message first."} />
       </Field>
     </div>
   );

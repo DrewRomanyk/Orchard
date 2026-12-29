@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { sidebar, takes } from "../browser/orchard.ts";
+import { sidebar, takes, SEND } from "../browser/orchard.ts";
 import { expect, type Orchard, test } from "./orchard.ts";
 
 const add = (page: Page) => page.getByRole("button", { name: "Add project" });
@@ -77,7 +77,7 @@ test("news arrives through the proxy as it happens, also after the stream broke"
   await other.goto(`${orchard.url}#/threads/new`);
   await other.getByLabel("What do you want to think over?").fill("Why is it slow?");
   await takes(other, /^Stand-in/);
-  await other.getByRole("button", { name: "Send", exact: true }).click();
+  await other.getByRole("button", { name: SEND }).click();
   const nav = await sidebar(page);
   const row = nav.getByRole("link", { name: /^Why is it slow\?/ });
   await expect(row).toBeVisible({ timeout: 5_000 });

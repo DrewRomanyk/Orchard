@@ -1,12 +1,12 @@
 import type { Page } from "@playwright/test";
-import { asksFor, audit, expect, pickProject, projectChoice, takes, test, type Orchard } from "./orchard.ts";
+import { asksFor, audit, expect, pickProject, projectChoice, takes, test, type Orchard, SEND, usually } from "./orchard.ts";
 
 // A new task is one prompt to the Lead of its project.
 
 const PACK = "/api/projects/prj-pack/lead/messages";
 const phone = () => test.info().project.name === "phone";
 const wish = (page: Page) => page.getByLabel("What should be done?");
-const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
+const send = (page: Page) => page.getByRole("button", { name: SEND });
 const sentTo = (orchard: Orchard, path: string) => orchard.sent().filter((one) => one.path === path).map(({ body }) => body);
 /** The Lead's conversation, beside the project or in its place. */
 const talk = (page: Page) => (phone() ? page.locator("#main") : page.getByRole("complementary", { name: "The Lead" })).getByRole("log");
@@ -74,19 +74,20 @@ test("what is written stays for whichever project one picks", async ({ page, orc
   expect(sentTo(orchard, "/api/projects/prj-orchard/lead/messages")).toEqual([expect.objectContaining({ text: "Ring only by day", working: true })]);
 });
 
-test("Interrupt is chosen for the Lead of one project, and never for that of another one", async ({ page, orchard }) => {
+test("words for the Lead of one project do not interrupt that of another one before the owner says it again", async ({ page, orchard }) => {
   const [one, other] = ["prj-orchard", "prj-pack"].map((id) => orchard.mock.project(id).lead!);
   Object.assign(other!, { accountId: one!.accountId, status: "working", run: { ...one!.run! } });
+  await usually(page, "interrupt");
   await orchard.open("projects/prj-orchard/new");
   await wish(page).fill("Ring only by day");
-  await page.getByRole("radio", { name: "Interrupt" }).check();
   await pickProject(page, "Engineering pack");
-  await expect(page.getByText("You chose Interrupt for another run.")).toBeVisible();
-  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
-  await page.getByRole("button", { name: "let it wait" }).click();
+  await expect(send(page)).toHaveText("Interrupt");
+  await send(page).click();
+  await expect(page.getByText(/^This is another run than the one that was at work when you wrote this, so nothing was stopped\./)).toBeVisible();
+  expect(sentTo(orchard, PACK)).toEqual([]);
   await send(page).click();
   await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
-  expect(sentTo(orchard, PACK)).toEqual([expect.not.objectContaining({ interrupt: true })]);
+  expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ interrupt: true })]);
 });
 
 test("a project without a Lead gets one with the tap that sends, on the model that the owner chose at the field", async ({ page, orchard }) => {
@@ -198,7 +199,7 @@ test("the prompt for a new task never stops what the Lead does", async ({ page, 
   expect(orchard.mock.project("prj-orchard").lead!.status).toBe("working");
   for (const at of ["projects/prj-orchard/new", "threads/h1/task?project=prj-orchard"]) {
     await orchard.open(at);
-    await expect(page.getByRole("region", { name: "Write to the Lead" }).getByRole("button", { name: "Send", exact: true })).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByRole("region", { name: "Write to the Lead" }).getByRole("button", { name: SEND })).toHaveAttribute("aria-disabled", "true");
     await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
   }
 });

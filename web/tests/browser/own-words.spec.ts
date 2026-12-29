@@ -1,70 +1,212 @@
 import type { Page } from "@playwright/test";
 import { CANNOT_GO_ON } from "../../mock/fates.ts";
-import { audit, expect, more, NOTHING_SENT, sidebar, test, type Orchard } from "./orchard.ts";
+import { audit, expect, more, NOTHING_SENT, sidebar, test, type Orchard, SEND, sendAs, usually } from "./orchard.ts";
 
-// What the owner can do with their words while an agent works: one choice, wherever they write to one.
+// What the owner can do with their words while an agent works: one button in two halves, wherever they write to one.
 
 const PLACES = {
   "a thread": { at: "threads/h3", field: "Write back" },
   "the Lead": { at: "projects/prj-orchard/lead", field: "Write to the Lead" },
   "the agent of a task": { at: "tasks/t-pays?show=log&phase=t-pays-review", field: "Tell the worker something" },
 };
-const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
-const mine = (page: Page, text: string) => page.getByRole("log").getByRole("group", { name: "You" }).filter({ hasText: text });
+const send = (page: Page) => page.getByRole("button", { name: SEND });
+const mine = (page: Page, text: string) => page.getByRole("group", { name: "You", exact: true }).filter({ hasText: text });
 /** The field closes once the Host has the new words. Until then they stand in it, and whoever looks for them finds them there. */
 const isChanged = (page: Page) => expect(page.getByRole("textbox", { name: "Your message" })).toHaveCount(0);
+/** What no agent has read. */
+const tray = (page: Page) => page.getByRole("region", { name: "Not read yet" });
+const others = (page: Page) => page.getByRole("button", { name: "Other ways to send" });
+const mod = process.platform === "darwin" ? "Meta" : "Control";
 const begun = ({ mock }: Orchard) => mock.threads.start({ text: "Think long about this", accountId: "acc-codex" });
 
 for (const [who, { at, field }] of Object.entries(PLACES)) {
-  test(`${who}: what cannot be done says why, sends nothing, and never becomes something else`, async ({ page, orchard }) => {
-    if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
+  test(`${who}: the button names what it does, the menu says why another way is off, and what waits stands in the tray`, async ({ page, orchard }) => {
+    const isPhone = test.info().project.name === "phone";
+    if (isPhone) await page.setViewportSize({ width: 390, height: 844 });
     begun(orchard);
     await orchard.open(at);
     const box = page.getByRole("textbox", { name: field });
-    const ways = page.getByRole("radiogroup", { name: "What happens with your words" });
-    await expect(ways.getByRole("radio")).toHaveCount(3);
-    await expect(ways).toHaveAccessibleDescription(/^It gets this when it has finished what it does now\./);
+    // Steer is the usual way. This tool cannot do that, so the words wait, and nobody is interrupted in its place.
+    await expect(send(page)).toHaveText("Queue");
+    await expect(send(page)).toHaveAccessibleDescription(/Write your message first\./);
     await expect(page.getByRole("button", { name: "Stop", exact: true }).last()).toBeVisible();
+    await others(page).click();
+    const menu = page.getByRole("menu");
+    await expect(menu).toContainText("Write your message first.");
+    for (const one of await menu.getByRole("menuitem", { name: /^(Queue|Steer|Interrupt)/ }).all()) await expect(one).toHaveAttribute("aria-disabled", "true");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+
     await box.fill("Look at the flag first");
-    // The arrow keys move the choice.
-    await ways.getByRole("radio", { name: "Queue" }).focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(ways.getByRole("radio", { name: "Steer" })).toBeChecked();
-    await expect(ways).toHaveAccessibleDescription("It reads this at its next step and goes on with its work. Not possible now. The way Orchard runs this tool today, it takes no words while it works.");
-    await expect(send(page)).toHaveAttribute("aria-disabled", "true");
-    await expect(send(page)).toHaveAccessibleDescription(/it takes no words while it works/);
-    await box.press("Enter");
-    await page.keyboard.press("ControlOrMeta+a");
-    await box.fill("Look at the flag first");
+    await others(page).click();
+    await expect(menu.getByRole("menuitem", { name: /^Queue/ })).toContainText(/Usual.*It gets this when it has finished what it does now\./);
+    const [steer, interrupt] = [/^Steer/, /^Interrupt/].map((name) => menu.getByRole("menuitem", { name }));
+    await expect(steer!).toHaveAttribute("aria-disabled", "true");
+    await expect(steer!).toContainText("It reads this at its next step and goes on with its work.Not possible now. The way Orchard runs this tool today, it takes no words while it works.");
+    await expect(interrupt!).toContainText("It stops what it does now and goes on with these words, in the same thread.");
+    await expect(interrupt!).not.toHaveAttribute("aria-disabled", "true");
+    await expect(menu.locator("kbd").first()).toBeVisible({ visible: !isPhone });
+    await audit(page);
     // This tool can end and go on. Another one says why not.
-    await ways.getByRole("radio", { name: "Interrupt" }).check();
-    await expect(ways).toHaveAccessibleDescription("It stops what it does now and goes on with these words, in the same thread.");
-    await expect(send(page)).toHaveAttribute("aria-disabled", "false");
     for (const one of orchard.mock.world.accounts) one.cannot = CANNOT_GO_ON;
     orchard.mock.changed();
-    await expect(ways).toHaveAccessibleDescription(/in the same thread\. Not possible now\. Orchard cannot let this tool go on in the same thread yet/);
-    await expect(send(page)).toHaveAttribute("aria-disabled", "true");
-    await audit(page);
+    await expect(interrupt!).toHaveAttribute("aria-disabled", "true");
+    await expect(interrupt!).toContainText("Not possible now. Orchard cannot let this tool go on in the same thread yet");
+    await interrupt!.click({ force: true });
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
     expect(orchard.sent().filter(({ path }) => /messages|notes/.test(path))).toEqual([]);
-    await ways.getByRole("radio", { name: "Queue" }).check();
+    if (!isPhone) {
+      // The key for it sends nothing either, and never something else.
+      await box.press(`${mod}+Enter`);
+      await expect(page.getByRole("status").filter({ hasText: "Interrupt is not possible now, so nothing was sent. Orchard cannot let this tool go on" })).toBeVisible();
+      await expect(box).toHaveValue("Look at the flag first");
+      expect(orchard.sent().filter(({ path }) => /messages|notes/.test(path))).toEqual([]);
+    }
     await send(page).click();
-    const words = mine(page, "Look at the flag first");
+    const words = tray(page).getByRole("group", { name: "You" }).filter({ hasText: "Look at the flag first" });
     await expect(words).toContainText("Waits in line");
+    await expect(page.getByRole("log").getByText("Look at the flag first")).toHaveCount(0);
+    await expect(words.getByRole("button", { name: "Interrupt now" })).toHaveAttribute("aria-disabled", "true");
+    await expect(words.getByRole("button", { name: "Interrupt now" })).toHaveAccessibleDescription(/^Orchard cannot let this tool go on/);
     await words.getByRole("button", { name: "Change", exact: true }).click();
     const other = words.getByRole("textbox", { name: "Your message" });
     await expect(other).toBeFocused();
+    await expect(words.getByRole("button", { name: "Interrupt now" }), "it would send the old words").toHaveCount(0);
     await expect(words.getByRole("button", { name: "Change it" })).toHaveAccessibleDescription("These are the same words.");
     await other.fill("Look at the test first");
     await audit(page);
-    await page.getByRole("log").getByRole("button", { name: "Change it" }).click();
+    await tray(page).getByRole("button", { name: "Change it" }).click();
     await isChanged(page);
     await expect(mine(page, "Look at the test first")).toContainText("Waits in line");
     expect(orchard.sent().at(-1)).toMatchObject({ path: expect.stringMatching(/\/change$/), body: { was: "Look at the flag first", text: "Look at the test first" } });
     await mine(page, "Look at the test first").getByRole("button", { name: "Take back" }).click();
     await expect(page.getByText("Look at the test first")).toHaveCount(0);
+    await expect(tray(page)).toHaveCount(0);
     expect(orchard.sent().at(-1)!.body).not.toHaveProperty("text");
   });
+
+  test(`${who}: another way counts for one message, by the menu, the key and a click with the key`, async ({ page, orchard }) => {
+    const isPhone = test.info().project.name === "phone";
+    if (isPhone) await page.setViewportSize({ width: 390, height: 844 });
+    begun(orchard);
+    await usually(page, "interrupt");
+    await orchard.open(at);
+    const box = page.getByRole("textbox", { name: field });
+    // What stops work never looks like what does not.
+    const color = () => send(page).evaluate((one) => getComputedStyle(one).color);
+    await box.fill("First");
+    await expect(send(page)).toHaveText("Interrupt");
+    const red = await color();
+    await sendAs(page, "Queue");
+    await expect(mine(page, "First")).toContainText("Waits in line");
+    await expect(box).toHaveValue("");
+    await box.fill("Second");
+    await expect(send(page)).toHaveText("Interrupt");
+    expect(taps(orchard).map(({ body }) => "interrupt" in body)).toEqual([false]);
+
+    // The owner takes another usual way, in this window or another one.
+    await page.evaluate(() => {
+      localStorage.setItem("orchard.settings", '{"sends":"steer"}');
+      dispatchEvent(new StorageEvent("storage", { key: "orchard.settings" }));
+    });
+    await expect(send(page)).toHaveText("Queue");
+    expect(await color()).not.toBe(red);
+    if (isPhone) await sendAs(page, "Interrupt");
+    else if (who === "the Lead") await send(page).click({ modifiers: [mod] });
+    else {
+      // Held down, or pressed twice, it is one tap.
+      await box.focus();
+      await page.keyboard.down(mod);
+      for (let i = 0; i < 3; i++) await page.keyboard.down("Enter");
+      await page.keyboard.up("Enter");
+      await page.keyboard.press("Enter");
+      await page.keyboard.up(mod);
+    }
+    await expect(page.getByRole("log").getByText(SOON)).toBeVisible();
+    expect(taps(orchard).map(({ body }) => (body as { text: string; interrupt?: boolean })).map(({ text, interrupt }) => [text, interrupt])).toEqual([["First", undefined], ["Second", true]]);
+    orchard.mock.goesOnIn(IDS[who as keyof typeof IDS]);
+    await expect(send(page)).toHaveText("Queue");
+  });
+
+  test(`${who}: words that wait can interrupt after all, once, and stay the same message`, async ({ page, orchard }) => {
+    if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
+    begun(orchard);
+    await orchard.open(at);
+    await page.getByRole("textbox", { name: field }).fill("Look at the flag first");
+    await send(page).click();
+    const now = mine(page, "Look at the flag first").getByRole("button", { name: "Interrupt now" });
+    await audit(page);
+    await now.dblclick();
+    await expect(page.getByRole("log").getByText(SOON)).toBeVisible();
+    await expect(tray(page)).toContainText("Look at the flag first");
+    await expect(tray(page)).toContainText("Waits in line");
+    await expect(now).toHaveCount(0);
+    const sent = orchard.sent().filter(({ path }) => path.endsWith("/interrupt"));
+    expect(sent.map(({ body }) => body)).toEqual([expect.objectContaining({ was: "Look at the flag first", generation: expect.any(Number) })]);
+    orchard.mock.goesOnIn(IDS[who as keyof typeof IDS]);
+    // The agent has it. So the tray goes, and the words stand where the agent got them.
+    if (who === "a thread") orchard.mock.threads.reads(orchard.mock.thread("h3"));
+    else if (who === "the Lead") orchard.mock.leadReads("prj-orchard");
+    else {
+      const [phase, task] = orchard.mock.phase(IDS[who as keyof typeof IDS]);
+      Object.assign(phase.waiting.find(({ text }) => text === "Look at the flag first")!, { hasIt: true, fate: { state: "got", at: new Date().toISOString(), mayChange: false, mayTakeBack: false } });
+      orchard.mock.changed([task.id]);
+    }
+    orchard.mock.changed([], [], ["h3"]);
+    await expect(page.getByRole("log").getByRole("group", { name: "You" }).filter({ hasText: "Look at the flag first" })).toContainText(/The agent got it at/);
+    await expect(tray(page)).toHaveCount(0);
+    await expect(mine(page, "Look at the flag first")).toHaveCount(1);
+  });
+
+  test(`${who}: another run that began under the words is stopped only once the owner says it again`, async ({ page, orchard }) => {
+    if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
+    begun(orchard);
+    await usually(page, "interrupt");
+    await orchard.open(at);
+    const box = page.getByRole("textbox", { name: field });
+    await box.fill("Look at the flag first");
+    orchard.mock.nextIn(IDS[who as keyof typeof IDS]);
+    const read = page.getByRole("button", { name: "I read what changed" });
+    const says = page.getByText(/^This is another run than the one that was at work when you wrote this, so nothing was stopped\./);
+    await expect(async () => {
+      while (await read.count()) await read.first().click({ timeout: 500 });
+      if (!await says.count()) await send(page).click({ timeout: 500 });
+      await expect(says).toBeVisible({ timeout: 500 });
+    }).toPass();
+    expect(taps(orchard)).toEqual([]);
+    await audit(page);
+    await send(page).click();
+    await expect(page.getByRole("log").getByText(SOON)).toBeVisible();
+    expect(taps(orchard).map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Look at the flag first", interrupt: true })]);
+  });
 }
+
+test("words that nobody read say so in the tray and stay, and nothing sends them", async ({ page, orchard }) => {
+  const one = begun(orchard);
+  await orchard.open("threads/h3");
+  await page.getByRole("textbox", { name: "Write back" }).fill("Look at the flag first");
+  await send(page).click();
+  await expect(tray(page)).toContainText("Waits in line");
+  orchard.mock.threads.ends(one, "failed");
+  orchard.mock.changed([], [], [one.id]);
+  await expect(tray(page)).toContainText("Not read. The agent ");
+  await expect(tray(page).getByRole("button")).toHaveText(["Change", "Take back"]);
+  await audit(page);
+  expect(orchard.sent()).toHaveLength(1);
+});
+
+test("the output of an agent never pushes what waits out of sight, however much waits", async ({ page, orchard }) => {
+  const one = begun(orchard);
+  const [first] = one.talk;
+  one.talk.push(...Array.from({ length: 12 }, (_, i) => ({ ...first!, n: first!.n + i + 1, text: `Number ${i}. `.repeat(40), state: "waits" as const, fate: { state: "waits" as const, mayChange: true, mayTakeBack: true } })));
+  await orchard.open("threads/h3");
+  await expect(tray(page)).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("textbox", { name: "Write back" })).toBeInViewport({ ratio: 1 });
+  const [box, room] = [(await tray(page).boundingBox())!, page.viewportSize()!];
+  expect(box.height).toBeLessThan(room.height * 0.4);
+  await audit(page);
+});
 
 test("words that come too late stay with the owner, and the message stays as the agent got it", async ({ page, orchard }) => {
   const one = begun(orchard);
@@ -160,30 +302,31 @@ test("a tap at the place where the page has just moved Stop does not stop the ag
   expect(orchard.sent()).toEqual([]);
 });
 
-test("Interrupt stays chosen as long as the words, and becomes a start only if the owner says so", async ({ page, orchard }) => {
+test("the key for Interrupt becomes a start only if the owner says so, once the agent has ended", async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "There are no such keys.");
   const one = begun(orchard);
   await orchard.open("threads/h3");
   const box = page.getByRole("textbox", { name: "Write back" });
   await box.fill("Leave that and look at the test");
-  await page.getByRole("radio", { name: "Interrupt" }).check();
-  await page.goto(`${orchard.url}#/threads/h1`);
-  await expect(page.locator("h1")).toHaveText(/^Should a finished task/);
-  await page.goto(`${orchard.url}#/threads/h3`);
-  await expect(box).toHaveValue("Leave that and look at the test");
-  await expect(page.getByRole("radio", { name: "Interrupt" })).toBeChecked();
   orchard.mock.threads.ends(one, "finished");
   orchard.mock.changed([], [], [one.id]);
-  await expect(page.getByText("You chose Interrupt, and no agent is at work here now.")).toBeVisible();
-  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
-  await box.press("Enter");
+  await expect(send(page)).toHaveText("Send");
+  await expect(others(page)).toHaveCount(0);
+  await box.press(`${mod}+Enter`);
+  await expect(page.getByText("No agent is at work here any more, so nothing was sent. Send it as a new message if you want to.")).toBeVisible();
   await audit(page);
   const messages = () => orchard.sent().filter(({ path }) => path.endsWith("/messages"));
   expect(messages()).toEqual([]);
-  await page.getByRole("button", { name: "Send it as a new message" }).click();
-  await box.fill("Leave that and look at the test");
-  await send(page).click();
+  await box.press("Enter");
   await expect(box).toHaveValue("");
   expect(messages().map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Leave that and look at the test", working: false })]);
+  // Whoever writes where nobody works sends with either key.
+  orchard.mock.threads.ends(one, "finished");
+  orchard.mock.changed([], [], [one.id]);
+  await expect(send(page)).toHaveText("Send");
+  await box.fill("And this");
+  await box.press(`${mod}+Enter`);
+  await expect.poll(() => messages().length).toBe(2);
 });
 
 test("a new wording stays with the owner when its message is taken back elsewhere, or a worker has dealt with it", async ({ page, orchard }) => {
@@ -287,27 +430,6 @@ test("nobody says that an agent ended which may still work, or that one got what
   await expect(mine(page, "Louder")).toContainText("Nobody knows whether an agent got it. Your words wait for whoever works next");
   await expect(mine(page, "Louder")).not.toContainText("An agent got it");
   await expect(mine(page, "Louder").getByRole("button")).toHaveCount(0);
-});
-
-for (const way of ["Steer", "Interrupt"]) test(`words for ${way} are never left as a note instead, unless the owner says so`, async ({ page, orchard }) => {
-  if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
-  await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
-  await page.getByRole("textbox", { name: "Tell the worker something" }).fill("Look at the flag first");
-  await page.getByRole("radio", { name: way }).check();
-  await page.goto(`${orchard.url}#/tasks/t-pays`);
-  const window = await more(page, "Leave a note for the worker…");
-  await expect(window.getByLabel("Note", { exact: true })).toHaveValue("Look at the flag first");
-  await expect(window).toContainText(`You chose ${way} for these words. Here they can only wait for the worker.`);
-  const leave = window.getByRole("button", { name: "Leave this note" });
-  await expect(leave).toHaveAttribute("aria-disabled", "true");
-  await leave.click({ force: true });
-  await audit(page);
-  const notes = () => orchard.sent().filter(({ path }) => path.endsWith("/notes"));
-  expect(notes()).toEqual([]);
-  await window.getByRole("button", { name: "Let them wait" }).click();
-  await leave.click();
-  await expect(page.getByText("Note left for the worker")).toBeVisible();
-  expect(notes().map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Look at the flag first" })]);
 });
 
 test("a note to a task can be as long after a change as it could before", async ({ page, orchard }) => {
@@ -496,14 +618,14 @@ const interrupts = async (page: Page, orchard: Orchard, who: keyof typeof PLACES
   await orchard.open(at);
   const box = page.getByRole("textbox", { name: field });
   await box.fill("Look at the flag first");
-  await page.getByRole("radio", { name: "Interrupt" }).check();
   return box;
 };
+const interrupt = (page: Page) => sendAs(page, "Interrupt");
 
 for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) {
   test(`${who}: an interrupt says what comes, asks for nothing, and the next words are queued again`, async ({ page, orchard }) => {
     const box = await interrupts(page, orchard, who);
-    await send(page).click();
+    await interrupt(page);
     const log = page.getByRole("log");
     await expect(log.getByText(SOON)).toBeVisible();
     await expect(log).toContainText("You interrupted it.");
@@ -516,7 +638,7 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) {
 
     orchard.mock.goesOnIn(IDS[who]);
     await expect(log.getByText(SOON)).toHaveCount(0);
-    await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
+    await expect(send(page)).toHaveText("Queue");
     await expect(box).toHaveValue("");
     await box.fill("And then the test");
     await send(page).click();
@@ -526,7 +648,7 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) {
 
   test(`${who}: whatever keeps it from going on stands there, with the words`, async ({ page, orchard }) => {
     await interrupts(page, orchard, who);
-    await send(page).click();
+    await interrupt(page);
     const log = page.getByRole("log");
     await expect(log.getByText(SOON)).toBeVisible();
     await page.getByRole("button", { name: "Stop", exact: true }).last().click();
@@ -542,14 +664,14 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) {
     const box = await interrupts(page, orchard, who);
     // A page that has the news first goes on without a word.
     orchard.mock.loseAnswers = orchard.mock.loseNews = true;
-    await send(page).click();
+    await interrupt(page);
     await expect(page.getByText(/did not answer|not known whether/).first()).toBeVisible();
     orchard.mock.loseAnswers = orchard.mock.loseNews = false;
     // It did arrive. So nothing is left to send, whatever the agent does by now.
     await expect(mine(page, "Look at the flag first")).toBeVisible();
     orchard.mock.goesOnIn(IDS[who]);
     await expect(box).toHaveValue("");
-    await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
+    await expect(send(page)).toHaveText("Queue");
     // Whoever tapped again meanwhile sent the very same thing.
     expect(new Set(taps(orchard).map(({ body }) => JSON.stringify(body))).size).toBe(1);
     expect(taps(orchard)[0]!.body).toMatchObject({ interrupt: true });
@@ -558,7 +680,7 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) {
 
 test("whoever starts fresh instead of an interrupted Lead reads first that it does not go on", async ({ page, orchard }) => {
   const box = await interrupts(page, orchard, "the Lead");
-  await send(page).click();
+  await interrupt(page);
   const log = page.getByRole("log");
   await expect(log.getByText(SOON)).toBeVisible();
   await page.getByRole("button", { name: "Start fresh", exact: true }).click();
@@ -574,8 +696,7 @@ test("whoever starts fresh instead of an interrupted Lead reads first that it do
   await asks.getByRole("button", { name: "Keep this Lead" }).click();
 
   await box.fill("No, the test first");
-  await page.getByRole("radio", { name: "Interrupt" }).check();
-  await send(page).click();
+  await interrupt(page);
   await expect(log.getByText(SOON)).toBeVisible();
   await page.getByRole("button", { name: "Start fresh", exact: true }).click();
   await asks.getByRole("button", { name: "Start fresh", exact: true }).click();
@@ -587,7 +708,7 @@ test("whoever starts fresh instead of an interrupted Lead reads first that it do
 test("the page of a task asks for no start while an interrupted agent is about to go on", async ({ page, orchard }) => {
   if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
   await interrupts(page, orchard, "the agent of a task");
-  await send(page).click();
+  await interrupt(page);
   await expect(page.getByRole("log").getByText(SOON)).toBeVisible();
   await page.goto(`${orchard.url}#/tasks/t-pays`);
   await expect(page.getByRole("heading", { name: "You interrupted the worker" })).toBeVisible();
@@ -604,7 +725,7 @@ test("while an interrupted agent ends, nobody asks for words to it or calls the 
   if (test.info().project.name === "phone") await page.setViewportSize({ width: 390, height: 844 });
   orchard.mock.endsSlowly = true;
   await interrupts(page, orchard, "the agent of a task");
-  await send(page).click();
+  await interrupt(page);
   await expect(mine(page, "Look at the flag first")).toContainText("Waits in line");
   await expect(page.getByRole("textbox", { name: PLACES["the agent of a task"].field })).toHaveCount(0);
   await expect(page.getByText("Changed while you were here")).toHaveCount(0);
@@ -649,7 +770,7 @@ test("an interrupt whose answer was lost never ends the next run, also if its wo
 const goesNowhere = async (page: Page) => {
   const taps = /\/(messages|notes)$/;
   await page.route(taps, (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
-  await send(page).click();
+  await interrupt(page);
   await expect(page.getByText(/not known whether/).first()).toBeVisible();
   await page.unroute(taps);
 };
@@ -661,26 +782,31 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: 
   await page.getByLabel("One-time code").fill(orchard.mock.code);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(box).toHaveValue("Look at the flag first");
-  await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
+  await expect(send(page)).toHaveText("Queue");
   expect(taps(orchard)).toEqual([]);
 });
 
-test("words that may wait interrupt nobody, also if their interrupt got no answer", async ({ page, orchard }) => {
+test("words that may have interrupted the worker are not left as a note in another window", async ({ page, orchard }) => {
   await interrupts(page, orchard, "the agent of a task");
   await goesNowhere(page);
   await page.goto(`${orchard.url}#/tasks/t-pays`);
   const window = await more(page, "Leave a note for the worker…");
-  await window.getByRole("button", { name: "Let them wait" }).click();
-  await window.getByRole("button", { name: "Leave this note" }).click();
+  const leave = window.getByRole("button", { name: "Leave this note" });
+  await expect(leave).toHaveAttribute("aria-disabled", "true");
+  await expect(leave).toHaveAccessibleDescription(/^It is not known whether you interrupted the worker with these words\./);
+  await audit(page);
+  // Other words are a tap of their own, and that one only waits.
+  await window.getByLabel("Note", { exact: true }).fill("Look at the test first");
+  await leave.click();
   await expect(page.getByText("Note left for the worker")).toBeVisible();
   expect(taps(orchard)).toHaveLength(1);
-  expect(taps(orchard)[0]!.body).toMatchObject({ text: "Look at the flag first" });
+  expect(taps(orchard)[0]!.body).toMatchObject({ text: "Look at the test first" });
   expect(taps(orchard)[0]!.body).not.toHaveProperty("interrupt");
 });
 
 test("a thread whose agent is about to go on is not put away", async ({ page, orchard }) => {
   await interrupts(page, orchard, "a thread");
-  await send(page).click();
+  await interrupt(page);
   await expect(page.getByRole("log").getByText(SOON)).toBeVisible();
   const settle = page.getByRole("button", { name: "Settle", exact: true });
   await expect(settle).toHaveAccessibleDescription(/^Not while an agent is at work/);
@@ -690,7 +816,7 @@ test("a thread whose agent is about to go on is not put away", async ({ page, or
 
 test("the menu of a thread whose agent is about to go on does not put it away either", async ({ page, orchard }) => {
   await interrupts(page, orchard, "a thread");
-  await send(page).click();
+  await interrupt(page);
   await expect(page.getByRole("log").getByText(SOON)).toBeVisible();
   const menu = page.getByRole("menu");
   const puts = async (disabled: string | null) => {
@@ -714,18 +840,17 @@ test("the menu of a thread whose agent is about to go on does not put it away ei
 for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: the same words for whoever works next are a new tap, once the first ones arrived`, async ({ page, orchard }) => {
   const box = await interrupts(page, orchard, who);
   orchard.mock.loseAnswers = orchard.mock.loseNews = true;
-  await send(page).click();
+  await interrupt(page);
   await expect(page.getByText(/not known whether/).first()).toBeVisible();
   orchard.mock.loseAnswers = orchard.mock.loseNews = false;
   await expect(mine(page, "Look at the flag first")).toBeVisible();
   orchard.mock.goesOnIn(IDS[who]);
   // The field for a task is there only while somebody works.
   await expect(box).toHaveValue("");
-  await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
+  await expect(send(page)).toHaveText("Queue");
   const before = taps(orchard);
   await box.fill("Look at the flag first");
-  await page.getByRole("radio", { name: "Interrupt" }).check();
-  await send(page).click();
+  await interrupt(page);
   await expect(mine(page, "Look at the flag first")).toHaveCount(2);
   const [last] = taps(orchard).slice(before.length);
   expect(last!.body.requestId).not.toBe(before[0]!.body.requestId);
@@ -744,7 +869,7 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: 
     gone = route.fetch().then(() => broken).then(() => route.abort());
     await gone;
   });
-  await send(page).click();
+  await interrupt(page);
   await expect(mine(page, "Look at the flag first")).toBeVisible();
   const before = taps(orchard);
   expect(before).toHaveLength(1);
@@ -761,8 +886,7 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: 
   await expect.poll(() => orchard.mock.cursors.length).toBeGreaterThan(streams);
   await expect(page.getByText(/not known whether/)).toHaveCount(0);
   await box.fill("Look at the flag first");
-  await page.getByRole("radio", { name: "Interrupt" }).check();
-  await send(page).click();
+  await interrupt(page);
   await expect(mine(page, "Look at the flag first")).toHaveCount(2);
   const [last, ...more] = taps(orchard).slice(before.length);
   expect(more).toEqual([]);
@@ -770,52 +894,12 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: 
   expect(last!.body).toMatchObject({ interrupt: true, generation: (before[0]!.body as { generation: number }).generation + 1 });
 });
 
-for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: Interrupt is chosen for one run, and the next one is another choice`, async ({ page, orchard }) => {
-  const box = await interrupts(page, orchard, who);
-  await page.goto(`${orchard.url}#/`);
-  await expect(page.getByRole("log")).toHaveCount(0);
-  orchard.mock.nextIn(IDS[who]);
-  await page.goto(`${orchard.url}#/${PLACES[who].at}`);
-  await expect(box).toHaveValue("Look at the flag first");
-  await expect(page.getByText("You chose Interrupt for another run.")).toBeVisible();
-  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
-  await box.press("Enter");
-  await audit(page);
-  expect(taps(orchard)).toEqual([]);
-  await page.getByRole("button", { name: "let it wait" }).click();
-  await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
-  await page.getByRole("radio", { name: "Interrupt" }).check();
-  // It is on this page that the next one begins now.
-  orchard.mock.nextIn(IDS[who]);
-  await page.getByRole("button", { name: "Interrupt this one" }).click();
-  await expect(page.getByRole("radio", { name: "Interrupt" })).toBeChecked();
-  const read = page.getByRole("button", { name: "I read what changed" });
-  await expect(async () => {
-    while (await read.count()) await read.first().click({ timeout: 500 });
-    if (!taps(orchard).length) await send(page).click({ timeout: 500 });
-    expect(taps(orchard)).toHaveLength(1);
-  }).toPass();
-  expect(taps(orchard)[0]!.body).toMatchObject({ text: "Look at the flag first", interrupt: true });
-});
-
-for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: a choice leaves nothing unsaved behind`, async ({ page, orchard }) => {
-  const box = await interrupts(page, orchard, who);
+for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: an interrupt leaves nothing unsaved behind`, async ({ page, orchard }) => {
+  await interrupts(page, orchard, who);
   // The page holds back whoever closes it while something is unsaved, and only then.
   const mayClose = () => page.evaluate(() => dispatchEvent(new Event("beforeunload", { cancelable: true })));
   await expect.poll(mayClose).toBe(false);
-  await page.getByRole("radio", { name: "Queue" }).check();
-  await box.fill("");
-  await expect.poll(mayClose).toBe(true);
-  // Without words the choice is about nothing once the field or its agent has gone.
-  await page.getByRole("radio", { name: "Interrupt" }).check();
-  await page.goto(`${orchard.url}#/`);
-  await expect(page.getByRole("log")).toHaveCount(0);
-  await expect.poll(mayClose).toBe(true);
-  await page.goto(`${orchard.url}#/${PLACES[who].at}`);
-  await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
-  await box.fill("Look at the flag first");
-  await page.getByRole("radio", { name: "Interrupt" }).check();
-  await send(page).click();
+  await interrupt(page);
   await expect(page.getByRole("log").getByText(SOON)).toBeVisible();
   await expect.poll(mayClose).toBe(true);
 });
@@ -831,6 +915,6 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: 
   await page.getByLabel("One-time code").fill(orchard.mock.code);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(box).toHaveValue("Look at the flag first");
-  await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
+  await expect(send(page)).toHaveText("Queue");
   expect(taps(orchard)).toEqual([]);
 });

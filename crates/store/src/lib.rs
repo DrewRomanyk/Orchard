@@ -107,7 +107,7 @@ pub use limits::{
     ReachedLimit, ToGoOn, WhyAsks,
 };
 pub use overrides::OverrideView;
-pub use own_words::{Fate, FateState, NewWords, OwnWords};
+pub use own_words::{Fate, FateState, NewWords, OwnWords, WaitingWords};
 pub use pauses::{PauseShown, PauseView, Paused, Running};
 pub use plugins::{
     KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,

@@ -1,12 +1,12 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, newThings, sidebar, tapRow, test, type Orchard, asksFor, chosen, takes } from "./orchard.ts";
+import { audit, expect, newThings, sidebar, tapRow, test, type Orchard, asksFor, chosen, takes, SEND } from "./orchard.ts";
 
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
 /** Threads whose agent is at work are folded, and counted there. */
 const working = async (page: Page) => (await sidebar(page)).getByRole("button", { name: /^Working/ });
 const closeDrawer = async (page: Page) => { if (test.info().project.name === "phone") await page.keyboard.press("Escape"); };
 const field = (page: Page) => page.getByRole("textbox", { name: "Write back" });
-const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
+const send = (page: Page) => page.getByRole("button", { name: SEND });
 /** The button turns into this one while the agent works and nothing is written. */
 const stop = (page: Page) => page.getByRole("button", { name: "Stop", exact: true });
 /** The line below the field that says who answers. */

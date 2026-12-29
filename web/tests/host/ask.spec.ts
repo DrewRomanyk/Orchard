@@ -1,4 +1,4 @@
-import { sidebar, tapRow, takes } from "../browser/orchard.ts";
+import { sidebar, tapRow, takes, SEND } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test("a new task is a prompt: the project's first Lead, its list for that message, and the owner's yes", async ({ page, orchard }) => {
@@ -19,7 +19,7 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
 
   const list = { message: 1, why: "It is slow.", tasks: [{ key: "cache", title: "Cache the export", outcome: "It is fast.", workflow: "engineering/build-a-change", waits: [], design: { text: "# Cache it", accept: false } }, { key: "time", title: "Time the export", outcome: "Its time is known.", workflow: "engineering/build-a-change", waits: [{ onNew: "cache", why: "It times the cache." }], design: { text: "# Time it", accept: false } }] };
   orchard.script("lead", `call take_messages {}\ncall propose_tasks ${JSON.stringify(list)}\ncall reply_to_owner {"answers": 1, "text": "One task waits for you."}\ncall finish {"note": "Proposed one"}\nfinish\n`);
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   // A phone has no room beside the page.
   const beside = test.info().project.name !== "phone";
   const lead = beside ? page.getByRole("complementary", { name: "The Lead" }) : page.getByRole("main");
@@ -52,7 +52,7 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   await expect(lead.getByRole("group", { name: "A new Lead began" })).toBeVisible();
   await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Is it needed?");
   await expect(lead.getByText("Task: Cache the export")).toBeVisible();
-  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await page.getByRole("button", { name: SEND }).click();
   const about = lead.getByRole("group", { name: "You" }).last().getByRole("link", { name: "Task BEL-1, Design to approve: Cache the export", exact: true });
   await expect(about).toBeVisible();
   await expect(about).toHaveAttribute("href", new RegExp(`(#/tasks/|[?&]panel=task\\.)${taskId}$`));
