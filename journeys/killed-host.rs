@@ -250,6 +250,8 @@ impl Story {
             let settling = implement["handoffBlocked"].is_string();
             let status = text(&implement["status"]).to_owned();
             let ended = |check: &Value| !["waiting", "running"].contains(&text(&check["state"]));
+            // Only then the page lets the owner start it. A busy computer can need a moment for it.
+            let is_known = implement["baseCommit"].is_string();
             let checked = implement["checks"].as_array().unwrap().iter().all(ended);
             match &*status {
                 "blocked" => {
@@ -257,7 +259,7 @@ impl Story {
                     let body = approval(&task);
                     self.tap(&path, body);
                 }
-                "ready" | "continue" | "stopped" if !settling => {
+                "ready" | "continue" | "stopped" if !settling && is_known => {
                     if self.locked && status == "ready" {
                         self.lock_aside(implement);
                     }

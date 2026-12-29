@@ -565,11 +565,21 @@ impl Orchard {
     /// The same for showing it, at most a few seconds old. `None` if it cannot be read soon.
     /// It is then shown when it is there.
     pub(super) async fn head(&self, project: &ProjectView) -> Option<Reply<String>> {
-        let read = {
+        let mut read = {
             let (project, orchard) = (project.clone(), self.clone());
             tokio::spawn(async move { orchard.shown_head(&project).await })
         };
-        timeout(SOON, read).await.ok()?.ok()
+        if let Ok(read) = timeout(SOON, &mut read).await {
+            return read.ok();
+        }
+        // Nothing of this is stored, and as long as a page does not know it nobody can start anything there.
+        let (project, orchard) = (project.id.clone(), self.clone());
+        tokio::spawn(async move {
+            if read.await.is_ok() {
+                orchard.tell_project(&project);
+            }
+        });
+        None
     }
 
     async fn shown_head(&self, project: &ProjectView) -> Reply<String> {

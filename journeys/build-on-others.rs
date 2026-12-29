@@ -2948,6 +2948,29 @@ fn a_slow_repository_holds_up_only_what_waits_for_it() {
     until_it_starts(&orchard, "Doors starts", &doors);
 }
 
+/// The page keeps Start off until it is known which commit the work starts at.
+#[test]
+fn a_page_hears_at_which_commit_work_starts_once_a_slow_repository_said_so() {
+    let place = Place::new();
+    place.before_git("");
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    let marker = place.path("slow");
+    std::fs::write(&marker, "").unwrap();
+    let waits = format!("while [ -e '{}' ]; do sleep 0.1; done", marker.display());
+    before_fetch(&place, &project, &waits);
+    let base = || phase(&orchard.task(&task), "Implement")["baseCommit"].clone();
+    until("what was read before is too old", || base().is_null());
+    let news = orchard.events();
+    std::fs::remove_file(marker).unwrap();
+    let its = format!("\"projects\":[\"{project}\"]");
+    until("the page is told to look again", || {
+        news.try_iter().any(|line| line.contains(&its))
+    });
+    assert_eq!(base(), place.git(&["rev-parse", "main"]));
+}
+
 /// Bells waits until Alarms is merged, and it is. Each read of the repository of Alarms takes longer
 /// than a start waits for it.
 struct Slow {
