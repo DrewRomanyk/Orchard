@@ -702,16 +702,15 @@ pub(crate) async fn held_by_budget(
 }
 
 /// The owner allows this account and saw that the agents of `named` go on. Whatever else holds back another one
-/// there whose news came can end without a tap, so that one asks. Only the end of a pause names whom it lets go on.
+/// there whose news came can end without a tap, or with one that does not name it, so that one asks.
 pub(crate) async fn others_ask(
     tx: &mut SqliteConnection,
     space: &str,
     account: &str,
     named: &BTreeSet<&str>,
 ) -> Result<()> {
-    let came: Vec<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT p.task, w.phase,
-            (SELECT h.project FROM held_tasks h WHERE h.space=w.space AND h.task=p.task)
+    let came: Vec<(String, String)> = sqlx::query_as(
+        "SELECT p.task, w.phase
         FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
         JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
         WHERE w.space=? AND w.by_news=1 AND r.account=? AND p.task IS NOT NULL
@@ -722,15 +721,8 @@ pub(crate) async fn others_ask(
     .bind(account)
     .fetch_all(&mut *tx)
     .await?;
-    for (task, phase, paused) in &came {
-        let is_named = match paused {
-            None => named.contains(&**phase),
-            Some(project) => {
-                let then = awaited(tx, space, Some(project)).await?;
-                then.iter().any(|one| one.phase == *phase)
-            }
-        };
-        if !is_named {
+    for (task, phase) in &came {
+        if !named.contains(&**phase) {
             ends_waits(tx, space, task, Some(phase), ALLOWED).await?;
         }
     }

@@ -310,18 +310,18 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     let spends = "/api/accounts/stand-in/budget";
     let unread = json!({ "budget": "no_limit", "was": "not_set" });
     assert_eq!(host.refused(spends, &unread).0, 409);
-    let mut read = unread;
-    read["goesOn"] = json!([allows["goesOn"][0]["phaseId"]]);
-    host.tap(spends, &read);
-    let back = json!({ "budget": "not_set", "was": "no_limit" });
-    host.tap(spends, &back);
 
     // In a paused project the page names it as soon as the end of the pause lets it go on.
     let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
     let paused = host.tap(&format!("{project}/pause"), &json!({ "newest": 0 }));
     let then = || host.get(&format!("{project}/pause"));
     assert_eq!(then()["goesOn"], json!([]), "that needs a tap");
-    host.allow_spending();
+    let on = json!({ "pause": paused["paused"]["number"], "starts": [] });
+    host.tap(&format!("{project}/go-on"), &on);
+    let mut read = unread;
+    read["goesOn"] = json!([allows["goesOn"][0]["phaseId"]]);
+    host.tap(spends, &read);
+    let paused = host.tap(&format!("{project}/pause"), &json!({ "newest": 1 }));
     assert_eq!(then()["goesOn"][0]["name"], "Implement", "{}", then());
     let run = |task: &Value| phase(task, "Implement")["run"]["generation"].clone();
     assert_eq!(run(&host.task(&task)), 1);

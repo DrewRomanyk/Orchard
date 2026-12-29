@@ -610,6 +610,7 @@ enum Back {
     EarlierWork,
     AnotherTask,
     ALimit,
+    APause,
 }
 
 /// A run of this task ends at the limit of its account.
@@ -666,6 +667,10 @@ async fn is_named_or_asks(back: Back) -> Result<()> {
         Back::ALimit => {
             hits_a_limit(&desk, &other).await?;
         }
+        Back::APause => {
+            let pause = store.pause(tap(), &desk.project, 0, Running::MayFinish);
+            done(pause.await?);
+        }
     }
     assert_eq!(named().await?.unwrap(), [], "the page names nobody");
     done(
@@ -684,6 +689,11 @@ async fn is_named_or_asks(back: Back) -> Result<()> {
         }
         Back::ALimit => {
             the_limit_is_over(&desk).await?;
+        }
+        Back::APause => {
+            let then = store.continues_when_it_goes_on("home", &desk.project);
+            assert_eq!(then.await?, [], "that tap names nobody either");
+            done(store.go_on(tap(), &desk.project, 1, &[]).await?);
         }
     }
     println!("{back:?}");
@@ -707,6 +717,11 @@ async fn allowing_an_account_starts_no_agent_later_that_another_task_holds() -> 
 #[tokio::test]
 async fn allowing_an_account_starts_no_agent_once_its_limit_is_over() -> Result<()> {
     is_named_or_asks(Back::ALimit).await
+}
+
+#[tokio::test]
+async fn allowing_an_account_in_a_pause_starts_no_agent_at_its_end() -> Result<()> {
+    is_named_or_asks(Back::APause).await
 }
 
 /// The tap counts for the agents that stood beside it, and for nobody else.
@@ -768,40 +783,5 @@ async fn allowing_an_account_lets_only_the_named_agents_go_on() -> Result<()> {
     assert_eq!(store.to_continue("home").await?.len(), 3);
     let on_a_claude_plan = store.continues_when_allowed("home", "claude").await?;
     assert_eq!(on_a_claude_plan, None, "no news starts an agent there");
-    Ok(())
-}
-
-/// The end of a pause names whom it lets go on. So allowing the account meanwhile takes nothing from them, but
-/// from one that a limit holds too.
-#[tokio::test]
-async fn allowing_an_account_in_a_pause_leaves_the_names_to_its_end() -> Result<()> {
-    for limited in [false, true] {
-        let desk = free().await?;
-        let store = &desk.store;
-        done(
-            store
-                .set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit)
-                .await?,
-        );
-        let other = desk.ready("Other").await?;
-        let waits = Waits::begin(&desk, desk.ready("A").await?, 0).await?;
-        waits.news_comes(store).await?;
-        host_looks(store).await?;
-        if limited {
-            hits_a_limit(&desk, &other).await?;
-        }
-        let project = &desk.project;
-        done(store.pause(tap(), project, 0, Running::MayFinish).await?);
-        done(
-            store
-                .allow(tap(), "codex", Budget::NotSet, Allows::default())
-                .await?,
-        );
-        if limited {
-            the_limit_is_over(&desk).await?;
-        }
-        let named = store.continues_when_it_goes_on("home", project).await?;
-        assert_eq!(named.len(), usize::from(!limited), "limited: {limited}");
-    }
     Ok(())
 }
