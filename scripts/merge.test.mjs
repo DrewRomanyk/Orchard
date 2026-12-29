@@ -937,7 +937,7 @@ test("a Mac also runs an older state of main and says so exactly there, and no c
     assert.match(run("mac", never).error, new RegExp(`^trunk was never at ${never.slice(0, 7)}, so a Mac does not run it\\.`, "m"));
     assert.doesNotMatch(existsSync(fetched) ? readFileSync(fetched, "utf8") : "", new RegExp(never), "it is not even fetched");
   }
-  assert.match(run("mac", old.slice(0, 7)).error, /^Name the number of a pull request, trunk, or the whole ID of a commit of trunk\.$/m);
+  assert.match(run("mac", old.slice(0, 39)).error, /^Name the number of a pull request, trunk, or the whole ID of a commit of trunk\.$/m);
   assert.deepEqual([hub().statuses, existsSync(join(root, "asked"))], [before, false], "nothing ran, and nothing says so");
   assert.match(works("mac", old), new RegExp(`^trunk was at ${old.slice(0, 7)}\\. [^]*^Passed the Mac's part: 5 tests`, "m"));
   assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: join(home, ".cache/orchard/mac"), encoding: "utf8" }).trim(), old);
@@ -966,6 +966,12 @@ test("no tag and no branch can stand in for what GitHub has as trunk, also on a 
     spawnSync("git", ["tag", "-d", "origin/trunk"], { cwd: repo });
   }
   assert.equal(existsSync(join(root, "asked")), false, "nothing ran");
+  // `ls-remote` also names a branch that only ends like the one it was asked for, and this one comes first.
+  git("push", "--quiet", "origin", `${head}:refs/heads/a/refs/heads/trunk`, `${head}:refs/heads/a/refs/heads/gone`);
+  assert.match(works("mac", "trunk"), new RegExp(`^trunk is at ${last.slice(0, 7)}\\.`, "m"));
+  assert.deepEqual([head, last].map(at => ofMac(at).length), [0, 2]);
+  edit(one => one.headRefName = "gone");
+  refuses(/^gone has moved on from /);
 });
 
 test("the commit that runs or merges is the one that GitHub named with its origin, also on a Mac", () => {
