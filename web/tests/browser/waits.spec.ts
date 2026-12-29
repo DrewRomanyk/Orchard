@@ -140,7 +140,7 @@ test("a merged task does not say that the others are, too", async ({ page, orcha
   const card = (await about(page)).getByRole("definition").filter({ hasText: "2 things that" });
   await card.getByText("2 things that it does not wait for any more").click();
   await expect(card.getByRole("listitem")).toHaveText([
-    "Build no longer waits until “Refuse late saves from a stopped worker” is merged.", `Merging no longer waits until the design of “${mock.task("t-guide").title}” is approved.`,
+    "Build no longer waits until “Refuse late saves from a stopped worker” is merged.", `Merging no longer waits until the brief of “${mock.task("t-guide").title}” is approved.`,
   ]);
   await expect(card.getByText("that it waited for")).toHaveCount(0);
 });
@@ -536,7 +536,7 @@ test("what another window changed around the list holds the tap", async ({ page,
   const form = await change(page, "Change what it waits for");
   const save = form.getByRole("button", SAVE);
   const row = form.getByRole("group", { name: "Show who pays before every start" });
-  await expect(row.getByLabel("What waits"), "a step that is over stays where it was set").toHaveText("Designing");
+  await expect(row.getByLabel("What waits"), "a step that is over stays where it was set").toHaveText("Writing the brief");
   await expect(form).toContainText("It ships behind the flag long-logs. That stays as it is.");
   await row.getByLabel("Why (optional)").fill("It comes first.");
   await expect(save).toHaveAttribute("aria-disabled", "false");

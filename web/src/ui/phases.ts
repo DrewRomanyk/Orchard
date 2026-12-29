@@ -3,7 +3,7 @@ import type { LastRun } from "../talk/models.ts";
 import { counts, outside } from "./points.ts";
 import { tabOf } from "./tabs.ts";
 import { isLast, wayOf, type WayStep } from "./way.ts";
-import { currentTry, isRunning } from "./words.ts";
+import { currentTry, isRunning, UNNAMED } from "./words.ts";
 
 /** One step in a phase of the timeline. What a workflow calls a phase, one run of an agent with its result, is a step here. */
 export interface PhaseStep {
@@ -64,8 +64,6 @@ function byPhase<Step extends { partOf?: string }>(steps: Step[]): Step[][] {
   return groups;
 }
 
-/** What a phase of a flat list is called. */
-const UNNAMED = "Build";
 const nameOf = (task: Task, group: Phase[]): string => group[0]!.partOf ?? (task.review ? "Review" : UNNAMED);
 
 /** The steps of its phase that this step shares an agent with, and so a thread. Alone, if it has an agent of its own. */
@@ -113,14 +111,14 @@ export const phasesInShort = (flow: Workflow): string => {
 
 /**
  * The phases that this task has, each with its steps. The workflow says which of them belong together, and a flat list is one
- * phase without a name. Working out a design comes before them, and a flag of the task after them.
+ * phase without a name. Its brief comes before them, and a flag of the task after them.
  */
 export function phasesOf(task: Task, project: Project | undefined): TaskPhase[] {
   const groups = byPhase(task.phaseDetails);
   const steps = buildSteps(task, project);
   return [
-    // Nobody works out a design to review a change of somebody else.
-    ...(task.review ? [] : [{ key: "design", part: "design", word: "Design", steps: designSteps(task) } as const]),
+    // Nobody writes a brief to review a change of somebody else.
+    ...(task.review ? [] : [{ key: "design", part: "design", word: "Brief", steps: designSteps(task) } as const]),
     ...groups.map((group, i): TaskPhase => {
       const talk = talkOf(task, group);
       return {
