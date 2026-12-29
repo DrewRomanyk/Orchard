@@ -20,7 +20,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(uses).toContainText("less than 1 MB");
     await audit(page);
     // What it would take is read before the yes, on the button and not in the middle.
-    await clear(page).getByRole("button", { name: "Clear 3.1 GB…" }).click();
+    await clear(page).getByRole("button", { name: "Clear up to 3.1 GB…" }).click();
     await expect(question(page).getByRole("listitem")).toHaveText(["Orchard2.4 GB", "/Users/drew/code/website640 MB", "/Users/drew/code/guide38 MB"]);
     await audit(page);
     await question(page).getByRole("button", { name: "Keep it" }).click();
@@ -32,15 +32,15 @@ for (const colorScheme of ["light", "dark"] as const) {
 test("a yes sends exactly what was on screen, and the page says what went and what stayed", async ({ page, orchard }) => {
   orchard.mock.storage.stays.add("77c1");
   await open(orchard);
-  await clear(page).getByRole("button", { name: "Clear 3.1 GB…" }).click();
+  await clear(page).getByRole("button", { name: "Clear up to 3.1 GB…" }).click();
   await question(page).getByRole("button", { name: "Clear", exact: true }).click();
-  await expect(clear(page).getByRole("status")).toContainText("Cleared 3.0 GB");
+  await expect(clear(page).getByRole("status")).toContainText("Cleared up to 3.0 GB");
   await expect(clear(page).getByRole("status")).toContainText("1 stayed, because Orchard was not sure that it may go.");
   await expect(clear(page).getByRole("heading")).toBeFocused();
   const of = [{ is: "downloads", id: "prj-orchard", version: 1 }, { is: "copy", id: "0f3a", version: 1 }, { is: "copy", id: "77c1", version: 1 }];
   expect(orchard.sent().map(({ path, body }) => [path, body.of])).toEqual([["/api/storage/clear", of]]);
   await expect(page.getByText("Orchard uses 5.7 GB")).toBeVisible();
-  await expect(clear(page).getByRole("button", { name: "Clear 38 MB…" })).toBeVisible();
+  await expect(clear(page).getByRole("button", { name: "Clear up to 38 MB…" })).toBeVisible();
 });
 
 test("while Orchard clears up nobody can ask for it again", async ({ page, orchard }) => {
@@ -62,7 +62,7 @@ test("what changed while the owner was reading is said, and nothing is sent befo
   await expect(question(page).getByRole("button", { name: "Clear", exact: true })).toHaveAttribute("aria-disabled", "true");
   await question(page).getByRole("button", { name: "I read what changed" }).click();
   await question(page).getByRole("button", { name: "Clear", exact: true }).click();
-  await expect(clear(page).getByRole("status")).toContainText("Cleared 3.1 GB");
+  await expect(clear(page).getByRole("status")).toContainText("Cleared up to 3.1 GB");
   expect(orchard.sent().map(({ body }) => (body.of as { version: number }[]).map(({ version }) => version))).toEqual([[2, 2, 2]]);
 });
 
@@ -84,10 +84,26 @@ test("a refusal stands beside the button, and nothing says that it was cleared",
   await expect(question(page).getByRole("button", { name: "Clear", exact: true })).toHaveAttribute("aria-disabled", "true");
   orchard.mock.storage.measure();
   orchard.mock.changed();
-  await expect(question(page).getByRole("heading")).toHaveText("Clear 3.1 GB?");
+  await expect(question(page).getByRole("heading")).toHaveText("Clear up to 3.1 GB?");
   await question(page).getByRole("button", { name: "I read what changed" }).click();
   await question(page).getByRole("button", { name: "Clear", exact: true }).click();
-  await expect(clear(page).getByRole("status")).toContainText("Cleared 3.1 GB");
+  await expect(clear(page).getByRole("status")).toContainText("Cleared up to 3.1 GB");
+});
+
+test("an open question never says that something goes that is gone, or that Orchard looks when it does not", async ({ page, orchard }) => {
+  await open(orchard);
+  await clear(page).getByRole("button").click();
+  await expect(question(page).getByRole("listitem")).toHaveCount(3);
+  Object.assign(orchard.mock.storage, { measured: false, couldNotMeasure: true });
+  orchard.mock.changed();
+  await expect(question(page).getByRole("heading")).toHaveText("Clear up?");
+  await expect(question(page)).toContainText("Orchard could not look again at what can be cleared.");
+  Object.assign(orchard.mock.storage, { measured: true, couldNotMeasure: false, clearable: [] });
+  orchard.mock.changed();
+  await expect(question(page)).toContainText("What was here is gone already.");
+  await expect(question(page).getByRole("heading")).toHaveText("Clear up?");
+  await expect(question(page)).not.toContainText("Only this goes");
+  await expect(question(page).getByRole("button", { name: "Clear", exact: true })).toHaveAttribute("aria-disabled", "true");
 });
 
 test("what the system does not remove at once is said and not counted as room", async ({ page, orchard }) => {
@@ -95,7 +111,7 @@ test("what the system does not remove at once is said and not counted as room", 
   await open(orchard);
   await clear(page).getByRole("button").click();
   await question(page).getByRole("button", { name: "Clear", exact: true }).click();
-  await expect(clear(page).getByRole("status")).toContainText("Cleared 640 MB");
+  await expect(clear(page).getByRole("status")).toContainText("Cleared up to 640 MB");
   await expect(clear(page).getByRole("status")).toContainText("2 could not be removed yet and still take room. Orchard tries again by itself.");
 });
 

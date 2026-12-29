@@ -20,11 +20,11 @@ test("one tap clears the downloads that a command brings back, and leaves those 
   await page.goto(`${orchard.url}#/settings/storage`);
   await expect(page.getByText(/^Orchard uses \d/)).toBeVisible();
   const clear = page.getByRole("region", { name: "Clear up" });
-  await clear.getByRole("button", { name: "Clear 3 MB…" }).click();
-  const question = page.getByRole("dialog", { name: "Clear 3 MB?" });
+  await clear.getByRole("button", { name: "Clear up to 3 MB…" }).click();
+  const question = page.getByRole("dialog", { name: "Clear up to 3 MB?" });
   await expect(question.getByRole("listitem")).toHaveText(["Bells3 MB"]);
   await question.getByRole("button", { name: "Clear", exact: true }).click();
-  await expect(clear.getByRole("status")).toContainText("Nothing can be cleared now. Cleared 3 MB");
+  await expect(clear.getByRole("status")).toContainText("Nothing can be cleared now. Cleared up to 3 MB");
   expect(existsSync(join(prepared, id, "bun"))).toBe(false);
   expect(existsSync(join(prepared, "by-hand/large"))).toBe(true);
 });

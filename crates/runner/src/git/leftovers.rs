@@ -18,7 +18,8 @@ use crate::error::Result;
 pub struct Size {
     /// What it takes of the disk. Blocks that a copy shares count each time.
     pub bytes: u64,
-    /// What the disk has again once it is gone. A file that has a name elsewhere too stays there.
+    /// What the disk has again at most once it is gone. A file that has a name elsewhere too stays
+    /// there, but nobody says which blocks a copy shares.
     pub freed: u64,
     /// When anything in it was last written, renamed or removed.
     pub touched: SystemTime,
@@ -372,7 +373,7 @@ mod tests {
         let set = |name: &str| fs::File::open(own.join(name)).unwrap().set_modified(far);
         set("shared").unwrap();
         let before = Size::of(&own).unwrap();
-        fs::write(own.join("inside"), vec![2; 1024 * 1024]).unwrap();
+        fs::write(own.join("inside"), vec![2; 1024 * 1024 + 1]).unwrap();
         let after = Size::of(&own).unwrap();
         assert_eq!(after.touched, before.touched);
         assert_ne!(after.state, before.state);

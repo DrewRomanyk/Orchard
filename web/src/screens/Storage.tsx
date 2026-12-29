@@ -14,7 +14,7 @@ import { sayBytes } from "../ui/words.ts";
 
 const USES: Record<StorageOf, [name: string, about: string]> = {
   projects: ["Projects and threads", "What was saved. Goes only when you delete the project."],
-  working: ["Work in progress", "What runs and checks need while they work. Each goes by itself once it ended and its edits are saved."],
+  working: ["Work in progress", "The folders of runs and checks, what agents need to go on, and what tools wrote about bad ends. All of it goes by itself once nobody needs it."],
   record: ["Threads, logs and evidence", "The record of the work. It stays."],
   kept: ["Kept folders", "Work that could not be saved. Only you delete these."],
   downloads: ["Prepared downloads", "For checks that need something from the internet."],
@@ -24,6 +24,9 @@ const USES: Record<StorageOf, [name: string, about: string]> = {
 };
 
 const sum = (all: { bytes: number }[]) => all.reduce((sum, { bytes }) => sum + bytes, 0);
+
+/** Files can share their room with others on the disk, and nobody can tell which do. */
+const upTo = (all: { bytes: number }[]) => (sum(all) < 1e6 ? "" : "up to ") + sayBytes(sum(all));
 
 export function StorageSection() {
   return (
@@ -39,7 +42,7 @@ export function StorageSection() {
             <p className="text-sm wrap-anywhere text-muted-foreground">In <code><Inert text={folder} /></code>{measured && <>, <When at={measured.at} /></>}{measured && isMeasuring && ", adding up again"}</p>
           </div>
           {measured && <Uses of={measured} />}
-          <Clear all={measured?.clearable} isClearing={isClearing} cleared={cleared} />
+          <Clear all={measured?.clearable} failed={couldNotMeasure} isClearing={isClearing} cleared={cleared} />
         </div>
       )}
     </Wait>
@@ -58,7 +61,7 @@ function Uses({ of: { uses, isShort } }: { of: Measured }) {
 }
 
 /** Only what comes back. The Host says what that is, and looks at each of it once more before it goes. */
-function Clear({ all, isClearing, cleared }: { all: Clearable[] | undefined; isClearing: boolean; cleared: Cleared | undefined }) {
+function Clear({ all, failed, isClearing, cleared }: { all: Clearable[] | undefined; failed: boolean; isClearing: boolean; cleared: Cleared | undefined }) {
   const [open, setOpen] = useState(false);
   const some = all !== undefined && all.length > 0;
   return (
@@ -67,7 +70,7 @@ function Clear({ all, isClearing, cleared }: { all: Clearable[] | undefined; isC
         <h2 id="clear" tabIndex={-1} className="text-lg font-semibold tracking-normal">Clear up</h2>
         <p className="text-sm text-muted-foreground">Orchard clears up by itself. This makes room at once, and takes only what can be made again.</p>
       </div>
-      {some && !isClearing && <Button variant="outline" onClick={() => setOpen(true)}>Clear {sayBytes(sum(all))}…</Button>}
+      {some && !isClearing && <Button variant="outline" onClick={() => setOpen(true)}>Clear {upTo(all)}…</Button>}
       <p role="status" className="text-sm empty:hidden">
         {isClearing ? "Clearing up…" : <>
           {all?.length === 0 && "Nothing can be cleared now. "}
@@ -75,7 +78,7 @@ function Clear({ all, isClearing, cleared }: { all: Clearable[] | undefined; isC
         </>}
       </p>
       <Question open={open} close={() => setOpen(false)} className="w-112">
-        <ClearIt all={all} done={() => setOpen(false)} />
+        <ClearIt all={all} failed={failed} done={() => setOpen(false)} />
       </Question>
     </section>
   );
@@ -84,7 +87,7 @@ function Clear({ all, isClearing, cleared }: { all: Clearable[] | undefined; isC
 function Went({ of: { at, bytes, later, stayed } }: { of: Cleared }) {
   return (
     <>
-      {bytes > 0 || later + stayed === 0 ? <>Cleared {sayBytes(bytes)}, <When at={at} />.</> : later === 0 && "Nothing was cleared."}
+      {bytes > 0 || later + stayed === 0 ? <>Cleared {upTo([{ bytes }])}, <When at={at} />.</> : later === 0 && "Nothing was cleared."}
       {later > 0 && ` ${later} could not be removed yet and still ${later === 1 ? "takes" : "take"} room. Orchard tries again by itself.`}
       {stayed > 0 && ` ${stayed} stayed, because Orchard was not sure that ${stayed === 1 ? "it" : "they"} may go.`}
     </>
@@ -92,7 +95,7 @@ function Went({ of: { at, bytes, later, stayed } }: { of: Cleared }) {
 }
 
 /** Is there only while it is open, so it begins with what is on the page then. */
-function ClearIt({ all, done }: { all: Clearable[] | undefined; done: () => void }) {
+function ClearIt({ all, failed, done }: { all: Clearable[] | undefined; failed: boolean; done: () => void }) {
   const change = useChange();
   const shown = useShown(all && { all }, { all: "what can be cleared" });
   const of = (is: Clearable["is"]) => (all ?? []).filter((one) => one.is === is);
@@ -100,8 +103,11 @@ function ClearIt({ all, done }: { all: Clearable[] | undefined; done: () => void
   return (
     <>
       <DialogHeader>
-        <QuestionTitle>Clear {all ? sayBytes(sum(all)) : "up"}?</QuestionTitle>
-        <QuestionText>{all ? "Only this goes, because it can be made again. What is in use stays." : "Orchard is looking again at what can be cleared."}</QuestionText>
+        <QuestionTitle>Clear {all?.length ? upTo(all) : "up"}?</QuestionTitle>
+        <QuestionText>{all?.length ? "Only this goes, because it can be made again. What is in use stays."
+          : all ? "What was here is gone already."
+          : failed ? "Orchard could not look again at what can be cleared. It tries once more when you come back in a few minutes."
+          : "Orchard is looking again at what can be cleared."}</QuestionText>
       </DialogHeader>
       {downloads.length > 0 && <Part name="Prepared downloads of" says="Before a check needs them, run the command in the project’s settings again." all={downloads} />}
       {copies.length > 0 && <Part name="Copies of these folders" says="Your folders stay as they are. A thread that reads there waits until Orchard made the copy again. A copy stays if it has commits that are on no branch there." all={copies} />}

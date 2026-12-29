@@ -163,8 +163,9 @@ words! {
     ///
     /// - `projects`: Orchard's own copies of the projects with every save, the Lead's notes and the edits
     ///   of threads. It can be the only copy.
-    /// - `working`: the folders of agents and checks. They go once those end.
-    /// - `record`: tasks, conversations, evidence and what tools wrote about bad ends.
+    /// - `working`: the folders of agents and checks, what a tool keeps so that the same agent can go on,
+    ///   and what tools wrote about bad ends. All of it goes by itself.
+    /// - `record`: tasks, conversations, logs and evidence.
     /// - `kept`: folders with something that no save can hold. The owner decides about them.
     /// - `downloads`: what the owner prepared for checks.
     /// - `copies`: Orchard's copies of folders that threads read.
@@ -550,14 +551,16 @@ sent! {
         id: Id,
         /// The project, or the path of the folder that threads read. Not Orchard's words, so inert text.
         of: String,
-        /// What the disk has again without it.
+        /// What the disk has again without it, at most: a copy can share its blocks with another file.
         bytes: i64,
         /// Another one once something in it changed.
         version: i64,
     }
 
     struct Cleared {
+        /// The time of the tap.
         at: String,
+        /// At most, as `Clearable.bytes`.
         bytes: i64,
         /// How many are cleared and still take room, because the system did not remove them. Orchard
         /// tries that again by itself.

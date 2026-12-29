@@ -173,7 +173,10 @@ impl Orchard {
                 return Err(Refusal::new(Problem::Busy, why));
             }
         }
+        // First, so that nothing goes of which nobody could say when.
+        let at = self.store.now().await?;
         let is_there = self.clearable().await?;
+        fault::point("tap compared");
         let same = |one: &ClearThis| {
             let mut there = is_there.iter();
             there.any(|it| (it.is, &it.id, it.version) == (one.is, &one.id, one.version))
@@ -195,11 +198,11 @@ impl Orchard {
             now.clears = Some(tap);
             now.is_clearing = true;
         }
-        self.spawn(|orchard| async move { orchard.clear(clear.of).await });
+        self.spawn(|orchard| async move { orchard.clear(clear.of, at).await });
         Ok(())
     }
 
-    async fn clear(&self, all: Vec<ClearThis>) {
+    async fn clear(&self, all: Vec<ClearThis>, at: String) {
         fault::point("clearing began");
         let (mut bytes, mut later, mut stayed) = (0, 0, 0);
         for one in all {
@@ -222,14 +225,13 @@ impl Orchard {
         }
         // Something can have waited for exactly this room.
         self.start_what_waits_for_room();
-        let at = self.store.now().await.ok();
-        let cleared = at.map(|at| Cleared {
+        let cleared = Cleared {
             at,
             bytes,
             later,
             stayed,
-        });
-        let done = |now: &mut Now| (now.is_clearing, now.cleared) = (false, cleared);
+        };
+        let done = |now: &mut Now| (now.is_clearing, now.cleared) = (false, Some(cleared));
         self.measure_storage(done).await;
     }
 

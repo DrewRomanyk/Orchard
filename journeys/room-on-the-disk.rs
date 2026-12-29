@@ -1348,6 +1348,33 @@ fn what_changes_after_the_tap_stays_and_the_same_tap_counts_once() {
     assert!(own.join("bun/large").exists() && copy.join("HEAD").exists());
 }
 
+/// Two pages of the owner, each with a yes for the same list.
+#[test]
+fn of_two_taps_at_the_same_moment_only_one_counts() {
+    let mut world = World::new(PLENTY);
+    let project = world.project();
+    prepare(&world, &project);
+    world.stop();
+    let (at, hold) = Hold::at(&world.place, "tap compared");
+    world.start(&[("ORCHARD_HOLD_AT", &at)]);
+    let shown = all_of(&storage(&world));
+    let host = world.host();
+    let tap = || host.try_tap(CLEAR, &shown).unwrap().0;
+    hold.on();
+    let both = std::thread::scope(|scope| {
+        let first = scope.spawn(tap);
+        hold.until_there();
+        let second = scope.spawn(tap);
+        sleep(Duration::from_millis(1000));
+        let is_early = second.is_finished();
+        hold.go_on();
+        assert!(!is_early, "it did not wait for the first one");
+        [first, second].map(|one| one.join().unwrap())
+    });
+    assert_eq!(both[0], 200);
+    assert_ne!(both[1], 200);
+}
+
 /// Reading all of it can take minutes. What began before a tap knows less than what comes after it.
 #[test]
 fn a_list_from_before_a_tap_never_comes_back() {
