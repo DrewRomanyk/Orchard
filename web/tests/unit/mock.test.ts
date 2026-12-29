@@ -1,3 +1,4 @@
+// Guards nothing
 import assert from "node:assert/strict";
 import { createServer, request, type IncomingMessage } from "node:http";
 import { duplexPair } from "node:stream";

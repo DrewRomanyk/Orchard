@@ -1,3 +1,4 @@
+// Guards nothing
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Project, TaskSummary, Thread } from "../../src/api/types.ts";

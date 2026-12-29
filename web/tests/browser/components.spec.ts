@@ -1,3 +1,4 @@
+// Guards nothing
 import { readFileSync, readdirSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
 import { audit, expect, tapRow, test as orchardTest, testComponents as test } from "./orchard.ts";
