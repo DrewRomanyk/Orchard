@@ -77,6 +77,7 @@ let vite: ViteDevServer;
 let isOn: () => boolean;
 let missOf: typeof import("../../src/ui/moved.ts")["missOf"];
 let refuses: typeof import("../../src/ui/moved.ts")["refuses"];
+let shifts: typeof import("../../src/ui/moved.ts")["shifts"];
 type Moved = ReturnType<typeof import("../../src/ui/moved.ts")["useMoved"]>;
 let meant: Moved & { isMeant: (...it: Parameters<Moved["misses"]>) => boolean };
 /** Something goes down on the button, or on something else, and what it does then. */
@@ -127,7 +128,7 @@ before(async () => {
   });
   const { useMoved, followPresses, beganOn, ...rest } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
   followPresses(host);
-  ({ missOf, refuses } = rest);
+  ({ missOf, refuses, shifts } = rest);
   isOn = () => beganOn(element as unknown as HTMLElement);
   const one = useMoved({ current: element as unknown as HTMLElement });
   meant = { ...one, isMeant: (...it) => !one.misses(...it) };
@@ -160,6 +161,31 @@ test("a button that the page moved takes no tap for half a second", (t) => {
   assert.equal(isMoved(), true);
   t.mock.timers.tick(499);
   assert.equal(isMoved(), true);
+  t.mock.timers.tick(1);
+  assert.equal(isMoved(), false);
+});
+
+test("a button that a panel moved rests as after news, and one that stayed does not", (t) => {
+  still(t);
+  meant.stands(element as unknown as HTMLElement, () => means);
+  shifts(() => {});
+  assert.equal(isMoved(), false, "it stayed");
+  shifts(() => { button.scrolled = 40; });
+  assert.equal(isMoved(), false, "the browser kept it where the owner sees it");
+  for (const [to, why] of [[{ y: button.y + 1 }, "many steps as small as this lead far"], [{ y: 60, scrolled: 81 }, "the page got shorter and scrolled"], [{ says: "Stop" }, "it says something else"]] as const) {
+    shifts(() => { Object.assign(button, to); });
+    assert.equal(isMoved(), true, why);
+    t.mock.timers.tick(500);
+    assert.equal(isMoved(), false);
+  }
+  // The owner's own tap a moment before is no reason for it.
+  page.own();
+  shifts(() => { button.y = 80; });
+  assert.equal(isMoved(), true);
+  t.mock.timers.tick(400);
+  shifts(() => { button.y = 100; });
+  t.mock.timers.tick(499);
+  assert.equal(isMoved(), true, "it moved once more, so it begins again");
   t.mock.timers.tick(1);
   assert.equal(isMoved(), false);
 });

@@ -21,8 +21,17 @@ use serde_json::{Value, json};
 const SOON: Duration = Duration::from_millis(40);
 const LONG: Duration = Duration::from_secs(60);
 
-/// Writes a file that only this edit makes, then notes outside that it did.
-const EDIT: &str = "set -e\necho \"$1\" >> \"$1.edit\"\necho \"$1\" >> \"$2\"\n";
+/// Notes outside what it is about to do, writes a file that only this edit makes, then notes that it
+/// did. A Host that dies takes its agent along between any two of these. One that is told to be cut
+/// short there says that it got so far and waits for it.
+const EDIT: &str = r#"set -e
+cut() { [ "$3" != "$1" ] || { : > "$2.cut"; exec tail -f "$0"; }; }
+echo "begins $1" >> "$2"
+cut before "$2" "$3"
+echo "$1" >> "$1.edit"
+cut after "$2" "$3"
+echo "$1" >> "$2"
+"#;
 
 const LEAD: &str = r#"
 call get_brief {}
@@ -50,6 +59,8 @@ struct Story {
     stops: bool,
     /// Git refuses to set the first worker's edits aside.
     locked: bool,
+    /// The Host dies while its first worker is "before" or "after" the writing of its open edit.
+    cut: Option<&'static str>,
     task: String,
     lives: usize,
     starts: usize,
@@ -86,6 +97,7 @@ impl Story {
             kind,
             stops: false,
             locked: false,
+            cut: None,
             task: text(&task["id"]).into(),
             lives: 1,
             starts: 0,
@@ -202,10 +214,12 @@ impl Story {
     fn write_script(&self, task: &Value, generation: i64) {
         let edit = |name: &str| {
             let (script, ledger) = (self.place.path("edit.sh"), self.place.path("ledger"));
+            let cut = self.cut.filter(|_| generation == 1 && name == "open");
             format!(
-                "run sh {} g{generation}-{name} {}\n",
+                "run sh {} g{generation}-{name} {} {}\n",
                 script.display(),
-                ledger.display()
+                ledger.display(),
+                cut.unwrap_or("never")
             )
         };
         let mut steps = String::from("call get_brief {}\ncall take_messages {}\n");
@@ -277,6 +291,10 @@ impl Story {
                     self.starts += 1;
                     self.tap(&path, body);
                 }
+                "working" if self.lives == 1 && self.place.path("ledger.cut").exists() => {
+                    self.host().signal("-9");
+                    self.restart();
+                }
                 "working" if self.stops && self.noted("g1-open") && self.starts == 1 => {
                     let path = format!("/api/phases/{}/stop", text(&implement["id"]));
                     let generation = implement["run"]["generation"].clone();
@@ -304,7 +322,7 @@ impl Story {
         }
     }
 
-    /// Every edit an agent made, in order. One that happened twice is here twice.
+    /// Every edit an agent began or made, in order. One that happened twice is here twice.
     fn ledger(&self) -> Vec<String> {
         let ledger = fs::read_to_string(self.place.path("ledger")).unwrap_or_default();
         ledger.lines().map(str::to_owned).collect()
@@ -415,8 +433,18 @@ impl Story {
 
     /// Every edit happened once, and is in one place: in the result, or where the owner sees it.
     fn assert_each_edit_once(&mut self, id: &str) {
-        let made = self.ledger();
-        assert_eq!(made.len(), distinct(&made), "made twice: {made:?}");
+        let ledger = self.ledger();
+        assert_eq!(ledger.len(), distinct(&ledger), "made twice: {ledger:?}");
+        let (began, made): (Vec<_>, Vec<_>) =
+            ledger.iter().partition(|line| line.starts_with("begins "));
+        let began: Vec<_> = began.iter().map(|line| &line["begins ".len()..]).collect();
+        let is_made = |name: &str| made.iter().any(|edit| *edit == name);
+        // An agent makes one edit after the other, so its end can cut only its last one short.
+        let run = |name: &str| name.split('-').next().unwrap().to_owned();
+        for (nth, name) in began.iter().enumerate() {
+            let is_last = began[nth + 1..].iter().all(|later| run(later) != run(name));
+            assert!(is_made(name) || is_last, "{name} never ended: {ledger:?}");
+        }
         let task = self.task();
         let implement = phase(&task, "Implement").clone();
         let branch = text(&implement["branch"]);
@@ -427,6 +455,7 @@ impl Story {
         for name in &found {
             let content = self.place.git(&["show", &format!("{branch}:{name}.edit")]);
             assert_eq!(content, *name, "made twice in one file");
+            assert!(is_made(name), "{name} was handed in half made: {ledger:?}");
         }
         let mut runs = implement["history"].as_array().unwrap().clone();
         runs.push(implement["run"].clone());
@@ -445,9 +474,15 @@ impl Story {
         }
         assert_eq!(folders, usize::from(self.locked), "{runs:#?}");
         found.sort_unstable();
-        let mut made = made;
-        made.sort_unstable();
-        assert_eq!(found, made, "{runs:#?}");
+        // Nobody knows if one that was cut short was written, unless this test chose the moment.
+        let is_there = |name: &str| match self.cut {
+            Some(cut) if name == "g1-open" => cut == "after",
+            _ => is_made(name) || found.iter().any(|one| one == name),
+        };
+        let mut expected = began;
+        expected.retain(|name| is_there(name));
+        expected.sort_unstable();
+        assert_eq!(found, expected, "{ledger:?}\n{runs:#?}");
     }
 
     /// The edits in a folder that was moved aside which its worker had not saved.
@@ -621,6 +656,17 @@ fn a_folder_that_has_to_be_kept_is_found_after_every_death() {
         let mut story = Story::new(Kind::Decision, point);
         story.locked = true;
         assert_eq!(story.play(), 1 + usize::from(point.is_some()), "{point:?}");
+    }
+}
+
+/// The agent dies with its Host in the middle of an edit. What it wrote is kept, though it could not
+/// say so any more, and nothing is there that it only meant to write.
+#[test]
+fn an_edit_that_is_cut_short_is_neither_lost_nor_made_up() {
+    for cut in ["before", "after"] {
+        let mut story = Story::new(Kind::Decision, None);
+        story.cut = Some(cut);
+        assert_eq!(story.play(), 2, "it dies once, {cut} the writing");
     }
 }
 
@@ -1109,6 +1155,52 @@ fn a_project_with_edits_that_could_not_be_kept_is_not_deleted() {
     assert_eq!(folders_of(&place, &project), Vec::<PathBuf>::new());
 }
 
+/// Orchard tries it again by itself, and the owner reads why no new worker can start, but not each time.
+#[test]
+fn what_orchard_itself_cannot_finish_is_in_the_log_once() {
+    let place = Place::new();
+    let (full, tried) = (place.path("full"), place.path("tried"));
+    place.before_git(&format!(
+        "case \"$*\" in *commit-tree*)
+            if [ -e {} ]; then echo x >> {}
+            echo 'fatal: write error: No space left on device' >&2; exit 128; fi;; esac",
+        full.display(),
+        tried.display()
+    ));
+    place.script("implement", "write quiet.txt Hush.\nhang\n");
+    let limits = format!("{LIMITS}|sweep=200");
+    let host = Orchard::start_as(&place, Some(("ORCHARD_LIMITS", &limits)));
+    let project = host.add_project_with(&place, &json!([]));
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    until("it works", || !folders_of(&place, "quiet.txt").is_empty());
+    let part = || phase(&host.task(&task), "Implement").clone();
+    let said = || {
+        let words =
+            "Orchard could not finish this run yet. The disk of this computer is nearly full.";
+        host.log_text(&part()).matches(words).count()
+    };
+
+    fs::write(&full, "").unwrap();
+    let stop = format!("/api/phases/{}/stop", text(&part()["id"]));
+    host.tap(&stop, &json!({ "generation": 1 }));
+    until("the owner reads it", || said() > 0);
+    until("it is tried again and again", || {
+        fs::read_to_string(&tried).is_ok_and(|all| all.lines().count() > 3)
+    });
+    assert!(part()["handoffBlocked"].is_string(), "{:#}", part());
+    assert_eq!(said(), 1);
+
+    fs::remove_file(&full).unwrap();
+    host.until_status(&task, "Implement", "stopped");
+    assert_eq!(said(), 1);
+    assert_eq!(
+        place.number("SELECT count(*) FROM workers WHERE stopped=0"),
+        Some(0)
+    );
+    host.stop();
+}
+
 /// The disk was full when a stopped worker's folder was put away, or it is during the deletion. Its edits are
 /// settled by then, and only the folder that was moved says that there is something else.
 #[test]
@@ -1224,6 +1316,39 @@ fn until(what: &str, is: impl Fn() -> bool) {
         assert!(Instant::now() < deadline, "{what}");
         sleep(SOON);
     }
+}
+
+/// The agent hands in a save, and the owner ends it by force before that is through.
+#[test]
+fn work_is_kept_if_its_agent_is_ended_by_force_during_a_save() {
+    let place = Place::new();
+    let script = "call get_brief {}\nignore-signals\nwrite quiet.txt Half.\n\
+                  call save_progress {\"note\": \"Half\"}\nhang\n";
+    place.script("implement", script);
+    let (host, save) = Orchard::start_and_hold_at(&place, "save written");
+    let task = host.add_task(&host.add_project(&place), "Quiet hours");
+    save.on();
+    host.start_phase(&task, "Implement");
+    save.until_there();
+    // What it writes meanwhile is in no save.
+    fs::write(place.data().join("work/p3-1/later.txt"), "x").unwrap();
+    let run = phase(&host.task(&task), "Implement").clone();
+    let path = format!("/api/phases/{}/stop", text(&run["id"]));
+    host.tap(&path, &json!({ "generation": 1 }));
+    let deadline = Instant::now() + LONG;
+    while !place.processes(&[host.id()]).is_empty() {
+        assert!(Instant::now() < deadline, "the agent goes on");
+        sleep(SOON);
+    }
+    save.go_on();
+    let is_kept = |one: &Value| one["run"]["setAside"]["files"].is_number();
+    let view = host.until(&task, "Implement", is_kept);
+    let view = phase(&view, "Implement");
+    assert_eq!(view["status"], "stopped");
+    // Whether the save still counts or not, both files are in what is kept.
+    let saved = usize::from(!view["save"]["commit"].is_null());
+    assert_eq!(view["run"]["setAside"]["files"], 2 - saved, "{view:#}");
+    host.stop();
 }
 
 /// Whoever looked before the project was deleted would bring its folders back, and nobody would remove

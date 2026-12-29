@@ -247,36 +247,6 @@ test("a step whose tests cannot be told apart failed with all of them", () => {
   }
 });
 
-test("on a computer that is too small to be divided the plugins' steps wait until Rust has ended, also if that failed", () => {
-  const isOfPlugins = line => /runners\/(t3-code|omnigent)\/trial/.test(line), isRust = line => /cargo (test|clippy)|rust-tests\.mjs --at-once/.test(line);
-  // Lint ends only once a step after theirs began, so without the wait they would begin beside it.
-  for (const [ends, rust] of [[[["clippy", "tidy.test.mjs"]], 4], [[["cargo test --locked --workspace --all-features --no-run", 1]], 1]]) {
-    const { began } = runWith({ PROCESSORS: "15" }, ends);
-    const first = began.findIndex(isOfPlugins);
-    assert.equal(began.filter(line => isOfPlugins(line) && !line.startsWith("ended: ")).length, 4);
-    assert.equal(began.filter(line => isRust(line) && line.startsWith("ended: ")).length, rust);
-    assert(first > began.findLastIndex(isRust), began.join("\n"));
-  }
-  // With 16 the build ends only once one of them began.
-  const { passed } = run([["cargo test --locked --workspace --all-features --no-run", "answers.py"]]);
-  assert(passed[head()].includes("Rust: build the tests"));
-});
-test("on a computer that is too small to be divided every step of a quick check begins, the plugins' after Rust and before the repeats", () => {
-  const first = head(), isOfPlugins = line => /runners\/(t3-code|omnigent)\/trial/.test(line);
-  appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
-  appendFileSync(join(root, "runners/t3-code/trial/answers.py"), "\n");
-  try {
-    const { status, said, began } = runWith({ PROCESSORS: "15" }, [], "--quick", first);
-    const repeats = began.findIndex(line => line.includes(" --times 5 ")), plugins = began.filter(isOfPlugins);
-    assert.equal(status, 0, said);
-    assert.equal(plugins.length, 8, began.join("\n"));
-    assert(began.findIndex(isOfPlugins) > began.findIndex(line => /^ended: .*rust-tests\.mjs --at-once/.test(line)), began.join("\n"));
-    assert(repeats > began.findLastIndex(isOfPlugins), began.join("\n"));
-  } finally {
-    git("checkout", "--quiet", ".");
-  }
-});
-
 // The name of a step can list every program that a change touches, and a file system takes 255 characters.
 test("a quick check of a change in many programs ends, although the names of its steps are long", () => {
   const first = head(), files = git("ls-files", "journeys/*.rs").trim().split("\n");
@@ -753,15 +723,6 @@ test("a quick check leaves out what finds no time, the guards before all else, a
       const from = Date.now(), its = quick([1, 1, 1, 1, 1, 1, 300 * (more === LANE ? 4 : workers)], [], more), left = until(its, from);
       assert(left > least && left < most, `${left} s for Rust`);
       assert(its.began.filter(line => / test:(browser|host) /.test(line)).every(line => line.startsWith("ended: ") || line.endsWith(" [built]")), "one step built the page for all");
-    }
-
-    // There the plugins' steps wait for Rust, and the pages for those.
-    appendFileSync(join(root, "runners/t3-code/trial/answers.py"), "\n");
-    const plugins = ["T3 Code plugin: answers", "T3 Code plugin: log", "Omnigent plugin: accounts", "Omnigent plugin: contract"];
-    for (const [each, least, most] of [[[30, 1, 200, 1], 300, 370], [[150, 150, 150, 150], 300, 370], [[], 385, 455]]) {
-      const from = Date.now(), its = quick([], [], { times: { "quick.json": { pages: took(Array(7).fill(1)), steps: { "Browser: test:panel": 1, ...Object.fromEntries(each.map((seconds, at) => [plugins[at], seconds])) } } } }), left = until(its, from);
-      assert(left > least && left < most, `${left} s for Rust before plugins of ${each}`);
-      assert(plugins.every(name => name in JSON.parse(readFileSync(root + "-home/.cache/orchard/quick.json", "utf8")).steps), "for the next time");
     }
 
     // They take the time of the guards, and not that of a changed test of Rust.

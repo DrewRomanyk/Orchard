@@ -7,7 +7,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use super::{Chosen, Commit, Git, Project, owner::Repository};
+use super::{Chosen, Commit, Git, Project, folder::sweep_scratch, owner::Repository};
 use crate::error::Result;
 
 /// What a folder holds. No link in it is followed.
@@ -106,10 +106,12 @@ fn is_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|found| found.is_dir())
 }
 
-/// Removes what a git that was ended by force left in a folder of Orchard's: files for objects that
-/// never got their names. No object of the project is in there, or git would have named it. `older`
-/// has to be longer than any git works. Returns how many went.
-pub fn sweep_unnamed(bare: &Path, older: Duration) -> usize {
+/// Removes what a crash left in a folder of git that is Orchard's own: what an Orchard that ended was
+/// making there, such as a look at a pull request, and files for objects that never got their names. No
+/// object of the project is in those, or git would have named it. `older` has to be longer than any git
+/// works. Returns how many of the files went.
+pub fn sweep_copy(bare: &Path, older: Duration) -> usize {
+    sweep_scratch(bare);
     let objects = bare.join("objects");
     if !is_folder(&objects) {
         return 0;
@@ -298,7 +300,7 @@ mod tests {
         fs::create_dir(&other).unwrap();
         fs::rename(objects.join("ab/tmp_obj_b"), other.join("tmp_obj_b")).unwrap();
         symlink(&other, objects.join("cd")).unwrap();
-        assert_eq!(sweep_unnamed(dir.path(), Duration::from_secs(500)), 1);
+        assert_eq!(sweep_copy(dir.path(), Duration::from_secs(500)), 1);
         assert!(!objects.join("pack/tmp_pack_a").exists());
         for stays in ["pack/tmp_pack_new", "pack/pack-1.pack", "ab/cdef"] {
             assert!(objects.join(stays).exists(), "{stays}");

@@ -1,5 +1,7 @@
 # 008 · The contract between Orchard and what runs agents
 
+> **Replaced on 2026-12-29:** the owner decided that [Orchard runs agents only by itself](https://github.com/Zulbi-Labs/Orchard/issues/285). The plugins for T3 Code and Omnigent are gone, and the contract follows. This page keeps what the trials showed.
+
 Worked out from [decision 006](006-who-runs-agents.md), not yet accepted by Drew. The contract is in [contracts/runner](../../contracts/runner/README.md). Plugins run through it, and only what the owner started or approved. The built-in runner does not yet. See issue old-3.
 
 **The shape, and why:**
@@ -129,7 +131,7 @@ For one account, or for a plugin with all of its accounts (old-356), also while 
 
 ## 4. What each runner has today
 
-What [the trials](006-who-runs-agents.md) showed. **Omnigent** was tried with `codex-native` only. **T3 Code** was tried on a Mac only, with a stand-in agent and with Antigravity, and its plugin with a stand-in only. In the trial, Codex and Claude were not started. Since then Codex did real tasks through the plugin, on a second T3 Code. Claude was never started there. The plugins' own pages have the rest: [T3 Code](../../runners/t3-code/README.md), [Omnigent](../../runners/omnigent/README.md).
+What [the trials](006-who-runs-agents.md) showed. **Omnigent** was tried with `codex-native` only. **T3 Code** was tried on a Mac only, with a stand-in agent and with Antigravity, and its plugin with a stand-in only. In the trial, Codex and Claude were not started. Since then Codex did real tasks through the plugin, on a second T3 Code. Claude was never started there. The plugins' own pages have the rest: [T3 Code](https://github.com/Zulbi-Labs/Orchard/blob/077ad65a2/runners/t3-code/README.md), [Omnigent](https://github.com/Zulbi-Labs/Orchard/blob/077ad65a2/runners/omnigent/README.md).
 
 | | Built-in | Omnigent | T3 Code |
 |---|---|---|---|

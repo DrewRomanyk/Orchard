@@ -29,7 +29,7 @@ const hasMoved = (was: Stand, now: Stand) =>
   Math.hypot(was.x - now.x, was.y - now.y) > NEAR && Math.hypot(was.left - now.left, was.top - now.top) > NEAR;
 
 /** The same for what lies around a finger that is down. The finger stays where it is on the screen, so scrolling puts something else there too. */
-const hasSlid = (was: Stand, now: Stand) => was.says !== now.says || Math.hypot(was.x - now.x, was.y - now.y) > NEAR;
+const hasSlid = (was: Stand, now: Stand, near = NEAR) => was.says !== now.says || Math.hypot(was.x - now.x, was.y - now.y) > near;
 
 /** Whether the owner's own tap or key is being handled. What follows from it at once is no surprise. It ends as soon as news comes, because then nobody can tell the two apart. */
 let owns = false;
@@ -164,17 +164,24 @@ const rests = (el: HTMLElement) => {
 };
 
 /**
+ * For whatever moves the page without news of the Host, such as a panel that gets another height. `draws` has to draw it at once.
+ * Every button that sends and moved farther than `near` on the screen rests. By itself that is any move, because many small steps lead as
+ * far as a large one. And the owner cannot scroll meanwhile, but a page that gets shorter does so by itself.
+ */
+export function shifts(draws: () => void, near = 0): void {
+  const before = [...document.querySelectorAll<HTMLElement>(TAKES)].filter((el) => guards.has(el)).map((el) => [el, standOf(el)] as const);
+  draws();
+  for (const [el, was] of before) {
+    const now = standOf(el);
+    if (was && now && hasSlid(was, now, near)) rests(el);
+  }
+}
+
+/**
  * What the page says about a tap that did not count can move the buttons, and then the same tap once more would meet another one.
  * So those rest as if news had moved them. `says` draws it at once.
  */
-export function refuses(says: () => void): void {
-  const before = [...document.querySelectorAll<HTMLElement>(TAKES)].filter((el) => guards.has(el)).map((el) => [el, standOf(el)] as const);
-  says();
-  for (const [el, was] of before) {
-    const now = standOf(el);
-    if (was && now && hasMoved(was, now)) rests(el);
-  }
-}
+export const refuses = (says: () => void): void => shifts(says, NEAR);
 
 /**
  * Says whether the page moved this button by itself a moment ago, put it in the place of another one or let

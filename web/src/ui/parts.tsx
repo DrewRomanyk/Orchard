@@ -283,7 +283,7 @@ export function Wait<T>({ of, children, what }: { of: Loaded<T>; what: string; c
 }
 
 /** A page about one thing. If that cannot be shown, the page says so in its heading and has a way back. */
-export function WaitPage<T>({ of, name, children }: { of: Loaded<T>; name: "task" | "project" | "initiative" | "thread" | "artifact"; children: (value: T) => ReactNode }) {
+export function WaitPage<T>({ of, name, children }: { of: Loaded<T>; name: "task" | "project" | "initiative" | "thread" | "artifact" | "workflow"; children: (value: T) => ReactNode }) {
   if (of.value === undefined && of.refusal) {
     const { error, message } = of.refusal;
     return error === "not_found" ? <Missing title={`This ${name} does not exist`} /> : <Missing title={`This ${name} cannot be shown`} why={message} />;
@@ -313,9 +313,14 @@ export function Summary({ id, className, children }: { id?: string; className?: 
   );
 }
 
-/** What is inside only exists while it is open, so it always starts from the newest state. */
-export function More({ title, open: begins = false, children }: { title: ReactNode; open?: boolean; children: () => ReactNode }) {
+/** What is inside only exists while it is open, so it always starts from the newest state. It also unfolds when `open` turns true later, or when `of` changes, which is what stands in it. */
+export function More({ title, open: begins = false, of = String(begins), children }: { title: ReactNode; open?: boolean; of?: string; children: () => ReactNode }) {
   const [open, setOpen] = useState(begins);
+  const [was, now] = useState(of);
+  if (was !== of) {
+    now(of);
+    if (begins) setOpen(true);
+  }
   return (
     <details open={open} onToggle={(e) => { if (e.target === e.currentTarget) setOpen(e.currentTarget.open); }}>
       <Summary>{title}</Summary>

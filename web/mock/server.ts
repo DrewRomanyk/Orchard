@@ -857,7 +857,7 @@ export class Mock {
     const { paused, lead } = this.project(projectId);
     const mine = this.world.tasks.filter((task) => task.projectId === projectId);
     const running: T.Pausing["running"] = mine.flatMap((task) => task.phaseDetails.filter((phase) => phase.status === "working")
-      .map((phase) => ({ phaseId: phase.id, generation: phase.run!.generation, name: phase.name, projectId, taskId: task.id, title: task.title })));
+      .map((phase) => ({ phaseId: phase.id, generation: phase.run!.generation, name: phase.name, projectId, taskId: task.id, title: task.title, ...(this.noRoom.has(phase.id) && { waits: true }) })));
     if (lead?.status === "working" && lead.run) running.push({ phaseId: `lead-${projectId}`, generation: lead.run.generation, name: "Lead", projectId });
     const held = !paused ? [] : mine.filter((task) => this.#held(task));
     const { starts, goesOn } = this.#then(held);
@@ -989,7 +989,7 @@ export class Mock {
     // A Lead that goes on keeps what it took, and gives the rest to the owner.
     const untaken = lead?.status === "working" && !stops ? new Set(lead.waiting.map(({ id }) => id)) : undefined;
     for (const task of this.world.tasks.filter((one) => one.projectId === projectId)) {
-      for (const phase of stops ? task.phaseDetails.filter(({ status }) => status === "working") : []) {
+      for (const phase of task.phaseDetails.filter(({ id, status }) => status === "working" && (stops || this.noRoom.delete(id)))) {
         Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail: why });
         delete phase.run!.lastSign;
         phase.status = "stopped";
@@ -1210,7 +1210,8 @@ export class Mock {
       this.posts.push({ path: url.pathname, body });
       if (this.slow) await new Promise((done) => setTimeout(done, this.slow));
       const answer = this.#change(path, body as never, this.#seen.get(body.requestId));
-      this.#seen.set(body.requestId, (answer as { id?: string }).id ?? (answer as Partial<T.Begun>).projectId ?? "done");
+      const { projectId, initiativeId } = answer as Partial<T.Begun>;
+      this.#seen.set(body.requestId, (answer as { id?: string }).id ?? ([projectId, initiativeId].filter(Boolean).join(" ") || "done"));
       if (this.loseAnswers) return void req.socket.destroy();
       return reply(200, answer);
     } catch (error) {
@@ -1257,6 +1258,7 @@ export class Mock {
     if (kind === "favorites") return this.favorites;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies T.SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
+    if (kind === "workflow-uses") return this.#workflowUses();
     if (kind === "plugins") return w.plugins;
     if (kind === "readers") return this.#readers();
     if (kind === "drafts") return id ? found([...w.drafts, ...this.given].find((one) => one.number === Number(id))) : w.drafts;
@@ -2954,6 +2956,17 @@ export class Mock {
     if (!trial) return;
     Object.assign(trial, how);
     this.changed([], [id]);
+  }
+
+  /** So many open tasks keep an earlier text of a workflow, by its ID. */
+  readonly earlier = new Map<string, number>();
+
+  #workflowUses(): T.WorkflowUse[] {
+    const open = this.world.tasks.filter(({ stage }) => stage !== "done" && stage !== "dropped");
+    return this.world.packs.flatMap(({ workflows }) => workflows).flatMap(({ id, name }) => {
+      const tasks = open.filter(({ workflow }) => workflow === name).length;
+      return tasks ? [{ workflow: id, tasks, earlier: this.earlier.get(id) ?? 0 }] : [];
+    });
   }
 
   /** What the owner set, by project. */
