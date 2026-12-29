@@ -1,0 +1,43 @@
+# After version 6
+
+Where Orchard goes, and in which order. The owner agreed to it on December 28, 2026. It is a plan and promises no dates. What works today stands in [where Orchard stands](handoff.md).
+
+**This page has the aim and the stages. The issues have the work,** and their labels say where each belongs: [`v6`](https://github.com/DrewRomanyk/Orchard/labels/v6), [`v7`](https://github.com/DrewRomanyk/Orchard/labels/v7) or [`later`](https://github.com/DrewRomanyk/Orchard/labels/later). An issue is named here only where the order needs it.
+
+## The aim
+
+**Orchard is built with Orchard, always on, on several machines.** For that the owner first has to be able to decide from a phone.
+
+- **The core stays.** Only the Host decides, each yes is for one version, nothing happens twice, and work survives a crash. What is missing is features.
+- **One Host leads.** The other machines run a small worker that calls it. Later the Host that leads can be a hosted core, with PostgreSQL.
+- **What one sees can be replaced.** Orchard is the part behind it: first comes a native app, then a phone, then an API with versions for other programs.
+- **Artifacts go beyond GitHub:** changes, checks, reviews and flags in other systems.
+
+## The stages
+
+### Version 6: one task from the design to the merge
+
+What is left of it stands under [Open](handoff.md#open). Added to it: one whole review loop is played as a test, Claude Code does real work, and a review says whether the change stayed inside the design.
+
+### Version 7: one machine, used for real, and open to private setups
+
+- **Real use on one machine:** each built-in tool finishes a real task on Linux. The data can be backed up and brought back, with everything paused. Projects, tasks and their history can be brought in from another tool. Orchard keeps what each run used, and a budget can stop it. There is a native app.
+- **Private setups:** a [bundle](../contracts/bundle/README.md) brings artifact types, plugins that start agents, and extensions, and one story tests such a setup as a whole. Changes and flags can live in other systems, a step can wait for something outside, and a task can begin in a channel or a queue. A reading says what it is based on and when it was taken.
+- **Ready for the next stage:** it is decided how other machines join. The Lead can plan work and start workers.
+
+### Later, in this order
+
+1. **Several machines, with one Host that leads,** on a local or a private network. Machines that stay come first ([#243](https://github.com/DrewRomanyk/Orchard/issues/243)), then those that are made on request ([#244](https://github.com/DrewRomanyk/Orchard/issues/244)).
+2. **A phone,** first over the same private network ([#26](https://github.com/DrewRomanyk/Orchard/issues/26)). After it, Orchard's own work moves into an Orchard that is always on ([#233](https://github.com/DrewRomanyk/Orchard/issues/233)), because that needs the phone.
+3. **A hosted core as the Host that leads** ([#15](https://github.com/DrewRomanyk/Orchard/issues/15)), and the API for other programs.
+4. **More than one person** ([#246](https://github.com/DrewRomanyk/Orchard/issues/246)).
+
+These stages are cut into versions while version 7 is designed. Other issues with the label `later` have no place in this order yet.
+
+## Decided, so that nobody has to ask again
+
+- Nothing starts on a Claude plan without the owner's own yes for that task or action. [Decision 003](decisions/003-dispatch.md) has the rule.
+- The Host belongs on a machine that stays awake. Nothing is built for a Host on a computer that sleeps.
+- SSH is one way to another machine. It is not the only one, and not the one to design for.
+- A hosted core is one that you host yourself first.
+- Orchard never believes what is pushed to it from outside. It only takes that as a reason to look for itself.
