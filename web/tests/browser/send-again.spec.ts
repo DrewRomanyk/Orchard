@@ -116,6 +116,34 @@ test("a note that never arrived is left for another worker only once the owner h
   expect(phase.waiting.map(({ text }) => text)).toEqual([NOTE]);
 });
 
+test("words that the owner takes for another brief stay, also if the same ones for the one before were still on their way", async ({ page, orchard }) => {
+  const { mock } = orchard, [phase] = mock.phase("t-pays-review"), { design } = mock.task("t-pays");
+  const heldBack = () => orchard.sent().filter(({ path }) => path.endsWith("/notes"));
+  await orchard.open("tasks/t-pays");
+  await more(page, "Leave a note for the worker…");
+  const words = page.getByRole("textbox", { name: "Note", exact: true });
+  await words.fill(NOTE);
+  let lose = () => {};
+  const lost = new Promise<void>((resolve) => { lose = resolve; });
+  await page.route("**/notes", async (route) => { await route.fetch(); await lost; await route.abort(); }, { times: 1 });
+  await button(page, "Leave this note").click();
+  await expect.poll(() => heldBack().length).toBe(1);
+  design.publication = { ...design.publication!, number: design.publication!.number + 1 };
+  mock.changed(["t-pays"]);
+  await button(page, "Use it here").click();
+  lose();
+  // The page sees that the first one arrived, so nothing is unknown any more.
+  await expect(button(page, "Leave this note")).not.toHaveAttribute("aria-busy", "true");
+  await reads(page);
+  await expect(page.getByText("will not happen twice")).toHaveCount(0);
+  await expect(words).toHaveValue(NOTE);
+  await sends(orchard, page, "Leave this note");
+  await expect.poll(() => phase.waiting.map(({ text }) => text)).toEqual([NOTE, NOTE]);
+  const [first, second] = heldBack().map(({ body }) => body as { requestId: string; publication: number });
+  expect(second!.requestId).not.toBe(first!.requestId);
+  expect(second!.publication).toBe(first!.publication + 1);
+});
+
 for (const [what, meanwhile] of Object.entries({
   "the page has seen that it arrived": async (page: Page, o: Orchard) => {
     o.mock.loseNews = false;
