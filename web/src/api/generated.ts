@@ -4349,6 +4349,11 @@ export type RunsNow = {
   threadId?: string,
   /** Of the task, or the first line of the thread. */
   title?: string,
+  /**
+   * Only in `Pausing`, and true: it waits for room on the disk and did not begin, so the pause
+   * ends it.
+   */
+  waits?: boolean,
 };
 
 export type SaidBy = "repository" | "connector" | "owner";
@@ -5827,6 +5832,17 @@ export type WorkflowPhase = {
    * counts only once the owner chose it for a project.
    */
   accept?: SuggestedAccept,
+};
+
+/** How many tasks that are not over use a workflow. One that no such task uses is left out. */
+export type WorkflowUse = {
+  workflow: string,
+  tasks: number,
+  /**
+   * So many of them keep another text of it than a new task gets, because it changed since they
+   * were made. A task never changes its own.
+   */
+  earlier: number,
 };
 
 /** What rules of the owner let happen by itself at an artifact as soon as it is linked to a task. */

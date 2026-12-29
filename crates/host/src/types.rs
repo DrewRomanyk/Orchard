@@ -460,6 +460,9 @@ sent! {
         thread_id: Id,
         /// Of the task, or the first line of the thread.
         title: String,
+        /// Only in `Pausing`, and true: it waits for room on the disk and did not begin, so the pause
+        /// ends it.
+        waits: bool,
     }
 
     struct StartsThen {
@@ -2539,6 +2542,15 @@ sent! {
         /// Whom the workflow suggests to accept its result. Absent if that is the owner. It
         /// counts only once the owner chose it for a project.
         accept: SuggestedAccept,
+    }
+
+    /// How many tasks that are not over use a workflow. One that no such task uses is left out.
+    struct WorkflowUse {
+        workflow: Id,
+        tasks: i64,
+        /// So many of them keep another text of it than a new task gets, because it changed since they
+        /// were made. A task never changes its own.
+        earlier: i64,
     }
 
     struct SuggestedAccept {

@@ -36,7 +36,7 @@ use super::{
         check_how_to_try, check_new, checked_identity, is_without_git, real_folder, repository_of,
         same_repository,
     },
-    runner,
+    reviews, runner,
     runs::Why,
     show::{self, Around, Copied},
 };
@@ -1097,7 +1097,15 @@ impl OwnerDesk for Orchard {
             }
         }
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;
-        Ok(show::pausing(&view.pause, running, starts, goes_on, &tasks))
+        let mut now = show::pausing(&view.pause, running, starts, goes_on, &tasks);
+        let waits = self.live.did_not_begin();
+        for one in &mut now.running {
+            let is_it = |(phase, generation): &(String, i64)| {
+                (phase, *generation) == (&one.phase_id, one.generation)
+            };
+            one.waits = waits.iter().any(is_it).then_some(true);
+        }
+        Ok(now)
     }
 
     async fn allowing(&self, account: &str) -> Reply<Allowing> {
@@ -1404,6 +1412,38 @@ impl OwnerDesk for Orchard {
         Ok(bundles::shown(alone.refused, bundles))
     }
 
+    async fn workflow_uses(&self) -> Reply<Vec<WorkflowUse>> {
+        let in_use = self.store.workflows_in_use(SPACE).await?;
+        let (own, packs) = self.all_packs().await?;
+        // A new task gets one of these. One that reviews a pull request keeps its workflow a little different.
+        let now = |id: &str| {
+            let usual = packs.iter().find_map(|pack| brief::kept(pack, id, &own));
+            let for_review = reviews::kept(&own).filter(|kept| kept.workflow.id == id);
+            [usual, for_review].map(|kept| kept.map(|one| one.text))
+        };
+        let mut uses: BTreeMap<String, (WorkflowUse, [Option<String>; 2])> = BTreeMap::new();
+        for (text, tasks) in in_use {
+            // Another version of Orchard may have made it, and only the name of the workflow is needed.
+            let read = serde_json::from_str::<serde_json::Value>(&text).ok();
+            let Some(id) = read.as_ref().and_then(|it| it["workflow"]["id"].as_str()) else {
+                continue;
+            };
+            let (used, now) = uses.entry(id.into()).or_insert_with(|| {
+                let none = WorkflowUse {
+                    workflow: id.into(),
+                    tasks: 0,
+                    earlier: 0,
+                };
+                (none, now(id))
+            });
+            used.tasks += tasks;
+            if !now.iter().flatten().any(|now| *now == text) {
+                used.earlier += tasks;
+            }
+        }
+        Ok(uses.into_values().map(|(used, _)| used).collect())
+    }
+
     async fn plugins(&self) -> Reply<Plugins> {
         // As with the accounts, new answers reach the page as a change.
         self.spawn(|orchard| async move { orchard.ask_plugins().await });
@@ -1627,9 +1667,10 @@ impl OwnerDesk for Orchard {
                 .map(|w| (w.phase_id, w.generation))
                 .collect::<Vec<_>>()
         });
+        let waits = self.live.did_not_begin();
         let running = match &stops {
             Some(stops) => Running::Stop(stops),
-            None => Running::MayFinish,
+            None => Running::MayFinishBut(&waits),
         };
         let done = self.store.pause(tap, project, pause.newest, running);
         let done = match done.await? {
@@ -1789,7 +1830,10 @@ impl OwnerDesk for Orchard {
             number: hold.pause,
             pace: hold.pace,
         };
-        did(self.store.hold_task(tap, task, shown).await?)?;
+        let waits = self.live.did_not_begin();
+        let done = self.store.hold_task(tap, task, shown, &waits).await?;
+        self.end_cut_off(did(done)?, "hold recorded", Why::Paused)
+            .await?;
         self.changed();
         self.full_task(task).await
     }
@@ -1960,10 +2004,14 @@ impl OwnerDesk for Orchard {
         }
         let aim = plans::new_aim(&write.new_initiative, &write.initiative)?;
         let tap = tap(owner, &write.request_id);
-        let interrupted = match write.interrupt {
-            Some(true) if says.is_none() => return Err(interrupts::without_words()),
-            Some(true) => Some(self.lead_phase(project).await?),
-            _ => None,
+        let interrupts = write.interrupt == Some(true);
+        if interrupts && says.is_none() {
+            return Err(interrupts::without_words());
+        }
+        // One that was made gets its answer, also if the project has no Lead since.
+        let interrupted = match interrupts && !self.store.was_made(tap).await? {
+            true => Some(self.lead_phase(project).await?),
+            false => None,
         };
         if let Some(phase) = &interrupted {
             self.can_interrupt(tap, phase).await?;
@@ -2012,8 +2060,11 @@ impl OwnerDesk for Orchard {
             pause: pause_shown(write.pause, None),
             ..self.order(&account, 0, 0, &store::Asks::NOTHING)
         };
-        if let (Some(phase), Some(word)) = (&interrupted, word) {
-            let now = self.pays_now(phase).await?;
+        if let (true, Some(word)) = (interrupts, word) {
+            let now = match &interrupted {
+                Some(phase) => self.pays_now(phase).await?,
+                None => interrupts::Pays::nobody(),
+            };
             let done = (self.store).interrupt_lead(tap, project, word, shown, order, now.now());
             self.end_interrupted(did(done.await?)?).await?;
         } else {

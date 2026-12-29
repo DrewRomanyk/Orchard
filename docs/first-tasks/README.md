@@ -61,6 +61,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `build-on-others` | The same |
 | `one-tap` | The same |
 | `tries-again` | The same |
+| `every-claude-start-asks` | The same |
 | `after-a-limit` | The same |
 | `same-agent` | The same |
 | `interrupt-and-go-on` | The same |
@@ -75,7 +76,6 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `long_answers` | A local port, and Codex. Without Codex it tries nothing and says so. |
 | `conversations` | A local port, and Codex. Without Codex it leaves out the one test that needs it. |
 | `real` | A real agent tool. Only started by hand. |
-| `real-omnigent` | Omnigent, Codex and a sandbox. Only started by hand. On macOS it is empty. |
 | `as-a-service` | A systemd that runs for you, where it makes units of its own. So checks play it only on GitHub's computers, and you start it by hand. On macOS it is empty. |
 | `self_check` | The network, and to start a sandbox. Only started by hand. |
 
@@ -118,7 +118,6 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 - On a Mac a check also runs the tests of a panel's closed frame if the change needs them, without `--browser`. Elsewhere Safari's engine may not start, and then the check names it as left out.
 - A changed journey runs alone, and a changed part of several journeys runs all of those.
 - `--changed` leaves out `killed-host` where that seldom matters, because it takes the longest. It says so and names the command.
-- No check runs the contract cases against T3 Code itself. Run them by hand before each new build for the owner, and after a change of `scripts/runner_cases.py` or `runners/t3-code`: `ORCHARD_RUNNER_BENCH=runners/t3-code/trial/bench.py mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py RunnerCases`. That starts a second T3 Code beside the owner's and asks no model.
 - `--changed` names the browser tests that fit. Add `--browser` to run them too. Which files need what is a table in [`what-to-check.mjs`](../../scripts/what-to-check.mjs). What stands in no row needs everything.
 
 **After a change to the sandbox, to the tests or to the lists above,** commit it and run the table the way Orchard does. Outside the sandbox everything can pass while a check inside it fails. It prepares its own downloads and prints a result for each check.
@@ -230,7 +229,7 @@ mise exec -- node scripts/try.mjs "scripts/merge.test.mjs nothing merges that is
 ```
 
 - **It is no check.** It writes nothing at the commit, and no merge counts it. Whatever it says, the change still needs its quick check.
-- Nobody has to ask GitHub how far it is. The script waits, and ends with 0 if nothing failed, 1 if something did, 2 if the order was wrong and 3 without a result. It names the failed tests, and each name that fitted no test, which is no result. The whole log is in `~/.cache/orchard/tries`.
+- Nobody has to ask GitHub how far it is. The script waits, until the next hour if everybody together asked GitHub too much, and ends with 0 if nothing failed, 1 if something did, 2 if the order was wrong and 3 without a result. It names the failed tests, and each name that fitted no test, which is no result. The whole log is in `~/.cache/orchard/tries`.
 - A test in Rust has to build first, each time from nothing. On 2026-12-28 a program of ten journeys took 4.1 minutes, of which 2 for the tools, 1.8 to build and 20 seconds to play. A file of the page five times took 1.2 minutes, and all tests of `merge.mjs` 1.8. None waited for a computer.
 - At most four run at once for everybody. None begins while the running checks may want all of GitHub's computers, and the youngest one ends if a job of a check has to wait. It then starts again by itself. The whole of `main` counts only with the computers that it has, because it holds its other jobs back on purpose. `node scripts/try.mjs --waits` says how many tries of a computer had to wait for checks, and how long.
 - What differs on a Mac, and what needs more than 4 processors, still needs your own computers.
@@ -238,6 +237,8 @@ mise exec -- node scripts/try.mjs "scripts/merge.test.mjs nothing merges that is
 ### GitHub starts the checks
 
 Do not start a check to hand off, and do not wait for one in a shell. Push, then watch the pull request, in T3 Code with `watch_pull_request`, and end your turn.
+
+**Do not ask GitHub again and again, in no loop and with no `--watch`.** All agents on all computers share 5,000 questions in an hour, and once they are used up nobody can read a result or merge. `gh run watch` asked 24 times in 15 seconds (2026-12-29), so one alone can use up the whole hour. `gh run view <run> --json status` costs two, and a loop that asks every 15 seconds takes 480. If you have to wait without T3 Code, start `node scripts/wait.mjs pull <number>` or `node scripts/wait.mjs run <number>` in the background. It asks nearly nothing, says how that ended, and ends with 0 only if the check left "passed" at the commit, not if only its run is green. If nobody checks the commit, it says so and ends with 3.
 
 | What | Gets on Linux |
 |---|---|
