@@ -116,14 +116,20 @@ fn the_same_run_gets_the_words_once_and_goes_on_with_its_work() {
     assert_eq!(story.runs(), 1);
     // Once more, long after.
     orchard.tap(&path, &body);
-    assert_eq!(story.place.number(&format!("SELECT count(*) FROM events WHERE value='{WORDS}'")), Some(1));
+    assert_eq!(
+        story.place.number(&format!(
+            "SELECT count(*) FROM events WHERE value='{WORDS}'"
+        )),
+        Some(1)
+    );
     orchard.stop();
 }
 
 /// The words are on their way, and the owner thinks again.
 #[test]
 fn words_taken_back_on_the_way_reach_nobody() {
-    let (story, orchard) = Story::with(&HEARS.replace("say Now I look.", "wait 3\nsay Now I look."));
+    let (story, orchard) =
+        Story::with(&HEARS.replace("say Now I look.", "wait 3\nsay Now I look."));
     let (path, body) = story.tap(&orchard);
     let task = orchard.tap(&path, &body);
     let part = phase(&task, PART);
@@ -197,7 +203,9 @@ fn a_run_that_hears_nothing_refuses_and_keeps_nothing() {
     assert_eq!(part["status"], "working");
     assert_eq!(waiting(&part).len(), 0, "{part:#}");
     // The same words may still wait in line.
-    body.as_object_mut().unwrap().retain(|name, _| name != "steer" && name != "interrupt");
+    body.as_object_mut()
+        .unwrap()
+        .retain(|name, _| name != "steer" && name != "interrupt");
     orchard.tap(&path, &body);
     story.words_wait(&orchard);
     orchard.stop();
@@ -260,6 +268,75 @@ fn a_lead_and_a_thread_hear_the_owner_too() {
         assert_eq!(place.number(&kept), Some(1), "{table}");
     }
     orchard.stop();
+}
+
+/// A played Claude Code. It says that it was told, and ends once nothing more can come.
+const CLAUDE: &str = r#"here=$(dirname "$0")
+case "$*" in
+  auth*) exec echo '{"loggedIn":true,"authMethod":"claude.ai","email":"anna@example.invalid","orgId":"7"}';;
+  *--replay-user-messages*) ;;
+  *--input-format*) exit 1;; # It is asked for its models.
+esac
+echo '{"type":"system","subtype":"init","model":"m","mcp_servers":[{"name":"orchard","status":"connected"}]}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"I am in the middle of it."}]}}'
+case "$*" in *--replay-user-messages*) read -r task;; *) exec sleep 60;; esac
+read -r more
+id=$(echo "$more" | sed 's/.*"uuid":"\([^"]*\)".*/\1/')
+echo "$more" > "$here/heard.new"
+mv "$here/heard.new" "$here/heard"
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Done","user_message_uuids":["'"$id"'"]}'
+read -r more && exit 1
+exit 0
+"#;
+
+/// Until a real run has shown that words reach it, only a trial switches it on.
+#[test]
+fn claude_code_hears_the_owner_only_in_a_trial() {
+    for is_trial in [false, true] {
+        let place = Place::lasting();
+        made_up(&place, "claude")(CLAUDE);
+        let trial = is_trial.then_some(("ORCHARD_STEERS_CLAUDE", "1"));
+        let orchard = Orchard::start_as(&place, trial);
+        let shown = orchard.tap("/api/accounts/claude/ask", &json!({}));
+        orchard.tap(
+            "/api/accounts/claude/budget",
+            &json!({ "budget": "no_limit", "was": "not_set" }),
+        );
+        let why = "Orchard has not tried with a real Claude Code yet whether words reach it while it works.";
+        let expected = if is_trial { Value::Null } else { why.into() };
+        assert_eq!(shown["account"]["cannot"]["steer"], expected, "{shown:#}");
+        let project = orchard.add_project_with(&place, &json!([]));
+        let task = orchard.add_task(&project, "Quiet hours");
+        let shown = orchard.until(&task, PART, |part| part["baseCommit"].is_string());
+        let (path, mut body) = start(&shown, PART);
+        orchard.choose(&mut body, "claude");
+        orchard.tap(&path, &body);
+        orchard.until(&task, PART, |part| {
+            part["status"] == "working" && orchard.log_text(part).contains("in the middle of it")
+        });
+        let story = Story { place, task };
+        let (path, body) = story.tap(&orchard);
+        let heard = story.place.path("tools/heard");
+        if is_trial {
+            orchard.tap(&path, &body);
+            orchard.until(&story.task, PART, |part| part["status"] != "working");
+            let heard = std::fs::read_to_string(heard).unwrap();
+            assert!(
+                heard.contains("The owner wrote to you while you work."),
+                "{heard}"
+            );
+            assert!(!heard.contains(WORDS), "{heard}");
+            assert!(heard.contains(text(&body["requestId"])), "{heard}");
+            // It never took them.
+            story.words_wait(&orchard);
+        } else {
+            let (_, said) = orchard.refused(&path, &body);
+            assert_eq!(said, why);
+            assert!(!heard.exists());
+            assert_eq!(waiting(&story.part(&orchard)).len(), 0);
+        }
+        orchard.stop();
+    }
 }
 
 /// The words are kept before anybody is told. Then Orchard dies, and its agent with it.
