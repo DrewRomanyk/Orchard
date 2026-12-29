@@ -220,6 +220,7 @@ impl Menu {
             outdates: &[],
             left_out: None,
             starts: None,
+            optional: &[],
             rollouts: if moves { &rights } else { &[] },
         };
         let approved = self.desk.store.approve(tap(), &self.task, shown).await?;
@@ -589,6 +590,8 @@ async fn new_task(desk: &Desk, design: &str) -> Result<String> {
         skills: &[],
     };
     let task = NewTask {
+        optional: &[],
+        advice: &[],
         project: &desk.project,
         title: "A new menu",
         outcome: "",
@@ -835,6 +838,7 @@ async fn a_first_step_that_nobody_saw_yet_counts_as_open() -> Result<()> {
         outdates: &[],
         left_out: None,
         starts: None,
+        optional: &[],
         rollouts: &[],
     };
     let approved = store.approve(tap(), &menu.task, shown).await?;
@@ -968,6 +972,7 @@ async fn a_yes_counts_only_for_the_question_that_was_shown() -> Result<()> {
         outdates: &[],
         left_out: None,
         starts: None,
+        optional: &[],
         rollouts: &[right],
     };
     done(menu.desk.store.approve(tap(), &menu.task, shown).await?);
@@ -1200,26 +1205,21 @@ async fn the_owner_pauses_turns_off_and_takes_it_over() -> Result<()> {
     Ok(())
 }
 
-/// Opening the initiative again brings its flag back into view, and no step comes of that alone.
+/// An initiative is completed only while nobody has its flags. If it is opened again, the schedule of one does not
+/// begin by that alone.
 #[tokio::test]
 async fn a_flag_stands_still_after_its_initiative_was_opened_again() -> Result<()> {
-    for crossed in [false, true] {
-        let mut menu = Menu::at_ten().await?;
-        let store = &menu.desk.store;
-        let (it, version) = menu.desk.completes(&menu.task).await?;
-        done(store.open_initiative(tap(), &it, version).await?);
-        if crossed {
-            menu.worst = 0.5;
-            assert_eq!(menu.later(HOUR).await?, Next::Asks(Ask::Again(10.0)));
-            assert_eq!(menu.wrote, [10.0, 0.0], "a crossed limit is not held back");
-            continue;
-        }
-        let paused = Next::Stands(Why::Hold(Hold::Owner));
-        assert_eq!(menu.later(3 * DAY).await?, paused);
-        assert_eq!(menu.wrote, [10.0]);
-        done(menu.goes_on().await?);
-        assert_eq!(menu.later(HOUR).await?, watching(HOUR, DAY));
-    }
+    let mut menu = Menu::open().await?;
+    let store = &menu.desk.store;
+    let (it, version) = menu.desk.completes(&menu.task).await?;
+    done(store.open_initiative(tap(), &it, version).await?);
+    let paused = Next::Stands(Why::Hold(Hold::Owner));
+    assert_eq!(menu.tick().await?, paused);
+    assert_eq!(menu.later(3 * DAY).await?, paused);
+    assert!(menu.wrote.is_empty());
+    done(menu.goes_on().await?);
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    assert_eq!(menu.wrote, [10.0]);
     Ok(())
 }
 
@@ -1878,6 +1878,7 @@ async fn a_design_that_leaves_something_out_is_not_approved() -> Result<()> {
         outdates: &[],
         left_out: None,
         starts: None,
+        optional: &[],
         rollouts: &rights,
     };
     let no = menu.desk.store.approve(tap(), &menu.task, shown).await?;
@@ -1922,6 +1923,7 @@ async fn a_design_that_leaves_something_out_is_not_approved() -> Result<()> {
         outdates: &[],
         left_out: None,
         starts: None,
+        optional: &[],
         rollouts: &rights,
     };
     let no = store.approve(tap(), &other, shown).await?;

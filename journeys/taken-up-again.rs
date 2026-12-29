@@ -431,6 +431,7 @@ async fn a_phase_that_was_left_out_starts_no_agent_and_loses_no_news() -> Result
                         outdates: &[],
                         left_out: Some(&left),
                         starts: None,
+                        optional: &[],
                         rollouts: &[],
                     };
                     done(store.approve(tap(), task, shown).await?);
@@ -500,6 +501,7 @@ async fn goes_back_with(way: Returns) -> Result<()> {
                     outdates: &[],
                     left_out: None,
                     starts: None,
+                    optional: &[],
                     rollouts: &[],
                 };
                 done(store.approve(tap(), task, shown).await?);

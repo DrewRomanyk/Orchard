@@ -21,6 +21,8 @@ const MOST_SKILLS: usize = 64;
 const MOST_WORKFLOWS: usize = 32;
 /// In all phases together.
 const MOST_STEPS: usize = 12;
+/// One sentence on when an optional phase or step is worth having.
+const LONGEST_WHEN: usize = 200;
 
 /// Text that is ready to hand out. Later changes on disk do not reach it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,6 +118,20 @@ pub struct Step {
         skip_serializing_if = "Option::is_none"
     )]
     pub phase: Option<String>,
+    /// Off until the owner switches it on for a task. This says when it is worth having.
+    #[serde(
+        default,
+        deserialize_with = "not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub optional: Option<String>,
+    /// The same for its whole phase. Like `phase`, only a snapshot has it.
+    #[serde(
+        default,
+        deserialize_with = "not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub phase_optional: Option<String>,
     /// Set to true for a step in the middle of a phase that the agent of the phase must not do.
     #[serde(
         default,
@@ -160,6 +176,11 @@ impl Step {
     /// True if the agent of its phase does it, in the conversation of that phase.
     pub fn shares_agent(&self) -> bool {
         self.phase.is_some() && !self.is_review() && self.own_agent != Some(true)
+    }
+
+    /// True if no choice of the owner can leave this one out and keep `other`.
+    fn is_on_with(&self, other: &Self) -> bool {
+        self.optional.is_none() && (self.phase_optional.is_none() || self.phase == other.phase)
     }
 }
 
@@ -212,6 +233,8 @@ struct EitherForm {
 #[serde(deny_unknown_fields)]
 struct PhaseFile {
     name: String,
+    #[serde(default, deserialize_with = "not_null")]
+    optional: Option<String>,
     #[serde(deserialize_with = "objects")]
     steps: Vec<Step>,
 }
@@ -431,12 +454,16 @@ fn in_order(phases: Vec<PhaseFile>) -> Result<(Vec<Step>, Vec<String>), String> 
     let (mut steps, mut places) = (Vec::new(), Vec::new());
     for (phase, number) in phases.into_iter().zip(1..) {
         check_line(&format!("name of phase {number}"), &phase.name, 60)?;
+        if let Some(when) = &phase.optional {
+            check_line(&format!("optional of phase {number}"), when, LONGEST_WHEN)?;
+        }
         check_phase(&phase.steps).map_err(|why| format!("phase {number} {why}"))?;
         for (step, at) in phase.steps.into_iter().zip(1..) {
             not_named(&step)?;
             places.push(format!("step {at} of phase {number}"));
             steps.push(Step {
                 phase: Some(phase.name.clone()),
+                phase_optional: phase.optional.clone(),
                 ..step
             });
         }
@@ -446,7 +473,10 @@ fn in_order(phases: Vec<PhaseFile>) -> Result<(Vec<Step>, Vec<String>), String> 
 
 /// Only a snapshot says at the step where it belongs.
 fn not_named(step: &Step) -> Checked {
-    ensure(step.phase.is_none(), || format!("{UNKNOWN_FIELD} 'phase'"))
+    ensure(step.phase.is_none(), || format!("{UNKNOWN_FIELD} 'phase'"))?;
+    ensure(step.phase_optional.is_none(), || {
+        format!("{UNKNOWN_FIELD} 'phaseOptional'")
+    })
 }
 
 /// Who does a step has to be clear from the file alone.
@@ -468,7 +498,12 @@ fn check_phase(steps: &[Step]) -> Checked {
             "has ownAgent on a review. A review always has an agent of its own, so leave it out"
                 .into()
         },
-    )
+    )?;
+    ensure(steps.iter().any(|step| step.optional.is_none()), || {
+        "has only optional steps, so it could be on with nothing to do. Give the phase optional, or \
+         leave it out of one step"
+            .into()
+    })
 }
 
 fn check_workflow(
@@ -487,6 +522,10 @@ fn check_workflow(
         None => "phases",
     };
     check_list(all, &names, MOST_STEPS)?;
+    let stays = |step: &Step| step.optional.is_none() && step.phase_optional.is_none();
+    ensure(steps.iter().any(stays), || {
+        "phases has only optional ones, so a task could be left with nothing to do".into()
+    })?;
     // What the agent of the phase has done or was told, by place.
     let mut known = BTreeSet::new();
     for (position, step) in steps.iter().enumerate() {
@@ -495,6 +534,9 @@ fn check_workflow(
         let field = |field| format!("{field} of {place}");
         check_line(&field("purpose"), &step.purpose, 2000)?;
         check_line(&field("proof"), &step.proof, 1000)?;
+        if let Some(when) = &step.optional {
+            check_line(&field("optional"), when, LONGEST_WHEN)?;
+        }
         check_list(&field("skills"), &step.skills, MOST_SKILLS)?;
         if let Some(missing) = step.skills.iter().find(|s| !skills.contains(s)) {
             let field = field("skills");
@@ -552,9 +594,21 @@ fn check_workflow(
                 format!("{review} needs a readOnly {kind} after one that may change files")
             },
         )?;
+        let mut before = steps[..position].iter();
+        let always = before.any(|one| changes(one) && one.is_on_with(step));
+        ensure(step.review.is_none() || always, || {
+            let review = field("review");
+            format!(
+                "{review} could be left with nothing to review, because all before it that may \
+                     change files is optional"
+            )
+        })?;
         if let Some(accept) = &step.accept {
-            let since = &steps[last_change.unwrap_or(0)..=position];
-            check_accept(accept, since.iter().any(|step| step.review.is_some()))
+            let since = last_change.unwrap_or(0)..=position;
+            let reviewed = since.clone().any(|at| steps[at].review.is_some());
+            let mut on = since.filter(|at| steps[*at].review.is_some());
+            let always = on.any(|at| at == position || steps[at].is_on_with(step));
+            check_accept(accept, reviewed, always)
                 .map_err(|why| format!("accept of {place} {why}"))?;
         }
     }
@@ -569,8 +623,9 @@ fn word_for(step: &Step) -> &'static str {
     }
 }
 
-/// `reviewed` is true if a step that is marked as the review came after the last change.
-fn check_accept(accept: &Accept, reviewed: bool) -> Checked {
+/// `reviewed` is true if a step that is marked as the review came after the last change, `always` if
+/// no choice of the owner leaves that one out and keeps this step.
+fn check_accept(accept: &Accept, reviewed: bool, always: bool) -> Checked {
     let needs = match (&accept.needs, accept.decides) {
         (None, Decides::Owner) => return Ok(()),
         (Some(_), Decides::Owner) => {
@@ -584,7 +639,10 @@ fn check_accept(accept: &Accept, reviewed: bool) -> Checked {
     ensure(
         reviewed || !needs.contains(&Need::IndependentReview),
         || "needs independent_review, but nothing after the last change has review".into(),
-    )
+    )?;
+    ensure(always || !needs.contains(&Need::IndependentReview), || {
+        "needs independent_review, but the review is optional, so it could be off".into()
+    })
 }
 
 /// Later edits are compared by section, so a protected heading must be written exactly one way, and

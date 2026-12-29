@@ -102,7 +102,7 @@ pub(crate) async fn rest(
 }
 
 /// The same for all tasks of an initiative that is opened again. A flag of theirs stands still too, until the owner
-/// lets it go on. A crossed limit still turns it off.
+/// lets it go on. Nobody has it yet, or the initiative could not have been completed.
 pub(crate) async fn rest_all(
     tx: &mut SqliteConnection,
     space: &str,

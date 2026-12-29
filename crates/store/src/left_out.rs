@@ -115,7 +115,7 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        ends_waits(&mut tx, space, task, WENT_ON).await?;
+        ends_waits(&mut tx, space, task, None, WENT_ON).await?;
         settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
@@ -214,20 +214,21 @@ pub(crate) fn ends(shown: Option<&str>) -> String {
     shown.map_or_else(String::new, |id| json(&("ends", id)))
 }
 
-/// Whether what the owner saw is what counts now, for a tap that goes back to earlier work and says `why`. That
-/// also brings back what they had left out. It starts nothing, so no later phase goes on by itself with what it
-/// waited for.
+/// Whether what the owner saw is what counts now, for a tap that brings back what they had left out. If it also
+/// goes back to earlier work, it says `why`. None of that starts anything, so no later phase goes on by itself with
+/// what it waited for.
 pub(crate) async fn back_to_earlier(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
-    (shown, why): (Option<&str>, &str),
+    (shown, why): (Option<&str>, Option<&str>),
 ) -> Result<bool> {
     let now = left_out(tx, space, task).await?;
     if now.as_ref().map(|now| &*now.id) != shown {
         return Ok(false);
     }
-    let why = shown.map_or(why, |_| WENT_ON);
-    ends_waits(tx, space, task, why).await?;
+    if let Some(why) = shown.map(|_| WENT_ON).or(why) {
+        ends_waits(tx, space, task, None, why).await?;
+    }
     Ok(true)
 }

@@ -62,7 +62,7 @@ Each carries what was on screen, as in [decision 005](../../docs/decisions/005-j
 
 | Tap | Compared | The owner's own words and choices |
 |---|---|---|
-| `POST /api/projects/:id/initiatives` | | `name`, and `goal` `reachedWhen` `wantedBy`, which can be empty. The page guesses the name from the words. |
+| `POST /api/projects/:id/initiatives` | | `name`, and `goal` `reachedWhen` `wantedBy`, which can be empty. The page guesses the name from the words. A message to the Lead can make one too, as `newInitiative` with the same fields: both or neither. |
 | `POST /api/initiatives/:id` | `version` | `name` `goal` `reachedWhen` `wantedBy` |
 | `POST /api/initiatives/:id/complete` | `version` `results` `open` `unchecked` `waitedForBy` | |
 | `POST /api/initiatives/:id/reopen` | `version` | |

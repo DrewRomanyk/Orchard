@@ -41,9 +41,11 @@ A restart of a dead session counts as a new worker, because the first process mi
 
 ### A Lead may start workers
 
-**Accepted on 2026-12-22. Not built, see issue old-8.** A Lead that the owner started may start any workers for its project, also Claude workers on a Claude subscription. A project or an initiative limits how many tasks run at once.
+**Accepted on 2026-12-22. Not built, see issue old-8.** A Lead that the owner started may start any workers for its project, but none on a Claude subscription. A project or an initiative limits how many tasks run at once.
 
-Anthropic says that `claude -p` and third-party apps [draw from the limits of the plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). No page says whether a Claude session may start others through a separate tool. The remaining risk is Drew's choice. A comment from somebody else and an automatic restart still never start work on a Claude subscription.
+**On a Claude subscription a Lead alone never starts anything, since 2026-12-28.** Nothing runs there unless the owner approved it for that task or action. This replaces the choice of 2026-12-22, which let such a Lead start Claude workers too. One yes of the owner may name several tasks, such as a Lead's list, if it says for each that it runs on the Claude plan.
+
+Anthropic says that `claude -p` and third-party apps [draw from the limits of the plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). No page says whether a Claude session may start others through a separate tool. A comment from somebody else and an automatic restart still never start work on a Claude subscription.
 
 ### Which models a tool offers
 
@@ -81,6 +83,22 @@ A test looks at the installed programs: `cargo test -p orchard-runner --test rea
 The rule is in [`core`](../../crates/core/src/beforehand.rs).
 
 **Each project has a usual agent,** which is an account, a model and an effort. It is only chosen already where the owner starts something, and permits nothing. The agent that a task or a phase had last wins over it. Without either, the page proposes the agent of the task in the project that changed last, or else the only one that can start (2026-12-26). That is nearly always the one that worked there last, but the list of tasks does not say when an agent worked, and any change of a task counts. The page only proposes it and promises no more. As long as a tool has not said whether it can start, no other one counts as the only one. It keeps that while the owner reads, because other tasks go on meanwhile. The button names the agent, and what the owner has to know about it stays open beside it. A project keeps only an agent that the owner took themselves. Where one was proposed, they have to tick that too.
+
+### Optional phases and steps
+
+Agreed with the owner in “Optional Phases & Independent Artifact Lifecycles”, and built on 2026-12-27. A workflow can say that a phase or a step is [optional](../../contracts/pack/README.md), and when it is worth having.
+
+- **It is off until an approval switches it on.** The workflow only says when it is worth having, and the design only recommends yes or no with a reason. Neither text switches anything on. Without a choice in the newest approval it is off, also in a task that the owner wrote themselves, where nobody recommends anything.
+- **The approval holds for exactly that choice.** The tap has one choice for each optional part. One that is missing, unknown or named twice, or a page from before there were any, is refused. To choose otherwise later, the owner approves the design again, also the same revision, with everything that another approval stops, closes and outdates. A flag that Orchard moves by this design [goes on as it was](020-rollout.md#the-right), with its pause and its "off", because that yes is for the version and not for the choice.
+- **What it may do is Orchard's sentence,** worked out from which of its steps only read. What the workflow says about itself stands beside it as a quote.
+- **What is off is not there for anybody at work.** The database itself refuses a worker for it. No agent is told about it, it can neither be started nor be named among what starts by itself, no result waits for it, and the task ends without it. The next step begins from the last one that is on. What another task waits for there holds back whatever comes next instead, so leaving a step out never lets something start too early.
+- **Some choices are over, and the page says why.** What is accepted stays on until it is opened again. What comes before work that has begun stays off, because that work did not start from it. After a task was sent or merged, nothing more is switched on.
+- **Switched off and on again, a step goes on from what it had, and starts nothing.** What its agent waited for before asks the owner now, [as after every return](009-waiting.md#a-task-that-others-wait-for-is-dropped), and the next agent reads the news. If a step before it came in meanwhile, what it had counts no more, as after a reopening. If the first step is reopened and then left out, the next one begins where the task began, so nothing of the first one stays in it.
+- **The timeline and the lists show only what is on.** What was left out and why stands with the design.
+
+In a Lead's list every optional part of the workflow needs a yes or no with a reason, or the Host refuses the list. A start that names a step which the design leaves off is refused too. If the Lead named the phases that start, one that the owner switches on besides waits for their tap. Otherwise everything that is on starts.
+
+An older Orchard does not know any of this and would offer every step. [Going back](../../crates/store/src/copy.rs) therefore gives it the copy from before.
 
 ### A failed check goes back
 
@@ -189,6 +207,7 @@ That tap is an owner's request, so it may start the Lead on the account chosen f
 **Where the page says so, changed on 2026-12-25:** the account and who pays stand under "Details" at the prompt for a new task. In front of its button stands only what costs money for each use, what the owner has to read before a start, and what is in the way. Before, all of it stood there each time, and the owner found it in the way (old-566). If one of these facts changes meanwhile, the tap still sends nothing before the owner read it.
 
 - **The same tap can make what is missing, decided on 2026-12-27** (old-723). A new task is a prompt and nothing else, so the form for writing one is gone. In a project without a Lead the owner chooses its account and model at the prompt, and in a new project also the name and the folder. All of that and the start happen together or not at all, and only the account on screen starts. The folder of a new project gets a fresh git repository beside the other projects, at the path that stood on screen. It never takes the place of anything, nothing is made on GitHub, and if the tap is refused the folder goes again. A worker's question does not start this Lead before the owner allows it in the settings.
+- **A new initiative is a prompt too, decided on 2026-12-28.** The tap makes the initiative and gives its words to the Lead, which starts as for a new task. Both happen or neither, and the same tap again finds what it made. If the Lead cannot start and the page knows it, nothing is made and the words stay in the field. If its run fails after the tap, the initiative and the message stay and start nothing. The Lead gets no right to change the initiative.
 - **The right to start belongs to the tap, never to the message.** If the Lead is at work, the message waits. If that run fails, the message stays and starts nothing, whatever happens later, and the page says that it waits for a tap.
 - **The same holds for a thread and for a note to the worker of a task.** Another wording for a message that waits, or taking it back, starts nothing either and gives no right. [What the owner can choose there](017-threads.md#words-to-an-agent-at-work).
 - **The conversation belongs to the project** and outlives every run. The next Lead gets the last 20 messages and every one without an answer.
@@ -246,11 +265,11 @@ Three choices, with their reason:
 
 **Since 2026-12-28, see issue 193. The pick of the project lead.** Work comes back when the owner takes a dropped task up, opens a complete initiative or an earlier result again, or approves another design without a start. The work and its news come back, and nothing that acts by itself does until the owner taps.
 
-- **An agent asks once.** What an agent [waited for](#news-that-an-agent-waited-for) is a reason to start nobody then. The next agent that the owner starts reads the news.
+- **An agent asks once.** What an agent [waited for](#news-that-an-agent-waited-for) is a reason to start nobody then. The next agent that the owner starts reads the news. To approve the same design again with another choice of what is optional is no other design: a phase that stays on goes on waiting.
 - **What [rules](018-artifacts.md) and [the right to open](014-publishing.md) do outside rests,** for a task that was taken up and for each task of an initiative that was opened again. The owner tapped to have the work back, and a merge in that moment would be a surprise that nobody can undo. Orchard looks at this once more right before a commit goes out, a pull request is opened or an action is done. The owner's own taps always work.
 - **The pages say nothing while no rule would act.** Once one would, it asks the owner once, with its exact words. Beside that yes stands a second button, which lets the rules act for this task again. It names what happens then at once, and counts only for that list. The yes to one thing is no yes to the next one.
 - **What the Lead or a worker wants there stays with the owner** too. To let the rules act again does not send it, because the owner has it on the page already.
-- **A step of a flag is an action outside as well.** The flags of an initiative that is opened again are paused. Turning one off after a crossed limit is never held back.
+- **A step of a flag is an action outside as well.** The schedule of a flag does not begin by opening its initiative again: the flag is paused. Nobody has it then, because an initiative with an open flag cannot be completed. Turning a flag off after a crossed limit is never held back by any of this.
 - **An artifact that a task has which was never dropped goes on for that one,** because it did so all the time. For what always needs a person (116) the strictest of all its tasks counts. There the owner said no to something, and here nobody did: a tap at one task would stop what they set up for another one.
 - **What came back before this update goes on as it did.** Nobody was told that it would stop.
 

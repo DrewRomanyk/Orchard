@@ -19,6 +19,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
     left_out::WENT_ON,
+    optional::SWITCHED_OFF,
     pauses::{For, pace},
     projects::{dispatch, stored_policy},
     read::limits,
@@ -996,20 +997,22 @@ async fn came_since(
 
 /// The owner puts this work aside and takes it up again, or goes back to earlier work. That starts nothing, so no
 /// agent of the task goes on by itself for what it waited for, whether that came or not. The news stays for whoever
-/// comes next, also what nobody got while the phase was left out.
+/// comes next, also what nobody got while the phase was left out. With `only` it is about that phase of the task.
 pub(crate) async fn ends_waits(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
+    only: Option<&str>,
     why: &str,
 ) -> Result<()> {
     let waited: Vec<String> = sqlx::query_scalar(
         "SELECT w.for_events FROM phase_facts f JOIN news_waits w ON w.space=f.space AND w.phase=f.phase
             AND w.generation=f.generation
-        WHERE f.space=? AND f.task=? AND f.accepted=0",
+        WHERE f.space=?1 AND f.task=?2 AND f.accepted=0 AND (?3 IS NULL OR f.phase=?3)",
     )
     .bind(space)
     .bind(task)
+    .bind(only)
     .fetch_all(&mut *tx)
     .await?;
     for text in waited {
@@ -1031,13 +1034,14 @@ pub(crate) async fn ends_waits(
         "UPDATE news_waits SET by_news=0, why=?3,
             ended=coalesce(ended, CAST(round(unixepoch('subsec')*1000) AS INTEGER))
         WHERE space=?1 AND (ended IS NULL OR by_news=1)
-        AND phase IN (SELECT id FROM phases WHERE space=?1 AND task=?2)
+        AND phase IN (SELECT id FROM phases WHERE space=?1 AND task=?2 AND (?4 IS NULL OR id=?4))
         AND generation=(SELECT max(w.generation) FROM workers w
             WHERE w.space=?1 AND w.phase=news_waits.phase)",
     )
     .bind(space)
     .bind(task)
     .bind(why)
+    .bind(only)
     .execute(tx)
     .await?;
     Ok(())
@@ -1346,7 +1350,8 @@ async fn why_over(
 ) -> Result<Option<String>> {
     let facts = PhaseFacts::read(tx, space, &wait.phase).await?;
     match facts.map(|facts| facts.status) {
-        None | Some(Status::Done) => return Ok(Some("The phase is over.".into())),
+        None => return Ok(Some(SWITCHED_OFF.into())),
+        Some(Status::Done) => return Ok(Some("The phase is over.".into())),
         Some(Status::LeftOut) => return Ok(Some(WENT_ON.into())),
         Some(_) => {}
     }

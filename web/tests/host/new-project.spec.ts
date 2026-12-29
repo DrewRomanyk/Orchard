@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { addProject, takes } from "../browser/orchard.ts";
-import { expect, test, type Orchard } from "./orchard.ts";
+import { expect, loses, test, type Orchard } from "./orchard.ts";
 
 // A new project against the real Host: one tap makes its folder and starts its Lead, or leaves nothing behind.
 
@@ -47,10 +47,8 @@ test("one tap makes a folder with a repository beside the others, and the Lead a
 
 test("a tap whose answer got lost makes nothing twice", async ({ page, orchard }) => {
   await begin(page, orchard);
-  orchard.loseAnswers = true;
-  await create(page).click();
-  await expect.poll(() => existsSync(join(orchard.dir, "recipe-box"))).toBe(true);
-  orchard.loseAnswers = false;
+  await loses(page, orchard, "/api/beginnings", () => create(page).click());
+  expect(existsSync(join(orchard.dir, "recipe-box"))).toBe(true);
   // The page finds what became of it by itself, or the owner taps again before that.
   const lead = page.getByText("What do you cook?");
   await expect(async () => {

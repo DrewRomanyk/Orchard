@@ -120,31 +120,6 @@ impl Post {
         Ok(())
     }
 
-    /// Its task is in an initiative of its own, and the owner completes that. Gives its version after that.
-    async fn completes(&self) -> Result<(String, i64)> {
-        let (desk, store) = (&self.desk, &self.desk.store);
-        let aim = Aim {
-            name: "Bread",
-            goal: "There is bread",
-            reached_when: "Somebody eats it",
-            wanted_by: None,
-        };
-        let it = done(store.create_initiative(tap(), &desk.project, aim).await?);
-        done(store.move_task(tap(), &self.task, None, Some(&it)).await?);
-        let shown = store.initiative("home", &it).await?.unwrap();
-        let all = shown.warning.unwrap();
-        let none = BTreeMap::new();
-        let complete = Completing {
-            version: shown.version,
-            results: &all.results,
-            open: &none,
-            unchecked: &none,
-            waited_for_by: &all.waited_for_by,
-        };
-        done(store.complete(tap(), &it, complete).await?);
-        Ok((it, shown.version + 1))
-    }
-
     /// The owner taps at what was on screen at this reading.
     async fn taps(&self, reading: i64, draft: Option<&str>) -> Result<Tapped<String>> {
         self.taps_for(SEND, reading, draft).await
@@ -765,7 +740,7 @@ async fn rests_after(way: Returns) -> Result<()> {
         Returns::OpenedAgain => {
             desk.accept_all(task).await?;
             desk.merged(task, true).await?;
-            let (it, version) = post.completes().await?;
+            let (it, version) = desk.completes(task).await?;
             done(store.open_initiative(tap(), &it, version).await?);
         }
     }
@@ -790,7 +765,7 @@ async fn rests_after(way: Returns) -> Result<()> {
     let would = Would::Act {
         title: words().title,
         artifact: post.ids.artifact.clone(),
-        on: "one".into(),
+        on: "A letter".into(),
         still_asks: false,
     };
     assert_eq!(rest.then, [(question.id.clone(), would)]);
@@ -832,7 +807,12 @@ async fn the_yes_to_one_question_does_not_let_the_rules_act() -> Result<()> {
     let question = post.question().await?.expect("a question");
     let yes = done(post.taps(post.reading().await?, Some(&question.id)).await?);
     post.ends(&yes, ActionState::Did).await?;
-    post.see(&signed(2)).await?;
+    let unsigned = Letter {
+        signed: false,
+        ..signed(2)
+    };
+    post.see(&unsigned).await?;
+    post.see(&signed(3)).await?;
     assert_eq!(post.by_rule(None, 3).await?, rests, "it asks again");
     let question = post.question().await?.expect("about the newer one");
 
@@ -841,13 +821,9 @@ async fn the_yes_to_one_question_does_not_let_the_rules_act() -> Result<()> {
     done(no);
     let asked = Allowed::No(NotNow::AskedOwner);
     assert_eq!(post.by_rule(None, 4).await?, asked);
-    post.see(&signed(3)).await?;
+    post.see(&signed(4)).await?;
     assert_eq!(post.by_rule(None, 5).await?, rests);
     // What it waited for is gone, so the question goes too.
-    let unsigned = Letter {
-        signed: false,
-        ..signed(3)
-    };
     post.see(&unsigned).await?;
     let artifact = &post.ids.artifact;
     assert!(desk.store.ask_no_more("home", artifact, &[], 6).await?);
