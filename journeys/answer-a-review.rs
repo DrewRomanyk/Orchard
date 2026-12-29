@@ -673,7 +673,7 @@ async fn what_became_of_findings_in_a_design_moves_as_a_whole_or_not_at_all() ->
     let mut one = options.foreign_keys(false).connect().await?;
     let number = orchard_store::VERSION - 1;
     sqlx::raw_sql(&format!(
-        "UPDATE phases SET designs=1 WHERE task='{task}' AND position=(SELECT min(position) FROM phases WHERE task='{task}');
+        "UPDATE phases SET designs=1, read_only=1, part_of='Design' WHERE task='{task}' AND position=(SELECT min(position) FROM phases WHERE task='{task}');
         INSERT INTO design_versions(space,task,revision,accepted) VALUES ('home','{task}',2,0),('home','{task}',3,0);
         DROP TABLE finding_choices; DROP TABLE finding_answers; {ANSWERS_BEFORE};
         INSERT INTO finding_answers VALUES

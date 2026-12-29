@@ -424,9 +424,8 @@ test("a review belongs to the version that it looked at, and says so once the wo
   // Nobody knows which of them still hold, so none of them is called repaired.
   build.save = { ...build.save, number: 10, commit: "9f8e7d6c5b4a" };
   mock.changed([task.id], []);
-  await expect(says.getByText("Found in an earlier version (1)")).toBeVisible();
-  await expect(says.getByText("The index misses one journey.")).toHaveCount(0);
-  await says.getByText("Found in an earlier version (1)").click();
+  await expect(says).toContainText("9f8e7d6 came after this review. Nobody has reviewed it yet.");
+  await expect(says).toContainText("1 finding: 1 open.");
   await expect(says.getByText("The index misses one journey.")).toBeVisible();
   await expect(says).not.toContainText(/(is|are|was|were) repaired/);
   // What the reviewer said to itself is not offered, and that of the build is.
