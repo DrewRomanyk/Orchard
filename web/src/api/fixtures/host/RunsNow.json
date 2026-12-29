@@ -11,7 +11,8 @@
     "generation": 3,
     "name": "Lead",
     "phaseId": "p-1",
-    "projectId": "pr-1"
+    "projectId": "pr-1",
+    "waits": true
   },
   {
     "generation": 1,

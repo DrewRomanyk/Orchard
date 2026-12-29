@@ -2,6 +2,7 @@ import { useRef, type ComponentProps, type MouseEvent, type PointerEvent } from 
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { cn } from "cn";
 import { LeavesFocus, useGoesWithPage } from "../ui/focus.ts";
+import { beganOn } from "../ui/moved.ts";
 import { Check, ChevronRight } from "./icons.tsx";
 import { heading, line, popup, row } from "./popup.ts";
 
@@ -31,11 +32,13 @@ function usePressed() {
     onClickCapture: (event: MouseEvent) => {
       const was = pressed.current;
       pressed.current = undefined;
-      // A key gives a click without a place.
-      if (!was || !event.detail || rowOf(event.target) === was.row || Math.hypot(event.clientX - was.x, event.clientY - was.y) > SLIPS) return;
+      const row = rowOf(event.target);
+      // A key gives a click without a place. A mouse that went down on the menu's button and is let go on a row chose that row, and Base UI makes the click for it.
+      if (!event.detail || !event.isTrusted || (row ? beganOn(row) : !was)) return;
       event.preventDefault();
       event.stopPropagation();
-      if (was.row.isConnected) was.row.click();
+      // Whatever went down on no row meant none of them.
+      if (was?.row.isConnected && beganOn(was.row) && Math.hypot(event.clientX - was.x, event.clientY - was.y) <= SLIPS) was.row.click();
     },
   };
 }
