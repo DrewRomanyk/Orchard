@@ -935,7 +935,11 @@ fn the_draft_of_a_change_comes_after_the_one_that_it_stands_on() {
         let file = desk.github.join(one["number"].to_string());
         fs::write(file, json!([one]).to_string()).unwrap();
     }
-    let orchard = Orchard::start(&desk.place);
+    // Orchard tries a few times before it says so, about once a minute.
+    let waited = desk.place.path("waited");
+    fs::write(&waited, "").unwrap();
+    let waited = ("ORCHARD_WAITED", waited.to_str().unwrap());
+    let orchard = Orchard::start_as(&desk.place, Some(waited));
     until("it is seen", || {
         change(&orchard, 0)["pullRequest"]["stands"] == "closed"
     });
