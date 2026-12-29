@@ -1,3 +1,4 @@
+// Guards tap, data: what an agent asks for is sent as it was shown, and once
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ActsThen, ArtifactAction, AskedOutside } from "../../src/api/types.ts";

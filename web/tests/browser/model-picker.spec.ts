@@ -1,3 +1,4 @@
+// Guards tap: which model a tap chooses
 import type { Locator, Page } from "@playwright/test";
 
 import { audit, chosen, dock, expect, picker, styled, takeRow, tapRow, test, type Orchard } from "./orchard.ts";

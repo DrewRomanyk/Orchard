@@ -1,3 +1,4 @@
+// Guards rights, tap, data: what is done outside is done once
 //! What is done outside is done once for what somebody saw, and rules stop where the owner has to look
 //! again. The kind, its program and the workers are stand-ins.
 
@@ -19,7 +20,7 @@ use orchard_core::{
 use orchard_store::{
     About, ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, ChosenOver, Completing,
     Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NewAction, NewRule, NotNow, OfKind, Refusal,
-    RulePlace, Seen, Tapped, ToActFor, Wanted, WantedAction, Worker,
+    RulePlace, Saving, Seen, Tapped, ToActFor, Waiting, WaitsFor, Wanted, WantedAction, Worker,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
@@ -1318,5 +1319,56 @@ async fn a_new_place_waits_for_the_owner() -> Result<()> {
     done(confirm("shop/mail").await?);
     assert_eq!(place().await?.counts(), Place::At("shop/mail"));
     assert_eq!(confirm("shop/mail").await?, outdated);
+    Ok(())
+}
+
+/// What the task itself wrote outside is no news for its next agent, also once the task was put aside.
+#[tokio::test]
+async fn a_task_that_is_taken_up_again_does_not_hear_its_own_words() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    let worker = done(post.desk.start(&post.task, 0).await?).worker;
+    let draft = post.wants(&worker).await?;
+    let on = [WaitsFor {
+        artifact: post.ids.artifact.clone(),
+        events: vec!["remarked".into()],
+        reading: post.reading().await?,
+    }];
+    let saving = Saving {
+        after: 0,
+        files: "a",
+        note: "",
+        handled: &[],
+    };
+    let began = store.wait_for(&worker, saving, &on, 7, 1).await?;
+    assert_eq!(began, Waiting::Began);
+    store.confirm_stopped(&worker).await?;
+    // The owner sends the draft of that agent, which writes an entry.
+    let id = done(post.taps(post.reading().await?, Some(&draft)).await?);
+    let end = ActionEnd {
+        state: ActionState::Did,
+        says: "",
+        version: None,
+        entry: Some("r1"),
+        made: None,
+    };
+    assert!(store.end_action("home", &id, end, 1).await?);
+    // Somebody else writes one too.
+    let both = signed(1).remark("r1", "drew", "It is ready");
+    post.see(&both.remark("r2", "ana", "Thank you")).await?;
+    let heard = async || -> Result<Vec<i64>> {
+        let news = store.news_of_task("home", &post.task).await?.remove(0);
+        Ok(news
+            .waiting
+            .iter()
+            .chain(&news.held)
+            .map(|one| one.id)
+            .collect())
+    };
+    let before = heard().await?;
+    assert_eq!(before.len(), 1, "only what the other one wrote");
+    post.desk.drop(&post.task).await?;
+    post.desk.take_up(&post.task).await?;
+    assert_eq!(heard().await?, before);
     Ok(())
 }

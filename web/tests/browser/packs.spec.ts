@@ -1,5 +1,6 @@
+// Guards leaves: the text of a pack is shown as text
 import type { WorkflowPhase } from "../../src/api/types.ts";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, expect, presses, test, type Orchard } from "./orchard.ts";
 
 const WIDTHS = [[1440, 900], [390, 844]] as const;
 
@@ -62,6 +63,17 @@ test("the text of a skill is shown word for word, as text, with whose words it i
   await page.getByRole("button", { name: "write-timeline" }).click();
   await expect(words.locator("pre")).toHaveCount(0);
   await expect(own).toContainText("Done when: Every acceptance case has evidence");
+});
+
+test("a row opens also if the page moves it away while the owner presses it", async ({ page, orchard }) => {
+  await orchard.open("packs");
+  const row = page.getByRole("button", { name: "Build and review" });
+  await row.scrollIntoViewIfNeeded();
+  const { x, y, height } = (await row.boundingBox())!;
+  const lift = await presses(page, { x: x + 40, y: y + height / 2 });
+  await row.evaluate((el) => { el.style.marginTop = "60px"; });
+  await lift();
+  await expect(row).toHaveAttribute("aria-expanded", "true");
 });
 
 test("a workflow only suggests who accepts, and the page says so first", async ({ page, orchard }) => {

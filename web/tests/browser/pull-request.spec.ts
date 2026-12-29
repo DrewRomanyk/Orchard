@@ -1,6 +1,7 @@
+// Guards tap, leaves, data: what is sent stands there before the tap, and there is no second one
 import type { Locator, Page } from "@playwright/test";
 import type { ActsThen, PullRequest } from "../../src/api/types.ts";
-import { audit, dock, doing, expect, more, type Orchard, sidebar, standing, step, tapRow, test } from "./orchard.ts";
+import { asItFades, audit, dock, doing, expect, more, type Orchard, reads, sidebar, standing, step, tapRow, test } from "./orchard.ts";
 
 const PATH = "/api/tasks/t-index/pull-request";
 
@@ -581,6 +582,59 @@ test("the filled button is what helps now: more work while something is wrong th
   await expect(overview.getByRole("button", { name: "Merge…" })).toHaveClass(filled);
   await expect(overview.getByRole("button", { name: "Ask for changes" })).toHaveCount(0);
   expect(orchard.sent()).toEqual([]);
+});
+
+/** It is open on GitHub, and nothing stands in the way of its merge. */
+function mergeable(orchard: Orchard): string {
+  const task = accepted(orchard);
+  const { mock } = orchard;
+  task.pullRequest = {
+    shown: { id: "s", tries: 1 }, letBe: false, state: "opened", stands: "open", resultId: "res-index-r", host: "github.com", repository: "tide/timer", notLinked: false, beforeYes: false, work: "8fb29250", number: 7,
+    base: "next", branch: "orchard/t-index", commit: "8fb29250", title: "One index", sentAt: "2026-12-23T10:00:00Z", left: [], changed: false, onto: false, draft: false,
+  };
+  mock.linked(task);
+  const one = mock.artifacts.get(task.pullRequest.artifactId!);
+  one.fields = [...one.fields.filter(({ name }) => name !== "checks" && name !== "merge"), { name: "checks", title: "Checks", type: "choice", value: "passed", tone: "good" }, { name: "merge", title: "Merge", type: "choice", value: "ready", tone: "good" }];
+  mock.artifacts.changed(one);
+  return one.id;
+}
+
+const asksToMerge = (page: Page) => page.getByRole("dialog").getByRole("heading", { name: /merge/i }).first();
+
+test("the question before a merge is gone when a panel had hidden its page meanwhile, and nothing was merged", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  mergeable(orchard);
+  await orchard.open("tasks/t-index");
+  const merge = dock(page).getByRole("button", { name: "Merge…" });
+  await page.goto(`${orchard.url}#/tasks/t-index?panel=task.t-index`);
+  await expect(merge).toHaveCount(0);
+  await page.goBack();
+  await merge.click();
+  await expect(asksToMerge(page)).toBeVisible();
+  await page.goForward();
+  await expect(asksToMerge(page)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(merge).toBeVisible();
+  // It would come a moment later.
+  await reads(page, "/api/inbox", () => orchard.mock.changed());
+  await expect(page.locator("[role=dialog]")).toHaveCount(0);
+  await merge.click();
+  await expect(asksToMerge(page)).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("a question in a panel opens, also if a menu of the page behind it never finished closing", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  const id = mergeable(orchard);
+  await orchard.open("tasks/t-index");
+  await page.locator("#more").click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await asItFades(page, `Object.assign(document.createElement("a"), { href: "#/tasks/t-index?panel=artifact.t-index.${id}" }).click()`);
+  const overview = page.getByRole("region", { name: "Artifact overview" });
+  await expect(overview).toBeVisible();
+  await expect(page.locator("[role=menu][data-closed]")).toBeHidden();
+  await overview.getByRole("button", { name: "Merge…" }).click();
+  await expect(asksToMerge(page)).toBeVisible();
 });
 
 test("reopening says before the tap what becomes of the pull request", async ({ page, orchard }) => {

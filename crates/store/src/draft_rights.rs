@@ -99,7 +99,7 @@ pub(crate) fn told(right: Option<DraftRight<'_>>) -> String {
 }
 
 /// Each result that a draft can be opened for now, or that goes onto the one that is open, with its files.
-/// Only the newest one of the last phase that changes files, handed in under the same approval, and not
+/// Only the newest one of the last phase that is on and changes files, handed in under the same approval, and not
 /// sent back. If somebody closed or merged that draft, changed it, or the owner sent something themselves,
 /// nothing goes there without them.
 pub(crate) async fn due(
@@ -112,12 +112,13 @@ pub(crate) async fn due(
         FROM draft_rights a
         JOIN phases p ON p.space=a.space AND p.task=a.task AND p.read_only=0
             AND NOT EXISTS (SELECT 1 FROM phases l WHERE l.space=p.space AND l.task=p.task
-                AND l.position>p.position AND l.read_only=0)
+                AND l.position>p.position AND l.read_only=0
+                AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=l.space AND x.phase=l.id))
         JOIN results r ON r.space=p.space AND r.phase=p.id AND r.superseded=0
             AND r.publication=a.publication AND r.decision IS NOT 'sent_back'
         WHERE a.space=?1 AND (?2 IS NULL OR a.task=?2) AND {COUNT} AND NOT {PAUSED}
         AND NOT EXISTS (SELECT 1 FROM phase_facts f WHERE f.space=p.space AND f.task=p.task
-            AND f.position=1 AND f.started_from IS r.files)
+            AND f.is_first=1 AND f.started_from IS r.files)
         AND NOT EXISTS (SELECT 1 FROM create_wishes n WHERE n.space=a.space AND n.task=a.task
             AND n.state='declined' AND n.back IS NULL)
         AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=a.space AND d.task=a.task

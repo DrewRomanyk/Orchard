@@ -151,6 +151,8 @@ desk! {
         feedback(project: &str) -> Vec<Feedback>;
         /// What pausing the project or going on would be about now.
         pausing(project: &str) -> Pausing;
+        /// What allowing the account without a limit would let start now.
+        allowing(account: &str) -> Allowing;
         /// What archiving the project would be about now.
         archiving(project: &str) -> Archiving;
         /// Those that the owner can bring back, the newest first.
@@ -1174,6 +1176,18 @@ told! {
         /// Markdown that a new design starts from.
         design_template: String,
         phases: Vec<OfferedPhase>,
+        /// What the owner has to switch on for a task. A design says yes or no to each.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        optional: Vec<OfferedOptional>,
+    }
+
+    struct OfferedOptional {
+        part: OptionalPart,
+        name: String,
+        /// When it is worth having.
+        worth: String,
+        /// The phases of `phases` that it switches on.
+        phases: Vec<String>,
     }
 
     struct OfferedPhase { name: String, purpose: String, }
@@ -1401,7 +1415,16 @@ taken! {
     }
 
     /// It has either `text` or `draft`.
-    struct ProposedDesign { text: Option<String>, draft: Option<i64>, accept: bool, }
+    struct ProposedDesign {
+        text: Option<String>,
+        draft: Option<i64>,
+        accept: bool,
+        /// What it recommends for each optional part of the workflow.
+        #[serde(default)]
+        optional: Vec<ProposedOptional>,
+    }
+
+    struct ProposedOptional { part: OptionalPart, name: String, on: bool, why: String, }
 
     struct ProposedStarts { account: Id, phases: Vec<String>, }
 

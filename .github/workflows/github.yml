@@ -1,23 +1,28 @@
-# Checks pull requests on GitHub's own computers, in parts that run at once. docs/decisions/005-join.md says why, and what a
-# stranger can reach here. scripts/github/parts.mjs has all that decides something.
+# Checks pull requests on GitHub's own computers, in parts that run at once, and the whole of `main` beside the owner's computer, which
+# check.yml starts. docs/decisions/005-join.md says why, and what a stranger can reach here. scripts/github/parts.mjs has all that decides something.
 name: GitHub's computers
 on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, labeled]
-# Only the jobs `plan` and `result` may write, and only a status. GitHub takes that from a fork, whatever stands here.
+  push:
+    branches: [main]
+# Only the jobs `plan`, `result` and `chance` may write, and only a status or, the last one, what failed by chance on `main`. GitHub takes that from a fork, whatever stands here.
 permissions:
   contents: read
 concurrency:
-  group: github-${{ github.event.action == 'labeled' && github.event.label.name != 'check' && github.run_id || github.event.number }}
-  cancel-in-progress: true
+  # Of `main` one runs at a time and goes on to its end. The newest that waits takes the place of an older one.
+  group: github-${{ github.event_name == 'push' && github.ref_name || github.event.action == 'labeled' && github.event.label.name != 'check' && github.run_id || github.event.number }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 defaults:
   run:
     shell: bash
 env:
-  SHA: ${{ github.event.pull_request.head.sha }}
+  SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  # A name of its own for `main`, or it would replace what the owner's computer says of the same commit.
+  CONTEXT: ${{ github.event_name == 'push' && 'Linux at GitHub' || 'Linux' }}
   KIND: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}
-  IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+  IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
   # Nobody builds here a second time or reads a backtrace, and check.mjs starts nothing below 10 GB. Without both, what Cargo
   # builds takes 2 GB and not 6 or more (2026-12-28). No assertion and no limit of time depends on them.
   CARGO_INCREMENTAL: "0"
@@ -31,10 +36,13 @@ jobs:
     if: ${{ !github.event.repository.private }}
     name: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'Nothing new to check' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Plan' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # With the time in which all of `main` lets pull requests go first.
+    timeout-minutes: ${{ github.event_name == 'push' && 20 || 5 }}
     permissions:
       contents: read
       statuses: write
+      # To see whether a pull request waits for a computer.
+      actions: read
     outputs:
       kind: ${{ steps.say.outputs.kind }}
       build: ${{ steps.plan.outputs.build }}
@@ -54,11 +62,11 @@ jobs:
             draft) says='Not checked, because it is a draft. The label "check" asks for it.' ;;
             *)
               # In a line of its own, so that the job fails if GitHub does not answer.
-              there=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" --jq '[.statuses[] | select(.context == "Linux")] | length')
+              there=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" --jq '[.statuses[] | select(.context == env.CONTEXT)] | length')
               [ "$there" = 0 ] || exit 0
               says='Not checked. The label "check" asks for it, also if it is taken off and put on again.' ;;
           esac
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=pending -f description="$says"
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context="$CONTEXT" -f state=pending -f description="$says"
       - &fetch
         name: Fetch exactly this commit
         if: env.KIND == 'check'
@@ -79,6 +87,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: exec scripts/github/ready.sh
+      - name: Let pull requests go first
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: exec mise exec -- node scripts/github/parts.mjs wait
       - name: Plan
         id: plan
         if: env.KIND == 'check'
@@ -103,7 +116,7 @@ jobs:
         name: Tools and the room
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: exec scripts/github/ready.sh room
+        run: exec scripts/github/ready.sh room "${PART:-}"
       - &web
         name: Packages of the page
         run: exec mise exec -- pnpm --dir web install --frozen-lockfile
@@ -132,8 +145,11 @@ jobs:
     if: needs.plan.outputs.behind != '[]'
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # In a run of `main` what failed is tried again, which may take 20 minutes, see chance.mjs.
+    timeout-minutes: ${{ github.event_name == 'push' && 45 || 25 }}
     strategy:
+      # With those of the other matrix, `main` takes at most 8 of the 20 places, so that a check of a pull request always finds 10 beside it.
+      max-parallel: ${{ github.event_name == 'push' && 4 || 20 }}
       # One that failed hides no other.
       fail-fast: false
       matrix:
@@ -160,8 +176,11 @@ jobs:
     if: needs.plan.outputs.kind == 'check' && needs.plan.outputs.alone != '[]'
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # In a run of `main` what failed is tried again, which may take 20 minutes, see chance.mjs.
+    timeout-minutes: ${{ github.event_name == 'push' && 45 || 25 }}
     strategy:
+      # With those of the other matrix, `main` takes at most 8 of the 20 places, so that a check of a pull request always finds 10 beside it.
+      max-parallel: ${{ github.event_name == 'push' && 4 || 20 }}
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.plan.outputs.alone) }}
@@ -183,10 +202,13 @@ jobs:
     permissions:
       contents: read
       statuses: write
+    outputs:
+      chance: ${{ steps.join.outputs.chance }}
     steps:
       - *fetch
       - *tools
-      - name: What all parts say
+      - &told
+        name: What all parts say
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: told-${{ github.run_attempt }}-*
@@ -203,4 +225,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=error -f description='No result: the plan or the last job failed. If this branch has no scripts/github/ready.sh, merge main into it.'
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context="$CONTEXT" -f state=error -f description='No result: the plan or the last job failed. If this branch has no scripts/github/ready.sh, merge main into it.'
+  # Only for `main`. In a job of its own, so that none that checks a pull request may write more than a status.
+  chance:
+    needs: [plan, result]
+    if: always() && needs.plan.outputs.kind == 'check' && github.event_name == 'push' && needs.result.outputs.chance == 'yes'
+    name: What failed by chance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - *fetch
+      - *tools
+      - *told
+      - name: Leave it for merge.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: exec mise exec -- node scripts/github/parts.mjs chance

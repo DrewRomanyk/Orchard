@@ -1,3 +1,4 @@
+// Guards tap: one tap sets the wait that it says
 import { choices, takeRow } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
@@ -17,7 +18,7 @@ test("one tap lets a task wait, and the Host says of the other one why it cannot
   let menu = await choices(page, WAIT);
   await takeRow(menu.getByRole("option", { name: OTHER }));
   await expect(menu).toHaveCount(0);
-  await expect(page.getByRole("main")).toContainText(`Designing waits until “${OTHER}” is merged.`);
+  await expect(page.getByRole("main")).toContainText(`Writing the brief waits until “${OTHER}” is merged.`);
   const sent = orchard.sent().filter(({ path }) => path.endsWith("/waits"));
   expect(sent).toHaveLength(1);
   expect(sent[0]!.body).toMatchObject({ waits: [{ until: "merged" }] });

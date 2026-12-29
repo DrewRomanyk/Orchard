@@ -24,7 +24,7 @@ test("the owner lets the work open as a draft with the same tap, and takes that 
   const panel = await about(page);
   await panel.getByText("Opens a draft by itself").click();
   await expect(panel).toContainText(said);
-  await expect(panel).toContainText("A new version of the design or a pause ends it.");
+  await expect(panel).toContainText("A new version of the brief or a pause ends it.");
   await audit(page);
   await panel.getByRole("button", { name: "Stop this" }).click();
   await expect(page.getByText("Nothing of it goes to GitHub before you accept it")).toBeVisible();

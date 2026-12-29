@@ -1,3 +1,4 @@
+// Guards rights, data: nothing starts in an archived project, and nothing of it is lost
 //! The owner archives a project and brings it back. Nothing of it is deleted, and until
 //! it is back nothing in it starts or changes. Each case runs over real connections to one SQLite
 //! file. The Host, its Lead and workers are stand-ins.
@@ -13,12 +14,12 @@ use std::collections::BTreeSet;
 
 use cuts::cut_short;
 use desk::*;
-use orchard_core::{artifact::Values, handoff::Blocked, lead::Skip, phase::Status};
+use orchard_core::{Budget, artifact::Values, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    ActionEnd, ActionState, ActionWords, Agent, Archiving, Asks, Ending, Finished, Given,
-    KindProposes, Left, MadeArtifact, NewDraft, NewSending, PauseShown, Process, Progress,
-    Receiver, Refusal, Running, Saving, SeenArchiving, SendingState, SetAside, Stood, Store,
-    TakingUp, Tap, Tapped, There, UpstreamView, Worker,
+    ActionEnd, ActionState, ActionWords, Agent, Aim, Archiving, Asks, Begin, Ending, Finished,
+    Given, In, KindProposes, Left, MadeArtifact, NewDraft, NewProject, NewSending, PauseShown,
+    Process, Progress, Receiver, Refusal, Running, Saving, SeenArchiving, SendingState, SetAside,
+    Stood, Store, TakingUp, Tap, Tapped, There, UpstreamView, Word, Worker,
 };
 use sqlx::Result;
 
@@ -356,7 +357,7 @@ const STILL: &[(&str, &str)] = &[
     ("allow_reader", "about a connected tool"),
     ("take_back_reader", "about a connected tool"),
     ("start_thread", "a thread belongs to no project"),
-    ("write_in_thread", "a thread belongs to no project"),
+    ("tell_thread", "a thread belongs to no project"),
     (
         "change_words",
         "in a thread, and see `change-your-words` for the others",
@@ -374,7 +375,11 @@ const STILL: &[(&str, &str)] = &[
     ),
     ("sort_home", "about Home"),
     ("look_at_answers", "decides nothing"),
-    ("set_budget", "about an account"),
+    (
+        "decide_budget",
+        "about an account, for `set_budget` and `allow`. What may start then leaves out an archived \
+         project, see below",
+    ),
     ("set_favorite", "about an account"),
     ("set_balanced", "about an account"),
     ("agree_to_kind", "about a kind of artifact"),
@@ -418,6 +423,43 @@ fn only_what_is_about_no_project_is_not_refused() {
     }
     let known: BTreeSet<_> = STILL.iter().map(|(name, _)| (*name).to_owned()).collect();
     assert_eq!(free, known);
+}
+
+/// Allowing an account without a limit starts what only its budget held, in every project but an archived
+/// one. The page does not name that, and a tap from before changes nothing.
+#[tokio::test]
+async fn allowing_an_account_names_nothing_of_an_archived_project() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    done((desk.store.set_balanced(tap(), "codex", true, false)).await?);
+    let none = (desk.store).set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit);
+    done(none.await?);
+    let approved = async |desk: &Desk| -> Result<String> {
+        let task = desk.ready("Alarms").await?;
+        done(desk.by_itself(&task, &[0]).await?);
+        Ok(desk.phases(&task).await?.remove(0).0)
+    };
+    approved(&desk).await?;
+    let other = desk.elsewhere().await?;
+    let stays = desk.in_project(&other, approved).await?;
+    let named = async |store: &Store| -> Result<Vec<_>> {
+        let all = store.starts_when_allowed("home", "codex").await?;
+        Ok(all
+            .into_iter()
+            .map(|one| (one.phase, one.approval))
+            .collect())
+    };
+    let both = named(&desk.store).await?;
+    assert_eq!(both.len(), 2, "{both:?}");
+    desk.archive().await?;
+    let left = named(&desk.store).await?;
+    assert!(
+        matches!(&*left, [(phase, _)] if *phase == stays),
+        "{left:?}"
+    );
+    let old = (desk.store).allow(tap(), "codex", Budget::NotSet, &both);
+    assert_eq!(old.await?, Tapped::Refused(Refusal::Outdated));
+    done((desk.store.allow(tap(), "codex", Budget::NotSet, &left)).await?);
+    Ok(())
 }
 
 #[tokio::test]
@@ -730,6 +772,62 @@ async fn rows(desk: &Desk) -> Result<Vec<String>> {
         all.extend(sqlx::query_scalar(&found).fetch_all(&desk.raw).await?);
     }
     Ok(all)
+}
+
+/// The tap that began a project has the owner's words in it, and they go with the project too.
+#[tokio::test]
+async fn a_deleted_project_takes_along_what_the_owner_said_when_it_began() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let secret = Aim {
+        name: "Secret nights",
+        goal: "Secret goal",
+        reached_when: "",
+        wanted_by: None,
+    };
+    for (id, aim) in [("plain", None), ("reached", Some(secret))] {
+        let begin = || Begin {
+            place: In::New {
+                project: NewProject {
+                    name: "Secret kitchen",
+                    repo: "/code/kitchen",
+                    git: "/code/kitchen/.git",
+                    base: "main",
+                    checks: &[],
+                    how_to_try: None,
+                },
+                folder: "/code/kitchen",
+            },
+            word: Word {
+                aim,
+                ..Word::from("Secret words")
+            },
+            base: "base",
+            order: order(),
+        };
+        let begun = done(desk.store.begin_with_lead(named(id), begin()).await?);
+        let Tapped::Repeat(made) = desk.store.begin_with_lead(named(id), begin()).await? else {
+            panic!("the same tap made it twice");
+        };
+        let found = desk.store.begun("home", made).await?;
+        assert_eq!(found, (begun.project.clone(), begun.initiative.clone()));
+        assert_eq!(begun.initiative.is_some(), aim.is_some());
+
+        desk.in_project(&begun.project, async |desk| desk.archive().await)
+            .await?;
+        desk.all_stopped().await?;
+        let shown = desk.store.archived_projects("home").await?.remove(0);
+        let delete =
+            (desk.store).delete_project(tap(), &shown.id, shown.pause, &shown.name, 0, &[]);
+        done(delete.await?);
+        let taps: Vec<String> = sqlx::query_scalar("SELECT what FROM commands")
+            .fetch_all(&desk.raw)
+            .await?;
+        assert!(!taps.iter().any(|what| what.contains("Secret")), "{taps:?}");
+        // The ID stays, so that a late tap begins nothing anew.
+        let late = desk.store.begin_with_lead(named(id), begin()).await?;
+        assert_eq!(late, Tapped::Refused(Refusal::Conflict));
+    }
+    Ok(())
 }
 
 /// The owner deletes an archived project by its name. Nothing of another one goes with it.

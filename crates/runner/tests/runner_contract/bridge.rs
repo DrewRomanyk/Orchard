@@ -1,3 +1,4 @@
+// Guards room: a program for a room starts only as the contract says and leaves nothing
 //! The contract with a program of its own: the fake runner, and small ones that go wrong.
 
 use std::{

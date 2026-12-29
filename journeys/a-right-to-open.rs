@@ -1,3 +1,4 @@
+// Guards rights, leaves, data: a right to send counts only for what came after it, and once
 //! Somebody asks for a pull request while the owner decides something else. Whatever came last counts, and
 //! a word of the Host that comes late changes nothing. Each case runs over real connections to one SQLite
 //! file. The Host, the repository and workers are stand-ins.
@@ -1442,6 +1443,24 @@ async fn a_design_lets_only_its_own_work_out() -> Result<()> {
     office.hands_in(&task, "base").await?;
     assert_eq!(office.due(&task).await?, None);
 
+    // The first or the last phase that could change files is off, so nobody waits for it.
+    for (off, files) in [
+        ("Implement", "one"),
+        ("Verify", "one"),
+        ("Implement", "base"),
+    ] {
+        let task = office.drafts(off).await?;
+        let both = sqlx::query("UPDATE phases SET read_only=0 WHERE task=? AND position=2");
+        both.bind(&task).execute(&desk.raw).await?;
+        let part = "INSERT INTO optional_parts(space,task,part,name) VALUES ('home',?,'step',?)";
+        let part = sqlx::query(part).bind(&task).bind(off);
+        part.execute(&desk.raw).await?;
+        let result = office.hands_in(&task, files).await?;
+        let due = office.due(&task).await?.map(|one| one.result);
+        let is_work = files != "base";
+        assert_eq!(due, is_work.then_some(result), "{off} {files}");
+    }
+
     // What waits for the owner is not tried again, and their no counts for the next approval too.
     let task = office.drafts("No").await?;
     let first = office.hands_in(&task, "one").await?;
@@ -1680,6 +1699,7 @@ async fn opening_the_work_again_ends_the_yes_after_a_draft() -> Result<()> {
                         left_out: left_out.as_ref().map(|one| &*one.id),
                         starts: None,
                         drafts: None,
+                        optional: &[],
                         rollouts: &[],
                     };
                     done(store.approve(tap(), &task, shown).await?);

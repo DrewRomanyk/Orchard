@@ -154,6 +154,8 @@ impl Desk {
             snapshot: "{}",
             phases: &PHASES.map(phase),
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         self.store.create_task(tap(), task, began).await
     }
@@ -187,6 +189,7 @@ impl Desk {
             left_out: None,
             starts: None,
             drafts,
+            optional: &[],
             rollouts: &[],
         };
         done(self.store.approve(tap(), task, shown).await?);

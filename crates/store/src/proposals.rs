@@ -24,6 +24,7 @@ use crate::{
     home::rank,
     initiatives::Found,
     leads::may_act,
+    optional::{self, Advice, Choice, Optional, Part, is_each, is_on},
     pauses::{PauseShown, is_same},
     projects::{Agent, agent_of, kind_name, kind_named, starts_from},
     tasks::{NewPhase, NewTask, insert, publish},
@@ -66,6 +67,10 @@ pub struct Line {
     /// The tap approves the design too. Otherwise it stays a draft.
     pub accept: bool,
     pub starts: Option<Suggested>,
+    /// What its design recommends for each optional part of the workflow. A list from before there were
+    /// any says nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub optional: Vec<Advice>,
 }
 
 /// Which phases start by themselves, and where the Lead suggests that.
@@ -134,6 +139,8 @@ pub struct Workflow {
     /// The whole of it as JSON.
     pub snapshot: String,
     pub phases: Vec<WorkflowPhase>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub optional: Vec<Optional>,
 }
 
 /// See [`NewPhase`].
@@ -169,6 +176,14 @@ pub enum Unfit {
     NoSuchWorkflow,
     /// The workflow has no phase with this name.
     NoSuchPhase(String),
+    /// Nothing with this name is optional in the workflow.
+    NoSuchOptional(Part, String),
+    /// Its design says more than once whether it wants this one.
+    AdvisedTwice(Part, String),
+    /// Its design does not say whether it wants this one.
+    NotAdvised(Part, String),
+    /// It should start by itself, and its design does not want it.
+    StartsOff(String),
     NoSuchAccount,
     /// There is none with this ID in the project.
     NoSuchInitiative,
@@ -254,6 +269,9 @@ pub struct Accept<'a> {
     pub pause: Option<i64>,
     /// As in [`crate::Approve::drafts`], for each task whose design this approves.
     pub drafts: Option<DraftRight<'a>>,
+    /// For each line whose design the tap approves and whose workflow has any: one for each optional
+    /// part, by the key of the line.
+    pub optional: &'a BTreeMap<&'a str, Vec<Choice>>,
 }
 
 /// An account on which lines start by themselves.
@@ -320,6 +338,8 @@ pub struct Decision {
     pub starts: BTreeMap<String, String>,
     /// The task that each line became. One of an accepted list that is not here was left out.
     pub tasks: BTreeMap<String, String>,
+    /// What the same tap chose for the optional parts of each line.
+    pub optional: BTreeMap<String, Vec<Choice>>,
 }
 
 impl ProposalView {
@@ -335,20 +355,21 @@ impl ProposalView {
     }
 
     /// The phases that start by themselves if the owner lets this line start: those that the Lead
-    /// named, or else all of them, as when the owner approves the design on the task's page. `None` if
-    /// accepting the list does not approve its design. Approving that stays a tap of its own.
-    pub fn may_start(&self, line: &Line) -> Option<Vec<String>> {
+    /// named, or else all of them, as when the owner approves the design on the task's page. Never one
+    /// that `chosen` leaves off. `None` if accepting the list does not approve its design. Approving
+    /// that stays a tap of its own.
+    pub fn may_start(&self, line: &Line, chosen: &[Choice]) -> Option<Vec<String>> {
         if !line.accept {
             return None;
         }
-        Some(match &line.starts {
-            Some(named) => named.phases.clone(),
-            None => {
-                let workflow = self.workflows.get(&line.workflow)?;
-                let phases = workflow.phases.iter();
-                phases.map(|phase| phase.name.clone()).collect()
-            }
-        })
+        let workflow = self.workflows.get(&line.workflow)?;
+        let named = |phase: &&WorkflowPhase| match &line.starts {
+            Some(starts) => starts.phases.contains(&phase.name),
+            None => true,
+        };
+        let phases = workflow.phases.iter().filter(named);
+        let phases = phases.filter(|phase| is_on(chosen, &phase.name, phase.part_of.as_deref()));
+        Some(phases.map(|phase| phase.name.clone()).collect())
     }
 }
 
@@ -473,6 +494,7 @@ impl Store {
             pause,
             tries,
             drafts,
+            optional,
         } = accept;
         let kinds = accounts.iter().map(|(id, on)| (id, kind_name(on.kind)));
         let kinds: BTreeMap<_, _> = kinds.collect();
@@ -492,6 +514,13 @@ impl Store {
             false => json(&(what, "leaves", leaves)),
         };
         let what = with_tries(what, tries) + &draft_rights::told(drafts);
+        let chosen: BTreeMap<_, _> = (optional.iter())
+            .map(|(key, chosen)| (*key, optional::chosen(chosen)))
+            .collect();
+        let what = match chosen.is_empty() {
+            true => what,
+            false => json(&(what, chosen)),
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(Ok(earlier.into()));
@@ -541,7 +570,21 @@ impl Store {
         if let Err(why) = fits(&mut tx, &shown.run, &shown.project, list, &shown.workflows).await? {
             return Ok(Err(NotAccepted::Misfit(why)));
         }
-        let may_start = |line: &Line| Some((line.key.clone(), shown.may_start(line)?));
+        let none = Vec::new();
+        let chosen = |line: &Line| optional.get(&*line.key).unwrap_or(&none);
+        let is_chosen = |line: &Line| {
+            let parts = shown.workflows[&line.workflow].optional.iter();
+            let parts = parts.filter(|_| line.accept);
+            is_each(chosen(line), parts.map(|one| (one.part, &*one.name)))
+        };
+        let is_line = |key: &str| list.tasks.iter().any(|line| line.key == key);
+        if !list.tasks.iter().all(is_chosen) || !optional.keys().all(|key| is_line(key)) {
+            return Ok(Ok(Refusal::Outdated.into()));
+        }
+        let may_start = |line: &Line| {
+            let phases = shown.may_start(line, chosen(line))?;
+            (!phases.is_empty()).then(|| (line.key.clone(), phases))
+        };
         let may_start: BTreeMap<_, _> = list.tasks.iter().filter_map(may_start).collect();
         if let Some(key) = starts.keys().find(|key| !may_start.contains_key(**key)) {
             return misfit(key, Unfit::CannotStart);
@@ -553,7 +596,7 @@ impl Store {
         if let Some(line) = flag.next() {
             let title = &line.title;
             let why = format!(
-                "The design of “{title}” has a schedule for a flag. So it cannot be approved with a list, \
+                "The brief of “{title}” has a schedule for a flag. So it cannot be approved with a list, \
                  but only on the page of its task."
             );
             return Ok(Ok(Refusal::Schedule(why).into()));
@@ -574,7 +617,7 @@ impl Store {
             }
         }
         for line in list.tasks.iter().filter(|line| line.accept) {
-            publish(&mut tx, tap, &tasks[&line.key], 1, 1).await?;
+            publish(&mut tx, tap, &tasks[&line.key], 1, 1, chosen(line)).await?;
             if let Some(right) = drafts {
                 draft_rights::give(&mut tx, tap, &tasks[&line.key], right).await?;
             }
@@ -861,6 +904,7 @@ async fn read(tx: &mut SqliteConnection, space: &str, number: i64) -> Result<Opt
                 at,
                 starts: from_json(&starts)?,
                 tasks: tasks.into_iter().collect(),
+                optional: optional::of_list(tx, space, number).await?,
             })
         }
     };
@@ -946,6 +990,8 @@ async fn create(
         snapshot: &workflow.snapshot,
         phases: &phases.collect::<Vec<_>>(),
         initiative: line.initiative.as_deref(),
+        optional: &workflow.optional,
+        advice: &line.optional,
     };
     let made = insert(tx, space, &shown.account, new).await?;
     if let Some(thread) = &line.thread {
@@ -1066,6 +1112,9 @@ async fn fits(
         let Some(workflow) = workflow.filter(|workflow| !workflow.phases.is_empty()) else {
             return Ok(line.unfit(Unfit::NoSuchWorkflow));
         };
+        if let Err(why) = is_advised(line, workflow) {
+            return Ok(line.unfit(why));
+        }
         if let Some(id) = &line.initiative {
             let found = Found::read(tx, space, id).await?;
             match found.filter(|found| found.project == project) {
@@ -1116,6 +1165,14 @@ async fn fits(
         let has = |name: &String| workflow.phases.iter().any(|phase| phase.name == *name);
         if let Some(name) = starts.phases.iter().find(|name| !has(name)) {
             return Ok(line.unfit(Unfit::NoSuchPhase(name.clone())));
+        }
+        let advised = line.advised();
+        let is_off = |phase: &&WorkflowPhase| {
+            starts.phases.contains(&phase.name)
+                && !is_on(&advised, &phase.name, phase.part_of.as_deref())
+        };
+        if let Some(phase) = workflow.phases.iter().find(is_off) {
+            return Ok(line.unfit(Unfit::StartsOff(phase.name.clone())));
         }
         let is_there: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM accounts WHERE space=? AND id=?)")
@@ -1168,7 +1225,37 @@ impl List {
     }
 }
 
+/// The design says yes or no to each optional part of its workflow, and names no other.
+fn is_advised(line: &Line, workflow: &Workflow) -> std::result::Result<(), Unfit> {
+    let mut said = BTreeSet::new();
+    for one in &line.optional {
+        let is_it = |other: &Optional| (other.part, &other.name) == (one.part, &one.name);
+        if !workflow.optional.iter().any(is_it) {
+            return Err(Unfit::NoSuchOptional(one.part, one.name.clone()));
+        }
+        if !said.insert((one.part, &one.name)) {
+            return Err(Unfit::AdvisedTwice(one.part, one.name.clone()));
+        }
+    }
+    let mut all = workflow.optional.iter();
+    match all.find(|one| !said.contains(&(one.part, &one.name))) {
+        Some(one) => Err(Unfit::NotAdvised(one.part, one.name.clone())),
+        None => Ok(()),
+    }
+}
+
 impl Line {
+    /// What its design recommends, as if the owner followed all of it.
+    pub fn advised(&self) -> Vec<Choice> {
+        let advice = self.optional.iter();
+        let choices = advice.map(|one| Choice {
+            part: one.part,
+            name: one.name.clone(),
+            on: one.on,
+        });
+        choices.collect()
+    }
+
     fn unfit(&self, why: Unfit) -> std::result::Result<(), Misfit> {
         Err(Misfit {
             line: self.key.clone(),

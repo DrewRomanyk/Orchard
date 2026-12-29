@@ -1,4 +1,5 @@
-import { audit, choices, dock, doing, expect, more, test } from "./orchard.ts";
+// Guards tap, data: a row of a menu takes no tap that was meant for another one, and no answer reads as not sent
+import { audit, choices, dock, doing, expect, more, reads, test } from "./orchard.ts";
 import type { Locator, Page } from "@playwright/test";
 
 // What the owner chooses on a task: a list opens on its button, and what needs words beside the task. Nothing opens in the middle.
@@ -272,13 +273,24 @@ test("a new initiative is made beside the task and takes it at once", async ({ p
   await form.getByLabel("What is it about?").fill("Logs that people read, so that nobody scrolls for an error.");
   await expect(name).toHaveValue("Logs");
   for (const label of ["Reached when", "Wanted by"]) await expect(form.getByLabel(label)).toHaveCount(0);
+  await form.getByText("More, if you like").click();
+  await form.getByLabel("Reached when").fill("A month without a question.");
+  await form.getByRole("button", { name: "Wanted by: No day" }).click();
+  const calendar = page.getByRole("dialog", { name: "Wanted by" });
+  await calendar.getByRole("button", { name: "The next month" }).click();
+  await calendar.locator("[data-day]", { hasText: /^15$/ }).click();
+  await expect(calendar).toHaveCount(0);
   await audit(page);
+  orchard.mock.slow = 500;
   await form.getByRole("button", { name: "Create initiative" }).click();
+  for (const one of [name, form.getByLabel("What is it about?"), form.getByLabel("Reached when")]) await expect(one).toBeDisabled();
   await expect(form).toHaveCount(0);
+  orchard.mock.slow = 0;
   if (phone()) await page.getByRole("link", { name: "About this task" }).click();
   await expect((phone() ? page : page.getByRole("navigation", { name: "Where you are" })).getByRole("link", { name: "Logs", exact: true })).toBeVisible();
   const { initiativeId } = orchard.mock.task("t-logs");
   expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-orchard/initiatives", "/api/tasks/t-logs/initiative"]);
+  expect(orchard.sent()[0]!.body).toMatchObject({ name: "Logs", reachedWhen: "A month without a question.", wantedBy: expect.stringMatching(/^\d{4}-\d\d-15$/) });
   expect(orchard.sent()[1]!.body).toMatchObject({ initiativeId });
 });
 
@@ -336,6 +348,108 @@ test("what needs words stands beside the task, and the focus goes back to its bu
   expect(orchard.sent()).toEqual([]);
 });
 
+/** Without room for both, a panel hides the page. So the owner goes back to the task, opens this there, and goes forward to the panel again. */
+async function hides(page: Page, panel: string, open: () => Promise<unknown>) {
+  const task = page.url();
+  await page.goto(`${task}${task.includes("?") ? "&" : "?"}panel=${panel}`);
+  await expect(menuButton(page)).toHaveCount(0);
+  await page.goBack();
+  await open();
+  await page.goForward();
+  await expect(page).toHaveURL(/panel=/);
+  await expect(page.locator("#more")).toBeHidden();
+}
+
+const ABOVE = "[role=menu], [role=dialog]";
+
+for (const [where, width, height] of [["in a narrow window", 900, 800], ["on a phone", 360, 740]] as const) {
+  test(`what was open on a page that a panel hides holds up nothing, and is gone when the page comes back, ${where}`, async ({ page, orchard }) => {
+    await page.setViewportSize({ width, height });
+    await orchard.open("tasks/t-logs");
+    for (const open of [
+      async () => { await menuButton(page).click(); await expect(page.getByRole("menu")).toBeVisible(); },
+      () => choices(page, "Put it into an initiative…"),
+      () => choices(page, WAIT),
+    ]) {
+      await hides(page, "task.t-logs", open);
+      await expect(page.locator(ABOVE).first(), "the page behind keeps it as it was").toBeHidden();
+      // What comes takes the focus, as if nothing lay above it.
+      await expect.soft(page.locator("#main h1").first()).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(page).toHaveURL(/#\/tasks\/t-logs$/);
+      await expect(menuButton(page)).toBeVisible();
+      await expect(page.locator(ABOVE)).toHaveCount(0);
+      // It would come a moment later.
+      await reads(page, "/api/inbox", () => orchard.mock.changed());
+      await expect(page.locator(ABOVE)).toHaveCount(0);
+    }
+    // It opens as ever.
+    await menuButton(page).click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(menuButton(page)).toBeFocused();
+    expect(orchard.sent()).toEqual([]);
+  });
+}
+
+test("a window that gets too narrow for both closes the menu of the page, and a wider one does not bring it back", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 1300, height: 800 });
+  await orchard.open("tasks/t-logs?panel=task.t-logs");
+  await menuButton(page).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect(page.locator("#more")).toBeHidden();
+  await page.setViewportSize({ width: 1300, height: 800 });
+  await expect(menuButton(page)).toBeVisible();
+  await expect(page.locator(ABOVE)).toHaveCount(0);
+});
+
+test("a picture that was large on a page that a panel hides is gone when the page comes back", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await orchard.open("tasks/t-late");
+  await hides(page, "task.t-late", async () => {
+    await page.getByRole("button", { name: /^See it large/ }).first().click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+  await page.keyboard.press("Escape");
+  await expect(menuButton(page)).toBeVisible();
+  await expect(page.locator(ABOVE)).toHaveCount(0);
+});
+
+test("nobody sees a list fade out as its page comes back", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await orchard.open("tasks/t-logs");
+  await hides(page, "task.t-logs", () => choices(page, WAIT));
+  // Counts the frames that show it, from going back until long after it would have faded out.
+  const frames = await page.evaluate((above) => new Promise<number>((done) => {
+    let [shown, after] = [0, 0];
+    const look = () => {
+      if ([...document.querySelectorAll(above)].some((one) => one.checkVisibility())) shown++;
+      if (document.querySelector("#more")?.checkVisibility()) after++;
+      if (after < 30) requestAnimationFrame(look);
+      else done(shown);
+    };
+    requestAnimationFrame(look);
+    history.back();
+  }), ABOVE);
+  expect(frames).toBe(0);
+});
+
+test("another panel gets the focus and J leads on to the next decision, also if a menu is open on the page behind it", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: 900, height: 800 });
+  await orchard.open();
+  await page.getByRole("main").getByRole("link", { name: /Write the first-run guide/ }).first().click();
+  await expect(page).toHaveURL(/#\/tasks\/t-guide\?/);
+  await hides(page, "task.t-guide", async () => { await menuButton(page).click(); await expect(page.getByRole("menu")).toBeVisible(); });
+  // The title of another panel takes the focus as it comes.
+  await page.goto(page.url().replace("task.t-guide", "do.t-guide.waits"));
+  await expect.soft(page.getByRole("heading", { name: "What it waits for" })).toBeFocused();
+  await expect(page.getByRole("button", { name: /^Next: / })).toBeVisible();
+  await page.keyboard.press("j");
+  await expect(page).not.toHaveURL(/t-guide/);
+});
+
 test("a panel for something that is over by now says so", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs?panel=do.t-logs.reopen.t-logs-build");
   await expect(doing(page)).toContainText("That cannot be done now. The task went on since.");
@@ -385,7 +499,11 @@ for (const [open, name, path] of [[WAIT, new RegExp(LATE), "waits"], ["Put it in
     await orchard.open("tasks/t-logs");
     const menu = await choices(page, open);
     await row(menu, name).click();
-    await expect(page.getByText(/it is not known whether this happened/)).toBeVisible();
+    // It failed once and nobody knows why. So a failure says whether the tap or the words were lost, and what stood on the page instead.
+    const said = async () => (await page.locator("[role=status], [role=alert]").allInnerTexts()).filter(Boolean).join(" | ");
+    await expect.poll(async () => (orchard.sent().length === 1 ? "sent once" : `sent ${orchard.sent().length} times. The page says: ${await said()}`)).toBe("sent once");
+    await expect.poll(async () => (await page.getByText(/it is not known whether this happened/).isVisible() ? "not known" : `The page says: ${await said()}`)).toBe("not known");
+    expect(orchard.sent()).toHaveLength(1);
     // What the owner chose is there, so there is nothing left to choose.
     await expect(menu).toHaveCount(0);
     await expect(page.getByText("Nothing was sent.")).toHaveCount(0);

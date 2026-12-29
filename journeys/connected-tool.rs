@@ -1,3 +1,4 @@
+// Guards rights, leaves, data: a connected tool reads what it may and only leaves a draft, which becomes one task
 //! A tool of the owner's reads over `orchard mcp` what needs them, with the line that the page
 //! shows. If they allow it, it also leaves drafts of new tasks for them. It can do nothing else. The
 //! real program, its real bridge and stand-ins for agents.
@@ -356,7 +357,7 @@ fn a_connected_tool_reads_and_changes_nothing() {
     );
     let approve = need(&design);
     assert!(
-        text(&approve["what"]).contains("approve the design"),
+        text(&approve["what"]).contains("approve the brief"),
         "{approve}"
     );
     assert!(text(&approve["page"]).ends_with("show=design"), "{approve}");
@@ -1063,6 +1064,70 @@ fn only_the_owner_makes_a_task_of_a_draft() {
     let path = format!("/api/readers/{}/take-back", text(&reader["id"]));
     orchard.tap(&path, &json!({}));
     assert_eq!(orchard.task(id)["draftedBy"], "Claude Code");
+}
+
+/// The owner need not add words to a draft, also if it interrupts a Lead at work.
+#[test]
+fn a_draft_alone_can_interrupt_a_lead_at_work() {
+    let place = Place::new();
+    let reads = "call get_brief {}\ncall take_messages {}\n";
+    let lead =
+        format!("{reads}say I look around.\nhang\n\n== run 2\nrecall\n{reads}say Got it.\nhang\n");
+    place.script("lead", &lead);
+    fs::write(place.scripts().join("signed-in"), "kim").unwrap();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    orchard.add_lead(&project);
+    let reader = connect(&orchard, "Claude Code");
+    let_draft(&orchard, &reader, true);
+    let mut client = Client::start(&reader);
+    client
+        .call("draft_task", &draft(&project, "Sirens"))
+        .unwrap();
+    let messages = format!("/api/projects/{project}/lead/messages");
+    let mut write = json!({
+        "text": "What is left?", "accountId": STAND_IN, "signedIn": orchard.signed_in(STAND_IN),
+        "generation": 0, "working": false, "newest": 0,
+    });
+    orchard.tap(&messages, &write);
+    let until = |says: &str| {
+        let began = Instant::now();
+        let log = format!("/api/projects/{project}/lead/log");
+        loop {
+            let read = orchard.try_get(&log).map(|(_, read)| read.to_string());
+            if read.as_ref().is_some_and(|read| read.contains(says)) {
+                return;
+            }
+            assert!(began.elapsed().as_secs() < 30, "{says}: {read:?}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    until("I look around.");
+    let newest = |talk: &Value| talk.as_array().unwrap().last().unwrap().clone();
+    let first = newest(&orchard.get(&messages));
+    write.as_object_mut().unwrap().remove("text");
+    for (name, now) in [
+        ("generation", json!(1)),
+        ("working", json!(true)),
+        ("newest", first["n"].clone()),
+        ("interrupt", json!(true)),
+    ] {
+        write[name] = now;
+    }
+    let (status, _) = orchard.refused(&messages, &write);
+    assert_eq!(status, 400, "nothing says what it should do instead");
+    write["draft"] = json!(1);
+    let mut news = orchard.news();
+    let everything = json!({ "tasks": [], "projects": [], "threads": [], "artifacts": [] });
+    assert_eq!(news.next().unwrap(), everything);
+    let said = newest(&orchard.tap(&messages, &write));
+    assert_eq!(said["text"], "Make a task of this draft.");
+    assert_eq!(said["draft"]["number"], 1);
+    assert_eq!(numbers(&orchard), Vec::<i64>::new());
+    // The draft was in lists of other pages, which belong to no project.
+    assert!(news.any(|one| one == everything));
+    until("Got it.");
+    assert_eq!(place.number("SELECT count(*) FROM runs"), Some(2));
 }
 
 /// Nobody has to tidy up. What the owner did look at stays with them.

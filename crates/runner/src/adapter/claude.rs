@@ -504,6 +504,8 @@ struct ClaudeReader {
     ending: Option<Ending>,
     /// The category Claude Code gave the last failed request.
     category: String,
+    /// What it said about that request, unless it went on.
+    failed: Option<String>,
     resets: Option<Reset>,
     trouble: Trouble,
     /// The full name of the model that it asks for, until that one answered.
@@ -552,6 +554,10 @@ impl Reader for ClaudeReader {
                     self.trouble.went_on();
                 }
                 let within = event["parent_tool_use_id"].as_str();
+                if within.is_none() {
+                    let said = blocks(&event).filter_map(|block| block["text"].as_str());
+                    self.failed = (!self.category.is_empty()).then(|| said.collect());
+                }
                 // A helper can have a smaller one, and the run is not made by that.
                 if within.is_none() {
                     self.name(at(&event, "/message/model"));
@@ -609,6 +615,12 @@ impl Reader for ClaudeReader {
         !self.may_have_asked && !matches!(self.ending, Some(Ending::Finished))
     }
 
+    fn limit(&self) -> Option<Ending> {
+        // Not the event alone. After that it can still go on, for example with what is paid besides the plan.
+        let said = self.failed.as_deref().and_then(|said| self.at_limit(said));
+        said.or_else(|| self.trouble.limit())
+    }
+
     fn end(&mut self, exit: Exit) -> Ending {
         self.trouble.end(self.ending.take(), exit)
     }
@@ -627,6 +639,25 @@ impl ClaudeReader {
         }
         if named.is_some() && named != self.model {
             (self.model, self.is_news) = (named, true);
+        }
+    }
+
+    /// The last failed request, if a usage limit was the reason.
+    fn at_limit(&self, detail: &str) -> Option<Ending> {
+        match (&*self.category, &self.resets) {
+            // A 429 can also be a short pause. Only a limit has a reset time or says so.
+            ("rate_limit", None) => {
+                let is_limit = matches!(failure(detail), Failure::UsageLimit { .. });
+                is_limit.then(|| Ending::said(detail))
+            }
+            ("rate_limit", resets) => {
+                let resets = resets.clone();
+                Some(Ending::failed(Failure::UsageLimit { resets }, detail))
+            }
+            ("billing_error", _) => {
+                Some(Ending::failed(Failure::UsageLimit { resets: None }, detail))
+            }
+            _ => None,
         }
     }
 
@@ -653,14 +684,11 @@ impl ClaudeReader {
         if detail.starts_with("Your apiKeyHelper script is failing") {
             return Ending::failed(Failure::SignedOut, "Claude Code got no token");
         }
+        if let Some(limit) = self.at_limit(detail) {
+            return limit;
+        }
         let failure = match self.category.as_str() {
-            // A 429 can also be a short pause. Only a limit has a reset time or says so.
-            "rate_limit" => match (self.resets.take(), failure(detail)) {
-                (Some(at), _) => Failure::UsageLimit { resets: Some(at) },
-                (None, Failure::UsageLimit { .. }) => return Ending::said(detail),
-                (None, _) => return Ending::unsure(Failure::Connection, detail),
-            },
-            "billing_error" => Failure::UsageLimit { resets: None },
+            "rate_limit" => return Ending::unsure(Failure::Connection, detail),
             // It gives this code also if the account may not do it. Then it goes on: "if your
             // sign-in is current, ask your admin about your access".
             "authentication_failed"

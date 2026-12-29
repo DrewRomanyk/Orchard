@@ -1,3 +1,4 @@
+// Guards tap: what an approval starts
 import type { Page } from "@playwright/test";
 import { audit, dock, expect, standing, startLater, step, tapRow, test, type Orchard, takes } from "./orchard.ts";
 

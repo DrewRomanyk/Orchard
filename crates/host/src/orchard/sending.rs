@@ -24,7 +24,7 @@ use orchard_runner::{
 };
 use orchard_store::{
     Arrived, CheckState, CheckView, Decided, FoundSending, GH, IN_LINE, LinkedSending, NewSending,
-    PhaseView, ProjectView, ResultView, RulesFor, SendingState, SendingView, Speaker, Stood,
+    PhaseView, ProjectView, ResultView, RulesFor, SendingState, SendingView, Speaker, Stood, Tap,
     TaskView, There as Has, UpstreamView, Worked, within,
 };
 use tokio::{
@@ -50,7 +50,8 @@ use super::{
 };
 use crate::types::{
     Becomes, FinishPullRequest, LeavePullRequest, NotPassed, Problem, PullRequest, Refusal,
-    ResultDecision, SendPullRequest, Sends, SendsThen, StaysThere, Verdict, WishToSend,
+    ResultDecision, SendPullRequest, SendingShown, Sends, SendsThen, StaysThere, Verdict,
+    WishToSend,
 };
 
 /// What Orchard writes below the words of somebody else, too.
@@ -1182,13 +1183,82 @@ impl Orchard {
 
     /// The owner sends what was on screen. The answer comes before anything has left.
     pub(super) async fn send(&self, owner: &str, task: &str, send: SendPullRequest) -> Reply<()> {
-        let new = self.prepare(owner, task, &send, None).await?;
-        self.record(owner, task, send, new).await
+        let (request, instead) = (send.request_id.clone(), send.instead.clone());
+        let done = async {
+            let new = self.prepare(owner, task, &send, None).await?;
+            self.record(owner, task, send, new).await
+        };
+        let done = done.await;
+        self.unless_sent_meanwhile(tap(owner, &request), task, instead.as_ref(), done)
+            .await
+    }
+
+    /// Whatever stopped this tap says little once another one sent the work of this task. `shown` is
+    /// the one that was on screen, if there was any.
+    async fn unless_sent_meanwhile(
+        &self,
+        tap: Tap<'_>,
+        task: &str,
+        shown: Option<&SendingShown>,
+        done: Reply<()>,
+    ) -> Reply<()> {
+        let Err(refusal) = done else { return Ok(()) };
+        fault::point("send refused");
+        // These are about the tap itself or about its project, and stay so whoever sent something.
+        if refusal.error == Problem::Invalid || refusal.archived_project.is_some() {
+            return Err(refusal);
+        }
+        let view = self.task_view(task).await;
+        fault::point("send looked");
+        // It came through on another way. The page asks again and hears that. Asked last, or it could
+        // come through in between and count as another one.
+        if self.store.was_made(tap).await.is_ok_and(|made| made) {
+            return Err(refusal);
+        }
+        let Ok(TaskView {
+            sending: Some(now), ..
+        }) = view
+        else {
+            return Err(refusal);
+        };
+        if shown.is_some_and(|shown| (&shown.id, shown.tries) == (&now.id, now.tries)) {
+            return Err(refusal);
+        }
+        let by_tap = self.store.is_by_tap(SPACE, task, (&now.id, now.tries));
+        let Ok(by_tap) = by_tap.await else {
+            return Err(refusal);
+        };
+        if refusal.error == Problem::Failed {
+            eprintln!(
+                "A tap failed after another one sent the same: {}",
+                refusal.message
+            );
+        }
+        Err(outdated(match by_tap {
+            true => "Another tap sent this task's work already, so this one sent nothing.",
+            false => {
+                "Orchard sent this task's work already, as you allowed, so this tap sent nothing."
+            }
+        }))
     }
 
     /// One tap accepts a result and sends it. All of it is looked at before, so what changed refuses
     /// both. Once it is accepted, it stays so.
     pub(super) async fn accept_and_send(
+        &self,
+        owner: &str,
+        (task, phase): (&str, &str),
+        decision: ResultDecision,
+        then: SendsThen,
+    ) -> Reply<()> {
+        let (request, instead) = (decision.request_id.second(), then.instead.clone());
+        let done = self.accept_then_send(owner, (task, phase), decision, then);
+        let done = done.await;
+        self.unless_sent_meanwhile(tap(owner, &request), task, instead.as_ref(), done)
+            .await
+    }
+
+    async fn accept_then_send(
         &self,
         owner: &str,
         (task, phase): (&str, &str),
@@ -1388,6 +1458,13 @@ impl Orchard {
         task: &str,
         finish: FinishPullRequest,
     ) -> Reply<()> {
+        let (request, shown) = (finish.request_id.clone(), finish.shown.clone());
+        let done = self.go_on_with(owner, task, finish).await;
+        self.unless_sent_meanwhile(tap(owner, &request), task, Some(&shown), done)
+            .await
+    }
+
+    async fn go_on_with(&self, owner: &str, task: &str, finish: FinishPullRequest) -> Reply<()> {
         let tap = tap(owner, &finish.request_id);
         let view = self.task_view(task).await?;
         if !self.store.was_made(tap).await? {

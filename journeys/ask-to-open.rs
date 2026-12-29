@@ -1,3 +1,4 @@
+// Guards rights, tap, leaves, data: an agent only asks, the owner says what is sent, and it is sent once
 //! An agent asks for a pull request, and the owner sends it, changes it or says no. If they gave the right
 //! for it, Orchard opens it once, and everything that they did not say yes to waits for them. A folder
 //! stands in for GitHub.
@@ -547,6 +548,15 @@ fn a_stop_while_it_leaves_opens_it_once_all_the_same() {
     ["kind asked", "sending ended"].into_iter().for_each(stops);
 }
 
+const BY_TAP: &str = "Another tap sent this task's work already, so this one sent nothing.";
+const BY_RIGHT: &str =
+    "Orchard sent this task's work already, as you allowed, so this tap sent nothing.";
+
+fn too_late(orchard: &Orchard, path: &str, tap: &Value, says: &str) {
+    let (code, why) = orchard.refused(path, tap);
+    assert!(code == 409 && why.contains(says), "{code}: {why}");
+}
+
 /// Orchard tries once more by itself. After that the owner hears of it.
 #[test]
 fn one_that_fails_goes_on_once_and_then_waits_for_the_owner() {
@@ -555,7 +565,7 @@ fn one_that_fails_goes_on_once_and_then_waits_for_the_owner() {
     allow(&orchard, &project, ("by_itself", true, false));
     let task = orchard.add_task(&project, "Alarms");
     accept_all(&orchard, &task);
-    ended(&orchard, &task, 1);
+    let first = ended(&orchard, &task, 1);
     assert_eq!(desk.asked("create").len(), 1);
     let half = |orchard: &Orchard| {
         let inbox = orchard.get("/api/inbox");
@@ -575,9 +585,22 @@ fn one_that_fails_goes_on_once_and_then_waits_for_the_owner() {
 
     // A right that is gone does not go on with anything, and the owner still can.
     desk.set("kind-refuses", false);
+    let path = pull_request(&task);
+    let finishes = format!("{path}/finish");
+    // This is a tap too, and it sends nothing.
+    let leave = json!({ "shown": sent["shown"], "problem": sent["problem"] });
+    orchard.tap(&format!("{path}/leave"), &leave);
+    let anew = send_all(&orchard.get(&path));
+    let older = json!({ "shown": first["shown"] });
+    too_late(&orchard, &finishes, &older, BY_RIGHT);
     let finish = json!({ "shown": sent["shown"] });
-    orchard.tap(&format!("{}/finish", pull_request(&task)), &finish);
+    orchard.tap(&finishes, &finish);
     desk.is_there_once(&orchard, &task);
+    // A right sent it first, but it was a tap that went through now.
+    for (path, tap) in [(&finishes, &finish), (&finishes, &older), (&path, &anew)] {
+        too_late(&orchard, path, tap, BY_TAP);
+    }
+    assert_eq!(desk.asked("create").len(), 3);
 }
 
 /// One stopped on its way, and then something changes about the right that sent it.
@@ -821,6 +844,27 @@ fn a_new_right_opens_nothing_that_was_accepted_before() {
     desk.is_there_once(&orchard, &new);
     assert_eq!(orchard.task(&old)["pullRequest"], Value::Null);
     assert_eq!(orchard.task(&old)["wish"], Value::Null);
+}
+
+#[test]
+fn a_tap_after_a_right_opened_it_hears_that() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "create ready");
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    allow(&orchard, &project, ("by_itself", true, false));
+    let task = orchard.add_task(&project, "Alarms");
+    hold.on();
+    accept_all(&orchard, &task);
+    hold.until_there();
+    let path = pull_request(&task);
+    let tap = send_all(&orchard.get(&path));
+    hold.go_on();
+    desk.is_there_once(&orchard, &task);
+    too_late(&orchard, &path, &tap, BY_RIGHT);
+    assert_eq!(desk.asked("create").len(), 1);
 }
 
 #[test]

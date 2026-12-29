@@ -11,7 +11,7 @@ import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHandsOver, useRead } from "../ui/use.ts";
 import { accountName, count, waitsThere } from "../ui/words.ts";
-import { isHeld } from "./facts.ts";
+import { isHeld, onClaudePlan } from "./facts.ts";
 import { useAccounts } from "./Limit.tsx";
 
 // In a paused project only the owner's own taps start anything. What each tap here is about comes from the Host.
@@ -149,6 +149,12 @@ function IsPaused({ project, paused, tasks }: { project: Project; paused: Paused
 /** What the owner approved says when. What goes on because of its news needed no approval. */
 type Then = Pausing["goesOn"][number] & { at?: string };
 
+/** An account in a sentence. A tap that lets something start there says that it uses the owner's Claude plan. */
+function On({ accounts, id }: { accounts: Account[] | undefined; id: string }) {
+  const account = accounts?.find((one) => one.id === id);
+  return <><Inert text={accountName(accounts, id)} />{account && onClaudePlan(account) && " (Claude plan)"}</>;
+}
+
 /** This many stand there at once. The rest is one tap away, and the button counts them all. */
 const AT_ONCE = 5;
 
@@ -158,7 +164,7 @@ function Starts({ list }: { list: Then[] }) {
     <ul className="pl-4.5">
       {list.map((next) => (
         <li key={next.phaseId}>
-          <Inert text={next.name} /> of <a className="text-primary" href={href(["tasks", next.taskId])}><Inert text={next.title} /></a>, on <Inert text={accountName(accounts, next.accountId)} />{next.at !== undefined && <>, approved <When at={next.at} /></>}
+          <Inert text={next.name} /> of <a className="text-primary" href={href(["tasks", next.taskId])}><Inert text={next.title} /></a>, on <On accounts={accounts} id={next.accountId} />{next.at !== undefined && <>, approved <When at={next.at} /></>}
           {next.detail !== undefined && <>. <Inert text={next.detail} /></>}
         </li>
       ))}
@@ -169,18 +175,44 @@ function Starts({ list }: { list: Then[] }) {
 /** What starts right after the tap stands above it, because each of these uses a plan or costs money. */
 function Ends({ project, paused, starts, goesOn }: { project: Project; paused: Paused } & Pick<Pausing, "starts" | "goesOn">) {
   const change = useChange(PLACE);
-  const shown = useShown({ pause: paused.number, starts, goesOn }, {
-    pause: "the pause",
-    // One that cannot start any more, or not yet, takes nothing from what the owner read. The other way round it does.
-    starts: (was, now) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.approval === next.approval && (seen.detail === undefined || next.detail !== undefined)))
-      ? "what starts then" : undefined),
-    goesOn: (was, now) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.accountId === next.accountId && (seen.detail === undefined || next.detail !== undefined))) ? "what goes on then" : undefined),
+  // The lists name the accounts, so no tap before those are here.
+  const accounts = useAccounts().value;
+  const shown = useShown(accounts && { pause: paused.number, starts, goesOn }, {
+    pause: "the pause", ...newStarts,
   });
+  const agents = atOnce({ starts, goesOn });
+  return (
+    <>
+      <ThatStarts starts={starts} goesOn={goesOn} />
+      <Act look="go" change={change} shown={shown} onAct={(was) =>
+        void change.send<Project, GoOn>(paths.project(project.id) + "/go-on", {
+          pause: was.pause, starts: was.starts.map(({ phaseId, approval }) => ({ phaseId, approval })),
+        }, { say: `${project.name} resumed`, focus: MORE })}>
+        Resume{agents > 0 && ` and start ${count(agents, "agent")}`}
+      </Act>
+      {agents === 0 && <p className="text-sm text-muted-foreground">{starts.length + goesOn.length > 0 ? "Nothing starts right then. What is approved starts as soon as it can." : "Nothing starts then."}</p>}
+    </>
+  );
+}
+
+type Waits = Pick<Pausing, "starts" | "goesOn">;
+
+/** How many agents start right with the tap. */
+export const atOnce = ({ starts, goesOn }: Waits) => [...starts, ...goesOn].filter(({ detail }) => detail === undefined).length;
+
+/** For `useShown`: what stands in the lists of `ThatStarts`. */
+export const newStarts = {
+  // One that cannot start any more, or not yet, takes nothing from what the owner read. The other way round it does.
+  starts: (was: Waits["starts"], now: Waits["starts"]) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.approval === next.approval && (seen.detail === undefined || next.detail !== undefined)))
+    ? "what starts then" : undefined),
+  goesOn: (was: Waits["goesOn"], now: Waits["goesOn"]) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.accountId === next.accountId && (seen.detail === undefined || next.detail !== undefined))) ? "what goes on then" : undefined),
+};
+
+/** What a tap lets start, above its button. */
+export function ThatStarts({ starts, goesOn }: Waits) {
   const now = starts.filter(({ detail }) => detail === undefined);
   const later = starts.filter(({ detail }) => detail !== undefined);
   const more = now.slice(AT_ONCE);
-  const heard = goesOn.filter(({ detail }) => detail === undefined);
-  const agents = now.length + heard.length;
   const [limited, waited] = [goesOn.filter(({ afterLimit }) => afterLimit), goesOn.filter(({ afterLimit }) => !afterLimit)];
   return (
     <>
@@ -194,13 +226,6 @@ function Ends({ project, paused, starts, goesOn }: { project: Project; paused: P
       {waited.length > 0 && <div><p>What {waited.length === 1 ? "this agent" : "these agents"} waited for has happened, so {waited.length === 1 ? "it goes" : "they go"} on then:</p><Starts list={waited} /></div>}
       {limited.length > 0 && <div><p>{limited.length === 1 ? "This one" : "These"} reached a limit, and you chose how the work goes on then:</p><Starts list={limited} /></div>}
       {later.length > 0 && <div><p>{now.length > 0 ? "Also approved, but not ready to start:" : "Approved, but not ready to start:"}</p><Starts list={later} /></div>}
-      <Act look="go" change={change} shown={shown} onAct={(was) =>
-        void change.send<Project, GoOn>(paths.project(project.id) + "/go-on", {
-          pause: was.pause, starts: was.starts.map(({ phaseId, approval }) => ({ phaseId, approval })),
-        }, { say: `${project.name} resumed`, focus: MORE })}>
-        Resume{agents > 0 && ` and start ${count(agents, "agent")}`}
-      </Act>
-      {agents === 0 && <p className="text-sm text-muted-foreground">{later.length + goesOn.length > 0 ? "Nothing starts right then. What is approved starts as soon as it can." : "Nothing starts then."}</p>}
     </>
   );
 }
@@ -219,11 +244,11 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
   useHandsOver(box, AFTER_PACE);
   const goes = task.phaseDetails.flatMap(({ name, goesOn }) => (goesOn?.holds ? [{ name, accountId: goesOn.accountId, stuck: goesOn.stuck !== undefined }] : []));
   const starts = task.startsItself?.holds && task.startsItself.phaseIds.length > 0 ? task.startsItself : undefined;
-  const back = task.phaseDetails.filter(({ tries }) => tries?.next?.is === "again").map(({ name }) => name);
+  const back = task.phaseDetails.filter(({ tries }) => tries?.next?.is === "again").map(({ name }) => ({ name, accountId: task.startsItself?.accountId }));
   const heard = useRead(held ? paths.read.pausing(project.id) : undefined).value?.goesOn.filter(({ taskId }) => taskId === task.id);
   // Before the Host says whether such a phase goes on by itself, nobody can say that nothing starts.
   const waited = task.phaseDetails.some(({ waitsFor }) => waitsFor?.ended !== undefined);
-  const shown = useShown({ pause: paused.number, pace: task.pace, goes: held && goes, back: held && back, heard }, {
+  const shown = useShown((!held || accounts) && { pause: paused.number, pace: task.pace, goes: held && goes, back: held && back, heard }, {
     heard: (was, now) => (was && now && now.some(({ phaseId }) => !was.some((one) => one.phaseId === phaseId)) ? "what goes on then" : undefined),
     pause: "the pause", pace: "what you said about this task while its project is paused", goes: "what goes on after your answer", back: "what goes back by itself",
   });
@@ -232,10 +257,10 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
       <h2 id="task-paused" tabIndex={-1} className="text-lg font-semibold">{held ? <><ProjectName of={project} /> is paused</> : "This task goes on"}</h2>
       {held
         ? <p>Paused by you, <When at={paused.at} />. Nothing of this task starts by itself. You can resume this one while the others stay paused.
-            {goes.map(({ name, accountId, stuck }) => <Fragment key={name}> <Inert text={name} /> then goes on with <Inert text={accountName(accounts, accountId)} />{stuck && ", once it can"}.</Fragment>)}
-            {starts && <> What you approved to start by itself then starts with <Inert text={accountName(accounts, starts.accountId)} /> once it is ready.</>}
-            {heard?.map(({ phaseId, name, accountId, afterLimit, detail }) => <Fragment key={phaseId}> {afterLimit ? <><Inert text={name} /> reached a limit, and</> : <>What <Inert text={name} /> waited for has happened, so</>} it then goes on with <Inert text={accountName(accounts, accountId)} />{detail !== undefined && ", once it can"}.</Fragment>)}
-            {back.map((name) => <Fragment key={name}> <Inert text={name} /> then goes back by itself for another try.</Fragment>)}
+            {goes.map(({ name, accountId, stuck }) => <Fragment key={name}> <Inert text={name} /> then goes on with <On accounts={accounts} id={accountId} />{stuck && ", once it can"}.</Fragment>)}
+            {starts && <> What you approved to start by itself then starts with <On accounts={accounts} id={starts.accountId} /> once it is ready.</>}
+            {heard?.map(({ phaseId, name, accountId, afterLimit, detail }) => <Fragment key={phaseId}> {afterLimit ? <><Inert text={name} /> reached a limit, and</> : <>What <Inert text={name} /> waited for has happened, so</>} it then goes on with <On accounts={accounts} id={accountId} />{detail !== undefined && ", once it can"}.</Fragment>)}
+            {back.map(({ name, accountId }) => <Fragment key={name}> <Inert text={name} /> then goes back by itself for another try{accountId !== undefined && <> with <On accounts={accounts} id={accountId} /></>}.</Fragment>)}
             {!goes.length && !starts && !back.length && !waited && heard?.length === 0 && " That tap starts nothing."}</p>
         : <p><ProjectName of={project} /> is paused, but not for this task. You resumed it, or you started something in it.</p>}
       <Act change={change} shown={shown} onAct={({ pause, pace }) =>
