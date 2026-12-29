@@ -278,7 +278,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **Two actions of GitHub's own, each by its full commit,** hand files from one job to the next, because nothing else can. All else are commands. Nothing is kept for another check, so no pull request can put something into one. The price is that Cargo builds everything each time. The owner's computers still use no action.
 - **What a stranger can reach:** a computer that is thrown away, and the right to read what is public. A fork's jobs get no secret and no right to write, whatever its workflow asks for, and no comment starts anything. So a fork's check writes no status and ends badly, with its result in the log. `merge.mjs` cannot merge it. Somebody who may write here reads the change and pushes it to a branch of this repository.
 - **Whoever may write here can still write any status,** with a changed workflow or without one. That was so before, and a strict review reads each change of a workflow.
-- **The price:** the same tests on smaller computers, and 20 jobs at once for all pull requests together.
+- **The price:** the same tests on smaller computers, and 20 jobs at once for all pull requests together. The first three public checks had up to 11 at once and waited for each other, the last job up to 158 s (2026-12-28). So the parts of Rust, of the pages and of the tests with a real Host are at most 10 for one check. The short jobs beside them, such as the lint, can still make two checks wait a little, and more than two wait again.
 
 ## Left open
 
