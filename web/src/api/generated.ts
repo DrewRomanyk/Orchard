@@ -3174,6 +3174,16 @@ export type Original = {
   recommendation?: string,
 };
 
+/** What one reviewer says, and nothing that Orchard checked. */
+export type OutsideClaim = {
+  resultId: string,
+  phaseId: string,
+  /** The run of that phase which said it. */
+  generation: number,
+  /** At least one, in the reviewer's words. */
+  parts: Array<string>,
+};
+
 /** What a text would do. Nothing of it is kept. */
 export type OverrideLook = {
   /** Without problems the owner can say yes to it. */
@@ -4161,6 +4171,8 @@ export type ReviewPart = {
   text: string,
 };
 
+export type ReviewScope = "inside" | "outside" | "unknown";
+
 /**
  * What the owner can copy from an accepted review to its pull request. Orchard sends none of it.
  * Each part is Markdown in which no word of the reviewer does anything on GitHub.
@@ -4196,18 +4208,6 @@ export type Reviewed = {
   /** Absent if nobody asked it, because it reviews a design or somebody else's pull request. */
   scope?: ReviewScope,
 };
-
-/** What one reviewer says, and nothing that Orchard checked. */
-export type OutsideClaim = {
-  resultId: string,
-  phaseId: string,
-  /** The run of that phase which said it. */
-  generation: number,
-  /** At least one, in the reviewer's words. */
-  parts: Array<string>,
-};
-
-export type ReviewScope = "inside" | "outside" | "unknown";
 
 export type RevisionLine = {
   number: number,
@@ -6113,7 +6113,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ChangeFinding: { found: "Finding", chosen: "FindingChosen", answer: "ChangeAnswer" },
   ChangeLink: { wants: "Wanted", byItself: "ActsThen" },
   ChangeProject: { checks: "CheckCommand", was: "SettingsShown" },
-  ChangeReview: { word: "ReviewWord", findings: "ChangeFinding" },
+  ChangeReview: { word: "ReviewWord", scope: "ReviewScope", findings: "ChangeFinding" },
   ChangeThere: { is: "ContainsIt" },
   ChangedName: { becomes: "FileKind" },
   Changes: { files: "FileChange", more: "ChangedName" },
@@ -6237,7 +6237,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", afterLimit: "AfterLimit", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
-  PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
+  PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", outside: "OutsideClaim", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],
   PhaseWait: { on: "WaitsOn" },
   Plugin: { accounts: "PluginAccount" },
@@ -6270,10 +6270,11 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ResultDecision: { checks: "SeenCheck", decision: "Verdict", findings: "SendFindings", continues: "Continues", sends: "SendsThen" },
   ResultVerdict: ["accepted", "sent_back"],
   Review: { id: "VersionOf", whose: "Whose" },
+  ReviewScope: ["inside", "outside", "unknown"],
   ReviewText: { parts: "ReviewPart" },
   ReviewThen: { word: "ReviewWord" },
   ReviewWord: ["clear", "findings"],
-  Reviewed: { word: "ReviewWord" },
+  Reviewed: { word: "ReviewWord", scope: "ReviewScope" },
   Rollout: { state: "RolloutState", steps: "RolloutStep", numbers: "RolloutNumber", moves: "RolloutMove", can: "RolloutDoes", asks: "RolloutAsks" },
   RolloutDoes: ["pause", "go_on", "yes", "off", "leave"],
   RolloutNumber: { is: "NumberIs" },
