@@ -182,27 +182,30 @@ test("a second window that was open before keeps the words of the first one, and
   await other.close();
 });
 
-test("what another window sends to begin with a Lead takes no words along that were written here", async ({ page, orchard }) => {
-  const { mock } = orchard;
-  delete mock.project("prj-pack").lead;
-  await orchard.open("projects/prj-pack/new");
-  const other = await page.context().newPage();
-  await other.goto(`${orchard.url}#/projects/prj-pack/new`);
-  await wish(page).fill("Ring only by day");
-  await wish(other).fill("Paint the tower");
-  mock.loseAnswers = mock.loseNews = true;
-  await takes(other, /^Codex/);
-  await send(other).click();
-  await expect(other.getByText("It is not known whether this arrived.")).toBeVisible();
-  await page.reload();
-  await expect(page.locator("#main")).toBeVisible();
-  mock.loseAnswers = mock.loseNews = false;
-  mock.changed([], ["prj-pack"]);
-  await expect(talk(page).getByText("Paint the tower")).toBeVisible();
-  await page.goto(`${orchard.url}#/projects/prj-orchard/new`);
-  await expect(wish(page)).toHaveValue("Ring only by day");
-  await other.close();
-});
+for (const [where, begins] of [["to begin with a Lead", true], ["to a Lead that is there", false]] as const) {
+  test(`what another window sends ${where} takes nothing along that was written here`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    if (begins) delete mock.project("prj-pack").lead;
+    await orchard.open("new");
+    const other = await page.context().newPage();
+    await other.goto(`${orchard.url}#/projects/prj-pack/new`);
+    await wish(page).fill("Ring only by day");
+    await page.getByLabel("Name", { exact: true }).fill("Bells");
+    await wish(other).fill("Paint the tower");
+    mock.loseAnswers = mock.loseNews = true;
+    if (begins) await takes(other, /^Codex/);
+    await send(other).click();
+    await expect(other.getByText("It is not known whether this arrived.")).toBeVisible();
+    // This one reads now what the other one sent, beside its own words, and finds it in the conversation.
+    mock.loseAnswers = mock.loseNews = false;
+    await page.goto(`${orchard.url}?again#/projects/prj-pack/new`);
+    await expect(talk(page).getByText("Paint the tower")).toBeVisible();
+    await page.goto(`${orchard.url}#/new`);
+    await expect(wish(page)).toHaveValue("Ring only by day");
+    await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Bells");
+    await other.close();
+  });
+}
 
 test("signing out takes the words along, also if its answer got lost and the page loads again before it knows", async ({ page, orchard, playwright }) => {
   await orchard.open("projects/prj-pack/new");

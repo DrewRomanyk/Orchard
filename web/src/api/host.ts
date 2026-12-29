@@ -660,7 +660,10 @@ export class Host {
     try {
       const page = await this.#read(`${path}?before=${first}`, this.#line.signal);
       if (life !== this.#life) return;
-      if (page === "signed_out") return this.#lost();
+      if (page === "signed_out") {
+        this.#lost();
+        return;
+      }
       return page.value as T[] | undefined;
     } catch {
       return undefined;

@@ -208,9 +208,7 @@ impl Door {
     pub fn was_left(&self, token: &str, page_key: &str) -> bool {
         let sessions = lock(&self.sessions);
         let session = sessions.left.get(&hash(token));
-        session.is_some_and(|session| {
-            !session.until.passed() && hash(page_key) == session.page_key
-        })
+        session.is_some_and(|session| !session.until.passed() && hash(page_key) == session.page_key)
     }
 }
 

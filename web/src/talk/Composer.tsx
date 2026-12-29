@@ -16,6 +16,7 @@ import { Act, When } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useSending, useUnsure, VoiceContext, type Change } from "../ui/use.ts";
 import { tooLong } from "../ui/words.ts";
+import { sentAway, startOf, toldOf } from "./sent.ts";
 import { isWaiting } from "./steps.ts";
 import type { Line, Partner } from "./Conversation.tsx";
 import { useWays } from "./Ways.tsx";
@@ -52,21 +53,6 @@ export function useWritten(key: string): Written {
   const [text = "", set] = useDraft<string>(key);
   const [told, tell] = useDraft<Told>(toldOf(key));
   return { key, text, set, told, tell };
-}
-
-/** What the owner chose for a new task beside their words. */
-export const startOf = (key: string) => `${key} start`;
-const toldOf = (key: string) => `${key} sent`;
-
-/**
- * What a tap sent is no longer the owner's to send. Another window can have written something else in the same place since, or
- * before, and that stays. `tap` holds what is known of the tap, with the `start` of then.
- */
-export function sentAway(host: ReturnType<typeof useHost>, key: string, tap: string, text = ""): void {
-  const start = host.draft<{ start?: unknown }>(tap)?.start;
-  if ((host.draft<string>(key) ?? "").trim() === text) host.setDraft(key, undefined);
-  if (JSON.stringify(host.draft(startOf(key))) === JSON.stringify(start)) host.setDraft(startOf(key), undefined);
-  host.setDraft(tap, undefined);
 }
 
 /** What the owner wants of the Lead of whichever project they pick. `open` is the tap that nobody knows the end of, and to which project it went. */

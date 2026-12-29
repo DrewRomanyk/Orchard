@@ -3,7 +3,8 @@ import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Agent, BeginWithLead, Begun, LeadMessage, Project } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { DRAFT_GONE, DraftChip, Composer, Field as Words, isWhatWasSent, Known, Note, notesOf, ROUND, SEND, sentAway, startOf, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
+import { DRAFT_GONE, DraftChip, Composer, Field as Words, isWhatWasSent, Known, Note, notesOf, ROUND, SEND, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
+import { letGo, sentAway, startOf, tappedOf } from "../talk/sent.ts";
 import { isWaiting } from "../talk/steps.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
@@ -53,7 +54,6 @@ type Changes = { [K in keyof Start]?: Start[K] | undefined };
  */
 interface Tapped { requestId: string; body: Omit<BeginWithLead, "requestId">; newest: number; start?: Start | undefined }
 
-const tappedOf = (key: string) => `${key} begun`;
 const sentFrom = (key: string) => `${paths.beginnings} ${key}`;
 
 /** Where such a tap went, if nobody knows its end: a project's ID, or "new". Until then these words go nowhere else. */
@@ -79,18 +79,6 @@ export function moveWords(host: ReturnType<typeof useHost>, from: string, to: st
 export function addWords(host: ReturnType<typeof useHost>, to: string, words: string): void {
   const there = host.draft<string>(to) ?? "";
   if (words.trim() && !there.includes(words.trim())) host.setDraft(to, there.trim() ? `${there.trimEnd()}\n\n${words}` : words);
-}
-
-/**
- * Lets go of a tap without knowing its end. The folder of a new project stays the one that was sent: if it was made after all,
- * the next tap is refused, and does not make a second one beside it.
- */
-function letGo(host: ReturnType<typeof useHost>, key: string): void {
-  const tapped = host.draft<Tapped>(tappedOf(key));
-  const project = tapped?.body.project;
-  // What another window chose for something else stays.
-  if (project && JSON.stringify(host.draft(startOf(key))) === JSON.stringify(tapped.start)) host.setDraft(startOf(key), { ...host.draft<Start>(startOf(key)), name: project.name, folder: project.folder });
-  host.setDraft(tappedOf(key), undefined);
 }
 
 interface Goes {
@@ -137,7 +125,6 @@ const Also = ({ project, talk }: { project: Project["id"]; talk: LeadMessage[] }
   <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands in <a className="text-primary" href={href(["projects", project], { panel: leadPanel(project) })}>its thread</a>.</p>;
 
 function HasLead({ project, label, without, written, quiet = false, next, back, tools, id = WISH, thread, draft, initiative }: Goes & { project: Project }) {
-  const host = useHost();
   const change = useChange(undefined, true);
   const accounts = useAccounts().value;
   const said = useRead(paths.read.leadTalk(project.id));
