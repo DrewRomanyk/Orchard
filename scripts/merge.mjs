@@ -29,14 +29,14 @@ import { fileURLToPath } from "node:url";
 import { CHANCE, overdue, putDown, readIssues } from "./chance-issues.mjs";
 import { AREAS, changesOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
-import { coveredBy, failedTests, HIDDEN, last, lastLinux, ofFailed, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, whyFailed } from "./what-ran.mjs";
+import { coveredBy, failedSoFar, failedTests, HIDDEN, last, lastLinux, ofFailed, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, whyFailed } from "./what-ran.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard");
 /** So long others may still merge while main is red. */
 const PATIENCE = 60;
 const MACS = "the Mac's part";
 /** What somebody reads who would otherwise let it run once more. */
-const HELPS = "What helps is a commit that has the repair, and not another run of this one.";
+const HELPS = "What helps is a new commit with the repair, and not another run of this one.";
 const short = sha => sha.slice(0, 7);
 
 class Refused extends Error {}
@@ -61,8 +61,14 @@ function again(what, more = 2) {
 /** What a branch is at GitHub now, which its pull request sometimes learns later. */
 const headOf = branch => again(() => remote("ls-remote", "origin", `refs/heads/${branch}`)).split("\t")[0];
 const fetch = (...shas) => again(() => remote("fetch", "--quiet", "origin", `+refs/heads/${TRUNK}:refs/remotes/${ORIGINS}`, ...shas));
-/** All that was ever said of a commit, the newest first. */
-const statusesOf = commit => JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/statuses?per_page=100`)));
+/** All that was ever said of a commit, the newest first. GitHub gives a hundred at once, and a no may stand behind them. */
+function statusesOf(commit) {
+  for (let all = [], page = 1; ; page++) {
+    const some = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/statuses?per_page=100&page=${page}`)));
+    all.push(...some);
+    if (some.length < 100) return all;
+  }
+}
 
 /** The tree of both together, or the files that conflict. */
 function joined(one, other) {
@@ -156,9 +162,7 @@ function macOf(statuses) {
 function macsLast(number, head) {
   for (const at of onlyMerged(head)) {
     if (at !== head && !hasAllItHad(number)) return undefined;
-    const all = statusesOf(at), found = macOf(all);
-    // There may be more than GitHub gives at once, and a no among them.
-    if (all.length >= 100 && found?.state !== "failure") return undefined;
+    const found = macOf(statusesOf(at));
     if (found) return { ...found, at };
   }
 }
@@ -221,15 +225,17 @@ function merge(number, flag, how) {
   const review = its.findLast(one => isBefore(one.commit, head) && isOnlyMerged(one.commit, head));
   if (!review) refuse(`The last ${wanted} of #${number} read ${short(its.at(-1).commit)}, and more than ${TRUNK} came after that. Somebody has to read ${short(head)}.`);
   if (!/^[ *_`]*Strict[*_`]*:[*_` ]*\w/im.test(review.body)) refuse(`The review of #${number} by ${review.by} has no line "Strict: no" or "Strict: data, rights, start", so nobody answered whether it alters what may start, who may do what or how data is kept.`);
-  const mac = areas.includes("start") ? macsLast(number, head) : undefined;
-  if (areas.includes("start") && !(mac?.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac ? `the Mac's part did not pass at ${short(mac.at)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}. ${mac?.state === "failure" ? HELPS : `On a Mac: node scripts/merge.mjs mac ${number}`}`);
+  // Not every change needs the Mac's part, but none merges with a red one.
+  const mac = macsLast(number, head);
+  if (mac?.state === "failure") refuse(`#${number} is red on a Mac, because the Mac's part did not pass at ${short(mac.at)}: ${mac.description}. ${HELPS}`);
+  if (areas.includes("start") && !(mac?.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac ? `the Mac's part did not pass at ${short(mac.at)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}. On a Mac: node scripts/merge.mjs mac ${number}`);
 
   const red = redTrunk(), isLate = red?.minutes > PATIENCE;
   if (red && !how && isLate) refuse(`${sayRed(red)}. After ${PATIENCE} only a repair merges. If this is one: merge ${number} --repairs "<how>"`);
   if (red && how && !isBefore(red.at, head)) refuse(`#${number} does not contain ${short(red.at)}, where ${TRUNK} became red, so its check says nothing about that. Take in ${TRUNK}.`);
 
   const since = git("rev-list", "--count", "--no-merges", `${head}..${ORIGINS}`);
-  console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${mac && mac.at !== head ? ` The Mac's part passed at ${short(mac.at)}, and only ${TRUNK} came after that.` : ""}${since === "0" ? "" : ` ${TRUNK} got ${since} commits meanwhile, which nobody tested together with this.`}${red ? `\n${sayRed(red)}` : ""}`);
+  console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${mac?.state === "success" && mac.at !== head ? ` The Mac's part passed at ${short(mac.at)}, and only ${TRUNK} came after that.` : ""}${since === "0" ? "" : ` ${TRUNK} got ${since} commits meanwhile, which nobody tested together with this.`}${red ? `\n${sayRed(red)}` : ""}`);
   if (red && how) gh("pr", "comment", number, "--body", `${sayRed(red)}. This merges all the same, because it repairs that, says whoever merges: ${how}`);
   gh("pr", "merge", number, "--merge", "--match-head-commit", head);
   if (look().state !== "MERGED") refuse(`GitHub took the order, but #${number} is not merged yet. Look there.`);
@@ -260,12 +266,25 @@ function status() {
 const HANDED_ON = ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "DEVELOPER_DIR", "SDKROOT", "CARGO_HOME", "RUSTUP_HOME",
   "MISE_CACHE_DIR", "MISE_CONFIG_DIR", "MISE_DATA_DIR", "MISE_STATE_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "CARGO_BUILD_JOBS", "RUST_TEST_THREADS"];
 /** No step of a check ends with this. */
-const CHANGED = 78;
-/** Whether a full disk broke these steps. Some tests play one and say the same, so there has to be no room now either. */
-const isDiskFull = (steps, folder) => steps.some(one => /No space left on device|\bENOSPC\b|database or disk is full/.test(ofFailed(one.said))) && ((disk) => disk.bavail * disk.bsize)(statfsSync(folder)) < 2 ** 30;
-/** The names of the tests that failed, or of a step that names none, as many as a status has room for. */
+const CHANGED = 78, MOVED = 79;
+/** What breaks a step without a word about the commit. Some tests play a full disk and say the same, so there has to be no room now either. */
+const NO_ROOM = /No space left on device|\bENOSPC\b|database or disk is full/, NO_NETWORK = /Could not resolve host|failed to download|spurious network error|error sending request|\b(ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ERR_PNPM_\w*FETCH\w*)\b/;
+const hasRoom = folder => (disk => disk.bavail * disk.bsize)(statfsSync(folder)) >= 2 ** 30;
+/**
+ * What failed by the time that this was written, or why nothing did and the run only broke. `why` says what cut the run, if anything did.
+ * A test that failed by its name counts whatever cut the run later. Of a step without one nobody knows then.
+ */
+function whatFailed(log, folder, why) {
+  const { steps, first } = failedSoFar(log), isFull = !hasRoom(folder), isNamed = one => failedTests(one.said).length > 0;
+  const broke = one => isFull && NO_ROOM.test(ofFailed(one.said)) ? "the disk was full" : isNamed(one) ? undefined : why ?? (NO_NETWORK.test(one.said) ? "something did not arrive over the network" : undefined);
+  const bad = steps.filter(one => !broke(one));
+  if (bad.length === 0 && first && steps.length === 0) return { bad: [{ name: first, said: "" }] };
+  return { bad, why: steps.map(broke).find(Boolean) ?? why };
+}
+/** The names of the tests that failed, or of a step that names none, as many as a status has room for. Everybody can read it, so no path of a computer stands there. */
 function sayFailed(steps) {
-  const names = [...new Set(steps.flatMap(({ name, said }) => failedTests(said).length > 0 ? failedTests(said) : [name]))];
+  const isOfAComputer = name => name.includes(homedir()) || /(^|[\s"'(])(~|file:)?\/\w/.test(name);
+  const names = [...new Set(steps.flatMap(({ name, said }) => failedTests(said).length > 0 ? failedTests(said).map(test => isOfAComputer(test) ? name : test) : [name]))];
   const some = (count) => `Failed: ${names.slice(0, count).join(", ")}${count < names.length ? ` and ${names.length - count} more` : ""}`;
   const fits = names.map((_, at) => some(names.length - at)).find(text => text.length < 140);
   return fits ?? `Failed: ${names[0].slice(0, 100)}…${names.length > 1 ? ` and ${names.length - 1} more` : ""}`;
@@ -285,14 +304,15 @@ async function mac(given) {
   say("pending", "The Mac's part runs, or waits for its turn");
   writeFileSync(log, "");
   const child = spawn("lockf", ["-k", join(cache, "heavy.lock"), "sh", "-c", `{ [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- node scripts/check.mjs --mac --verbose; } >> "$ORCHARD_MAC_LOG" 2>&1; code=$?
-    [ "$(git rev-parse HEAD)" = ${commit} ] && [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; exit $code`], {
+    [ "$(git rev-parse HEAD)" = ${commit} ] || exit ${MOVED}; [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; exit $code`], {
     cwd: folder, detached: true, stdio: ["ignore", "inherit", "inherit"],
     env: { ...Object.fromEntries(HANDED_ON.filter(name => name in process.env).map(name => [name, process.env[name]])), CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_MAC_LOG: log, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright") },
   });
   // The lock, the shell and the check are one group.
-  let isStopped = false;
+  let stopped;
   for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, () => {
-    isStopped = true;
+    // What the signal itself breaks is no failure.
+    stopped ??= readFileSync(log, "utf8");
     process.kill(-child.pid, name);
   });
   const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
@@ -300,18 +320,17 @@ async function mac(given) {
     say("error", `No result: ${why}`);
     refuse(`No result: ${why}. It may run again at the same commit.${more && `\n${more}`}`);
   };
-  if (isStopped) none("somebody stopped it");
-  if (code === CHANGED) none(`somebody changed files in ${folder.replace(homedir(), "~")}`);
-  const said = readFileSync(log, "utf8"), { steps, ran, passed, failed, skipped, minutes } = read(said), wrong = steps.filter(one => one.is !== "pass");
-  if (code === 0 && ran === MACS && passed > 0 && failed === 0 && wrong.length === 0) {
+  // What ran there can be of another commit.
+  if (code === MOVED) none(`somebody took ${folder.replace(homedir(), "~")} to another commit`);
+  const said = stopped ?? readFileSync(log, "utf8"), { steps, ran, passed, failed, skipped, minutes } = read(said);
+  const cut = stopped !== undefined ? "somebody stopped it" : code === CHANGED ? `somebody changed files in ${folder.replace(homedir(), "~")}` : code > 128 ? `a signal ended it with ${code}` : undefined;
+  if (!cut && code === 0 && ran === MACS && passed > 0 && failed === 0 && steps.every(one => one.is === "pass")) {
     const says = `Passed ${MACS}: ${passed} tests, ${skipped} skipped, in ${minutes} min`;
     say("success", says);
     return console.log(says);
   }
-  // Without the lock, the packages or a disk nothing was tried, and nothing failed either.
-  const bad = wrong.filter(one => ["FAIL", "once"].includes(one.is));
-  if (isDiskFull(bad, folder)) none("the disk was full");
-  if (bad.length === 0 && failed === 0) none(`it ended with ${code}, and no step says why`, last(said));
+  const { bad, why } = whatFailed(said, folder, cut);
+  if (bad.length === 0 && (failed === 0 || why)) none(why ?? `it ended with ${code}, and no step says why`, last(said));
   for (const one of bad) console.log(`== ${one.name}\n${whyFailed(one.said).text}\n`);
   const says = bad.length > 0 ? sayFailed(bad) : `Failed: ${failed} of its tests, and no step says which`;
   say("failure", says);

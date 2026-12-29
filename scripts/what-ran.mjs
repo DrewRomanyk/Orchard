@@ -45,6 +45,15 @@ export function read(log) {
   return { steps, ran, minutes: Math.max(1, Math.round((took ?? 0) / 60)), passed: sum("passed"), failed: sum("failed", steps.filter(one => one.is !== "once")), once: sum("failed", steps.filter(one => one.is === "once")), verdict: judged < 0 ? "" : log.slice(judged + 1, at).trimEnd(), skipped: sum("skipped"), leftOut: leftOut.trimEnd() };
 }
 
+/** The steps that had failed when an output ended, also if the check was cut before its table, and the test that it had named by then. */
+export function failedSoFar(log) {
+  const steps = [...log.matchAll(/^(FAIL|once) (.{8,9}) {2}(\S.*)$/gm)].map(([line, , , name]) => {
+    const from = log.indexOf(`\n== ${name}: `), to = log.indexOf(`\n${line}\n`, from);
+    return { name, said: from < 0 || to < 0 ? "" : log.slice(from + 1, to) };
+  }).filter((one, at, all) => all.findIndex(other => other.name === one.name) === at);
+  return { steps, first: /^So far: .+ failed, first with (.+)\. The rest still runs\.$/m.exec(log)?.[1] };
+}
+
 /** The tests in the output of cargo, node, playwright and unittest. */
 function count(said) {
   const sum = (...patterns) => patterns.flatMap(pattern => [...said.matchAll(pattern)]).reduce((all, [, number]) => all + Number(number), 0);
