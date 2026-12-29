@@ -537,6 +537,10 @@ async fn a_repair_is_reviewed_again_before_the_task_is_done() -> Result<()> {
     let seen = work.view().await?.change_reviews;
     assert_eq!(seen.len(), 1);
     assert_eq!((&seen[0].result, &*seen[0].commit), (&clear, "c2"));
+    // A page that still shows the first one can compare with what that one looked at.
+    let store = &work.desk.store;
+    assert!(store.was_reviewed("home", &work.task, "c1").await?);
+    assert!(!store.was_reviewed("home", &work.task, "base").await?);
     // From an old page nobody sends what the first one found.
     let one = [chosen(1, FindingChoice::Follow, "")];
     let late = work.sends(tap(), &second, &review, &one).await?;

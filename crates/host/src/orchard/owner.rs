@@ -1206,9 +1206,11 @@ impl OwnerDesk for Orchard {
             Some(since) => {
                 let all = task.summary.phases.iter().filter(|one| one.id == phase);
                 let mut tries = all.flat_map(|one| &one.tries.all);
-                // From the commit of a review the page finds where the lines are now that it named.
+                // From the commit of a review the page finds where the lines are now that it named. It can
+                // still show one that has been followed by another since.
+                let (store, id) = (&self.store, &task.summary.id);
                 let known = tries.any(|one| one.from == since && one.to.as_deref() == Some(of))
-                    || (task.change_reviews.iter()).any(|one| one.commit == since);
+                    || store.was_reviewed(SPACE, id, since).await?;
                 known
                     .then(|| since.to_owned())
                     .ok_or_else(|| nothing_here("try"))?
