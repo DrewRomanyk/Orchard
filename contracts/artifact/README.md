@@ -49,7 +49,7 @@ Orchard starts it for one question, writes [one JSON line](question.schema.json)
 
 An action with `"asksBefore": true` keeps standard input open for **one more line**, only for `act`. Read the first line without waiting for the end of input. Finish all slow reads first. If the reading names a stable account ID in `data.account`, Orchard passes it back in `account`. Compare it with the account making this request and keep the same token throughout. The pull request kind uses GitHub’s viewer ID. If the account changed, report `{"accountChanged":"reason"}` before asking. A rule can then start over with a new look. An ordinary refusal counts for that version.
 
-Immediately before the first write, print `{"mayI":true}` on a line of its own and wait for [the answer](permission.schema.json). Only `{"yes":true}` lets it go ahead. On `{"no":"reason"}`, closed input, timeout or an invalid answer, send nothing and report `refused`. The answer can take over a minute while the database of Orchard is busy, so do not give up before 90 seconds. A program can refuse earlier. Only one short question may come between the yes and the write: whether somebody [holds a merge](#a-merge) at its source, if that source cannot compare it. If so, report `refused`. Success requires the question even if the work was already done. Other actions still get end of input after the first line.
+Immediately before the first write, print `{"mayI":true}` on a line of its own and wait for [the answer](permission.schema.json). Only `{"yes":true}` lets it go ahead. On `{"no":"reason"}`, closed input, timeout or an invalid answer, send nothing and report `refused`. The answer can take over a minute while the database of Orchard is busy, so do not give up before 90 seconds. A program can refuse earlier. Only one short question may come between the yes and the write: whether somebody [holds a merge](#a-merge) at its source and whether it is still this version, if that source cannot compare them. If it is on hold or another version, report `refused`. Success requires the question even if the work was already done. Other actions still get end of input after the first line.
 
 For a rule, Orchard checks again and saves the operation and decision time together before answering yes. A pause, a stop of Orchard or a fault of its own before that point consumes no try. After that point a lost answer can mean the action happened, so Orchard checks its outcome. A tap is already recorded and still counts during a project pause. Updating a kind requires the usual agreement to the files and the rules that depend on them.
 
@@ -200,10 +200,11 @@ Some things take the work of somebody in, and nobody can take that back. With `m
 ```
 
 - **`hold` names a `yes_no` field.** While it is `true`, nothing merges, also no tap of the owner. **`null` or no value is no "no":** say it in each reading, or nothing merges either. `heldBy` names a text field with what holds it and who set that. Orchard shows it as words of others.
-- **The program asks its source for a hold once more as the last thing before it merges,** and refuses if there is one or if it cannot tell. `"merges": true` in `act` says that this one merges. Another action can too, such as a comment that a bot waits for.
-- The conditions of `checked` and `reviewed` have to be about exactly the version of the reading, so their fields are `perVersion`. An older approval counts for nothing. All of `unopposed`, `checked` and `reviewed` have to hold before anything merges by itself. If those of `noChecks` hold, the checks that Orchard ran on this version count, and its own reviews always do.
+- **Every action of such a kind has [`asksBefore`](#the-program),** because the owner can set a hold in the last moment and can turn any action into one that merges.
+- **The program asks its source for a hold and for the version once more as the last thing before it merges,** and refuses if there is a hold, if it cannot tell, or if it is another version. `"merges": true` in `act` says that this one merges. Another action can too, such as a comment that a bot waits for.
+- The conditions of `checked`, `noChecks` and `reviewed` have to be about exactly the version of the reading, so Orchard takes only fields with `perVersion` there. An older approval counts for nothing. `unopposed` needs a condition too, because otherwise nobody can tell whether somebody is against it. All of `unopposed`, `checked` and `reviewed` have to hold before anything merges by itself. If those of `noChecks` hold, the checks that Orchard ran on this version count, and its own reviews always do.
 - If one of `underWay` holds, the source goes on without Orchard, and the page says that a hold there stops nothing.
-- Which actions merge is what [021](../../docs/decisions/021-needs-a-person.md#what-counts-as-a-merge-and-as-a-flag) says. Without `merge`, one of them happens by itself only for a version that Orchard sent, checked and reviewed. A hold of the owner in Orchard works for every kind.
+- Which actions merge is what [021](../../docs/decisions/021-needs-a-person.md#what-counts-as-a-merge-and-as-a-flag) says. Without `merge`, one of them happens by itself only for a version that Orchard sent, checked and reviewed. A hold of the owner in Orchard works for every kind. Without `asksBefore` it counts only until the program starts.
 
 ## Whether it contains a change
 
@@ -258,6 +259,7 @@ A flag, a traffic split or an audience can give something to a part of the peopl
 - **`off` needs nothing that anybody would have to look up first,** because it is for the moment in which something is wrong.
 - If `set` has more inputs, whoever uses it has to say them once. Give such an input `startsWith` with the field that shows it, then Orchard notices when somebody changed it.
 - Both actions do it at once. One that only [asks for it](#an-action-whose-outcome-comes-later) says nothing about when.
+- **Neither may count as a merge.** A schedule asks nobody whether somebody [holds it](#a-merge).
 - Orchard uses it for [a flag that opens by a schedule](../rollout/README.md). The kind never hears of a schedule.
 
 ## News for a task

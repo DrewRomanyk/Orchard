@@ -24,6 +24,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     contained,
     drafted::drafted,
+    holds::merges,
     needs_person::{self, About, NeedsPerson},
     tasks::project_of,
     values::{from_json, json, new_id},
@@ -1118,7 +1119,7 @@ async fn last_move(
     row.map(read).transpose()
 }
 
-const COLUMNS: &str = "SELECT r.*, t.project, a.title,
+const COLUMNS: &str = "SELECT r.*, t.project, a.title, a.kind,
         (SELECT max(m.number) FROM rollout_moves m WHERE m.space=r.space AND m.rollout=r.id) AS moved
     FROM rollouts r
     JOIN tasks t ON t.space=r.space AND t.id=r.task
@@ -1767,7 +1768,12 @@ async fn begin_move(
     };
     let id = new_id(tx, "x").await?;
     let runs = looked.kind.acts.get(action).map(|act| &act.runs);
-    let sent = (looked.words)(action, &given, &there.version);
+    // Nobody asks here for a hold, or for checks and reviews. A kind cannot have such a step, but what the
+    // owner changed about its action can make it one.
+    let sent = match merges((row.try_get("kind")?, looked.kind), action, &given) {
+        true => Err("This step counts as a merge, and no schedule merges anything.".into()),
+        false => (looked.words)(action, &given, &there.version),
+    };
     // It counts as a try that went wrong, so it comes again with a pause and does not go on for ever.
     let (input, words, refused) = match sent {
         Ok((input, words)) => (input, Some(words), None),

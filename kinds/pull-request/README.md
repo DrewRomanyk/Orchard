@@ -45,11 +45,11 @@ Without a sign-in that it can reach, the kind opens no pull request either. In t
 
 ## On hold
 
-**The setting `hold_labels` has the words that count,** with commas between them. The owner can have others for a repository. A label holds if one of them stands in it as whole words side by side, whatever the case and the signs: `do not merge` finds `Do-Not-Merge` and `DoNotMerge`, and `hold` finds `status: on-hold` and no `threshold`. An entry without a letter, such as `🛑`, holds as it stands. A dash alone means that no label holds.
+**The setting `hold_labels` has the words that count,** with commas between them. The owner can have others for a repository. A label holds if one of them stands in it as whole words side by side, whatever the case and the signs: `do not merge` finds `Do-Not-Merge`, `DoNotMerge` and `donotmerge`, and `hold` finds `status: on-hold` and no `threshold`. `onhold` is one word, so `on hold` is an entry of its own. An entry without a letter, such as `🛑`, holds as it stands. A dash alone means that no label holds.
 
 - Who set it is in the last hundred `LabeledEvent` of the timeline. If it is older, the words say that GitHub does not say it.
 - **If GitHub shows only a part of the labels, and none of those holds, it is unknown.** Orchard then merges nothing.
-- `act.mjs` reads the labels once more as the last thing before a merge, also before it puts one in the merge queue and before a comment that Orchard calls a merge, such as `/merge` for a bot. A label that comes later than that is not seen, and in the queue GitHub goes on without Orchard.
+- `act.mjs` reads the labels and the newest commit once more as the last thing before a merge, also before it puts one in the merge queue and before a comment that Orchard calls a merge, such as `/merge` for a bot. If the commit is another one, nothing goes out. A label that comes later than that is not seen, and in the queue GitHub goes on without Orchard. GitHub compares the commit of a merge once more, but not of a comment.
 
 ## One check by its name
 

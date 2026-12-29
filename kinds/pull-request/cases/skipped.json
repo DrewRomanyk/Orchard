@@ -2,7 +2,7 @@
   "why": "A skipped or neutral check did not succeed, although GitHub lets it count for one that has to pass",
   "steps": [
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -205,7 +205,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -408,7 +408,7 @@
       "events": ["checks_passed"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -588,7 +588,7 @@
       "events": ["checks_passed_some_skipped"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",

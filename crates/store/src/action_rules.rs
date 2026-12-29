@@ -852,7 +852,7 @@ impl Store {
             let checked = allowed(tx, space, wanted, now).await?;
             if let Err(Not {
                 instead: Some(instead),
-                ..
+                why,
             }) = &checked
                 && what.draft.is_none()
                 && (&instead.version, &instead.input) == (&plan.version, &plan.given)
@@ -867,7 +867,10 @@ impl Store {
                     now,
                 )
                 .await?;
-                return Ok(Err("This waits for you now."));
+                return Ok(Err(match why {
+                    NotNow::NeedsPerson(_) => "You chose that this needs a person here.",
+                    _ => "This waits for you now.",
+                }));
             }
             let reason = match checked.map_err(|not| not.why) {
                 Ok((rule, there, given))

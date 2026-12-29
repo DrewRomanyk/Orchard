@@ -15,7 +15,7 @@
           "text": "With soup.",
           "draft": true
         },
-        "operation": "op-1", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+        "operation": "op-1", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -69,7 +69,7 @@
           "text": "With soup.",
           "draft": false
         },
-        "operation": "op-1", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+        "operation": "op-1", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -120,7 +120,7 @@
           "text": "With soup.",
           "draft": true
         },
-        "operation": "op-1", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+        "operation": "op-1", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -166,7 +166,7 @@
           "text": "With soup.",
           "draft": true
         },
-        "operation": "op-1", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+        "operation": "op-1", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "answers": [
         {
@@ -188,7 +188,7 @@
           "text": "With soup.",
           "draft": true
         },
-        "operation": "op-1", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+        "operation": "op-1", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "answers": [
         {
@@ -210,7 +210,7 @@
           "text": "With soup.",
           "draft": true
         },
-        "operation": "op-1", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+        "operation": "op-1", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -256,7 +256,7 @@
           "text": "With soup.",
           "draft": true
         },
-        "operation": "op-1", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+        "operation": "op-1", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {

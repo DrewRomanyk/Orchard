@@ -7,7 +7,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "comment",
         "input": { "text": "Thank you!\n\nThe order is fine." },
-        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -54,7 +54,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "comment",
         "input": { "text": "Thank you!\n\nThe order is fine." },
-        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -94,7 +94,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "comment",
         "input": { "text": "Thank you!\n\nThe order is fine." },
-        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -141,7 +141,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "comment",
         "input": { "text": "Thank you!\n\nThe order is fine." },
-        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -188,7 +188,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "comment",
         "input": { "text": "Thank you!\n\nThe order is fine." },
-        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {
@@ -237,7 +237,7 @@
         "artifact": { "id": "github.com/PR_kwDOAAAB2s4AAAAM", "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1" },
         "action": "comment",
         "input": { "text": "Thank you!\n\nThe order is fine." },
-        "operation": "op-7", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" }
+        "operation": "op-7", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" }
       },
       "outside": [
         {

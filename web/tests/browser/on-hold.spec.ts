@@ -34,8 +34,11 @@ test("the owner holds a merge with one tap, sees who did, and takes it away agai
   await expect(merges(page)).toHaveCount(0);
   expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/artifacts/art-pull/hold" });
   await menu(page).click();
+  // Before it is there it lacks the item too, and Escape would close the panel behind it.
+  await expect(page.locator("[role=menu]:focus, [role=menu] :focus")).toHaveCount(1);
   await expect(page.getByRole("menuitem", { name: "Hold the merge" })).toHaveCount(0);
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
   await audit(page);
 
   await expect(held(page)).toContainText("Taking it away merges nothing.");

@@ -2,7 +2,7 @@
   "why": "Everything that happens to a pull request is news, once",
   "steps": [
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -192,7 +192,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -382,7 +382,7 @@
       "events": []
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -592,7 +592,7 @@
       "events": ["checks_failed", "comment_written"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -802,7 +802,7 @@
       "events": ["new_commits", "checks_failed"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -1012,7 +1012,7 @@
       "events": ["checks_passed", "ready_for_review", "description_edited"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -1311,7 +1311,7 @@
       "events": ["changes_wanted", "review_written", "line_comment_written", "labels_changed"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -1614,7 +1614,7 @@
       "events": ["conflicts_found", "fell_behind", "base_changed"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -1937,7 +1937,7 @@
       "events": ["review_written", "approved", "reviews_enough", "all_resolved", "ready_to_merge", "auto_merge_on"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -2260,7 +2260,7 @@
       "events": ["queued"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -2572,7 +2572,7 @@
       "events": ["left_queue", "closed"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",
@@ -2895,7 +2895,7 @@
       "events": ["reopened"]
     },
     {
-      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, do not merge, don't merge, dnm" } }] },
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM", "settings": { "hold_labels": "hold, on hold, do not merge, don't merge, dnm" } }] },
       "outside": [
         {
           "method": "POST",

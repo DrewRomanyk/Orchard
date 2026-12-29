@@ -2921,7 +2921,10 @@ export type MergeHold = {
   underWay: boolean,
   /** The owner set it in Orchard. */
   own?: OwnHold,
-  /** What holds it where it is and who set that, in words of others. Empty if its kind does not say. */
+  /**
+   * What holds it where it is and who set that, in words of others, or which other artifact in
+   * Orchard knows of a hold on the same change. Empty if its kind does not say.
+   */
   there?: string,
 };
 

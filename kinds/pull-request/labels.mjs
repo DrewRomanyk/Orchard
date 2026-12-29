@@ -6,10 +6,12 @@ export const LABELS = `labels(first: 100) { totalCount nodes { name } }
 
 /** `Do-Not-Merge`, `do_not_merge` and `DoNotMerge` are the same words. */
 const words = (text) => text.replace(/['’]/g, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-/** Only whole words that stand side by side, so `threshold` is no hold. */
+/** Only whole words that stand side by side, so `threshold` is no hold. Nobody has to part them, as in `donotmerge`. */
 const says = (label, wanted) => {
-  const all = words(wanted).join(" ");
-  return all ? ` ${words(label).join(" ")} `.includes(` ${all} `) : label.includes(wanted);
+  const all = words(wanted).join("");
+  if (!all) return label.includes(wanted);
+  const shown = words(label);
+  return shown.some((_, from) => shown.some((_, to) => shown.slice(from, to + 1).join("") === all));
 };
 
 /** `on` is null if GitHub does not show every label. That is never a "no". */

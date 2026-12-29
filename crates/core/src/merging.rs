@@ -11,7 +11,7 @@ pub struct MergeOf {
     pub held_by: String,
     /// If one of them holds, its source merges it by itself. No hold of Orchard stops that.
     pub under_way: Vec<Condition>,
-    /// Without all of them somebody still speaks against it.
+    /// Without all of them somebody still speaks against it, and without any nobody can tell.
     pub unopposed: Vec<Condition>,
     /// Exactly this version was checked there, and that ended well.
     pub checked: Vec<Condition>,
@@ -24,8 +24,10 @@ pub struct MergeOf {
 /// What Orchard itself knows about exactly this version.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InOrchard {
-    /// The owner holds it.
+    /// The owner holds it, or something else that knows the same change says that somebody does.
     pub held: bool,
+    /// Something else that knows the same change cannot tell whether somebody holds it.
+    pub hold_unknown: bool,
     /// A reviewer found something, or the owner sent it back.
     pub opposed: bool,
     /// Every check of its project passed on it.
@@ -96,10 +98,10 @@ impl Merging {
             _ if here.held => return Self::Held,
             HeldThere::Yes => return Self::Held,
             HeldThere::Unknown => return Self::HoldUnknown,
+            _ if here.hold_unknown => return Self::HoldUnknown,
             HeldThere::No | HeldThere::NoSuch => {}
         }
-        let against = kind.is_some_and(|kind| !kind.unopposed.is_empty());
-        if here.opposed || against && !all(|kind| &kind.unopposed) {
+        if here.opposed || kind.is_some() && !all(|kind| &kind.unopposed) {
             return Self::Opposed;
         }
         let only_here = kind.is_none() || all(|kind| &kind.no_checks);
@@ -161,6 +163,7 @@ mod tests {
 
     const NOTHING: InOrchard = InOrchard {
         held: false,
+        hold_unknown: false,
         opposed: false,
         checked: false,
         reviewed: false,
@@ -168,6 +171,7 @@ mod tests {
     };
     const ALL: InOrchard = InOrchard {
         held: false,
+        hold_unknown: false,
         opposed: false,
         checked: true,
         reviewed: true,
@@ -200,6 +204,21 @@ mod tests {
         assert_eq!(of("approvals"), Merging::Unreviewed);
         let unread = Merging::of(Some(&kind()), &Values::new(), ALL);
         assert_eq!(unread, Merging::HoldUnknown);
+        // Another one that knows the same change cannot tell, and that this one sees no hold is no answer.
+        let other = InOrchard {
+            hold_unknown: true,
+            ..ALL
+        };
+        for kind in [Some(&kind()), None] {
+            assert_eq!(Merging::of(kind, &good(), other), Merging::HoldUnknown);
+        }
+        // A kind that cannot say whether anybody is against it.
+        let silent = MergeOf {
+            unopposed: vec![],
+            ..kind()
+        };
+        let silent = Merging::of(Some(&silent), &good(), ALL);
+        assert_eq!(silent, Merging::Opposed);
     }
 
     #[test]

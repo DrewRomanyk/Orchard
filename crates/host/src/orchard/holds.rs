@@ -7,7 +7,9 @@ use orchard_core::{
     artifact::Values,
     merging::{HeldThere, held_there},
 };
-use orchard_store::{self as store, ActionState, ActionView, ArtifactView, HoldView};
+use orchard_store::{
+    self as store, ActionState, ActionView, ArtifactView, HeldElsewhere, HoldView,
+};
 
 use super::{
     Orchard, Reply, SPACE,
@@ -28,7 +30,11 @@ fn read(there: &ArtifactView) -> Values {
 }
 
 /// Why nothing merges it now, also not by a tap.
-fn stops(own: Option<&HoldView>, known: &Known, there: &ArtifactView) -> Option<String> {
+fn stops(
+    (own, other): (Option<&HoldView>, Option<&HeldElsewhere>),
+    known: &Known,
+    there: &ArtifactView,
+) -> Option<String> {
     if let Some(own) = own {
         let at = moment(own.at);
         return Some(format!(
@@ -39,7 +45,14 @@ fn stops(own: Option<&HoldView>, known: &Known, there: &ArtifactView) -> Option<
     let now = read(there);
     let merge = known.kind.merge.as_ref();
     match held_there(merge, &now) {
-        HeldThere::NoSuch | HeldThere::No => None,
+        HeldThere::NoSuch | HeldThere::No => other.map(|other| match other.held {
+            true => format!("It is on hold: {}. {TAKE_AWAY}", said_by(other)),
+            false => format!(
+                "Nobody can tell now whether somebody holds this merge, so it waits. “{}” is the same change \
+                 in Orchard, and what it says about a hold is not known. Look at that one again.",
+                other.title
+            ),
+        }),
         HeldThere::Yes => Some(match holder(known, &now) {
             Some(by) => format!("It is on hold: {by}. {TAKE_AWAY}"),
             None => format!("Somebody put it on hold where it is. {TAKE_AWAY}"),
@@ -49,6 +62,13 @@ fn stops(own: Option<&HoldView>, known: &Known, there: &ArtifactView) -> Option<
                 .into(),
         ),
     }
+}
+
+fn said_by(other: &HeldElsewhere) -> String {
+    format!(
+        "“{}” is the same change in Orchard, and says that somebody holds it",
+        other.title
+    )
 }
 
 /// What holds it at its source, in words of others.
@@ -68,7 +88,8 @@ impl Orchard {
         there: &ArtifactView,
     ) -> Reply<Option<String>> {
         let own = self.store.hold(SPACE, &there.id).await?;
-        Ok(stops(own.as_ref(), known, there))
+        let other = self.store.held_elsewhere(SPACE, &there.id).await?;
+        Ok(stops((own.as_ref(), other.as_ref()), known, there))
     }
 
     /// Absent if nothing here can merge it, or if it is merged. And why its merges cannot be tapped now.
@@ -93,6 +114,7 @@ impl Orchard {
             });
             return Ok((only_own, None));
         };
+        let other = self.store.held_elsewhere(SPACE, &there.id).await?;
         let of_kind = known.of_kind(there);
         let kind = (&*known.kind.name, &of_kind);
         let now = read(there);
@@ -116,13 +138,15 @@ impl Orchard {
         let hold = MergeHold {
             there: match held_there(merge, &now) {
                 HeldThere::Yes => Some(holder(known, &now).unwrap_or_default()),
-                _ => None,
+                _ => other.as_ref().filter(|one| one.held).map(said_by),
             },
-            unknown: held_there(merge, &now) == HeldThere::Unknown,
+            unknown: held_there(merge, &now) == HeldThere::Unknown
+                || other.as_ref().is_some_and(|one| !one.held),
             under_way: asked || merge.is_some_and(|merge| merge.is_under_way(&now)),
             own: shown,
         };
-        Ok((Some(hold), stops(own.as_ref(), known, there)))
+        let why = stops((own.as_ref(), other.as_ref()), known, there);
+        Ok((Some(hold), why))
     }
 
     pub(super) async fn hold_by_owner(
@@ -149,8 +173,8 @@ impl Orchard {
         did(self.store.end_hold(tap, artifact, end.number).await?)?;
         self.changed();
         let all = self.all_kinds().await?;
-        // What came while it was held counts as held too, and only a look can tell. Without one the next
-        // look does that.
+        // What came while it was held counts as held too, and only a look from after the end can tell.
+        // Without one the next look does that.
         let _: Reply<()> = self.look_now(&all, artifact).await;
         self.rules_soon(artifact);
         self.show_artifact(&all, artifact).await

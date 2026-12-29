@@ -381,6 +381,7 @@ impl Store {
             return Ok(Kept::Late);
         }
         let before = Before {
+            look,
             number: before.try_get("reading")?,
             version: before.try_get("version")?,
             known: values(before.try_get("known")?)?,
@@ -486,6 +487,8 @@ type Since<'a> = ((&'a str, &'a str), &'a [Own]);
 /// What was known before a look.
 struct Before {
     row: SqliteRow,
+    /// The look that is kept now.
+    look: i64,
     number: i64,
     version: String,
     known: Values,
@@ -600,7 +603,7 @@ async fn keep_reading(
         first,
     };
     keep_drafted(tx, (space, id), read).await?;
-    read_hold(tx, (space, id), kind, &reading.fields).await?;
+    read_hold(tx, (space, id, before.look), kind, &reading.fields).await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;
