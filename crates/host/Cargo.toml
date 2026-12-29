@@ -89,6 +89,10 @@ name = "seven-steps"
 path = "../../journeys/seven-steps.rs"
 
 [[test]]
+name = "every-claude-start-asks"
+path = "../../journeys/every-claude-start-asks.rs"
+
+[[test]]
 name = "start-a-thread"
 path = "../../journeys/start-a-thread.rs"
 
@@ -123,6 +127,10 @@ path = "../../journeys/let-a-bot-merge.rs"
 [[test]]
 name = "make-a-kind-yours"
 path = "../../journeys/make-a-kind-yours.rs"
+
+[[test]]
+name = "interrupt-and-go-on"
+path = "../../journeys/interrupt-and-go-on.rs"
 
 [[test]]
 name = "kinds-that-come-along"
