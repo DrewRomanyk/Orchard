@@ -12,6 +12,7 @@ use orchard_core::{
     phase::{Blocker, Status},
     point::Stage,
     question::Kind,
+    review::Word,
 };
 use orchard_store::{
     AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, Designed, Ending, Finished,
@@ -52,15 +53,28 @@ impl Work {
     }
 
     async fn with(optional: &[Optional], advice: &[Advice]) -> Result<Self> {
+        let steps = [
+            ("Draft the design", true, false),
+            ("Implement", false, false),
+        ];
+        Self::of(&steps, optional, advice).await
+    }
+
+    /// Each step with whether it designs, and whether it reviews.
+    async fn of(
+        steps: &[(&str, bool, bool)],
+        optional: &[Optional],
+        advice: &[Advice],
+    ) -> Result<Self> {
         let desk = Desk::open().await?;
-        let step = |name, designs| NewPhase {
+        let step = |&(name, designs, review)| NewPhase {
             name,
             purpose: "",
             proof: "",
             read_only: designs,
-            review: false,
+            review,
             part_of: Some(if designs { "Design" } else { "Build" }),
-            shares_agent: designs,
+            shares_agent: designs && !review,
             designs,
             skills: &[],
         };
@@ -71,7 +85,7 @@ impl Work {
             design: BRIEF,
             workflow: "feature",
             snapshot: "{}",
-            phases: &[step("Draft the design", true), step("Implement", false)],
+            phases: &steps.iter().map(step).collect::<Vec<_>>(),
             initiative: None,
             optional,
             advice,
@@ -276,6 +290,15 @@ async fn nobody_builds_because_a_brief_was_accepted() -> Result<()> {
     let designs = work.begins(DESIGN).await?;
     assert_eq!(designs, no(NOT_APPROVED), "nobody accepted the brief");
     work.is_never_built().await?;
+    let designer = work.id(DESIGN).await?;
+    work.never(
+        &format!(
+            "INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
+            VALUES ('home','{designer}',1,'active',0,0)"
+        ),
+        "the brief of this task is not accepted",
+    )
+    .await;
 
     done(work.accepts(tap(), &[]).await?);
     assert_eq!(work.status(DESIGN).await?, Status::Ready);
@@ -727,6 +750,46 @@ async fn a_design_stays_with_the_brief_it_was_written_for() -> Result<()> {
     Ok(())
 }
 
+/// Somebody writes the next version while it is read, and others merge something before it is built.
+#[tokio::test]
+async fn a_review_is_about_one_version_and_building_begins_at_its_own_commit() -> Result<()> {
+    let steps = [
+        ("Draft the design", true, false),
+        ("Review the design", true, true),
+        ("Implement", false, false),
+    ];
+    let work = Work::of(&steps, &[], &[]).await?;
+    let store = &work.desk.store;
+    let raw = &work.desk.raw;
+    done(work.accepts(tap(), &[]).await?);
+    let designer = done(work.desk.start(&work.task, 0).await?);
+    work.designs(&designer, 1, "v1").await?;
+    work.hands_in(&designer).await?;
+    let reviewer = done(work.desk.start(&work.task, 1).await?);
+    done(store.revise_design(tap(), &work.task, "v2", 2).await?);
+    let clear = store.finish(&reviewer.worker, saving(0), "", &[], Some(Word::Clear));
+    assert!(matches!(clear.await?, Finished::Proposed(_)));
+    store.confirm_stopped(&reviewer.worker).await?;
+    let about: Vec<i64> = sqlx::query_scalar("SELECT revision FROM design_reviews")
+        .fetch_all(raw)
+        .await?;
+    assert_eq!(about, [2]);
+
+    done(work.approves(tap(), 3).await?);
+    let build = work.id(2).await?;
+    done(
+        store
+            .start(tap(), &build, "newer", &[], &[], order())
+            .await?,
+    );
+    let began: String = sqlx::query_scalar("SELECT task_began FROM phase_facts WHERE phase=?")
+        .bind(&build)
+        .fetch_one(raw)
+        .await?;
+    assert_eq!(began, "newer");
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_database_keeps_brief_design_and_task_apart() -> Result<()> {
     let work = Work::designed().await?;
@@ -748,6 +811,15 @@ async fn the_database_keeps_brief_design_and_task_apart() -> Result<()> {
         work.never(&change, "only an agent of its own task").await;
     }
 
+    // The brief has one yes, and no design is approved.
+    for (yes, designs) in [(2, 1), (1, 0)] {
+        let change = format!(
+            "INSERT INTO beforehand(space,task,at,by,account,publication,revision,plan,designs)
+            VALUES ('home','TASK',1,'drew','codex',{yes},1,0,{designs})"
+        );
+        work.never(&change, "without the yes that it comes with")
+            .await;
+    }
     sqlx::query(
         "INSERT INTO beforehand(space,task,at,by,account,publication,revision,plan,designs)
         VALUES ('home',?1,1,'drew','codex',1,1,0,1), ('home',?2,1,'drew','codex',1,1,0,0)",
