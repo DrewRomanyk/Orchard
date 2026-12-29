@@ -921,9 +921,12 @@ test("a guarding test that really failed closes trunk at once, and anything else
   assert.deepEqual([closes([page("quiet")]), closes(["FAIL  Format"])], [undefined, undefined]);
   for (const tests of [[page("loud")], ["failed  Rust: the tests  one-tap it_counts_once"], []]) assert.match(closes(tests), /Until that is over only a repair merges/);
   assert.match(closes([page("quiet")], 90), /After 60 only a repair merges/);
-  // A pass of the same computer at a later commit ends it, as for any other.
+  // A pass of the same computer at a later commit ends it, if its log says so of this very test.
   assert.match(closes([page("loud")]), /Until/);
-  whole(trunk({ "good.txt": "good\n" }), "success", "Passed the whole: 5 tests", TESTS);
+  const good = trunk({ "good.txt": "good\n" });
+  whole(good, "success", "Passed the whole: 5 tests", TESTS, { minutes: 4 });
+  assert.match(run("merge", "1").error, /"Linux" has not passed since/);
+  whole(good, "success", "Passed the whole: 5 tests", [...TESTS, page("loud").replace("failed", "passed")], { minutes: 3 });
   works("merge", "1");
 });
 
