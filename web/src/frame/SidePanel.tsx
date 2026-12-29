@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { Button } from "../components/button.tsx";
 import { Close, Narrow, Widen } from "../components/icons.tsx";
 import { Tabs, TabsContent } from "../components/tabs.tsx";
-import { arrive, closed, instead, isField, onTab, onTop, title } from "../ui/focus.ts";
+import { arrive, closed, drawn, fades, instead, isField, onTab, onTop, title } from "../ui/focus.ts";
 import { Title } from "../ui/parts.tsx";
 import { cameBack, closePanel, fillWithPanel, openerOf, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
@@ -133,9 +133,15 @@ export function SidePanel({ panel: { at, name, body, full, tabs }, walk, above }
 /** Whoever writes on the page beside it means that field, and what lies above everything closes first. One that is `full` gets smaller first. */
 function useEscape(box?: RefObject<HTMLElement | null>, full = false): void {
   useEffect(() => {
-    const press = (event: KeyboardEvent) => {
+    let waits = false;
+    const press = async (event: KeyboardEvent) => {
       const at = document.activeElement;
-      if (event.key !== "Escape" || event.isComposing || event.repeat || onTop() || isField(at) && box && !box.current?.contains(at)) return;
+      if (waits || event.key !== "Escape" || event.isComposing || event.repeat || onTop() || fades() || isField(at) && box && !box.current?.contains(at)) return;
+      waits = true;
+      // A tap opens a menu only in the next frame, and then the key was meant for that.
+      await drawn();
+      waits = false;
+      if (onTop()) return;
       if (full) fillWithPanel(false);
       else closePanel();
     };

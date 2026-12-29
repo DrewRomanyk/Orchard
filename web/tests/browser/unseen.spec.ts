@@ -1,3 +1,4 @@
+// Guards nothing
 import { audit, expect, sidebar, standing, step, test } from "./orchard.ts";
 
 const UNSEEN = /but Orchard cannot see it since \d/;

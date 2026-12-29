@@ -1,3 +1,4 @@
+// Guards tap: words that ask for changes start the same phase again
 import { dock, step } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
