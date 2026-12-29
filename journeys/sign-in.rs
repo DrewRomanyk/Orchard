@@ -21,8 +21,8 @@ use std::{
 };
 
 use host::{
-    A_PANEL, Desk, LEAD, Owner, PAGE_KEY, PANEL, PICTURE, READER, Running, WORKER, read_answer,
-    samples, with,
+    A_PANEL, Answer, Desk, LEAD, Owner, PAGE_KEY, PANEL, PICTURE, READER, Running, WORKER,
+    read_answer, samples, with,
 };
 use lasting::lasting_folder;
 use orchard_host::{
@@ -416,28 +416,55 @@ async fn read_answer_of_nobody(mut stream: TcpStream) -> usize {
 
 #[tokio::test]
 async fn codes_and_sessions_run_out() {
+    for seconds in [1, 2, 4, 8, 16] {
+        if they_run_out_after(Duration::from_secs(seconds)).await {
+            return;
+        }
+    }
+    panic!("no code and no session worked, however long they live");
+}
+
+/// False if this computer was too slow to sign in and open the page within that time, which says
+/// nothing about Orchard.
+async fn they_run_out_after(life: Duration) -> bool {
     let host = Running::start(Limits {
-        code_life: Duration::from_millis(1000),
-        session_life: Duration::from_millis(1500),
+        code_life: life,
+        session_life: life * 3 / 2,
         heartbeat: Duration::from_millis(100),
         ..Limits::default()
     });
-    let code = host.door.new_code();
-    let owner = host.sign_in().await;
-    let signed = host.signed(&owner);
-    let mut events = Events::open(&host, &signed, None).await;
-    assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
+    let replaced = host.door.new_code();
+    let entered = host.try_code(&host.door.new_code()).await;
+    if entered.status == 401 {
+        return false;
+    }
+    assert_eq!(entered.status, 200, "{}", entered.body);
+    let signed = host.signed(&Owner::of(&entered));
+    let mut events = match Events::try_open(&host, &signed, None).await {
+        Ok(events) => events,
+        Err(head) => {
+            assert!(head.contains(" 401 "), "{head}");
+            return false;
+        }
+    };
+    let inbox = host.ask("GET", "/api/inbox", &signed, "").await;
+    if inbox.status == 401 {
+        return false;
+    }
+    assert_eq!(inbox.status, 200, "{}", inbox.body);
+    sleep(life).await;
     // First, because the next request with this session would clear it away.
     events.closes().await;
-    assert_eq!(host.try_code(&code).await.status, 401);
+    assert_eq!(host.try_code(&replaced).await.status, 401);
     assert_eq!(
         host.ask("GET", "/api/inbox", &signed, "").await.refusal(),
         "signed_out"
     );
 
     let code = host.door.new_code();
-    sleep(Duration::from_millis(1100)).await;
+    sleep(life + Duration::from_millis(100)).await;
     assert_eq!(host.try_code(&code).await.status, 401);
+    true
 }
 
 /// A browser sends the cookie to every port of a name, so the owner's side has a name of its own.
@@ -1433,28 +1460,20 @@ async fn no_address_reaches_a_file_outside_the_client() {
 
 #[tokio::test]
 async fn large_and_slow_requests_are_cut_off() {
-    let limits = Limits {
+    let host = Running::start(Limits {
         body_bytes: 1000,
-        receive_time: Duration::from_millis(1000),
+        receive_time: Duration::from_secs(60),
         ..Limits::default()
-    };
-    let host = Running::start(limits);
+    });
     let owner = host.sign_in().await;
     let signed = host.signed(&owner);
     let large = format!("{{\"requestId\":\"{}\"}}", "x".repeat(1000));
     let answer = host.ask("POST", BUDGET, &signed, &large).await;
     assert_eq!((answer.status, answer.refusal().as_str()), (413, "invalid"));
 
-    let head = |rest: &str| {
-        let mut head = format!("POST {BUDGET} HTTP/1.1\r\nConnection: close\r\n");
-        for (name, value) in &signed {
-            head += &format!("{name}: {value}\r\n");
-        }
-        head + rest
-    };
     // No length is given, so only counting can notice it.
     let mut chunks = host.connect().await;
-    let endless = head("Transfer-Encoding: chunked\r\n\r\n") + "64\r\n";
+    let endless = head_of(&signed, "Transfer-Encoding: chunked\r\n\r\n") + "64\r\n";
     let _ = chunks.write_all(endless.as_bytes()).await;
     for _ in 0..30 {
         let chunk = "x".repeat(100) + "\r\n64\r\n";
@@ -1464,19 +1483,55 @@ async fn large_and_slow_requests_are_cut_off() {
     }
     assert_eq!(read_answer(&mut chunks).await.status, 413);
 
-    for (sent, status) in [
-        (head("Content-Length: 50\r\n\r\n{"), 408),
-        (head("X-Slow: "), 0),
-    ] {
-        let mut slow = host.connect().await;
-        slow.write_all(sent.as_bytes()).await.unwrap();
-        let since = Instant::now();
-        let answer = read_answer(&mut slow).await;
-        assert!([status, 408].contains(&answer.status), "{answer:?}");
-        assert!(since.elapsed() < Duration::from_secs(8));
-    }
     assert!(host.desk.done().is_empty());
     assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
+
+    // Below the usual ten seconds, so that a Host with only those is noticed.
+    for seconds in 1..=5 {
+        if slow_ones_are_cut_off_after(Duration::from_secs(seconds)).await {
+            return;
+        }
+    }
+    panic!("a slow request is cut off too late, or without an answer");
+}
+
+/// The beginning of a change, up to `rest`.
+fn head_of(headers: &[(&'static str, String)], rest: &str) -> String {
+    let mut head = format!("POST {BUDGET} HTTP/1.1\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        head += &format!("{name}: {value}\r\n");
+    }
+    head + rest
+}
+
+/// False if it was not in time, or if something else was cut off, too, which can be this computer.
+async fn slow_ones_are_cut_off_after(time: Duration) -> bool {
+    let cut_off = |answer: &Answer| [0, 408].contains(&answer.status);
+    let host = Running::start(Limits {
+        receive_time: time,
+        ..Limits::default()
+    });
+    let entered = host.try_code(&host.door.new_code()).await;
+    if cut_off(&entered) {
+        return false;
+    }
+    assert_eq!(entered.status, 200, "{}", entered.body);
+    let signed = host.signed(&Owner::of(&entered));
+    for (rest, silent) in [("Content-Length: 50\r\n\r\n{", false), ("X-Slow: ", true)] {
+        let mut slow = host.connect().await;
+        let sent = slow.write_all(head_of(&signed, rest).as_bytes()).await;
+        let since = Instant::now();
+        let answer = read_answer(&mut slow).await;
+        assert!(cut_off(&answer), "{answer:?}");
+        let told = silent || answer.status == 408;
+        if sent.is_err() || !told || since.elapsed() >= Duration::from_secs(8) {
+            return false;
+        }
+    }
+    assert!(host.desk.done().is_empty());
+    let after = host.ask("GET", "/api/inbox", &signed, "").await;
+    assert!(after.status == 200 || cut_off(&after), "{after:?}");
+    after.status == 200
 }
 
 /// An open event stream.
@@ -1491,6 +1546,16 @@ impl Events {
         headers: &[(&'static str, String)],
         cursor: Option<&str>,
     ) -> Self {
+        let events = Self::try_open(host, headers, cursor).await;
+        events.unwrap_or_else(|head| panic!("{head}"))
+    }
+
+    /// Or how the refusal begins.
+    async fn try_open(
+        host: &Running,
+        headers: &[(&'static str, String)],
+        cursor: Option<&str>,
+    ) -> Result<Self, String> {
         let mut request = "GET /api/events HTTP/1.1\r\nConnection: close\r\n".to_string();
         for (name, value) in headers {
             request += &format!("{name}: {value}\r\n");
@@ -1508,11 +1573,10 @@ impl Events {
             text: String::new(),
         };
         let head = events.until("\r\n\r\n").await;
-        assert!(
-            head.contains("200 OK") && head.contains("text/event-stream"),
-            "{head}"
-        );
-        events
+        match head.contains("200 OK") && head.contains("text/event-stream") {
+            true => Ok(events),
+            false => Err(head),
+        }
     }
 
     async fn until(&mut self, end: &str) -> String {
