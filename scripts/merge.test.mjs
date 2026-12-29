@@ -55,9 +55,13 @@ function gitHub(path) {
   } else if (group === "api" && what.includes("/pulls/")) {
     const one = now.pulls.find(one => what.endsWith(`/pulls/${one.number}`)), here = { id: 7, full_name: "somebody/some" };
     answer({ state: one.state === "OPEN" ? "open" : "closed", user: { login: "somebody" }, ...one.asked, head: { sha: one.headRefOid, repo: here, ...one.asked?.head }, base: { repo: here, ...one.asked?.base } });
-  } else if (/\/actions\/runs\/\d+$/.test(what)) answer(now.runs.find(one => what.endsWith(`/${one.id}`)) ?? {});
+  } else if (/\/actions\/runs\/\d+\/jobs\?/.test(what)) answer({ jobs: now.runs.find(one => what.includes(`/${one.id}/`))?.jobs });
+  else if (/\/actions\/runs\/\d+$/.test(what)) answer(now.runs.find(one => what.endsWith(`/${one.id}`)) ?? {});
   else if (what.includes("/collaborators/")) answer({ permission: now.may[/collaborators\/(.+)\/permission$/.exec(what)[1]] ?? "none" });
-  else if (group === "api") answer(now.statuses.filter(one => one.sha === sha).slice(100 * (/&page=(\d+)/.exec(what)[1] - 1), 100 * /&page=(\d+)/.exec(what)[1]));
+  else if (group === "api") {
+    answer(now.statuses.filter(one => one.sha === sha).slice(100 * (/&page=(\d+)/.exec(what)[1] - 1), 100 * /&page=(\d+)/.exec(what)[1]));
+    if (now.forgets) now.statuses = now.statuses.filter(one => one.state !== "failure");
+  }
   else if (what === "list") answer(now.pulls.filter(one => one.state === "OPEN" && (!args.includes("--base") || one.baseRefName === value("--base"))).map(asked));
   else if (what === "view") answer(asked(now.pulls.find(one => one.number === Number(args[2]))));
   else if (what === "comment") now.said.push(value("--body"));
@@ -1062,12 +1066,13 @@ test("a yes of GitHub's Macs counts only if mac.yml of trunk said it of this ver
   const old = git("rev-parse", "origin/trunk"), other = commit({ "x.txt": "x\n" }, { onto: old, branch: "other" }), head = pull({ [runs]: "// a\nfn a() {}\n" }, { check, isRead: false });
   review(head, { kind: "Strict review", strict: "Strict: start" });
   const ofGitHub = { context: "Mac", creator: { login: "github-actions[bot]", type: "Bot" }, target_url: "https://github.com/a/b/actions/runs/100" };
-  const good = { id: 100, status: "completed", conclusion: "success", path: ".github/workflows/mac.yml", event: "workflow_dispatch", head_branch: "trunk", head_sha: old, display_title: `The Mac's part of ${head}` }, clean = hub();
+  const good = { id: 100, status: "completed", conclusion: "success", path: ".github/workflows/mac.yml", event: "workflow_dispatch", head_branch: "trunk", head_sha: old, display_title: `The Mac's part of ${head}`, jobs: [{ name: "rust:1/3", conclusion: "success" }, { name: "Result", conclusion: "success" }] }, clean = hub();
   const NOT = /the Mac's part did not pass at \w{7}: No result: GitHub does not show that \.github\/workflows\/mac\.yml of trunk said "Passed the Mac's part: .*", or its run has not ended yet\./;
   for (const [name, its, more] of [
     ["the workflow of a branch", { path: ".github/workflows/github.yml" }], ["a run of the same file in a branch", { head_branch: "part" }], ["one that a push began", { event: "push" }],
     ["one of another commit", { display_title: `The Mac's part of ${other}` }], ["one that did not end well", { conclusion: "failure" }], ["one that still runs", { conclusion: null, status: "in_progress" }],
     ["a file that trunk never had, under its name", { head_sha: other }], ["a run that GitHub does not know", { id: 101 }], ["no run at all", {}, { target_url: null }], ["an address that is none", {}, { target_url: "https://github.com/a/b/actions/runs/100/x" }],
+    ["one that joined nothing, as after a tag with the name of trunk", { jobs: good.jobs.map(one => ({ ...one, conclusion: "skipped" })) }], ["one without the job that joins", { jobs: good.jobs.slice(0, 1) }], ["one whose jobs GitHub does not name", { jobs: null }],
     ["somebody whom GitHub does not name", { conclusion: "failure" }, { creator: null }],
   ]) {
     write(join(root, "hub.json"), JSON.stringify(clean));
@@ -1083,16 +1088,21 @@ test("a yes of GitHub's Macs counts only if mac.yml of trunk said it of this ver
   refuses(NOT);
   change(now => delete now.isSilent);
   const before = hub();
+  assert(readFileSync(new URL("../.github/workflows/mac.yml", import.meta.url), "utf8").includes("\n    name: Result\n"));
   // Nobody has to prove a no.
   says(head, "failure", "Failed: process a_guard, on GitHub's Macs", { ...ofGitHub, target_url: null, minutes: 5 });
   refuses(/^#1 is red on a Mac, because the Mac's part did not pass at \w{7}: Failed: process a_guard, on GitHub's Macs\./m);
+  // A no that a later answer lacks was still said.
+  change(now => now.forgets = true);
+  refuses(/^#1 is red on a Mac, because the Mac's part did not pass at \w{7}: Failed: process a_guard, on GitHub's Macs\./m);
   write(join(root, "hub.json"), JSON.stringify(before));
+  assert.match(works("status", "1"), new RegExp(`^ {2}on a Mac at ${head.slice(0, 7)}: Passed the Mac's part: 5 tests, 1 skipped, in 12 min, on GitHub's Macs$`, "m"));
   assert.match(works("merge", "1"), /^The Mac's part: Passed the Mac's part: 5 tests, 1 skipped, in 12 min, on GitHub's Macs$/m);
 });
 
 test("a yes of GitHub's Macs also counts at an older commit of a change and at trunk, by the run of that commit, also on a Mac", () => {
   const runs = "crates/host/src/orchard/runs.rs", check = STRICT.replace("data", "start"), first = git("rev-parse", "origin/trunk"), byGitHub = (at, of = at) => {
-    change(now => now.runs = [{ id: 100, status: "completed", conclusion: "success", path: ".github/workflows/mac.yml", event: "workflow_dispatch", head_branch: "trunk", head_sha: first, display_title: `The Mac's part of ${of}` }]);
+    change(now => now.runs = [{ id: 100, status: "completed", conclusion: "success", path: ".github/workflows/mac.yml", event: "workflow_dispatch", head_branch: "trunk", head_sha: first, display_title: `The Mac's part of ${of}`, jobs: [{ name: "Result", conclusion: "success" }] }]);
     says(at, "success", "Passed the Mac's part: 5 tests, 1 skipped, in 12 min, on GitHub's Macs", { context: "Mac", creator: { type: "Bot" }, target_url: "https://github.com/a/b/actions/runs/100" });
   };
   // Trunk was red on a Mac, and only its own later yes ends that.

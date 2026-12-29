@@ -80,7 +80,8 @@ jobs:
     if: always() && github.ref == 'refs/heads/main'
     name: Result
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    # GitHub may refuse the status for a while, and mac.mjs tries it again.
+    timeout-minutes: 10
     permissions:
       contents: read
       statuses: write
@@ -109,11 +110,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: exec mise exec -- node scripts/github/mac.mjs say
-      # Else the status says for good that it runs.
-      - name: Say that nobody could join them
+      # Else the status says for good that it runs. What was joined counts, or a red one would look like one that may run again.
+      - name: Say it if the step before could not
         if: (failure() || cancelled()) && steps.join.outputs.said != 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || exit 1
+          [ ! -s "$RUNNER_TEMP/verdict.json" ] || exec gh api "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" --silent --method POST --input "$RUNNER_TEMP/verdict.json"
           gh api "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" --silent -f context=Mac -f state=error -f description="No result: the last job failed, on GitHub's Macs" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

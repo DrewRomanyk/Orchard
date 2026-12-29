@@ -173,19 +173,20 @@ function takenOut(number) {
     return { tips: [], isAll: false, isUntouched: false };
   }
 }
-const FLOW = ".github/workflows/mac.yml";
+const FLOW = ".github/workflows/mac.yml", JOINS = "Result";
 /** What mac.yml calls its run of a commit. */
 const nameOfRun = commit => `The Mac's part of ${commit}`;
 /**
  * Whether a Mac's yes comes from whoever may say it: somebody signed in as themselves, as on the owner's Mac, or mac.yml. The workflow of a
  * branch can write any status in GitHub's name. So one of those counts only if GitHub says that the run it names was that file as `main` had
- * it, was about this commit and ended well. Whatever GitHub does not say is a no.
+ * it, was about this commit and ended well. The job that joins has to have run, because all are left out if a tag has the name of `main`.
+ * Whatever GitHub does not say is a no.
  */
 function isProven({ creator, target_url }, commit) {
   if (creator?.type === "User") return true;
   const id = /\/actions\/runs\/(\d+)$/.exec(target_url ?? "")?.[1], run = id ? told(`actions/runs/${id}`) : {};
   return run.path === FLOW && run.event === "workflow_dispatch" && run.head_branch === TRUNK && run.display_title === nameOfRun(commit) && run.conclusion === "success"
-    && git("rev-list", "--first-parent", ORIGINS).split("\n").includes(run.head_sha);
+    && told(`actions/runs/${id}/jobs?per_page=100`).jobs?.some(one => one.name === JOINS && one.conclusion === "success") === true && git("rev-list", "--first-parent", ORIGINS).split("\n").includes(run.head_sha);
 }
 /** What a Mac says of this commit, by all its statuses. One red counts more than any green, before it or after it, or a second try would hide it. */
 function macOf(statuses, commit) {
@@ -197,10 +198,11 @@ function macOf(statuses, commit) {
  * What a Mac last said of the change, and at which commit. A red one at any commit of its own counts until a later one passed, whatever came
  * between them, or whoever repairs a remark of a review would lose it. The same holds for one that somebody pushed over, and there only a yes
  * at the last commit is surely later. `canMiss` says that a red one may stand where GitHub shows nothing. A yes from before `main` was
- * merged in counts only if nobody ever pushed over the branch.
+ * merged in counts only if nobody ever pushed over the branch. `seen` is what GitHub already said of the last commit: nobody can take a
+ * status back, so a red one in there counts also if a later answer lacks it.
  */
-function macsLast(number, head) {
-  const asked = new Map(), saidOf = at => asked.get(at) ?? asked.set(at, macOf(statusesOf(at), at) ?? {}).get(at), passed = [];
+function macsLast(number, head, seen) {
+  const asked = new Map(), all = at => [...statusesOf(at), ...at === head ? seen : []], saidOf = at => asked.get(at) ?? asked.set(at, macOf(all(at), at) ?? {}).get(at), passed = [];
   const redIn = (...which) => git("rev-list", "--topo-order", ...which, `^${ORIGINS}`).split("\n").filter(Boolean).find((at) => {
     if (passed.some(later => isBefore(at, later))) return false;
     if (saidOf(at).state === "success") passed.push(at);
@@ -291,7 +293,7 @@ function merge(number, flag, how) {
   if (!review) refuse(`The last ${wanted} of #${number} read ${short(its.at(-1).commit)}, and more than ${TRUNK} came after that. Somebody has to read ${short(head)}.`);
   if (!/^[ *_`]*Strict[*_`]*:[*_` ]*\w/im.test(review.body)) refuse(`The review of #${number} by ${review.by} has no line "Strict: no" or "Strict: data, rights, start", so nobody answered whether it alters what may start, who may do what or how data is kept.`);
   // Not every change needs the Mac's part, but none merges with a red one.
-  const mac = macsLast(number, head);
+  const mac = macsLast(number, head, statuses);
   if (mac.state === "failure") refuse(`#${number} is red on a Mac, because the Mac's part did not pass at ${short(mac.at)}: ${mac.description}. ${mac.at === head ? HELPS : `Only a pass at a later commit takes that back. ${howToPlay(number)}`}`);
   if (areas.includes("start") && !(mac.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac.state ? `the Mac's part did not pass at ${short(mac.at)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}.${sayUnclear(said.filter(one => one.more.includes("start")))} ${howToPlay(number)}`);
   if (mac.canMiss) refuse(`Somebody took commits out of #${number}, or GitHub does not answer whether they did, so the Mac's part may be red at one that nobody sees here. If trying again does not help, a pass at ${short(head)} does. ${howToPlay(number)}`);
@@ -336,8 +338,8 @@ function status(number) {
   for (const pull of pulls) {
     const { files } = joined(ORIGINS, pull.headRefOid), { areas, said } = strictnessOf(pull), statuses = statusesOf(pull.headRefOid);
     // For all of them only the last commit, or this would ask GitHub hundreds of times.
-    const mac = number === undefined ? { ...macOf(statuses, pull.headRefOid), at: pull.headRefOid } : macsLast(number, pull.headRefOid);
-    console.log(`\n#${pull.number} ${harmless(pull.title)}${pull.isDraft ? " (draft)" : ""}\n  ${short(pull.headRefOid)}: ${lastLinux(statuses)?.description ?? "not checked"}${mac.state === "failure" ? `\n  red on a Mac at ${short(mac.at)}: ${mac.description}` : ""}`
+    const mac = number === undefined ? { ...macOf(statuses, pull.headRefOid), at: pull.headRefOid } : macsLast(number, pull.headRefOid, statuses);
+    console.log(`\n#${pull.number} ${harmless(pull.title)}${pull.isDraft ? " (draft)" : ""}\n  ${short(pull.headRefOid)}: ${lastLinux(statuses)?.description ?? "not checked"}${mac.state ? `\n  ${mac.state === "failure" ? "red on a Mac" : "on a Mac"} at ${short(mac.at)}: ${mac.description}` : ""}`
       + `${areas.length > 0 ? `\n  strict: ${areas.join(", ")}` : ""}${[...sayAllRead(said), ...said.some(one => !one.isPlain) ? [PLAIN] : []].map(one => `\n    ${one}`).join("")}${files ? `\n  conflicts with ${TRUNK} in ${files.join(", ")}` : ""}`);
   }
 }

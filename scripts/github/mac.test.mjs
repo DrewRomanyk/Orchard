@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isDivided, kindOf, readPart, share } from "../divide.mjs";
 import { TRUNK } from "../trunk.mjs";
-import { partsOf, result, SHARES } from "./mac.mjs";
+import { partsOf, result, SHARES, UNPROTECTED, WITHOUT } from "./mac.mjs";
 
 const SHA = "a".repeat(40), OLD = "b".repeat(40), SCRIPT = fileURLToPath(new URL("mac.mjs", import.meta.url));
 const NAMES = ["Repository", "Format", "Rust: build the Mac's part", "Rust: the Mac's part", "Rust: lint", "Script: what a Mac does otherwise", "Browser: test:panel --grep @mac"], RUST = NAMES[3];
@@ -24,7 +24,7 @@ const good = () => [...new Set(SHARES.flatMap(one => partsOf(one, plan)))].map((
       return { name, is: "pass", took: "   1.0 s", command: "x", isRepeat: false, said: all ? `test result: ok. ${ran.length} passed; 0 failed; 1 ignored; 0 measured` : "# pass 3\n# fail 0\n# skipped 0", ...(all && { share: { all, ran, late: [], untried: [] } }) };
     }) };
 });
-const end = (told, its = plan) => result({ plan: its, told, commit: SHA, seconds: 725 }), says = (...given) => (({ state, says }) => [state, says])(end(...given));
+const end = (told, its = plan, soFar = []) => result({ plan: its, told, soFar, commit: SHA, seconds: 725 }), says = (...given) => (({ state, says }) => [state, says])(end(...given));
 const stepOf = (told, part) => told.find(one => one.part === part).steps.at(-1);
 const FAILED = { is: "FAIL", said: "test a_guard ... FAILED\n\nfailures:\n    a_guard\n\ntest result: FAILED. 4 passed; 1 failed; 0 ignored" };
 
@@ -57,13 +57,27 @@ test("without any part, or with one that was cut, came twice, ran something else
 });
 
 test("a test that GitHub's Mac cannot try is named with the pass, so that somebody can play it elsewhere", () => {
-  const told = good();
-  for (const part of ["rust:1/3", "rust:3/3"]) stepOf(told, part).share.untried.push("process a_guard", `${part} its own`);
-  assert.deepEqual(says(told), ["success", "Passed the Mac's part: 28 tests, 3 skipped, in 12 min, on GitHub's Macs. Not tried there: 3 of them"]);
+  const told = good(), [one, two] = UNPROTECTED, lineOf = (test, why = WITHOUT) => `${RUST}, ${test.split(" ")[1]}. ${why}`;
+  for (const [part, ...its] of [["rust:1/3", one, two], ["rust:3/3", one]]) {
+    stepOf(told, part).share.untried.push(...its);
+    told.find(one => one.part === part).leftOut.push(...its.map(test => lineOf(test)));
+  }
+  assert.deepEqual(says(told), ["success", "Passed the Mac's part: 28 tests, 3 skipped, in 12 min, on GitHub's Macs. Not tried there: 2 of them"]);
   const { status, stdout, asked, summary } = runs(["say"], { told });
   assert.equal(status, 0);
-  for (const text of [stdout, summary]) assert.match(text, /^Not tried there\..*owner's Mac:\n {2}process a_guard\n {2}rust:1\/3 its own\n {2}rust:3\/3 its own\nCommit a{40}$/m);
-  assert(asked.some(one => one.endsWith("Not tried there: 3 of them")));
+  for (const text of [stdout, summary]) assert.match(text, /^Not tried there\..*owner's Mac:\n {2}killed-host what_hides_\w+\n {2}process hidden::what_surely_\w+\nCommit a{40}$/m);
+  assert.match(asked.at(-1), /Not tried there: 2 of them"/);
+  // Whatever else could not be tried is no pass, and neither is one of these for another reason, or a step that is none of Rust.
+  for (const [spoil, name] of [
+    [its => stepOf(its, "rust:2/3").share.untried.push("process a_guard"), "process a_guard"], [its => its[1].leftOut.push(lineOf("process a_guard")), `${RUST}, a_guard`],
+    [its => its[1].leftOut.push(lineOf(one, "Not tried: there is no network")), `${RUST}, ${one.split(" ")[1]}`], [its => its.at(-1).leftOut.push(`Script: what a Mac does otherwise. ${WITHOUT}`), "Script: what a Mac does otherwise"],
+    [its => its.find(one => one.part === "small").steps[0].said += "\nskipped 'NOT TRIED: there is no tmux'", "Repository"],
+  ]) {
+    const its = structuredClone(told);
+    spoil(its);
+    const [state, why] = says(its), whole = `No result: not tried there: ${name}`;
+    assert.deepEqual([state, why], ["error", `${whole.length <= 118 ? whole : `${whole.slice(0, 118)}…`}, on GitHub's Macs`]);
+  }
   Object.assign(stepOf(told, "rust:2/3"), FAILED);
   assert.deepEqual(says(told), ["failure", "Failed: a_guard, on GitHub's Macs"]);
 });
@@ -93,6 +107,30 @@ test("a red one names its test, also beside a part that is missing or was cut", 
   // Whatever another commit had says nothing of this one.
   its.commit = OLD;
   assert.equal(says(cut)[0], "error");
+});
+
+test("each test that may leave something out there still exists, and only these ask whether the protection is off", () => {
+  const its = new Map(["journeys/killed-host.rs", "journeys/run-through-a-plugin.rs", "crates/runner/tests/process/hidden.rs"].map(file => [file, readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")]));
+  for (const one of UNPROTECTED) {
+    const [program, name] = one.split(" "), text = its.get(program === "process" ? "crates/runner/tests/process/hidden.rs" : `journeys/${program}.rs`);
+    assert.match(text, new RegExp(`#\\[(tokio::)?test[^]{0,200}?\\bfn ${name.replace("hidden::", "")}\\(`), one);
+  }
+  assert(readFileSync(new URL("../../crates/runner/tests/common/protection.rs", import.meta.url), "utf8").includes(`println!("${WITHOUT}");`));
+});
+
+test("what a test failed with counts also if its Mac ended before the part could say how it went", () => {
+  const LINE = `So far: ${RUST} failed, first with process a_guard. The rest still runs.`, begun = [{ commit: SHA, part: "rust:2/3", line: LINE }], without = good().filter(one => one.part !== "rust:2/3");
+  const ends = (told, soFar) => (({ state, says }) => [state, says])(end(told, plan, soFar)), RED = ["failure", "Failed: process a_guard, on GitHub's Macs"];
+  assert.deepEqual(ends(without, begun), RED);
+  assert.deepEqual(ends(without, []), ["error", "No result: rust:2/3 is missing, on GitHub's Macs"]);
+  assert.deepEqual(ends(without, [{ ...begun[0], commit: OLD }]), ["error", "No result: rust:2/3 is missing, on GitHub's Macs"]);
+  // One that was stopped can lack what it had seen. One that came to its end lacks nothing.
+  const stopped = good();
+  stopped.find(one => one.part === "rust:2/3").isStopped = true;
+  assert.deepEqual(ends(stopped, begun), RED);
+  assert.equal(ends(good(), begun)[0], "success");
+  assert.deepEqual(ends(good().filter(one => one.part !== "pages"), begun), ["error", "No result: pages is missing, on GitHub's Macs"]);
+  assert.equal(JSON.parse(runs(["say"], { told: without, begun }).asked.at(-1)).state, "failure");
 });
 
 test("a build that failed on any Mac is told, and one without room on the disk is no result", () => {
@@ -155,15 +193,18 @@ test("each attempt only reads what it wrote itself, and no job of a change stand
   assert(step < job && job <= 45, "a part that is cut still tells what it knows");
 });
 
-/** Runs mac.mjs with a folder of its own, a `gh` that writes down what it is asked, and a check.mjs of the commit that does `check`. */
-function runs(args, { told = [], its = plan, check = "", gh = "", env = {}, half } = {}) {
+/** What Node loads before mac.mjs, to change something of a module for it. */
+const changed = (module, how) => ({ NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(`import it from "node:${module}"; import { syncBuiltinESMExports } from "node:module"; ${how}; syncBuiltinESMExports();`)}` });
+/** Runs mac.mjs with a folder of its own, a `gh` that writes down what it is asked and handed, and a check.mjs of the commit that does `check`. Nobody waits between two tries. */
+function runs(args, { told = [], its = plan, check = "", gh = "", env = changed("timers/promises", 'it.setTimeout = async s => console.log(`waits ${s / 1000}`)'), half, begun = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), "mac-")), at = name => join(root, name), read = name => existsSync(at(name)) ? readFileSync(at(name), "utf8") : "";
   try {
     for (const name of ["told", "bin", "scripts"]) mkdirSync(at(name));
     if (its) writeFileSync(at("told/plan-others.json"), JSON.stringify(its));
     for (const one of told) writeFileSync(at(`told/${one.part.replaceAll(/\W/g, "-")}.json`), JSON.stringify(one));
+    for (const one of begun) writeFileSync(at(`told/so-far-${one.part.replaceAll(/\W/g, "-")}.json`), JSON.stringify(one));
     if (half) writeFileSync(at(`told/${half}`), '{"part": ');
-    writeFileSync(at("bin/gh"), `#!/bin/sh\nfor one; do echo "$one"; done >> "${at("asked")}"\n${gh}\n`, { mode: 0o755 });
+    writeFileSync(at("bin/gh"), `#!/bin/sh\nfor one; do echo "$one"; done >> "${at("asked")}"\n[ "$6" = --input ] && { cat "$7"; echo; } >> "${at("asked")}"\n${gh}\n`, { mode: 0o755 });
     writeFileSync(at("scripts/check.mjs"), `const fs = process.getBuiltinModule("node:fs"), args = process.argv.slice(2), value = flag => args[args.indexOf(flag) + 1];
 fs.appendFileSync("played", JSON.stringify({ args, env: Object.keys(process.env) }) + "\\n");
 if (args.includes("--plan")) fs.writeFileSync(value("--plan"), ${JSON.stringify(JSON.stringify(plan))});
@@ -171,34 +212,59 @@ else fs.writeFileSync(value("--tell"), JSON.stringify({ part: value("--part") })
 ${check}\n`);
     const { status, stdout, stderr } = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: root, encoding: "utf8", timeout: 60_000,
       env: { PATH: [at("bin"), process.env.PATH].join(delimiter), HOME: root, COMMIT: SHA, RUNNER_TEMP: root, GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://github.test", GITHUB_RUN_ID: "100", GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GH_TOKEN: "secret", CI: "true", ...env } });
-    return { status, stdout, stderr, asked: read("asked").split("\n").slice(0, -1), small: read("told/small.json") && JSON.parse(read("told/small.json")), output: read("output"), summary: read("summary"), told: readdirSync(at("told")).sort(), plan: !half && read("told/plan-others.json") && JSON.parse(read("told/plan-others.json")),
+    return { status, stdout, stderr, asked: read("asked").split("\n").slice(0, -1), small: read("told/small.json") && JSON.parse(read("told/small.json")), state: JSON.parse(read("asked").trimEnd().split("\n").at(-1) || "{}").state, output: read("output"), left: read("verdict.json"), begun: read("told/so-far-small.json") && JSON.parse(read("told/so-far-small.json")), summary: read("summary"), told: readdirSync(at("told")).sort(), plan: !half && read("told/plan-others.json") && JSON.parse(read("told/plan-others.json")),
       played: read("played").split("\n").filter(Boolean).map(line => JSON.parse(line)) };
   } finally {
     rmSync(root, { recursive: true });
   }
 }
+test("a Mac puts down the first test that failed while the part still runs, but nothing from a full disk", () => {
+  const LINE = "So far: Script: what a Mac does otherwise failed, first with it holds. The rest still runs.", says = line => `if (value("--part") === "small") { console.log(${JSON.stringify(line)}); const until = Date.now() + 10_000; while (!fs.existsSync(value("--tell").replace(/small/, "so-far-small")) && Date.now() < until) await new Promise(done => setTimeout(done, 20)); console.log("saw it", Date.now() < until); process.exitCode = 1; }`;
+  const one = runs(["play", "others"], { its: null, check: says(LINE) });
+  assert.deepEqual(one.begun, { commit: SHA, part: "small", line: LINE });
+  assert.match(one.stdout, /The rest still runs\.\nsaw it true\n/, "and all that the part says still stands in the log");
+  const quick = line => `if (value("--part") === "small") { console.log(${JSON.stringify(line)}); process.exitCode = 1; }`;
+  assert.equal(runs(["play", "others"], { its: null, check: quick(LINE), env: changed("fs", "it.statfsSync = () => ({ bavail: 0, bsize: 1 })") }).begun, "");
+  // A step without a test can have broken by whatever ended the Mac.
+  assert.equal(runs(["play", "others"], { its: null, check: quick("So far: Format failed. The rest still runs.") }).begun, "");
+});
+
 test("the last job writes one status to exactly this commit, with its own address, and ends well only after a pass", () => {
   const { status, asked, output } = runs(["say"], { told: good() });
   assert.deepEqual([status, output], [0, "said=yes\n"]);
-  assert.deepEqual(asked, ["api", `repos/a/b/statuses/${SHA}`, "--silent", "-f", "context=Mac", "-f", "state=success", "-f", "description=Passed the Mac's part: 28 tests, 3 skipped, in 12 min, on GitHub's Macs", "-f", "target_url=https://github.test/a/b/actions/runs/100"]);
+  assert.deepEqual([asked.slice(0, 6), asked.length, JSON.parse(asked[7])], [["api", `repos/a/b/statuses/${SHA}`, "--silent", "--method", "POST", "--input"], 8,
+    { context: "Mac", state: "success", description: "Passed the Mac's part: 28 tests, 3 skipped, in 12 min, on GitHub's Macs", target_url: "https://github.test/a/b/actions/runs/100" }]);
   const red = good();
   Object.assign(stepOf(red, "rust:1/3"), FAILED);
   // merge.mjs believes no run that did not end well.
   for (const [told, state] of [[red, "failure"], [good().slice(1), "error"], [[], "error"]]) {
     const ended = runs(["say"], { told });
-    assert.deepEqual([ended.status, ended.output, ended.asked[6]], [1, "said=yes\n", `state=${state}`]);
+    assert.deepEqual([ended.status, ended.output, ended.state], [1, "said=yes\n", state]);
   }
-  assert.equal(runs(["say"], { told: [], its: null }).asked[6], "state=error");
+  assert.equal(runs(["say"], { told: [], its: null }).state, "error");
   // A disk that was full can leave half a file, and that hides nothing that another Mac found.
-  for (const [half, state] of [["lint.json", "failure"], ["plan-others.json", "error"]]) assert.equal(runs(["say"], { told: red, half }).asked[6], `state=${state}`);
-  assert.match(runs(["say"], { told: good(), half: "lint.json" }).asked[8], /No result: lint is missing/);
+  for (const [half, state] of [["lint.json", "failure"], ["plan-others.json", "error"]]) assert.equal(runs(["say"], { told: red, half }).state, state);
+  assert.match(runs(["say"], { told: good(), half: "lint.json" }).asked[7], /No result: lint is missing/);
   // What failed stands at the end of the log, however much the others said.
   Object.assign(stepOf(red, "rust:3/3"), { said: `${"x".repeat(300_000)}\n${stepOf(red, "rust:3/3").said}` });
   stepOf(red, "rust:1/3").said = stepOf(red, "rust:1/3").said.replace("\n\nfailures", "\nleft is not right\n\nfailures");
   assert.match(runs(["say"], { told: red }).stdout.slice(-3_000), /\nWhat ran: the Mac's part, [^]*\nFAIL .* {2}Rust: the Mac's part, 1 of 3\n[^]*left is not right/);
-  // If GitHub did not take it, the next step of the workflow says so.
-  const lost = runs(["say"], { told: good(), gh: "exit 1" });
-  assert.deepEqual([lost.status, lost.output], [1, ""]);
+  // If GitHub does not take it, it hears the same again, and after that from the next step of the workflow. So a red one does not become one that may run again.
+  const lost = runs(["say"], { told: red, gh: "exit 1" }), late = runs(["say"], { told: red, gh: '[ -e tried ] || { touch tried; exit 1; }' });
+  assert.deepEqual([lost.status, lost.output, lost.asked.length / 8, JSON.parse(lost.left), lost.stdout.match(/^waits \d+$/gm)], [1, "", 4, JSON.parse(lost.asked[7]), ["waits 5", "waits 20", "waits 60", "waits 0"]]);
+  assert.deepEqual([lost.state, late.state, late.output, late.asked.length / 8], ["failure", "failure", "said=yes\n", 2]);
+  const block = /name: Say it if the step before could not\n[^]*?run: \|\n([^]*)$/.exec(last)[1], step = (left) => {
+    const root = mkdtempSync(join(tmpdir(), "mac-"));
+    try {
+      if (left !== undefined) writeFileSync(join(root, "verdict.json"), left);
+      writeFileSync(join(root, "gh"), `#!/bin/sh\necho "$*"\n[ "$6" != --input ] || cat "$7"\n`, { mode: 0o755 });
+      return spawnSync("bash", ["-e", "-o", "pipefail", "-c", block], { encoding: "utf8", env: { PATH: [root, process.env.PATH].join(delimiter), COMMIT: SHA, RUNNER_TEMP: root, GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://github.test", GITHUB_RUN_ID: "100" } }).stdout;
+    } finally {
+      rmSync(root, { recursive: true });
+    }
+  };
+  assert.match(step(lost.left), new RegExp(`^api repos/a/b/statuses/${SHA} --silent --method POST --input \\S+\n\\{"context":"Mac","state":"failure",[^\n]+\\}$`));
+  for (const nothing of [undefined, ""]) assert.match(step(nothing), new RegExp(`^api repos/a/b/statuses/${SHA} .*context=Mac -f state=error -f description=No result: [^\n]+\n$`));
   assert.match(last, /if: \(failure\(\) \|\| cancelled\(\)\) && steps\.join\.outputs\.said != 'yes'\n/);
   for (const COMMIT of ["", "main", `${SHA}/x`]) assert.deepEqual([runs(["say"], { told: good(), env: { COMMIT } })].map(one => [one.status, one.asked]), [[1, []]]);
 });
@@ -217,7 +283,7 @@ test("a Mac plays its share of the commit without the job's token, and tells the
   const unbuilt = runs(["play", SHARES[0]], { its: null, check: 'if (value("--part") === "build") process.exitCode = 1;' }), red = runs(["play", "others"], { its: null, check: 'if (value("--part") === "small") process.exitCode = 1;' });
   assert.deepEqual(runs(["play", SHARES[1]], { its: null, check: 'if (value("--part") === "build") process.exitCode = 1;' }).told, ["build-rust-2-3.json", "plan-rust-2-3.json"]);
   // Where it ends the disk can be full, and only that Mac knows it.
-  const full = { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent('import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module"; fs.statfsSync = () => ({ bavail: 0, bsize: 1 }); syncBuiltinESMExports();')}` };
+  const full = changed("fs", "it.statfsSync = () => ({ bavail: 0, bsize: 1 })");
   const fails = 'if (value("--part") === "small") process.exitCode = 1;', isFull = env => runs(["play", "others"], { its: null, check: fails, env }).small.isFull;
   assert.deepEqual([isFull(full), isFull({})], [true, undefined]);
   assert.deepEqual([unbuilt, red].map(one => [one.status, partsPlayed(one)]), [[1, ["build"]], [1, ["small", "lint", "pages"]]]);

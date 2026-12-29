@@ -10,6 +10,8 @@ import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join as path } from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { hasRoom, MACS, macsVerdict, whyBroke } from "../macs-part.mjs";
 import { whyFailed } from "../what-ran.mjs";
@@ -22,9 +24,21 @@ export const SHARES = ["rust:1/3", "rust:2/3", "rust:3/3", OTHERS];
 export const partsOf = (share, { steps }) => share === OTHERS ? [...new Set(steps.map(one => one.kind))].filter(kind => !["build", "rust"].includes(kind)) : ["build", share];
 /** What stands behind each result, so that nobody takes it for one of the owner's Mac. */
 export const WHERE = ", on GitHub's Macs";
+/**
+ * Tests that pass without one thing that they ask on an owner's Mac: whether macOS hides its own programs, whose protection is off here. The
+ * rest of them counts. Any other test that could not try something, or one of these for another reason, leaves no result, or a pass would
+ * say more than what was played. So a new one first needs somebody who decides that, and stands here then.
+ */
+export const UNPROTECTED = ["killed-host what_hides_from_a_dead_host_is_found_by_the_next_one", "process hidden::what_surely_belongs_to_a_run_ends_with_it_and_the_rest_is_only_named",
+  "process hidden::a_host_that_started_again_finds_what_hides_too", "process hidden::what_is_left_in_the_session_of_a_dead_guard_is_only_named", "run-through-a-plugin an_agent_that_hides_from_the_guard_is_not_taken_for_ended"];
+export const WITHOUT = "Not tried: whether macOS hides its own programs, because its protection is off";
+const ALLOWED = new Set(UNPROTECTED.map(one => `Rust: ${MACS}, ${one.split(" ")[1]}. ${WITHOUT}`));
+/** The first that could not be tried and has no place in that list. The log has the reason that it gave. */
+const notAllowed = (told, untried) => untried.find(one => !UNPROTECTED.includes(one)) ?? told.flatMap(one => one.leftOut).find(line => line.includes("Not tried: ") && !ALLOWED.has(line))?.split(". Not tried: ")[0]
+  ?? told.flatMap(one => one.steps).find(one => /\bNOT TRIED\b/.test(one.said))?.name;
 
-/** How all of it ended, in the words of the owner's Mac. `told` has what each part put down. */
-export function result({ plan, told, commit, seconds }) {
+/** How all of it ended, in the words of the owner's Mac. `told` has what each part put down, and `soFar` what one had seen fail before it ended. */
+export function result({ plan, told, soFar = [], commit, seconds }) {
   if (!plan) return { state: "error", says: `No result: no Mac said anything${WHERE}`, bad: [], untried: [], log: "" };
   // The build stands once in it, and each Mac needs its own.
   const wanted = [...new Set(SHARES.flatMap(share => partsOf(share, plan)))], [wrong] = gaps({ plan, told, commit, wanted });
@@ -35,16 +49,18 @@ export function result({ plan, told, commit, seconds }) {
     broken.push({ ...step, why });
     return { ...step, is: "not run" };
   }) }));
-  const isRed = its.some(one => one.steps.some(step => step.is === "FAIL")), log = joined({ plan, told: its, seconds, what: MACS });
-  // What failed is a failure, also beside a part that is missing.
-  const ended = macsVerdict(log, { code: isRed ? 1 : 0, cut: isRed ? undefined : broken[0]?.why ?? wrong, where: WHERE });
+  // A part that came to its end knows more than this. macsVerdict counts such a line by itself, whatever cut the rest.
+  const lost = soFar.filter(one => one.commit === commit && !its.some(other => other.part === one.part && !other.isStopped)).map(one => one.line);
+  const isRed = its.some(one => one.steps.some(step => step.is === "FAIL")), log = [...lost, joined({ plan, told: its, seconds, what: MACS })].join("\n");
   // Such a test ends well and only says so. Its name also stands in the log, among what was left out.
-  const untried = [...new Set(its.flatMap(one => one.steps).flatMap(one => one.share?.untried ?? []))];
+  const untried = [...new Set(its.flatMap(one => one.steps).flatMap(one => one.share?.untried ?? []))], other = notAllowed(its, untried);
+  // What failed is a failure, also beside a part that is missing.
+  const ended = macsVerdict(log, { code: isRed ? 1 : 0, cut: isRed ? undefined : broken[0]?.why ?? wrong ?? (other && `not tried there: ${other}`), where: WHERE });
   if (ended.state === "success" && untried.length > 0) ended.says += `. Not tried there: ${untried.length} of them`;
   return { ...ended, bad: [...ended.bad, ...broken], untried, log };
 }
 
-const { COMMIT: commit, RUNNER_TEMP: temporary = "", GITHUB_REPOSITORY: repository } = process.env, TOLD = path(temporary, "told");
+const { COMMIT: commit, RUNNER_TEMP: temporary = "", GITHUB_REPOSITORY: repository } = process.env, TOLD = path(temporary, "told"), VERDICT = path(temporary, "verdict.json");
 const read = file => JSON.parse(readFileSync(file, "utf8"));
 const named = (...words) => `${words.join("-").replaceAll(/\W/g, "-")}.json`;
 
@@ -56,22 +72,30 @@ function whole(file) {
     return [];
   }
 }
-/** Runs check.mjs of the commit, in whose copy this stands. No test gets the job's token, nor words such as CI. */
-const check = (...args) => quietly(() => new Promise((done, failed) => {
+/** What check.mjs says as soon as a test has failed, while the rest still runs. */
+const SO_FAR = /^So far: .+ failed, first with .+\. The rest still runs\.$/m;
+/** Runs check.mjs of the commit, in whose copy this stands, and hands `heard` each line at once. No test gets the job's token, nor words such as CI. */
+const check = (args, heard = () => {}) => quietly(() => new Promise((done, failed) => {
   const env = { ...forCheck(process.env), ORCHARD_IN_LANE: "1", PLAYWRIGHT_BROWSERS_PATH: path(homedir(), "Library/Caches/ms-playwright") };
   delete env.COMMIT; delete env.SHARE;
-  spawn(process.execPath, ["scripts/check.mjs", "--mac", ...args], { env, stdio: "inherit" }).on("error", failed).on("close", code => done(code ?? 1));
+  const child = spawn(process.execPath, ["scripts/check.mjs", "--mac", ...args], { env, stdio: ["inherit", "pipe", "inherit"] }).on("error", failed).on("close", code => done(code ?? 1));
+  child.stdout.pipe(process.stdout, { end: false });
+  createInterface({ input: child.stdout }).on("line", heard);
 }));
 async function play(share) {
   if (!SHARES.includes(share)) throw new Error(`The shares are ${SHARES.join(", ")}.`);
   mkdirSync(TOLD, { recursive: true });
   // Each tells the plan, because without one nobody could say what the others found.
   const began = Date.now(), plan = path(TOLD, named("plan", share));
-  if (await check("--plan", plan) !== 0) return process.exitCode = 1;
+  if (await check(["--plan", plan]) !== 0) return process.exitCode = 1;
   writeFileSync(plan, JSON.stringify({ ...read(plan), began }));
   for (const part of partsOf(share, read(plan))) {
     // Right to its place, because GitHub ends this too if the time is over.
-    const isBuild = part === "build", tell = path(TOLD, named(part, ...(isBuild ? [share] : []))), isGood = await check("--verbose", "--part", part, "--tell", tell) === 0;
+    const isBuild = part === "build", tell = path(TOLD, named(part, ...(isBuild ? [share] : [])));
+    // At once, because this Mac can end before the part writes its result, and what failed by then did fail. On a full disk nobody knows that.
+    const isGood = await check(["--verbose", "--part", part, "--tell", tell], (line) => {
+      if (SO_FAR.test(line) && hasRoom(TOLD)) writeFileSync(path(TOLD, named("so-far", part)), JSON.stringify({ commit, part, line }));
+    }) === 0;
     // The build of the first one speaks for all, but one that failed speaks for itself.
     if (isBuild && isGood && share !== SHARES[0]) rmSync(tell);
     if (isGood) continue;
@@ -81,17 +105,34 @@ async function play(share) {
   }
 }
 
+/** Seconds before each further try to write the status. */
+const LATER = [5, 20, 60];
+/** Hands GitHub the status, and says whether it took it. A red one that got lost would let somebody play the same commit again until it is green. */
+async function write() {
+  for (const wait of [...LATER, 0]) {
+    try {
+      execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "--method", "POST", "--input", VERDICT], { stdio: "inherit", timeout: 60_000 });
+      return true;
+    } catch (error) {
+      console.log(`GitHub did not take the status: ${error.message}`);
+      await pause(wait * 1000);
+    }
+  }
+  return false;
+}
 async function say() {
-  const files = (existsSync(TOLD) ? readdirSync(TOLD) : []).flatMap(name => whole(path(TOLD, name)).map(has => ({ isPlan: name.startsWith("plan-"), has })));
-  const plans = files.filter(one => one.isPlan).map(one => one.has), told = files.filter(one => !one.isPlan).map(one => one.has), began = Math.min(...plans.map(one => one.began));
-  const { state, says, bad, untried, log } = result({ plan: plans[0], told, commit, seconds: plans.length > 0 ? (Date.now() - began) / 1000 : 0 });
+  const files = (existsSync(TOLD) ? readdirSync(TOLD) : []).flatMap(name => whole(path(TOLD, name)).map(has => ({ name, has }))), those = begin => files.filter(({ name }) => name.startsWith(begin)).map(one => one.has);
+  const plans = those("plan-"), soFar = those("so-far-"), told = files.map(one => one.has).filter(one => ![...plans, ...soFar].includes(one)), began = Math.min(...plans.map(one => one.began));
+  const { state, says, bad, untried, log } = result({ plan: plans[0], told, soFar, commit, seconds: plans.length > 0 ? (Date.now() - began) / 1000 : 0 });
+  // First of all, because the next step of the workflow writes it if this one ends before it could.
+  writeFileSync(VERDICT, JSON.stringify({ context: "Mac", state, description: says, target_url: `${process.env.GITHUB_SERVER_URL}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}` }));
   const text = [says, ...(untried.length > 0 ? ["Not tried there. If the change touches what one of these is about, play it on an owner's Mac:", ...untried.map(one => `  ${one}`)] : []), `Commit ${commit}`].join("\n");
   // What each step said is long, and its own job has all of it. What ran, what was left out and what failed always stands here.
   const table = log.lastIndexOf("\nWhat ran: ");
   await quietly(() => console.log([cut(log.slice(0, table), 200_000), log.slice(table), ...bad.map(one => `== ${one.name}\n${whyFailed(one.said).text}\n`), text].join("\n")));
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `~~~~~~~~\n${text}\n~~~~~~~~\n`);
-  execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", "context=Mac", "-f", `state=${state}`, "-f", `description=${says}`,
-    "-f", `target_url=${process.env.GITHUB_SERVER_URL}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`], { stdio: "inherit", timeout: 60_000 });
+  // Not thrown, or the end of the log would be lost, and then it is the only place that has this.
+  if (!await write()) return process.exitCode = 1;
   appendFileSync(process.env.GITHUB_OUTPUT, "said=yes\n");
   // merge.mjs also wants that the run itself ended well.
   if (state !== "success") process.exitCode = 1;
