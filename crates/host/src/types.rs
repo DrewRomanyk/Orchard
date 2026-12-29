@@ -3443,6 +3443,8 @@ received! {
         after: i64,
         /// Present for a design in a task that has [`Designing`]. Otherwise this is a brief.
         is_design: Option<bool>,
+        /// With `is_design`: `Designing.accepted.number` when the owner began to write.
+        accepted: Option<i64>,
     }
 
     /// The owner's yes to a brief. It lets agents design, and approves nothing.
@@ -3473,6 +3475,8 @@ received! {
         newest: i64,
         /// The publication number on screen, or 0.
         publication: i64,
+        /// `Designing.accepted.number` on screen. Absent where nobody designs.
+        accepted: Option<i64>,
         /// `Task.plan.version` on screen. The flag and the waits are approved with the design.
         plan: i64,
         closes: Vec<SeenRequest>,

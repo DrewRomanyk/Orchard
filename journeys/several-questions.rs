@@ -488,6 +488,7 @@ async fn a_new_design_closes_what_is_open_and_keeps_what_was_answered() -> Resul
         newest: 2,
         publication: 1,
         plan: 0,
+        accepted: 0,
         closes,
         stops: &[],
         outdates: &[],

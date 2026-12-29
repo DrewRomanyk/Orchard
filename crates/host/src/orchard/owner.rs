@@ -2264,7 +2264,7 @@ impl OwnerDesk for Orchard {
         let done = match is_design {
             true => {
                 self.store
-                    .revise_design(tap, task, &new.text, new.after)
+                    .revise_design(tap, task, &new.text, new.after, new.accepted.unwrap_or(0))
                     .await?
             }
             false => self.store.revise(tap, task, &new.text, new.after).await?,
@@ -2321,6 +2321,7 @@ impl OwnerDesk for Orchard {
             revision: approval.revision,
             newest: approval.newest,
             publication: approval.publication,
+            accepted: approval.accepted.unwrap_or(0),
             plan: approval.plan,
             closes: &closes,
             stops: &stops,

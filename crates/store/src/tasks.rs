@@ -72,7 +72,8 @@ pub enum Began<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Writes {
     Brief,
-    Design,
+    /// With the number of the yes to a brief that the owner had when they began.
+    Design(i64),
 }
 
 /// The approval button, with everything that was on screen beside it.
@@ -83,6 +84,9 @@ pub struct Approve<'a> {
     pub newest: i64,
     /// The newest approval, or 0.
     pub publication: i64,
+    /// The newest yes to a brief, or 0 where nobody designs. Another one can have come since, and then this
+    /// design is for an earlier brief than the owner thinks.
+    pub accepted: i64,
     /// The version of the flag and the waits, which the owner approves with the design. See
     /// [`crate::PlanView::version`].
     pub plan: i64,
@@ -203,15 +207,18 @@ impl Store {
     }
 
     /// The same for the design of a task where an agent designs. The owner can also write the first one
-    /// by hand.
+    /// by hand. It is for the brief that they had `accepted` when they began, and saved only while that
+    /// one still counts.
     pub async fn revise_design(
         &self,
         tap: Tap<'_>,
         task: &str,
         text: &str,
         after: i64,
+        accepted: i64,
     ) -> Result<Tapped<i64>> {
-        self.edit(tap, task, text, after, Writes::Design).await
+        self.edit(tap, task, text, after, Writes::Design(accepted))
+            .await
     }
 
     async fn edit(
@@ -225,7 +232,7 @@ impl Store {
         let what = json(&("revise", task, text, after));
         let what = match writes {
             Writes::Brief => what,
-            Writes::Design => json(&(what, "design")),
+            Writes::Design(accepted) => json(&(what, "design", accepted)),
         };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
@@ -253,12 +260,17 @@ impl Store {
         let has_two = designs(&mut tx, tap.space, task).await?;
         match writes {
             // Its only text, or one from which nobody designs any more.
-            Writes::Design if !has_two => return Ok(Refusal::Missing.into()),
+            Writes::Design(_) if !has_two => return Ok(Refusal::Missing.into()),
+            Writes::Design(accepted)
+                if accepted != newest_yes(&mut tx, tap.space, task).await? =>
+            {
+                return Ok(Refusal::Outdated.into());
+            }
             Writes::Brief if has_two && is_approved => return Ok(Refusal::Outdated.into()),
             _ => {}
         }
         add_revision(&mut tx, tap.space, tap.owner, task, after + 1, text).await?;
-        if writes == Writes::Design {
+        if let Writes::Design(_) = writes {
             is_design(&mut tx, tap.space, task, after + 1, None).await?;
             optional::advise_nothing(&mut tx, tap.space, task).await?;
         }
@@ -296,7 +308,10 @@ impl Store {
         )) + &told(shown.starts)
             + &ends(shown.left_out)
             + &optional::chosen(shown.optional)
-            + &moves(shown.rollouts);
+            + &moves(shown.rollouts)
+            + &(shown.accepted > 0)
+                .then(|| json(&("accepted", shown.accepted)))
+                .unwrap_or_default();
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -350,6 +365,7 @@ impl Store {
                 None => true,
             };
         if !same
+            || shown.accepted != newest_yes(&mut tx, space, task).await?
             || !comes_back(&mut tx, space, task, shown.left_out).await?
             || !optional::fits(&mut tx, space, task, shown.optional).await?
             || (open, working, undecided) != (closes, stops, outdates)
@@ -554,6 +570,15 @@ pub(crate) async fn insert(
     optional::insert(tx, space, &id, new.optional, new.advice).await?;
     add_revision(tx, space, author, &id, 1, new.design).await?;
     Ok((id, phases))
+}
+
+/// The number of the owner's newest yes to a brief of this task, or 0.
+async fn newest_yes(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<i64> {
+    sqlx::query_scalar("SELECT coalesce(max(number),0) FROM brief_yes WHERE space=? AND task=?")
+        .bind(space)
+        .bind(task)
+        .fetch_one(tx)
+        .await
 }
 
 /// Tell one phase which revision is approved now.

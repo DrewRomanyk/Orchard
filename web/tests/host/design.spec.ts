@@ -161,3 +161,30 @@ test("a design is approved although a newer brief waits, and the page says which
   await expect(part(page, "Brief")).toContainText("You never accepted r3. v1 was made from r1");
   await expect(step(page, "Brief")).toHaveText(/r1.*done$/);
 });
+
+test("a design that was begun or read before another brief was accepted is neither saved nor approved for that one", async ({ page, context, orchard }) => {
+  await toBrief(page, orchard, [writes(1, "At ten it is quiet")]);
+  await accept(page);
+  const approve = page.getByRole("region", { name: "Approve v1" });
+  await expect(approve).toBeVisible(PLAYED);
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await part(other, "Brief").locator("summary").first().click();
+  await part(other, "Brief").getByRole("button", { name: "Edit the brief" }).click();
+  await other.getByRole("textbox", { name: "Brief" }).fill("## Outcome\n\nFrom nine on nothing rings.\n");
+  await button(other, "Save as a new revision").click();
+  await expect(other.getByRole("region", { name: "Accept brief r3" })).toBeVisible();
+  // The first window begins to write for r1, and the second one accepts r3.
+  await page.goto(`${page.url().split("?")[0]}?show=design`);
+  await button(page, "Edit the design").click();
+  await page.getByRole("textbox", { name: "Design" }).fill(design("Mine"));
+  await dock(other).getByRole("button", { name: "Other ways" }).click();
+  await tapRow(other.getByRole("menuitemradio", { name: "Accept, start later" }));
+  await button(other, "Accept, start later").click();
+  await expect(page.getByText("You accepted brief r3 after you began this design.")).toBeVisible();
+  await expect(button(page, "Save as a new version")).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "My text fits brief r3" }).click();
+  await button(page, "Save as a new version").click();
+  await expect(page.getByRole("region", { name: "Approve v2" })).toBeVisible(PLAYED);
+  expect(taps(orchard, "/design").at(-1)!.body).toMatchObject({ isDesign: true, accepted: 2 });
+});

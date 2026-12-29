@@ -423,6 +423,7 @@ async fn a_phase_that_was_left_out_starts_no_agent_and_loses_no_news() -> Result
                         newest: 2,
                         publication: 1,
                         plan: desk.plan(task).await?.version,
+                        accepted: 0,
                         closes: &[],
                         stops: &[],
                         outdates: &[],

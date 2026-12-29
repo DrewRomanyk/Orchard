@@ -459,6 +459,8 @@ export type Approval = {
   newest: number,
   /** The publication number on screen, or 0. */
   publication: number,
+  /** `Designing.accepted.number` on screen. Absent where nobody designs. */
+  accepted?: number,
   /** `Task.plan.version` on screen. The flag and the waits are approved with the design. */
   plan: number,
   closes: Array<SeenRequest>,
@@ -2007,6 +2009,11 @@ export type InboxItem = {
   why?: string,
   /** What the worker said or did last, while it is at work. */
   step?: LatestStep,
+  /**
+   * The yes is to a design, and not to the brief of a task where nobody designs. Only with
+   * `approve_design`.
+   */
+  isDesign?: boolean,
 };
 
 /**
@@ -2924,6 +2931,8 @@ export type NewRevision = {
   after: number,
   /** Present for a design in a task that has [`Designing`]. Otherwise this is a brief. */
   isDesign?: boolean,
+  /** With `isDesign`: `Designing.accepted.number` when the owner began to write. */
+  accepted?: number,
 };
 
 export type NewTask = {

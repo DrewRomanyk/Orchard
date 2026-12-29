@@ -65,6 +65,7 @@ async fn approves_with(
         newest: 1,
         publication: view.summary.publication.map_or(0, |one| one.number),
         plan: desk.plan(task).await?.version,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates,
@@ -94,6 +95,7 @@ fn first(chosen: &[Chosen]) -> Approve<'_> {
         newest: 1,
         publication: 0,
         plan: 0,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates: &[],
@@ -317,6 +319,7 @@ async fn another_choice_closes_the_open_questions_that_were_on_screen() -> Resul
     let choice = chosen(true, false);
     let seen = Approve {
         publication: 1,
+        accepted: 0,
         closes: &[(question.clone(), 1)],
         ..first(&choice)
     };
@@ -930,6 +933,7 @@ async fn what_was_sent_or_merged_gets_no_further_step_after_another_approval() -
             newest: 1,
             publication: 1,
             plan: desk.plan(&task).await?.version,
+            accepted: 0,
             closes: &[],
             stops: &[],
             outdates: &[],

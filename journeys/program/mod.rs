@@ -1269,6 +1269,9 @@ pub fn approval(task: &Value) -> Value {
     if task.get("leftOut").is_some() {
         body["leftOut"] = task["leftOut"]["id"].clone();
     }
+    if let Some(accepted) = task["designing"]["accepted"]["number"].as_i64() {
+        body["accepted"] = accepted.into();
+    }
     body
 }
 

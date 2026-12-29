@@ -2015,7 +2015,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "NewRevision",
-            json!({"requestId": "1", "text": "# d", "after": 1, "isDesign": true}),
+            json!({"requestId": "1", "text": "# d", "after": 1, "isDesign": true, "accepted": 1}),
         ),
         (
             "AcceptBrief",
@@ -2026,7 +2026,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "Approval",
-            json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "plan": 1, "closes": [{"id": "q", "version": 2}],
+            json!({"requestId": "1", "revision": 1, "newest": 2, "publication": 0, "accepted": 1, "plan": 1, "closes": [{"id": "q", "version": 2}],
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},

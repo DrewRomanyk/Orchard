@@ -349,6 +349,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         newest: 1,
         publication: 1,
         plan: 0,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates: &[],
@@ -1438,7 +1439,9 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("send_back_and_go_on", said == Tapped::Refused(NO)).await?;
     let said = store.revise(tap(), &undecided, "Another", 1).await?;
     check("revise", said == Tapped::Refused(NO)).await?;
-    let said = store.revise_design(tap(), &undecided, "Another", 1).await?;
+    let said = store
+        .revise_design(tap(), &undecided, "Another", 1, 0)
+        .await?;
     check("revise_design", said == Tapped::Refused(NO)).await?;
     let brief = AcceptBrief {
         revision: 1,
@@ -1457,6 +1460,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         newest: 1,
         publication: 1,
         plan: 0,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates: std::slice::from_ref(&result),

@@ -167,6 +167,7 @@ impl Desk {
             newest: 1,
             publication: 0,
             plan: self.plan(task).await?.version,
+            accepted: 0,
             closes: &[],
             stops: &[],
             outdates: &[],
