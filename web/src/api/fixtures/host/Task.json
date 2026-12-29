@@ -717,6 +717,7 @@
         "readOnly": false,
         "result": {
           "at": "2026-12-21T22:20:00Z",
+          "checksFirst": true,
           "commit": "c1",
           "gaps": [
             "Windows"

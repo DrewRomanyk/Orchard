@@ -283,13 +283,13 @@ pub struct ResultView {
     /// Present if the owner lets the Lead accept such results and Orchard looked at this one.
     pub offer: Option<Offer>,
     /// Present if the owner lets the checks accept such results and Orchard looked at this one.
-    pub looked: Option<Looked>,
+    pub looked: Option<CheckLook>,
     pub decision: Option<Decision>,
 }
 
 /// What Orchard saw when it looked whether the checks may accept a result.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Looked {
+pub struct CheckLook {
     /// Why the owner has it, or `None` if it was accepted.
     pub because: Option<String>,
     /// The tests and scripts that the change touches, so a check can say something else by it.
@@ -1898,7 +1898,7 @@ impl ResultView {
             },
             looked: (row.try_get::<Option<&str>, _>("checks_touched")?)
                 .map(|touched| {
-                    Ok::<_, sqlx::Error>(Looked {
+                    Ok::<_, sqlx::Error>(CheckLook {
                         because: row.try_get("checks_because")?,
                         tests: lead_accepts::read(touched)?.others,
                     })
