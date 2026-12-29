@@ -32,6 +32,12 @@ pub enum Refusal {
     NoteNeeded,
     /// An agent has these words, so they can no longer be changed or taken back.
     AlreadyGiven,
+    /// The agent that the owner wants to interrupt could not go on: its account is at its limit.
+    AtLimit,
+    /// Or somebody else is signed in there than when it started, or nobody knows who.
+    SomebodyElse,
+    /// Or it has nothing yet that it could go on with, see [`orchard_core::same_agent`].
+    NothingToGoOn,
     /// A thread is never empty.
     ThreadBegins,
     /// Nobody knows whether the same action happened before. The owner has to say so first, or to try
@@ -112,6 +118,16 @@ impl From<Held> for Refusal {
             Held::AtWork(link) => Self::AtWork(link),
             Held::Unknown => Self::PartsUnknown,
             Held::Sending => Self::BeingSent,
+        }
+    }
+}
+
+impl<T> Tapped<T> {
+    pub(crate) fn map<U>(self, into: impl FnOnce(T) -> U) -> Tapped<U> {
+        match self {
+            Self::Done(done) => Tapped::Done(into(done)),
+            Self::Repeat(about) => Tapped::Repeat(about),
+            Self::Refused(why) => Tapped::Refused(why),
         }
     }
 }

@@ -9,7 +9,9 @@ use std::{
     time::Instant,
 };
 
-use orchard_core::{Budget as Spending, RunFor, identity, phase::Blocker, question::Refused};
+use orchard_core::{
+    Budget as Spending, RunFor, identity, limit::counts_the_rest, phase::Blocker, question::Refused,
+};
 use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
@@ -26,7 +28,7 @@ use super::{
     drafts::with_draft,
     fault,
     first::{StartedBy, told},
-    found, lists, lock,
+    found, interrupts, lists, lock,
     merges::Attempt,
     newer::Together,
     nothing_here, optional, places, plans,
@@ -185,6 +187,21 @@ pub(super) fn refused(why: No) -> Refusal {
         ),
         No::Answer(why) => return not_answered(why),
         No::Handoff(why) => (Problem::Blocked, show::blocked(why)),
+        No::AtLimit => (
+            Problem::Blocked,
+            "Its account has reached its limit for now, so it could not go on. It still works, and \
+             nothing was sent. Queue your words instead.",
+        ),
+        No::SomebodyElse => (
+            Problem::Blocked,
+            "Another person is signed in to its account now than when it began, or nobody can say who. So \
+             it could not go on. It still works, and nothing was sent. Queue your words instead.",
+        ),
+        No::NothingToGoOn => (
+            Problem::Blocked,
+            "It has only begun, or its thread is too long to go on. So it still works, and \
+             nothing was sent. Queue your words, or try this again in a moment.",
+        ),
         No::ChecksNotPassed => (
             Problem::Blocked,
             "Not every check has passed. Say that you accept it anyway, or wait.",
@@ -702,7 +719,7 @@ impl Orchard {
         }
     }
 
-    async fn account_on_page(&self, id: &str) -> Reply<Account> {
+    pub(super) async fn account_on_page(&self, id: &str) -> Reply<Account> {
         let all = self.store.accounts(SPACE).await?;
         let found = all.iter().find(|account| account.id == id);
         Ok(self.show_account(found.ok_or_else(|| nothing_here("account"))?, &all))
@@ -1042,17 +1059,19 @@ impl OwnerDesk for Orchard {
         if view.pause.now.is_some() {
             for one in self.store.starts_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = self.why_not_right_then(&one, &account).await;
+                let why = self.why_not_right_then(&one, &account).await?;
                 starts.push((one, why));
             }
             for one in self.store.continues_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = self.why_no_agent(&account, &one.asks).await;
+                let why = self.why_no_agent(&account, &one.asks, true).await?;
                 goes_on.push((one, false, why));
             }
             for one in self.store.goes_on_after_pause(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = self.why_no_agent(&account, &one.asks).await;
+                let why = self
+                    .why_no_agent(&account, &one.asks, counts_the_rest(one.step))
+                    .await?;
                 let why = match one.waits {
                     true => {
                         let at = self.store.clock(one.at).await?;
@@ -1085,11 +1104,11 @@ impl OwnerDesk for Orchard {
         };
         let (mut starts, mut goes_on) = (vec![], vec![]);
         for one in self.store.starts_when_allowed(SPACE, &account.id).await? {
-            let why = self.why_not_right_then(&one, &account).await;
+            let why = self.why_not_right_then(&one, &account).await?;
             starts.push((one, why));
         }
         for one in (self.store.continues_when_allowed(SPACE, &account.id)).await? {
-            let why = self.why_no_agent(&account, &one.asks).await;
+            let why = self.why_no_agent(&account, &one.asks, true).await?;
             goes_on.push((one, false, why));
         }
         let tasks = self.store.task_lines(SPACE, None).await?;
@@ -1937,6 +1956,14 @@ impl OwnerDesk for Orchard {
         }
         let aim = plans::new_aim(&write.new_initiative, &write.initiative)?;
         let tap = tap(owner, &write.request_id);
+        let interrupted = match write.interrupt {
+            Some(true) if says.is_none() => return Err(interrupts::without_words()),
+            Some(true) => Some(self.lead_phase(project).await?),
+            _ => None,
+        };
+        if let Some(phase) = &interrupted {
+            self.can_interrupt(tap, phase).await?;
+        }
         // A Lead at work gets the message whatever its tool says now. Nothing starts.
         if !write.working && !self.store.was_made(tap).await? {
             self.ask_before_start(&write.account_id).await?;
@@ -1981,10 +2008,16 @@ impl OwnerDesk for Orchard {
             pause: pause_shown(write.pause, None),
             ..self.order(&account, 0, 0, &store::Asks::NOTHING)
         };
-        let wrote = (self.store).write_to_lead(tap, project, word, shown, &base, order);
-        if let Did::Now(Some(handed)) = did(wrote.await?)? {
-            fault::point("lead started");
-            self.launch(handed.worker, account.id, write.signed_in);
+        if let (Some(phase), Some(word)) = (&interrupted, word) {
+            let now = self.pays_now(phase).await?;
+            let done = (self.store).interrupt_lead(tap, project, word, shown, order, now.now());
+            self.end_interrupted(did(done.await?)?).await?;
+        } else {
+            let wrote = (self.store).write_to_lead(tap, project, word, shown, &base, order);
+            if let Did::Now(Some(handed)) = did(wrote.await?)? {
+                fault::point("lead started");
+                self.launch(handed.worker, account.id, write.signed_in);
+            }
         }
         self.changed();
         if write.draft.is_some() {
@@ -2437,16 +2470,34 @@ impl OwnerDesk for Orchard {
     }
 
     async fn add_note(&self, owner: &str, phase: &str, note: Note) -> Reply<Task> {
+        let interrupts = note.interrupt == Some(true);
+        let tap = tap(owner, &note.request_id);
+        if interrupts {
+            self.can_interrupt(tap, phase).await?;
+        }
         let _turn = self.owner_turn.lock().await;
         let task = self.task_of(phase).await?;
-        let tap = tap(owner, &note.request_id);
         let receiver = Receiver {
             generation: note.generation,
             working: note.working,
             outdates: note.outdates.as_deref(),
         };
-        let done = (self.store).note(tap, phase, &note.text, note.publication, receiver);
-        did(done.await?)?;
+        let (text, publication) = (&*note.text, note.publication);
+        if interrupts {
+            let now = self.pays_now(phase).await?;
+            let done = (self.store).interrupt_with_note(
+                tap,
+                phase,
+                text,
+                publication,
+                receiver,
+                now.now(),
+            );
+            self.end_interrupted(did(done.await?)?).await?;
+        } else {
+            let done = self.store.note(tap, phase, text, publication, receiver);
+            did(done.await?)?;
+        }
         self.changed();
         self.full_task(&task).await
     }
@@ -2733,6 +2784,11 @@ impl OwnerDesk for Orchard {
 
     async fn set_at_limit(&self, owner: &str, account: &str, set: SetAtLimit) -> Reply<Account> {
         self.choose_at_limit(owner, account, set).await?;
+        self.account_on_page(account).await
+    }
+
+    async fn set_keeps(&self, owner: &str, account: &str, set: SetKeeps) -> Reply<Account> {
+        self.keep_a_rest(owner, account, set).await?;
         self.account_on_page(account).await
     }
 

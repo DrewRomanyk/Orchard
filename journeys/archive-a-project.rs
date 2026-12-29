@@ -357,7 +357,7 @@ const STILL: &[(&str, &str)] = &[
     ("allow_reader", "about a connected tool"),
     ("take_back_reader", "about a connected tool"),
     ("start_thread", "a thread belongs to no project"),
-    ("write_in_thread", "a thread belongs to no project"),
+    ("tell_thread", "a thread belongs to no project"),
     (
         "change_words",
         "in a thread, and see `change-your-words` for the others",
@@ -392,6 +392,7 @@ const STILL: &[(&str, &str)] = &[
     ),
     ("set_starts", "about an account"),
     ("choose_at_limit", "about an account"),
+    ("set_keeps", "about an account"),
     (
         "tap_rollout",
         "off is possible at any time, and nothing goes up, see `open-step-by-step`",
