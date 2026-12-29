@@ -421,6 +421,20 @@ fn a_check_and_everything_below_it_has_limits() {
     assert!(!said.contains("raised"));
 }
 
+/// Otherwise Linux can end Orchard for the memory that a check took.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_check_and_everything_below_it_end_before_orchard() {
+    let bench = Bench::new();
+    let attempt = Attempt::make(&bench.root).unwrap();
+    let script = "cat /proc/self/oom_score_adj; sh -c 'cat /proc/self/oom_score_adj'";
+    let output = bench.check(&attempt, script).output().unwrap();
+    let own = fs::read_to_string("/proc/self/oom_score_adj").unwrap();
+    let sooner = (own.trim().parse::<i32>().unwrap() + 500).min(1000);
+    let said = said(&output);
+    assert!(said.contains(&format!("{sooner}\n{sooner}\n")), "{said}");
+}
+
 /// A check may signal the inner half, because it is in the same sandbox. Its result then counts
 /// for nothing. This ends exactly that one process from here: a test that tried every process ID
 /// would end every program on this computer if the sandbox ever failed.

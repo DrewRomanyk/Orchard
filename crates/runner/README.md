@@ -39,6 +39,8 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 **Limits:** no file over 8 GB, and 1,000 more processes than when the run began, on Linux 4,000 more threads. The system counts all programs of the owner together, so other work on the computer can use this up, and then the agent sees "Resource temporarily unavailable". Only a closed room for an agent counts for itself, from Linux 5.14 on: 1,000 for each. In a container `pids.max` counts too.
 
+**Memory has no limit.** If it runs out on Linux, the kernel ends something of an agent or a check before Orchard, as long as Orchard needs less than half of the memory itself (`oom_score_adj`, 500 higher than its own). It also ends them before the owner's other programs that need less than half. This is against accidents: a program can undo it for itself. A Mac has no such order.
+
 The `orchard` program has a subcommand for each helper process: `limited`, `guard`, `leash`, `room` and `stand-in`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
 
 ## The runner contract

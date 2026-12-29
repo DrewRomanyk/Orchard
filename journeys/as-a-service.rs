@@ -375,6 +375,26 @@ const EATS: &str = "call take_messages {}\nappend quiet.txt x\n\
     call save_progress {\"note\": \"Quiet\"}\nrun sh LEAVE\nignore-signals\n\
     wait 3\nrun tail /dev/zero\nhang\n";
 
+/// The one whose command begins with `what`, or has it as a word of its own. What a check runs is
+/// also in the commands of its leash and of its sandbox, so that one has to begin with it.
+fn process_of<'a>(all: &'a [(String, String)], what: &str) -> &'a str {
+    let is = |about: &str| about.starts_with(what) || what.starts_with(' ') && about.contains(what);
+    let mut its = all.iter().filter(|(_, about)| is(about));
+    &its.next()
+        .unwrap_or_else(|| panic!("no{what}in {all:#?}"))
+        .0
+}
+
+fn sooner(process: &str) -> String {
+    format!("/proc/{process}/oom_score_adj")
+}
+
+/// The higher, the sooner the kernel ends it.
+fn ends_sooner(process: &str) -> i32 {
+    let score = fs::read_to_string(sooner(process)).unwrap();
+    score.trim().parse().unwrap()
+}
+
 /// How often the kernel ended something of the service for its memory.
 fn ended_for_memory(service: &Service) -> usize {
     let events = service.group.with_file_name("memory.events");
@@ -392,6 +412,17 @@ fn a_worker_without_memory_does_not_end_orchard() {
     service.place.script("implement", &eats);
     let before = service.at_work();
     let main = service.main();
+    // The kernel often ends a second one before it has the memory of the first. That may not be
+    // Orchard either, so what it would end sooner has to be all that a worker or a check started.
+    let its = [" stand-in ", " left-behind ", "sleep 6171 "].map(|what| process_of(&before, what));
+    for process in its {
+        assert!(ends_sooner(process) > ends_sooner(&main), "{before:#?}");
+    }
+    // Without these nobody would end what is left of it.
+    for of_orchard in [" guard ", " leash around "] {
+        let own = process_of(&before, of_orchard);
+        assert_eq!(ends_sooner(own), ends_sooner(&main), "{of_orchard}");
+    }
     let ended = || ended_for_memory(&service) > 0;
     wait_for("the kernel ends something", LONG, ended);
     sleep(Duration::from_secs(2));
@@ -415,8 +446,12 @@ fn when_the_kernel_picks_orchard_nothing_is_left() {
     let before = service.at_work();
     let owner = of_the_owner();
     let (old, known) = (service.main(), service.printed().len());
-    // The kernel takes this one first, whoever needs the memory.
-    fs::write(format!("/proc/{old}/oom_score_adj"), "1000").unwrap();
+    // The kernel takes this one first, whoever needs the memory. For that the worker has to lose what
+    // else would make it the first.
+    let worker = process_of(&before, " stand-in ");
+    let same = ends_sooner(&old).to_string();
+    fs::write(sooner(worker), same).unwrap();
+    fs::write(sooner(&old), "1000").unwrap();
     wait_for("the kernel ends Orchard", LONG, || service.main() != old);
     assert!(ended_for_memory(&service) > 0);
     service.until_gone(&before, GONE);
