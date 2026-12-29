@@ -2118,8 +2118,11 @@ fn tap_a_design(left: &mut Vec<taps::Tap>) {
         sent: vec![],
     };
     let project = orchard.add_project(&place);
-    let task = orchard.add_task_of(&project, "Quiet hours", WORKFLOW, DESIGN);
-    let task = orchard.task(&task);
+    let task = json!({
+        "title": "Quiet hours", "outcome": "Nothing rings.", "workflow": WORKFLOW,
+        "fingerprint": orchard.fingerprint(WORKFLOW), "design": DESIGN,
+    });
+    let task = orchard.tap(&format!("/api/projects/{project}/tasks"), &task);
     let id = text(&task["id"]);
     let (path, mut brief) = accepting(&task);
     brief["startsItself"] = starts_itself(&orchard, &task, DESIGNS);
