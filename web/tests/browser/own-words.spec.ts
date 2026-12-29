@@ -488,6 +488,8 @@ test("a tap at the place where Interrupt now has just come stops no agent", asyn
   await expect(words.getByRole("button")).toHaveText(["Change", "Take back"]);
   await staysGuarded(page);
   const was = (await back.boundingBox())!;
+  // Stop went when the agent ended, and for half a second after that every new button rests. This is about later.
+  await page.waitForFunction((from) => performance.now() - from > 500, await page.evaluate(() => performance.now()));
 
   // Somebody lets the agent go on in another window. Take back makes room for the button that stops it.
   orchard.mock.threads.goesOn(one);
