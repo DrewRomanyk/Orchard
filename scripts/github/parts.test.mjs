@@ -520,6 +520,21 @@ test("only a computer that GitHub throws away is called one, and check.mjs gets 
   for (const is of [{}, { RUNNER_ENVIRONMENT: "self-hosted" }]) assert.deepEqual(forCheck({ ...job, ...is }), { HOME: "/x" });
 });
 
+test("a computer that reaches nothing for a while tries each download again for two minutes, and then gives up", () => {
+  const ready = readFileSync(new URL("ready.sh", import.meta.url), "utf8"), [patiently] = /^patiently\(\) \{\n[^]*?^\}\n/m.exec(ready);
+  // `after` is how often it fails before it works.
+  const plays = (after) => {
+    const { status, stdout } = spawnSync("bash", ["-euo", "pipefail", "-c", `n=0; sleep() { echo "pause $1"; }; load() { n=$((n + 1)); echo "asked $*"; [ "$n" -gt ${after} ]; }\n${patiently}patiently load "a b" c > >(cat) || exit 7; echo ready`], { encoding: "utf8" });
+    return { status, asked: stdout.match(/^asked a b c$/gm).length, pauses: [...stdout.matchAll(/^pause (\d+)$/gm)].map(([, one]) => Number(one)) };
+  };
+  assert.deepEqual([plays(0), plays(2), plays(4)], [{ status: 0, asked: 1, pauses: [] }, { status: 0, asked: 3, pauses: [5, 15] }, { status: 0, asked: 5, pauses: [5, 15, 40, 60] }]);
+  assert.deepEqual(plays(5), { status: 7, asked: 5, pauses: [5, 15, 40, 60] });
+  // Whoever adds a download has to give it the time too. After that word the sum of a file is compared, once.
+  const loads = ready.split("\n").filter(line => !line.trim().startsWith("#") && /\b(curl|apt-get|mise" install|npm install|cargo fetch|wget|gh api)\b/.test(line));
+  assert.equal(loads.length, 6);
+  assert.deepEqual(loads.filter(line => !line.trim().startsWith("patiently ")), []);
+});
+
 test("ready.sh changes no computer that stays", () => {
   const { RUNNER_ENVIRONMENT: _, ...env } = process.env;
   for (const is of [{}, { RUNNER_ENVIRONMENT: "self-hosted" }]) {
