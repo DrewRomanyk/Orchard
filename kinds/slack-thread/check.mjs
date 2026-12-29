@@ -411,7 +411,8 @@ const TESTS = {
     for (const action of ["answer", "call"]) assert.match((await act(slack, folder, version, action, { text: "@here ".repeat(2600) })).refused, /^The answer is too long/);
     const { calls, callsEverybody } = await import(join(folder, "words.mjs"));
     for (const part of ["a", "a.", "a-", "a@", "1_", "é", "https:", "@ ", "a.a/"]) {
-      const text = part.repeat(24_000 / part.length);
+      // With half of that, GitHub's quick computers read even the slow pattern below in less than a second, so nobody noticed it there.
+      const text = part.repeat(48_000 / part.length);
       const from = performance.now();
       calls(text);
       callsEverybody(text);
