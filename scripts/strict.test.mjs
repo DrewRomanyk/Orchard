@@ -135,7 +135,7 @@ test("a test of Python, one in a folder below and one that a loop makes on its l
     ...["", python.replace(/ {4}def test_b[^]*/, ""), python.replace("def test_b", "def b"), python.replace("    def test_b", "    @unittest.skip('x')\n    def test_b"), python.replace("    def test_b", "    @skipIf(a, 'x')\n    def test_b"), python.replace("    def test_b", "    @unittest.expectedFailure\n    def test_b"),
       python.replace(/pass\n$/, "self.skipTest('x')\n")].map(text => ["runners/a/trial/cases.py", python, text, "start"]),
     ["runners/a/trial/cases.py", python, `${python}    def test_c(self):\n        pass\n`, ""], ["runners/a/trial/cases.py", python, python.replace("pass", "a.b()"), ""],
-    ["crates/runner/tests/room/way.rs", "// Guards room: x\nuse b;\n#[test]\nfn a() {}\n", "", "start"], ["web/tests/unit/a.test.ts", loop, "// Guards tap: x\nimport a;\n", "rights"], ["web/tests/unit/a.test.ts", loop, loop.replace("test(", "test.skip("), "rights"],
+    ["crates/runner/tests/room/way.rs", "// Guards room: x\nuse b;\n#[test]\nfn a() {}\n", "", "start"], ["web/tests/unit/a.test.ts", loop, "// Guards tap: x\nimport a;\n", "rights"], ["web/tests/browser/a.spec.ts", "// Guards tap: x\nimport a;\ntest.describe('a', all);\n", "", "rights"], ["web/tests/unit/a.test.ts", loop, loop.replace("test(", "test.skip("), "rights"],
   ]) folder({ [file]: before }, (its) => {
     its.write(file, now);
     assert.equal(its.now(), is, `${file}: ${now}`);
