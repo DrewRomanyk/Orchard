@@ -14,7 +14,7 @@ What Orchard keeps in its data folder:
 | Downloads that the owner prepared | Any | After 60 days, or over a twentieth of the disk (3 to 30 GB) | The owner runs the command again |
 | Halves of what a crash interrupted | Any | When the next Orchard starts, and each hour | Nothing |
 | A project's private copy, the Lead's notes, the edits of threads | Commits, saves and unsaved edits | Only with the project | It can be the only copy |
-| Kept folders | Any | Never. Going back to older data [leaves those that it means in their place](#going-back) | The only copy |
+| Kept folders | Any, but nothing that the project ignores | Never. Going back to older data [leaves those that it means in their place](#going-back) | The only copy |
 | What an agent's tool keeps, so that [the same agent goes on](003-dispatch.md#the-same-agent-goes-on) | A long conversation, a few MB | When its task is finished or dropped, a new agent takes over, or its project is deleted | Nobody goes on with it any more |
 | Conversation, logs and evidence | 4 MB of output and 200 MB of evidence for a run | Never | The record |
 | The copies from before an update | Up to three | As before, by the update itself | The way back |
@@ -27,6 +27,7 @@ What Orchard keeps in its data folder:
 - **Age and size, the longest unused first.** What was used within a day (copies) or two weeks (downloads) stays also over the size.
 - **Nothing behind a link is removed.** If one of Orchard's own folders was replaced by a link, it says so and removes nothing there.
 - **Everything is moved to a name of its own first and removed then.** So a crash leaves the whole or a half with that name, and no name of a half fits anything else. Two Orchards on one computer have two data folders, and none looks outside of its own.
+- **What the project ignores goes first,** once nothing of a run is left and before its edits are saved. It would go with the folder in any case. But a build can fill the disk to the last byte, and then the edits would wait for room and the build for the edits. This needs no room itself. So a folder that is kept has no `.env` that an agent made there, and no build. Another repository in the folder stays whole, whatever Git thinks of it.
 - **When the disk is full, Orchard does not clear more than usual.** It would take away what the owner needs next, for a problem that is seldom Orchard's.
 
 **What waits**
