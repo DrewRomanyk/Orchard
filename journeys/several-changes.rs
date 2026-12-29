@@ -43,16 +43,22 @@ fn sending(result: &str, files: &str) -> NewSending {
 
 /// The number before knew only tasks. This makes such data out of what a store of today wrote, with the
 /// indexes, views and triggers that knew nothing of a change. Another build can have left some of it: then
-/// only these tables have no `line`, and the changes themselves are gone or not.
+/// only these tables have no `line`, the others say nothing in it, and the changes themselves are gone or not.
 async fn without_lines(desk: &Desk, missing: &[&str], no_changes: bool) -> Result<()> {
     let options = SqliteConnectOptions::new().filename(&desk.file);
     let options = options
         .foreign_keys(false)
         .pragma("legacy_alter_table", "ON");
     let mut one = options.connect().await?;
-    let columns = missing.iter();
-    let mut gone: String = columns
-        .map(|table| format!("ALTER TABLE {table} DROP COLUMN line;"))
+    let mut gone: String = TABLES
+        .iter()
+        .map(|table| match missing.contains(table) {
+            true => format!("ALTER TABLE {table} DROP COLUMN line;"),
+            // This is no news of a task either.
+            false => {
+                format!("DROP TRIGGER IF EXISTS {table}_update; UPDATE {table} SET line=NULL;")
+            }
+        })
         .collect();
     if no_changes {
         gone += "DROP TABLE lines;";
