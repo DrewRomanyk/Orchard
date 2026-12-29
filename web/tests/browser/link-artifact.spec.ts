@@ -1,3 +1,4 @@
+// Guards tap, leaves, rights: typing calls no outside service, guided choice uses only read project artifacts, and linking states what it allows before the tap
 import type { Page } from "@playwright/test";
 import { audit, doing, expect, more, test } from "./orchard.ts";
 

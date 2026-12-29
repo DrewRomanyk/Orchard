@@ -1,3 +1,4 @@
+// Guards leaves, rights: local address recognition matches only installed kinds without spoofing, and linking text states only what is allowed
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ArtifactSummary, Kind, Project, Rules } from "../../src/api/types.ts";
