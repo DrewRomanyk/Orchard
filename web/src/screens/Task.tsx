@@ -13,6 +13,7 @@ import { isText, placeIn } from "../ui/way.ts";
 import { ArtifactsPart, type Opens } from "./Artifacts.tsx";
 import { Asked, hasBar, useNamed } from "./Asked.tsx";
 import { canChooseAgain } from "../ui/optional.ts";
+import { same } from "../ui/shown.ts";
 import { AsksThere } from "./AsksThere.tsx";
 import { Changes, CHANGES } from "./Changes.tsx";
 import { useSwitched } from "./Approve.tsx";
@@ -115,9 +116,12 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   const exact = params.get("read") === "exact";
 
   // It is open while it needs the owner or they came for it. What they are reading never folds by itself.
-  const wanted = !dropped && isText(at) ? at : leads === "brief" || leads === "design" ? leads : undefined;
-  const [texts, setTexts] = useState<{ wanted: TextAt | undefined; open: TextAt[] }>({ wanted, open: wanted ? [wanted] : [] });
-  if (texts.wanted !== wanted) setTexts({ wanted, open: wanted && !texts.open.includes(wanted) ? [...texts.open, wanted] : texts.open });
+  // They can come for the brief while the design needs them, and then both are open.
+  const came = leads === "brief" || leads === "design" ? leads : undefined;
+  const wanted = !dropped && isText(at) ? at : came;
+  const both = [wanted, came].filter((one) => one !== undefined);
+  const [texts, setTexts] = useState<{ wanted: TextAt[]; open: TextAt[] }>({ wanted: both, open: both });
+  if (!same(texts.wanted, both)) setTexts({ wanted: both, open: [...texts.open, ...both.filter((one) => !texts.wanted.includes(one))] });
   const unfold = (one: TextAt, open: boolean) => setTexts((now) => ({ ...now, open: [...now.open.filter((other) => other !== one), ...(open ? [one] : [])] }));
 
   /** `next` over what is open now. Whatever only belongs to another place goes. */

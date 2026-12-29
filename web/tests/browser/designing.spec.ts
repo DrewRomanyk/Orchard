@@ -1,7 +1,7 @@
 // Guards tap: what the owner reads before their yes to a design is about that design, and every way to what its agent needs leads there
 import type { Page } from "@playwright/test";
 import type { DesignVersion, HelpRequest, Phase, Run, Task } from "../../src/api/types.ts";
-import { audit, dock, expect, part, step, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, part, test, type Orchard } from "./orchard.ts";
 
 const AT = "2026-12-28T09:00:00Z";
 const run: Run = { generation: 1, accountId: "acc-codex", startedAt: AT, ownLogins: false, publication: 1, revision: 1, endedAt: AT, ending: "finished" };
@@ -110,7 +110,7 @@ test("a design from before the brief that was accepted since can still be decide
   orchard.mock.changed([task.id]);
   await orchard.open("tasks/t-guide");
   await expect(approve(page, "v1")).toHaveCount(0);
-  await step(page, "Design").click();
+  await part(page, "Design").locator("summary").first().click();
   await part(page, "Design").getByRole("button", { name: "Decide about v1" }).click();
   await expect(approve(page, "v1")).toBeVisible();
   await expect(approve(page, "v1"), "beside the yes, because the text can be long").toContainText("This builds v1, which was made from an earlier brief than the one that you accepted. Brief r3 is not part of it.");
