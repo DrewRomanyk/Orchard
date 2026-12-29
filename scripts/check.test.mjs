@@ -175,7 +175,7 @@ function runWith({ times = {}, lists, ...more }, ends, ...args) {
       const folder = args.some(one => /playwright\\.host|test:host/.test(one)) ? "host" : "browser", places = args.filter(one => one.startsWith("tests/")), after = name => args[args.indexOf(name) + 1];
       const chosen = args.includes("--test-list") && fs.readFileSync(after("--test-list"), "utf8").trim().split("\\n"), times = args.includes("--repeat-each") ? Number(after("--repeat-each")) : 1;
       const some = JSON.parse(process.env.LISTS).filter(one => one.file.startsWith("tests/" + folder + "/")).filter(one => chosen ? chosen.includes("[" + one.project + "] › " + one.file.split("/").slice(2).join("/") + " › " + one.title)
-        : (places.length === 0 || places.some(place => place === one.file || place === one.file + ":" + one.line)) && args.every(one => !one.startsWith("--project=") || one === "--project=" + one.project));
+        : (places.length === 0 || places.some(place => place === one.file || place === one.file + ":" + one.line)) && args.every(arg => !arg.startsWith("--project=") || arg === "--project=" + one.project));
       return { config: { rootDir: ${JSON.stringify(root)} + "/web/tests/" + folder, metadata: { actualWorkers: 1 } }, errors: [], suites: [{ title: "", specs: some.flatMap(one => Array(times).fill({ title: one.title, ok: true, file: one.file.split("/").slice(2).join("/"), line: one.line, tests: [{ projectName: one.project, status: "expected", expectedStatus: "passed", results: [{ duration: 1000 }] }] })) }] };
     }
     cp.spawn = (command, args, options) => {
@@ -555,7 +555,7 @@ test("a quick check has what is nearest and what guards it, and names all that i
   // With its limit of time it plays ten of those that guard something, so that they take none from the repeats, and names the others.
   const [, guards] = /^ *Page tests that guard something, in \d+ files that GitHub's check of a pull request plays: (.*)$/m.exec(page.leftOut);
   for (const name of ["model-picker", "question-lead-refresh", "waits"]) assert(guards.split(", ").includes(name) && !page.steps["Browser: test:browser, the guards"].includes(`/${name}.spec.ts`), name);
-  assert.doesNotMatch(guards, /decisions|settings/);
+  for (const name of ["decisions", "settings"]) assert(!guards.split(", ").includes(name), name);
   assert.doesNotMatch(/^ *Page tests in \d+ files: (.*)$/m.exec(page.leftOut)[1], /waits/, "each is named once");
   // Its button has other words now, and tests against a real Host tap it.
   const screen = join(root, "web/src/screens/NewProject.tsx"), before = readFileSync(screen, "utf8"), after = before.replace('children: "Add project"', 'children: "Add it"');
