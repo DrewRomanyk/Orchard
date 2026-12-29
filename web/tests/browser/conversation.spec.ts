@@ -501,12 +501,12 @@ test("whoever closes a detail at the end of a worker's log still sees what comes
   // To the end again, as the owner would, and only then it closes.
   await expect(async () => {
     await page.evaluate(() => { const one = document.querySelector("[data-panel] [role=tabpanel]") ?? document.documentElement; one.scrollTop = one.scrollHeight; });
+    // What is still drawn there brings the page to its own mark, a little above that.
+    await page.waitForTimeout(300);
     expect(await left(page)).toBeLessThan(2);
     // Under the bar at the top, Playwright would scroll away from the end to tap it.
     expect(await detail.evaluate((el) => { const { x, y, width, height } = el.getBoundingClientRect(); return [y, y + height - 1].every((at) => el.contains(document.elementFromPoint(x + width / 2, at))); })).toBe(true);
   }).toPass();
-  await page.waitForTimeout(300);
-  expect(await left(page)).toBeLessThan(2);
   await detail.click();
   await expect(log.getByText("step 80", { exact: true })).toBeHidden();
   await page.waitForTimeout(300);
