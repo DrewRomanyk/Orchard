@@ -453,6 +453,8 @@ fn text_that_could_add_a_rule_or_a_flag_is_refused() {
     fs::create_dir(&odd).unwrap();
     let link = root.join("link");
     std::os::unix::fs::symlink("/", &link).unwrap();
+    let folder = root.join("folder");
+    fs::create_dir(&folder).unwrap();
     for tool in tools() {
         let refuse = |change: &dyn Fn(&mut Assignment)| {
             let mut assignment = assignment(&dir);
@@ -464,6 +466,7 @@ fn text_that_could_add_a_rule_or_a_flag_is_refused() {
         refuse(&|a| a.readable.push(link.clone()));
         refuse(&|a| a.files.push(odd.clone()));
         refuse(&|a| a.files.push(link.clone()));
+        refuse(&|a| a.files.push(folder.clone()));
         refuse(&|a| a.folder = "relative".into());
         refuse(&|a| a.scratch = a.run.path().into());
         // A folder that is open to the worker cannot hold the private one either.

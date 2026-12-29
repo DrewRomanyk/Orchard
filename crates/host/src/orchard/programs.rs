@@ -262,6 +262,7 @@ fn in_words(place: Where, tried: &[Tried], missing: &[String]) -> Commands {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use orchard_runner::HOMEBREWS_SETTINGS;
 
     #[test]
     fn the_brief_names_what_runs_and_what_does_not() {
@@ -283,6 +284,27 @@ mod tests {
             "npm: Operation not permitted",
         ];
         assert_eq!(commands.do_not_run, not);
+    }
+
+    /// Homebrew can bring another one while Orchard runs, and Node ends at once without its settings.
+    #[test]
+    fn each_use_asks_again_which_openssl_there_is() {
+        let folder = tempfile::tempdir().unwrap();
+        let of_before = HOMEBREWS_SETTINGS.map(|at| Path::new(at).join("openssl@0/openssl.cnf"));
+        let other = PathBuf::from("/other/openssl.cnf");
+        let here = Toolbox {
+            path: String::new(),
+            env: vec![],
+            readable: vec![],
+            files: [&of_before[..], &[other.clone()]].concat(),
+            missing: vec![],
+        };
+        let now = here.with_openssl(&HOMEBREWS_SETTINGS).files;
+        let programs = Programs::default();
+        programs.here.set(here).unwrap();
+        let files = programs.of("", &Places::open(folder.path()).unwrap(), folder.path());
+        assert_eq!(files.files, now);
+        assert!(now.contains(&other) && of_before.iter().all(|file| !now.contains(file)));
     }
 
     #[test]
