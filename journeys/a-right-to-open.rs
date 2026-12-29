@@ -16,9 +16,9 @@ use orchard_core::{
     may_create::{Bound, Right},
 };
 use orchard_store::{
-    ActionWords, CameBack, LeadStarted, NewAction, NewRule, NewSending, NewWish, Old, Refusal,
-    RestsAt, RulePlace, SendingState, Stops, Tapped, There, ToCreate, UpstreamView, WishState,
-    WishView, Wished, Worker, Would,
+    ActionWords, CameBack, LeadStarted, LetAct, NewAction, NewRule, NewSending, NewWish, Old,
+    Refusal, RestsAt, RulePlace, SendingState, Stops, Tapped, There, ToCreate, UpstreamView,
+    WishState, WishView, Wished, Worker, Would,
 };
 use sqlx::Result;
 
@@ -509,6 +509,27 @@ async fn rests_after(opened_again: bool) -> Result<()> {
         .send_by_rule("home", &now, &new, (None, HOW), 6)
         .await?;
     assert!(sent.is_some(), "it goes without another tap");
+    Ok(())
+}
+
+/// The Host cannot ask about every one, such as while the kind that opens it is hidden. If it looked, that holds the
+/// tap back no longer.
+#[tokio::test]
+async fn what_the_host_looked_at_and_could_not_ask_holds_no_tap_back() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = office.accepted("A").await?;
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let looked_at = vec![office.due(&task).await?.expect("not asked")];
+    let at = RestsAt::Task(&task);
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    let shown = LetAct {
+        looked_at,
+        ..as_shown(rest)
+    };
+    done(store.let_rules_act(tap(), at, &[shown]).await?);
+    assert_eq!(store.resting_rules("home", at).await?, []);
     Ok(())
 }
 

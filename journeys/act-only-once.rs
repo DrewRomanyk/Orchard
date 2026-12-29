@@ -1032,31 +1032,45 @@ async fn one_answer_is_enough_for_all_tasks_that_came_back() -> Result<()> {
 /// A rule for something else, or one that a narrower one comes before, changes nothing about a question.
 #[tokio::test]
 async fn a_question_stays_whatever_rule_comes_that_is_not_for_it() -> Result<()> {
-    let post = Post::open().await?;
-    let Post { desk, task, .. } = &post;
-    let other = desk.ready("Write to the other baker").await?;
-    let choice = if_signed(Who::ByItself);
-    let here = RulePlace::Artifact(&post.ids.artifact);
-    post.set_rule_at((here, 0), Some(&choice), "Here").await?;
-    desk.drop(task).await?;
-    desk.take_up(task).await?;
-    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
-    assert_eq!(post.by_rule(None, 2).await?, rests);
-    let question = post.question().await?.expect("a question").id;
-    let never = if_signed(Who::Owner);
-    for place in [RulePlace::Task(&other), RulePlace::Project] {
-        post.set_rule_at((place, 0), Some(&never), "Never").await?;
-        let there = post.question().await?.map(|one| one.id);
-        assert_eq!(there.as_ref(), Some(&question), "{place:?}");
+    for is_wide in [false, true] {
+        let post = Post::open().await?;
+        let Post { desk, task, .. } = &post;
+        let other = desk.ready("Write to the other baker").await?;
+        let elsewhere = link(&desk.store, "home", outside::letter("two", task)).await?;
+        let here = match is_wide {
+            true => RulePlace::Project,
+            false => RulePlace::Artifact(&post.ids.artifact),
+        };
+        let choice = if_signed(Who::ByItself);
+        post.set_rule_at((here, 0), Some(&choice), "Here").await?;
+        desk.drop(task).await?;
+        desk.take_up(task).await?;
+        let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+        assert_eq!(post.by_rule(None, 2).await?, rests);
+        let question = post.question().await?.expect("a question").id;
+        let never = if_signed(Who::Owner);
+        let mut others = vec![
+            RulePlace::Task(&other),
+            RulePlace::Artifact(&elsewhere.artifact),
+        ];
+        if !is_wide {
+            others.push(RulePlace::Project);
+        }
+        for place in others {
+            post.set_rule_at((place, 0), Some(&never), "Never").await?;
+            let rules = desk.store.rules("home", &desk.project).await?;
+            let mut theirs = rules.iter().filter(|one| one.says == "Never");
+            let number = theirs.next().unwrap().number;
+            let there = post.question().await?.map(|one| one.id);
+            assert_eq!(there.as_ref(), Some(&question), "{place:?} came");
+            post.set_rule_at((place, number), None, "").await?;
+            let there = post.question().await?.map(|one| one.id);
+            assert_eq!(there.as_ref(), Some(&question), "{place:?} ended");
+        }
+        let rules = desk.store.rules("home", &desk.project).await?;
+        post.set_rule_at((here, rules[0].number), None, "").await?;
+        assert_eq!(post.question().await?, None, "its own one ended");
     }
-    let rules = desk.store.rules("home", &desk.project).await?;
-    let number = |says: &str| rules.iter().find(|one| one.says == says).unwrap().number;
-    let theirs = rules.iter().find(|one| one.task.is_some()).unwrap().number;
-    post.set_rule_at((RulePlace::Task(&other), theirs), None, "")
-        .await?;
-    assert_eq!(post.question().await?.map(|one| one.id), Some(question));
-    post.set_rule_at((here, number("Here")), None, "").await?;
-    assert_eq!(post.question().await?, None, "its own one ended");
     Ok(())
 }
 
