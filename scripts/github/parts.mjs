@@ -27,6 +27,7 @@ import { AREAS, guardsOfAreas } from "../strict.mjs";
 import { ORIGINS } from "../trunk.mjs";
 import { AT_GITHUB, hidden, ONLY_BY_CHANCE, saysNoTest, TEST, testsIn } from "../what-ran.mjs";
 import { choose, judge } from "./checks.mjs";
+import { measurements } from "./weights.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /**
@@ -105,8 +106,13 @@ export function gaps({ plan, told, commit }) {
     }
     // Only a repeat may lack time, because the same test has run once before it.
     const late = ran[0].isRepeat ? [...ran.flatMap(one => one.share.late ?? []), ...told.flatMap(one => one.late).filter(one => one.step === name).map(one => one.key)] : [];
-    const has = new Set([...ran.flatMap(one => one.share.ran), ...late]), without = unique(all).filter(one => !has.has(one));
+    // Rust reports one name for a group of copies. Playwright reports each copy.
+    const copies = kind === "rust" ? 1 : Number(/, (\d+) times$/.exec(name)?.[1] ?? 1);
+    const played = Map.groupBy(ran.flatMap(one => one.share.ran), key => key), missed = new Set(late);
+    const without = unique(all).filter(key => !played.has(key) && !missed.has(key));
     if (without.length > 0) wrong.push(`no part ran ${without.length} of ${all.length} tests of "${name}", such as ${without[0]}`);
+    const uneven = all.find(key => played.has(key) && (played.get(key).length !== copies || missed.has(key)));
+    if (uneven) wrong.push(`the parts of "${name}" disagree on how often to play ${uneven}`);
   }
   return wrong;
 }
@@ -201,6 +207,8 @@ async function plan() {
 
 async function run(part) {
   mkdirSync(TOLD, { recursive: true });
+  const weights = path(temporary, "plan", "weights");
+  if (existsSync(weights)) env.ORCHARD_WEIGHTS = weights;
   process.exitCode = await check("--verbose", "--part", sayPart(readPart(part)), "--tell", path(TOLD, `${part.replaceAll(/\W/g, "-")}.json`));
   const kept = onOneLine(keepFailed());
   if (kept) await quietly(() => console.log(kept));
@@ -243,6 +251,7 @@ async function join() {
   await quietly(() => console.log(cut(`${title}.\nCommit ${commit}.\n\n${text}`, 60_000)));
   // For names.mjs, which compares them with those of the owner's computer.
   if (its && !event().pull_request) await quietly(() => console.log(testsIn(joined({ plan: its, told: names.map(read), seconds: 0, what: runs })).map(one => TEST + one).join("\n")));
+  if (state === "success" && !event().pull_request) await quietly(() => console.log(measurements(names.map(read))));
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `~~~~~~~~\n${cut(`${title}.\n\n${text}`, 30_000).replaceAll("~~~~~~~~", "~~~~~~~")}\n~~~~~~~~\n`);
   if (state !== "success") process.exitCode = 1;
   const { pull_request: pull } = event();

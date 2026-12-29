@@ -29,7 +29,7 @@ import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ALWAYS, CHANGED, costsOfRust, fitting, GUARD, keepTimes, keyOfPage, listPages, NEAREST, secondsLeft, shortestFirst, testList, testsInReport, timesOfPages, timesOfRust, UNTIMED } from "./budget.mjs";
-import { isDivided, kindOf, readPart, secondsOfRust, secondsOfStep, share, WEIGHTS } from "./divide.mjs";
+import { isDivided, kindOf, readPart, secondsOfPage, secondsOfRust, secondsOfStep, share, sharedTimes, WEIGHTS } from "./divide.mjs";
 import { heldBy, judge as judgeFailures, keyOf, LIMITS, MOST_TRIED, touches, TRIES, verdict } from "./chance.mjs";
 import { brief, firstWrong } from "./first-wrong.mjs";
 import { ALSO_ON_A_MAC, buildOf, hasTest, markedPrograms, needsAMac, taggedRuns, unmarked } from "./on-a-mac.mjs";
@@ -559,7 +559,7 @@ const folderOf = one => /^Browser: test:(browser|host)/.exec(one.name)?.[1];
 /** Under what its seconds beside the tests are kept. Those with a real Host build it themselves if nothing here did, which takes minutes. */
 const keptAs = one => folderOf(one) === "host" && !steps.some(other => other.name === "Rust: build the tests") ? `${one.name}, with Cargo` : one.name;
 /** All page tests of a folder that a step of this check has. Undefined if Playwright cannot list them, and then all of them run. */
-const listed = {};
+const listed = {}, weights = part ? sharedTimes() : {};
 function listOf(folder) {
   if (folder in listed) return listed[folder];
   const some = steps.filter(one => one.isPlaywright && folderOf(one) === folder).map(filesOf);
@@ -586,7 +586,7 @@ function itemsOf(one) {
   if (!part) return one.items = all;
   const keyOf = item => keyOfPage(item.test);
   Object.assign(one, { whole: all, all: all.map(keyOf) });
-  return one.items = share(all, part, { keyOf, secondsOf: item => item.seconds });
+  return one.items = share(all, part, { keyOf, secondsOf: item => secondsOfPage(keyOf(item), weights) });
 }
 
 const sum = some => some.reduce((all, one) => all + one, 0);
@@ -636,7 +636,10 @@ function look(one, report, took) {
     return;
   }
   const said = JSON.parse(readFileSync(report, "utf8")), ran = testsInReport(cwd, said), timed = ran.filter(test => test.seconds !== undefined);
-  if (part && one.all) one.share = { all: one.all, ran: ran.map(keyOfPage) };
+  if (part && one.all) {
+    one.share = { all: one.all, ran: ran.map(keyOfPage) };
+    if (isDividedWhole && !one.repeats) one.share.times = Object.fromEntries(ran.map(test => [keyOfPage(test), Math.max(0.01, test.seconds ?? 0)]));
+  }
   if (one.is === "pass" && one.expects !== undefined && ran.length !== one.expects) Object.assign(one, { is: "FAIL", wrong: `It ran ${ran.length} tests and not the ${one.expects} that were chosen` });
   const work = timed.reduce((all, test) => all + test.seconds, 0) / (said.config?.metadata?.actualWorkers ?? 1);
   if (one.is === "pass") keepTimes({ pages: Object.fromEntries(timed.map(test => [keyOfPage(test), test.seconds])), ...(flags.quick && { steps: { [keptAs(one)]: folderOf(one) ? Math.max(0, took - work) : took } }) });

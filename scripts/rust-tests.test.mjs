@@ -303,3 +303,28 @@ test("what another computer built runs here without Cargo", () => {
   assert.equal(status, 0, said);
   assert.match(said, /^test result: ok\. 1 passed/m);
 });
+
+test("the demos get separate computers before the other tests fill them, with each copy still played", () => {
+  const report = join(root, "share.json"), names = ["a", "b", "c_demo", "d", "e_demo", "f", "new_demo"];
+  const key = name => `${source("one")} ${name}`, weights = join(root, "weights");
+  writeFileSync(weights, JSON.stringify({ [key("a")]: 100, [key("c_demo")]: 40, [key("e_demo")]: 30 }));
+  before = ["--import", "data:text/javascript," + encodeURIComponent(`process.env.ORCHARD_WEIGHTS = ${JSON.stringify(weights)}`)];
+  for (const at of [1, 2]) {
+    const programs = { one: Object.fromEntries((at === 1 ? names : names.toReversed()).map(name => [name, "true"])) };
+    const { status, said } = run(programs, "--part", `${at}/2`, "--times", "5", "--write", report);
+    assert.equal(status, 0, said);
+    const wanted = at === 1 ? ["b", "c_demo", "d", "f"] : ["a", "e_demo", "new_demo"];
+    assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).share.ran.sort(), wanted.map(key));
+    assert.deepEqual(readFileSync(join(root, "order"), "utf8").trim().split("\n").sort(), wanted.flatMap(name => Array(5).fill(name)));
+    rmSync(join(root, "order"));
+  }
+});
+
+test("a fresh computer starts the long tests first and reports the time of each", () => {
+  const report = join(root, "share.json"), long = "a_new_demo_removes_only_the_folders_of_demos_that_are_gone";
+  const { status, said } = run({ "seven-steps": { short: "true", [long]: "true" } }, "--at-once", "1", "--part", "1/1", "--write", report);
+  assert.equal(status, 0, said);
+  assert.deepEqual(readFileSync(join(root, "order"), "utf8").trim().split("\n"), [long, "short"]);
+  const { share } = JSON.parse(readFileSync(report, "utf8"));
+  assert.deepEqual(Object.keys(share.times).sort(), share.ran.sort());
+});
