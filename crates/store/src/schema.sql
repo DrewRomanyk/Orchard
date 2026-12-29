@@ -1015,8 +1015,8 @@ CREATE TABLE IF NOT EXISTS runs (
     reason TEXT CHECK (reason IN ('no_result', 'not_started', 'not_reached', 'limit', 'refused',
         'not_allowed', 'signed_out', 'connection', 'crashed', 'closed', 'lost')),
     -- The run with which the conversation of this one's agent began: itself, or an earlier one if the
-    -- same agent goes on. 0 if none is kept. NULL until its agent is about to start, and for a Lead,
-    -- in a thread and before this column.
+    -- same agent goes on. 0 if none is kept. NULL until its agent is about to start, and before this
+    -- column. The runs of a Lead and in a thread had none before the owner could interrupt them.
     conversation INTEGER,
     -- The row of `phases` whose run that was, if it is not the one of this run. Then the agent of an
     -- earlier step goes on in this one.
@@ -2988,6 +2988,99 @@ END;
 CREATE TRIGGER IF NOT EXISTS members_delete AFTER DELETE ON members BEGIN
     INSERT INTO changes (space, project) VALUES (old.space, old.project);
     INSERT INTO changes (space, task) VALUES (old.space, old.task);
+END;
+
+-- The owner ended a run at work so that the same agent goes on with their words first. The row is the
+-- right to start that one run, and it is used up once: `started` is the run that began with it. It ends
+-- unused as soon as anything else happens there, and then the words wait like all others. Whose account,
+-- choices and sign-in it is for stands with the run. `message` is the delivery of a note, or the number
+-- of a message to a Lead or in a thread.
+CREATE TABLE IF NOT EXISTS interrupts (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    message INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    started INTEGER CHECK (started > generation),
+    ended TEXT CHECK (ended IN ('stopped', 'paused', 'dropped', 'new_design', 'lead_changed',
+        'refreshed', 'changed', 'overtaken', 'taken_back', 'limit', 'signed_in', 'not_confirmed', 'too_late',
+        'edits', 'not_same', 'refused', 'gone_back')),
+    -- Orchard's own sentence for the owner, where `ended` alone does not say it.
+    says TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
+    CHECK (started IS NULL OR ended IS NULL)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_interrupt ON interrupts (space, phase)
+    WHERE started IS NULL AND ended IS NULL;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_insert AFTER INSERT ON interrupts BEGIN
+    INSERT INTO changes (space, project, task) SELECT space, project, task
+        FROM phase_owners WHERE space = new.space AND phase = new.phase;
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_update AFTER UPDATE ON interrupts BEGIN
+    INSERT INTO changes (space, project, task) SELECT space, project, task
+        FROM phase_owners WHERE space = new.space AND phase = new.phase;
+END;
+
+-- Whoever begins there otherwise has the words by then. The start that uses the right says so before.
+CREATE TRIGGER IF NOT EXISTS interrupts_overtaken AFTER INSERT ON workers BEGIN
+    UPDATE interrupts SET ended = 'overtaken' WHERE space = new.space AND phase = new.phase
+        AND started IS NULL AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_paused AFTER INSERT ON pauses BEGIN
+    UPDATE interrupts SET ended = 'paused' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND project = new.project);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_held AFTER INSERT ON pause_words WHEN new.goes_on = 0 BEGIN
+    UPDATE interrupts SET ended = 'paused' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND task = new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_dropped AFTER INSERT ON drops BEGIN
+    UPDATE interrupts SET ended = 'dropped' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND task = new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_designed AFTER INSERT ON publications BEGIN
+    UPDATE interrupts SET ended = 'new_design' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND task = new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_left_out AFTER INSERT ON left_out BEGIN
+    UPDATE interrupts SET ended = 'changed' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND task = new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_undone AFTER UPDATE OF redo_after ON phases BEGIN
+    UPDATE interrupts SET ended = 'changed' WHERE space = new.space AND phase = new.id
+        AND started IS NULL AND ended IS NULL;
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_lead_changed
+AFTER UPDATE OF lead_account, lead_model, lead_effort ON projects
+WHEN old.lead_account IS NOT new.lead_account OR old.lead_model IS NOT new.lead_model
+    OR old.lead_effort IS NOT new.lead_effort BEGIN
+    UPDATE interrupts SET ended = 'lead_changed' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND project = new.id AND task IS NULL);
+END;
+
+CREATE TRIGGER IF NOT EXISTS interrupts_refreshed AFTER INSERT ON lead_marks
+WHEN new.what = 'refreshed' BEGIN
+    UPDATE interrupts SET ended = 'refreshed' WHERE space = new.space AND started IS NULL
+        AND ended IS NULL AND phase IN (SELECT id FROM phases WHERE space = new.space
+            AND project = new.project AND task IS NULL);
 END;
 
 -- A task from before there were plans waits for nothing, and what it reached by then is no news. One

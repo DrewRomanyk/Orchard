@@ -24,7 +24,7 @@ use sqlx::Result;
 const DROPPED: &str = "You dropped the task meanwhile.";
 const WENT_ON: &str = "You went on without this phase meanwhile.";
 const REOPENED: &str = "You opened earlier work again meanwhile.";
-const APPROVED: &str = "You approved another design meanwhile.";
+const APPROVED: &str = "You approved another brief meanwhile.";
 
 /// What an agent waits for. The kind says of the second one that a task only observes it, so without the wait
 /// nobody would get it.

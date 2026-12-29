@@ -133,21 +133,28 @@ export function SidePanel({ panel: { at, name, body, full, tabs }, walk, above }
 /** Whoever writes on the page beside it means that field, and what lies above everything closes first. One that is `full` gets smaller first. */
 function useEscape(box?: RefObject<HTMLElement | null>, full = false): void {
   useEffect(() => {
-    let waits = false;
+    let [waits, opened] = [false, false];
+    const look = new MutationObserver(() => { opened ||= onTop() !== undefined; });
     const press = async (event: KeyboardEvent) => {
       const at = document.activeElement;
       if (waits || event.key !== "Escape" || event.isComposing || event.repeat || onTop() || fades() || isField(at) && box && !box.current?.contains(at)) return;
       waits = true;
-      // A tap opens a menu only in the next frame, and then the key was meant for that.
+      // A tap opens a menu only in the next frame, and then the key was meant for that. On a busy computer it can be closed again before this goes on.
+      opened = false;
+      look.observe(document, { subtree: true, childList: true, attributeFilter: ["data-open"] });
       await drawn();
+      look.disconnect();
       waits = false;
-      if (onTop()) return;
+      if (opened) return;
       if (full) fillWithPanel(false);
       else closePanel();
     };
     // Before a dialog hears it and is gone.
     addEventListener("keydown", press, true);
-    return () => removeEventListener("keydown", press, true);
+    return () => {
+      removeEventListener("keydown", press, true);
+      look.disconnect();
+    };
   }, [box, full]);
 }
 

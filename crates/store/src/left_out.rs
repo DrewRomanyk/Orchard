@@ -17,7 +17,7 @@ use crate::{
 /// Why an agent of such a phase waits for nothing any more.
 pub(crate) const WENT_ON: &str = "You went on without this phase meanwhile.";
 pub(crate) const OPENED: &str = "You opened earlier work again meanwhile.";
-pub(crate) const APPROVED: &str = "You approved another design meanwhile.";
+pub(crate) const APPROVED: &str = "You approved another brief meanwhile.";
 
 /// The last phases of a task, with the accepted result that is then the one of the whole task.
 #[derive(Clone, Debug, PartialEq, Eq)]

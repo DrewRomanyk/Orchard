@@ -13,6 +13,7 @@ import { useFocusBack } from "../ui/focus.ts";
 import { go, href, swapPanel } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { DoneContext, focusOn, useChange, useHost, useRead, useSending, useStatus } from "../ui/use.ts";
+import { isGoingOn } from "../ui/words.ts";
 import { aboutSays, leadPanel, TO_LEAD, type Thing } from "./about.ts";
 import { Settings } from "./Lead.tsx";
 import { MayGo, NotListed } from "./AgentLine.tsx";
@@ -122,6 +123,7 @@ function Fresh({ project, lead, talk }: { project: string; lead: Lead; talk: Lea
         <h2 className="text-base font-semibold">Start fresh with a new Lead?</h2>
         <p>It reads the project again. What was said here stays for you to read, but the new Lead does not remember it.</p>
         {works && <p>The Lead is at work, and this stops it now. Questions that it was looking at come to you. A message of yours without an answer goes to the new Lead with your next tap on Send.</p>}
+        {!works && isGoingOn(lead.run) && <p>You interrupted the Lead, and it is about to go on with your words. This keeps it from that. Questions that it was looking at come to you. Your words go to the new Lead with your next tap on Send.</p>}
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="outline" className="touch:min-h-touch" onClick={() => ask(false)}>Keep this Lead</Button>
           <DoneContext value={(how) => { if (how !== "unknown") ask(false); }}><Begin {...{ project, lead, talk, off, works }} /></DoneContext>

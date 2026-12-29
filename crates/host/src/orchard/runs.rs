@@ -14,12 +14,15 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use orchard_core::RunFor;
+use orchard_core::{
+    RunFor,
+    same_agent::{Agent, Why as NotSame},
+};
 use orchard_runner::{
     Adapter, Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand,
     Kind, LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded,
-    Reset, Run, RunFolder, Seen, Step, Stopped, TokenCommand, Traces, Waiting, park, stop_guarded,
-    stop_hidden,
+    Reset, Run, RunFolder, Seen, Step, StepState, Stopped, TokenCommand, Traces, Waiting, park,
+    stop_guarded, stop_hidden,
 };
 use orchard_store::{
     AtEnd, Ending, LogKind, NO_RESET, Named, NewLine, PluginRun, Process, ReachedLimit,
@@ -114,6 +117,52 @@ pub const NEXT_STEP: &str = concat!(
      After success end your turn."
 );
 
+/// For an agent that the owner interrupted. Its tool ended in the middle of something, so it has to look what
+/// is done. The names say in which role it goes on.
+macro_rules! interrupted {
+    ($as:literal, $folder:literal, $end:literal) => {
+        concat!(
+            "The owner interrupted you and wrote to you. You go on as ",
+            $as,
+            ", in a new run. Your last run is over. ",
+            the_tools!(),
+            " What the owner wrote last comes before what you were doing. Whatever you were in the middle of \
+             may be half done, so look before you repeat it. ",
+            $folder,
+            " Only what this run lets you read, write and call counts, whatever stands earlier in this \
+             conversation. ",
+            $end
+        )
+    };
+}
+
+pub const INTERRUPTED: &str = interrupted!(
+    "the same Orchard worker on the same task phase",
+    "Work only in this folder. It is a new one with your edits up to the interrupt, also those that you had \
+     not saved. Only files that git ignores are gone.",
+    "Checkpoint with save_progress. End as before with finish_phase, request_help or wait_for. After success \
+     end your turn."
+);
+
+pub const INTERRUPTED_READING: &str = interrupted!(
+    "the same Orchard worker on the same task phase",
+    "Work only in this folder. It is a new one, and nothing that you wrote in the one before is there.",
+    "End as before with finish_phase, request_help or wait_for. After success end your turn."
+);
+
+pub const INTERRUPTED_LEAD: &str = interrupted!(
+    "the same Lead of the same Orchard project",
+    "This folder holds your notes. It is a new one with your edits up to the interrupt.",
+    "Handle questions, results and owner messages as before. End with finish, then end your turn."
+);
+
+pub const INTERRUPTED_THREAD: &str = interrupted!(
+    "the same agent in the same Orchard thread",
+    "This folder is a new one, and nothing that you wrote in the one before is there. Read project files only \
+     if supplied in `projectFiles`.",
+    "Only reply_to_owner reaches the owner. End with finish, then end your turn."
+);
+
 pub const LEAD: &str = concat!(
     "You are the Lead of one Orchard project. ",
     the_tools!(),
@@ -135,6 +184,8 @@ pub enum Why {
     /// It asked or finished, so nothing it does counts any more. It may end its turn.
     SaidAll,
     Owner,
+    /// The same agent goes on after that, see [`super::interrupts`].
+    Interrupted,
     NewDesign,
     LeadChanged,
     Dropped,
@@ -155,7 +206,8 @@ impl Why {
             // The store has the real ending already.
             Self::SaidAll => "",
             Self::Owner => "You stopped it.",
-            Self::NewDesign => "Stopped because a new design was approved.",
+            Self::Interrupted => "You interrupted it.",
+            Self::NewDesign => "Stopped because a new brief was approved.",
             Self::LeadChanged => "Stopped because you turned the Lead off or changed its account.",
             Self::Dropped => "Stopped because you dropped its task.",
             Self::Paused => "Stopped because you paused its project.",
@@ -658,7 +710,7 @@ struct Ready<'a> {
     adapter: &'a Arc<dyn Adapter>,
     assignment: Assignment,
     token: &'a str,
-    talk: Option<&'a Talk>,
+    talk: &'a Talk,
     /// The model that somebody chose for this run.
     asked: Option<&'a str>,
 }
@@ -672,18 +724,32 @@ enum Started {
     NobodyKnown,
 }
 
-fn talking(assignment: Assignment, talk: &Talk) -> Assignment {
+fn talking(assignment: Assignment, talk: &Talk, standing: &Standing) -> Assignment {
+    let task = match (&standing.is_for, talk.goes_on, standing.interrupts) {
+        (RunFor::Task { .. }, true, true) if standing.read_only => INTERRUPTED_READING,
+        (RunFor::Task { .. }, true, true) => INTERRUPTED,
+        (RunFor::Lead { .. }, true, true) => INTERRUPTED_LEAD,
+        (RunFor::Thread, true, true) => INTERRUPTED_THREAD,
+        (_, true, false) if talk.began_step => GOES_ON,
+        (_, true, false) => NEXT_STEP,
+        (_, false, _) => &assignment.task,
+    };
     Assignment {
-        task: match (talk.goes_on, talk.began_step) {
-            (true, true) => GOES_ON,
-            (true, false) => NEXT_STEP,
-            (false, _) => WORKER,
-        }
-        .into(),
+        task: task.into(),
         model: assignment.model.or_else(|| talk.model.clone()),
         conversation: talk.kept.clone(),
         ..assignment
     }
+}
+
+/// Only the same agent may go on after an interrupt.
+fn not_the_same(agent: Agent) -> Refusal {
+    let why = match agent {
+        Agent::New(why) => why.says(),
+        Agent::First | Agent::Same => NotSame::NotKept.says(),
+    };
+    let why = format!("The same agent cannot go on, because {why}. Your words wait.");
+    Refusal::new(Problem::Blocked, why)
 }
 
 fn not_listening() -> Refusal {
@@ -843,6 +909,7 @@ impl Orchard {
         told: &mut watch::Receiver<Option<Why>>,
     ) -> (End, Option<Remains>) {
         let ended = self.run(worker, account, who, told).await;
+        fault::point("agent ended");
         let why = *told.borrow();
         match ended {
             Ok(None) => (why.map_or_else(End::stopped, End::told), None),
@@ -915,18 +982,20 @@ impl Orchard {
             .await?;
         }
         self.live.begins(worker);
-        let mut talk = None;
-        if standing.is_for.task().is_some() {
-            talk = self
-                .who_goes_on(worker, account, who.as_ref(), &adapter, told)
-                .await?;
-            if talk.is_none() {
-                return Ok(None);
-            }
-            fault::point("agent decided");
-            if fault::fails("agent decided") {
-                return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
-            }
+        let talk = self.who_goes_on(worker, account, who.as_ref(), &adapter, told);
+        let Some(mut talk) = talk.await? else {
+            return Ok(None);
+        };
+        if standing.is_for.task().is_none() {
+            // Its brief is short and always whole.
+            talk.has_brief = false;
+        }
+        fault::point("agent decided");
+        if fault::fails("agent decided") {
+            return Err(Refusal::new(Problem::Failed, "A test wants this to fail."));
+        }
+        if standing.interrupts && !talk.goes_on {
+            return Err(not_the_same(talk.agent));
         }
         if stopped(told) {
             return Ok(None);
@@ -953,34 +1022,34 @@ impl Orchard {
                 account,
                 who: who.as_ref(),
                 adapter: &adapter,
-                assignment: match &talk {
-                    Some(talk) => talking(assignment.clone(), talk),
-                    None => assignment.clone(),
-                },
+                assignment: talking(assignment.clone(), &talk, &standing),
                 token: &token,
-                talk: talk.as_ref(),
+                talk: &talk,
                 asked,
             };
             let (ended, recorded) = match self.start_agent(worker, ready, told).await? {
                 Started::Ended(ended, recorded) => (ended, recorded),
                 Started::Stopped => return Ok(None),
+                // The owner's tap was for the same agent and for no other one.
+                Started::NobodyKnown if standing.interrupts && !stopped(told) => {
+                    return Err(not_the_same(Agent::New(NotSame::UnknownPerson)));
+                }
                 Started::NobodyKnown => {
-                    talk = self
-                        .new_agent_for_nobody_known(worker, &adapter, told)
-                        .await?;
-                    if talk.is_none() {
+                    let new = self.new_agent_for_nobody_known(worker, &adapter, told);
+                    let Some(new) = new.await? else {
                         return Ok(None);
-                    }
+                    };
+                    talk = new;
                     self.changed();
                     continue;
                 }
             };
-            if let Some(tried) = talk.as_ref().filter(|_| !stopped(told))
+            if !stopped(told)
                 && let Some(new) =
-                    (self.new_agent_instead(worker, &adapter, (tried, &ended), told)).await?
+                    (self.new_agent_instead(worker, &adapter, (&talk, &ended), told)).await?
             {
                 fault::point("new agent instead");
-                talk = Some(new);
+                talk = new;
                 self.changed();
                 continue;
             }
@@ -1014,8 +1083,7 @@ impl Orchard {
         if kind != Kind::Antigravity {
             self.live.gets_whole(worker, LONGEST_ANSWER);
         }
-        self.live
-            .goes_on(worker, talk.is_some_and(|talk| talk.has_brief));
+        self.live.goes_on(worker, talk.has_brief);
         let record = assignment.run.guard_record();
         let held = self.tools.held(account)?;
         let tools = orchard_runner::Tools {
@@ -1055,13 +1123,11 @@ impl Orchard {
             _ = told.wait_for(Option::is_some) => return Ok(Started::Stopped),
             same = self.is_still_signed_in(account, who.cloned()) => same?,
         }
-        if let Some(talk) = talk {
-            match self.is_still_there(talk, who, adapter).await? {
-                Person::Same => {}
-                Person::Another => return Err(self.somebody_else(account).await),
-                Person::Unknown if talk.goes_on => return Ok(Started::NobodyKnown),
-                Person::Unknown => self.store.person_is_unknown(worker).await?,
-            }
+        match self.is_still_there(talk, who, adapter).await? {
+            Person::Same => {}
+            Person::Another => return Err(self.somebody_else(account).await),
+            Person::Unknown if talk.goes_on => return Ok(Started::NobodyKnown),
+            Person::Unknown => self.store.person_is_unknown(worker).await?,
         }
         self.is_as_agreed_at_limit(worker, account).await?;
         fault::point("asked again");
@@ -1075,8 +1141,7 @@ impl Orchard {
             return Ok(Started::Stopped);
         };
         fault::point("agent runs");
-        let had = talk.and_then(|talk| talk.model.clone());
-        self.note_default(worker, account, kind, (asked, had));
+        self.note_default(worker, account, kind, (asked, talk.model.clone()));
         let ended = self.watch(worker, kind, run, events, told).await?;
         Ok(Started::Ended(ended, recorded))
     }
@@ -1235,7 +1300,7 @@ impl Orchard {
                     {
                         self.live.end(worker, Why::NoTools);
                     }
-                    if let Some(ended) = self.take_down(worker, &mut batch).await {
+                    if let Some(ended) = self.take_down(worker, &mut batch, asked).await {
                         return Ok(ended);
                     }
                     false
@@ -1260,7 +1325,13 @@ impl Orchard {
         }
     }
 
-    async fn take_down(&self, worker: &Worker, batch: &mut Vec<Event>) -> Option<Ended> {
+    /// `is_told` says that Orchard told the agent to end.
+    async fn take_down(
+        &self,
+        worker: &Worker,
+        batch: &mut Vec<Event>,
+        is_told: bool,
+    ) -> Option<Ended> {
         // Before anything is written down, because the owner can choose something new meanwhile.
         if batch.iter().any(|event| matches!(event, Event::Ended(_))) {
             self.live.has_ended(worker, self.at_the_end(worker).await);
@@ -1271,7 +1342,12 @@ impl Orchard {
         let mut gave_sign = false;
         for event in batch.drain(..) {
             match event {
-                Event::Line(line) => lines.push(new_line(line)),
+                Event::Line(mut line) => {
+                    if is_told {
+                        cut_off(&mut line);
+                    }
+                    lines.push(new_line(line));
+                }
                 Event::Sign => gave_sign = true,
                 Event::Answered(answered) => self.name_model(worker, answered).await,
                 // Before the end, so it is known as soon as anybody asks what the run left.
@@ -1441,7 +1517,24 @@ impl Orchard {
                 let end = End::new(Ending::Failed, Why::NoTools.words());
                 return end.because(Because::NotReached);
             }
-            Some(why) => return End::told(why),
+            Some(why) => {
+                let mut end = End::told(why);
+                // It can have ended by itself right before. Whoever starts next has to know of the limit.
+                if let Exit::Failed {
+                    failure,
+                    sure,
+                    detail,
+                } = exit
+                {
+                    let (said, limit) = self.failure(worker, failure, sure, &detail).await;
+                    if limit.is_some() {
+                        // The account shows these words as the reason for its limit.
+                        end.detail = format!("{} {said}", end.detail).trim().into();
+                        end.limit = limit;
+                    }
+                }
+                return end;
+            }
             None => {}
         }
         let reached = match self.live.has_called(worker) {
@@ -1702,6 +1795,8 @@ impl Orchard {
                 return Ok(Edits::default());
             }
             let last = laid_out(&copy, &standing)?;
+            // What was built there can be what filled the disk. If this does not work, saving says why.
+            let _ = copy.drop_ignored(&folder, &last);
             match copy.set_aside(&folder, &last, &phase, run) {
                 Ok(aside) => {
                     let kept = aside.kept.map(|kept| {
@@ -1801,7 +1896,8 @@ impl Orchard {
             return Ok(());
         }
         let line = format!(
-            "Something in its folder could not be saved. The folder is kept as it was in {}.",
+            "Something in its folder could not be saved. The folder is kept in {}. Files that \
+             the project ignores can be missing there.",
             folder.display()
         );
         self.write_down(worker, &[(LogKind::Problem, &line)]).await;
@@ -1827,14 +1923,22 @@ impl Orchard {
     async fn say_what_was_kept(&self, worker: &Worker, edits: &Edits) {
         let mut lines = Vec::new();
         if let Some(aside) = &edits.aside {
-            lines.push((
-                LogKind::Orchard,
+            let what = files(aside.files);
+            let waits = self.store.interrupt(worker).await;
+            let may_go_on =
+                waits.is_ok_and(|one| one.is_some_and(|one| !one.is_over && one.edits > 0));
+            let says = if may_go_on {
                 format!(
-                    "It left edits in {} that it had not saved. They are kept apart, and the next \
-                     worker does not get them.",
-                    files(aside.files)
-                ),
-            ));
+                    "It had not saved its edits in {what} yet. They are kept apart. Only the agent that \
+                     this interrupt starts gets them."
+                )
+            } else {
+                format!(
+                    "It left edits in {what} that it had not saved. They are kept apart, and the next \
+                     worker does not get them."
+                )
+            };
+            lines.push((LogKind::Orchard, says));
         }
         if let Some(why) = &edits.unreadable {
             lines.push((LogKind::Problem, why.clone()));
@@ -2060,6 +2164,17 @@ fn files(count: i64) -> String {
     match count {
         1 => "1 file".into(),
         count => format!("{count} files"),
+    }
+}
+
+/// Whatever an agent did when Orchard ended it was ended with it. Codex reports that as a failure of the
+/// command, and it is none.
+fn cut_off(line: &mut orchard_runner::LogLine) {
+    if let Some(step) = &mut line.step
+        && step.state == StepState::Failed
+    {
+        step.state = StepState::Running;
+        step.code = None;
     }
 }
 

@@ -196,6 +196,7 @@ Until then, start no older program with this data, also not one that still reads
 - people whose comments go to an agent
 - kinds, with what you set differently there, and plugins with their accounts
 - connected tools: connect each of them again
+- flags that open step by step. Whoever has one keeps it, and nobody watches its numbers or turns it off until you say yes to it again. Look at each open flag now
 
 Checks that still waited do not run. Accepted work whose branch is not in your repository yet is open again, with the phases after it, if you opened it again, dropped it or put its project away since, or if the newer data cannot be read. **All else is as it was then.** A project that you paused or put away since is not, and an account that you removed since is there again. Look at these before you start work.
 
