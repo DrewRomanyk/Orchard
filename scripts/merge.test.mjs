@@ -858,6 +858,9 @@ test("one break counts once, and it is over once the test passed on the same com
   course(NAMELESS, [[a, true, PART], [b, true, ALL], [c, true, PART]]);
   course(undefined, [[a, true, PART], [b, true, ALL], [c, true, ALL]]);
   course(undefined, [[a, true, ALL], [b, true, ALL], [c, true, PART]]);
+  course(undefined, [[a, true, [...PART, ...of("skipped")]], [b, true, [...PART, ...GOOD]], [c, true, PART]]);
+  // Also of two that are not the first of their break: this one passed in the first, and can have failed in the second and in the last.
+  course(NAMELESS, [[a, true, [...PART, ...GOOD]], [b, true, PART], [c, true, [...PART, ...GOOD]], [end, true, PART]]);
   // What such a run names as failed counts by itself.
   course(undefined, [[a, true, [...PART, ...RED]], [b, true, [...PART, ...RED]]]);
   const on = (is, screen) => page("loud", screen).replace("failed", is);
