@@ -84,13 +84,13 @@ test("a file of page tests that no check would find is refused, whatever it says
       return wrongGuards(folder, [file]);
     };
     for (const at of ["browser", "host", "panel"]) {
-      for (const name of ["below/a.spec.ts", "below/again/a.spec.ts", "a.test.ts", "a.spec.tsx", ".a.spec.ts", "below/a.test.mjs"]) {
-        for (const says of [text, "all();\n"]) assert.match(wrongOf(`web/tests/${at}/${name}`, says).join("\n"), /^web\/tests\/\S+ would be left out without a word\./, name);
+      for (const name of ["below/a.spec.ts", "below/again/a.spec.ts", "a.test.ts", "a.spec.tsx", ".a.spec.ts", "a(2).spec.ts", "a b.spec.ts", "a:3.spec.ts", "a.b.spec.ts", "A.spec.ts", "a.Spec.ts", "a_b.spec.ts", "é.spec.ts", "below/a.test.mjs"]) {
+        for (const says of [text, "all();\n"]) assert.match(wrongOf(`web/tests/${at}/${name}`, says).join("\n"), /^web\/tests\/.+ would be left out without a word\./, name);
       }
-      for (const name of ["a.spec.ts", "a-b.spec.ts"]) assert.deepEqual(wrongOf(`web/tests/${at}/${name}`), [], name);
+      for (const name of ["a.spec.ts", "a-2.spec.ts"]) assert.deepEqual(wrongOf(`web/tests/${at}/${name}`), [], name);
       assert.deepEqual(wrongOf(`web/tests/${at}/below/helper.ts`, "export const a = 1;\n"), []);
     }
-    for (const file of ["unit/below/a.test.ts", "unit/a.test.tsx", "unit/a.spec.ts", "unit/.a.test.ts", "a.spec.ts", "another/a.spec.ts"]) assert.match(wrongOf(`web/tests/${file}`).join("\n"), /would be left out/, file);
+    for (const file of ["unit/below/a.test.ts", "unit/a.test.tsx", "unit/a.spec.ts", "unit/.a.test.ts", "unit/a(2).test.ts", "a.spec.ts", "another/a.spec.ts"]) assert.match(wrongOf(`web/tests/${file}`).join("\n"), /would be left out/, file);
     assert.deepEqual(wrongOf("web/tests/unit/a.test.ts"), []);
   } finally {
     rmSync(folder, { recursive: true });
@@ -98,7 +98,7 @@ test("a file of page tests that no check would find is refused, whatever it says
 });
 
 test("a file is seen whatever its name, and one with a line break in it is refused", () => {
-  const folder = mkdtempSync(join(tmpdir(), "guards-")), names = ["web/tests/unit/below/café.test.ts", "web/tests/unit/below/a \"b\".test.ts", "web/tests/unit/two\nlines.test.ts", "not yet added.txt", "web/tests/unit/a.test.ts"];
+  const folder = mkdtempSync(join(tmpdir(), "guards-")), names = ["web/tests/unit/below/café.test.ts", "web/tests/unit/below/a \"b\".test.ts", "web/tests/unit/two\nlines.test.ts", "web/tests/unit/below/two\u2028lines.test.ts", "not yet added.txt", "web/tests/unit/a.test.ts"];
   try {
     execFileSync("git", ["init", "--quiet"], { cwd: folder });
     for (const name of names) {
@@ -108,10 +108,15 @@ test("a file is seen whatever its name, and one with a line break in it is refus
     }
     assert.deepEqual(filesOf(folder).sort(), names.toSorted());
     const wrong = wrongGuards(folder, filesOf(folder)).sort();
-    assert.equal(wrong.length, 3, wrong.join("\n"));
-    for (const why of [/^"web\/tests\/unit\/two\\nlines\.test\.ts" has a line break/, /^web\/tests\/unit\/below\/café\.test\.ts would be left out/, /^web\/tests\/unit\/below\/a "b"\.test\.ts would be left out/]) assert(wrong.some(one => why.test(one)), `${why}\n${wrong.join("\n")}`);
+    assert.equal(wrong.length, 4, wrong.join("\n"));
+    for (const why of [/^"web\/tests\/unit\/two\\nlines\.test\.ts" has a line break/, /^"web\/tests\/unit\/below\/two.lines\.test\.ts" has a line break/us, /^web\/tests\/unit\/below\/café\.test\.ts would be left out/, /^web\/tests\/unit\/below\/a "b"\.test\.ts would be left out/]) assert(wrong.some(one => why.test(one)), `${why}\n${wrong.join("\n")}`);
     rmSync(join(folder, names[0]));
     assert(!filesOf(folder).includes(names[0]), "one that is gone has nothing to read");
+    // A Mac takes only names of letters.
+    if (process.platform === "linux") {
+      writeFileSync(Buffer.from([...Buffer.from(join(folder, "a")), 0xff, ...Buffer.from(".test.ts")]), TESTS[page]);
+      assert.deepEqual(wrongGuards(folder, filesOf(folder).filter(file => file.startsWith("a"))), ['"a\ufffd.test.ts" has a line break or another sign in its name that the scripts here cannot read']);
+    }
   } finally {
     rmSync(folder, { recursive: true });
   }
