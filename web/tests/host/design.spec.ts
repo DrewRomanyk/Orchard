@@ -28,6 +28,7 @@ async function toBrief(page: Page, orchard: Orchard, runs: string[]) {
   await expect(page.getByRole("region", { name: "Accept brief r1" })).toBeVisible();
 }
 
+const changed = (page: Page) => dock(page).getByRole("status").filter({ hasText: "Changed while you were here:" });
 const accept = (page: Page) => button(page, "Accept the brief and start Design").click();
 
 test("one agent asks, designs and is read, and only the yes to its design lets another one build", async ({ page, orchard }) => {
@@ -174,6 +175,8 @@ async function withNewerBrief(page: Page, context: BrowserContext, orchard: Orch
   await other.getByRole("textbox", { name: "Brief" }).fill("## Outcome\n\nFrom nine on nothing rings.\n");
   await button(other, "Save as a new revision").click();
   await expect(other.getByRole("region", { name: "Accept brief r3" })).toBeVisible();
+  // The first window was about to approve v1, and reads which of the two texts is newer.
+  await expect(changed(page)).toContainText("the brief, which has a newer revision");
   return other;
 }
 
@@ -231,7 +234,7 @@ test("a design whose answer got lost is saved anew for the brief that the owner 
   const other = await withNewerBrief(page, context, orchard);
   await losesTheAnswer(page);
   // The second window was about to accept r3 while that design came.
-  await expect(dock(other).getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("the design, which has a newer version");
+  await expect(changed(other)).toContainText("the design, which has a newer version");
   await button(other, "I read what changed").click();
   await acceptsLater(other);
   await expect(part(page, "Brief")).toContainText("r3, accepted by you");

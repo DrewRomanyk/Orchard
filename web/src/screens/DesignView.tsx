@@ -26,7 +26,7 @@ import { leadTo } from "./Part.tsx";
 import { Reopen } from "./Reopen.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Details } from "./TaskFacts.tsx";
-import { Follows } from "./TaskHead.tsx";
+import { YesFollows } from "./TaskHead.tsx";
 import { textKey, useTextDraft, useWriting, type TextDraft } from "./textDraft.ts";
 
 type Mode = "changes" | "all";
@@ -56,7 +56,7 @@ function NoDesign({ view, bar }: Shows) {
   const { task } = view;
   const [draft, setDraft] = useTextDraft(task, "design");
   const write = useWriting(task, "design");
-  if (draft && bar) return <Editor task={task} at="design" draft={draft} setDraft={setDraft} saved={() => view.design({ at: "design" })} view={view} />;
+  if (draft && bar) return <Editor task={task} at="design" draft={draft} setDraft={setDraft} saved={() => view.design({ at: "design" })} />;
   return (
     <div className="grid justify-items-start gap-3 font-sans text-base">
       <Place id="design" />
@@ -116,7 +116,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
   useEffect(() => { if (isOver) setSwitched(undefined); }, [isOver]);
 
   if (draft && revision === undefined && bar) {
-    return <Editor task={task} at={part} draft={draft} setDraft={setDraft} saved={read} view={view} />;
+    return <Editor task={task} at={part} draft={draft} setDraft={setDraft} saved={read} />;
   }
 
   const canSwitch = isLatest && !draft && optional !== undefined && canChooseAgain(task);
@@ -256,8 +256,8 @@ const LINE = "grid grid-cols-[minmax(0,1fr)] px-3 py-0.75 no-underline sm:grid-c
 
 type Saving = Omit<NewRevision, "requestId">;
 
-function Editor({ task, at, draft, setDraft, saved, view }: {
-  view: TaskView; task: Task; at: TextAt; draft: TextDraft; setDraft: (draft: TextDraft | undefined) => void; saved: (revision: number) => void;
+function Editor({ task, at, draft, setDraft, saved }: {
+  task: Task; at: TextAt; draft: TextDraft; setDraft: (draft: TextDraft | undefined) => void; saved: (revision: number) => void;
 }) {
   const host = useHost();
   const key = textKey(task, at);
@@ -346,7 +346,7 @@ function Editor({ task, at, draft, setDraft, saved, view }: {
       <Field label={word === "design" ? "Design" : "Brief"} hint={`Plain text with # headings and - lists. Links and pictures stay as text.${at === "brief" && designing ? "" : ` ${ONLY_YOU}`}`}>
         {(ids) => <textarea {...ids} className="design-text" rows={26} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />}
       </Field>
-      <Decide next={<Follows view={view} begins={at === "brief" ? task.phaseDetails.find(({ designs }) => designs)?.id : undefined} />}>
+      <Decide next={<YesFollows task={task} to={at} />}>
         <Button variant="outline" onClick={() => (untouched || leaving ? setDraft(undefined) : setLeaving(true))}>
           {leaving && !untouched ? "Yes, throw my edit away" : untouched ? "Stop editing" : "Discard my edit"}
         </Button>

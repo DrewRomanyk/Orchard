@@ -78,6 +78,36 @@ test("beside the model stands what its agent does, also with a step that this ta
   await expect(approve(page)).not.toContainText("Reviews it:");
 });
 
+const WITH_POLISH = [step("Polish", "Build", false, { optional: true }), step("Implement", "Build", false), step("Review", "Build", true, { review: true })];
+const POLISH: Task["optional"] = [{ part: "step", name: "Polish", on: false, worth: "When people look at it.", may: "An agent may change files, on a branch of its own." }];
+
+test("the bar names the step that begins with this yes, also one that it switches on", async ({ page, orchard }) => {
+  usual(orchard);
+  optional(orchard.mock, WITH_POLISH, POLISH);
+  await orchard.open("tasks/t-guide?show=design");
+  await expect(dock(page)).toContainText("Then Implement");
+  await box(approve(page), "Polish").click();
+  await expect(dock(page)).toContainText("Then Polish");
+  // Saving an edit starts nothing, so the yes comes first.
+  await dock(page).getByRole("button", { name: "Edit the brief" }).click();
+  await expect(dock(page)).toContainText("Then you approve a brief");
+});
+
+test("the bar names the step that begins again if a newer text is approved while work runs", async ({ page, orchard }) => {
+  usual(orchard);
+  const { mock } = orchard;
+  const task = optional(mock, WITH_POLISH, POLISH);
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
+  Object.assign(task.phaseDetails[0]!, { status: "working", blockedBy: undefined, run: structuredClone(mock.phase("t-drafts-build")[0].run) });
+  mock.addRevision(task, "Show the time zone of each reader.", "Sam");
+  mock.changed([task.id]);
+  await orchard.open("tasks/t-guide?show=design");
+  await expect(approve(page)).toContainText("Approving stops work that is running now");
+  await expect(dock(page)).toContainText("Then Implement");
+  await dock(page).getByRole("button", { name: "Edit the brief" }).click();
+  await expect(dock(page)).toContainText("Then you approve a brief");
+});
+
 test("a later change needs another approval, and what cannot change says why", async ({ page, orchard }) => {
   const task = optional(orchard.mock);
   task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
