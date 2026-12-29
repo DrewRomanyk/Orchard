@@ -31,5 +31,6 @@ export const toLead = (paused: Paused | undefined, lead: Lead, account: Account 
     // What a start costs is nothing to a message that starts none. Another account is another reader.
     changed: ({ accounts: [was] }, { accounts: [now] }, starts) => (!was || !now || !starts && was.id === now.id ? undefined : leadChanged(was, now)),
     of: ({ accounts: [was] }) => was,
+    asks: lead.asks,
   },
 });

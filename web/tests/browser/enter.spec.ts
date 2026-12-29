@@ -1,6 +1,7 @@
 // Guards tap, rights: Enter sends nothing until the owner could read who gets it
 import type { Page } from "@playwright/test";
-import { expect, rested, test } from "./orchard.ts";
+import type { Mock } from "../../mock/server.ts";
+import { addProject, expect, NOTHING_SENT, rested, takes, test } from "./orchard.ts";
 
 // Enter sends like a tap: only what the owner can have read, and to whom they can have read. Where a finger types it begins a new line.
 test.beforeEach(() => test.skip(test.info().project.name === "phone", "A finger types a new line."));
@@ -68,24 +69,50 @@ test("Enter after another account began to pay sends nothing until the owner has
   expect(orchard.sent().map(({ path, body }) => [path, body.text])).toEqual([[PACK, "Ring by day"]]);
 });
 
-/** Writes and presses Enter in the very moment in which the page names another agent, faster than anybody can read that. */
-const sendAtOnce = (page: Page, name: string, words?: string) => page.evaluate(([name, words]) => {
-  const field = document.querySelector<HTMLTextAreaElement>("[data-slot=words] textarea")!, box = field.closest("[data-slot=words]")!;
+/**
+ * Presses Enter, or taps, in the very moment in which the page first says `says`, faster than anybody can read that. With
+ * `words` it writes them first.
+ */
+const sendAtOnce = (page: Page, says: string, { words, taps = false }: { words?: string; taps?: boolean } = {}) => page.evaluate(({ says, words, taps }) => {
   const look = new MutationObserver(() => {
-    if (!box.textContent!.includes(name!)) return;
+    const field = document.querySelector<HTMLTextAreaElement>("[data-slot=words] textarea");
+    if (!field || !document.querySelector("main")!.textContent!.includes(says)) return;
     look.disconnect();
     if (words !== undefined) {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
       field.dispatchEvent(new Event("input", { bubbles: true }));
     }
     setTimeout(() => {
-      const button = [...box.querySelectorAll("button")].find((one) => one.textContent === "Send");
-      document.body.dataset.pressed = `Send off: ${button?.getAttribute("aria-disabled")}`;
-      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      const button = [...field.closest("[data-slot=words]")!.querySelectorAll("button")].find((one) => /^(Send|Create and send|Try anyway)$/.test(one.textContent!))!;
+      document.body.dataset.pressed = `Send off: ${button.getAttribute("aria-disabled")}`;
+      if (taps) {
+        button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+        button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      } else field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     }, 30);
   });
-  look.observe(box, { subtree: true, childList: true, characterData: true });
-}, [name, words] as const);
+  look.observe(document.body, { subtree: true, childList: true, characterData: true });
+}, { says, words, taps });
+
+/** That it was no other rule that held it back, and that the words stay. */
+const heldBack = async (page: Page, sent: () => unknown[], why = TOO_NEW) => {
+  await expect(page.locator("body")).toHaveAttribute("data-pressed", "Send off: false");
+  await expect(page.getByText(why)).toBeVisible();
+  await expect(page.locator("[data-slot=words] textarea")).toHaveValue("Ring by day");
+  expect(sent()).toEqual([]);
+};
+
+/** Holds back what the Host answers there, until the test lets it come. */
+const holds = (mock: Mock, path: string) => {
+  const { handle } = mock;
+  let come = () => {};
+  const held = new Promise<void>((done) => (come = done));
+  mock.handle = async (req, res) => {
+    if (req.method === "GET" && req.url!.startsWith(path)) await held;
+    return handle.call(mock, req, res);
+  };
+  return come;
+};
 
 test("Enter right after another account began to pay, while nothing was written yet, sends nothing", async ({ page, orchard }) => {
   const { mock } = orchard;
@@ -94,14 +121,11 @@ test("Enter right after another account began to pay, while nothing was written 
   await expect(wish(page)).toBeFocused();
   await rested(send(page));
   const other = mock.world.accounts.find(({ id, available }) => available && id !== lead.accountId)!;
-  await sendAtOnce(page, other.name, "Ring by day");
+  await sendAtOnce(page, other.name, { words: "Ring by day" });
   lead.accountId = other.id;
   mock.changed([], ["prj-pack"]);
-  await expect(page.locator("body")).toHaveAttribute("data-pressed", "Send off: false");
-  await expect(page.getByText(TOO_NEW)).toBeVisible();
-  await expect(wish(page)).toHaveValue("Ring by day");
+  await heldBack(page, orchard.sent);
   await rested(send(page));
-  expect(orchard.sent()).toEqual([]);
   await wish(page).press("Enter");
   await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
   expect(orchard.sent()).toHaveLength(1);
@@ -109,13 +133,7 @@ test("Enter right after another account began to pay, while nothing was written 
 
 for (const [where, address] of [["a project", "projects/prj-pack/new"], ["a thread", "threads/h1"], ["a new thread", "threads/new"], ["a task", "tasks/t-pays?panel=talk.t-pays.t-pays-review"]] as const)
   test(`Enter in ${where} right after the page could first say who answers sends nothing`, async ({ page, orchard }) => {
-    const { mock } = orchard, { handle } = mock;
-    let come = () => {};
-    const held = new Promise<void>((done) => (come = done));
-    mock.handle = async (req, res) => {
-      if (req.method === "GET" && req.url === "/api/accounts") await held;
-      return handle.call(mock, req, res);
-    };
+    const { mock } = orchard, come = holds(mock, "/api/accounts");
     await orchard.open(address);
     const field = page.locator("[data-slot=words] textarea");
     await field.fill("Ring by day");
@@ -124,8 +142,114 @@ for (const [where, address] of [["a project", "projects/prj-pack/new"], ["a thre
     const id = where === "a project" ? mock.project("prj-pack").lead!.accountId : where === "a thread" ? mock.thread("h1").run.accountId : where === "a task" ? mock.phase("t-pays-review")[0].run!.accountId : mock.threads.list()[0]!.run.accountId;
     await sendAtOnce(page, mock.world.accounts.find((one) => one.id === id)!.name);
     come();
-    await expect(page.locator("body")).toHaveAttribute("data-pressed", "Send off: false");
-    await expect(page.getByText(TOO_NEW)).toBeVisible();
-    await expect(field).toHaveValue("Ring by day");
-    expect(orchard.sent()).toEqual([]);
+    await heldBack(page, orchard.sent);
   });
+
+/** A project whose first message also starts its Lead. */
+const withoutLead = (mock: Mock) => {
+  mock.world.leadTalk.delete("prj-pack");
+  delete mock.project("prj-pack").lead;
+};
+
+test("Enter right after the page could first say who becomes the Lead sends nothing", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  withoutLead(mock);
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Ring by day");
+  await takes(page, /^Codex/);
+  await expect(send(page)).toBeEnabled();
+  // The words and the choice are kept, and the accounts come late.
+  const come = holds(mock, "/api/accounts");
+  await page.reload();
+  await expect(wish(page)).toHaveValue("Ring by day");
+  await expect(send(page)).toBeDisabled();
+  await rested(send(page));
+  await sendAtOnce(page, "Your ChatGPT plan");
+  come();
+  await heldBack(page, orchard.sent);
+});
+
+test("Enter right after the first Lead began to cost more, while nothing was written yet, sends nothing", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  withoutLead(mock);
+  const codex = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
+  codex.byUse = { mark: "m", number: 1 };
+  await orchard.open("projects/prj-pack/new");
+  await takes(page, /^Codex/);
+  await rested(send(page));
+  await sendAtOnce(page, "ten times as much", { words: "Ring by day" });
+  codex.pays = "Costs ten times as much now.";
+  mock.changed();
+  await heldBack(page, orchard.sent);
+});
+
+test("Enter right after the page could first say where a new project comes sends nothing", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-orchard/new");
+  await addProject(page);
+  await takes(page, /^Codex/);
+  const come = holds(mock, "/api/new-folder");
+  await wish(page).fill("Ring by day");
+  const create = page.getByRole("button", { name: "Create and send" });
+  await expect(create).toHaveAccessibleDescription(/Off until a free folder is found\./);
+  await rested(create);
+  await sendAtOnce(page, "/ring-by-day");
+  come();
+  await heldBack(page, orchard.sent);
+});
+
+test("Enter right after the page could first say what a new thread reads sends nothing", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("threads/new");
+  await page.locator("#new-thread").fill("Ring by day");
+  const come = holds(mock, "/api/repository");
+  await page.getByRole("button", { name: "Give it a folder to read" }).click();
+  await page.locator("#folder").fill("/Users/drew/bells");
+  await expect(send(page)).toHaveAccessibleDescription(/Orchard looks at the folder first\./);
+  await rested(send(page));
+  await sendAtOnce(page, "The agent gets");
+  come();
+  await heldBack(page, orchard.sent);
+});
+
+test("Enter right after the account was used up, while nothing was written yet, sends nothing", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-pack/new");
+  await expect(wish(page)).toBeFocused();
+  await rested(send(page));
+  await sendAtOnce(page, "Used up", { words: "Ring by day" });
+  const account = mock.world.accounts.find(({ id }) => id === mock.project("prj-pack").lead!.accountId)!;
+  Object.assign(account, { available: false, why: "Usage limit reached.", limit: { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } });
+  mock.changed();
+  await heldBack(page, orchard.sent);
+});
+
+for (const [when, before] of [["while nothing was written yet", ""], ["with words already there", "Ring by day"]] as const)
+  test(`Enter right after the Lead got another model, ${when}, sends nothing`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    const lead = mock.project("prj-pack").lead!;
+    lead.accountId = "acc-claude";
+    await orchard.open("projects/prj-pack/new");
+    await wish(page).fill(before);
+    await rested(send(page));
+    await sendAtOnce(page, "Opus 9", before ? {} : { words: "Ring by day" });
+    lead.asks = { model: "claude-opus-9", effort: "max" };
+    mock.changed([], ["prj-pack"]);
+    await heldBack(page, orchard.sent);
+    await rested(send(page));
+    await wish(page).press("Enter");
+    await expect.poll(() => orchard.sent().length).toBe(1);
+  });
+
+test("a tap right after the Lead got another model sends nothing, and the page does not say that the button moved", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const lead = mock.project("prj-pack").lead!;
+  lead.accountId = "acc-claude";
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Ring by day");
+  await rested(send(page));
+  await sendAtOnce(page, "Opus 9", { taps: true });
+  lead.asks = { model: "claude-opus-9", effort: "max" };
+  mock.changed([], ["prj-pack"]);
+  await heldBack(page, orchard.sent, NOTHING_SENT);
+});

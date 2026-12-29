@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import type { Read } from "../api/host.ts";
-import type { About, Account, Paused, Run, WriteInThread, WriteToLead } from "../api/types.ts";
+import type { About, Account, Asks, Paused, Run, WriteInThread, WriteToLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { ArrowUp, Close, Square } from "../components/icons.tsx";
 import { Textarea } from "../components/textarea.tsx";
@@ -95,6 +95,8 @@ export interface Payer {
   of: (was: Payer["facts"]) => Terms | undefined;
   /** Why it cannot be this one now. */
   off?: string | undefined;
+  /** With which model and effort it starts, if that is kept elsewhere and a tap here does not send it. */
+  asks?: Asks | undefined;
   /** What to send besides, of what the owner read. */
   more?: (was: Payer["facts"]) => Pick<WriteInThread, "asks">;
 }
@@ -314,7 +316,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
     : way ?? (!starts ? undefined
     : (account && notReady(account)) ?? payer.off ?? not));
   // Also while nothing is written, when nobody has to read a change: words can come and go out in one moment.
-  const who = whoGets(payer.of(payer.facts), payer.more?.(payer.facts), about && !about.gone && about.says, thread?.newest, initiative?.name);
+  const who = whoGets(payer.of(payer.facts), payer.asks, payer.more?.(payer.facts), about && !about.gone && about.says, thread?.newest, initiative?.name);
   // An empty field shows no words that would go out, so the button says it.
   const says = idle ? undefined : starts && account?.limit ? "Try anyway" : text || draft ? undefined : "Send it now";
   return (

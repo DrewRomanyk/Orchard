@@ -16,7 +16,7 @@ import { leadPanel } from "./about.ts";
 import { NotListed, PaidBy } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { sentAsks } from "./Asks.tsx";
-import { accountsChanged, chosenAccount, notReady, pauseFor, terms } from "./facts.ts";
+import { accountsChanged, chosenAccount, notReady, pauseFor, terms, whoGets } from "./facts.ts";
 import { aimMeant, guessed, IntentFields, sentAim, wrongAim, type Intent } from "./InitiativeForm.tsx";
 import { theLead, toLead } from "./LeadRun.tsx";
 import { LeadTool } from "./LeadTalk.tsx";
@@ -275,7 +275,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   const says = !idle && fresh ? "Create and send" : !idle && account?.limit ? "Try anyway" : undefined;
   const nothing = useNothingShown();
   const button = {
-    look: "go" as const, change, hush: idle, button: tap, ...(says ? { size: "sm" as const } : { className: ROUND }), ...askingFirst(account),
+    look: "go" as const, change, hush: idle, button: tap, who: whoGets(account && terms(account), agent?.asks, fresh && folder, thread?.newest, initiative?.name), ...(says ? { size: "sm" as const } : { className: ROUND }), ...askingFirst(account),
     about: [notesOf(id, account, project?.paused), thread?.says, draft && `${id}-draft`, fresh && (locked || !start.takes) && "new-project-what"].filter(Boolean).join(" "),
   };
   return (
