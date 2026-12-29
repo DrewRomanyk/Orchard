@@ -472,7 +472,7 @@ async fn a_source_that_only_answers_older_for_an_hour_begins_anew_without_news()
 
 /// Other files of the type can mean another time.
 #[tokio::test]
-async fn data_from_70_and_other_files_of_a_type_know_no_time_of_before() -> Result<()> {
+async fn data_from_71_and_other_files_of_a_type_know_no_time_of_before() -> Result<()> {
     let desk = Desk::open().await?;
     let (_, ids) = desk.working("write").await?;
     desk.see(&ids, 2, &wrong(2, Some(20), 0)).await?;
@@ -490,7 +490,7 @@ async fn data_from_70_and_other_files_of_a_type_know_no_time_of_before() -> Resu
 
     let path = desk.dir.path().join("orchard.db");
     let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display())).await?;
-    let old = "ALTER TABLE artifacts DROP COLUMN source_at; PRAGMA user_version = 70";
+    let old = "ALTER TABLE artifacts DROP COLUMN source_at; PRAGMA user_version = 71";
     sqlx::raw_sql(old).execute(&raw).await?;
     let host = Host::open(&path).await?;
     let there = host.artifact("home", &ids.artifact).await?.unwrap();

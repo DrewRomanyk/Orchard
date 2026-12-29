@@ -26,7 +26,7 @@ const trees = git(".", "worktree", "list", "--porcelain", "-z").split("\0\0").fi
 });
 const selected = new Set([...(clear ?? []), ...positionals].map(path => resolve(path)));
 for (const path of selected) if (!trees.some(tree => tree.root === path)) throw Error("Not a listed worktree: " + path);
-const base = [ORIGINS, TRUNK].find(ref => git(".", "branch", "-a", "--list", ref).trim());
+const base = [ORIGINS, `refs/heads/${TRUNK}`].find(ref => git(".", "for-each-ref", ref).trim());
 const caches = {
   target: ["CACHEDIR.TAG", ".rustc_info.json"],
   node_modules: [".modules.yaml"],
@@ -52,7 +52,7 @@ for (const { root, head, branch } of trees) {
   if (selected.size && !selected.has(root)) continue;
   try {
     const status = !base || !head ? "merge unknown" :
-      (git(".", "rev-list", "-1", head, "--not", base).trim() ? "not merged into " : "merged into ") + base;
+      (git(".", "rev-list", "-1", head, "--not", base).trim() ? "not merged into " : "merged into ") + base.replace(/^refs\/(remotes|heads)\//, "");
     console.log(root, branch, status);
     if (!head || realpathSync(root) !== root || common(root) !== repo ||
         git(root, "rev-parse", "--show-toplevel").slice(0, -1) !== root) throw Error("unavailable checkout");
