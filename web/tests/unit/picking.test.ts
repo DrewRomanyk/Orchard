@@ -1,3 +1,4 @@
+// Guards tap: a tap asks for the exact model
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Account, LeftOf, Models, WhatIsLeft } from "../../src/api/types.ts";

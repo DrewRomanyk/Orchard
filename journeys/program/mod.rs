@@ -9,6 +9,8 @@ pub mod alone;
 mod lasting;
 #[path = "../../crates/runner/tests/common/own_program.rs"]
 mod own_program;
+#[path = "../../crates/runner/tests/common/written_program.rs"]
+pub mod written_program;
 
 use std::{
     collections::BTreeMap,
@@ -32,6 +34,7 @@ use orchard_runner::{Toolbox, room::FULL};
 pub use own_program::own;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+pub use written_program::write_program;
 
 pub const STAND_IN: &str = "stand-in";
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -108,8 +111,7 @@ impl Place {
             "pre-receive",
         ] {
             let path = repo.join(".git/hooks").join(hook);
-            fs::write(&path, format!("#!/bin/sh\ntouch {:?}\n", self.hook_ran())).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            write_program(&path, &format!("#!/bin/sh\ntouch {:?}\n", self.hook_ran()));
         }
     }
 
@@ -145,10 +147,7 @@ impl Place {
 
     /// A stand-in for a real program, beside the scripts of the agents.
     pub fn program_in_scripts(&self, name: &str, script: &str) {
-        let new = self.path("new-program");
-        fs::write(&new, script).unwrap();
-        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(new, self.scripts().join(name)).unwrap();
+        write_program(&self.scripts().join(name), script);
     }
 
     /// Orchard's git runs this part of a shell script first. `$git` is the real one.
@@ -157,14 +156,11 @@ impl Place {
         let mut real = env::split_paths(&path).map(|folder| folder.join("git"));
         let real = real.find(|git| git.is_file()).unwrap();
         fs::create_dir_all(self.path("tools")).unwrap();
-        let new = self.path("tools/new");
         let all = format!(
             "#!/bin/sh\ngit={}\n{script}\nexec $git \"$@\"\n",
             real.display()
         );
-        fs::write(&new, all).unwrap();
-        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(new, self.path("tools/git")).unwrap();
+        write_program(&self.path("tools/git"), &all);
     }
 
     /// Git in the owner's repository, as the owner would use it.
@@ -256,6 +252,19 @@ impl Place {
             line.contains(&place) && !ended && !known.contains(&pid)
         });
         lines.map(str::to_owned).collect()
+    }
+
+    /// For [`Orchard::start_with`]. The second is the file with its standard error.
+    pub fn program_that_writes_down_what_it_says(&self) -> (PathBuf, PathBuf) {
+        let (real, says) = (own(env!("CARGO_BIN_EXE_orchard")), self.path("says"));
+        let program = self.path("orchard-that-writes-down-what-it-says");
+        let script = format!(
+            "#!/bin/sh\nexec '{}' \"$@\" 2>'{}'\n",
+            real.display(),
+            says.display()
+        );
+        write_program(&program, &script);
+        (program, says)
     }
 
     /// Changes Orchard's database while no Host runs, to make time pass.
@@ -464,8 +473,7 @@ pub fn made_up(place: &Place, name: &str) -> impl Fn(&str) + use<> {
          . \"$(dirname \"$0\")/{name}-says\"\n\
          # cmd-shim-target=/usr/bin/true\n"
     );
-    fs::write(&tool, script).unwrap();
-    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&tool, &script);
     let line = tools.join(format!("{name}-says"));
     move |says: &str| fs::write(&line, says).unwrap()
 }
@@ -972,8 +980,9 @@ impl Orchard {
             .collect()
     }
 
+    /// As on the page, once it is known which commit it starts at.
     pub fn start_phase(&self, task: &str, name: &str) -> Value {
-        let task = self.task(task);
+        let task = self.until(task, name, |phase| phase["baseCommit"].is_string());
         let (path, body) = start(&task, name);
         self.tap(&path, &body)
     }
@@ -1355,4 +1364,48 @@ pub fn log_is_full_and_has_the_end(place: &Place) {
     let size = "SELECT CAST(sum(length(CAST(text AS BLOB))) AS TEXT) FROM log_lines";
     let size: usize = place.rows(size)[0].parse().unwrap();
     assert!((3_800_000..4_010_000).contains(&size), "{size}");
+}
+
+/// A pack of the owner's own whose workflow leaves the rollout to them.
+pub fn with_a_rollout(place: &Place) {
+    let own = place.path("packs/own");
+    let workflow = own.join("workflows/ship");
+    fs::create_dir_all(&workflow).unwrap();
+    let pack = json!({ "format": 1, "name": "own", "version": "1.0.0", "description": "Mine.",
+        "skills": [], "workflows": ["ship"] });
+    fs::write(own.join("pack.json"), pack.to_string()).unwrap();
+    let step = |name: &str, reads: bool| {
+        json!({ "name": name, "purpose": format!("Do {name}."), "readOnly": reads,
+            "skills": [], "proof": "It names what it rests on." })
+    };
+    let mut logs = step("Check the logs", true);
+    logs["optional"] = "When a mistake would only show in the logs.".into();
+    // Only this one leaves something out, so it has to be found by its place among all steps.
+    let mut report = step("Write it down", false);
+    report["earlierResults"] = json!(["Implement"]);
+    let phases = json!([
+        { "name": "Build", "steps": [step("Implement", false)] },
+        { "name": "Rollout", "optional": "When members get the change behind a feature flag.",
+          "steps": [step("Switch it on", false), logs] },
+        { "name": "Report", "steps": [report] },
+    ]);
+    let ship = json!({ "version": "1.0.0", "name": "Ship", "description": "Build it and hand it out.",
+        "phases": phases });
+    fs::write(workflow.join("workflow.json"), ship.to_string()).unwrap();
+    let design = "# Change\n\n## Outcome\n\n## Scope\n\n## Acceptance\n";
+    fs::write(workflow.join("design.md"), design).unwrap();
+}
+
+/// A new task with that workflow.
+pub fn may_leave_out(orchard: &Orchard, design: &str) -> Value {
+    json!({ "title": "Quiet hours", "outcome": "At night nothing rings.", "workflow": "own/ship",
+        "fingerprint": orchard.fingerprint("own/ship"), "design": design })
+}
+
+/// One choice for each part that it leaves to the owner.
+pub fn switched(rollout: bool, logs: bool) -> Value {
+    json!([
+        { "part": "phase", "name": "Rollout", "on": rollout },
+        { "part": "step", "name": "Check the logs", "on": logs },
+    ])
 }
