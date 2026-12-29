@@ -67,11 +67,16 @@ interface Entry {
   from?: string;
   /** A step that Back should undo, such as opening a tab of a task. */
   opened?: boolean;
-  /** The step from which the first panel beside this page was opened. Closing the panel goes back there, over all of its tabs. */
-  under?: { at: number; hash: string };
+  under?: Under;
   /** Where the owner was when they opened what Back takes away again. */
   spot?: Spot;
 }
+
+/**
+ * The step from which the first panel beside this page was opened. Closing the panel goes back there, over all of its tabs. If the
+ * page showed something itself then, that step has one of its own, where the page stood without it.
+ */
+interface Under { at: number; hash: string; under?: Under | undefined }
 
 /** Where the owner was on a page, and which link they left it by. */
 interface Spot {
@@ -242,7 +247,7 @@ export function go(to: string, { replace = false, opened, closes = false }: { re
     leave();
     if (opened) history.replaceState({ ...entry, spot: spots.get(entry.key) }, "");
     // Closing leads back to the page, and also to what it shows itself.
-    const under = !opened || !next.query.has(PANEL) ? undefined : beside !== null && !unfolded(place) && entry.under || { at: entry.at, hash: place.hash };
+    const under = !opened || !next.query.has(PANEL) ? undefined : beside !== null && !unfolded(place) && entry.under || { at: entry.at, hash: place.hash, under: unfolded(place) ? entry.under : undefined };
     entry = { key: crypto.randomUUID(), at: entry.at + 1, from: place.hash, ...(opened ? { opened } : {}), ...(under && { under }) };
     last = entry.at;
     history.pushState(entry, "", to);
@@ -299,11 +304,14 @@ export function swapPanel(from: string, to: string): void {
 export const fillWithPanel = (full: boolean): void => go(withPanel(place.hash, place.query.get(PANEL) ?? undefined, full), { replace: true });
 /** Its tabs are kept. The steps from one to another are undone together, so that Back does not open them again. */
 export function closePanel(): void {
-  const [to, { under }] = [withPanel(place.hash), entry];
+  const to = withPanel(place.hash);
+  // A step with a panel that the page does not show itself, or not any more.
+  const opens = ({ hash }: Under) => { const there = parse(hash); return there.query.has(PANEL) && (!unfolded(there) || wasClosed(there, leaving)); };
+  let { under } = entry;
+  while (under?.under && opens(under)) under = under.under;
   if (under && under.at < entry.at && same(withPanel(under.hash)) === same(to)) {
-    // A link led to that step with a panel of its own.
-    const there = parse(under.hash);
-    if (there.query.has(PANEL) && !unfolded(there)) becomes = to;
+    // A link led to that step with its panel, so there is none before it.
+    if (opens(under)) becomes = to;
     history.go(under.at - entry.at);
   } else back(to, true);
 }

@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { cn } from "cn";
 import { together, type Loaded } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
@@ -13,7 +13,7 @@ import { toSettings } from "../ui/groups.ts";
 import { Facts, Missing, More, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { phasesOfFlow } from "../ui/phases.ts";
 import { ProjectName } from "../ui/project.tsx";
-import { closeThis, href, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
+import { cameBack, closeThis, href, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { useRead, useReads } from "../ui/use.ts";
 import { count, NEW_AGENT, quoted, suggestionWords } from "../ui/words.ts";
 import { acceptWords, isForLead, stateOf } from "./acceptDraft.ts";
@@ -205,9 +205,12 @@ function Tap({ flow, part, className, children }: { flow: Workflow; part: FlowPa
   const { hash, query } = usePlace();
   const at = flowPanel(flow.id, part);
   const open = query.get("panel") === at;
+  const [card, arrives] = [useRef<HTMLAnchorElement>(null), useRef(open && !room && !cameBack())];
+  // Whoever comes to a part that is open already, as from its tab, would otherwise see only the top of the page.
+  useEffect(() => { if (arrives.current) card.current!.scrollIntoView(); }, []);
   return (
-    <a href={withPanel(hash, open && !room ? undefined : at)} {...(room ? { "aria-current": open || undefined } : { "aria-expanded": open })}
-      className={cn("text-foreground no-underline hover:bg-hover aria-expanded:border-primary aria-[current=true]:border-primary aria-[current=true]:bg-accent", className)}
+    <a ref={card} href={withPanel(hash, open && !room ? undefined : at)} {...(room ? { "aria-current": open || undefined } : { "aria-expanded": open })}
+      className={cn("scroll-mt-16 text-foreground no-underline hover:bg-hover aria-expanded:border-primary aria-[current=true]:border-primary aria-[current=true]:bg-accent", className)}
       onClick={(event) => {
         if (opensElsewhere(event)) return;
         event.preventDefault();

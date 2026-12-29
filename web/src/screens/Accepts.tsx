@@ -305,7 +305,7 @@ function Editor({ project, accepts, accounts, flow, setting, write: names, close
       <ol className="grid list-none grid-cols-[minmax(0,1fr)] gap-5">
         {flow.phases.map((phase, i) => (
           <li key={phase.name}>
-            <PhaseChoice {...{ phase, hasChecks }} group={`${key} ${i}`} settings={toSettings(project.id, "work", "checks")} canReview={can[i]!}
+            <PhaseChoice {...{ phase, hasChecks }} group={`${key} ${i}`} name={names ? names(phase.name) : phase.name} settings={toSettings(project.id, "work", "checks")} canReview={can[i]!}
               chosen={choiceFor(draft, phase.name)} choose={(next) => write(withChoice(draft, next))} />
           </li>
         ))}
@@ -333,8 +333,8 @@ function Editor({ project, accepts, accounts, flow, setting, write: names, close
   );
 }
 
-function PhaseChoice({ phase, group, settings, canReview, hasChecks, chosen, choose }: {
-  phase: Workflow["phases"][number]; group: string; settings: string; canReview: boolean; hasChecks: boolean; chosen: Chosen; choose: (next: Chosen) => void;
+function PhaseChoice({ phase, name, group, settings, canReview, hasChecks, chosen, choose }: {
+  phase: Workflow["phases"][number]; name: string; group: string; settings: string; canReview: boolean; hasChecks: boolean; chosen: Chosen; choose: (next: Chosen) => void;
 }) {
   const { lead, review, untried } = chosen;
   const nothingTried = untried && !hasChecks;
@@ -353,7 +353,7 @@ function PhaseChoice({ phase, group, settings, canReview, hasChecks, chosen, cho
         </Choice>
       </Choices>
       {lead && !hasChecks && <>
-        <p>This project has no checks, so nothing tries a result. {nothingTried ? "The Lead then goes by what it reads." : <>So every result of <Inert text={phase.name} /> still comes to you.</>} <a className={LINK} href={settings}>Add a check</a></p>
+        <p>This project has no checks, so nothing tries a result. {nothingTried ? "The Lead then goes by what it reads." : <>So every result of <Inert text={name} /> still comes to you.</>} <a className={LINK} href={settings}>Add a check</a></p>
         <Tick checked={untried} onTick={(yes) => choose({ ...chosen, untried: yes })}>The Lead may accept it although nothing was tried</Tick>
       </>}
       {lead && canReview && !nothingTried && <Tick checked={review} onTick={(yes) => choose({ ...chosen, review: yes })}>Only if {needWord.independent_review}</Tick>}

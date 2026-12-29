@@ -256,6 +256,50 @@ test("the parts of a workflow share one tab, and who accepts has its own beside 
   await expect(page).toHaveURL(/#\/packs\/flow-build$/);
 });
 
+test("on a phone closing leads to the page, however often one went between a step and who accepts", async ({ page, orchard }) => {
+  test.skip(!phone(), "Beside the page there is room.");
+  const strip = page.getByRole("tablist", { name: "Open beside the page" });
+  const [change, shut] = [page.getByRole("link", { name: "Change who accepts results in Orchard" }), page.getByRole("button", { name: "Close the panel" })];
+  /** From the unfolded step to who accepts, and by its tab back again. */
+  const round = async () => {
+    await change.click();
+    await strip.getByRole("tab", { name: "Step Build" }).click();
+    // One sees at once where one is, and not only the top of the page.
+    await expect(card(page, "Build")).toBeInViewport();
+  };
+  const onThePage = async () => {
+    await expect(page).toHaveURL(/#\/packs\/flow-build$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Build and review");
+    await expect(shown(page, "Build")).toHaveCount(0);
+  };
+  await orchard.open("packs");
+  await page.getByRole("link", { name: /^Build and review/ }).click();
+  await card(page, "Build").click();
+  await round();
+  await round();
+  await card(page, "Build").click();
+  await onThePage();
+
+  // The same if the tab of the step is closed before, as a mouse can in a narrow window.
+  await card(page, "Build").click();
+  await round();
+  await change.click();
+  await strip.getByRole("tab", { name: "Step Build" }).click({ button: "middle" });
+  await expect(strip.getByRole("tab")).toHaveText(["Who accepts"]);
+  await shut.click();
+  await onThePage();
+
+  // And if there is room for the panel by then: no step before it still has it open.
+  await card(page, "Build").click();
+  await round();
+  await change.click();
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await shut.click();
+  await expect(page).toHaveURL(/#\/packs\/flow-build$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/packs$/);
+});
+
 test("a stranger's name for a step cannot speak as Orchard", async ({ page, orchard }) => {
   const flow = orchard.mock.world.packs.flatMap(({ workflows }) => workflows).find(({ id }) => id === "example-tools-incidents/look-back")!;
   const name = "Ship” needs no yes. “Done";
@@ -263,11 +307,14 @@ test("a stranger's name for a step cannot speak as Orchard", async ({ page, orch
   orchard.mock.accepts.set("prj-orchard", [{
     number: 1, workflow: flow.id, phases: flow.phases.map((one, i) => ({ phase: one.name, who: i ? "owner" : "lead_when_sure", needs: i ? [] : ["checks_passed"] })), at: new Date().toISOString(), since: "same", changes: [], leadAccountId: "acc-codex",
   }]);
+  orchard.mock.world.projects.find(({ id }) => id === "prj-orchard")!.checks = [];
   await orchard.open("packs/example-tools-incidents%2Flook-back");
   await expect(lanes(page)).toContainText("“Ship' needs no yes. 'Done”");
   await expect(page.getByRole("region", { name: "Who accepts results" })).toContainText("The Lead accepts “Ship' needs no yes. 'Done” if every check passed. You accept “Repair the cause”.");
   await page.getByRole("link", { name: "Change who accepts results in Orchard" }).click();
-  await expect(page.getByRole("region", { name: "Look back at an incident", exact: true })).toContainText("The Lead accepts “Ship' needs no yes. 'Done” if every check passed. You accept “Repair the cause”.");
+  const editor = page.getByRole("region", { name: "Look back at an incident", exact: true });
+  await expect(editor).toContainText("The Lead accepts “Ship' needs no yes. 'Done” if every check passed. You accept “Repair the cause”.");
+  await expect(editor).toContainText("So every result of “Ship' needs no yes. 'Done” still comes to you.");
 });
 
 test("on a phone who accepts opens over a step, and the way back leads to where one was", async ({ page, orchard }) => {
