@@ -1,7 +1,7 @@
 // Runs the Rust tests in one queue, each in a process of its own, those that took the longest last time first and
 // those of the demo one after the other:
 //
-//   node scripts/rust-tests.mjs [--at-once <n>] [--without <program>] [--mac] [--only <what>]… [--times <n>] [--until <milliseconds> [--always <n>]] [--limit <seconds>] [--write <file>] [--verbose] -- <which, as for cargo test>
+//   node scripts/rust-tests.mjs [--at-once <n>] [--without <program>] [--mac] [--only <what>]… [--times <n>] [--until <milliseconds> [--always <n>]] [--limit <seconds>] [--built <file>] [--part <n>/<of>] [--write <file>] [--verbose] -- <which, as for cargo test>
 //
 // --only takes the first file of a program, such as journeys/taps.rs, and maybe after a space a test in it, or all of a
 // module with module::*. --times runs each of them so often. --until is a time as Date.now() says it. After it no test begins,
@@ -9,6 +9,9 @@
 // the first <n> run anyway, and the end names the ones that found no time. --write puts down for each program which tests failed.
 // --limit stops a test that hangs, which has failed then. Without it that is after 15 minutes.
 // --mac takes only those with the mark that on-a-mac.mjs explains, and fails if a mark fits no test of this computer.
+// --built reads what Cargo said on another computer, see github/parts.mjs, and then needs no Cargo here. --part runs one share of
+// the tests, and --write then also puts down all of them, so that whoever joins the parts sees if one is missing,
+// and which passed only because this computer lacks what they need.
 // It names each test that failed with all it said, and each that says "Not tried: ". --verbose shows what the others
 // said too. The last line counts them in the words of cargo, which scripts/merge.mjs reads. Whoever stops it, for
 // example because a test hangs, reads which ones still ran.
@@ -19,12 +22,13 @@ import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { UNTIMED } from "./budget.mjs";
+import { readPart, secondsOfRust, share } from "./divide.mjs";
 import { chosenOf } from "./on-a-mac.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { values: flags, positionals: which } = parseArgs({
   allowPositionals: true,
-  options: { "at-once": { type: "string" }, only: { type: "string", multiple: true, default: [] }, times: { type: "string", default: "1" }, limit: { type: "string", default: "900" }, until: { type: "string" }, always: { type: "string", default: "0" }, write: { type: "string" }, without: { type: "string", multiple: true, default: [] }, mac: { type: "boolean" }, verbose: { type: "boolean" } },
+  options: { "at-once": { type: "string" }, only: { type: "string", multiple: true, default: [] }, times: { type: "string", default: "1" }, limit: { type: "string", default: "900" }, until: { type: "string" }, always: { type: "string", default: "0" }, write: { type: "string" }, without: { type: "string", multiple: true, default: [] }, mac: { type: "boolean" }, built: { type: "string" }, part: { type: "string" }, verbose: { type: "boolean" } },
 });
 const atOnce = Number(flags["at-once"] ?? availableParallelism());
 if (!(atOnce >= 1)) throw new Error("--at-once needs a number.");
@@ -43,9 +47,9 @@ for (const one of flags.only) {
 const fits = (name, chosen) => chosen.endsWith("*") ? name.startsWith(chosen.slice(0, -1)) : name === chosen;
 
 const ask = (command, args, stderr = "pipe") => execFileSync(command, args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", stderr] });
-const built = ask("cargo", ["test", "--no-run", "--locked", "--message-format=json", ...which], "inherit")
+const built = flags.built ? JSON.parse(readFileSync(flags.built, "utf8")).rust : ask("cargo", ["test", "--no-run", "--locked", "--message-format=json", ...which], "inherit")
   .split("\n").filter(line => line.startsWith("{")).map(line => JSON.parse(line)).filter(one => one.executable);
-const target = JSON.parse(ask("cargo", ["metadata", "--format-version=1", "--locked", "--no-deps"])).target_directory;
+const target = flags.built ? join(root, "target") : JSON.parse(ask("cargo", ["metadata", "--format-version=1", "--locked", "--no-deps"])).target_directory;
 
 const temporary = join(target, "tmp");
 mkdirSync(temporary, { recursive: true });
@@ -112,7 +116,10 @@ const missing = programs.flatMap(one => one.missing);
 // Those that somebody named, because one that is empty here would look like a pass.
 const empty = programs.filter(one => one.tests.length === 0 && which.includes(one.name) && !flags.mac);
 for (const { name } of empty) console.log(`Not tried: ${name} has no test that runs on this computer by itself.`);
-const tests = programs.flatMap(program => program.tests.flatMap(name => Array.from({ length: times }, () => ({ program, name, is: `${program.name} ${name}` }))));
+/** Each test once, by the file of its program, because two crates can have a program of the same name. */
+const all = programs.flatMap(program => program.tests.map(name => ({ program, name, is: `${program.name} ${name}`, key: `${program.source} ${name}` })));
+const mine = flags.part ? share(all, readPart(`rust:${flags.part}`), { keyOf: one => one.key, secondsOf: one => secondsOfRust(one.is) }) : all;
+const tests = mine.flatMap(one => Array.from({ length: times }, () => ({ ...one })));
 const rankOf = ({ program, name }) => flags.only.findIndex((one) => {
   const [source, chosen] = one.split(" ");
   return source === program.source && (!chosen || fits(name, chosen));
@@ -218,7 +225,7 @@ if (missing.length > 0) console.log(`\nMarked for a Mac, but no test that runs o
 const late = stopped ? [] : [...new Map(waiting.map(test => [test.is, test])).values()];
 if (late.length > 0) console.log(`\nNo time for ${late.length} tests:\n${names(late)}`);
 const others = programs.reduce((all, one) => all + one.others, 0) + late.length * times;
-const isGood = !stopped && missing.length === 0 && failed.length === 0 && tests.length + empty.length + untried.length > 0;
+const isGood = !stopped && missing.length === 0 && failed.length === 0 && all.length + empty.length + untried.length > 0;
 console.log(`\ntest result: ${isGood ? "ok" : "FAILED"}. ${ran.length - failed.length} passed; ${failed.length} failed; ${ignored} ignored; 0 measured; ${others} filtered out; finished in ${((performance.now() - from) / 1000).toFixed(2)}s`);
 process.exitCode = isGood ? 0 : 1;
 if (flags.write) {
@@ -228,7 +235,7 @@ if (flags.write) {
     failed: [...new Set(failed.filter(test => test.program === program).map(test => test.name))],
   }]));
   // Without `isWhole` nobody can say of those that did not fail that they passed.
-  writeFileSync(flags.write, JSON.stringify({ isWhole: !stopped && missing.length === 0, files, ...(end !== undefined && { late: late.map(({ program, name, rank }) => ({ source: program.source, name, rank })), untried: untried.map(({ source, name }) => ({ source, name })) }) }));
+  writeFileSync(flags.write, JSON.stringify({ isWhole: !stopped && missing.length === 0, files, ...(flags.part && { share: { all: all.map(one => one.key), ran: [...new Set(ran.filter(test => !test.isCut).map(test => test.key))], late: late.map(test => test.key), untried: [...new Set(ran.filter(test => test.passed && /Not tried: /.test(test.said)).map(test => test.is))] } }), ...(end !== undefined && { late: late.map(({ program, name, rank }) => ({ source: program.source, name, rank })), untried: untried.map(({ source, name }) => ({ source, name })) }) }));
 }
 
 if (!stopped) {

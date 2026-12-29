@@ -60,6 +60,28 @@ test("a quick check says whether the Mac's part matters, and its words fit into 
   assert(!hasRepeated({ state: "failure", description: title }) && !hasRepeated(undefined));
 });
 
+test("a quick check without a single test passed only if it says itself that the change needs none", () => {
+  const SAYS = "No test is needed for this change, and each of its 2 steps passed.", steps = [["pass", "Repository", "checked"], ["pass", "Format", ""]];
+  const of = ({ code = 0, says = SAYS, rows = steps, runs = "the quick check", asked = "the quick check", left } = {}) => judge({ code, runs: asked, log: report(rows, { runs, left }).replace("\n\nLeft out", `\n\n${says}\n\nLeft out`) });
+  const { state, title, text } = of();
+  assert.deepEqual([state, title], ["success", "Passed the quick check: 0 tests, because this change needs none. Without the Mac's part"]);
+  assert(hasRepeated({ state, description: title }) && text.includes(SAYS), text);
+  for (const [name, one] of Object.entries({
+    "nobody says so": { says: "" },
+    "a step is missing": { rows: steps.slice(1) },
+    "there is a step more": { rows: [...steps, ["pass", "Web", ""]] },
+    "no step ran": { rows: [], says: SAYS.replace("2", "0") },
+    "a step did not run": { rows: [steps[0], ["not run", "Format", ""]] },
+    "it ended badly all the same": { code: 1 },
+    "a test failed": { rows: [["pass", "Repository", "pass 0\nfail 1"], steps[1]] },
+    "a test was skipped": { rows: [["pass", "Repository", "pass 0\nfail 0\nskipped 1"], steps[1]] },
+    "it was the whole": { runs: "the whole", asked: "the whole" },
+    "a step said it and not the check": { says: "", rows: [["pass", "Repository", SAYS], steps[1]] },
+  })) assert.equal(of(one).state, "failure", name);
+  for (const code of [75, 76, 137, null]) assert.equal(of({ code }).state, "error", "cut or replaced");
+  assert.equal(judge({ code: 0, runs: "the quick check", log: "" }).state, "failure", "an empty log");
+});
+
 test("a quick check that repeated only some of its new tests does not say that it did, and one of a strict change names what it ran all of", () => {
   const more = { runs: "the quick check", left: "The Mac's part, which this change needs. Because of a.mjs. On a Mac: x" }, many = ["pass", "Web", "pass 12345\nfail 0\nskipped 123"];
   const of = (code, line, ...rows) => judge({ code, runs: "the quick check", log: report(rows, more).replace("\n\nLeft out", `\n\n${line}\n\nLeft out`) });
@@ -250,8 +272,8 @@ test("the workflow has the least rights and puts nothing from outside into a com
   const given = [...text.matchAll(/^ +([A-Z_]+): (.+)$/gm)].map(([, name, value]) => `${name} ${value}`);
   assert.deepEqual([...new Set(given)], ["SHA ${{ github.event.pull_request.head.sha || github.sha }}",
     "KIND ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'fork' || github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}", "GH_TOKEN ${{ github.token }}"]);
-  // GitHub and gh count a job that was skipped as good.
-  assert.doesNotMatch(text, /^ {4}if:/m);
+  // GitHub and gh count a job that was skipped as good, so it may happen for one reason only. parts.test.mjs has both sides of it.
+  assert.deepEqual([...text.matchAll(/^ {4}if: (.+)$/gm)].map(([, one]) => one), ["github.event_name == 'push' || github.event.repository.private"]);
 });
 
 test("each push and the label get one check, and nothing else gets or stops one", () => {
