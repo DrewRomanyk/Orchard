@@ -1,3 +1,4 @@
+// Guards tap, data: what goes on after the tap stands there before, and an unknown answer says so
 import type { Locator, Page } from "@playwright/test";
 import { audit, dock, expect, needsYou, pick, sidebar, standing, test, type Orchard, takes } from "./orchard.ts";
 

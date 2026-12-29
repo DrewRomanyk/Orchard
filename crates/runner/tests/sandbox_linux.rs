@@ -1,3 +1,4 @@
+// Guards room: attacks on the sandbox of Linux
 //! Attacks on the sandbox of Linux, one or more for each promise in the README. Each names what
 //! stops it, and fails without that.
 #![cfg(target_os = "linux")]

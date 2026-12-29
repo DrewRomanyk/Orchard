@@ -1,3 +1,4 @@
+// Guards nothing
 import type { Page } from "@playwright/test";
 import { audit, expect, needsYou, newThings, projectChoice, sidebar, standing, tapRow, test, type Orchard } from "./orchard.ts";
 

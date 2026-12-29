@@ -1,3 +1,4 @@
+// Guards rights, data: which tools can read, how one ends that, and that a lost answer connects none twice
 import { connected } from "../../mock/story.ts";
 import { audit, expect, test } from "./orchard.ts";
 
