@@ -265,6 +265,10 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 - **Nothing starts if the branch conflicts with `main`,** or goes into a branch that `check.yml` does not name. That is GitHub's rule for the first. For a pull request that goes into `main` only later, set the label.
 - A branch without `scripts/github` has to take in `main` first.
 - The whole output of the last check is in `~/.local/share/orchard-checks/work/last-check.log` on the computer that ran it, until the next one begins there. The log at GitHub names that computer under "Set up job". Nobody but the owner's Mac reaches the server's, so go by `gh run view --log-failed`.
+- **A page test that fails leaves its picture and its trace,** also if it then passes in the tries. The check says where:
+  - On the two computers they stay for a week in `~/.local/share/orchard-checks/work/failed-pages/<day>-<commit>-<run>`, all together with at most 2 GB. The oldest go first.
+  - On GitHub's computers they are files of the run for a week: `gh run download <run> --pattern 'failed-*'`. Everybody can read those, so nothing of a test against a real Host is kept there. No trace has the files that a test attaches. A new step with page tests is refused until [`failed-pages.mjs`](../../scripts/failed-pages.mjs) names it.
+  - By hand they are in `web/test-results` until the next check. `pnpm --dir web exec playwright show-trace <trace.zip>` opens a trace.
 
 ### New tests run several times
 

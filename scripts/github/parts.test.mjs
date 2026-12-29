@@ -3,7 +3,7 @@
 // Whether a check that was divided over several computers says what really ran.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as path, matchesGlob } from "node:path";
 import { test } from "node:test";
@@ -338,7 +338,7 @@ test("the only actions are GitHub's own, each by its full commit, and nothing is
 });
 
 /** Runs one command of parts.mjs as a job does, with a played `gh`, and says what that was asked. */
-function asJob(command, { event, told = [], its = plan, here = new URL(".", import.meta.url), programs = {}, env = {} }) {
+function asJob(command, { event, told = [], its = plan, here = new URL(".", import.meta.url), programs = {}, env = {}, args = [], sees = () => {} }) {
   const folder = mkdtempSync(path(tmpdir(), "parts-")), at = name => path(folder, name), read = name => existsSync(at(name)) ? readFileSync(at(name), "utf8") : "";
   try {
     mkdirSync(at("told"));
@@ -347,8 +347,9 @@ function asJob(command, { event, told = [], its = plan, here = new URL(".", impo
     writeFileSync(at("event.json"), JSON.stringify(event));
     if (command === "join" && its) writeFileSync(at("told/plan.json"), JSON.stringify({ ...its, began: Date.now() }));
     told.forEach((one, number) => writeFileSync(at(`told/${number}.json`), JSON.stringify(one)));
-    const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("parts.mjs", here)), command], { encoding: "utf8", env: { ...env, PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA,
+    const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("parts.mjs", here)), command, ...args], { encoding: "utf8", env: { ...env, PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA,
       RUNNER_TEMP: folder, GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_PATH: at("event.json"), GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1" } });
+    sees(at);
     return { status, said: stdout + stderr, asked: read("asked").split("\n"), output: read("output"), summary: read("summary"), kept: read("told/plan.json") };
   } finally {
     rmSync(folder, { recursive: true });
@@ -362,7 +363,7 @@ test("a run that is started again counts nothing that an earlier attempt of it s
   const names = step => [...step.matchAll(/^ {10}(?:name|pattern): (.+)$/gm)].map(([, name]) => name), all = Object.keys(jobs).flatMap(job => stepsOf(job).flatMap(names));
   const said = (name, attempt, job) => name.replace("${{ github.run_attempt }}", attempt).replace("${{ github.job }}", job).replace("${{ strategy.job-index }}", "1");
   const kept = attempt => ["plan", "build", "behind", "alone"].flatMap(job => stepsOf(job).filter(step => /uses: (&upload actions\/upload|\*upload)/.test(step)).flatMap(names).map(name => said(name, attempt, job)));
-  assert.deepEqual(kept(2), ["told-2-plan", "built-2", "told-2-build-1", "told-2-behind-1", "told-2-alone-1"]);
+  assert.deepEqual(kept(2), ["told-2-plan", "built-2", "told-2-build-1", "told-2-behind-1", "failed-2-behind-1", "told-2-alone-1", "failed-2-alone-1"]);
   const [wanted] = names(stepsOf("result").find(step => step.includes("download-artifact"))), [built] = names(stepsOf("behind").find(step => step.includes("download-artifact")));
   for (const [attempt, others] of [[1, [2, 11, 12]], [2, [1, 12, 21]], [11, [1, 2, 111]]]) {
     assert(kept(attempt).includes(said(built, attempt)));
@@ -370,7 +371,7 @@ test("a run that is started again counts nothing that an earlier attempt of it s
     assert.equal(kept(attempt).filter(isRead).length, 4, "all that its own parts say");
     assert.deepEqual(others.flatMap(kept).filter(one => isRead(one) || one === said(built, attempt)), []);
   }
-  assert.equal(all.length, 8);
+  assert.equal(all.length, 10);
   assert.equal(stepsOf("chance").filter(step => names(step).includes(wanted)).length, 1);
   // Then the plan of the first attempt is not there either, and the check has no result.
   assert.match(asJob("join", { event: pullOf(OWN), told: good(), its: null }).said, /^No result: nobody planned this check\. If only some jobs were started again, start all of them\.$/m);
@@ -445,6 +446,50 @@ test("the runner takes no order from what a test said", () => {
   assert(from >= 0 && from < its && its < to, "it is deaf from before the first word to after the last");
   // The same around the check itself, whose output comes from the tests.
   assert.match(readFileSync(new URL("parts.mjs", import.meta.url), "utf8"), /^const check = \(\.\.\.more\) => quietly\(/m);
+});
+
+test("a part keeps what failed page tests left for a file of the run, and that never changes its result", () => {
+  const folder = realpathSync(mkdtempSync(path(tmpdir(), "parts-copy-")));
+  /** Runs a part where a program stands for check.mjs, whose steps leave a picture each. */
+  const play = (code, steps, mode = 0o755) => {
+    rmSync(path(folder, "web"), { recursive: true, force: true });
+    writeFileSync(path(folder, "scripts/check.mjs"), `import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+for (const step of ${JSON.stringify(steps)}) {
+  mkdirSync("web/test-results/" + step + "/a", { recursive: true });
+  writeFileSync("web/test-results/" + step + "/a/test-failed-1.png", "x");
+  chmodSync("web/test-results/" + step + "/a", ${mode});
+}
+process.exit(${code});`);
+    let kept = [];
+    const its = asJob("run", { event: pullOf(OWN), here: pathToFileURL(path(folder, "scripts/github/")), args: ["pages:1/5"], sees: at => kept = existsSync(at("failed")) ? readdirSync(at("failed")) : [] });
+    for (const step of steps) chmodSync(path(folder, "web/test-results", step, "a"), 0o755);
+    return { ...its, kept };
+  };
+  try {
+    cpSync(new URL("../", import.meta.url), path(folder, "scripts"), { recursive: true });
+    // With 0 all that failed has passed in the tries.
+    for (const code of [1, 0]) {
+      const its = play(code, ["Browser-test-browser", "Browser-test-host"]);
+      assert.deepEqual([its.status, its.kept], [code, ["Browser-test-browser"]], its.said);
+      assert.match(its.said, /for 7 days: the files of this run whose names begin with "failed-"\..* Not kept, because everybody could read it: Browser-test-host\.$/m);
+    }
+    const none = play(0, []);
+    assert.deepEqual([none.status, none.kept], [0, []], none.said);
+    assert.doesNotMatch(none.said, /failed page tests/);
+    for (const code of [0, 7]) {
+      const its = play(code, ["Browser-test-browser"], 0);
+      assert.equal(its.status, code, its.said);
+      assert.match(its.said, /^What failed page tests left could not be kept: EACCES/m);
+    }
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+  for (const job of ["behind", "alone"]) {
+    const names = stepsOf(job).map(step => /^ *name: (.+)$/m.exec(step)?.[1]);
+    assert.deepEqual(names.slice(names.indexOf("Run")), ["Run", "Keep what it says", "Keep pictures and traces of failed page tests"], job);
+  }
+  const step = stepsOf("behind").find(one => one.includes("name: failed-"));
+  for (const line of ["if: always()", "continue-on-error: true", "path: ${{ runner.temp }}/failed", "if-no-files-found: ignore", "retention-days: 7"]) assert(step.includes(`${line}\n`), line);
 });
 
 test("no part runs what was built from another commit", () => {
