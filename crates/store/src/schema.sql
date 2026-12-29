@@ -259,7 +259,7 @@ WHEN EXISTS (SELECT 1 FROM tasks t WHERE t.space = old.space AND t.id = old.task
 END;
 
 CREATE TRIGGER IF NOT EXISTS a_step_stays_with_its_change BEFORE UPDATE OF task, designs, line ON phases
-WHEN new.task IS NOT old.task OR old.line <> new.line
+WHEN new.task IS NOT old.task OR old.line IS NOT NULL AND new.line IS NOT old.line
     OR (new.task IS NOT NULL AND new.designs = 0) <> (new.line IS NOT NULL)
     OR old.line IS NULL AND new.line IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lines l
         WHERE l.space = new.space AND l.id = new.line AND l.task = new.task) BEGIN
@@ -1457,6 +1457,12 @@ CREATE TABLE IF NOT EXISTS results (
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_accepted ON results (space, phase)
 WHERE decision = 'accepted' AND superseded = 0;
+
+-- Which change it is the work of is said by its step.
+CREATE TRIGGER IF NOT EXISTS a_result_stays_with_its_step BEFORE UPDATE OF phase ON results
+WHEN new.phase IS NOT old.phase BEGIN
+    SELECT RAISE(ABORT, 'a result stays the work of one step, and so of one change');
+END;
 
 -- Who accepts each phase of a workflow in a project, as the owner set it. `snapshot` is the workflow
 -- as it was on the screen, and only tasks that keep exactly this one fall under it. `phases` is a JSON
@@ -3390,12 +3396,13 @@ UNION SELECT t.space, t.task, b.id FROM linked_or_sent t
 
 -- Of which changes an artifact is the pull request, also under another kind.
 CREATE VIEW IF NOT EXISTS changes_of_artifacts AS
-SELECT s.space, s.line, b.id AS artifact FROM sendings s
+SELECT s.space, s.task, s.line, b.id AS artifact FROM sendings s
 JOIN artifacts a ON a.space = s.space AND a.id = s.artifact
 JOIN artifacts b ON b.space = a.space AND (b.id = a.id OR lower(b.link) = lower(a.link));
 
 -- The owner opened the work again, so their yes was to something else than what comes now. The pull
--- request of another change is still what they saw.
+-- request of another change of this task is still what they saw. Another task that has it says nothing
+-- about that.
 CREATE TRIGGER IF NOT EXISTS draft_yes_sent_back AFTER UPDATE OF decision, superseded ON results
 WHEN new.superseded > old.superseded OR new.decision = 'sent_back' BEGIN
     UPDATE draft_yeses SET ended = 'opened_again' WHERE space = new.space AND ended IS NULL AND artifact IN
@@ -3404,7 +3411,7 @@ WHEN new.superseded > old.superseded OR new.decision = 'sent_back' BEGIN
             AND (EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
                     AND c.artifact = t.artifact AND c.line = p.line)
                 OR NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
-                    AND c.artifact = t.artifact AND c.line <> p.line)));
+                    AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)));
 END;
 
 CREATE TRIGGER IF NOT EXISTS draft_yes_new_design AFTER INSERT ON publications BEGIN
@@ -3422,7 +3429,7 @@ WHEN new.taken_back IS NOT NULL AND old.taken_back IS NULL BEGIN
             AND (EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
                     AND c.artifact = t.artifact AND c.line = p.line)
                 OR NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
-                    AND c.artifact = t.artifact AND c.line <> p.line)));
+                    AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)));
 END;
 
 CREATE TRIGGER IF NOT EXISTS draft_yes_dropped AFTER INSERT ON drops BEGIN

@@ -399,9 +399,11 @@ async fn no_step_and_no_pull_request_is_of_a_change_of_another_task() -> Result<
     }
     for sql in [
         format!("UPDATE phases SET line='{task}-2', designs=1 WHERE id='x'"),
+        "UPDATE phases SET line=NULL, designs=1, read_only=1 WHERE id='x'".to_owned(),
         format!("UPDATE phases SET task='{other}' WHERE id='x'"),
         format!("UPDATE sendings SET task='{other}' WHERE id='x'"),
         format!("UPDATE sendings SET result='{foreign}' WHERE id='x'"),
+        format!("UPDATE results SET phase='{of_second}' WHERE id='{result}'"),
         format!("UPDATE create_wishes SET phase='{of_second}' WHERE id='x'"),
         format!("UPDATE lines SET task='{other}', number=9 WHERE id='{task}-1'"),
         format!("UPDATE lines SET id='y' WHERE id='{task}-1'"),

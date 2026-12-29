@@ -345,7 +345,7 @@ impl Orchard {
             Wished::NotTheirs => return Err(Refusal::new(Problem::Invalid, NOT_YOURS)),
             Wished::NoResult => {
                 return Err(blocked(
-                    "Nobody handed in anything for this task yet, so there is nothing to open.",
+                    "There is nothing to open: no step that builds handed in anything yet.",
                 ));
             }
             Wished::WhichChange(names) => {

@@ -289,8 +289,10 @@ async fn what_waits_for_the_owner_still_does_whatever_an_agent_says_next() -> Re
     let task = office.accepted("A").await?;
     let of = office.due(&task).await?.expect("covered");
     let why = (HOW, "No check ran on it.");
-    let waits = office.desk.store.wait_for_owner("home", &of, None, why, 5);
-    assert!(waits.await?);
+    let store = &office.desk.store;
+    let gone = store.wait_for_owner("home", &of, Some("gone"), why, 5);
+    assert!(!gone.await?, "no such wish waits now");
+    assert!(store.wait_for_owner("home", &of, None, why, 5).await?);
     for words in ["It is done.", "Really."] {
         let wish = office.asks(&office.lead, &task, words).await?;
         assert_eq!(wish.problem, "No check ran on it.");
@@ -1849,6 +1851,30 @@ async fn opening_the_work_again_ends_the_yes_after_a_draft() -> Result<()> {
         office.reads(&id, ADDRESS, "sent", Some(false)).await?;
         done(office.says_yes(&id, "sent").await?);
         assert!(office.acts().await?.contains(&other), "{how}");
+    }
+    Ok(())
+}
+
+/// Two tasks can have one pull request. Only the changes of the one that is opened again are compared.
+#[tokio::test]
+async fn opening_the_other_task_with_the_same_draft_again_ends_the_yes() -> Result<()> {
+    for how in ["sent back", "taken back"] {
+        let (office, task, other) = with_a_rule().await?;
+        let (_, id) = office.has_a_draft(&task).await?;
+        assert_eq!(office.adds(&other, KIND, "7", ADDRESS).await?, id);
+        let first = office.hands_in(&other, "two").await?;
+        if how == "taken back" {
+            office.accepts(&other, &first).await?;
+        }
+        office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+        done(office.says_yes(&id, "sent").await?);
+        assert_eq!(office.acts().await?.len(), 2, "{how}");
+        if how == "taken back" {
+            office.takes_back(&other, &first).await?;
+        } else {
+            office.send_back(&first, "two").await?;
+        }
+        office.nothing_acts(how).await?;
     }
     Ok(())
 }
