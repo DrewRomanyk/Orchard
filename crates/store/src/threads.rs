@@ -329,9 +329,16 @@ impl Store {
     }
 
     /// The owner had the thread on screen up to this message, and nothing that came after it. That
-    /// never goes back, so a page that is behind changes nothing. They also saw that it is back from
-    /// a snooze. `false` if there is no such thread.
-    pub async fn see_thread(&self, space: &str, thread: &str, newest: i64) -> Result<bool> {
+    /// never goes back, so a page that is behind changes nothing. `back` is [`ThreadView::back`] as
+    /// they saw it. Another snooze can have ended before this arrives, and of that one they still have
+    /// to hear. `false` if there is no such thread.
+    pub async fn see_thread(
+        &self,
+        space: &str,
+        thread: &str,
+        newest: i64,
+        back: Option<i64>,
+    ) -> Result<bool> {
         let mut tx = self.write().await?;
         let Some(phase) = phase_of(&mut tx, space, thread).await? else {
             return Ok(false);
@@ -347,12 +354,15 @@ impl Store {
         .bind(newest)
         .execute(&mut *tx)
         .await?;
-        sqlx::query("DELETE FROM threads_away WHERE space=? AND id=? AND newest<=? AND back=1")
-            .bind(space)
-            .bind(thread)
-            .bind(newest)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "DELETE FROM threads_away WHERE space=? AND id=? AND newest<=? AND back=1 AND until=?",
+        )
+        .bind(space)
+        .bind(thread)
+        .bind(newest)
+        .bind(back)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(true)
     }

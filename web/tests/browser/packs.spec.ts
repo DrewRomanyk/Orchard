@@ -1,3 +1,4 @@
+// Guards leaves: the text of a pack is shown as text
 import type { Locator, Page } from "@playwright/test";
 import { optional } from "../../mock/optional.ts";
 import type { WorkflowPhase } from "../../src/api/types.ts";

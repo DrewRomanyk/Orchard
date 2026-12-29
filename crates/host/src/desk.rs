@@ -252,6 +252,8 @@ desk! {
         approve(owner: &str, task: &str, approval: Approval) -> Task;
         start_by_itself(owner: &str, task: &str, start: StartByItself) -> Task;
         ask_first(owner: &str, task: &str, ask: AskFirst) -> Task;
+        /// What the owner chose for the limit of an account does not count for this run.
+        ask_at_limit(owner: &str, phase: &str, ask: AskAtLimit) -> Task;
         start(owner: &str, phase: &str, start: Start) -> Task;
         resume(owner: &str, phase: &str, resume: Continue) -> Task;
         stop(owner: &str, phase: &str, stop: Stop) -> Task;
@@ -271,6 +273,8 @@ desk! {
         set_favorite(owner: &str, account: &str, set: SetFavorite) -> Vec<Favorite>;
         /// Whether an account that is paid by use may start by itself.
         set_starts(owner: &str, account: &str, set: SetStarts) -> Account;
+        /// What follows once a run on a task ended at the limit of this account.
+        set_at_limit(owner: &str, account: &str, set: SetAtLimit) -> Account;
         /// Whether a run on it may give its place away without a proof that all of it has ended.
         accept_risk(owner: &str, account: &str, risk: AcceptRisk) -> Account;
         /// The owner looked for the agent of one run, whose end nobody can confirm. The next one may start.

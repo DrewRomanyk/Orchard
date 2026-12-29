@@ -1,3 +1,4 @@
+// Guards rights, leaves: only the owner gets in, and only from Orchard's page
 //! Only the owner gets in, and only from Orchard's own page. Every case is a real request to a
 //! real Host. What is behind the Host is a stand-in.
 #![cfg(unix)]
@@ -760,6 +761,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/plugins", ""),
     ("GET /api/plugins/:id/at-work", "at_work_on_plugin x"),
     ("POST /api/accounts/:id/starts", "Drew set_starts x 1"),
+    ("POST /api/accounts/:id/at-limit", "Drew set_at_limit x 1"),
     ("POST /api/accounts/:id/risk", "Drew accept_risk x 1"),
     ("POST /api/accounts/:id/lost", "Drew accept_lost x 1"),
     ("POST /api/plugins/:id/agree", "Drew agree_to_plugin x 1"),
@@ -998,6 +1000,7 @@ const DOES: &[(&str, &str)] = &[
         "Drew start_by_itself x 1",
     ),
     ("POST /api/tasks/:id/ask-first", "Drew ask_first x 1"),
+    ("POST /api/phases/:id/ask-at-limit", "Drew ask_at_limit x 1"),
     ("POST /api/phases/:id/checks/stop", "Drew stop_check x 1"),
     ("POST /api/requests/:id/answer", "Drew answer x 1"),
     ("POST /api/requests/:id/take", "Drew take x 1"),
@@ -1053,7 +1056,8 @@ fn sample_of(answer: &str) -> Value {
             path: "/home/owner/garden".into()
         }),
         "Begun" => json!(orchard_host::types::Begun {
-            project_id: "p-1".into()
+            project_id: "p-1".into(),
+            initiative_id: None,
         }),
         "Repository" => json!(samples::repository(Some("main"))),
         "TaskSummary" => json!(samples::summary()),

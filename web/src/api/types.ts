@@ -100,6 +100,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/phases/:id/continue Continue → Task
  * POST   /api/phases/:id/stop    {generation} → Task
  * POST   /api/phases/:id/notes   Note → Task
+ * POST   /api/phases/:id/ask-at-limit {generation} → Task   After this run the owner is asked, whatever they chose for the limit
  * POST   /api/phases/:id/notes/change ChangeNote → Task   Another wording for the owner's note, or none, until an agent got it. Starts nothing, like the next two
  * POST   /api/phases/:id/result  ResultDecision → Task
  * POST   /api/phases/:id/result/take {resultId} → Task  The owner decides that result, which is with the Lead
@@ -122,7 +123,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/projects/:id/lead/notes      Changes
  * GET    /api/projects/:id/lead/messages?before=n LeadMessage[]   The newest 100, or the 100 before message n, oldest first. See below.
  * POST   /api/projects/:id/lead/refresh RefreshLead → LeadMessage[]  The Lead begins anew. Starts nothing
- * POST   /api/projects/:id/lead/messages WriteToLead → LeadMessage[]  Also starts the Lead, unless it is at work
+ * POST   /api/projects/:id/lead/messages WriteToLead → LeadMessage[]  Also starts the Lead, unless it is at work. `newInitiative` is made with it, or nothing happens
  * POST   /api/projects/:id/lead/messages/change ChangeWords → LeadMessage[]
  * GET    /api/projects/:id/proposals      Proposal[]   The Lead's open lists of new tasks, one for each message, and the last decided ones
  * POST   /api/projects/:id/proposals/accept AcceptProposal → Proposal[]  Creates all of its tasks but those that the owner leaves out, or none
@@ -139,6 +140,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/accounts/:id/favorite SetFavorite → Favorite[]  Marks a model or takes the mark away. It permits nothing
  * POST   /api/accounts/:id/budget SetBudget → Account
  * POST   /api/accounts/:id/starts SetStarts → Account   Only one that is paid by use
+ * POST   /api/accounts/:id/at-limit SetAtLimit → Account   What follows once a run on a task ended at its limit
  * POST   /api/accounts/:id/ask   AskTool → ToolAnswer  Asks the tool now. Takes up to half a minute.
  * GET    /api/packs                        Pack[]      Also those of bundles
  * GET    /api/packs/:pack/skills/:skill   SkillText

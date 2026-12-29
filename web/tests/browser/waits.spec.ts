@@ -1,3 +1,4 @@
+// Guards tap, data: what a change of the waits starts and ends stands there first, and a lost answer says so
 import type { Locator, Page } from "@playwright/test";
 import type { Task, Wait } from "../../src/api/types.ts";
 import { optional } from "../../mock/optional.ts";

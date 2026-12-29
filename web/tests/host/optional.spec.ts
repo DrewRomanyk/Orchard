@@ -1,3 +1,4 @@
+// Guards rights, tap: a phase is off until the owner switches it on, and later only by another approval
 import { fileURLToPath } from "node:url";
 import { newTask, startLater } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
@@ -18,7 +19,7 @@ test("a phase of the owner’s own workflow is off until they switch it on, and 
   await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Ship it" });
 
   const way = page.getByRole("list", { name: "The way of this task" });
-  const box = (name: string) => page.getByRole("region", { name: "Approve r1" }).getByRole("checkbox", { name: new RegExp(`^${name} optional`) });
+  const box = (name: string) => page.getByRole("region", { name: "Approve r1" }).getByRole("checkbox", { name: new RegExp(`^Include ${name} optional`) });
   // Nobody recommended anything, so all of it is off.
   await expect(box("Rollout")).not.toBeChecked();
   await expect(box("Log check")).toBeDisabled();
@@ -29,7 +30,7 @@ test("a phase of the owner’s own workflow is off until they switch it on, and 
   await expect(way).not.toContainText("Switch it on");
 
   await page.goto(`${page.url().replace(/\?.*/, "")}?show=design`);
-  const left = page.getByRole("region", { name: "What this task can leave out" });
+  const left = page.getByRole("region", { name: "Optional parts of this task" });
   await expect(left).toContainText("Rollout: left out.");
   await left.getByRole("button", { name: "Change this" }).click();
   await box("Rollout").click();

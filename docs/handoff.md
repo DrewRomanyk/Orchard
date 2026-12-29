@@ -21,11 +21,11 @@ As of December 28, 2026, in the middle of version 6. For whoever goes on here ne
 | [Artifacts](decisions/018-artifacts.md): pull requests, deployments, flags, tickets, Slack threads | Built. Jira and Slack were only tried against stand-ins. |
 | Paid by use | The real tools worked against a stand-in gateway. Only Linux holds a run to its gateway. |
 | Closed rooms and [Omnigent](../runners/omnigent/README.md) | Linux only, and a trial. Attach only an Omnigent that nobody else can write to. |
-| Updates | The data has number 68. There is a copy before each upgrade, and `orchard go-back`. |
+| Updates | There is a copy before each upgrade, and `orchard go-back`. |
 
 ## New in version 6, and not walked through by a person
 
-Agents reviewed and tested all of it, and an agent clicked through most of it in a demo. **The owner saw an earlier part on December 27, and what they asked for there is only partly built.**
+Agents reviewed and tested all of it, and an agent clicked through the older part in a demo. **The owner saw an earlier part on December 27, and what they asked for there is only partly built.**
 
 - A new task is one prompt to the Lead, also for a new project
 - Several conversations beside a page, as tabs, and starting fresh with a new Lead
@@ -33,6 +33,8 @@ Agents reviewed and tested all of it, and an agent clicked through most of it in
 - Several questions of an agent at once
 - Another model for the Lead, a project's settings in groups, and choices on a task without a window in the middle
 - The Lead's suggested tasks in the picture of what waits for what
+- What happens when a plan reaches its limit, chosen for each account: ask, go on at the reset, or go on at once with a lighter model or a backup account. A Claude plan always asks.
+- One small chip for a ticket, a pull request, a task or a thread that Orchard knows, with the same menu everywhere
 - A deployment as an artifact that says which changes it contains
 - [A flag that opens step by step](decisions/020-rollout.md) by the schedule in the design. So far only with files as the flag and its numbers.
 
@@ -46,7 +48,7 @@ Agents reviewed and tested all of it, and an agent clicked through most of it in
 
 - **Only for repositories you trust.** Agents run with your sign-in, and an agent in T3 Code has no sandbox. Workers and checks can read the package caches that your projects share. The [runner's notes](../crates/runner/README.md#what-each-tools-sandbox-stops) have the rest.
 - Orchard does not count what an account costs that is paid by use.
-- After a crash or a usage limit a person starts the next run.
+- After a crash a person starts the next run. After a usage limit too, unless the owner chose something else for that account.
 
 ## Open
 
@@ -55,8 +57,9 @@ The issues and pull requests have the work. For now only the owner and their age
 1. [One task, many changes](proposals/many-changes.md): a change opens as a draft by itself, several pull requests in one task, and one yes that also merges. The [first step](proposals/first-step.md) says which part is built.
 2. Optional phases, and workflows that one can read and change on a page
 3. A design made together with an agent, and reviewed by agents
-4. Interrupting and steering an agent, and going on by itself after a limit
-5. A test of the closed room fails now and then on a busy computer. It guards safety, so its repair comes before other changes.
+4. Interrupting and steering an agent
+
+**After version 6:** the [roadmap](roadmap.md) has the aim and the stages.
 
 ### Open questions for the owner
 
@@ -65,7 +68,7 @@ None holds up the work. Decisions [004](decisions/004-host-access.md), [008](dec
 ## How a change gets in
 
 - **Each change merges alone,** after a review by somebody who did not write it and a green quick check of its last commit. Data, rights and whatever starts an agent need more. [Merge a change](first-tasks/README.md#merge-a-change) has the steps, and [decision 005](decisions/005-join.md#one-change-at-a-time) the reasons.
-- **Where the checks run:** a computer of the owner checks `main` after each merge. It refuses every pull request while everybody can read this repository, because a stranger's code must not run there. Computers of GitHub check those instead, as soon as [`.github/workflows`](../.github/workflows) has a `github.yml`. Without that file no pull request is checked then, so none merges. A pull request from a fork never counts as checked. What needs a Mac is [started by hand](first-tasks/README.md#when-to-run-what).
+- **Where the checks run:** a computer of the owner checks `main` after a merge ([`check.yml`](../.github/workflows/check.yml)). It refuses every pull request, because a stranger's code must not run there. Computers of GitHub check those ([`github.yml`](../.github/workflows/github.yml)). A pull request from a fork never counts as checked. What needs a Mac is [started by hand](first-tasks/README.md#when-to-run-what).
 - **The limits that hold:** nothing is released, deployed or bought without the owner, and no global setting changes. Orchard starts nothing on a Claude plan without the owner's tap or an approval for exactly that work.
 
 ## Reading order

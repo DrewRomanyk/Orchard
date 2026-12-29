@@ -16,7 +16,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     initiatives::open_for,
-    left_out::{ends, is_left_out},
+    left_out::{comes_back, ends},
     own_words::DECIDED,
     read::HowToTry,
     requests::GoesOn,
@@ -297,7 +297,7 @@ impl Store {
         .bind(&how_to_try)
         .execute(&mut *tx)
         .await?;
-        close_run(&mut tx, worker, Ending::Finished, "", None).await?;
+        close_run(&mut tx, worker, Ending::Finished).await?;
         tx.commit().await?;
         Ok(Finished::Proposed(id))
     }
@@ -507,7 +507,7 @@ impl Store {
             return Ok(Refusal::Missing.into());
         };
         if !open_for(&mut tx, space, found.task(), undoes.opens).await?
-            || !is_left_out(&mut tx, space, found.task(), undoes.left_out).await?
+            || !comes_back(&mut tx, space, found.task(), undoes.left_out).await?
         {
             return Ok(Refusal::Outdated.into());
         }
