@@ -930,13 +930,16 @@ test("a change repeats its tests, and a joint commit only those that no pull req
   }
 });
 
+const SHOW = "crates/host/src/orchard/show.rs";
+
 test("the parts of a divided check run together exactly what the whole one runs", () => {
   const page = (file, title, line, project) => ({ file: `tests/${file}.spec.ts`, title, line, project });
   const lists = ["decisions", "app", "journey", "artifacts"].flatMap(name => ["desktop", "phone"].flatMap(project => [1, 2, 3].map(line => page(`browser/${name}`, `${name} ${line}`, line, project))))
     .concat([1, 2].map(line => page("host/thread", `thread ${line}`, line, "desktop")), page("host/stranger", "stranger", 1, "desktop"));
   const all = ["a", "b", "c", "d"], tell = root + "-tell.json", more = { PROCESSORS: "4", RUST_TEST_THREADS: "2", lists };
   const rust = at => [["rust-tests.mjs", 0, { isWhole: true, files: {}, share: { all, ran: all.filter((_, one) => one % 2 === at - 1), late: [], untried: [] } }]];
-  appendFileSync(join(root, "crates/host/src/show.rs"), "\n");
+  assert(existsSync(join(root, SHOW)), SHOW);
+  appendFileSync(join(root, SHOW), "\n");
   appendFileSync(join(root, "web/src/ui/parts.tsx"), "\n");
   try {
     const whole = runWith(more, [["rust-tests.mjs", 0, { isWhole: true, files: {} }]], "--quick", "HEAD");
@@ -985,8 +988,8 @@ test("a divided check plays Orchard as a service for what can break it, and any 
   };
   try {
     for (const file of ["docs/orchard.service", "journeys/as-a-service.rs", "journeys/program/mod.rs", "crates/runner/src/guard.rs", "crates/runner/src/guard/own.rs", "crates/runner/src/below.rs", "crates/runner/src/group.rs", "crates/runner/src/leash/linux.rs", "crates/runner/src/limits.rs", "scripts/github/ready.sh", "crates/host/src/worker.rs"]) assert(has(file), file);
-    for (const file of ["docs/handoff.md", "journeys/answer-once.rs", "crates/runner/src/port.rs", "crates/host/src/show.rs", "web/src/screens/Home.tsx"]) assert(!has(file), file);
-    assert(has("crates/host/src/show.rs", "--strict", "data"), "it is among all that guards the data");
+    for (const file of ["docs/handoff.md", "journeys/answer-once.rs", "crates/runner/src/port.rs", SHOW, "web/src/screens/Home.tsx"]) assert(!has(file), file);
+    assert(has(SHOW, "--strict", "data"), "it is among all that guards the data");
     appendFileSync(join(root, "crates/runner/src/guard.rs"), "\n");
     const { status, said } = runWith({}, [], "--quick", "HEAD", "--part", "lint", "--tell", plan);
     assert.equal(status, 0, said);
