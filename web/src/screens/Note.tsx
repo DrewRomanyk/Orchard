@@ -1,10 +1,11 @@
+import { useContext } from "react";
 import * as paths from "../api/paths.ts";
 import type { Note as NoteBody, Phase, Task } from "../api/types.ts";
 import { Textarea } from "../components/textarea.tsx";
 import { Act, Field, OldWords } from "../ui/parts.tsx";
 import { useOnlyWaits } from "../talk/Ways.tsx";
 import { useNothingShown, useShown, type Shown } from "../ui/shown.ts";
-import { useChange, useHost, useSent, useWords } from "../ui/use.ts";
+import { useChange, useHost, useSent, useWords, VoiceContext } from "../ui/use.ts";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
 import { Outdates } from "./Question.tsx";
 
@@ -30,8 +31,12 @@ export function useNote(phase: Phase, task: Task) {
   const sent = useSent<NoteBody>(path);
   const again = sent?.publication === design?.number && sent?.text === words.text.trim() ? sent : undefined;
   const host = useHost();
+  const { troubles } = useContext(VoiceContext);
   const set: typeof write = (next) => {
-    if (next.text?.trim() === "") host.forget(path);
+    if (next.text?.trim() === "" || sent && sent.publication !== design?.number) {
+      host.forget(path);
+      troubles.drop(path); // It promises that the same words again are no second note.
+    }
     write(next);
   };
   const nothing = useNothingShown();

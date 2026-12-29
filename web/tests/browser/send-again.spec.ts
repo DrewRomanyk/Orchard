@@ -137,6 +137,7 @@ for (const [what, meanwhile] of Object.entries({
     mock.loseAnswers = false;
     await expect(page.getByText(NOTE).first()).toBeVisible();
     await meanwhile(page, orchard);
+    await expect(page.getByText("will not happen twice")).toHaveCount(0);
     await reads(page);
     const second = await sends(orchard, page, "Send") as { requestId: string };
     expect(second.requestId).not.toBe(first.requestId);
