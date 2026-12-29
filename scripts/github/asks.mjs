@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as pause } from "node:timers/promises";
+import { setTimeout } from "node:timers/promises";
 
 /** So many questions of an hour stay for whoever merges, sets a label or reads a result. */
 export const FLOOR = 500;
@@ -24,23 +24,23 @@ export function pauseOf(every, { left, of, reset }, now = Date.now(), chance = M
 /** What `gh api -i` printed: the status, the header and the text. */
 export function readAnswer(said) {
   const [, head, body = ""] = /^(HTTP\/[^]*?)(?:\r?\n\r?\n([^]*))?$/.exec(said) ?? [undefined, ""], of = name => new RegExp(`^${name}: *(.*?)\\r?$`, "im").exec(head)?.[1], number = name => of(name) === undefined ? undefined : Number(of(name));
-  const isCore = (of("x-ratelimit-resource") ?? "core") === "core";
+  const isCore = (of("x-ratelimit-resource") ?? "core") === "core", budget = { left: number("x-ratelimit-remaining"), of: number("x-ratelimit-limit"), reset: number("x-ratelimit-reset") * 1000 };
   return { status: Number(/^HTTP\/\S+ (\d+)/.exec(head)?.[1]), tag: of("etag"), body, retryAfter: number("retry-after"),
-    ...(isCore && number("x-ratelimit-remaining") !== undefined && { budget: { left: number("x-ratelimit-remaining"), of: number("x-ratelimit-limit"), reset: number("x-ratelimit-reset") * 1000 } }) };
+    ...(isCore && Object.values(budget).every(Number.isFinite) && { budget }) };
 }
 
-/** `gh` runs GitHub's program with these words. In `folder` all scripts of this computer keep what they heard. */
-export function askerOf(gh, folder) {
+/** `gh` runs GitHub's program with these words. In `folder` all scripts of this computer keep what they heard, by the repository that `whose` names. */
+export function askerOf(gh, folder, whose = "") {
   const heard = new Map(), began = Date.now();
   let budget = {};
   mkdirSync(folder, { recursive: true });
   // What nobody asked for in a day is about a run that is long over.
   for (const name of readdirSync(folder)) if (began - (statSync(join(folder, name), { throwIfNoEntry: false })?.mtimeMs ?? began) > 24 * HOUR) rmSync(join(folder, name), { force: true });
-  const fileOf = path => join(folder, `${createHash("sha256").update(path).digest("hex")}.json`);
+  const fileOf = path => join(folder, `${createHash("sha256").update(`${whose} ${path}`).digest("hex")}.json`);
   const known = (path) => {
     try {
       const its = JSON.parse(readFileSync(fileOf(path), "utf8"));
-      return its.path === path ? its : undefined;
+      return its.path === path && its.whose === whose ? its : undefined;
     } catch {
       return undefined;
     }
@@ -53,7 +53,8 @@ export function askerOf(gh, folder) {
       answer = readAnswer(String(error.stdout ?? ""));
       if (answer.status !== 304) throw Object.assign(error, { retryAfter: answer.retryAfter });
     } finally {
-      if (answer?.budget) budget = answer.budget;
+      // No hour lasts longer, whatever the clock of this computer says.
+      if (answer?.budget) budget = { ...answer.budget, reset: Math.min(answer.budget.reset, Date.now() + HOUR) };
     }
     return answer;
   };
@@ -62,21 +63,22 @@ export function askerOf(gh, folder) {
     budget: () => budget,
     /** What nobody else can answer: an order to GitHub. */
     send: (...args) => parsed(send(...args).body),
-    /** With `isShared` it is enough what another script of this computer heard since this one last did. */
-    get(path, { isShared = false } = {}) {
-      const its = known(path);
-      if (isShared && its && its.at > (heard.get(path) ?? began)) {
+    /**
+     * With `maxAge` it is enough what another script of this computer asked in the last so many milliseconds, if this one has not heard that yet.
+     * That is for looking on. Whoever starts, stops or ends something by an answer asks GitHub anew.
+     */
+    get(path, { maxAge = 0 } = {}) {
+      const its = known(path), age = Date.now() - its?.at;
+      if (age >= 0 && age < maxAge && its.at > (heard.get(path) ?? 0)) {
         heard.set(path, its.at);
         budget = its.budget ?? budget;
         return its.said;
       }
-      const at = Date.now(), answer = send(path, ...(its ? ["-H", `If-None-Match: ${its.tag}`] : [])), said = answer.status === 304 ? its.said : parsed(answer.body), file = fileOf(path);
+      const at = Date.now(), answer = send(path, ...(its?.tag ? ["-H", `If-None-Match: ${its.tag}`] : [])), { said, tag } = answer.status === 304 ? its : { said: parsed(answer.body), tag: answer.tag }, file = fileOf(path);
       heard.set(path, at);
-      if (answer.tag ?? its?.tag) {
-        // At once, because another script reads it at any moment.
-        writeFileSync(`${file}.${process.pid}`, JSON.stringify({ path, at, tag: answer.tag ?? its.tag, budget, said }));
-        renameSync(`${file}.${process.pid}`, file);
-      }
+      // At once, because another script reads it at any moment.
+      writeFileSync(`${file}.${process.pid}`, JSON.stringify({ path, whose, at, tag, budget, said }));
+      renameSync(`${file}.${process.pid}`, file);
       return said;
     },
   };
@@ -86,7 +88,7 @@ export function askerOf(gh, folder) {
  * Looks again and again with an asker, about each `every` milliseconds. One bad answer loses nothing, and neither does an hour in which
  * everybody together asked too much. `meanwhile` is called in every pause.
  */
-export function patientOf(asker, { every, meanwhile = () => {} }) {
+export function patientOf(asker, { every, meanwhile = () => {}, pause = ms => setTimeout(ms) }) {
   /** A long pause in short ones. */
   const rest = async (time) => {
     for (let left = time; left > 0; left -= every) {
@@ -106,21 +108,26 @@ export function patientOf(asker, { every, meanwhile = () => {} }) {
     untilNext,
     /** Until there are enough questions to begin something. */
     questions: async () => { if (isAtFloor()) await untilNext(); },
-    /** GitHub does not always answer. `isLog` is for a log, which comes a moment after its job has ended. */
+    /**
+     * GitHub does not always answer, and then this asks the same `question` again after a while. What it begins with has to be in it too,
+     * because until then others can have changed it. `isLog` is for a log, which comes a moment after its job has ended.
+     */
     async answered(question, isLog = false) {
       // It can take an hour until there are new questions.
-      for (let tries = 4, minutes = 70; ;) {
+      for (let tries = 4, patience = HOUR + 600_000; ;) {
         try {
-          return question(asker);
+          return await question(asker);
         } catch (error) {
           const said = error.stderr ?? "", { left, reset } = asker.budget();
-          if (/rate limit/i.test(said) && minutes > 0) {
+          // One inside of this one has asked often enough.
+          if (error.isOver) throw error;
+          if (/rate limit|HTTP 429/i.test(said) && patience > 0) {
             const wait = Math.max(60_000, (error.retryAfter ?? 0) * 1000, left === 0 ? reset - Date.now() : 0);
-            minutes -= Math.ceil(wait / 60_000);
+            patience -= wait;
             await rest(wait);
             continue;
           }
-          if (tries-- === 0 || /HTTP 4(0[014]|22)/.test(said) && !isLog) throw error;
+          if (tries-- === 0 || /HTTP 4(0[014]|22)/.test(said) && !isLog) throw Object.assign(error, { isOver: true });
           await pause(10_000);
         }
       }

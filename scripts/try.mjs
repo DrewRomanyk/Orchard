@@ -196,8 +196,16 @@ const ask = (command, args) => execFileSync(command, args, { cwd: root, encoding
 /** How often a try looks, while there are enough questions. */
 const EVERY = 30_000;
 let asker;
+/** The repository of this copy. Two copies on one computer can have different ones. */
+function hereAt() {
+  try {
+    return ask("git", ["config", "--get", "remote.origin.url"]).trim();
+  } catch {
+    return "";
+  }
+}
 /** Whoever holds the door says in each pause that they still live. */
-const hub = () => asker ??= patientOf(askerOf(words => ask("gh", words), join(cache, "asked")), { every: EVERY, meanwhile: () => leaves?.stays() });
+const hub = () => asker ??= patientOf(askerOf(words => ask("gh", words), join(cache, "asked"), hereAt()), { every: EVERY, meanwhile: () => leaves?.stays() });
 const get = (path, how) => hub().answered(its => its.get(path, how));
 const A = "repos/{owner}/{repo}/actions", RUNS = `${A}/runs?per_page=100&exclude_pull_requests=true`;
 /**
@@ -206,8 +214,8 @@ const A = "repos/{owner}/{repo}/actions", RUNS = `${A}/runs?per_page=100&exclude
  * `main` here does that for a second run of it that only waits, and stops the tries of everybody.
  */
 async function look(isRunning, isWhole = true) {
-  // Whoever wants a place asks GitHub. For those that only wait for their end it is enough what one of them heard.
-  const how = { isShared: isRunning };
+  // Whoever wants a place or stops a try asks GitHub. For those that only wait for their end it is enough what one of them heard a moment ago.
+  const how = { maxAge: isRunning ? EVERY : 0 };
   // The whole of `main` holds its own jobs back, so one that is "queued" lacks no computer. One that is "pending" waits for the run before it.
   const isMain = run => run.event === "push", isHeld = run => run.status === "pending";
   const { workflow_runs: runs } = await get(RUNS, how), open = runs.filter(isOf("github")), its = open.filter(run => !(isMain(run) && isHeld(run)));
@@ -302,10 +310,13 @@ async function start(commit, what) {
   try {
     for (let told; ;) {
       await hub().questions();
-      const { runs, checks, ofMain } = await look(false), { place, why, by, isFull } = freePlace(runs, checks, ofMain), inTheWay = makesRoom(runs, checks, ofMain);
-      if (inTheWay) await stop(inTheWay);
+      // If GitHub refuses the order, others can have the place by the next time, so it looks again as well.
+      const { place, why, by, isFull, id } = await hub().answered(async (its) => {
+        const { runs, checks, ofMain } = await look(false), free = freePlace(runs, checks, ofMain), inTheWay = makesRoom(runs, checks, ofMain);
+        if (inTheWay) await stop(inTheWay);
+        return { ...free, id: free.place && its.send("--method", "POST", `${A}/workflows/try.yml/dispatches`, "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`, "-f", `inputs[what]=${JSON.stringify(what)}`, "-f", `inputs[place]=${free.place}`).workflow_run_id };
+      });
       if (place) {
-        const { workflow_run_id: id } = await hub().answered(its => its.send("--method", "POST", `${A}/workflows/try.yml/dispatches`, "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`, "-f", `inputs[what]=${JSON.stringify(what)}`, "-f", `inputs[place]=${place}`));
         started = id;
         note("began", { seconds: Math.round((Date.now() - from) / 1000) });
         // Whoever looks next has to see it.
@@ -330,7 +341,8 @@ async function wait(id) {
   let wasTight = false;
   for (let at = 0; ; at++) {
     await hub().untilNext();
-    const { runs, checks, ofMain, isTight } = await look(true, at % 2 === 0), mine = runs.find(run => run.id === id) ?? await get(`${A}/runs/${id}`);
+    let { runs, checks, ofMain, isTight } = await look(true, at % 2 === 0);
+    const mine = runs.find(run => run.id === id) ?? await get(`${A}/runs/${id}`);
     wasTight ||= isTight;
     if (mine.status === "completed") {
       if (mine.conclusion !== "cancelled") return mine;
@@ -340,6 +352,8 @@ async function wait(id) {
       if (hasBegun) note("made room");
       return started = undefined;
     }
+    if (!makesRoom(runs, checks, ofMain)) continue;
+    ({ runs, checks, ofMain } = await look(false));
     const youngest = makesRoom(runs, checks, ofMain);
     if (youngest) await stop(youngest);
   }

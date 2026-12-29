@@ -4,7 +4,7 @@
 //   node scripts/wait.mjs run 52511447722    a run, by the number in its address
 //
 // Start it in the background and go on. It ends with 0 if that passed, 1 if it failed, 2 if it was asked for something wrong, and 3 without
-// a result. T3 Code's agents watch a pull request instead, which needs no process that waits.
+// a result, also if nobody checks the pull request. T3 Code's agents watch a pull request instead, which needs no process that waits.
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -15,31 +15,50 @@ import { plain } from "./github/logs.mjs";
 const [kind, number, ...more] = process.argv.slice(2);
 const end = (code, text) => { console.log(plain(text)); process.exitCode = code; };
 
-let told;
-/** How the check of a pull request ended, or nothing while nobody knows. */
+const EVERY = 30_000;
+/** After a push GitHub needs a moment until a check begins. After so many looks none will. */
+const MOMENT = 10;
+/** The workflows that check a commit. Their mark can be green although nobody checked anything, so only the status counts that one leaves at the commit. */
+const isCheck = run => /^\.github\/workflows\/(check|github)\.yml$/.test(run.path);
+/** What such a status says, or nothing while it is open. */
+const ended = (at, { state, description, target_url } = {}) => ({ success: [0, `${at}: ${description}`], failure: [1, `${at}: ${description}\n${target_url ?? ""}`], error: [3, `${at}: ${description}`] }[state]);
+const statusesOf = (get, commit) => get(`repos/{owner}/{repo}/commits/${commit}/statuses?per_page=100`);
+
+let told, without = 0;
+/** How the check of a pull request ended, or nothing while one runs. */
 async function ofPull(get) {
-  const { state, merged, head: { sha } } = await get(`repos/{owner}/{repo}/pulls/${number}`), at = `#${number} at ${sha.slice(0, 7)}`;
+  const { state, merged, mergeable, head: { sha } } = await get(`repos/{owner}/{repo}/pulls/${number}`), at = `#${number} at ${sha.slice(0, 7)}`;
   if (state !== "open") return [3, `#${number} is ${merged ? "merged" : "closed"}, so nobody checks it any more.`];
+  // Before the status, because a run writes that before it ends.
+  const runs = (await get(`repos/{owner}/{repo}/actions/runs?head_sha=${sha}&per_page=100`)).workflow_runs.filter(isCheck), isRunning = runs.some(run => run.status !== "completed");
   // The newest one, because a check that began once more has not ended.
-  const last = (await get(`repos/{owner}/{repo}/commits/${sha}/statuses?per_page=100`)).find(one => one.context === "Linux");
-  if (!last && told !== sha) console.log(`Nobody checks ${at} yet. Is it a draft?`);
-  told = sha;
-  return { success: [0, `${at}: ${last?.description}`], failure: [1, `${at}: ${last?.description}\n${last?.target_url ?? ""}`], error: [3, `${at}: ${last?.description}`] }[last?.state];
+  const last = (await statusesOf(get, sha)).find(one => one.context === "Linux"), its = ended(at, last);
+  if (told !== sha || isRunning) without = 0;
+  if (told !== sha) told = sha;
+  if (its || isRunning) return its;
+  if (last && runs.length > 0) return [3, `NO RESULT: no check of ${at} runs any more. The last one said: ${last.description}`];
+  if (mergeable === false) return [3, `NO RESULT: ${at} has a conflict, and then GitHub starts no check.`];
+  return without++ < MOMENT ? undefined : [3, `NO RESULT: nobody checks ${at}.`];
 }
 async function ofRun(get) {
-  const { status, conclusion, name, html_url } = await get(`repos/{owner}/{repo}/actions/runs/${number}`);
+  const run = await get(`repos/{owner}/{repo}/actions/runs/${number}`), { status, conclusion, name, path, head_sha: commit, html_url: page } = run;
   if (status !== "completed") return undefined;
-  return [{ success: 0, failure: 1 }[conclusion] ?? 3, `${name} ended with "${conclusion}".\n${html_url}`];
+  if (isCheck(run)) return ended(`${name} at ${commit.slice(0, 7)}`, (await statusesOf(get, commit)).find(one => new RegExp(`/actions/runs/${number}(/|$)`).test(one.target_url))) ?? [3, `NO RESULT: this run of "${name}" left none at ${commit.slice(0, 7)}.\n${page}`];
+  // try.yml is green too if a test failed.
+  if (path === ".github/workflows/try.yml") return [3, `The try ended. Only its log says how: "gh run view ${number} --log", and there the line with TRIED.\n${page}`];
+  return [{ success: 0, failure: 1 }[conclusion] ?? 3, `${name} ended with "${conclusion}".\n${page}`];
 }
 
 const look = { pull: ofPull, run: ofRun }[kind];
 if (!look || !/^\d{1,15}$/.test(number ?? "") || more.length > 0) end(2, "Usage: node scripts/wait.mjs pull <number> | run <number in its address>");
 else {
-  const gh = words => execFileSync("gh", words, { cwd: fileURLToPath(new URL("../", import.meta.url)), encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
-  const hub = patientOf(askerOf(gh, join(homedir(), ".cache/orchard/tries/asked")), { every: 30_000 });
+  const run = (command, words) => execFileSync(command, words, { cwd: fileURLToPath(new URL("../", import.meta.url)), encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
+  const hub = patientOf(askerOf(words => run("gh", words), join(homedir(), ".cache/orchard/tries/asked"), run("git", ["config", "--default", "", "--get", "remote.origin.url"]).trim()), { every: EVERY });
+  const asks = maxAge => path => hub.answered(asker => asker.get(path, { maxAge }));
   try {
     for (;;) {
-      const its = await look(path => hub.answered(asker => asker.get(path, { isShared: true })));
+      // What another script heard is enough to go on waiting, and not to say how it ended.
+      const its = await look(asks(EVERY)) && await look(asks(0));
       if (its) {
         end(...its);
         break;
