@@ -108,6 +108,10 @@ test("a test that only a Mac has, and one that asks for the system, needs a mark
     ['#[cfg(not(all(test, target_os = "linux")))]\n', ["tests::works"]],
     ['#[cfg(any(windows, all(unix, not(target_os = "linux"))))]\n', ["tests::works"]],
     ['#[cfg(all(target_os = "macos", target_arch = "aarch64"))]\n', ["tests::works"]],
+    ['#[cfg(target_arch = "aarch64")]\n', ["tests::works"]],
+    ['#[cfg(not(target_arch = "x86_64"))]\n', ["tests::works"]],
+    ['#[cfg(all(unix, target_env = "musl"))]\n', ["tests::works"]],
+    ['#[cfg(target_arch = "x86_64")]\n', []],
     ['#[cfg(any(target_os = "linux", target_os = "android"))]\n', []],
     ['#[cfg(all(target_os = "linux", test))]\n', []],
     ['#[cfg(any(windows, target_arch = "x86_64"))]\n', []],
@@ -126,9 +130,13 @@ test("a test that only a Mac has, and one that asks for the system, needs a mark
   assert.deepEqual(needs(makes("", "")), []);
   assert.match(needs(makes("", '#[cfg(target_os = "macos")]\n'))[0], /has the macro many/);
   assert.match(needs(makes(' cfg!(target_os = "macos"); ', ""))[0], /has the macro many/);
+  assert.deepEqual(needs(makes(' cfg!(target_os = "linux"); ', '#[cfg(target_os = "linux")]\n')), [], "only Linux has its tests");
+  assert.deepEqual(needs(makes("\n            // Not target_os.\n        ", "")), []);
   // The file itself says nothing about the system then.
   write("crates/a/src/lib.rs", '#[cfg(not(target_os = "linux"))]\nmod one;\n');
   assert.match(wrong("crates/a/src/one.rs")[0], /has the test works/);
+  write("crates/a/src/lib.rs", "// Not target_os.\nmod one;\n");
+  assert.deepEqual(wrong("crates/a/src/one.rs"), []);
   write("crates/a/src/lib.rs", '#[cfg(all(\n    test,\n    target_os = "macos"\n))]\n// Why.\nmod one;\n');
   assert.match(wrong("crates/a/src/one.rs")[0], /has the test works/);
   write("crates/a/src/lib.rs", WHOLE + '#[cfg(not(target_os = "linux"))]\nmod one;\n');

@@ -25,7 +25,7 @@ export function modulesOf(root, start) {
       if (!found) continue;
       // Only a crate's first file and `mod.rs` have their modules beside them.
       const own = given || basename(found) === "mod.rs" ? dirname(found) : join(folder, child);
-      add(found, module ? `${module}::${child}` : child, own, chain, gates + above);
+      add(found, module ? `${module}::${child}` : child, own, chain, gates + above.replaceAll(/^[ \t]*\/\/.*\n/gm, ""));
     }
   };
   add(start, "", dirname(start), [], "");

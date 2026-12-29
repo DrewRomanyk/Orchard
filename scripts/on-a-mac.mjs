@@ -28,11 +28,12 @@ const SPELLED = ["on_a_mac_too", "test", "unix", "windows", "debug_assertions"];
 
 /** Every way in which Rust can ask what it runs on. */
 const SYSTEM = /\btarget_(os|vendor|family|env|abi|arch)\b|\bconsts::(OS|FAMILY|ARCH)\b/;
-/** What the condition of a `cfg` may be on Linux and on a Mac. What this does not know may be either. */
+/** What the condition of a `cfg` may be on Linux, whose computers all have this processor, and on a Mac. What this does not know may be either. */
 function holds(condition, on) {
   const words = condition.match(/"[^"]*"|\w+|[(),=]/g) ?? [];
   const known = {
     unix: () => true, windows: () => false, test: () => true, target_family: value => value === "unix", target_os: value => value === on,
+    target_arch: value => on === "linux" ? value === "x86_64" : undefined, target_env: value => on === "linux" ? value === "gnu" : undefined,
     target_vendor: value => on === "macos" ? value === "apple" : value === "apple" ? false : undefined,
   };
   const read = () => {
@@ -51,7 +52,8 @@ function holds(condition, on) {
   return read();
 }
 const GATE = /#!?\[\s*cfg\(([^\]]*)\)\s*\]/g;
-const conditions = (gates) => [...gates.replaceAll(/^[ \t]*\/\/.*$/gm, "").matchAll(GATE)].map(([, condition]) => condition);
+const withoutComments = (text) => text.replaceAll(/^[ \t]*\/\/.*$/gm, "");
+const conditions = (gates) => [...withoutComments(gates).matchAll(GATE)].map(([, condition]) => condition);
 /** Whether a system never compiles what these attributes stand above. */
 const leavesOut = (gates, on) => conditions(gates).some(one => holds(one, on) === false);
 const isOfLinux = ({ gates }) => leavesOut(gates, "macos");
@@ -66,7 +68,7 @@ const PROVED_BY = {
 };
 
 /** Whether a Mac does something else with this code of Rust, or also compiles it if Linux does not. */
-const differs = (text) => !isOfLinux({ gates: topOf(text) }) && SYSTEM.test(text.replaceAll(/^[ \t]*\/\/.*$/gm, "").replaceAll(GATE, (gate, condition, at, all) => {
+const differs = (text) => !isOfLinux({ gates: topOf(text) }) && SYSTEM.test(withoutComments(text).replaceAll(GATE, (gate, condition, at, all) => {
   const [linux, mac] = ["linux", "macos"].map(on => holds(condition, on));
   // An indented one that leaves out a Mac is a part of a function that a Mac has too, unless a test follows.
   const isWhole = all[at - 1] === "\n" || at === 0 || /^\s*#\[(?:tokio::)?test\b/.test(all.slice(at + gate.length));
@@ -97,12 +99,14 @@ export const inside = (text, at) => around(text, at).map(({ name }) => `${name}:
 const testsOf = (text) => [...text.matchAll(FUNCTION)].filter(([, above]) => TEST.test(above) && !above.includes("#[ignore")).map((found) => {
   const from = found.index + found[0].length;
   const gates = [...around(text, found.index).map(one => one.gates), found[1]].join("\n");
-  return { name: inside(text, found.index) + found[2], gates, marked: found[1].includes("on_a_mac_too"), body: text.slice(from, endOf(text, from, indentOf(found[0]))).replaceAll(/^[ \t]*\/\/.*$/gm, "") };
+  return { name: inside(text, found.index) + found[2], gates, marked: found[1].includes("on_a_mac_too"), body: withoutComments(text.slice(from, endOf(text, from, indentOf(found[0])))) };
 });
 
 /** The macros that make tests which ask for the system or which Linux does not have. Nobody sees their names here. */
-const macrosOf = (text) => [...text.matchAll(MACRO)].filter(([body]) => TEST.test(body)).filter(([body, name]) => SYSTEM.test(body)
-  || [...text.matchAll(USE)].some(use => use[2] === name && leavesOut([topOf(text), use[1], ...around(text, use.index).map(one => one.gates)].join("\n"), "linux"))).map(([, name]) => name);
+const macrosOf = (text) => [...text.matchAll(MACRO)].filter(([body]) => TEST.test(body)).filter(([body, name]) => {
+  const uses = [...text.matchAll(USE)].filter(use => use[2] === name).map(use => [topOf(text), use[1], ...around(text, use.index).map(one => one.gates)].join("\n"));
+  return uses.some(gates => !isOfLinux({ gates }) && (SYSTEM.test(withoutComments(body)) || leavesOut(gates, "linux")));
+}).map(([, name]) => name);
 
 /** What the marks in a file say: whether it is all of it, which tests, and which marks nobody would heed. */
 export function marksIn(text) {
