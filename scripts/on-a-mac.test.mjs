@@ -137,7 +137,8 @@ test("a test that only a Mac has, and one that asks for the system, needs a mark
   assert.deepEqual(needs(makes("", "")), []);
   assert.match(needs(makes("", '#[cfg(target_os = "macos")]\n'))[0], /has the macro many/);
   assert.match(needs(makes(' cfg!(target_os = "macos"); ', ""))[0], /has the macro many/);
-  assert.deepEqual(needs(makes(' cfg!(target_os = "linux"); ', '#[cfg(target_os = "linux")]\n')), [], "only Linux has its tests");
+  assert.match(needs(makes(' cfg!(target_os = "linux"); ', '#[cfg(target_os = "linux")]\n'))[0], /has the macro many/, "a module can use it on a Mac");
+  assert.deepEqual(needs('#![cfg(target_os = "linux")]\n' + makes(' cfg!(target_os = "linux"); ', "").replace(ONE, "")), [], "only Linux has its tests");
   assert.deepEqual(needs(makes("\n            // Not target_os.\n        ", "")), []);
   const inside = makes("", "").split("\n").map(line => line && "    " + line).join("\n");
   assert.match(needs(`#[cfg(target_os = "macos")]\nmod tests {\n${inside}}\n`)[0], /has the macro many/);

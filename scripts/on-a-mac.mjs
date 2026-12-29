@@ -105,12 +105,11 @@ const testsOf = (text) => [...text.matchAll(FUNCTION)].filter(([, above]) => TES
 });
 
 const makeTests = (text) => [...text.matchAll(MACRO)].filter(([body]) => TEST.test(body)).map(([body, , name]) => ({ name, asks: SYSTEM.test(withoutComments(body)) }));
-/** The macros here that make tests which ask for the system, and those that make them where Linux has none. Nobody sees the names of such tests. `makers` has the macros of all files. */
+/** The macros here that make tests which ask for the system, and those that make them where Linux has none. Nobody sees the names of such tests. `makers` has the macros of all files. It goes by names alone, so it rather refuses one too many. */
 const macrosOf = (text, inherited, makers) => {
   const uses = [...text.matchAll(USE)].map(use => ({ name: use[2], gates: [inherited, topOf(text), use[1], ...around(text, use.index).map(one => one.gates)].join("\n") }));
-  // One that is used elsewhere can be used on a Mac.
-  const asking = makeTests(text).filter(({ name, asks }) => asks && (!uses.some(use => use.name === name) || uses.some(use => use.name === name && !isOfLinux(use))));
-  const apart = uses.filter(use => makers.has(use.name) && !isOfLinux(use) && leavesOut(use.gates, "linux"));
+  const asking = isOfLinux({ gates: `${inherited}\n${topOf(text)}` }) ? [] : makeTests(text).filter(one => one.asks);
+  const apart = uses.filter(use => makers.has(use.name) && leavesOut(use.gates, "linux"));
   return new Set([...asking, ...apart].map(({ name }) => name));
 };
 
