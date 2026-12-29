@@ -46,10 +46,14 @@ fn stops(
     let merge = known.kind.merge.as_ref();
     match held_there(merge, &now) {
         HeldThere::NoSuch | HeldThere::No => other.map(|other| match other.held {
-            true => format!("It is on hold: {}. {TAKE_AWAY}", said_by(other)),
+            true => format!(
+                "It is on hold: {}. {TAKE_AWAY} If nobody needs that other one any more, unlink it.",
+                said_by(other)
+            ),
             false => format!(
                 "Nobody can tell now whether somebody holds this merge, so it waits. “{}” is the same change \
-                 in Orchard, and what it says about a hold is not known. Look at that one again.",
+                 in Orchard, and what it says about a hold is not known. Look at that one again, or \
+                 unlink it if nobody needs it any more.",
                 other.title
             ),
         }),

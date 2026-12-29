@@ -479,7 +479,7 @@ export class Artifacts {
   opened(taskId: string, { repository, number, address, branch, base, draft, title, commit }: T.SentPullRequest, confirmed: boolean): string {
     const id = this.#link({ requestId: randomUUID(), kindId: PULL, theirs: `${repository}#${number}`, taskId, role: "The pull request of this work", wants: [] });
     const one = this.get(id);
-    const now: Record<string, string | number | boolean> = { state: "open", draft, checks: "waiting", number: number!, repository, base, head: branch };
+    const now: Record<string, string | number | boolean> = { state: "open", draft, checks: "waiting", on_hold: false, number: number!, repository, base, head: branch };
     Object.assign(one, { title, link: address, version: commit, reading: 1, fields: reading(PULL, now), wasDraft: draft });
     one.links.at(-1)!.confirmed = confirmed;
     this.changed(one);

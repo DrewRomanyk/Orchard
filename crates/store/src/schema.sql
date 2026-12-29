@@ -983,9 +983,12 @@ AND NOT (x.state = 'asks' AND EXISTS (SELECT 1 FROM artifact_actions w, json_eac
         -- The same as `STILL_READ` in `holds.rs`.
         OR EXISTS (SELECT 1 FROM artifacts o JOIN artifact_links l ON l.space = o.space AND l.artifact = o.id
             JOIN tasks t ON t.space = l.space AND t.id = l.task
-            WHERE o.space = a.space AND lower(o.link) = lower(a.link) AND o.hold = 'yes' AND l.ended IS NULL
+            WHERE o.space = a.space AND lower(o.link) = lower(a.link) AND o.hold = 'yes' AND o.gone = 0
+            AND l.ended IS NULL
             AND NOT EXISTS (SELECT 1 FROM archived_projects p
-                WHERE p.space = t.space AND p.project = t.project)))))
+                WHERE p.space = t.space AND p.project = t.project)
+            AND NOT EXISTS (SELECT 1 FROM drops d
+                WHERE d.space = t.space AND d.task = t.id AND d.taken_up IS NULL)))))
 UNION ALL
 SELECT r.space, r.action, r.artifact FROM action_requests r
 JOIN artifacts a ON a.space = r.space AND a.id = r.artifact

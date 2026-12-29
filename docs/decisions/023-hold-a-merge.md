@@ -6,7 +6,9 @@
 
 - **The owner, in Orchard:** a row for that one change in the table of [what always needs a person](021-needs-a-person.md). It is a question of its own and no fourth level there, because it stops more: also the owner's own tap. A setting asks for a person, a hold says "not now" to everybody.
 - **Anybody who may set a label where it is.** The kind says in each reading whether somebody does. For a pull request that is a label with one of the owner's words in it: `hold`, `on hold`, `do not merge`, `don't merge` and `dnm` to begin with, and others for each repository if they like.
-- **A hold is about the change, not about its commit.** A later commit is on hold too. If two kinds know the same link, a hold at one of them counts for both. For the other one that is what the last look said, and if that one did not say anything yet or cannot be read now, it is unknown. An entry whose link ended, or whose project is archived, says nothing any more, because nobody looks at it. The owner's own hold stays all the same, also when the project goes in which it was set.
+- **A hold is about the change, not about its commit.** A later commit is on hold too. If two kinds know the same link, a hold at one of them counts for both. For the other one that is what the last look said, and if that one did not say anything yet or cannot be read now, it is unknown.
+  - An entry says nothing any more if its link ended, its task was dropped, its project is archived, or its source says that it is gone. Nobody looks at it then, so its last word would hold the change for ever. Every other one is looked at as long as the change is, also if its own task is finished.
+  - The owner's own hold stays all the same, also when the project goes in which it was set. It stays too when the change gets another address, such as after its repository moved, although one of the entries can hear of that later than the other, or never. A label that only the other kind can see counts again from that one's next look at the new address, and until then nothing merges by itself that was there.
 
 **Unknown is no "no".** If GitHub does not answer, or shows only a part of the labels, nothing merges, whoever wants it.
 
@@ -22,7 +24,7 @@ What counts as a merge is what [021](021-needs-a-person.md#what-counts-as-a-merg
 
 ## The end of a hold merges nothing
 
-Every version that was there while it was on hold is remembered, also one that came unseen during that time. So a look that was on its way when the hold ended is not enough: the first one that begins after the end is the last whose version counts as held. A rule asks the owner for each of those instead of acting. From the next version on it acts again. While something is on hold, nobody is asked about its merge, so Home stays quiet.
+Every version that was there while it was on hold is remembered, also one that came unseen during that time. So a look that was on its way when the hold ended is not enough: the first one that begins after the end is the last whose version counts as held. The same holds for an entry that is linked only after the hold ended: its first look and the next one count too. A rule asks the owner for each of those instead of acting. From the next version on it acts again. While something is on hold, nobody is asked about its merge, so Home stays quiet.
 
 A hold is set at once, also from an old page, because it only takes away. Its end names it by its number, so an old page ends no newer one.
 
