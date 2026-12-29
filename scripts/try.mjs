@@ -184,10 +184,12 @@ export function freePlace(runs, checks, ofMain = 0, now = Date.now(), places = p
   const need = checks.reduce((sum, jobs) => sum + wants(jobs), ofMain);
   return need + tries.length < places ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + tries.length >= places, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""} may want ${need} of GitHub's ${places} computers` };
 }
+/** By the tries that run and not by those that may, because more can run if somebody set a lower number since. */
+const isRoomFor = (checks, runs, places, ofMain = 0) => checks * OF_A_CHECK + ofMain + runs.filter(isOf("try")).length <= places;
 /** The youngest try, if it has to make room because a job of a check waits. After one that just went, that job needs a moment to take its place. */
 export function makesRoom(runs, checks, ofMain = 0, now = Date.now(), places = placesOf()) {
-  // Where there is room for all tries as well, a job waits for something else.
-  if (checks.length * OF_A_CHECK + ofMain + triesOf(places) <= places || !isShort(checks, now)) return undefined;
+  // Where there is room for all tries that run as well, a job waits for something else.
+  if (isRoomFor(checks.length, runs, places, ofMain) || !isShort(checks, now)) return undefined;
   if (runs.some(run => run.path === ".github/workflows/try.yml" && run.conclusion === "cancelled" && now - Date.parse(run.updated_at) < 60_000)) return undefined;
   return runs.filter(isOf("try")).toSorted((a, b) => b.id - a.id)[0]?.id;
 }
@@ -224,7 +226,7 @@ function placesNow(its) {
 }
 /**
  * Who runs now, asked in one question of `answered`, and with `isWhole` the jobs of the checks too, which costs one more question for each.
- * `isTight` says whether somebody may have stopped a try to make room. A branch that is older than the rule about
+ * `isTight` says whether somebody may have stopped a try to make room. The one that asks counts, although it can be gone. A branch that is older than the rule about
  * `main` here does that for a second run of it that only waits, and stops the tries of everybody.
  */
 function look(its, isRunning, isWhole = true) {
@@ -233,9 +235,9 @@ function look(its, isRunning, isWhole = true) {
   // The whole of `main` holds its own jobs back, so one that is "queued" lacks no computer. One that is "pending" waits for the run before it.
   const isMain = run => run.event === "push", isHeld = run => run.status === "pending";
   const { workflow_runs: runs } = get(RUNS), open = runs.filter(isOf("github")), ofChecks = open.filter(run => !(isMain(run) && isHeld(run)));
-  // Where checks leave room for all tries anyway, nobody needs a look at their jobs.
-  const places = placesNow(its), all = !isWhole || isRunning && ofChecks.length * OF_A_CHECK + triesOf(places) <= places ? [] : ofChecks.map(run => ({ run, jobs: isHeld(run) ? [] : get(`${A}/runs/${run.id}/jobs?per_page=100`).jobs }));
-  return { runs, places, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: open.length * OF_A_CHECK + triesOf(places) > places };
+  // Where checks leave room for all tries that run anyway, nobody needs a look at their jobs.
+  const places = placesNow(its), all = !isWhole || isRunning && isRoomFor(ofChecks.length, runs, places) ? [] : ofChecks.map(run => ({ run, jobs: isHeld(run) ? [] : get(`${A}/runs/${run.id}/jobs?per_page=100`).jobs }));
+  return { runs, places, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: open.length * OF_A_CHECK + Math.max(triesOf(places), runs.filter(isOf("try")).length + 1) > places };
 }
 
 const DOOR = join(cache, "door"), WAITS = join(cache, "waits.jsonl");
