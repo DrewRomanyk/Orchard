@@ -21,7 +21,7 @@ use orchard_store::{
     Settings, Shown, StartsByItself, StartsShown, Store, Tapped, ToOffer, Undoes, Verdict, Wording,
     Worker, Yes,
 };
-use sqlx::{ConnectOptions, Result, sqlite::SqliteConnectOptions};
+use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
 const DESIGN: &str = "# Louder\n\n## Money\n\n## Release\n";
 const PAID: &str = "# Louder\n\n## Money\n\nIt costs more.\n";
