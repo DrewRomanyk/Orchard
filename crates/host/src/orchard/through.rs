@@ -332,6 +332,7 @@ impl Orchard {
             }
             None => None,
         };
+        self.needs_no_tap(worker).await?;
         // It counts as let go even if nobody knows whether the store has that. A room runs something
         // before the agent, so from here on both of its ends have to be shown.
         (begun.let_go, begun.room) = (true, since);

@@ -17,6 +17,8 @@
 // until the same reader says "nothing open" of that commit or a later one. So does every other comment of somebody who may write here,
 // because it may say no in words that no script knows. One that says nothing against the merge begins with "Answer".
 //
+// The Mac's part goes on counting like a review, unless somebody pushed over the branch. Then it has to be of the last commit.
+//
 // It judges by the scripts of main, so run it in a copy that stands there. docs/decisions/005-join.md has the reasons.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -120,14 +122,37 @@ const reviewsIn = pull => saidAt(pull).filter(one => one.state !== "DISMISSED").
 const openIn = (reviews, head) => reviews.filter((bad, at) => !bad.isGood && !reviews.slice(at + 1).some(one => one.isGood && one.by.toLowerCase() === bad.by.toLowerCase() && (one.isStrict || !bad.isStrict)
   && (isBefore(bad.commit, one.commit) || isBefore(one.commit, head) && !isBefore(bad.commit, head))));
 
-/** Whether nothing came after this commit but `main`, merged as Git does it by itself. */
-function isOnlyMerged(commit, head) {
-  for (let at = head; at !== commit;) {
+/** This commit, then each one before it after which nothing came but `main`, merged as Git does it by itself. What somebody found at one of them goes on counting. */
+function* onlyMerged(head) {
+  for (let at = head; ;) {
+    yield at;
     const [tree, ...parents] = git("show", "--no-patch", "--format=%T %P", at).split(" ");
-    if (parents.length !== 2 || !isBefore(parents[1], ORIGINS) || joined(...parents).tree !== tree) return false;
+    if (parents.length !== 2 || !isBefore(parents[1], ORIGINS) || joined(...parents).tree !== tree) return;
     [at] = parents;
   }
-  return true;
+}
+const isOnlyMerged = (commit, head) => onlyMerged(head).some(at => at === commit);
+const TAKEN_OUT = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){timelineItems(first:1,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT,HEAD_REF_DELETED_EVENT]){nodes{__typename}}}}}";
+/** Whether every commit that this pull request ever had is still in it. If GitHub does not say so, that is a no. */
+function hasAllItHad(number) {
+  try {
+    return JSON.parse(gh("api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", `number=${number}`, "-f", `query=${TAKEN_OUT}`)).data.repository.pullRequest.timelineItems.nodes.length === 0;
+  } catch {
+    return false;
+  }
+}
+/**
+ * What a Mac last said of the change, and at which commit. A later no is never passed over for an earlier yes. It could stand at a commit
+ * that somebody took out of the branch, for example to merge `main` again. Then only the last commit counts.
+ */
+function macsLast(number, head) {
+  for (const at of onlyMerged(head)) {
+    if (at !== head && !hasAllItHad(number)) return undefined;
+    const all = statusesOf(at), found = all.find(one => one.context === "Mac" && one.state !== "pending");
+    if (found) return { ...found, at };
+    // There may be more than GitHub gives at once, and a no among them.
+    if (all.length >= 100) return undefined;
+  }
 }
 
 const FIELDS = "number,title,state,isDraft,baseRefName,headRefName,headRefOid,body,comments,reviews";
@@ -136,17 +161,39 @@ function strictnessOf(pull) {
   const why = whyStrict(changesOf(root, git("merge-base", ORIGINS, pull.headRefOid), pull.headRefOid)), asked = saidStrict(pull.body, ...saidAt(pull).map(one => one.body));
   return { areas: AREAS.filter(one => why[one].length > 0 || asked.includes(one)), guarded: toGuard(why, asked) };
 }
+/** What GitHub says about something here, or nothing if it does not answer that. */
+function told(what) {
+  try {
+    return JSON.parse(gh("api", `repos/{owner}/{repo}/${what}`)) ?? {};
+  } catch {
+    return {};
+  }
+}
+/**
+ * The last commit of an open pull request that comes from this repository and from somebody who may write to it. `mac` runs that code on
+ * somebody's own computer, and of a public repository everybody can open one. Whatever GitHub does not say is a no. Ask before anything is fetched.
+ */
+function commitFromHere(number) {
+  const { state, user, head, base } = told(`pulls/${number}`), here = base?.repo?.id, by = user?.login;
+  if (state !== "open") refuse(`#${number} is ${state ? "not open" : "not known: GitHub does not say what it is"}.`);
+  if (!Number.isInteger(here) || head?.repo?.id !== here) refuse(`#${number} comes from ${head?.repo?.full_name ?? "a repository that GitHub does not name"}, so its code neither runs nor merges here. Somebody who may write here can read it and bring it on a branch of their own.`);
+  if (!by || !["admin", "write"].includes(told(`collaborators/${encodeURIComponent(by)}/permission`).permission)) refuse(`#${number} was opened by ${by ?? "somebody whom GitHub does not name"}, and GitHub does not say that they may write here, so its code neither runs nor merges here.`);
+  if (!/^[0-9a-f]{40}$/.test(head.sha ?? "")) refuse(`GitHub does not say which commit #${number} is at.`);
+  return head.sha;
+}
 const and = some => some.length < 2 ? some.join("") : `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`;
 
 function merge(number, flag, how) {
   if (!/^\d+$/.test(number ?? "") || flag !== undefined && !(flag === "--repairs" && how?.trim())) refuse(`Name the number of a pull request, and after it at most --repairs "<how this repairs ${TRUNK}>".`);
   const look = () => JSON.parse(gh("pr", "view", number, "--json", FIELDS)), pull = look(), { state, isDraft, baseRefName, headRefName, headRefOid: head } = pull;
   if (state !== "OPEN" || isDraft) refuse(`#${number} is ${state !== "OPEN" ? state.toLowerCase() : "a draft"}.`);
+  const from = commitFromHere(number);
   if (baseRefName !== TRUNK) refuse(`#${number} goes into ${baseRefName}, and this only merges into ${TRUNK}.`);
-  if (headOf(headRefName) !== head) refuse(`${headRefName} has moved on from ${short(head)}. If somebody just pushed, try again in a minute.`);
+  if (from !== head || headOf(headRefName) !== head) refuse(`${headRefName} has moved on from ${short(head)}. If somebody just pushed, try again in a minute.`);
   fetch(head);
   if (git("diff", "--name-only", ORIGINS, "--", "scripts")) refuse(`The scripts of this copy are not those of ${TRUNK}. Run this in a copy that stands at ${ORIGINS}.`);
-  const others = JSON.parse(gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefOid")).filter(one => one.number !== Number(number) && isBefore(one.headRefOid, head) && !isBefore(one.headRefOid, ORIGINS));
+  // One from another repository never merges here, so it must not hold up the branch on which somebody brought its work, or any other.
+  const others = JSON.parse(gh("pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefOid,isCrossRepository")).filter(one => one.isCrossRepository !== true && one.number !== Number(number) && isBefore(one.headRefOid, head) && !isBefore(one.headRefOid, ORIGINS));
   if (others.length > 0) refuse(`#${number} has all of ${and(others.map(one => `#${one.number}`))} in it, which would merge with it unasked. That has to merge first, or be closed.`);
   const { files } = joined(ORIGINS, head);
   if (files) refuse(`#${number} conflicts with ${TRUNK} in ${files.join(", ")}. Only then its branch has to take in ${TRUNK}.`);
@@ -166,15 +213,15 @@ function merge(number, flag, how) {
   const review = its.findLast(one => isBefore(one.commit, head) && isOnlyMerged(one.commit, head));
   if (!review) refuse(`The last ${wanted} of #${number} read ${short(its.at(-1).commit)}, and more than ${TRUNK} came after that. Somebody has to read ${short(head)}.`);
   if (!/^[ *_`]*Strict[*_`]*:[*_` ]*\w/im.test(review.body)) refuse(`The review of #${number} by ${review.by} has no line "Strict: no" or "Strict: data, rights, start", so nobody answered whether it alters what may start, who may do what or how data is kept.`);
-  const mac = statuses.find(one => one.context === "Mac" && one.state !== "pending");
-  if (areas.includes("start") && !(mac?.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac ? `the Mac's part did not pass at ${short(head)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}. On a Mac: node scripts/merge.mjs mac ${number}`);
+  const mac = areas.includes("start") ? macsLast(number, head) : undefined;
+  if (areas.includes("start") && !(mac?.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac ? `the Mac's part did not pass at ${short(mac.at)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}. On a Mac: node scripts/merge.mjs mac ${number}`);
 
   const red = redTrunk(), isLate = red?.minutes > PATIENCE;
   if (red && !how && isLate) refuse(`${sayRed(red)}. After ${PATIENCE} only a repair merges. If this is one: merge ${number} --repairs "<how>"`);
   if (red && how && !isBefore(red.at, head)) refuse(`#${number} does not contain ${short(red.at)}, where ${TRUNK} became red, so its check says nothing about that. Take in ${TRUNK}.`);
 
   const since = git("rev-list", "--count", "--no-merges", `${head}..${ORIGINS}`);
-  console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${since === "0" ? "" : ` ${TRUNK} got ${since} commits meanwhile, which nobody tested together with this.`}${red ? `\n${sayRed(red)}` : ""}`);
+  console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${mac && mac.at !== head ? ` The Mac's part passed at ${short(mac.at)}, and only ${TRUNK} came after that.` : ""}${since === "0" ? "" : ` ${TRUNK} got ${since} commits meanwhile, which nobody tested together with this.`}${red ? `\n${sayRed(red)}` : ""}`);
   if (red && how) gh("pr", "comment", number, "--body", `${sayRed(red)}. This merges all the same, because it repairs that, says whoever merges: ${how}`);
   gh("pr", "merge", number, "--merge", "--match-head-commit", head);
   if (look().state !== "MERGED") refuse(`GitHub took the order, but #${number} is not merged yet. Look there.`);
@@ -197,13 +244,19 @@ function status() {
   }
 }
 
+/**
+ * All that a check gets of the environment of whoever starts it, beside what `mac` sets itself: who and where they are, and where the tools keep their things.
+ * A list of what it does not get would miss the next token, or the socket of an agent that holds keys.
+ */
+const HANDED_ON = ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "DEVELOPER_DIR", "SDKROOT", "CARGO_HOME", "RUSTUP_HOME",
+  "MISE_CACHE_DIR", "MISE_CONFIG_DIR", "MISE_DATA_DIR", "MISE_STATE_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "CARGO_BUILD_JOBS", "RUST_TEST_THREADS"];
 /** No step of a check ends with this. */
 const CHANGED = 78;
 /** The Mac's part of a commit, in a copy of its own that stays, so that Cargo need not build everything each time. */
 async function mac(given) {
   if (process.platform !== "darwin") refuse("Only a Mac can run the Mac's part.");
   if (given !== TRUNK && !/^\d+$/.test(given ?? "")) refuse(`Name the number of a pull request, or ${TRUNK}.`);
-  const commit = given === TRUNK ? headOf(TRUNK) : JSON.parse(gh("pr", "view", given, "--json", FIELDS)).headRefOid;
+  const commit = given === TRUNK ? headOf(TRUNK) : commitFromHere(given);
   fetch(commit);
   const folder = join(cache, "mac"), log = join(cache, `mac-${short(commit)}-${process.pid}.log`);
   mkdirSync(cache, { recursive: true });
@@ -215,7 +268,7 @@ async function mac(given) {
   const child = spawn("lockf", ["-k", join(cache, "heavy.lock"), "sh", "-c", `{ [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- node scripts/check.mjs --mac --verbose; } >> "$ORCHARD_MAC_LOG" 2>&1; code=$?
     [ "$(git rev-parse HEAD)" = ${commit} ] && [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; exit $code`], {
     cwd: folder, detached: true, stdio: ["ignore", "inherit", "inherit"],
-    env: { ...process.env, CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_MAC_LOG: log, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright") },
+    env: { ...Object.fromEntries(HANDED_ON.filter(name => name in process.env).map(name => [name, process.env[name]])), CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_MAC_LOG: log, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright") },
   });
   // The lock, the shell and the check are one group.
   let isStopped = false;

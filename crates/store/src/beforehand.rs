@@ -369,7 +369,10 @@ impl Store {
             Pace::Runs => {}
         }
         // Another run can have found the limit a moment ago.
-        if limits(&mut *tx, space).await?.contains_key(order.account) {
+        if limits(&mut *tx, space, 0)
+            .await?
+            .contains_key(order.account)
+        {
             return Ok(Err(Refusal::Handoff(Blocked::Denied)));
         }
         if again.is_some() {
@@ -507,7 +510,7 @@ pub(crate) async fn ready(
         .await?;
     let held: BTreeSet<_> = held.into_iter().collect();
     all.retain(|(task, _)| held.contains(task) == paused.is_some());
-    let limited = limits(&mut *tx, space).await?;
+    let limited = limits(&mut *tx, space, 0).await?;
     let mut found: Vec<ToStart> = Vec::new();
     for task in lines(tx, space, paused).await? {
         for (_, one) in all.iter().filter(|(of, _)| *of == task.id) {
@@ -1037,7 +1040,8 @@ async fn select(
     Ok(all)
 }
 
-/// A worker starts on `account`. What was approved for another one does not hold any more.
+/// A worker starts on `account`. What was approved for another one does not hold any more, unless this
+/// is the backup that the owner chose for the limit of that one. The next phase starts as approved then.
 pub(crate) async fn started_on(
     tx: &mut SqliteConnection,
     space: &str,
@@ -1046,7 +1050,9 @@ pub(crate) async fn started_on(
 ) -> Result<()> {
     sqlx::query(
         "UPDATE beforehand SET ended='account' WHERE space=?1 AND ended IS NULL AND account<>?3
-        AND task=(SELECT task FROM phases WHERE space=?1 AND id=?2)",
+        AND task=(SELECT task FROM phases WHERE space=?1 AND id=?2)
+        AND NOT EXISTS (SELECT 1 FROM after_limits a WHERE a.space=?1 AND a.phase=?2
+            AND a.next=(SELECT max(generation) FROM workers WHERE space=?1 AND phase=?2))",
     )
     .bind(space)
     .bind(phase)
@@ -1056,8 +1062,8 @@ pub(crate) async fn started_on(
     Ok(())
 }
 
-/// A run of this worker's phase works for `signed_in`. What was approved for somebody else does not hold
-/// any more, also once that person is back.
+/// A run of this worker's phase works for `signed_in`. What was approved for somebody else on its
+/// account does not hold any more, also once that person is back.
 pub(crate) async fn started_for(
     tx: &mut SqliteConnection,
     worker: &Worker,
@@ -1065,11 +1071,13 @@ pub(crate) async fn started_for(
 ) -> Result<()> {
     sqlx::query(
         "UPDATE beforehand SET ended='signed_in' WHERE space=?1 AND ended IS NULL
-        AND signed_in IS NOT ?3 AND task=(SELECT task FROM phases WHERE space=?1 AND id=?2)",
+        AND signed_in IS NOT ?3 AND task=(SELECT task FROM phases WHERE space=?1 AND id=?2)
+        AND account=(SELECT account FROM runs WHERE space=?1 AND phase=?2 AND generation=?4)",
     )
     .bind(&worker.space)
     .bind(&worker.phase)
     .bind(signed_in)
+    .bind(worker.generation)
     .execute(tx)
     .await?;
     Ok(())

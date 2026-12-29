@@ -1,0 +1,231 @@
+import { useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import * as paths from "../api/paths.ts";
+import type { ArtifactSummary, Project, TaskSummary, Thread } from "../api/types.ts";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLink, DropdownMenuSeparator } from "../components/dropdown-menu.tsx";
+import { Popover, PopoverContent } from "../components/popover.tsx";
+import { Question, QuestionTitle } from "../components/question.tsx";
+import { afterMenu } from "../frame/SidePanel.tsx";
+import { plain } from "../text/inert.ts";
+import { Inert } from "../text/Text.tsx";
+import { inOneLine, ofArtifact } from "../ui/chips.ts";
+import { closed } from "../ui/focus.ts";
+import { Place } from "../ui/parts.tsx";
+import { href, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
+import { readOf } from "../ui/tabs.ts";
+import { useRead, useSay } from "../ui/use.ts";
+import { ArchiveArea, useArchiving } from "./Archived.tsx";
+import { leadPanel } from "./about.ts";
+import { addressOf } from "./Chip.tsx";
+import { OpenLink } from "./OpenLink.tsx";
+import { AT_WORK, Until, usePutAway } from "./Threads.tsx";
+
+// The one menu of a task, a thread, a project and a chip. It allows nothing: each entry is something that the page does elsewhere,
+// by the same function and with the same question.
+
+/** What it is about, what had the tap or the key, and where it stands. */
+interface At { n: number; about: string; from: HTMLElement; place: DOMRect; page: string }
+
+/** The owner selected some of this, and wants to copy it. */
+const isSelected = (one: Element): boolean => {
+  const now = getSelection();
+  return now !== null && !now.isCollapsed && now.containsNode(one, true);
+};
+
+/** All that takes a tap, of which one sees less. The menu begins beside it, so a second tap there closes it. */
+function touched(button: HTMLElement): DOMRect {
+  const { x, y, width, height } = button.getBoundingClientRect(), more = Math.max(0, 44 - height) / 2;
+  return new DOMRect(x, y - more, width, height + 2 * more);
+}
+
+/**
+ * Opens the menu for whatever in it says with `menuOf` what it is about. Everywhere else, in a field and on selected text the
+ * browser's own one stays. A drawer needs an area of its own, with `near` for what
+ * is refused there, because it hides what stands on the page.
+ */
+export function MenuArea({ near, children }: { near?: string; children: ReactNode }) {
+  // Whoever goes to another page leaves the menu too, and whatever a tap in it still waits for.
+  const page = withPanel(usePlace().hash);
+  const [at, stand] = useState<At>();
+  const count = useRef(0);
+  const [open, setOpen] = useState(false);
+  // For good, or it would open by itself once they come back.
+  if (at && at.page !== page) stand(undefined);
+  const show = (event: MouseEvent | KeyboardEvent, from: HTMLElement, about: string, place: DOMRect) => {
+    event.preventDefault();
+    count.current++;
+    stand({ n: count.current, about, from, place, page });
+    setOpen(true);
+  };
+  const find = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>("[data-menu]") : null);
+  return (
+    <div className="contents"
+      onContextMenu={(event) => {
+        if (event.defaultPrevented) return;
+        // The key for it can come once more as it goes up, and by then it is on the menu.
+        if (event.target instanceof Element && event.target.closest("[role=menu]")) return event.preventDefault();
+        const from = find(event.target);
+        if (from && !isSelected(from)) show(event, from, from.dataset["menu"]!, new DOMRect(event.clientX, event.clientY, 0, 0));
+      }}
+      onKeyDown={(event) => {
+        if (event.defaultPrevented || event.repeat || event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
+        const from = find(event.target);
+        if (from) show(event, from, from.dataset["menu"]!, from.getBoundingClientRect());
+      }}
+      onClick={(event) => {
+        const from = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-more]") : null;
+        if (from && !event.defaultPrevented) show(event, from, from.dataset["more"]!, touched(from));
+      }}>
+      {children}
+      {near !== undefined && <div className="absolute inset-x-2.5 bottom-2.5 z-1 empty:hidden"><Place id={near} /></div>}
+      {at && <Of key={at.n} at={at} near={near} open={open} setOpen={setOpen} />}
+    </div>
+  );
+}
+
+interface Has { at: At; near: string | undefined; open: boolean; setOpen: (open: boolean) => void }
+
+function Of(has: Has) {
+  const { about } = has.at;
+  const dot = about.indexOf("."), id = about.slice(dot + 1);
+  switch (about.slice(0, dot)) {
+    case "task": return <OfTask {...has} id={id} />;
+    case "thread": return <OfThread {...has} id={id} />;
+    case "project": return <OfProject {...has} id={id} />;
+    default: return <OfArtifact {...has} of={id} />;
+  }
+}
+
+function Menu({ at: { from, place }, open, setOpen, name, children }: Omit<Has, "near"> & { name: string; children: ReactNode }) {
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuContent anchor={{ getBoundingClientRect: () => place }} aria-label={plain(`Actions for ${name}`)} finalFocus={() => (from.isConnected ? from : true)}>{children}</DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Leads from a menu to a panel. */
+export function PanelItem({ panel, className = "", children }: { panel: string; className?: string; children: string }) {
+  return (
+    <DropdownMenuLink className={className} href={withPanel(location.hash, panel)} onClick={(event) => {
+      if (opensElsewhere(event)) return;
+      event.preventDefault();
+      afterMenu(panel);
+    }}>{children}</DropdownMenuLink>
+  );
+}
+
+/** The menu closes once it is copied. If the browser refuses that, the address stands there. */
+function CopyLink({ address, close }: { address: string; close: () => void }) {
+  const say = useSay();
+  const [failed, fail] = useState(false);
+  return (
+    <>
+      <DropdownMenuItem closeOnClick={false} onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(address);
+          say("The link is copied");
+          close();
+        } catch { fail(true); }
+      }}>Copy link</DropdownMenuItem>
+      {failed && <p role="status" className="px-2 py-1 text-sm text-muted-foreground">The browser did not let Orchard copy it: <span className="font-mono text-xs wrap-anywhere text-foreground select-all"><Inert text={address} /></span></p>}
+    </>
+  );
+}
+
+function OfTask({ id, ...has }: Has & { id: string }) {
+  const task: TaskSummary | undefined = useRead(paths.read.allTasks).value?.find((one) => one.id === id);
+  const lead = useRead(paths.read.projects).value?.find((one) => one.id === task?.projectId)?.lead;
+  const at = ["tasks", id];
+  return task && (
+    <Menu {...has} name={task.title}>
+      <DropdownMenuLink href={href(at)}>Open</DropdownMenuLink>
+      <PanelItem panel={`task.${id}`}>Open in the panel</PanelItem>
+      {lead && <PanelItem panel={leadPanel(task.projectId, { kind: "task", taskId: id })}>Ask the Lead</PanelItem>}
+      <DropdownMenuSeparator />
+      <CopyLink address={addressOf(at)} close={() => has.setOpen(false)} />
+    </Menu>
+  );
+}
+
+function OfThread({ id, ...has }: Has & { id: string }) {
+  const thread = useRead(paths.read.threads).value?.find((one) => one.id === id);
+  return thread && <KnownThread {...has} thread={thread} />;
+}
+
+function KnownThread({ thread, ...has }: Has & { thread: Thread }) {
+  const { id, place, status, until, begins } = thread;
+  const { at: { from, place: where } } = has;
+  // Nobody sees here what comes in meanwhile. So a tap is about how the thread stood when the menu opened, and the Host refuses if that is over.
+  const [opened] = useState(thread);
+  const { busy, put } = usePutAway(opened, opened.newest, has.near);
+  const [snoozing, snooze] = useState(false);
+  const works = status === "working" || opened.status === "working", settled = place === "settled", at = ["threads", id];
+  return (
+    <>
+      <Menu {...has} name={begins}>
+        <DropdownMenuLink href={href(at)}>Open</DropdownMenuLink>
+        <PanelItem panel={`thread.${id}`}>Open in the panel</PanelItem>
+        <PanelItem panel={`turn.${id}`}>Turn into a task</PanelItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem disabled={works || busy} onClick={() => void closed().then(() => snooze(true))}>{place === "snoozed" ? "Snoozed…" : "Snooze…"}</DropdownMenuItem>
+        {/* A row that begins to do the opposite is another row, so a tap that was meant for this one does nothing. */}
+        <DropdownMenuItem key={settled ? "back" : "settle"} disabled={works || busy} onClick={() => put(!settled)}>{settled ? "Take it back" : "Settle"}</DropdownMenuItem>
+        {works && <p className="px-2 pb-1 text-xs text-muted-foreground">{AT_WORK}</p>}
+        <DropdownMenuSeparator />
+        <CopyLink address={addressOf(at)} close={() => has.setOpen(false)} />
+      </Menu>
+      <Popover open={snoozing} onOpenChange={(open) => snooze(open)}>
+        <PopoverContent anchor={{ getBoundingClientRect: () => where }} finalFocus={() => (from.isConnected ? from : true)} aria-label="Snooze" className="w-72 p-1.5">
+          <Until place={place} until={until} put={(until) => { snooze(false); put(until !== undefined, until); }} />
+        </PopoverContent>
+      </Popover>
+    </>
+  );
+}
+
+function OfProject({ id, ...has }: Has & { id: string }) {
+  const project = useRead(paths.read.projects).value?.find((one) => one.id === id);
+  return project && <KnownProject {...has} project={project} />;
+}
+
+function KnownProject({ project, ...has }: Has & { project: Project }) {
+  const { id, name, lead } = project;
+  const { from } = has.at;
+  const archiving = useArchiving(project, has.near);
+  const { step } = archiving;
+  const cancel = () => { archiving.cancel(""); };
+  const at = ["projects", id];
+  return (
+    <>
+      <Menu {...has} name={name}>
+        <DropdownMenuLink href={href(at)}>Open</DropdownMenuLink>
+        {lead && <PanelItem panel={leadPanel(id)}>Ask the Lead</PanelItem>}
+        <CopyLink address={addressOf(at)} close={() => has.setOpen(false)} />
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onClick={archiving.archive}>Archive</DropdownMenuItem>
+      </Menu>
+      <Question open={step !== undefined} close={cancel} instead={() => (from.isConnected ? from : null)}>
+        {step !== "asks" && <QuestionTitle className="sr-only">Archive {plain(name)}</QuestionTitle>}
+        <ArchiveArea project={project} back="" {...archiving} cancel={cancel} inQuestion />
+      </Question>
+    </>
+  );
+}
+
+function OfArtifact({ of, ...has }: Has & { of: string }) {
+  const [taskId, id] = readOf(of);
+  const one: ArtifactSummary | undefined = useRead(paths.read.artifacts).value?.find((one) => one.id === id);
+  const [asked, ask] = useState<string>();
+  if (!one) return null;
+  const words = ofArtifact(one), { address } = words, { from } = has.at;
+  return (
+    <>
+      <Menu {...has} name={inOneLine(words)}>
+        {taskId && <PanelItem panel={`artifact.${of}`}>Open in the panel</PanelItem>}
+        {address !== undefined && <DropdownMenuItem onClick={() => ask(address)}>Open outside…</DropdownMenuItem>}
+        {address !== undefined ? <><DropdownMenuSeparator /><CopyLink address={address} close={() => has.setOpen(false)} /></> : <p className="px-2 py-1 text-xs text-muted-foreground">It has no address outside.</p>}
+      </Menu>
+      <OpenLink url={asked} close={() => ask(undefined)} instead={() => (from.isConnected ? from : null)} />
+    </>
+  );
+}

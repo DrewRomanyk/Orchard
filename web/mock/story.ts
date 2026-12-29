@@ -510,7 +510,7 @@ When a worker stops, nothing it wrote is lost, and nothing half done slips into 
       phase("t-drafts", "Build", "stopped", {
         branch: "orchard/package-skills-build", baseCommit: "66714c6e02ab", baseMoved: true, newerBase: NEWEST,
         run: run(1, "acc-codex", 80, {
-          endedAt: ago(31), ending: "failed", detail: "Usage limit reached. It resets at 23:40.",
+          endedAt: ago(31), ending: "failed", atLimit: true, detail: "Usage limit reached. It resets at 23:40.",
           setAside: { ref: "refs/orchard/aside/t-drafts-build/1", files: 2 },
         }),
         save: { number: 2, commit: "c90d2247f1b8", note: "Leave drafts out and name them", at: ago(44) },

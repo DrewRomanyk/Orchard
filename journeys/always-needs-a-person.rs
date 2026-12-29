@@ -592,7 +592,12 @@ const WAITS: ByItself = ByItself::No("starts nothing. Whoever starts for it asks
 const BY_ITSELF: &[(ByItself, &[&str])] = &[
     (
         ByItself::Asks(&[Action::Start]),
-        &["start_approved", "continue_awaited", "start_lead"],
+        &[
+            "start_approved",
+            "continue_awaited",
+            "go_on_after_limit",
+            "start_lead",
+        ],
     ),
     (ByItself::Asks(&[Action::Accept]), &["accept_as_lead"]),
     // Opening one pushes first, so each of these asks both.
@@ -633,6 +638,8 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
         ByItself::No("only takes away"),
         &[
             "ask_no_more",
+            "limit_choice_is_over",
+            "runs_known_as",
             "rule_ended",
             "stopped_sending",
             "forget_by_use",

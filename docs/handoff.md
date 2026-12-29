@@ -1,71 +1,79 @@
 # Where Orchard stands
 
-As of December 25, 2026, half past midnight. What was decided on the way is in [decided for the owner](decided-for-the-owner.md). Older handoffs are in git, last at the same time.
+As of December 28, 2026, in the middle of version 6. For whoever goes on here next, a person or an agent. If this page and the code differ, the code is right: repair the page in the same change. The [page before it](handoff-2026-12-25.md) is history.
 
-**A number like `old-593` is an issue or a pull request of the old repository,** which is archived. This one counts from 1 again.
+**Orchard lets agents work on tasks whose design a person approved.** It runs on your own computer, starts the agent tools that you have, tests what they make, and asks you where a decision is yours. It is used to build itself.
 
-**The limits that hold:** the repository is private. Changes go into `main` by pull request. Nothing is released, deployed or bought, and no global setting changes. Orchard starts nothing on a Claude plan without the owner's own tap or an approval for exactly that work.
+**The history was moved.** This repository begins its numbers at 1 again. `old-593` means number 593 of an archive, which not everybody can read. What matters of it stands in the documents here.
 
 ## Start
 
-- **Look at it:** the demo in the [README](../README.md#try-it) needs no account.
-- **Work with it:** [on a project of yours](../README.md#use-it-on-a-project-of-yours), [on Linux](start-on-linux.md), or [paid by use](pay-by-use.md).
-- **On the owner's Mac:** `~/.cache/orchard/first-run/START.md` leads through the first working day with T3 Code. The build of December 24, 08:58, is in use. The newer one of the same day, 23:41, waits beside it for `update`, which copies the data first. `back` undoes it.
-- **Build it further:** [AGENTS.md](../AGENTS.md), then [the first tasks](first-tasks/README.md).
+- **Look at it:** the demo in the [README](../README.md#try-it) needs no account. [On a project of yours](../README.md#use-it-on-a-project-of-yours), [on Linux](start-on-linux.md), or [paid by use](pay-by-use.md) comes after that.
+- **Build it further:** [AGENTS.md](../AGENTS.md), then [when to run what](first-tasks/README.md#when-to-run-what). `main` is the only trunk.
 
-## What runs
+## What works
 
 | Part | State |
 |---|---|
-| A task from the design to the merge | Works with real agents: Codex and Antigravity built in, and Codex through a second T3 Code. Orchard opened and repaired pull requests of its own. |
-| Who decides, pausing, initiatives, waits, lists of the Lead | Built, with their pages. Until the owner chooses otherwise, every result comes to them. |
-| Reviewing a stranger's pull request, connected tools, threads | Built. A review is copied by hand, nothing is sent. |
-| Paid by use | Works with the real tools against a stand-in gateway. A run is held to its gateway on Linux only. |
-| What a worker shows, and "Try it" | Pictures, videos, tables, charts, texts and pages with a result ([019](decisions/019-proof.md)). "Try it" on a Mac and on Linux |
-| Closed rooms and Omnigent | Linux only. One small run with a real model worked. |
-| A flag that opens by itself | By the steps that the owner approved with the design, and off when a number turns bad ([020](decisions/020-rollout.md)). So far only with files as the flag and its numbers. |
-| "Always needs a person" | For the space, a project or an initiative, by action. Whatever was allowed before then waits for a tap ([021](decisions/021-needs-a-person.md)). |
-| Upgrades | The data has number 45. There is a copy before each upgrade, and `orchard go-back`. |
-| Checks | The whole check of December 25, 00:02, on Linux: 3,313 passed, none failed. The Mac ran its part. |
+| A task from the design to an accepted branch | With real agents: Codex and Antigravity built in, and Codex through T3 Code. Orchard opened and repaired pull requests of its own. |
+| A failed check | Goes back to its builder by itself, three times at most, if the owner approved that with the design |
+| Who decides, initiatives, threads, reviews of a pull request of somebody else | Built, with their pages. A review is copied by hand, nothing is sent. |
+| [Artifacts](decisions/018-artifacts.md): pull requests, deployments, flags, tickets, Slack threads | Built. Jira and Slack were only tried against stand-ins. |
+| Paid by use | The real tools worked against a stand-in gateway. Only Linux holds a run to its gateway. |
+| Closed rooms and [Omnigent](../runners/omnigent/README.md) | Linux only, and a trial. Attach only an Omnigent that nobody else can write to. |
+| Updates | There is a copy before each upgrade, and `orchard go-back`. |
+
+## New in version 6, and not walked through by a person
+
+Agents reviewed and tested all of it, and an agent clicked through the older part in a demo. **The owner saw an earlier part on December 27, and what they asked for there is only partly built.**
+
+- A new task is one prompt to the Lead, also for a new project
+- Several conversations beside a page, as tabs, and starting fresh with a new Lead
+- A choice of what happens with your words while an agent works. [Interrupting and steering](decisions/008-runner-contract.md#words-to-an-agent-at-work) are not built.
+- Several questions of an agent at once
+- Another model for the Lead, a project's settings in groups, and choices on a task without a window in the middle
+- The Lead's suggested tasks in the picture of what waits for what
+- What happens when a plan reaches its limit, chosen for each account: ask, go on at the reset, or go on at once with a lighter model or a backup account. A Claude plan always asks.
+- One small chip for a ticket, a pull request, a task or a thread that Orchard knows, with the same menu everywhere
+- A deployment as an artifact that says which changes it contains
+- [A flag that opens step by step](decisions/020-rollout.md) by the schedule in the design. So far only with files as the flag and its numbers.
+- "Always needs a person" for the space, a project or an initiative, by action. Whatever was allowed before then waits for a tap ([021](decisions/021-needs-a-person.md)).
 
 ## Not proven
 
-- Claude Code, built in or through T3 Code, and Antigravity on Linux
-- A real gateway, a real company proxy, a shared Omnigent
-- The owner's own T3 Code and data with a newer build
-- Any real agent at work on Linux with a built-in tool (old-420)
+- Claude Code through Orchard, built in or through T3 Code
+- A built-in agent at real work on Linux, a real gateway, a real company proxy, a shared Omnigent
+- An older Orchard with real data, brought to version 6
 
 ## Known limits
 
-- **Only for repositories you trust.** Agents run with your sign-in, and workers and checks can read your shared package caches.
-- Names of revisions and connections have to be checked more strictly, because a worker sees them (old-26 has this and the other small findings).
-- The comparison of design sections only informs. It misses reordered sections, so it must be rewritten before a Lead may pass small edits (old-10).
-- Whoever may write to a run in Omnigent can get past the agent's sandbox (old-426). It needs an account of its own there.
-- Through T3 Code and Antigravity, builds before December 24, 23:41, can lose the middle of a design above about 10,000 characters.
+- **Only for repositories you trust.** Agents run with your sign-in, and an agent in T3 Code has no sandbox. Workers and checks can read the package caches that your projects share. The [runner's notes](../crates/runner/README.md#what-each-tools-sandbox-stops) have the rest.
 - Orchard does not count what an account costs that is paid by use.
+- After a crash a person starts the next run. After a usage limit too, unless the owner chose something else for that account.
 
-## Open questions for the owner
+## Open
 
-None holds up the work.
+The issues and pull requests have the work. For now only the owner and their agents open or answer them, and [CONTRIBUTING](../CONTRIBUTING.md) says why. The large pieces:
 
-| Question | What the Lead would do |
-|---|---|
-| May Ubuntu's settings change on the machine with Orchard? Accounts paid by use and closed rooms need [two lines in system files](start-on-linux.md#one-sandbox-inside-another), which open parts of the kernel to every program there. | Yes, if only the owner uses it |
-| After each run through T3 Code the owner reads the log to its end and ticks a box. May that be easier after a run that ended in order? | Leave it |
-| Which shared Omnigent is meant, may a run's history lie there, and can Orchard get an account of its own? | |
-| May Orchard accept a phase by itself if every check passed and no gap is named? | Yes, off until set for one phase, never for a review or the last phase |
-| May a Lead that runs on the Claude plan accept results, or be started for one if you agreed with the task? | Yes to the first |
-| Are the [six choices](decisions/016-review-of-others.md#choices-for-drew-to-confirm) for reviews right? Is copying the text enough, and may it end with a sentence that a model wrote it? | Yes to all |
-| May a repair start without a tap after a "no" of the Lead? | No answer needed until somebody misses it |
-| A thread's answer is only bold in the list, without a notification. Enough? | Yes |
-| One commit under your name for each pull request? | Yes, see 35 and 36 |
-| How may agents work on machines that can vanish? | See [decision 013](decisions/013-far-workers.md#open-for-drew) |
-| What should an installed Orchard do first? | An installable page and notifications are there |
+1. [One task, many changes](proposals/many-changes.md): a change opens as a draft by itself, several pull requests in one task, and one yes that also merges. The [first step](proposals/first-step.md) says which part is built.
+2. Optional phases, and workflows that one can read and change on a page
+3. A design made together with an agent, and reviewed by agents
+4. Interrupting and steering an agent
+
+### Open questions for the owner
+
+None holds up the work. Decisions [004](decisions/004-host-access.md), [008](decisions/008-runner-contract.md), [011](decisions/011-changing-checks.md), [012](decisions/012-who-decides.md#open-for-drew), [013](decisions/013-far-workers.md#open-for-drew), [014](decisions/014-publishing.md#questions-for-drew), [016](decisions/016-review-of-others.md#choices-for-drew-to-confirm) and [017](decisions/017-threads.md) have parts that the owner did not confirm yet. [Decided for the owner](decided-for-the-owner.md) lists what was picked meanwhile.
+
+## How a change gets in
+
+- **Each change merges alone,** after a review by somebody who did not write it and a green quick check of its last commit. Data, rights and whatever starts an agent need more. [Merge a change](first-tasks/README.md#merge-a-change) has the steps, and [decision 005](decisions/005-join.md#one-change-at-a-time) the reasons.
+- **Where the checks run:** a computer of the owner checks `main` after a merge ([`check.yml`](../.github/workflows/check.yml)). It refuses every pull request, because a stranger's code must not run there. Computers of GitHub check those ([`github.yml`](../.github/workflows/github.yml)). A pull request from a fork never counts as checked. What needs a Mac is [started by hand](first-tasks/README.md#when-to-run-what).
+- **The limits that hold:** nothing is released, deployed or bought without the owner, and no global setting changes. Orchard starts nothing on a Claude plan without the owner's tap or an approval for exactly that work.
 
 ## Reading order
 
 1. `crates/host/src/desk.rs`, everything that an owner and a run can do, and `tools.rs`
-2. What agents are told: `packs/orchard/skills`, `packs/engineering/workflows`, `brief.rs`
+2. What agents are told: `packs/orchard/skills`, `packs/engineering/workflows`, `crates/host/src/orchard/brief.rs`
 3. `crates/core`, then `schema.sql`, `host.sql` and `results.rs` of the store
 4. `crates/host/src/orchard`: `mod.rs`, `runs.rs`, `owner.rs`, `repair.rs`
 5. The [runner's notes](../crates/runner/README.md) and the [journeys](../journeys/README.md): `seven-steps`, `killed-host`, `what-is-told`

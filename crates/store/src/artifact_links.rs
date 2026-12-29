@@ -528,7 +528,7 @@ impl Store {
         .bind(now + days * DAY)
         .execute(&mut *tx)
         .await?;
-        close_run(&mut tx, worker, Ending::Finished, "", None).await?;
+        close_run(&mut tx, worker, Ending::Finished).await?;
         tx.commit().await?;
         Ok(Waiting::Began)
     }
@@ -739,7 +739,7 @@ async fn news_came(tx: &mut SqliteConnection, space: &str) -> Result<Vec<Came>> 
     .fetch_all(&mut *tx)
     .await?;
     let mut all = Vec::new();
-    let limited = limits(&mut *tx, space).await?;
+    let limited = limits(&mut *tx, space, 0).await?;
     for row in &rows {
         let (phase, account): (String, String) = (row.try_get("phase")?, row.try_get("account")?);
         let paused: Option<String> = row.try_get("paused")?;
@@ -811,7 +811,7 @@ async fn holds_back(
     account: &str,
 ) -> Result<Option<Blocked>> {
     // Another run can have found the limit a moment ago.
-    if limits(&mut *tx, space).await?.contains_key(account) {
+    if limits(&mut *tx, space, 0).await?.contains_key(account) {
         return Ok(Some(Blocked::Denied));
     }
     let goes_on = has_news(tx, space, phase, false).await?;

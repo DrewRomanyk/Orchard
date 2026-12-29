@@ -12,14 +12,16 @@ use orchard_core::{
 use sqlx::{Error, Result, SqliteConnection};
 
 use crate::{
-    Store, ToContinue, ToStart,
+    Store, ToContinue, ToGoOn, ToStart,
     artifact_links::{self, stays_with_owner},
     beforehand::{self, note_rests, set_rested, take_back},
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
+    limits,
     projects::stored_policy,
     rollouts::{WaitingFlag, pause_these, waiting},
     values::{from_json, json},
+    workers::Worker,
 };
 
 /// Where the owner says it.
@@ -68,6 +70,8 @@ pub struct NeedsView {
 pub struct GoesOnThen {
     pub starts: Vec<ToStart>,
     pub continues: Vec<ToContinue>,
+    /// After a usage limit, as the owner chose it for the account.
+    pub limited: Vec<ToGoOn>,
     pub flags: Vec<WaitingFlag>,
 }
 
@@ -220,6 +224,29 @@ impl Store {
         Ok(Some(all))
     }
 
+    /// The setting that keeps this run from beginning now, although it was started before. `None` if the
+    /// owner tapped for it.
+    pub async fn start_is_kept(&self, worker: &Worker) -> Result<Option<NeedsPerson>> {
+        let Worker {
+            space,
+            phase,
+            generation,
+        } = worker;
+        let mut tx = self.0.begin().await?;
+        let automatic: bool = sqlx::query_scalar(
+            "SELECT automatic FROM workers WHERE space=? AND phase=? AND generation=?",
+        )
+        .bind(space)
+        .bind(phase)
+        .bind(generation)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !automatic {
+            return Ok(None);
+        }
+        held(&mut tx, space, Action::Start, About::Phase(phase)).await
+    }
+
     /// What is kept for a person at a task, so that its page can say why something rests.
     pub async fn kept_at_task(&self, space: &str, task: &str) -> Result<Vec<NeedsPerson>> {
         kept(&mut *self.0.begin().await?, space, About::Task(task)).await
@@ -359,9 +386,12 @@ impl GoesOnThen {
         let starts = starts.map(|one| (one.phase.clone(), format!("yes {}", one.approval)));
         let continues = self.continues.iter();
         let continues = continues.map(|one| (one.phase.clone(), format!("run {}", one.generation)));
+        let limited = self.limited.iter();
+        let limited = limited.map(|one| (one.phase.clone(), format!("limit {}", one.generation)));
         let flags = self.flags.iter();
         let flags = flags.map(|one| (one.rollout.clone(), step(one)));
-        starts.chain(continues).chain(flags).collect()
+        let agents = starts.chain(continues).chain(limited);
+        agents.chain(flags).collect()
     }
 }
 
@@ -393,6 +423,11 @@ async fn keep(
             stays_with_owner(tx, space, one, why).await?;
         }
     }
+    for one in &then.limited {
+        if left(&one.phase, format!("limit {}", one.generation)) {
+            limits::asks_instead(tx, space, one).await?;
+        }
+    }
     let flags = then.flags.iter();
     let flags: Vec<_> = flags
         .filter(|one| left(&one.rollout, step(one)))
@@ -408,10 +443,12 @@ pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str, task: &str) 
     let mut all = GoesOnThen {
         starts: beforehand::resting(tx, space).await?,
         continues: artifact_links::resting(tx, space).await?,
+        limited: limits::resting(tx, space).await?,
         flags: vec![],
     };
     (all.starts).retain(|one| one.task == task);
     (all.continues).retain(|one| one.task == task);
+    (all.limited).retain(|one| one.task == task);
     let shared = resting_outside(tx, space).await?;
     all.flags = shared.all.flags;
     let mut opens = Vec::new();
@@ -531,6 +568,12 @@ pub(crate) async fn keep_resting(
             then.continues.push(one);
         }
     }
+    for one in all.limited {
+        let about = About::Phase(&one.phase);
+        if held(tx, space, Action::Start, about).await?.is_none() {
+            then.limited.push(one);
+        }
+    }
     for one in all.flags {
         if !holds_flag(tx, space, &one).await? {
             then.flags.push(one);
@@ -602,6 +645,11 @@ async fn goes_on_then(
                     && is_only(tx, space, action, &one.phase, (number, None), &mut only).await?
                 {
                     then.continues.push(one);
+                }
+            }
+            for one in limits::resting(tx, space).await? {
+                if is_only(tx, space, action, &one.phase, (number, None), &mut only).await? {
+                    then.limited.push(one);
                 }
             }
         }

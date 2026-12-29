@@ -136,6 +136,20 @@ impl Orchard {
             );
             all.push(one(&goes_on.task, says));
         }
+        for limited in &then.limited {
+            let when = match () {
+                () if limited.away => " once it has its turn again",
+                () if limited.paused => " once its project goes on",
+                () if limited.waits => " after the reset",
+                () => "",
+            };
+            let says = format!(
+                "“{}” goes on{when}, as you chose it for the limit of {}.",
+                phase(&limited.phase),
+                self.account(&limited.own).await?.name
+            );
+            all.push(one(&limited.task, says));
+        }
         for flag in &then.flags {
             let says = format!("“{}” goes to {}.", flag.title, percent(flag.to));
             all.push(one(&flag.task, says));
@@ -179,6 +193,15 @@ impl Orchard {
         };
         self.wake_after_kept();
         self.show_needs_person(at).await
+    }
+
+    /// Right before an agent begins that nobody tapped for now. Getting ready can take hours, such as on a
+    /// full disk, and a setting that came in between still stops it.
+    pub(super) async fn needs_no_tap(&self, worker: &store::Worker) -> Reply<()> {
+        let kept = self.store.start_is_kept(worker).await?;
+        kept.map_or(Ok(()), |kept| {
+            Err(Refusal::new(Problem::Blocked, kept.says()))
+        })
     }
 
     /// Each of these asks the store again, so this only makes them look sooner.

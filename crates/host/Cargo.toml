@@ -4,6 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [lints]
 workspace = true
@@ -62,6 +63,10 @@ path = "../../journeys/worker-tools.rs"
 [[test]]
 name = "closed-room"
 path = "../../journeys/closed-room.rs"
+
+[[test]]
+name = "after-a-limit"
+path = "../../journeys/after-a-limit.rs"
 
 [[test]]
 name = "tries-again"
