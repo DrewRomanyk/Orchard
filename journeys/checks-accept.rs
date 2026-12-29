@@ -731,7 +731,13 @@ async fn once_the_owner_opened_an_earlier_step_again_the_later_one_is_theirs_too
         trial.store().lease(&handed.worker, order().policy).await?;
         let next = trial.hands_in(&handed, "another", &[], None).await?;
         trial.check(CheckState::Pass).await?;
-        trial.owner_has(&next, &nothing(), STEPPED_IN).await?;
+        if at == BUILD {
+            // Verify began already, so this yes starts nothing after it any more.
+            assert_eq!(trial.found().await?, []);
+            trial.stays_open(&next).await?;
+        } else {
+            trial.owner_has(&next, &nothing(), STEPPED_IN).await?;
+        }
         trial.decide(&next, ACCEPT).await?;
     }
     Ok(())
