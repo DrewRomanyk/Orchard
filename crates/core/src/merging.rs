@@ -30,8 +30,11 @@ pub struct InOrchard {
     pub opposed: bool,
     /// Every check of its project passed on it.
     pub checked: bool,
-    /// The owner accepted it, or another agent than its maker reviewed it and found nothing.
+    /// Every review that its workflow asks for found nothing. If it asks for none, the owner accepted it.
     pub reviewed: bool,
+    /// Its workflow asks for a review that did not end like that on it. No approval elsewhere stands in
+    /// for that one.
+    pub awaited: bool,
 }
 
 /// Whether somebody holds it at its source.
@@ -103,7 +106,7 @@ impl Merging {
         if !(all(|kind| &kind.checked) || only_here && here.checked) {
             return Self::Unchecked;
         }
-        match all(|kind| &kind.reviewed) || here.reviewed {
+        match !here.awaited && (all(|kind| &kind.reviewed) || here.reviewed) {
             true => Self::Free,
             false => Self::Unreviewed,
         }
@@ -161,12 +164,14 @@ mod tests {
         opposed: false,
         checked: false,
         reviewed: false,
+        awaited: false,
     };
     const ALL: InOrchard = InOrchard {
         held: false,
         opposed: false,
         checked: true,
         reviewed: true,
+        awaited: false,
     };
 
     #[test]
@@ -233,6 +238,17 @@ mod tests {
             Merging::of(Some(&kind()), &now, without),
             Merging::Unreviewed
         );
+    }
+
+    #[test]
+    fn an_approval_elsewhere_is_no_review_that_the_workflow_asks_for() {
+        let awaited = InOrchard {
+            awaited: true,
+            ..ALL
+        };
+        for kind in [Some(&kind()), None] {
+            assert_eq!(Merging::of(kind, &good(), awaited), Merging::Unreviewed);
+        }
     }
 
     #[test]

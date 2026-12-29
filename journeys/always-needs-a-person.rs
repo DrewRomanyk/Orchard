@@ -884,6 +884,7 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
             "keep_feedback",
             "attach",
             "finish_review",
+            "write_design",
             "finish_lead",
             "link_for_agent",
             "decide_agent",

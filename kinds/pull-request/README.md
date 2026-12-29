@@ -45,7 +45,7 @@ Without a sign-in that it can reach, the kind opens no pull request either. In t
 
 ## On hold
 
-**The setting `hold_labels` has the words that count,** with commas between them. The owner can have others for a repository. A label holds if one of them stands in it as whole words side by side, whatever the case and the signs: `do not merge` finds `Do-Not-Merge` and `DoNotMerge`, and `hold` finds `status: on-hold` and no `threshold`. A dash alone means that no label holds.
+**The setting `hold_labels` has the words that count,** with commas between them. The owner can have others for a repository. A label holds if one of them stands in it as whole words side by side, whatever the case and the signs: `do not merge` finds `Do-Not-Merge` and `DoNotMerge`, and `hold` finds `status: on-hold` and no `threshold`. An entry without a letter, such as `🛑`, holds as it stands. A dash alone means that no label holds.
 
 - Who set it is in the last hundred `LabeledEvent` of the timeline. If it is older, the words say that GitHub does not say it.
 - **If GitHub shows only a part of the labels, and none of those holds, it is unknown.** Orchard then merges nothing.

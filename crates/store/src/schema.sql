@@ -190,6 +190,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_task_number ON tasks (space, project, numb
 -- What a workflow calls a phase came later, and each row is one step of it. `part_of` is the name of
 -- that phase, or NULL if the workflow is a flat list and for a task from before. All rows of a task
 -- with one `part_of` and `shares_agent` have one agent and one conversation. Any other has its own.
+-- `designs` is 1 for the steps that make the design, see decision 022. They begin with the owner's yes
+-- to the brief, and all others with the one to a design.
 CREATE TABLE IF NOT EXISTS phases (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -206,6 +208,8 @@ CREATE TABLE IF NOT EXISTS phases (
     part_of TEXT,
     shares_agent INTEGER NOT NULL DEFAULT 0
         CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0)),
+    designs INTEGER NOT NULL DEFAULT 0
+        CHECK (designs = 0 OR (designs = 1 AND read_only = 1 AND part_of IS NOT NULL)),
     PRIMARY KEY (space, id),
     UNIQUE (space, task, position),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
@@ -270,6 +274,124 @@ CREATE TABLE IF NOT EXISTS publications (
     FOREIGN KEY (space, task, revision) REFERENCES revisions (space, task, number)
 ) STRICT;
 
+-- Which revisions are designs, in a task whose workflow has an agent that designs. Any other revision
+-- there is a brief. `phase` and `generation` are the worker that wrote it, or empty if the owner did.
+-- `accepted` is the newest yes to a brief then, or 0, because a later one can be for an older revision.
+CREATE TABLE IF NOT EXISTS design_versions (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    accepted INTEGER NOT NULL CHECK (accepted >= 0),
+    phase TEXT,
+    generation INTEGER,
+    PRIMARY KEY (space, task, revision),
+    FOREIGN KEY (space, task, revision) REFERENCES revisions (space, task, number),
+    FOREIGN KEY (space, phase, generation) REFERENCES workers (space, phase, generation),
+    CHECK ((phase IS NULL) = (generation IS NULL))
+) STRICT;
+
+-- The owner's yes to a brief, which only lets agents design. It stands apart from `publications`, so
+-- that whoever asks there for an approval and forgets this one finds none, and nothing is built.
+-- `goes_on` is room for how often the design may go on by itself after an answer of the Lead. Nobody
+-- gives that right yet, and nothing reads it.
+CREATE TABLE IF NOT EXISTS brief_yes (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    number INTEGER NOT NULL CHECK (number > 0),
+    revision INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    goes_on INTEGER NOT NULL DEFAULT 0 CHECK (goes_on >= 0),
+    PRIMARY KEY (space, task, number),
+    FOREIGN KEY (space, task, revision) REFERENCES revisions (space, task, number)
+) STRICT;
+
+-- Every yes that a step can work from. A run, its result and its questions keep the number of theirs,
+-- and only the step says which of the two tables that number is from.
+CREATE VIEW IF NOT EXISTS step_yeses AS
+SELECT p.space, p.id AS phase, b.number, b.revision FROM phases p
+JOIN publications b ON b.space = p.space AND b.task = p.task WHERE p.designs = 0
+UNION ALL
+SELECT p.space, p.id, y.number, y.revision FROM phases p
+JOIN brief_yes y ON y.space = p.space AND y.task = p.task WHERE p.designs = 1;
+
+-- The revisions that the owner can approve, so that work begins from them: where an agent designs only the
+-- designs, and in any other task all of them. A newer brief is no newer design.
+CREATE VIEW IF NOT EXISTS approvable AS
+SELECT r.space, r.task, r.number FROM revisions r
+WHERE NOT EXISTS (SELECT 1 FROM phases p WHERE p.space = r.space AND p.task = r.task AND p.designs = 1)
+    OR EXISTS (SELECT 1 FROM design_versions d WHERE d.space = r.space
+        AND d.task = r.task AND d.revision = r.number);
+
+CREATE TRIGGER IF NOT EXISTS a_brief_is_no_design BEFORE INSERT ON publications
+WHEN EXISTS (SELECT 1 FROM phases p WHERE p.space = new.space AND p.task = new.task AND p.designs = 1)
+    AND NOT EXISTS (SELECT 1 FROM design_versions d WHERE d.space = new.space
+        AND d.task = new.task AND d.revision = new.revision)
+BEGIN
+    SELECT RAISE(ABORT, 'this revision is a brief, and only a design can be approved');
+END;
+
+CREATE TRIGGER IF NOT EXISTS an_accepted_brief_stays_one BEFORE INSERT ON design_versions
+WHEN EXISTS (SELECT 1 FROM brief_yes y WHERE y.space = new.space AND y.task = new.task
+        AND y.revision = new.revision)
+    OR new.phase IS NOT NULL AND NOT EXISTS (SELECT 1 FROM phases p WHERE p.space = new.space
+        AND p.id = new.phase AND p.task = new.task AND p.designs = 1)
+    OR NOT EXISTS (SELECT 1 FROM phases p WHERE p.space = new.space AND p.task = new.task AND p.designs = 1)
+    OR new.accepted <> (SELECT coalesce(max(y.number), 0) FROM brief_yes y
+        WHERE y.space = new.space AND y.task = new.task)
+BEGIN
+    SELECT RAISE(ABORT, 'a design is no accepted brief, and only an agent of its own task writes it');
+END;
+
+CREATE TRIGGER IF NOT EXISTS a_design_is_no_brief BEFORE INSERT ON brief_yes
+WHEN NOT EXISTS (SELECT 1 FROM phases p WHERE p.space = new.space AND p.task = new.task AND p.designs = 1)
+    OR EXISTS (SELECT 1 FROM design_versions d WHERE d.space = new.space
+        AND d.task = new.task AND d.revision = new.revision)
+BEGIN
+    SELECT RAISE(ABORT, 'only the brief of a task that an agent designs can be accepted');
+END;
+
+-- What the workflow of a task leaves to the owner, by name: a phase of it (`part_of` in `phases`), or a
+-- step (`name` there). A phase that the Host does by itself has no row in `phases` and can be here too.
+-- `advice` is 1 if the design recommends it and 0 if it advises against it, with `why`. It switches
+-- nothing on, and is NULL if nobody said anything.
+CREATE TABLE IF NOT EXISTS optional_parts (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    part TEXT NOT NULL CHECK (part IN ('phase', 'step')),
+    name TEXT NOT NULL,
+    advice INTEGER CHECK (advice IN (0, 1)),
+    why TEXT,
+    PRIMARY KEY (space, task, part, name),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    CHECK ((advice IS NULL) = (why IS NULL))
+) STRICT;
+
+-- What the owner chose in each approval, one row for each optional part. Only the newest approval
+-- counts, and a part without a row there is off.
+CREATE TABLE IF NOT EXISTS optional_choices (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    publication INTEGER NOT NULL,
+    part TEXT NOT NULL,
+    name TEXT NOT NULL,
+    is_on INTEGER NOT NULL CHECK (is_on IN (0, 1)),
+    PRIMARY KEY (space, task, publication, part, name),
+    FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number),
+    FOREIGN KEY (space, task, part, name) REFERENCES optional_parts (space, task, part, name)
+) STRICT;
+
+-- The steps that are off now, because the owner did not switch on the step itself or its phase.
+CREATE VIEW IF NOT EXISTS steps_off AS
+SELECT p.space, p.task, p.id AS phase
+FROM phases p
+WHERE EXISTS (SELECT 1 FROM optional_parts o WHERE o.space = p.space AND o.task = p.task
+    AND iif(o.part = 'step', p.name, p.part_of) = o.name
+    AND NOT EXISTS (SELECT 1 FROM optional_choices c
+        WHERE c.space = o.space AND c.task = o.task AND c.part = o.part AND c.name = o.name
+        AND c.is_on = 1 AND c.publication = (SELECT max(b.number) FROM publications b
+            WHERE b.space = o.space AND b.task = o.task)));
+
 -- A phase has one worker. A fenced worker keeps its place until someone replaces it. `automatic`
 -- means that Orchard started it by itself, without a tap of the owner. A Lead at work loses that once the
 -- owner gives it something. Nobody reads `reviewed_by` any
@@ -292,6 +414,32 @@ CREATE TABLE IF NOT EXISTS workers (
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_worker ON workers (space, phase) WHERE state <> 'replaced';
+
+-- Whatever asks for it, nobody works on a step that is off.
+CREATE TRIGGER IF NOT EXISTS nobody_works_on_what_is_off BEFORE INSERT ON workers
+WHEN EXISTS (SELECT 1 FROM steps_off o WHERE o.space = new.space AND o.phase = new.phase)
+BEGIN
+    SELECT RAISE(ABORT, 'the owner did not switch on this optional step');
+END;
+
+-- Nor does anybody build before the owner approved a design, or design before they accepted the brief
+-- and once a design is approved. A task without a phase that designs is not asked, so whatever its
+-- approval let start still does.
+CREATE TRIGGER IF NOT EXISTS nobody_builds_without_a_design BEFORE INSERT ON workers
+WHEN EXISTS (SELECT 1 FROM phases p JOIN phases d ON d.space = p.space AND d.task = p.task AND d.designs = 1
+    WHERE p.space = new.space AND p.id = new.phase AND p.designs = 0
+    AND NOT EXISTS (SELECT 1 FROM publications b WHERE b.space = p.space AND b.task = p.task))
+BEGIN
+    SELECT RAISE(ABORT, 'the owner did not approve a design of this task');
+END;
+
+CREATE TRIGGER IF NOT EXISTS nobody_designs_without_a_brief BEFORE INSERT ON workers
+WHEN EXISTS (SELECT 1 FROM phases p WHERE p.space = new.space AND p.id = new.phase AND p.designs = 1
+    AND (NOT EXISTS (SELECT 1 FROM brief_yes y WHERE y.space = p.space AND y.task = p.task)
+        OR EXISTS (SELECT 1 FROM publications b WHERE b.space = p.space AND b.task = p.task)))
+BEGIN
+    SELECT RAISE(ABORT, 'the brief of this task is not accepted, or its design is approved already');
+END;
 
 -- For every way in which earlier work is opened again. `redo_after` only knows the last time.
 CREATE TRIGGER IF NOT EXISTS workers_undone AFTER UPDATE OF redo_after ON phases BEGIN
@@ -989,6 +1137,45 @@ CREATE TABLE IF NOT EXISTS runs (
     CHECK ((aside_ref IS NOT NULL) = (coalesce(aside_files, 0) > 0))
 ) STRICT;
 
+-- The one version of the design that a review is about: the newest when its run began. A later version
+-- was not reviewed, whatever that review says.
+CREATE TABLE IF NOT EXISTS design_reviews (
+    space TEXT NOT NULL,
+    phase TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    task TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    PRIMARY KEY (space, phase, generation),
+    FOREIGN KEY (space, phase, generation) REFERENCES runs (space, phase, generation),
+    FOREIGN KEY (space, task, revision) REFERENCES design_versions (space, task, revision)
+) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS a_review_is_about_one_design AFTER INSERT ON runs
+WHEN EXISTS (SELECT 1 FROM phases p WHERE p.space = new.space AND p.id = new.phase
+    AND p.designs = 1 AND p.review = 1)
+BEGIN
+    INSERT INTO design_reviews (space, phase, generation, task, revision)
+    SELECT new.space, new.phase, new.generation, p.task, max(d.revision) FROM phases p
+    JOIN design_versions d ON d.space = p.space AND d.task = p.task
+    WHERE p.space = new.space AND p.id = new.phase GROUP BY p.task;
+END;
+
+-- What the agent that designs says became of a finding of such a review, with the version that it wrote
+-- then. It is only its word. `finding` counts from 1, the heaviest first. What it says with a later
+-- version counts instead, and what has no row is open.
+CREATE TABLE IF NOT EXISTS finding_answers (
+    space TEXT NOT NULL,
+    review TEXT NOT NULL,
+    finding INTEGER NOT NULL CHECK (finding > 0),
+    task TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    repaired INTEGER NOT NULL CHECK (repaired IN (0, 1)),
+    why TEXT NOT NULL CHECK (why <> ''),
+    PRIMARY KEY (space, review, finding, revision),
+    FOREIGN KEY (space, review) REFERENCES results (space, id),
+    FOREIGN KEY (space, task, revision) REFERENCES design_versions (space, task, revision)
+) STRICT;
+
 -- What an agent and its model said to each other, as far as it is kept. That is at the tool, or in
 -- Orchard's private folder, and never here. `began` is the run with which it began.
 CREATE TABLE IF NOT EXISTS conversations (
@@ -1295,13 +1482,13 @@ CREATE TABLE IF NOT EXISTS requests (
 
 CREATE INDEX IF NOT EXISTS requests_by_task ON requests (space, task);
 
--- A trigger and no foreign key, because a question before the first approval will be about something
--- else, and a trigger can change without making the table anew.
-CREATE TRIGGER IF NOT EXISTS a_question_is_about_an_approval BEFORE INSERT ON requests
-WHEN NOT EXISTS (SELECT 1 FROM publications p WHERE p.space = new.space AND p.task = new.task
-    AND p.number = new.publication)
+-- A trigger and no foreign key, because the step says which yes the number is from.
+CREATE TRIGGER IF NOT EXISTS a_question_is_about_a_yes BEFORE INSERT ON requests
+WHEN NOT EXISTS (SELECT 1 FROM step_yeses y
+    JOIN phases p ON p.space = y.space AND p.id = y.phase AND p.task = new.task
+    WHERE y.space = new.space AND y.phase = new.phase AND y.number = new.publication)
 BEGIN
-    SELECT RAISE(ABORT, 'a question needs an approval that it is about');
+    SELECT RAISE(ABORT, 'a question needs a yes that it is about');
 END;
 
 -- Old wordings stay, because an answer may still refer to them. `version` is the question's version
@@ -1450,15 +1637,17 @@ JOIN phases p ON p.space = r.space AND p.id = r.phase
 WHERE o.taken_back IS NULL AND o.publication = (SELECT max(b.number) FROM publications b
     WHERE b.space = o.space AND b.task = o.task);
 
--- The accepted result of each whole task: the one of its last phase that was not left out.
+-- The accepted result of each whole task: the one of its last phase that is on and was not left out.
+-- Never one of a phase that designs, because that is no work anybody could merge.
 CREATE VIEW IF NOT EXISTS task_results AS
 SELECT p.space, p.project, p.task, r.id AS result, r.files, r.rowid AS turn
 FROM phases p JOIN results r ON r.space = p.space AND r.phase = p.id
     AND r.decision = 'accepted' AND r.superseded = 0
-WHERE p.task IS NOT NULL AND (EXISTS (SELECT 1 FROM left_out_now o
+WHERE p.task IS NOT NULL AND p.designs = 0 AND (EXISTS (SELECT 1 FROM left_out_now o
         WHERE o.space = p.space AND o.result = r.id)
     OR NOT EXISTS (SELECT 1 FROM phases l
-        WHERE l.space = p.space AND l.task = p.task AND l.position > p.position));
+        WHERE l.space = p.space AND l.task = p.task AND l.position > p.position
+        AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = l.space AND x.phase = l.id)));
 
 -- A newer commit of the base branch came into the work on a phase, as the save of this number. From
 -- that save on the work counts as begun at `start`. `into_work` is the commit it was joined with, and
@@ -1479,15 +1668,26 @@ CREATE TABLE IF NOT EXISTS joined (
     FOREIGN KEY (space, phase, save) REFERENCES saves (space, phase, number)
 ) STRICT;
 
--- What the rules need to know about each phase, from one moment. `base` is the commit the
--- previous phase was accepted at, or the one that a review is about. `save` and `files` are the latest save that counts, and
--- `started_from` is where the work that counts began.
+-- What the rules need to know about each phase that is on, from one moment. One that is off has no row,
+-- so nothing starts it, lists it or waits for it. `is_first` is 1 if none that is on comes before it.
+-- `base` is the commit the previous phase was accepted at, or the one that a review is about. `save` and
+-- `files` are the latest save that counts, and `started_from` is where the work that counts began.
+-- `task_began` is where the first work on the whole task began, whether it still counts or not.
 CREATE VIEW IF NOT EXISTS phase_facts AS
 SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
-    (SELECT coalesce(max(b.number), 0) FROM publications b
-        WHERE b.space = p.space AND b.task = p.task) AS publication,
+    NOT EXISTS (SELECT 1 FROM phases e WHERE e.space = p.space AND e.task = p.task
+        AND e.position < p.position AND e.designs = p.designs
+        AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = e.space AND x.phase = e.id))
+        AS is_first,
+    -- The number of the yes that the step works from, or 0.
+    (SELECT coalesce(max(b.number), 0) FROM step_yeses b
+        WHERE b.space = p.space AND b.phase = p.id) AS publication,
     (SELECT r.files FROM phases q JOIN results r ON r.space = q.space AND r.phase = q.id
-        WHERE q.space = p.space AND q.task = p.task AND q.position = p.position - 1
+        WHERE q.space = p.space AND q.task = p.task AND q.position = (SELECT max(e.position)
+            FROM phases e WHERE e.space = p.space AND e.task = p.task AND e.position < p.position
+            -- Whoever designed changed nothing, so building begins at the newest base branch.
+            AND e.designs = p.designs
+            AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = e.space AND x.phase = e.id))
         AND r.decision = 'accepted' AND r.superseded = 0
         UNION ALL SELECT v.version FROM reviews v
         WHERE v.space = p.space AND v.task = p.task AND p.position = 1) AS base,
@@ -1504,13 +1704,19 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
         WHERE j.space = p.space AND j.phase = p.id ORDER BY j.save DESC LIMIT 1),
     (SELECT n.base FROM runs n WHERE n.space = p.space AND n.phase = p.id
         AND n.generation > p.redo_after ORDER BY n.generation LIMIT 1)) AS started_from,
+    (SELECT n.base FROM phases q JOIN runs n ON n.space = q.space AND n.phase = q.id
+        WHERE q.space = p.space AND q.task = p.task AND q.position <= p.position
+        AND q.designs = p.designs ORDER BY q.position, n.generation LIMIT 1) AS task_began,
     EXISTS (SELECT 1 FROM results r WHERE r.space = p.space AND r.phase = p.id
-        AND r.decision = 'accepted' AND r.superseded = 0) AS accepted,
+        AND r.decision = 'accepted' AND r.superseded = 0)
+        -- The owner's yes to a design ends the phase that makes one, whoever wrote that design.
+        OR p.designs = 1 AND EXISTS (SELECT 1 FROM publications b
+            WHERE b.space = p.space AND b.task = p.task) AS accepted,
     EXISTS (SELECT 1 FROM left_out_now o WHERE o.space = p.space AND o.task = p.task
         AND o.position < p.position) AS left_out,
     EXISTS (SELECT 1 FROM results r WHERE r.space = p.space AND r.phase = p.id
         AND r.decision IS NULL AND r.superseded = 0 AND r.publication = (SELECT max(b.number)
-            FROM publications b WHERE b.space = p.space AND b.task = p.task)) AS proposed,
+            FROM step_yeses b WHERE b.space = p.space AND b.phase = p.id)) AS proposed,
     EXISTS (SELECT 1 FROM requests q WHERE q.space = p.space AND q.phase = p.id
         AND q.state = 'open') AS open_question,
     EXISTS (SELECT 1 FROM deliveries d JOIN events e ON e.space = d.space AND e.seq = d.seq
@@ -1520,7 +1726,8 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
     (SELECT iif(n.ended IS NULL, 'goes_on', 'over') FROM news_waits n WHERE n.space = p.space
         AND n.phase = p.id AND n.generation = (SELECT max(w.generation) FROM workers w
             WHERE w.space = p.space AND w.phase = p.id)) AS news_wait
-FROM phases p;
+FROM phases p
+WHERE NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = p.space AND x.phase = p.id);
 
 -- Which phase gets the news of a link: its own as long as that is not over, and otherwise the first
 -- one that is not. NULL after the last one, and then the owner gets it.
@@ -1654,6 +1861,10 @@ CREATE TRIGGER IF NOT EXISTS tasks_insert AFTER INSERT ON tasks BEGIN
 END;
 
 CREATE TRIGGER IF NOT EXISTS revisions_insert AFTER INSERT ON revisions BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS brief_yes_insert AFTER INSERT ON brief_yes BEGIN
     INSERT INTO changes (space, task) VALUES (new.space, new.task);
 END;
 
@@ -2596,9 +2807,22 @@ CREATE TABLE IF NOT EXISTS beforehand (
     -- How often Orchard may send work back by itself after a no, for all its phases together. A yes
     -- from before this column has none.
     tries INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0),
-    FOREIGN KEY (space, account) REFERENCES accounts (space, id),
-    FOREIGN KEY (space, task, publication) REFERENCES publications (space, task, number)
+    -- 1 if it came with the yes to a brief. Then `publication` is the number of that yes.
+    designs INTEGER NOT NULL DEFAULT 0 CHECK (designs IN (0, 1)),
+    -- Whoever deletes a project finds what belongs to its tasks by these keys.
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, account) REFERENCES accounts (space, id)
 ) STRICT;
+
+CREATE TRIGGER IF NOT EXISTS a_start_beforehand_has_its_yes BEFORE INSERT ON beforehand
+WHEN NOT iif(new.designs = 1,
+    EXISTS (SELECT 1 FROM brief_yes y WHERE y.space = new.space AND y.task = new.task
+        AND y.number = new.publication),
+    EXISTS (SELECT 1 FROM publications b WHERE b.space = new.space AND b.task = new.task
+        AND b.number = new.publication))
+BEGIN
+    SELECT RAISE(ABORT, 'nothing starts by itself without the yes that it comes with');
+END;
 
 CREATE INDEX IF NOT EXISTS beforehand_by_task ON beforehand (space, task, number);
 
@@ -2614,6 +2838,15 @@ CREATE TABLE IF NOT EXISTS beforehand_phases (
     FOREIGN KEY (number) REFERENCES beforehand (number),
     FOREIGN KEY (space, phase) REFERENCES phases (space, id)
 ) STRICT;
+
+-- One yes never reaches over the approval of the design, nor into another task.
+CREATE TRIGGER IF NOT EXISTS a_start_beforehand_stays_on_its_side BEFORE INSERT ON beforehand_phases
+WHEN NOT EXISTS (SELECT 1 FROM beforehand b
+    JOIN phases p ON p.space = b.space AND p.task = b.task AND p.designs = b.designs
+    WHERE b.number = new.number AND p.space = new.space AND p.id = new.phase)
+BEGIN
+    SELECT RAISE(ABORT, 'a yes to the brief starts no building, and one to the design no designing');
+END;
 
 -- What the owner chose for the time when an account reaches its limit, if that is more than to be
 -- asked. See `limit.rs` in core. `onto` is where it goes on: the account itself, or the backup. The two

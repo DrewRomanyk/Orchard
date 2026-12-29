@@ -18,7 +18,7 @@
       "enum": ["clear", "findings"]
     },
     "findings": {
-      "description": "Only for the review of a pull request: what it found, at most 50, the heaviest first. If there are more, say in `gaps` what is left out. Something `small` can stand beside `clear`, anything heavier needs `findings`.",
+      "description": "Only for the review of a pull request or of a design: what it found, at most 50, the heaviest first. If there are more, say in `gaps` what is left out. Something `small` can stand beside `clear`, anything heavier needs `findings`.",
       "type": "array", "maxItems": 50, "uniqueItems": true,
       "items": {
         "type": "object",
@@ -27,7 +27,7 @@
         "properties": {
           "weight": { "description": "`blocks` if it must not be taken like this, `matters` if it should be repaired, `small` if it can stay.", "enum": ["blocks", "matters", "small"] },
           "place": {
-            "description": "Where it is in the reviewed commit. Leave it out for what the pull request removed, what has no one place or a file whose name cannot be written, and name that in `text`.",
+            "description": "Where it is in the reviewed commit. Leave it out for what stands in a design, what the pull request removed, what has no one place or a file whose name cannot be written, and name that in `text`.",
             "type": "object",
             "additionalProperties": false,
             "required": ["file"],

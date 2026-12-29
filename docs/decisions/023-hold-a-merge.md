@@ -34,9 +34,10 @@ The conditions of a rule are the owner's. These come on top, and no rule can lea
 |---|---|---|
 | Nobody against it | No reviewer whose wish for changes still counts | No review of these files that found something, unless the owner accepted them all the same, and nothing that was sent back |
 | Checked | All checks ended for exactly this commit, and none failed | Only if the source has no check at all: every check of the project passed on these files |
-| Reviewed | Somebody who may write there approved exactly this commit | An agent whose step is a review found nothing in these files, or the owner accepted them |
+| Reviewed | Somebody who may write there approved exactly this commit | Every review that the workflow asks for found nothing in these files. If it asks for none, the owner accepted them |
 
 - **What Orchard knows counts for a commit that Orchard sent,** because that has exactly the files of the result. Somebody else's commit on top has none of it.
+- **Every review counts, not the newest one.** While one that the workflow asks for has not ended with "clear" on exactly this commit, nothing merges it by itself, also with an approval at GitHub. A step that is off or was left out asks for nothing. If the owner accepted a review that found something, the merge waits for their tap.
 - **What an agent says about its own work counts for nothing,** and neither does a Lead's yes to a result.
 - A kind that says nothing about merges gets no merge by itself, except with both from Orchard.
 - The owner's own tap needs none of this but the hold. They see what is missing before they tap.

@@ -7,6 +7,7 @@ mod artifacts;
 mod beforehand;
 mod begin;
 mod board;
+mod briefs;
 mod checks;
 mod commands;
 mod contained;
@@ -30,6 +31,7 @@ mod leads;
 mod left_out;
 mod limits;
 mod needs_person;
+mod optional;
 mod overrides;
 mod own_words;
 mod pauses;
@@ -79,6 +81,7 @@ pub use artifacts::{
 pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
 pub use begin::{Begin, BegunWithLead, In};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
+pub use briefs::{AcceptBrief, Designed, FindingAnswer};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
 pub use contained::Change;
@@ -112,6 +115,7 @@ pub use limits::{
     ReachedLimit, ToGoOn, WhyAsks,
 };
 pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
+pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords};
 pub use pauses::{PauseShown, PauseView, Paused, Running};
@@ -224,7 +228,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 71; // drafts and what needs a person, a provisional number
+pub const VERSION: i64 = 74; // drafts, design review and what needs a person, a provisional number
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -739,6 +743,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0
                 CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0))",
         ),
+        // Nobody designed in a task from before, and none of its steps becomes one that does.
+        (
+            "phases",
+            "designs",
+            "INTEGER NOT NULL DEFAULT 0
+                CHECK (designs = 0 OR (designs = 1 AND read_only = 1 AND part_of IS NOT NULL))",
+        ),
         ("tasks", "number", "INTEGER"),
         (
             "artifact_actions",
@@ -848,6 +859,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     rebuild::phases(&mut tx).await?;
     rebuild::actions(&mut tx).await?;
     rebuild::requests(&mut tx).await?;
+    rebuild::beforehand(&mut tx).await?;
+    // It knew only questions about an approval. Now one can be about a brief.
+    tx.execute("DROP TRIGGER IF EXISTS a_question_is_about_an_approval")
+        .await?;
     // The view says whether it is the old one, because data can have this number from another build.
     let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='phase_owners'
         AND sql NOT LIKE '%threads%')";
@@ -863,6 +878,19 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         AND sql NOT LIKE '%held%')";
     if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
         tx.execute("DROP VIEW actions_for_owner").await?;
+    }
+    // Whatever build made these. One that is as the schema has it stays. An older one can be the beginning
+    // of the one of now, so its end has to be the same too.
+    let made: Vec<(String, String)> = sqlx::query_as(
+        "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
+        AND name IN ('steps_off','step_yeses','phase_facts','task_results')",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for (view, made) in made {
+        if !include_str!("schema.sql").contains(&made) {
+            tx.execute(&*format!("DROP VIEW {view}")).await?;
+        }
     }
     // Also for this version. One from before there were numbers can have used the data since.
     tx.execute(sqlx::raw_sql(include_str!("schema.sql")))

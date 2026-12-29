@@ -214,20 +214,29 @@ async fn in_orchard(
     version: &str,
 ) -> Result<InOrchard> {
     let held = hold_on(tx, space, artifact).await?.is_some();
-    let (checked, opposed, reviewed): (bool, bool, bool) = sqlx::query_as(
+    let (checked, opposed, by_owner, asked, awaited): (bool, bool, bool, bool, bool) = sqlx::query_as(
         "WITH sent AS (SELECT DISTINCT s.task, s.files FROM sendings s
                 WHERE s.space=?1 AND s.commit_id=?2 AND ?2<>''),
             states AS (SELECT c.state FROM sent s JOIN check_states c ON c.space=?1
                 AND c.task=s.task AND c.files=s.files),
-            words AS (SELECT p.review AS by_agent, r.review AS word, r.decision,
+            words AS (SELECT r.review AS word, r.decision,
                     r.decision IS 'accepted' AND EXISTS (SELECT 1 FROM result_decisions d
                         WHERE d.space=r.space AND d.result=r.id AND d.role='owner') AS by_owner
                 FROM sent s JOIN phases p ON p.space=?1 AND p.task=s.task
                 JOIN results r ON r.space=p.space AND r.phase=p.id AND r.files=s.files
-                WHERE r.superseded=0)
+                WHERE r.superseded=0),
+            -- The reviews of the work that are on, each with whether it found nothing in these files.
+            asked AS (SELECT EXISTS (SELECT 1 FROM results r WHERE r.space=p.space AND r.phase=p.id
+                    AND r.files=s.files AND r.superseded=0 AND r.review='clear') AS is_clear
+                FROM sent s JOIN phases p ON p.space=?1 AND p.task=s.task
+                WHERE p.review=1 AND p.designs=0
+                AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=p.space AND x.phase=p.id)
+                AND NOT EXISTS (SELECT 1 FROM left_out_now o WHERE o.space=p.space
+                    AND o.task=p.task AND o.position<p.position))
         SELECT EXISTS (SELECT 1 FROM states) AND NOT EXISTS (SELECT 1 FROM states WHERE state<>'pass'),
             EXISTS (SELECT 1 FROM words WHERE word='findings' AND NOT by_owner OR decision='sent_back'),
-            EXISTS (SELECT 1 FROM words WHERE by_owner OR by_agent=1 AND word='clear')",
+            EXISTS (SELECT 1 FROM words WHERE by_owner), EXISTS (SELECT 1 FROM asked),
+            EXISTS (SELECT 1 FROM asked WHERE NOT is_clear)",
     )
     .bind(space)
     .bind(version)
@@ -237,7 +246,8 @@ async fn in_orchard(
         held,
         checked,
         opposed,
-        reviewed,
+        reviewed: if asked { !awaited } else { by_owner },
+        awaited,
     })
 }
 

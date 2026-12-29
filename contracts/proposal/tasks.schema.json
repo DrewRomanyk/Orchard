@@ -18,7 +18,8 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["key", "title", "outcome", "workflow", "waits", "design"],
+        "required": ["key", "title", "outcome", "workflow", "waits"],
+        "oneOf": [{ "required": ["design"] }, { "required": ["brief"] }],
         "properties": {
           "key": { "$ref": "#/$defs/ref", "description": "Its name inside this list only." },
           "title": { "type": "string", "pattern": "\\S", "maxLength": 200 },
@@ -41,7 +42,26 @@
             "uniqueItems": true,
             "items": { "$ref": "#/$defs/wait" }
           },
+          "brief": {
+            "description": "Instead of `design`, exactly if the workflow has a `briefTemplate`. An agent designs from it together with the owner.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["accept"],
+            "oneOf": [{ "required": ["text"] }, { "required": ["draft"] }],
+            "properties": {
+              "draft": {
+                "description": "In place of `text`: the number of a draft from take_messages. The brief is then exactly the text of that draft.",
+                "type": "integer", "minimum": 1, "maximum": 9007199254740991
+              },
+              "text": { "type": "string", "pattern": "\\S", "maxLength": 20000, "description": "What is wanted and why, along `briefTemplate`. Leave out how to build it, unless the owner said that." },
+              "accept": {
+                "description": "True: the owner's tap lets an agent design from this text. False: it is a draft. Nothing is built from it either way.",
+                "type": "boolean"
+              }
+            }
+          },
           "design": {
+            "description": "The whole design, for a workflow without a `briefTemplate`.",
             "type": "object",
             "additionalProperties": false,
             "required": ["accept"],
@@ -55,11 +75,28 @@
               "accept": {
                 "description": "True for a small task: the owner's tap approves this text too. False: it is a draft, and approving it is a tap of its own.",
                 "type": "boolean"
+              },
+              "optional": {
+                "description": "Say yes or no for each entry of the workflow's `optional` in read_plan, with a reason, and for no other. It switches nothing on: the owner does. Leave it out if the workflow has none.",
+                "type": "array",
+                "maxItems": 24,
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["part", "name", "on", "why"],
+                  "properties": {
+                    "part": { "enum": ["phase", "step"], "description": "As the workflow says." },
+                    "name": { "type": "string", "pattern": "\\S", "maxLength": 80 },
+                    "on": { "type": "boolean", "description": "Whether this task should have it." },
+                    "why": { "$ref": "#/$defs/reason", "description": "Why, for this task, in one sentence the owner reads beside the switch." }
+                  }
+                }
               }
             }
           },
           "starts": {
-            "description": "Which phases should start by themselves, and on which account. Left out, the owner decides, and all phases can start with the project's usual agent. Only for a design that this tap approves.",
+            "description": "Which phases should start by themselves, and on which account. Left out, the owner decides, and all phases can start with the project's usual agent. Only for a design or a brief that this tap takes. With a brief, only phases that design.",
             "type": "object",
             "additionalProperties": false,
             "required": ["account", "phases"],
@@ -76,7 +113,12 @@
           }
         },
         "if": { "required": ["starts"] },
-        "then": { "properties": { "design": { "properties": { "accept": { "const": true } } } } }
+        "then": {
+          "properties": {
+            "design": { "properties": { "accept": { "const": true } } },
+            "brief": { "properties": { "accept": { "const": true } } }
+          }
+        }
       }
     }
   },

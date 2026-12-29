@@ -102,3 +102,10 @@ test("a question is said to be the worker's own only while the Lead changed no w
   assert.equal(await says([{ ...asked!, original }]), "The Lead asks");
   assert.equal(await says([asked!]), "The worker asks");
 });
+
+test("a step that is done without an agent is none that can start by itself", async () => {
+  const { canStart, unstarted } = (await vite.ssrLoadModule("/src/screens/ByItself.tsx")) as typeof import("../../src/screens/ByItself.tsx");
+  const steps = [{ id: "d", name: "Draft the design", status: "done" }, { id: "b", name: "Implement", status: "ready" }];
+  assert.deepEqual(unstarted({ phaseDetails: steps } as Task).map(({ id }) => id), ["b"]);
+  assert.equal(canStart({ stage: "open", phaseDetails: steps.slice(0, 1) } as Task), false);
+});

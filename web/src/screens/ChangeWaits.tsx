@@ -5,12 +5,14 @@ import { Button } from "../components/button.tsx";
 import { SearchMenu, SearchRows, type FoundGroup } from "../components/command.tsx";
 import { findTasks } from "../frame/find.ts";
 import { Inert } from "../text/Text.tsx";
+import { textAt } from "../ui/design.ts";
 import { Fields, useEdit } from "../ui/form.tsx";
 import { useDeciding } from "../ui/deciding.tsx";
 import { Act, Field, Wait } from "../ui/parts.tsx";
 import { ProjectLine, ProjectName, TaskName } from "../ui/project.tsx";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useRead, type Change } from "../ui/use.ts";
+import { everyStep } from "../ui/optional.ts";
 import { isFinished, list } from "../ui/words.ts";
 import { OneOf } from "./Choices.tsx";
 import { WaitList } from "./Waits.tsx";
@@ -21,7 +23,7 @@ const REASON = 300;
 const COUNTS_AS_YOURS = "What you set counts as yours, so the Lead cannot loosen it. ";
 
 const UNTIL: Record<Point, string> = {
-  design_approved: "Its design is approved", accepted: "It is accepted", merged: "It is merged", flag_some: "Its flag is on for some people",
+  design_approved: "It is approved", accepted: "It is accepted", merged: "It is merged", flag_some: "Its flag is on for some people",
   flag_everyone: "Its flag is on for everyone", done: "It is done: merged, and on for everyone if it has a flag",
 };
 
@@ -42,12 +44,13 @@ export function ChangeWaits({ task }: { task: Task }) {
 const stepValue = ({ step, phase }: Pick<NewWait, "step" | "phase">) => (step === "phase" ? `phase ${phase}` : step);
 const stepFrom = (value: string): { step: StepKind; phase?: string } => (value.startsWith("phase ") ? { step: "phase", phase: value.slice(6) } : { step: value as StepKind });
 
-/** Every step in the order in which the task takes them, as the value of a choice, and which one it is at. */
-function stepsOf(task: Task): { steps: [value: string, name: string][]; at: number } {
-  const open = task.phaseDetails.findIndex((p) => !isFinished(p));
+/** Every step in the order in which the task takes them, as the value of a choice, and which one it is at. A wait can stand at one that was left out since. */
+function stepsOf(task: Task): { steps: { value: string; name: string; out?: boolean }[]; at: number } {
+  const all = everyStep(task);
+  const open = all.findIndex((p) => "status" in p && !isFinished(p));
   return {
-    steps: [["designing", "Designing"], ...task.phaseDetails.map((p): [string, string] => [`phase ${p.name}`, p.name]), ["merging", "Merging, which you do"]],
-    at: !task.design.publication ? 0 : open < 0 ? task.phaseDetails.length + 1 : open + 1,
+    steps: [{ value: "designing", name: `Writing the ${textAt(task, "design").word}` }, ...all.map((p) => ("status" in p ? { value: `phase ${p.name}`, name: p.name } : { value: `phase ${p.name}`, name: `${p.name} (left out)`, out: true })), { value: "merging", name: "Merging, which you do" }],
+    at: !task.design.publication ? 0 : open < 0 ? all.length + 1 : open + 1,
   };
 }
 
@@ -58,10 +61,10 @@ const BEFORE_MERGE: Point[] = ["design_approved", "accepted"];
 const samePoint = (one: Listed, other: Listed) => one.on === other.on && one.until === other.until && stepValue(one) === stepValue(other);
 
 /** What stands in the way of the step that the task is at, and what the owner can do there once no other task does. */
-const freed = (task: Task, at: number): [step: string, then: string] | undefined => {
-  const phase = task.phaseDetails[at - 1];
-  return at === 0 ? ["Designing", "you can approve its design"] : at > task.phaseDetails.length ? ["Merging", "you can merge it"]
-    : phase?.status === "blocked" ? [phase.name, "you can start it"] : undefined;
+const freed = (task: Task): [step: string, then: string] | undefined => {
+  const phase = task.phaseDetails.find((p) => !isFinished(p));
+  return !task.design.publication ? [`Writing the ${textAt(task, "design").word}`, `you can approve its ${textAt(task, "design").word}`] : !phase ? ["Merging", "you can merge it"]
+    : phase.status === "blocked" ? [phase.name, "you can start it"] : undefined;
 };
 
 /** The tasks that this one can wait for, those of its own project first. */
@@ -108,7 +111,7 @@ function WaitRows({ task, change, close, form }: { task: Task; change: Change; c
     const now = tasks.value?.find(({ id }) => id === one.id);
     return !now ? "It is not here any more." : now.stage === "dropped" ? "It was dropped." : now.stage === "done" ? "It is done." : could.value?.not.find(({ taskId }) => taskId === one.id)?.why;
   };
-  const step = at && (at.step === "designing" ? "Designing" : at.step === "merging" ? "Merging" : at.phase!);
+  const step = at && (at.step === "designing" ? `Writing the ${textAt(task, "design").word}` : at.step === "merging" ? "Merging" : at.phase!);
   const running = task.phaseDetails.filter((p) => p.status === "working").map((p) => p.name);
   const refusal = [tasks, could, projects].find((one) => one.value === undefined && one.refusal)?.refusal;
   return (
@@ -159,7 +162,7 @@ function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; project
   });
   const set = (next: Listed[]) => edit({ waits: next });
   const { steps, at } = stepsOf(task);
-  const placeOf = (wait: Listed) => steps.findIndex(([value]) => value === stepValue(wait));
+  const placeOf = (wait: Listed) => steps.findIndex(({ value }) => value === stepValue(wait));
   const own = (one: TaskSummary) => one.projectId === task.projectId;
   const near = othersOf(task, all);
   const running = task.phaseDetails.filter((p) => p.status === "working").map((p) => p.name);
@@ -167,7 +170,7 @@ function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; project
   const mine = wanted.waits.some((one) => !saved(task).waits.some((other) => samePoint(one, other)));
   // Only what the Host said about a point is known here. Nothing is said about a wait whose point it was not asked for.
   const reached = (wait: Listed) => task.plan.waits.some((one) => one.on === wait.on && one.until === wait.until && one.reads === "reached");
-  const frees = task.plan.says !== undefined && wanted.waits.every((wait) => placeOf(wait) > at || reached(wait)) ? freed(task, at) : undefined;
+  const frees = task.plan.says !== undefined && wanted.waits.every((wait) => placeOf(wait) > at || reached(wait)) ? freed(task) : undefined;
   return (
     <>
       <p id={id} tabIndex={-1}>{waits.length ? "A wait holds back its step and every step after it." : "It waits for no other task."}</p>
@@ -187,8 +190,8 @@ function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; project
           const other = all.find((one) => one.id === wait.on);
           return (
             <One key={i} id={`${id}-${i}`} wait={wait} other={other} first={task.phaseDetails[0]?.name} project={other && !own(other) ? projects.find((one) => one.id === other.projectId) : undefined}
-              // A step that is over holds back the next one all the same, so it is only shown where it was set before.
-              steps={steps.filter(([value], place) => place >= at || value === stepValue(wait))}
+              // A step that is over or left out holds back the next one all the same, so it is only shown where it was set before.
+              steps={steps.filter(({ value, out }, place) => (place >= at && !out) || value === stepValue(wait))}
               set={(part) => set(waits.map((one, place) => (place === i ? { ...one, ...part } : one)))}
               move={(to) => set(waits.map((one, place) => { const { phase: _, ...rest } = one; return place === i ? { ...rest, ...to } : one; }))}
               remove={() => { set(waits.filter((_, place) => place !== i)); focusOn(id); }} />
@@ -202,7 +205,7 @@ function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; project
           <SearchRows title="Task to wait for" placeholder="Search the open tasks" empty="No open task fits. Try fewer words." groups={(query) => rowsOf(query, projects, near)} onPick={({ to }) => {
             row.current = `${id}-${waits.length}`;
             choose(false);
-            set([...waits, { on: to!, ...stepFrom(steps[at]![0]), until: endOf(all.find((one) => one.id === to)), why: "" }]);
+            set([...waits, { on: to!, ...stepFrom(steps[at]!.value), until: endOf(all.find((one) => one.id === to)), why: "" }]);
           }} />
         )}
       </SearchMenu>
@@ -224,7 +227,7 @@ function Form({ task, all, projects }: { task: Task; all: TaskSummary[]; project
 }
 
 function One({ id, wait, other, first, project, steps, set, move, remove }: {
-  id: string; wait: Listed; other: TaskSummary | undefined; first: string | undefined; project: Project | undefined; steps: [value: string, name: string][];
+  id: string; wait: Listed; other: TaskSummary | undefined; first: string | undefined; project: Project | undefined; steps: { value: string; name: string }[];
   set: (part: Partial<Listed>) => void; move: (to: ReturnType<typeof stepFrom>) => void; remove: () => void;
 }) {
   return (
@@ -236,7 +239,7 @@ function One({ id, wait, other, first, project, steps, set, move, remove }: {
       {other?.stage === "dropped" && <p className="note"><b>This task was dropped.</b> Whatever waits for it waits in vain.</p>}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 @lg:grid-cols-2">
         <Field label="What waits">
-          {({ id }) => <OneOf id={id} label="What waits" options={steps.map(([value, name]) => ({ value, name }))} value={stepValue(wait)} onChange={(value) => move(stepFrom(value))} />}
+          {({ id }) => <OneOf id={id} label="What waits" options={steps} value={stepValue(wait)} onChange={(value) => move(stepFrom(value))} />}
         </Field>
         <Field label="Until">
           {({ id }) => (

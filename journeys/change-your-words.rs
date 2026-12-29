@@ -683,6 +683,7 @@ async fn other_words_for_a_note_count_under_the_approval_of_now() -> Result<()> 
         left_out: None,
         starts: None,
         drafts: None,
+        optional: &[],
         rollouts: &[],
     };
     done(store.approve(tap(), &on.task, again).await?);

@@ -788,8 +788,8 @@ fn a_task_that_the_owner_writes_beside_a_thread_says_where_it_came_from() {
     let tasks = format!("/api/projects/{project}/tasks");
     let task = |title: &str| {
         json!({
-            "title": title, "outcome": "It is fast.", "workflow": BUILD_A_CHANGE,
-            "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": "# Cache it",
+            "title": title, "outcome": "It is fast.", "workflow": SMALL_CHANGE,
+            "fingerprint": orchard.fingerprint(SMALL_CHANGE), "design": "# Cache it",
             "thread": thread["id"], "requestId": title.replace(' ', "-"),
         })
     };
@@ -1028,7 +1028,7 @@ fn a_lead_makes_a_task_of_a_thread_that_the_owner_handed_over() {
     let list = |message: Option<i64>, thread: &str| {
         let mut list = json!({ "why": "It is slow.", "tasks": [{
             "key": "cache", "title": "Cache the export", "outcome": "It is fast.",
-            "workflow": BUILD_A_CHANGE, "waits": [], "thread": thread,
+            "workflow": SMALL_CHANGE, "waits": [], "thread": thread,
             "design": { "text": "# Cache it", "accept": false },
         }] });
         if let Some(message) = message {

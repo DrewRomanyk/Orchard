@@ -1,9 +1,10 @@
-import type { ArtifactSummary, InboxItem, Phase, Project, Task, TaskArtifact, Workflow } from "../api/types.ts";
+import type { ArtifactSummary, Designing, InboxItem, Optional, Phase, Project, Task, TaskArtifact, Workflow } from "../api/types.ts";
 import type { LastRun } from "../talk/models.ts";
 import { counts, outside } from "./points.ts";
+import { nameOf as nameOfText } from "./design.ts";
 import { tabOf } from "./tabs.ts";
-import { isLast, wayOf, type WayStep } from "./way.ts";
-import { currentTry, isRunning } from "./words.ts";
+import { isLast, isText, wayOf, type WayStep } from "./way.ts";
+import { count, currentTry, isRunning, UNNAMED } from "./words.ts";
 
 /** One step in a phase of the timeline. What a workflow calls a phase, one run of an agent with its result, is a step here. */
 export interface PhaseStep {
@@ -64,8 +65,6 @@ function byPhase<Step extends { partOf?: string }>(steps: Step[]): Step[][] {
   return groups;
 }
 
-/** What a phase of a flat list is called. */
-const UNNAMED = "Build";
 const nameOf = (task: Task, group: Phase[]): string => group[0]!.partOf ?? (task.review ? "Review" : UNNAMED);
 
 /** The steps of its phase that this step shares an agent with, and so a thread. Alone, if it has an agent of its own. */
@@ -91,27 +90,37 @@ export function threadName(task: Task, phase: Phase): string {
 
 type FlowStep = Workflow["phases"][number];
 
-/** The phases that a task of this workflow will have, each with its steps, and whether a new agent begins there. */
-export const phasesOfFlow = ({ phases }: Workflow): { word: string; steps: { step: FlowStep; begins: boolean }[] }[] =>
+/**
+ * The phases that a task of this workflow will have, each with its steps, and whether a new agent begins there. What is `off`
+ * until the owner switches it on says so itself, a phase for all of its steps.
+ */
+export const phasesOfFlow = ({ phases, optional = [] }: Workflow): { word: string; off?: Optional | undefined; steps: { step: FlowStep; begins: boolean; off?: Optional | undefined }[] }[] =>
   byPhase(phases).map((steps) => {
     const first = steps.find(({ sharesAgent }) => sharesAgent);
-    return { word: steps[0]!.partOf ?? UNNAMED, steps: steps.map((step) => ({ step, begins: !step.sharesAgent || step === first })) };
+    const off = (part: Optional["part"], name: string | undefined) => optional.find((one) => one.part === part && one.name === name);
+    return {
+      word: steps[0]!.partOf ?? UNNAMED, off: off("phase", steps[0]!.partOf),
+      steps: steps.map((step) => ({ step, begins: !step.sharesAgent || step === first, off: off("step", step.name) })),
+    };
   });
 
 /** The same in one line, to compare workflows by. */
-export const phasesInShort = (flow: Workflow): string =>
-  phasesOfFlow(flow).map(({ word, steps }) => `${word} (${steps.map(({ step }) => step.name).join(", ")})`).join(", then ");
+export const phasesInShort = (flow: Workflow): string => {
+  const named = (name: string, off: Optional | undefined) => (off ? `optional ${name}` : name);
+  return phasesOfFlow(flow).map(({ word, off, steps }) => `${named(word, off)} (${steps.map((one) => named(one.step.name, one.off)).join(", ")})`).join(", then ");
+};
 
 /**
  * The phases that this task has, each with its steps. The workflow says which of them belong together, and a flat list is one
- * phase without a name. Working out a design comes before them, and a flag of the task after them.
+ * phase without a name. Its brief comes before them, and a flag of the task after them. Where an agent designs, the brief
+ * begins that phase.
  */
 export function phasesOf(task: Task, project: Project | undefined): TaskPhase[] {
-  const groups = byPhase(task.phaseDetails);
+  const groups = byPhase(task.phaseDetails.filter(({ designs }) => !designs));
   const steps = buildSteps(task, project);
   return [
-    // Nobody works out a design to review a change of somebody else.
-    ...(task.review ? [] : [{ key: "design", part: "design", word: "Design", steps: designSteps(task) } as const]),
+    // Nobody writes a brief to review a change of somebody else.
+    ...(task.review ? [] : task.designing ? [designPhase(task, task.designing)] : [{ key: "design", part: "design", word: "Brief", steps: designSteps(task) } as const]),
     ...groups.map((group, i): TaskPhase => {
       const talk = talkOf(task, group);
       return {
@@ -132,8 +141,42 @@ function designSteps({ design: { latest, publication, edit } }: Task): PhaseStep
   ];
 }
 
+/** What a phase with a design is called if its workflow does not say. */
+const DESIGN = "Design";
+
+function designPhase(task: Task, { brief, accepted, versions }: Designing): TaskPhase {
+  const all = task.phaseDetails.filter(({ designs }) => designs);
+  const way = wayOf(task, undefined);
+  const isOf = ({ id }: Phase) => way.find(({ key }) => key === `phase-${id}`)!.is;
+  const drafts = all.find(({ review }) => !review);
+  const written = versions.findLast(({ forBrief }) => forBrief);
+  const asked = drafts && accepted ? task.requests.filter((one) => one.phaseId === drafts.id && one.publication === accepted.number).length : 0;
+  const { publication, edit } = task.design;
+  const talk = talkOf(task, all);
+  // One agent asks and writes, in one step of the workflow. What it is at stands with whichever of the two that is.
+  const drafting = drafts && ([
+    { key: written ? "align" : `phase-${drafts.id}`, word: "Align", is: written && isOf(drafts) !== "left" ? "past" : isOf(drafts), ...(asked > 0 && { says: count(asked, "question") }), ...(!written && { phase: drafts }) },
+    { key: written ? `phase-${drafts.id}` : "written", word: "Design", is: !written ? "later" : isOf(drafts) === "left" ? "past" : isOf(drafts), ...(written && { says: nameOfText(task, written.revision), phase: drafts }) },
+  ] satisfies PhaseStep[]);
+  return {
+    key: "design", part: "design", word: all.find(({ partOf }) => partOf !== undefined)?.partOf ?? DESIGN, ...(talk && { talk }),
+    steps: [
+      { key: "brief", word: "Brief", is: publication || accepted?.revision === brief.number ? "past" : "now", says: `r${brief.number}` },
+      ...(drafting ?? []),
+      ...all.filter((phase) => phase !== drafts).map((phase): PhaseStep => {
+        // It can be about an older version than the newest one.
+        const read = phase.review ? versions.findLast((one) => one.forBrief && one.review && one.reviews.some(({ phaseId }) => phaseId === phase.id)) : undefined;
+        return { key: `phase-${phase.id}`, word: phase.name, is: isOf(phase), ...(read && !isRunning(phase) && { says: nameOfText(task, read.revision) }), phase };
+      }),
+      ...(publication ? [{ key: "approved", word: "Approved", is: "past", says: nameOfText(task, publication.revision) } as const] : []),
+      ...(!publication || edit ? [{ key: "design", word: publication ? "Your next yes" : "Your yes", is: edit ? "now" : way.find(({ key }) => key === "design")!.is } as const] : []),
+    ],
+  };
+}
+
 function buildSteps(task: Task, project: Project | undefined): PhaseStep[] {
-  const way = wayOf(task, project).filter(({ at }) => at !== "design");
+  const designs = (id: string) => task.phaseDetails.some((phase) => phase.id === id && phase.designs);
+  const way = wayOf(task, project).filter(({ at }) => (typeof at === "string" ? !isText(at) : !designs(at.phase)));
   return way.flatMap(({ at, key, word, is }): PhaseStep[] => {
     if (typeof at !== "string") {
       const phase = task.phaseDetails.find(({ id }) => id === at.phase)!;
@@ -188,6 +231,7 @@ function rolloutSteps(task: Task): PhaseStep[] {
 
 /** The step that something in the inbox is about. */
 export function asksAt(task: Task, { kind, phaseId, artifactId }: Pick<InboxItem, "kind" | "phaseId" | "artifactId">): string | undefined {
+  if (kind === "accept_brief") return "brief";
   if (kind === "approve_design") return "design";
   if (kind === "rollout") return "rollout";
   if (artifactId !== undefined) {

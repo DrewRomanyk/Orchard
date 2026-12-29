@@ -143,6 +143,7 @@ impl Desk {
             review: false,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &[],
         };
         let task = NewTask {
@@ -154,6 +155,8 @@ impl Desk {
             snapshot: "{}",
             phases: &PHASES.map(phase),
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         self.store.create_task(tap(), task, began).await
     }
@@ -187,6 +190,7 @@ impl Desk {
             left_out: None,
             starts: None,
             drafts,
+            optional: &[],
             rollouts: &[],
         };
         done(self.store.approve(tap(), task, shown).await?);
@@ -305,11 +309,7 @@ impl Desk {
         let phases = self.phases(task).await?;
         let view = self.store.task("home", task).await?.unwrap();
         let order = Order {
-            publication: view
-                .summary
-                .publication
-                .as_ref()
-                .map_or(0, |now| now.number),
+            publication: view.yes_for(position),
             pause: self.sees(task).await?,
             plan: self.plan(task).await?.version,
             ..order()

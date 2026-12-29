@@ -31,7 +31,7 @@ use super::{
     may_create::Drafts,
     merges::Attempt,
     newer::Together,
-    nothing_here, places, plans,
+    nothing_here, optional, places, plans,
     projects::{
         check_how_to_try, check_new, checked_identity, is_without_git, real_folder, repository_of,
         same_repository,
@@ -182,7 +182,14 @@ pub(super) fn refused(why: No) -> Refusal {
             "This work is merged, so the phases that it went on without cannot be brought back. \
              What is still to do needs another task.",
         ),
-        No::PhaseBlocked(Blocker::NotApproved) => (Problem::Blocked, "Approve the design first."),
+        No::PhaseBlocked(Blocker::NotApproved) => (
+            Problem::Blocked,
+            "What this phase works from is not approved yet. Approve that first.",
+        ),
+        No::NoDesign => (
+            Problem::Blocked,
+            "This is the brief. An agent designs in this task first, or you write the design yourself.",
+        ),
         No::PhaseBlocked(Blocker::PreviousPhase) => {
             (Problem::Blocked, "Accept the phase before this one first.")
         }
@@ -191,7 +198,7 @@ pub(super) fn refused(why: No) -> Refusal {
         }
         No::PhaseBlocked(Blocker::ReadAgain) => (
             Problem::Blocked,
-            "Another design that this one builds on has changed. Read this one again first.",
+            "Another brief that this one builds on has changed. Read this one again first.",
         ),
         No::Answer(why) => return not_answered(why),
         No::Handoff(why) => (Problem::Blocked, show::blocked(why)),
@@ -293,7 +300,7 @@ fn not_answered(why: Refused) -> Refusal {
     let (problem, words) = match why {
         Refused::Closed => (
             Problem::Outdated,
-            "This question is closed, because its design was approved again.",
+            "This question is closed, because its brief was approved again.",
         ),
         Refused::Answered => (Problem::Outdated, "This question is answered already."),
         Refused::Reworded => (
@@ -302,7 +309,7 @@ fn not_answered(why: Refused) -> Refusal {
         ),
         Refused::DesignChanged => (
             Problem::Outdated,
-            "The design was approved again since this was asked. Read the question again.",
+            "The brief was approved again since this was asked. Read the question again.",
         ),
         Refused::NotOffered => (
             Problem::Invalid,
@@ -336,7 +343,7 @@ pub(super) fn pause_shown(pause: Option<i64>, pace: Option<i64>) -> PauseShown {
     }
 }
 
-fn starts_shown(shown: &StartsShown) -> store::StartsShown {
+pub(super) fn starts_shown(shown: &StartsShown) -> store::StartsShown {
     store::StartsShown {
         number: shown.number,
         holds: shown.holds,
@@ -374,6 +381,7 @@ pub(super) fn new_phase(step: &orchard_packs::Step) -> NewPhase<'_> {
         name: &step.name,
         part_of: step.phase.as_deref(),
         shares_agent: step.shares_agent(),
+        designs: step.is_design(),
         purpose: &step.purpose,
         proof: &step.proof,
         read_only: step.read_only,
@@ -2199,6 +2207,14 @@ impl OwnerDesk for Orchard {
         let flags = accept.flags.into_iter();
         let flags = flags.map(|one| (one.task_id, one.flag)).collect();
         let usual = accept.usual.map(|usual| usual.agent.map(asks::agent));
+        let lines = accept.optional.unwrap_or_default();
+        let chosen: BTreeMap<_, _> = (lines.iter())
+            .map(|line| (&*line.key, optional::chosen(line.chosen.clone())))
+            .collect();
+        if chosen.len() != lines.len() {
+            let why = "A task of the list is named twice.";
+            return Err(Refusal::new(Problem::Invalid, why));
+        }
         let screen = Accept {
             number: accept.proposal,
             leaves: &leaves,
@@ -2212,6 +2228,7 @@ impl OwnerDesk for Orchard {
             pause: accept.pause,
             tries: accept.tries.unwrap_or(0),
             drafts: drafts.as_ref().map(Drafts::right),
+            optional: &chosen,
         };
         let accepted = self.store.accept_proposal(tap, screen, &today);
         match accepted.await? {
@@ -2242,9 +2259,9 @@ impl OwnerDesk for Orchard {
     async fn add_task(&self, owner: &str, project: &str, new: NewTask) -> Reply<Task> {
         needs_words("The title", &new.title)?;
         needs_words("The outcome", &new.outcome)?;
-        needs_words("The design", &new.design)?;
+        needs_words("The brief", &new.design)?;
         fits("The title", new.title.trim(), LONGEST_TITLE)?;
-        fits("The design", &new.design, LONGEST_DESIGN)?;
+        fits("The brief", &new.design, LONGEST_DESIGN)?;
         let began = match (new.draft, &new.thread) {
             (None, None) => None,
             (Some(draft), None) => Some(Began::Draft(draft)),
@@ -2264,6 +2281,8 @@ impl OwnerDesk for Orchard {
             snapshot: "",
             phases: &[],
             initiative: new.initiative.as_deref(),
+            optional: &[],
+            advice: &[],
         };
         // Before the packs are read: whatever became of the workflow since, this tap made its task.
         if let Some(made) = self.store.made_task(tap, sent, began).await? {
@@ -2278,10 +2297,12 @@ impl OwnerDesk for Orchard {
         }
         let workflow = &kept.workflow;
         let phases: Vec<_> = (workflow.steps.iter()).map(new_phase).collect();
+        let parts = optional::parts(workflow);
         let task = store::NewTask {
             workflow: &workflow.name,
             snapshot: &kept.text,
             phases: &phases,
+            optional: &parts,
             ..sent
         };
         let _turn = self.owner_turn.lock().await;
@@ -2303,12 +2324,50 @@ impl OwnerDesk for Orchard {
     }
 
     async fn edit_design(&self, owner: &str, task: &str, new: NewRevision) -> Reply<Task> {
-        needs_words("The design", &new.text)?;
+        let is_design = new.is_design == Some(true);
+        let what = if is_design { "The design" } else { "The brief" };
+        needs_words(what, &new.text)?;
         let _turn = self.owner_turn.lock().await;
         let now = self.task_view(task).await?.text;
-        fits("The design", &new.text, most_for(&now))?;
+        fits(what, &new.text, most_for(&now))?;
         let tap = tap(owner, &new.request_id);
-        did(self.store.revise(tap, task, &new.text, new.after).await?)?;
+        let done = match is_design {
+            true => {
+                self.store
+                    .revise_design(tap, task, &new.text, new.after)
+                    .await?
+            }
+            false => self.store.revise(tap, task, &new.text, new.after).await?,
+        };
+        did(done)?;
+        self.changed();
+        self.full_task(task).await
+    }
+
+    async fn accept_brief(&self, owner: &str, task: &str, accept: AcceptBrief) -> Reply<Task> {
+        let tap = tap(owner, &accept.request_id);
+        let starts = accept.starts_itself.as_ref();
+        let asks = asks::asked(starts.and_then(|starts| starts.asks.as_ref()));
+        if let Some(starts) = starts {
+            self.can_ask_later(tap, &starts.account_id, &asks).await?;
+        }
+        let _turn = self.owner_turn.lock().await;
+        let (closes, stops) = (seen(accept.closes), workers(&accept.stops));
+        let phases = starts.map_or_else(Vec::new, |starts| workers(&starts.phases));
+        let shown = store::AcceptBrief {
+            revision: accept.revision,
+            newest: accept.newest,
+            accepted: accept.accepted,
+            plan: accept.plan,
+            closes: &closes,
+            stops: &stops,
+            undoes: &accept.undoes,
+            starts: self.with_the_yes(tap, starts, &phases, &asks).await?,
+        };
+        let done = did(self.store.accept_brief(tap, task, shown).await?)?;
+        let done = done.map(|published| published.fenced);
+        self.end_cut_off(done, "brief recorded", Why::NewBrief)
+            .await?;
         self.changed();
         self.full_task(task).await
     }
@@ -2326,24 +2385,9 @@ impl OwnerDesk for Orchard {
         // This asks GitHub, so it comes before the turn.
         let (drafts, _turn) = (self.drafts_of(made, about, approval.drafts.as_ref())).await?;
         let closes = seen(approval.closes);
+        let chosen = optional::chosen(approval.optional.unwrap_or_default());
         let stops = workers(&approval.stops);
         let phases = starts.map_or_else(Vec::new, |starts| workers(&starts.phases));
-        let starts = match starts {
-            Some(starts) => {
-                let (account, who) = (&starts.account_id, &starts.signed_in);
-                let by_itself = ByItself {
-                    phases: &phases,
-                    before: starts_shown(&starts.before),
-                    pause: pause_shown(starts.pause, starts.pace),
-                    keep: starts.keep == Some(true),
-                    starts_from: &starts.starts_from,
-                    tries: starts.tries.unwrap_or(0),
-                    ..self.by_itself(tap, account, who, &asks).await?
-                };
-                Some(by_itself)
-            }
-            None => None,
-        };
         let read = approval.rollouts.as_deref().unwrap_or_default();
         let rights = self.rights(tap, task, approval.revision, read).await?;
         let shown = Approve {
@@ -2355,8 +2399,9 @@ impl OwnerDesk for Orchard {
             stops: &stops,
             outdates: &approval.outdates,
             left_out: approval.left_out.as_deref(),
-            starts,
+            starts: self.with_the_yes(tap, starts, &phases, &asks).await?,
             drafts: drafts.as_ref().map(Drafts::right),
+            optional: &chosen,
             rollouts: &rights.given(),
         };
         let done = did(self.store.approve(tap, task, shown).await?)?;
@@ -3293,16 +3338,16 @@ mod tests {
     #[test]
     fn a_text_has_an_end_and_an_older_longer_one_can_still_be_corrected() {
         let long = "a".repeat(LONGEST_DESIGN);
-        assert!(fits("The design", &long, most_for("")).is_ok());
+        assert!(fits("The brief", &long, most_for("")).is_ok());
         let longer = format!("{long}bc");
-        let refusal = fits("The design", &longer, most_for(&long)).unwrap_err();
+        let refusal = fits("The brief", &longer, most_for(&long)).unwrap_err();
         assert_eq!(
             refusal.message,
-            "The design has 100002 characters. At most 100000 are possible."
+            "The brief has 100002 characters. At most 100000 are possible."
         );
         let older = format!("{long}bcd");
-        assert!(fits("The design", &longer, most_for(&older)).is_ok());
-        assert!(fits("The design", &older, most_for(&longer)).is_err());
+        assert!(fits("The brief", &longer, most_for(&older)).is_ok());
+        assert!(fits("The brief", &older, most_for(&longer)).is_err());
         // One sign, but two for a browser.
         assert!(fits("The title", "\u{1f600}", 1).is_err());
     }

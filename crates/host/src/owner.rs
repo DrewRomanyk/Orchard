@@ -460,6 +460,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             change_words_to_lead
         ),
         tap!("/api/tasks/{id}/design", edit_design),
+        tap!("/api/tasks/{id}/accept-brief", accept_brief),
         tap!("/api/tasks/{id}/approve", approve),
         tap!("/api/tasks/{id}/start-by-itself", start_by_itself),
         tap!("/api/tasks/{id}/ask-first", ask_first),

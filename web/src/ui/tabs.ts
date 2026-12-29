@@ -1,4 +1,5 @@
 import type { Task } from "../api/types.ts";
+import type { TextAt } from "./design.ts";
 
 // Which panels are open at the right of a page, as tabs. An address names the one that is seen, and the settings of this
 // browser keep the others. Nothing here starts or decides anything.
@@ -35,15 +36,15 @@ export function neighbour(open: string[], closed: string): string | undefined {
 export function tabOf(at: string): string {
   const [kind = "", ...of] = at.split(".");
   if (kind === "phase") return kind;
-  if (kind === "lead" || kind === "design") return [kind, of[0]].join(".");
+  if (kind === "lead" || kind === "brief" || kind === "design") return [kind, of[0]].join(".");
   return kind === "changes" || kind === "checks" || kind === "talk" ? [kind, of[0], of[1]].join(".") : at;
 }
 
 /** For the address of the panel with a pull request, a flag or whatever else is linked to a task. */
 export const artifactPanel = (taskId: string, id: string): string => `artifact.${taskId}.${id}`;
 
-/** The panel with a design to read, or with an older revision of it. */
-export const designPanel = ({ id }: Pick<Task, "id">, revision?: number): string => ["design", id, ...(revision === undefined ? [] : [revision])].join(".");
+/** The panel with a brief or a design to read, or with an older revision of it. A brief without a design keeps the address that it had. */
+export const designPanel = ({ id }: Pick<Task, "id">, at: TextAt, revision?: number): string => [at, id, ...(revision === undefined ? [] : [revision])].join(".");
 
 /** Reads "t12.a34" of such an address. The ID can have dots of its own. */
 export function readOf(of: string): [taskId: string, id: string] {

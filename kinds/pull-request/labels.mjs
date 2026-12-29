@@ -7,11 +7,15 @@ export const LABELS = `labels(first: 100) { totalCount nodes { name } }
 /** `Do-Not-Merge`, `do_not_merge` and `DoNotMerge` are the same words. */
 const words = (text) => text.replace(/['’]/g, "").replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 /** Only whole words that stand side by side, so `threshold` is no hold. */
-const says = (label, wanted) => ` ${words(label).join(" ")} `.includes(` ${wanted} `);
+const says = (label, wanted) => {
+  const all = words(wanted).join(" ");
+  return all ? ` ${words(label).join(" ")} `.includes(` ${all} `) : label.includes(wanted);
+};
 
 /** `on` is null if GitHub does not show every label. That is never a "no". */
 export function heldBy(pr, hidden, settings) {
-  const wanted = settings.hold_labels.split(",").map((one) => words(one).join(" ")).filter(Boolean);
+  // An entry can have no letter at all, such as a stop sign. A dash alone means none.
+  const wanted = settings.hold_labels.split(",").map((one) => one.trim()).filter((one) => one && one !== "-");
   const shown = (pr.labels?.nodes ?? []).filter(Boolean).map(({ name }) => name);
   const holds = shown.filter((name) => wanted.some((one) => says(name, one)));
   if (holds.length) {

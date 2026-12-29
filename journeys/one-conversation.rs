@@ -826,10 +826,18 @@ async fn a_review_shares_its_agent_with_nobody() -> Result<()> {
 async fn data_from_before_phases_keeps_an_agent_for_each_step() -> Result<()> {
     let hosts = Hosts::open().await?;
     let (_, next) = hosts.second().await?;
+    // SQLite takes away no column that a view or a trigger reads. The next Orchard makes all of them anew.
+    let readers: String = sqlx::query_scalar(
+        "SELECT group_concat('DROP '||type||' '||name||';', ' ') FROM sqlite_master
+        WHERE type IN ('view','trigger')",
+    )
+    .fetch_one(&hosts.raw)
+    .await?;
     let before = format!(
-        "DROP VIEW one_agent; ALTER TABLE phases DROP COLUMN shares_agent;
-        ALTER TABLE phases DROP COLUMN part_of; ALTER TABLE runs DROP COLUMN conversation_in;
-        ALTER TABLE runs DROP COLUMN read_step; PRAGMA user_version = {};",
+        "{readers} ALTER TABLE phases DROP COLUMN shares_agent;
+        ALTER TABLE phases DROP COLUMN designs; ALTER TABLE phases DROP COLUMN part_of;
+        ALTER TABLE runs DROP COLUMN conversation_in; ALTER TABLE runs DROP COLUMN read_step;
+        PRAGMA user_version = {};",
         orchard_store::VERSION - 1
     );
     sqlx::raw_sql(&before).execute(&hosts.raw).await?;

@@ -134,6 +134,37 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         vec![json(&task(design(), vec![], vec![])), json(&full)],
     );
     add("LeftOut", vec![json(&full.left_out)]);
+    let parts = all(OptionalPart::ALL, |part| {
+        json(&Optional {
+            part,
+            advice: None,
+            fixed: None,
+            ..optional()
+        })
+    });
+    add("Optional", [vec![json(&optional())], parts].concat());
+    add("OptionalAdvice", vec![json(&optional_advice())]);
+    let begun = Designing {
+        accepted: None,
+        design: None,
+        versions: vec![],
+        review_again: None,
+        ..designing()
+    };
+    add("Designing", vec![json(&designing()), json(&begun)]);
+    let mut versions = designing().versions;
+    versions[0].review = None;
+    add("DesignVersion", versions.iter().map(json).collect());
+    let review = design_review();
+    add("DesignReview", vec![json(&review)]);
+    add("DesignFinding", review.findings.iter().map(json).collect());
+    let answers = review.findings.iter().filter_map(|one| one.answer.as_ref());
+    add("FindingAnswer", answers.map(json).collect());
+    let alone = OffStep {
+        part_of: None,
+        ..off_step()
+    };
+    add("OffStep", vec![json(&off_step()), json(&alone)]);
     let free = NeedsPerson {
         here: None,
         above: None,
@@ -202,7 +233,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let starts = full.starts_itself.unwrap();
     let over = StartsItself {
         holds: false,
-        says: s("It does not start by itself any more, because its design changed."),
+        says: s("It does not start by itself any more, because its brief changed."),
         stuck: None,
         asks: None,
         ..full_task().starts_itself.unwrap()
@@ -512,7 +543,9 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "Pack",
         all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),
     );
-    add("Workflow", vec![json(&pack().workflows[0])]);
+    let mut plain = pack().workflows.remove(0);
+    (plain.optional, plain.brief_template) = (None, None);
+    add("Workflow", vec![json(&pack().workflows[0]), json(&plain)]);
     add("SkillText", vec![json(&skill_text())]);
     add("Bundles", vec![json(&bundles())]);
     add("Refused", bundles().refused.iter().map(json).collect());
@@ -1029,6 +1062,8 @@ fn the_host_reads_what_the_client_sends() {
             "StartReview" => reads::<StartReview>(name, &body, required),
             "NewRevision" => reads::<NewRevision>(name, &body, required),
             "Approval" => reads::<Approval>(name, &body, required),
+            "ChosenOptional" => reads::<ChosenOptional>(name, &body, required),
+            "LineOptional" => reads::<LineOptional>(name, &body, required),
             "LetMove" => reads::<LetMove>(name, &body, required),
             "ReadPlan" => reads::<ReadPlan>(name, &body, required),
             "MoveRollout" => reads::<MoveRollout>(name, &body, required),
@@ -1119,6 +1154,7 @@ fn the_host_reads_what_the_client_sends() {
             "FinishPullRequest" => reads::<FinishPullRequest>(name, &body, required),
             "LeavePullRequest" => reads::<LeavePullRequest>(name, &body, required),
             "BringKind" => reads::<BringKind>(name, &body, required),
+            "AcceptBrief" => reads::<AcceptBrief>(name, &body, required),
             "TakeOutKind" => reads::<TakeOutKind>(name, &body, required),
             "AgreeToKind" => reads::<AgreeToKind>(name, &body, required),
             "LookAtOverride" => reads::<LookAtOverride>(name, &body, required),

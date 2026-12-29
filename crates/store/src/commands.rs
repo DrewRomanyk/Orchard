@@ -54,6 +54,8 @@ pub enum Refusal {
     /// Reopen the phase first. Nobody would read this now.
     PhaseDone,
     PhaseBlocked(Blocker),
+    /// This revision is a brief, and an agent of this task designs first.
+    NoDesign,
     Answer(question::Refused),
     Handoff(handoff::Blocked),
     /// A check failed, is missing or still runs, and the owner did not accept that.

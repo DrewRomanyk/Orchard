@@ -79,6 +79,7 @@ fn the_packs_in_this_repository_load() {
         workflows,
         [
             "engineering/build-a-change",
+            "engineering/small-change",
             "engineering/fix-a-bug",
             "engineering/decide-a-design",
             "engineering/council-review"
@@ -490,6 +491,235 @@ fn a_phase_says_which_steps_its_agent_does() {
     assert_eq!(saved["workflow"]["phases"][1]["phase"], "Build");
     assert_eq!(saved["workflow"]["phases"][1]["ownAgent"], true);
     assert_eq!(saved["workflow"]["phases"][0].get("ownAgent"), None);
+    assert_eq!(serde_json::from_value::<Snapshot>(saved).unwrap(), snapshot);
+}
+
+#[test]
+fn a_workflow_can_begin_with_a_phase_that_designs() {
+    let step = |name: &str, more: Value| {
+        let mut step = json!({"name": name, "purpose": "Do it.", "readOnly": true, "skills": [],
+            "proof": "It is done."});
+        let more = more.as_object().unwrap().clone();
+        step.as_object_mut().unwrap().extend(more);
+        step
+    };
+    let phase = |name: &str, steps: Vec<Value>| json!({"name": name, "steps": steps});
+    let designs = |steps: Vec<Value>| json!({"name": "Design", "designs": true, "steps": steps});
+    let draft = || step("Draft", json!({}));
+    let review = || step("Read the design", json!({"review": true}));
+    let write = || step("Write", json!({"readOnly": false}));
+
+    for (phases, expected) in [
+        (
+            json!([phase("Build", vec![write()]), designs(vec![draft()])]),
+            "phase 2 has designs, so it has to be the first one",
+        ),
+        (
+            json!([designs(vec![draft()])]),
+            "so it needs a phase after it",
+        ),
+        (
+            json!([
+                designs(vec![draft()]),
+                {"name": "Build", "optional": "If it is large.", "steps": [write()]}
+            ]),
+            "that the design is for and that is not optional",
+        ),
+        (
+            json!([
+                designs(vec![draft(), step("Look", json!({"readOnly": false}))]),
+                phase("Build", vec![write()])
+            ]),
+            "so each of its steps has to be readOnly",
+        ),
+        (
+            json!([designs(vec![review()]), phase("Build", vec![write()])]),
+            "so its first step writes the design",
+        ),
+        (
+            json!([
+                step("Draft", json!({"designs": true})),
+                step("Write", json!({"readOnly": false}))
+            ]),
+            "unknown field",
+        ),
+        // The review of the design says nothing about work that comes later.
+        (
+            json!([
+                designs(vec![draft(), review()]),
+                phase("Look", vec![step("Look", json!({}))]),
+                phase("Check", vec![step("Check", json!({"review": true}))])
+            ]),
+            "needs a readOnly step after one that may change files",
+        ),
+        (
+            json!([
+                designs(vec![draft(), review()]),
+                phase(
+                    "Build",
+                    vec![step(
+                        "Write",
+                        json!({"readOnly": false, "accept": {"decides": "lead",
+                            "needs": ["independent_review"]}})
+                    )]
+                )
+            ]),
+            "nothing after the last change has review",
+        ),
+    ] {
+        let why = refusal(expected, |pack| {
+            change(pack, RECIPE, &json!({"phases": phases}));
+        });
+        assert!(why.contains(expected), "{expected}: {why}");
+    }
+
+    let folder = example();
+    let pack = folder.path().join("pack");
+    let brief = pack.join("workflows/describe-a-release/brief.md");
+    let refused = |expected: &str| {
+        let why = Pack::load(&pack).unwrap_err().to_string();
+        assert!(why.contains(expected), "{expected}: {why}");
+    };
+    fs::write(&brief, "## Outcome\n\nWhat somebody wants.\n").unwrap();
+    refused("brief.md");
+    let phases = json!([
+        designs(vec![draft(), review()]),
+        phase("Build", vec![write()])
+    ]);
+    change(&pack, RECIPE, &json!({"phases": phases}));
+    fs::write(&brief, "## Scope\n").unwrap();
+    refused("needs a section \"## Outcome\"");
+    fs::remove_file(&brief).unwrap();
+    refused("brief.md");
+    fs::write(&brief, "## Outcome\n\nWhat somebody wants.\n").unwrap();
+
+    let loaded = Pack::load(&pack).unwrap();
+    let snapshot = loaded.snapshot("example/describe-a-release").unwrap();
+    let template = snapshot.workflow.brief_template.as_deref();
+    assert_eq!(template, Some("## Outcome\n\nWhat somebody wants.\n"));
+    let steps = snapshot.workflow.steps.iter();
+    let steps: Vec<_> = steps
+        .map(|step| (step.is_design(), step.is_review()))
+        .collect();
+    assert_eq!(steps, [(true, false), (true, true), (false, false)]);
+    let saved = serde_json::to_value(&snapshot).unwrap();
+    assert_eq!(saved["workflow"]["phases"][0]["designs"], true);
+    assert_eq!(saved["workflow"]["phases"][2].get("designs"), None);
+    assert_eq!(serde_json::from_value::<Snapshot>(saved).unwrap(), snapshot);
+}
+
+#[test]
+fn a_workflow_says_what_is_optional_and_when_it_is_worth_having() {
+    let step = |name: &str, more: Value| {
+        let mut step = json!({"name": name, "purpose": "Do it.", "readOnly": true, "skills": [],
+            "proof": "It is done."});
+        let more = more.as_object().unwrap().clone();
+        step.as_object_mut().unwrap().extend(more);
+        step
+    };
+    let when = "When it is live.";
+    let write = || step("Write", json!({"readOnly": false}));
+    let fix = || step("Fix", json!({"readOnly": false, "optional": when}));
+    let plain = |name: &str| step(name, json!({}));
+    let optional = |name: &str| step(name, json!({"optional": when}));
+    let asks = json!({"decides": "lead", "needs": ["independent_review"]});
+    let phase = |name: &str, steps: Vec<Value>| json!({"name": name, "steps": steps});
+    let perhaps =
+        |name: &str, steps: Vec<Value>| json!({"name": name, "optional": when, "steps": steps});
+    let long = "a".repeat(201);
+
+    for (phases, expected) in [
+        (
+            json!([write(), step("B", json!({"optional": long}))]),
+            "optional of phase 2",
+        ),
+        (
+            json!([
+                phase("A", vec![write()]),
+                json!({"name": "B", "optional": " ", "steps": [plain("B")]})
+            ]),
+            "optional of phase 2",
+        ),
+        (
+            json!([phase(
+                "A",
+                vec![write(), step("B", json!({"optional": "a\nb"}))]
+            )]),
+            "optional of step 2 of phase 1",
+        ),
+        (
+            json!([optional("A"), step("Fix", json!({"optional": when}))]),
+            "nothing to do",
+        ),
+        (
+            json!([perhaps("A", vec![write()]), perhaps("B", vec![plain("B")])]),
+            "nothing to do",
+        ),
+        (
+            json!([phase("A", vec![write()]), phase("B", vec![optional("B")])]),
+            "phase 2 has only optional steps",
+        ),
+        // The owner could switch off what these need.
+        (
+            json!([plain("A"), fix(), step("B", json!({"review": true}))]),
+            "nothing to review",
+        ),
+        (
+            json!([
+                phase("A", vec![plain("A")]),
+                perhaps("B", vec![write()]),
+                phase("C", vec![step("C", json!({"review": true}))])
+            ]),
+            "nothing to review",
+        ),
+        (
+            json!([
+                write(),
+                step("B", json!({"review": true, "optional": when})),
+                step("C", json!({"accept": asks}))
+            ]),
+            "accept of phase 3 needs independent_review, but the review is optional",
+        ),
+    ] {
+        let why = refusal(expected, |pack| {
+            change(pack, RECIPE, &json!({"phases": phases}));
+        });
+        assert!(why.contains(expected), "{expected}: {why}");
+    }
+
+    let folder = example();
+    let pack = folder.path().join("pack");
+    let phases = json!([
+        phase("Build", vec![optional("Look first"), write(), fix()]),
+        perhaps(
+            "Watch",
+            vec![
+                step("Undo", json!({"readOnly": false})),
+                step("Review", json!({"review": true, "accept": asks})),
+                step("Read the logs", json!({"accept": asks, "optional": when})),
+            ]
+        ),
+    ]);
+    change(&pack, RECIPE, &json!({"phases": phases}));
+    let loaded = Pack::load(&pack).unwrap();
+    let snapshot = loaded.snapshot("example/describe-a-release").unwrap();
+    let said: Vec<_> = (snapshot.workflow.steps.iter())
+        .map(|step| (step.optional.is_some(), step.phase_optional.is_some()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (true, false),
+            (false, false),
+            (true, false),
+            (false, true),
+            (false, true),
+            (true, true)
+        ]
+    );
+    let saved = serde_json::to_value(&snapshot).unwrap();
+    assert_eq!(saved["workflow"]["phases"][3]["phaseOptional"], when);
+    assert_eq!(saved["workflow"]["phases"][1].get("optional"), None);
     assert_eq!(serde_json::from_value::<Snapshot>(saved).unwrap(), snapshot);
 }
 

@@ -241,7 +241,7 @@ test("what waits for a review waits until it is accepted, because nobody merges 
   // What can be said more of it is no more than that.
   const until = (await more(page, "Change what it waits for…")).getByLabel("Until");
   await until.click();
-  await expect(page.getByRole("menuitemradio")).toHaveText(["Its design is approved", "It is accepted"]);
+  await expect(page.getByRole("menuitemradio")).toHaveText(["It is approved", "It is accepted"]);
 });
 
 test("the owner's own branch runs the checks at once, and what cannot be read says why", async ({ page, orchard }) => {

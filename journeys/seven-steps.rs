@@ -1702,7 +1702,7 @@ fn has_a_lead(place: &Place) -> (Orchard, String) {
 fn lets_the_lead_accept(place: &Place) -> (Orchard, String, String) {
     let (orchard, project) = has_a_lead(place);
     let task = orchard.add_task(&project, "Quiet at night");
-    let set = accepts(&orchard, BUILD_A_CHANGE, &["Implement"]);
+    let set = accepts(&orchard, SMALL_CHANGE, &["Implement"]);
     let said = orchard.tap(&format!("/api/projects/{project}/accepts"), &set);
     assert_eq!(said["onlyByTap"], Value::Null, "{said:#}");
     (orchard, project, task)
@@ -1824,7 +1824,7 @@ fn without_a_choice_every_result_goes_to_the_owner() {
     assert_eq!(mine, [(&json!("result"), &json!("needs_you"))]);
 
     // Orchard hands the next result to the Lead, so it has passed over this one by then.
-    let set = accepts(&orchard, BUILD_A_CHANGE, &["Implement"]);
+    let set = accepts(&orchard, SMALL_CHANGE, &["Implement"]);
     orchard.tap(&path, &set);
     let second = orchard.add_task(&project, "Quiet at noon");
     orchard.start_phase(&second, "Implement");
@@ -2159,7 +2159,7 @@ fn a_reviewed_result_is_the_leads_until_the_owner_takes_that_back() {
     place.script("verify", HOLDS);
     let (orchard, project) = has_a_lead(&place);
     let path = format!("/api/projects/{project}/accepts");
-    let set = accepts(&orchard, BUILD_A_CHANGE, &["Implement", "Review"]);
+    let set = accepts(&orchard, SMALL_CHANGE, &["Implement", "Review"]);
     orchard.tap(&path, &set);
     let verify = |orchard: &Orchard, task: &str| {
         orchard.start_phase(task, "Verify");
@@ -2243,7 +2243,7 @@ fn a_review_with_findings_or_of_an_older_commit_is_the_owners() {
     let found = "call get_brief {}\ncall finish_phase {\"summary\": \"It rings\", \
                  \"gaps\": [\"It rings at six\"], \"review\": \"findings\"}\nfinish\n";
     place.script("review", found);
-    let set = accepts(&orchard, BUILD_A_CHANGE, &["Implement", "Review"]);
+    let set = accepts(&orchard, SMALL_CHANGE, &["Implement", "Review"]);
     orchard.tap(&format!("/api/projects/{project}/accepts"), &set);
     let task = orchard.add_task(&project, "Quiet at night");
     let start = |name: &str| match phase(&orchard.task(&task), name)["run"].is_null() {
@@ -2361,7 +2361,7 @@ fn only_the_newest_check_and_review_of_a_commit_count() {
     let checks = json!([{ "name": "Has a README", "command": ["test", "-s", "README.md"] }]);
     let project = orchard.add_project_with(&place, &checks);
     orchard.add_lead(&project);
-    let set = accepts(&orchard, BUILD_A_CHANGE, &["Implement", "Review"]);
+    let set = accepts(&orchard, SMALL_CHANGE, &["Implement", "Review"]);
     orchard.tap(&format!("/api/projects/{project}/accepts"), &set);
     let task = orchard.add_task(&project, "Quiet at night");
     let again = || {

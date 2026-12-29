@@ -94,6 +94,7 @@ impl Host {
             review: false,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &[],
         };
         let task = NewTask {
@@ -105,6 +106,8 @@ impl Host {
             snapshot: "{}",
             phases: &[only],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         let task = done(self.create_task(tap(3), task, None).await?);
         let approve = Approve {
@@ -118,6 +121,7 @@ impl Host {
             left_out: None,
             starts: None,
             drafts: None,
+            optional: &[],
             rollouts: &[],
         };
         done(self.approve(tap(4), &task, approve).await?);

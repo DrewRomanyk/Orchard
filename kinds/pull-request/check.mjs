@@ -167,7 +167,8 @@ const FAULTS = [
   ["hold.json", "act.mjs", "if (on === null) no(", "if (false) no("],
   ["hold.json", "labels.mjs", '!hidden.has("labels") && pr.labels && shown.length === pr.labels.totalCount', "true"],
   ["hold.json", "labels.mjs", " && shown.length === pr.labels.totalCount", ""],
-  ["hold.json", "labels.mjs", "` ${words(label).join(\" \")} `.includes(` ${wanted} `)", 'words(label).join(" ").includes(wanted)'],
+  ["hold.json", "labels.mjs", "` ${words(label).join(\" \")} `.includes(` ${all} `)", 'words(label).join(" ").includes(all)'],
+  ["hold.json", "labels.mjs", "label.includes(wanted)", "false"],
   ["hold.json", "labels.mjs", "findLast", "find"],
   ["merge-queue.json", "act.mjs", ".mergeQueueEntry.position}.`, version, asked: true }", ".mergeQueueEntry.position}.`, version }"],
 ];

@@ -594,6 +594,58 @@ async fn checks_and_reviews_in_orchard_count_for_exactly_the_commit_that_it_sent
     Ok(())
 }
 
+/// The newest review alone says nothing about the others, and an approval elsewhere stands in for none.
+#[tokio::test]
+async fn every_review_that_the_workflow_asks_for_has_to_end_with_clear() -> Result<()> {
+    let change = Change::open().await?;
+    change.sent("one").await?;
+    let last = "(SELECT max(position) FROM phases)";
+    let both = format!("UPDATE phases SET review=1 WHERE position IN (1,{last})");
+    change.sql(&both).await?;
+    let word = async |place: &str, word: &str| {
+        let sql = format!(
+            "UPDATE results SET review={word} WHERE phase=(SELECT id FROM phases WHERE position={place})"
+        );
+        change.sql(&sql).await
+    };
+    for (first, second, why, when) in [
+        ("NULL", "NULL", Merging::Unreviewed, "none has ended"),
+        (
+            "NULL",
+            "'clear'",
+            Merging::Unreviewed,
+            "only the newest one",
+        ),
+        ("'clear'", "NULL", Merging::Unreviewed, "only the first one"),
+        (
+            "'findings'",
+            "'clear'",
+            Merging::Unreviewed,
+            "accepted all the same",
+        ),
+    ] {
+        word("1", first).await?;
+        word(last, second).await?;
+        change.rests_as(why, when).await?;
+    }
+    word("1", "'clear'").await?;
+    word(last, "'clear'").await?;
+    assert!(change.plan().await?.is_some(), "both are clear");
+    // It was about other files.
+    let of_last = format!("WHERE phase=(SELECT id FROM phases WHERE position={last})");
+    let files = format!("UPDATE results SET files='other' {of_last}");
+    change.sql(&files).await?;
+    change
+        .rests_as(Merging::Unreviewed, "of an earlier commit")
+        .await?;
+    // A step that the owner did not switch on asks for nothing.
+    let off = "INSERT INTO optional_parts(space,task,part,name)
+        SELECT space,task,'step',name FROM phases ORDER BY position DESC LIMIT 1";
+    change.sql(off).await?;
+    goes(change.by_rule().await?);
+    Ok(())
+}
+
 /// Its source has no checks, so those of Orchard count. If it has some, they do not replace them.
 #[tokio::test]
 async fn checks_of_orchard_replace_none_that_failed_elsewhere() -> Result<()> {

@@ -41,7 +41,7 @@ function Beside({ task, project, projectUnread, named }: { task: Task; project: 
   const address = (more = {}) => href(["tasks", task.id], { ...named, ...more });
   const view: TaskView = {
     task, project, projectUnread, accounts, beside: true,
-    design: (more = {}) => go(address({ show: "design", question: undefined, ...more })),
+    design: ({ at, rev, read } = {}) => go(address({ show: at ?? "design", question: undefined, rev, read })),
     // Whatever was decided, the list stays, and the panel says what came of it.
     open: () => focusOn("title-beside"),
   };

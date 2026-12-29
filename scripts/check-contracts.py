@@ -38,6 +38,7 @@ SIZED = {
     "refs": lambda size: [f"r{n}" for n in range(size)],
     "options": lambda size: [{"label": f"{n}", "consequence": "c"} for n in range(size)],
     "findings": lambda size: [{"weight": "small", "text": f"{n}", "evidence": "e"} for n in range(size)],
+    "answered": lambda size: [{"review": "r", "finding": 1, "became": "repaired", "why": f"{n}"} for n in range(size)],
     "questions": lambda size: [{"kind": "clarification", "goal": "g", "situation": "s", "ask": f"{n}",
                                 "blocking": True, "safeDefault": "d"} for n in range(size)],
     "number": lambda size: size,

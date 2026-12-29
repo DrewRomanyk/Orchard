@@ -85,7 +85,7 @@ test("an answer is refused when the design was approved elsewhere, and the refus
   const card = page.getByRole("article", { name: "How long should set-aside edits be kept?" });
   await card.getByRole("radio", { name: /For 30 days/ }).check();
   const [request, task] = orchard.mock.request("req-keep");
-  task.design.publication!.number = 2;
+  orchard.mock.approvedAgain(task);
   Object.assign(request, { state: "closed", closedBecause: "You approved r2 again." });
   await dock(page).getByRole("button", { name: "Answer and continue" }).click();
   await expect(page.getByRole("alert")).toContainText("This question already has an answer.");
@@ -189,8 +189,8 @@ test("take a question from the Lead, or hand one to a Lead that waits", async ({
 
 test("approve exactly the revision on screen after a protected edit", async ({ page, orchard }) => {
   await orchard.open();
-  await page.getByRole("link", { name: "Design: Replay an approval after a restart" }).click();
-  const design = page.getByRole("region", { name: "Design", exact: true });
+  await page.getByRole("link", { name: "Approval: Replay an approval after a restart" }).click();
+  const design = page.getByRole("region", { name: "Brief", exact: true });
   await expect(design).toContainText("A protected section changed: Acceptance.");
   await expect(design).toContainText("Also changed: Details.");
   await expect(design).toContainText("closes 1 open question about r3");
@@ -201,7 +201,7 @@ test("approve exactly the revision on screen after a protected edit", async ({ p
   await expect(standing(page)).toContainText("Ready to continue");
   await page.getByRole("region", { name: "Other questions" }).getByRole("link", { name: /Should the journey/ }).click();
   await expect(page.getByRole("article", { name: /Should the journey/ })).toContainText("Closed without an answer. You approved r4.");
-  await page.getByRole("link", { name: "Design", exact: true }).click();
+  await page.getByRole("link", { name: "Brief", exact: true }).click();
   await expect(design).toContainText("Approved r4");
   expect(orchard.sent()).toHaveLength(1);
   expect(orchard.sent()[0]!.body).toMatchObject({ revision: 4, publication: 1, closes: [{ id: "req-point", version: 1 }] });
@@ -222,8 +222,8 @@ test("a revision that arrives while you read never takes its place", async ({ pa
 
 test("edit a design, and see which work an approval would stop", async ({ page, orchard }) => {
   await orchard.open("tasks/t-pays?show=design");
-  await page.getByRole("button", { name: "Edit the design" }).click();
-  const text = page.getByRole("textbox", { name: "Design" });
+  await page.getByRole("button", { name: "Edit the brief" }).click();
+  const text = page.getByRole("textbox", { name: "Brief" });
   await text.fill((await text.inputValue()).replace("- Out: counting what was spent", "- Out: nothing"));
   orchard.mock.changed();
   await dock(page).getByRole("button", { name: "Save as a new revision" }).click();
@@ -246,11 +246,11 @@ test("a design that is too long says so before the tap", async ({ page, orchard 
   const { latest } = orchard.mock.task("t-pays").design;
   latest.text = "x".repeat(100_002);
   await orchard.open("tasks/t-pays?show=design");
-  await page.getByRole("button", { name: "Edit the design" }).click();
-  const text = page.getByRole("textbox", { name: "Design" });
+  await page.getByRole("button", { name: "Edit the brief" }).click();
+  const text = page.getByRole("textbox", { name: "Brief" });
   const save = dock(page).getByRole("button", { name: "Save as a new revision" });
   await text.fill("y".repeat(100_003));
-  await expect(save).toHaveAccessibleDescription(long("The design", 100_003, 100_002));
+  await expect(save).toHaveAccessibleDescription(long("The brief", 100_003, 100_002));
   await text.fill("y".repeat(100_002));
   await expect(save).not.toHaveAttribute("aria-disabled", "true");
   expect(orchard.sent()).toHaveLength(0);
@@ -265,7 +265,7 @@ test("start shows who pays first, sends one request, and can be stopped", async 
   await open.press("Escape");
   await expect(start).toContainText(/Codex chooses the model.*On your ChatGPT plan/);
   await start.getByText("What it gets").click();
-  await expect(start).toContainText("Design r1, approved");
+  await expect(start).toContainText("Brief r1, approved");
   await expect(start).toContainText("No network, and none of your other tools.");
   orchard.mock.slow = 300;
   await dock(page).getByRole("button", { name: "Start with Codex" }).dblclick();
@@ -407,9 +407,9 @@ test("ask for changes in one tap, and the worker goes on with the words", async 
 });
 
 test("a result for an earlier approval cannot be accepted", async ({ page, orchard }) => {
-  orchard.mock.task("t-late").design.publication!.number = 2;
+  orchard.mock.approvedAgain(orchard.mock.task("t-late"));
   await orchard.open("tasks/t-late");
-  await expect(result(page)).toContainText("Outdated. The design was approved again after this was made");
+  await expect(result(page)).toContainText("Outdated. The brief was approved again after this was made");
   await expect(page.getByRole("button", { name: /^Accept/ })).toHaveCount(0);
 });
 
@@ -657,7 +657,7 @@ test("the Lead can be watched, read and stopped", async ({ page, orchard }) => {
   expect(orchard.sent()[0]).toMatchObject({ path: "/api/projects/prj-orchard/lead/stop", body: { generation: 4 } });
 });
 
-test("the owner approves the first design of a new task", async ({ page, orchard }) => {
+test("the owner approves the first brief of a new task", async ({ page, orchard }) => {
   await orchard.open();
   await newTask(page, "prj-orchard", { title: "Count what a run costs", outcome: "You see the cost of a run.", workflow: "Build and review" });
   await (await startLater(page)).click();

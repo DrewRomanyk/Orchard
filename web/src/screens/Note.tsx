@@ -5,7 +5,7 @@ import { Act, Field, OldWords } from "../ui/parts.tsx";
 import { useOnlyWaits } from "../talk/Ways.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useWords } from "../ui/use.ts";
-import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
+import { designChanged, undecided, worker, workerChanged, yesFor } from "./facts.ts";
 import { Outdates } from "./Question.tsx";
 
 /** Whether a note from the owner still reaches a worker of this phase. */
@@ -14,9 +14,9 @@ export const takesNotes = (phase: Phase, task: Task) => task.stage !== "dropped"
 /** Of the words, wherever the owner writes them, and of the way that they chose for them. */
 export const noteKey = (phase: Phase) => `note ${phase.id}`;
 
-/** The words of a note, what a tap rests on, and the tap. It `reaches` nobody without an approved design. */
+/** The words of a note, what a tap rests on, and the tap. It `reaches` nobody without a yes of the owner. */
 export function useNote(phase: Phase, task: Task) {
-  const design = approved(task);
+  const design = yesFor(task, phase);
   const outdates = undecided(phase);
   const receiver = worker(phase);
   const key = noteKey(phase);

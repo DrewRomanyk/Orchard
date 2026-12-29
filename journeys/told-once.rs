@@ -101,6 +101,7 @@ impl Desk {
             review: false,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &[],
         };
         let task = NewTask {
@@ -112,6 +113,8 @@ impl Desk {
             snapshot: "{}",
             phases: &[phase("build", false), phase("review", true)],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         let task = done(one.create_task(tap(), task, None).await?);
         let shown = Approve {
@@ -125,6 +128,7 @@ impl Desk {
             left_out: None,
             starts: None,
             drafts: None,
+            optional: &[],
             rollouts: &[],
         };
         done(one.approve(tap(), &task, shown).await?);

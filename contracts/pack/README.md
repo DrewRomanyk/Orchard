@@ -14,7 +14,7 @@ example/
 
 **SKILL.md** starts with `name`, equal to its folder, and a quoted one-line `description`. It is the only file in its folder, because a worker receives this text and nothing beside it.
 
-**[workflow.json](workflow.schema.json)** has ordered `phases`, and each has a `name` and ordered `steps`. A design is approved before the first step starts.
+**[workflow.json](workflow.schema.json)** has ordered `phases`, and each has a `name` and ordered `steps`. A design is approved before the first step starts, except in a phase that designs.
 
 ```json
 "phases": [
@@ -28,6 +28,28 @@ example/
 
 **A phase has one agent and one conversation.** Its first step begins it, and the agent goes on with each further one. Here one agent does Implement and Repair, and another one does Verify. For another agent from some step on, begin a new phase. Each step still needs its own start and its own yes to the result. [Decision 003](../../docs/decisions/003-dispatch.md#the-same-agent-goes-on) says when Orchard begins a new agent anyway, for example because the owner chose another model.
 
+**A phase or a step can be optional.** Then `optional` says in one sentence when it is worth having:
+
+```json
+{ "name": "Rollout", "optional": "When members get the change behind a feature flag.", "steps": [
+  { "name": "Watch", "purpose": "…", "readOnly": true, "skills": [], "proof": "…" },
+  { "name": "Log check", "optional": "When a change can fail without anybody seeing it.", "purpose": "…", "readOnly": true, "skills": [], "proof": "…" }
+] }
+```
+
+It is off for every task until the owner switches it on in the approval of the design, and that sentence never does. [Decision 003](../../docs/decisions/003-dispatch.md#optional-phases-and-steps) has the rules. While it is off, no agent gets it and nothing waits for it. An optional step inside an optional phase needs both. So that every choice leaves work that makes sense, a workflow needs a phase that is not optional, each phase a step that is not, and a review a change before it that is on whenever the review is. `accept` cannot ask for a review that could be off.
+
+**The first phase can be the one in which an agent designs.** Then it has `"designs": true`:
+
+```json
+{ "name": "Design", "designs": true, "steps": [
+  { "name": "Draft", "purpose": "…", "readOnly": true, "skills": ["design"], "proof": "…" },
+  { "name": "Read the design", "purpose": "…", "readOnly": true, "skills": [], "proof": "…", "review": true }
+] }
+```
+
+It starts once the owner accepted the brief, and the next phase once they approved the design. [Decision 022](../../docs/decisions/022-design-phase.md) has the rules. Each of its steps only reads. None is optional or has `accept`, because only the owner's yes to a design ends the phase. Its first step writes the design, so a review can come after it, and that one reviews the design. For later phases it counts as no review of a change. A phase that is not optional has to follow, with a step that is not optional either, because a design alone is no finished work.
+
 What the names of a step's fields do not say:
 
 | Field | Meaning |
@@ -37,13 +59,15 @@ What the names of a step's fields do not say:
 | `readOnly` | True if the step reports findings and must not change files |
 | `skills` | Skills of this pack to read first |
 | `proof` | What must be shown before the step can end |
-| `earlierResults` | The earlier steps whose results the worker gets, of whatever phase. Left out, it gets all of them. `[]` gives it none. A step that goes on with the agent of its phase cannot leave out what this agent knows already. |
+| `earlierResults` | The earlier steps whose results the worker gets, of whatever phase. Left out, it gets all of them. `[]` gives it none. One that is off has none to give. A step that goes on with the agent of its phase cannot leave out what this agent knows already. |
 | `review` | This step is the [independent review](../../docs/decisions/012-who-decides.md#what-makes-a-review-independent) of what earlier ones changed. It always has an agent of its own, without `ownAgent`, and no step goes on from it. It has to be `readOnly` and come after one that may change files. Its result ends with [one word](../../docs/decisions/012-who-decides.md#the-word-of-a-review), `clear` or `findings`. |
 | `accept` | [Who should accept its result](#who-decides) |
 
 **A flat list still works.** Then `phases` holds the steps themselves, without `steps`, and each has an agent of its own. It means what it always meant, and a task keeps the same text. One file has one form.
 
 A workflow has at most 12 steps in all. No two have the same name, and no two phases. The tools of a worker and Orchard's own data call a step a phase, as in `finish_phase`, because that was its name before.
+
+**brief.md** is there exactly if a phase designs. The text of a new task starts from it, and `design.md` is then the form that the designing agent fills in. It needs only the heading `## Outcome`, and otherwise follows the same rules.
 
 **design.md** needs the headings `## Outcome`, `## Acceptance` and `## Scope`. It may add `## Money`, `## Permissions`, `## Personal data` and `## Release`. These seven are protected: the client says when an edit touches one. So each is written exactly like this, once, and whatever could hide or repeat one is refused: the same heading in another form, code blocks, HTML, a first line `---`, and text directly above a line of `-` or `=`. Other headings are allowed.
 

@@ -748,6 +748,7 @@ async fn a_deleted_project_leaves_nothing_and_takes_nothing_else_along() -> Resu
     let before = rows(&desk).await?;
     let task = desk.ready("Secret alarms").await?;
     desk.accept(&task, 0).await?;
+    done(desk.by_itself(&task, &[1]).await?);
     let asks = desk.ready("Secret question").await?;
     desk.ask(&asks).await?;
     let works = desk.ready("Secret work").await?;

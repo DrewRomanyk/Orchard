@@ -22,12 +22,12 @@ use orchard_core::{
     point::{Point, Source, Stage},
 };
 use orchard_store::{
-    About, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice, Completing, Decide,
-    Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown, LeadStarted, Linked,
-    LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView, NotNow,
-    OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving, Shown,
-    Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict,
-    Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
+    About, AcceptBrief, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice,
+    Completing, Decide, Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown,
+    LeadStarted, Linked, LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords,
+    NewsView, NotNow, OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report,
+    Rest, Saving, Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes,
+    UpstreamView, Verdict, Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
 };
 use sqlx::Result;
 use writers::writers;
@@ -191,6 +191,7 @@ async fn a_task_is_written_into_an_open_initiative_of_its_project_or_not_at_all(
     let phase = NewPhase {
         part_of: None,
         shares_agent: false,
+        designs: false,
         name: "Implement",
         purpose: "",
         proof: "",
@@ -207,6 +208,8 @@ async fn a_task_is_written_into_an_open_initiative_of_its_project_or_not_at_all(
         snapshot: "{}",
         phases: std::slice::from_ref(&phase),
         initiative,
+        optional: &[],
+        advice: &[],
     };
     let before = store.tasks("home").await?.len();
     for (initiative, why) in [
@@ -351,6 +354,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         left_out: None,
         starts: None,
         drafts: None,
+        optional: &[],
         rollouts: &[],
     };
     let approved = desk.store.approve(tap(), &task, approve).await?;
@@ -383,10 +387,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         assert_eq!(refused, Tapped::Refused(Refusal::Outdated), "{wrong:?}");
     }
     desk.take_up(&task).await?;
-    assert_eq!(
-        desk.news(&mut seen).await?,
-        ["The design of “A” is approved."]
-    );
+    assert_eq!(desk.news(&mut seen).await?, ["“A” is approved."]);
     let phases = desk.phases(&task).await?;
     assert_eq!((phases[0].1, phases[1].1), (Status::Done, Status::Stopped));
     desk.accept_all(&task).await?;
@@ -1125,6 +1126,7 @@ const STILL: &[(&str, &str)] = &[
     ("refresh_lead", "about the conversation with the Lead"),
     ("ask", "needs a worker that is not cut off"),
     ("attach", "needs a worker that is not cut off"),
+    ("write_design", "needs a worker that is not cut off"),
     ("finish_review", "needs a worker that is not cut off"),
     ("save", "needs a worker that is not cut off"),
     ("lease", "needs a worker that is not cut off"),
@@ -1405,6 +1407,20 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     check("send_back_and_go_on", said == Tapped::Refused(NO)).await?;
     let said = store.revise(tap(), &undecided, "Another", 1).await?;
     check("revise", said == Tapped::Refused(NO)).await?;
+    let said = store.revise_design(tap(), &undecided, "Another", 1).await?;
+    check("revise_design", said == Tapped::Refused(NO)).await?;
+    let brief = AcceptBrief {
+        revision: 1,
+        newest: 1,
+        accepted: 0,
+        plan: 0,
+        closes: &[],
+        stops: &[],
+        undoes: &[],
+        starts: None,
+    };
+    let said = store.accept_brief(tap(), &undecided, brief).await?;
+    check("accept_brief", said == Tapped::Refused(NO)).await?;
     let approve = Approve {
         revision: 1,
         newest: 1,
@@ -1416,6 +1432,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         left_out: None,
         starts: None,
         drafts: None,
+        optional: &[],
         rollouts: &[],
     };
     let said = store.approve(tap(), &undecided, approve).await?;
