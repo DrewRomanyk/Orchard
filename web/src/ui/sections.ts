@@ -9,7 +9,7 @@ const at = (x: number, y: number, what: string) => document.elementFromPoint(x, 
 /** Neither hidden, nor out of the window, nor behind something that came over the page. Some of it is enough, because it is often pushed over the edge. */
 const isSeen = (el: Element) => {
   const { x, y, width, height } = el.getBoundingClientRect();
-  return [1, height / 2, height - 1].some((down) => el.contains(document.elementFromPoint(x + width / 2, y + down)));
+  return [1, height - 1].some((down) => el.contains(document.elementFromPoint(x + width / 2, y + down)));
 };
 
 /**
