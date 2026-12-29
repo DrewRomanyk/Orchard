@@ -351,8 +351,14 @@ async fn in_orchard(
     let own = hold_on(tx, space, artifact).await?.is_some();
     let other = elsewhere(tx, space, artifact).await?;
     let (checked, opposed, by_owner, asked, awaited): (bool, bool, bool, bool, bool) = sqlx::query_as(
-        "WITH sent AS (SELECT DISTINCT s.task, s.line, s.files FROM sendings s
-                WHERE s.space=?1 AND s.commit_id=?2 AND ?2<>''),
+        &format!("WITH as_this AS (SELECT s.task, s.line, s.files, s.artifact IN {SAME} AS is_here
+                FROM sendings s WHERE s.space=?1 AND s.commit_id=?3 AND ?3<>''),
+            -- Two changes can have the same commit, and then only the one whose pull request this is counts.
+            sent AS (SELECT DISTINCT task, line, files FROM as_this WHERE is_here IS 1
+                OR NOT EXISTS (SELECT 1 FROM as_this WHERE is_here IS 1)
+                OR (SELECT count(DISTINCT line) FROM as_this)=1),
+            -- As long as nobody can tell which, a no of each of them counts and a yes of none.
+            unclear AS (SELECT 1 WHERE (SELECT count(DISTINCT line) FROM sent)>1),
             states AS (SELECT c.state FROM sent s JOIN phases p ON p.space=?1 AND p.line=s.line
                 JOIN check_states c ON c.space=?1 AND c.phase=p.id AND c.files=s.files),
             words AS (SELECT r.review AS word, r.decision,
@@ -369,12 +375,15 @@ async fn in_orchard(
                 AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=p.space AND x.phase=p.id)
                 AND NOT EXISTS (SELECT 1 FROM left_out_now o WHERE o.space=p.space
                     AND o.line=p.line AND o.position<p.position))
-        SELECT EXISTS (SELECT 1 FROM states) AND NOT EXISTS (SELECT 1 FROM states WHERE state<>'pass'),
+        SELECT EXISTS (SELECT 1 FROM states) AND NOT EXISTS (SELECT 1 FROM states WHERE state<>'pass')
+                AND NOT EXISTS (SELECT 1 FROM unclear),
             EXISTS (SELECT 1 FROM words WHERE word='findings' AND NOT by_owner OR decision='sent_back'),
-            EXISTS (SELECT 1 FROM words WHERE by_owner), EXISTS (SELECT 1 FROM asked),
-            EXISTS (SELECT 1 FROM asked WHERE NOT is_clear)",
+            EXISTS (SELECT 1 FROM words WHERE by_owner),
+            EXISTS (SELECT 1 FROM asked UNION ALL SELECT 1 FROM unclear),
+            EXISTS (SELECT 1 FROM asked WHERE NOT is_clear UNION ALL SELECT 1 FROM unclear)"),
     )
     .bind(space)
+    .bind(artifact)
     .bind(version)
     .fetch_one(tx)
     .await?;

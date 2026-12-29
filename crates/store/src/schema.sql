@@ -3341,12 +3341,23 @@ UNION SELECT t.space, t.task, b.id FROM linked_or_sent t
     JOIN artifacts a ON a.space = t.space AND a.id = t.artifact AND a.link IS NOT NULL
     JOIN artifacts b ON b.space = a.space AND lower(b.link) = lower(a.link);
 
--- The owner opened the work again, so their yes was to something else than what comes now.
+-- Of which changes an artifact is the pull request, also under another kind.
+CREATE VIEW IF NOT EXISTS changes_of_artifacts AS
+SELECT s.space, s.line, b.id AS artifact FROM sendings s
+JOIN artifacts a ON a.space = s.space AND a.id = s.artifact
+JOIN artifacts b ON b.space = a.space AND (b.id = a.id OR lower(b.link) = lower(a.link));
+
+-- The owner opened the work again, so their yes was to something else than what comes now. The pull
+-- request of another change is still what they saw.
 CREATE TRIGGER IF NOT EXISTS draft_yes_sent_back AFTER UPDATE OF decision, superseded ON results
 WHEN new.superseded > old.superseded OR new.decision = 'sent_back' BEGIN
     UPDATE draft_yeses SET ended = 'opened_again' WHERE space = new.space AND ended IS NULL AND artifact IN
         (SELECT t.artifact FROM artifacts_of_tasks t JOIN phases p ON p.space = t.space AND p.task = t.task
-            WHERE p.space = new.space AND p.id = new.phase);
+            WHERE p.space = new.space AND p.id = new.phase
+            AND (EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
+                    AND c.artifact = t.artifact AND c.line = p.line)
+                OR NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
+                    AND c.artifact = t.artifact AND c.line <> p.line)));
 END;
 
 CREATE TRIGGER IF NOT EXISTS draft_yes_new_design AFTER INSERT ON publications BEGIN
@@ -3357,7 +3368,14 @@ END;
 CREATE TRIGGER IF NOT EXISTS draft_yes_brought_back AFTER UPDATE OF taken_back ON left_out
 WHEN new.taken_back IS NOT NULL AND old.taken_back IS NULL BEGIN
     UPDATE draft_yeses SET ended = 'opened_again' WHERE space = new.space AND ended IS NULL AND artifact IN
-        (SELECT artifact FROM artifacts_of_tasks WHERE space = new.space AND task = new.task);
+        (SELECT t.artifact FROM artifacts_of_tasks t
+            JOIN results r ON r.space = t.space AND r.id = new.result
+            JOIN phases p ON p.space = r.space AND p.id = r.phase
+            WHERE t.space = new.space AND t.task = new.task
+            AND (EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
+                    AND c.artifact = t.artifact AND c.line = p.line)
+                OR NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
+                    AND c.artifact = t.artifact AND c.line <> p.line)));
 END;
 
 CREATE TRIGGER IF NOT EXISTS draft_yes_dropped AFTER INSERT ON drops BEGIN

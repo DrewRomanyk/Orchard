@@ -619,13 +619,15 @@ async fn why_owner(
     let reviews: Vec<(String, String, bool)> = sqlx::query_as(
         "SELECT r.phase, r.review, r.superseded=0 AND r.decision IS NOT 'sent_back'
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
-        WHERE r.space=? AND p.task=? AND p.designs=0 AND r.files=? AND r.publication=?
+        WHERE r.space=?1 AND p.task=?2 AND p.designs=0 AND r.files=?3 AND r.publication=?4
+        AND p.line=(SELECT o.line FROM phases o WHERE o.space=?1 AND o.id=?5)
         AND r.review IS NOT NULL ORDER BY r.rowid",
     )
     .bind(space)
     .bind(found.task())
     .bind(&found.files)
     .bind(found.publication)
+    .bind(&found.phase)
     .fetch_all(&mut *tx)
     .await?;
     let newest = reviews.iter().rfind(|(.., counts)| *counts);

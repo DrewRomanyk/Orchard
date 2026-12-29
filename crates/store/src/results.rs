@@ -844,7 +844,7 @@ impl Proposal {
             SELECT r.space, r.id, ?, ?, ?, ?, ?, ?, ?,
                 (SELECT json_group_array(json_array(id,review)) FROM (SELECT o.id, o.review
                     FROM results o JOIN phases q ON q.space=o.space AND q.id=o.phase
-                    WHERE o.space=r.space AND q.task=p.task AND q.designs=p.designs AND o.files=r.files
+                    WHERE o.space=r.space AND q.task=p.task AND q.designs=p.designs AND q.line IS p.line AND o.files=r.files
                     AND o.publication=r.publication AND o.review IS NOT NULL ORDER BY o.rowid))
             FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
             WHERE r.space=? AND r.id=?",

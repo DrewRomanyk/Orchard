@@ -914,6 +914,70 @@ async fn every_review_that_the_workflow_asks_for_has_to_end_with_clear() -> Resu
     Ok(())
 }
 
+/// Two changes of a task can have the same files and with them the same commit. Each pull request has the
+/// checks and reviews of its own change.
+#[tokio::test]
+async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<()> {
+    let mut change = Change::open().await?;
+    change.kind = silent();
+    change.sent("one").await?;
+    change.desk.another_change(&change.task).await?;
+    for position in 3..6 {
+        change.desk.accept(&change.task, position).await?;
+    }
+    let mut other = outside::letter("8", &change.task);
+    other.link = Some(OTHER);
+    let other = outside::link(&change.desk.store, "home", other)
+        .await?
+        .artifact;
+    change
+        .sql(
+            "UPDATE projects SET checks='[[\"test\",[\"true\"]]]';
+            INSERT INTO checks(space,project,files,name,state)
+                SELECT DISTINCT r.space,p.id,r.files,'test','pass' FROM results r, projects p;
+            CREATE TEMP TABLE second AS SELECT * FROM sendings;
+            UPDATE second SET id='s-2', number=8, branch='orchard/y', line=task||'-2',
+                result=(SELECT t.result FROM task_results t WHERE t.line=task||'-2');
+            INSERT INTO sendings SELECT * FROM second; DROP TABLE second;",
+        )
+        .await?;
+    let of_other = "(SELECT id FROM phases WHERE line LIKE '%-2')";
+    let says = async |word: &str, of: &str| {
+        // A reviewer said it, and the Lead accepted that.
+        let sql = format!(
+            "UPDATE phases SET review=1 WHERE id {of} AND position IN (3,6);
+            UPDATE results SET review={word} WHERE phase IN (SELECT id FROM phases WHERE id {of} AND review=1);
+            UPDATE result_decisions SET role='lead', permission='setting', setting=1, generation=1
+                WHERE result IN (SELECT id FROM results WHERE phase {of})"
+        );
+        change.sql(&sql).await
+    };
+    // Nobody can tell yet which of the two this pull request is of.
+    change.rests_as(Merging::Unchecked, "of one of two").await?;
+    says("'findings'", &format!("IN {of_other}")).await?;
+    change.rests_as(Merging::Opposed, "one has a no").await?;
+    let link = async |id: &str, artifact: &str| {
+        let sql = "UPDATE sendings SET artifact=? WHERE id=?";
+        sqlx::query(sql)
+            .bind(artifact)
+            .bind(id)
+            .execute(&change.desk.raw)
+            .await
+    };
+    link("s-2", &other).await?;
+    change.rests_as(Merging::Opposed, "still").await?;
+    link("s-1", &change.id).await?;
+    assert!(change.plan().await?.is_some(), "that no is about another");
+
+    // Nor does a yes to the other one count here.
+    says("'clear'", &format!("IN {of_other}")).await?;
+    says("NULL", &format!("NOT IN {of_other}")).await?;
+    change.rests_as(Merging::Unreviewed, "of another").await?;
+    says("'clear'", &format!("NOT IN {of_other}")).await?;
+    goes(change.by_rule().await?);
+    Ok(())
+}
+
 /// Its source has no checks, so those of Orchard count. If it has some, they do not replace them.
 #[tokio::test]
 async fn checks_of_orchard_replace_none_that_failed_elsewhere() -> Result<()> {

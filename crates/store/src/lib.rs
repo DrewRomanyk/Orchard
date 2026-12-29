@@ -783,7 +783,8 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     ];
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.
-    let tables: BTreeSet<_> = additions.iter().map(|(table, _, _)| *table).collect();
+    let mut tables: BTreeSet<_> = additions.iter().map(|(table, _, _)| *table).collect();
+    tables.insert("lines");
     let columns: Vec<(String, String)> = sqlx::query_as(
         "SELECT t.value, c.name FROM json_each(?) t CROSS JOIN pragma_table_info(t.value) c",
     )
@@ -818,29 +819,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                     tx.execute(old).await?;
                 }
             }
-            if column == "line" {
-                had_no_lines = true;
-                // They were about the whole task.
-                for old in [
-                    "DROP INDEX IF EXISTS sent_once",
-                    "DROP INDEX IF EXISTS one_wish",
-                    "DROP TRIGGER IF EXISTS drafts_accepted",
-                    "DROP TRIGGER IF EXISTS drafts_left_out",
-                    "DROP TRIGGER IF EXISTS drafts_insert",
-                    // This is no news of any task, and would put all of them on top of the list.
-                    "DROP TRIGGER IF EXISTS sendings_update",
-                    "DROP TRIGGER IF EXISTS create_wishes_update",
-                ] {
-                    tx.execute(old).await?;
-                }
-                // The one change that the task always had. `lines::fill` makes it.
-                let builds = match table {
-                    "phases" => "task IS NOT NULL AND designs=0",
-                    _ => "true",
-                };
-                let its = format!("UPDATE {table} SET line=task||'-1' WHERE {builds}");
-                tx.execute(&*its).await?;
-            }
+            had_no_lines |= column == "line";
             if column == "given" {
                 own_words::given_before(&mut tx, table).await?;
             }
@@ -860,6 +839,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 .await?;
             }
         }
+    }
+    // All of it at once, because data of another build can have some of this already.
+    had_no_lines |= !known.contains_key("lines");
+    if had_no_lines {
+        lines::from_before(&mut tx, |table| known.contains_key(table)).await?;
     }
     if version < CREATING {
         // An action of a kind can have the name of the right to open something.

@@ -1012,9 +1012,56 @@ impl Office {
         Ok(sent.id)
     }
 
-    async fn stands(&self, id: &str, stood: Stood, (as_sent, draft): (bool, bool)) -> Result<()> {
+    /// The first draft of this change, open at its place under this number with a branch and a commit of
+    /// its own.
+    async fn opens_as(&self, of: &ToCreate, files: &str, number: i64) -> Result<String> {
+        let store = &self.desk.store;
+        let new = NewSending {
+            branch: format!("orchard/{number}"),
+            commit: format!("sent-{number}"),
+            ..a_draft(&of.result, files, None)
+        };
+        let sent = store.send_by_rule("home", of, &new, (None, HOW), 5).await?;
+        let id = sent.expect("it goes").id;
+        assert_eq!(store.may_push("home", (&id, 1)).await?, Ok(()));
+        assert_eq!(store.may_ask("home", (&id, 1)).await?, Ok(()));
+        self.stands_as(&id, number, Stood::Open, (true, true))
+            .await?;
+        Ok(id)
+    }
+
+    /// Its artifact then, after the owner made it ready and said yes to that commit.
+    async fn has_a_yes(&self, task: &str, sent: &str, number: i64) -> Result<String> {
+        let (theirs, commit) = (number.to_string(), format!("sent-{number}"));
+        let link = format!("https://github.com/tide/timer/pull/{number}");
+        let found = FoundSending {
+            kind: KIND,
+            theirs: &theirs,
+            place: Some("tide/timer"),
+            title: "Alarms",
+            link: Some(&link),
+        };
+        let linked = self.desk.store.link_sending("home", sent, found, 5).await?;
+        assert_eq!(linked, LinkedSending::Linked);
+        let id = self.link_of(task).await?.artifact;
+        self.reads(&id, &link, &commit, Some(false)).await?;
+        done(self.says_yes(&id, &commit).await?);
+        Ok(id)
+    }
+
+    async fn stands(&self, id: &str, stood: Stood, how: (bool, bool)) -> Result<()> {
+        self.stands_as(id, 7, stood, how).await
+    }
+
+    async fn stands_as(
+        &self,
+        id: &str,
+        number: i64,
+        stood: Stood,
+        (as_sent, draft): (bool, bool),
+    ) -> Result<()> {
         let state = SendingState::Opened {
-            number: 7,
+            number,
             as_sent,
             draft,
             stood,
@@ -1058,13 +1105,14 @@ async fn each_change_of_a_task_is_opened_once_for_itself() -> Result<()> {
         let result = desk.propose_with(&handed, "one").await?;
         let of = office.due(&task).await?.expect("it is due");
         assert_eq!((&of.line, &of.result), (line, &result));
-        let new = a_draft(&result, "one", None);
-        let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
-        let sent = sent.await?.expect("it goes");
-        assert_eq!(&sent.line, line);
-        office.stands(&sent.id, Stood::Open, (true, true)).await?;
+        let sent = office.opens_as(&of, "one", 7 + position as i64).await?;
+        let its: String = sqlx::query_scalar("SELECT line FROM sendings WHERE id=?")
+            .bind(&sent)
+            .fetch_one(&desk.raw)
+            .await?;
+        assert_eq!(&its, line);
         assert_eq!(office.due(&task).await?, None, "not twice");
-        opened.push((sent.id, result));
+        opened.push((sent, result));
     }
     let stand_for = async || -> Result<Vec<String>> {
         sqlx::query_scalar("SELECT result FROM sendings WHERE later IS NULL ORDER BY line")
@@ -1742,6 +1790,49 @@ async fn opening_the_work_again_ends_the_yes_after_a_draft() -> Result<()> {
         office.reads(&id, ADDRESS, "sent", Some(false)).await?;
         done(office.says_yes(&id, "sent").await?);
         assert!(office.acts().await?.contains(&other), "{how}");
+    }
+    Ok(())
+}
+
+/// What the owner saw of another change of the task is still there, whatever becomes of this one.
+#[tokio::test]
+async fn opening_one_change_again_leaves_the_yes_to_another() -> Result<()> {
+    for how in ["sent back", "taken back", "brought back"] {
+        let (office, task, _) = with_a_rule().await?;
+        let (desk, store) = (&office.desk, &office.desk.store);
+        desk.another_change(&task).await?;
+        let handed = done(desk.start(&task, 3).await?);
+        store.lease(&handed.worker, order().policy).await?;
+        let result = desk.propose_with(&handed, "two").await?;
+        let of = office.due(&task).await?.expect("it is due");
+        let sent = office.opens_as(&of, "two", 8).await?;
+        done(desk.decide(store, tap(), &result).await?);
+        office.accepts_the_rest(&task, &[4, 5], "two").await?;
+        let other = office.has_a_yes(&task, &sent, 8).await?;
+
+        let first = office.hands_in(&task, "one").await?;
+        if how == "brought back" {
+            // Only what never left this computer can be.
+            office.accepts(&task, &first).await?;
+            let left = store.task("home", &task).await?.unwrap().left_out.unwrap();
+            done(store.bring_back(tap(), &task, &left.id).await?);
+        } else {
+            let of = office.due(&task).await?.expect("it is due");
+            let sent = office.opens_as(&of, "one", 7).await?;
+            office.has_a_yes(&task, &sent, 7).await?;
+            assert_eq!(office.acts().await?, [&*task, &*task]);
+            if how == "taken back" {
+                office.accepts(&task, &first).await?;
+                assert_eq!(office.acts().await?.len(), 2, "accepting ends nothing");
+                office.takes_back(&task, &first).await?;
+            } else {
+                office.send_back(&first, "one").await?;
+            }
+        }
+        assert_eq!(office.acts().await?, [&*task], "{how}");
+        let left = "SELECT artifact FROM draft_yeses WHERE ended IS NULL";
+        let left: Vec<String> = sqlx::query_scalar(left).fetch_all(&desk.raw).await?;
+        assert_eq!(left, [other], "{how}");
     }
     Ok(())
 }

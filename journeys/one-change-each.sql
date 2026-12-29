@@ -110,3 +110,20 @@ CREATE TRIGGER drafts_insert AFTER INSERT ON sendings WHEN new.by_design IS NOT 
         WHERE t.space = new.space AND t.task = new.task AND t.files = new.files), result)
     WHERE space = new.space AND id = new.id;
 END;
+
+DROP TRIGGER draft_yes_sent_back;
+CREATE TRIGGER draft_yes_sent_back AFTER UPDATE OF decision, superseded ON results
+WHEN new.superseded > old.superseded OR new.decision = 'sent_back' BEGIN
+    UPDATE draft_yeses SET ended = 'opened_again' WHERE space = new.space AND ended IS NULL AND artifact IN
+        (SELECT t.artifact FROM artifacts_of_tasks t JOIN phases p ON p.space = t.space AND p.task = t.task
+            WHERE p.space = new.space AND p.id = new.phase);
+END;
+
+DROP TRIGGER draft_yes_brought_back;
+CREATE TRIGGER draft_yes_brought_back AFTER UPDATE OF taken_back ON left_out
+WHEN new.taken_back IS NOT NULL AND old.taken_back IS NULL BEGIN
+    UPDATE draft_yeses SET ended = 'opened_again' WHERE space = new.space AND ended IS NULL AND artifact IN
+        (SELECT artifact FROM artifacts_of_tasks WHERE space = new.space AND task = new.task);
+END;
+
+DROP VIEW changes_of_artifacts;

@@ -614,6 +614,30 @@ async fn a_review_of_a_design_is_none_of_the_work() -> Result<()> {
     Ok(())
 }
 
+/// Two changes of one task can have the same files. What a review says is about its own change.
+#[tokio::test]
+async fn a_review_of_another_change_is_none_of_this_one() -> Result<()> {
+    let trial = Trial::open().await?;
+    let (task, result) = trial.built().await?;
+    trial.desk.another_change(&task).await?;
+    // Without the worker that such a review has.
+    let own = SqliteConnectOptions::new().filename(&trial.desk.file);
+    let mut own = own.foreign_keys(false).connect().await?;
+    let found = "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,review)
+        SELECT r.space,'of-the-other',p.id,1,1,r.files,r.publication,'','[]','findings'
+        FROM results r JOIN phases p ON p.space=r.space AND p.line=?1||'-2' AND p.review=1 WHERE r.id=?2";
+    let found = sqlx::query(found).bind(&task).bind(&result);
+    assert_eq!(found.execute(&mut own).await?.rows_affected(), 1);
+    let lead = trial.lead_with(&result).await?;
+    assert_eq!(trial.yes(&lead, &result).await?, LeadAnswer::Done);
+    let kept: String = sqlx::query_scalar("SELECT reviews FROM result_decisions WHERE result=?")
+        .bind(&result)
+        .fetch_one(&trial.desk.raw)
+        .await?;
+    assert_eq!(kept, "[]", "and nothing says that it was read for this");
+    Ok(())
+}
+
 /// A result with a failed check goes to its agent first. The Lead has nothing to say about it as long as a
 /// try is left.
 #[tokio::test]

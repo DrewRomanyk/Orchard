@@ -1152,10 +1152,11 @@ impl Store {
         }
         match wish {
             Some(id) => {
-                sqlx::query("UPDATE create_wishes SET problem=? WHERE space=? AND id=?")
+                sqlx::query("UPDATE create_wishes SET problem=? WHERE space=? AND id=? AND line=?")
                     .bind(problem)
                     .bind(space)
                     .bind(id)
+                    .bind(&of.line)
                     .execute(&mut *tx)
                     .await?;
             }

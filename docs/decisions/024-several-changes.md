@@ -9,6 +9,7 @@ The data calls a change of a task a *line*, because "change" there is already wh
 - **Each step that builds is of exactly one line,** and each pull request too. A step that designs is of none, because the design names the changes.
 - **What comes before and after a step is asked within its line:** where its work begins, what its result is built on, what a reopened result undoes, which step is the last one that changes files, and what the owner went on without.
 - **A line has one accepted result and one pull request that counts.** "Nothing twice" therefore counts for each line: one open sending, one open wish, and a no that holds for that line alone.
+- **Two lines can have the same files and the same commit.** What checks and reviews say counts for the pull request of their own line. As long as nobody can tell whose it is, a no of either counts and a yes of none.
 - **A task is accepted only if every line is.** Who may act for a task ends then, and not with the first one.
 - **Nothing in the data says "design", "change" or "rollout".** What the page counts comes from the lines.
 

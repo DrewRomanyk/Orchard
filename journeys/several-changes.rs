@@ -42,22 +42,27 @@ fn sending(result: &str, files: &str) -> NewSending {
 }
 
 /// The number before knew only tasks. This makes such data out of what a store of today wrote, with the
-/// indexes, views and triggers that knew nothing of a change.
-async fn without_lines(desk: &Desk) -> Result<()> {
+/// indexes, views and triggers that knew nothing of a change. Another build can have left some of it: then
+/// only these tables have no `line`, and the changes themselves are gone or not.
+async fn without_lines(desk: &Desk, missing: &[&str], no_changes: bool) -> Result<()> {
     let options = SqliteConnectOptions::new().filename(&desk.file);
     let options = options
         .foreign_keys(false)
         .pragma("legacy_alter_table", "ON");
     let mut one = options.connect().await?;
+    let columns = missing.iter();
+    let mut gone: String = columns
+        .map(|table| format!("ALTER TABLE {table} DROP COLUMN line;"))
+        .collect();
+    if no_changes {
+        gone += "DROP TABLE lines;";
+    }
     sqlx::raw_sql(&format!(
         "DROP TRIGGER a_step_builds_one_change; DROP TRIGGER a_pull_request_is_of_one_change;
         DROP TRIGGER a_wish_is_for_one_change; DROP TRIGGER a_step_stays_with_its_change;
         DROP TRIGGER a_pull_request_stays_with_its_change; DROP TRIGGER a_wish_stays_with_its_change;
         DROP TRIGGER a_change_stays_with_its_task; DROP TRIGGER a_change_goes_with_its_task;
-        DROP INDEX sendings_by_task; {}
-        ALTER TABLE phases DROP COLUMN line; ALTER TABLE sendings DROP COLUMN line;
-        ALTER TABLE create_wishes DROP COLUMN line; DROP TABLE lines;
-        PRAGMA user_version = {};",
+        DROP INDEX sendings_by_task; {} {gone} PRAGMA user_version = {};",
         include_str!("one-change-each.sql"),
         orchard_store::VERSION - 1
     ))
@@ -79,8 +84,31 @@ async fn shows(store: &Store, tasks: &[&String]) -> Result<Vec<String>> {
     Ok(all)
 }
 
+const TABLES: [&str; 3] = ["phases", "sendings", "create_wishes"];
+
 #[tokio::test]
 async fn a_task_from_before_is_one_change_with_its_yes_unchanged() -> Result<()> {
+    goes_on_without(&TABLES, true).await
+}
+
+/// Data of another build can have some of this already. What is missing is filled as if all of it was.
+#[tokio::test]
+async fn data_that_knows_only_some_of_it_is_the_same_afterwards() -> Result<()> {
+    for some in 0..8 {
+        let missing = (0..3).filter(|at| some & (1 << at) != 0);
+        let missing: Vec<_> = missing.map(|at| TABLES[at]).collect();
+        for no_changes in [true, false] {
+            // With nothing missing there is nothing to do, and with all of it that is the test above.
+            if (some, no_changes) != (0, false) && (some, no_changes) != (7, true) {
+                println!("without {missing:?} and the changes: {no_changes}");
+                goes_on_without(&missing, no_changes).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn goes_on_without(missing: &[&str], no_changes: bool) -> Result<()> {
     let mut desk = Desk::open().await?;
     let begun = desk.ready("Begun").await?;
     let first = desk.accept(&begun, 0).await?;
@@ -128,9 +156,9 @@ async fn a_task_from_before_is_one_change_with_its_yes_unchanged() -> Result<()>
     let tasks = [&begun, &sent];
     let made = whole(&desk.file).await?;
     let before = shows(&desk.store, &tasks).await?;
-    without_lines(&desk).await?;
+    without_lines(&desk, missing, no_changes).await?;
     let old = whole(&desk.file).await?;
-    assert!(!old.1.contains_key("lines"));
+    assert_eq!(!old.1.contains_key("lines"), no_changes);
     desk.restart().await?;
     let now = whole(&desk.file).await?;
     assert_eq!(now.0, made.0);
