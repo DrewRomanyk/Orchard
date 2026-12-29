@@ -18,8 +18,8 @@ use orchard_core::{
 use orchard_store::{
     Accepts, Asked, Asking, ByItself, CheckLook, CheckOn, CheckState, Choice, Decide, Finished,
     Handed, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, Order, PhaseSummary, ResultView,
-    Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, StartsByItself, Store, ToAccept,
-    Verdict, Wording,
+    Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, Settings, StartsByItself, Store,
+    ToAccept, Undoes, Verdict, Wording,
 };
 use sqlx::{ConnectOptions, Result, sqlite::SqliteConnectOptions};
 
@@ -600,6 +600,15 @@ async fn who_accepts_in_the_project_comes_before_the_yes_to_the_checks() -> Resu
         trial.check(CheckState::Pass).await?;
         assert_eq!(trial.found().await?, [], "{who:?}");
         trial.stays_open(&result).await?;
+        // Taking that back is no yes to the checks. The next yes of the owner is.
+        done((trial.store().take_back_who_accepts(tap(), project, &[1])).await?);
+        assert!(!trial.checks_first(&task, BUILD).await?, "{who:?}");
+        assert_eq!(trial.found().await?, [], "{who:?}");
+        trial.stays_open(&result).await?;
+        let (_, next) = trial.built(DESIGN, true).await?;
+        trial.check(CheckState::Pass).await?;
+        assert!(trial.look(&trial.one().await?, &nothing()).await?);
+        assert!(trial.view(&next).await?.decision.unwrap().by_checks);
     }
     // It was set while Orchard read the change.
     let trial = Trial::open().await?;
@@ -608,7 +617,69 @@ async fn who_accepts_in_the_project_comes_before_the_yes_to_the_checks() -> Resu
     let one = trial.one().await?;
     trial.sets(Who::Owner, None).await?;
     assert!(!trial.look(&one, &nothing()).await?);
+    trial.stays_open(&result).await?;
+    let project = &trial.0.project;
+    done((trial.store().take_back_who_accepts(tap(), project, &[1])).await?);
+    assert_eq!(trial.found().await?, []);
     trial.stays_open(&result).await
+}
+
+/// The owner said that something is wrong with the step, and no check knows what.
+#[tokio::test]
+async fn once_the_owner_stepped_in_the_next_result_is_theirs() -> Result<()> {
+    for opened_again in [true, false] {
+        let trial = Trial::open().await?;
+        let (task, result) = trial.built(DESIGN, true).await?;
+        trial.check(CheckState::Pass).await?;
+        if opened_again {
+            assert!(trial.look(&trial.one().await?, &nothing()).await?);
+            let undoes = Undoes {
+                publication: 1,
+                ..Undoes::default()
+            };
+            let opened = trial
+                .store()
+                .reopen(tap(), &result, undoes, "This is wrong");
+            done(opened.await?);
+        } else {
+            trial.decide(&result, Verdict::SendBack).await?;
+        }
+        let handed = done(trial.0.start_on(&task, BUILD, "base").await?);
+        trial.store().lease(&handed.worker, order().policy).await?;
+        let next = trial.hands_in(&handed, "another", &[], None).await?;
+        trial.check(CheckState::Pass).await?;
+        let why = "You opened this step or one before it again, or asked for changes.";
+        trial.owner_has(&next, &nothing(), why).await?;
+    }
+    Ok(())
+}
+
+/// Another task ran another command under the name of this check on the same commit. Nothing runs this one
+/// again by itself, so the owner hears of it.
+#[tokio::test]
+async fn a_check_that_nothing_runs_any_more_is_no_reason_to_wait() -> Result<()> {
+    let trial = Trial::open().await?;
+    let first = trial.task(DESIGN).await?;
+    trial.yes(&first, &ALL, true, 0).await?;
+    let (_, handed) = trial.starts().await?;
+    let result = trial.hands_in(&handed, "same", &[], None).await?;
+    let list = |file: &str| vec![("tests".to_owned(), vec!["sh".into(), file.into()]).into()];
+    let (was, new) = (list("check.sh"), list("other.sh"));
+    let settings = |checks| Settings {
+        name: "Radio",
+        base: "main",
+        checks,
+    };
+    let changed =
+        (trial.store()).change_project(tap(), &trial.0.project, settings(&new), settings(&was));
+    done(changed.await?);
+    let second = trial.task(DESIGN).await?;
+    trial.yes(&second, &ALL, true, 0).await?;
+    let (_, handed) = trial.starts().await?;
+    trial.hands_in(&handed, "same", &[], None).await?;
+    trial
+        .owner_has(&result, &nothing(), "Not every check passed.")
+        .await
 }
 
 /// “Always needs a person” wins over this yes, whether it was there before or came while Orchard looked.

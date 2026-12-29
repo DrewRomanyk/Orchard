@@ -20,7 +20,6 @@ use crate::{
     results::{Decided, Proposal},
     tries::goes_back,
     values::json,
-    who_accepts::in_force,
 };
 
 /// A result whose checks have all ended, under a yes that lets them accept it. The Host says which files
@@ -38,8 +37,7 @@ pub struct ToAccept {
 }
 
 /// The newest result of this step, if the checks can accept it under this yes and Orchard did not look at
-/// it yet. Its checks can still run. Where the project says who accepts the step, that counts and not
-/// this, and a no can still go back to the agent first.
+/// it yet. Its checks can still run, and a no can still go back to the agent first.
 pub(crate) async fn waits_for_checks(
     tx: &mut SqliteConnection,
     space: &str,
@@ -73,10 +71,7 @@ pub(crate) async fn waits_for_checks(
         designs,
         next_follows: next.is_some_and(|next| one.phases.iter().any(|named| named.id == next)),
     };
-    if !checks_may_accept(step) || in_force(tx, space, phase).await?.is_some() {
-        return Ok(None);
-    }
-    Ok(Some(result))
+    Ok(checks_may_accept(step).then_some(result))
 }
 
 /// The yes that lets the checks accept this result now, or `None` if it is not its turn: a pause, a check
@@ -95,7 +90,7 @@ async fn is_due(
     let rests: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM held_tasks WHERE space=?1 AND task=?2)
         OR EXISTS (SELECT 1 FROM check_states WHERE space=?1 AND phase=?3
-            AND state IN ('waiting','running'))",
+            AND counts=1 AND state IN ('waiting','running'))",
     )
     .bind(space)
     .bind(task)
@@ -179,7 +174,7 @@ impl Store {
             None => Some(UNREADABLE.into()),
             Some(touched) => {
                 let touched = new.base.as_ref().map(|_| touched);
-                why_owner(&mut tx, space, &found, result, touched).await?
+                why_owner(&mut tx, space, &found, result, new.beforehand, touched).await?
             }
         };
         sqlx::query(
@@ -233,6 +228,7 @@ async fn why_owner(
     space: &str,
     found: &Proposal,
     result: &str,
+    yes: i64,
     touched: Option<&Touched>,
 ) -> Result<Option<String>> {
     // Whatever the yes allows and however good it is.
@@ -240,14 +236,36 @@ async fn why_owner(
         return Ok(Some(held.says()));
     }
     let facts = Facts::read(tx, space, found, result).await?;
-    let all = doubts_of_checks(&Seen {
+    let seen = Seen {
         // Compared above, and no Lead has a part in this.
         same_checks: true,
         same_account: true,
         ..facts.seen(touched)
-    });
+    };
+    let all = doubts_of_checks(&seen, owner_stepped_in(tx, space, &found.phase, yes).await?);
     let words: Vec<_> = all.iter().map(|doubt| doubt.words()).collect();
     Ok((!words.is_empty()).then(|| words.join(" ")))
+}
+
+/// Whether the owner opened the step or one before it again, or sent a result of it back, since this yes. No
+/// check knows what they wanted then.
+async fn owner_stepped_in(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+    yes: i64,
+) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM results r JOIN beforehand_phases s
+            ON s.space=r.space AND s.phase=r.phase AND r.generation>s.follows
+            WHERE r.space=? AND r.phase=? AND s.number=?
+            AND (r.decision='sent_back' OR r.decision='accepted' AND r.superseded=1))",
+    )
+    .bind(space)
+    .bind(phase)
+    .bind(yes)
+    .fetch_one(tx)
+    .await
 }
 
 /// For the page of a task: whether Orchard looks at the result of this step before the owner has to.

@@ -130,6 +130,8 @@ pub enum Doubt {
     LeadAnswered,
     /// The same where no Lead accepts.
     AnswerUnseen,
+    /// The owner opened the step or one before it again, or sent a result of it back.
+    OwnerSteppedIn,
     DesignSays(Vec<String>),
     /// Nobody can tell under which heading these words stand.
     DesignUnclear(Vec<String>),
@@ -169,6 +171,9 @@ impl Doubt {
             }
             Self::AnswerUnseen => {
                 "The Lead answered a question of this step, and you have not seen that yet.".into()
+            }
+            Self::OwnerSteppedIn => {
+                "You opened this step or one before it again, or asked for changes.".into()
             }
             Self::DesignSays(about) => {
                 format!("The brief says something under {}.", about.join(", "))
@@ -277,7 +282,7 @@ pub fn checks_may_accept(step: Step) -> bool {
 /// The same signs where nobody reads the change before it is accepted, so whatever can say what a check
 /// runs is one more. What a Lead could not read is none here, because the checks do not go by what they
 /// can read, and such a file is sorted by its name like each other one.
-pub fn doubts_of_checks(seen: &Seen<'_>) -> Vec<Doubt> {
+pub fn doubts_of_checks(seen: &Seen<'_>, owner_stepped_in: bool) -> Vec<Doubt> {
     let all = doubts(&[Need::ChecksPassed], seen).into_iter();
     let all = all.filter(|doubt| !matches!(doubt, Doubt::Unread(_)));
     let all = all.map(|doubt| match doubt {
@@ -285,7 +290,9 @@ pub fn doubts_of_checks(seen: &Seen<'_>) -> Vec<Doubt> {
         other => other,
     });
     let runs = seen.touched.map(Touched::say_what_runs).unwrap_or_default();
+    let stepped_in = owner_stepped_in.then_some(Doubt::OwnerSteppedIn);
     all.chain((!runs.is_empty()).then_some(Doubt::CanSayWhatRuns(runs)))
+        .chain(stepped_in)
         .collect()
 }
 
@@ -416,11 +423,12 @@ mod tests {
             same_checks: true,
             touched: Some(&touched),
         };
-        assert_eq!(doubts_of_checks(&good), []);
+        assert_eq!(doubts_of_checks(&good, false), []);
+        assert_eq!(doubts_of_checks(&good, true), [Doubt::OwnerSteppedIn]);
         let one = |change: fn(&mut Seen<'_>)| {
             let mut seen = good.clone();
             change(&mut seen);
-            doubts_of_checks(&seen)
+            doubts_of_checks(&seen, false)
         };
         assert_eq!(one(|s| s.checks = Checks::None), [Doubt::NoChecks]);
         assert_eq!(
@@ -460,7 +468,7 @@ mod tests {
                 touched: Some(&files),
                 ..good.clone()
             };
-            assert_eq!(doubts_of_checks(&seen), [doubt]);
+            assert_eq!(doubts_of_checks(&seen, false), [doubt]);
         }
         let money = Mentions::of("# Plan\n\n## Money\n\nIt costs 5.\n");
         let seen = Seen {
@@ -468,7 +476,7 @@ mod tests {
             ..good.clone()
         };
         assert_eq!(
-            doubts_of_checks(&seen),
+            doubts_of_checks(&seen, false),
             [Doubt::DesignSays(vec!["Money".into()])]
         );
     }

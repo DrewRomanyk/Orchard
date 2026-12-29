@@ -57,6 +57,10 @@ function Accepts({ project, accepts, packs, accounts, open }: Facts & { packs: P
           You accept the result of every phase, unless you let the Lead of this project do it. The Lead first reads the change and what the checks said.
           Its yes lets the task go on as yours would. When there is a reason for doubt, the result comes to you.
         </p>
+        <p className={QUIET}>
+          When you approve a task you can also let the checks accept a step. That does not count for a workflow that you choose for here.
+          To rule it out for the whole project, say that accepting <a className={LINK} href={toSettings(project.id, "person")}>always needs a person</a>.
+        </p>
         {lead && !accepts.onlyByTap && <p className={QUIET}>The Lead works on <Inert text={accountName(accounts, lead.accountId)} />. <a className={LINK} href={toSettings(project.id, "lead")}>Change the Lead</a></p>}
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)] divide-y divide-border border-y border-border">
@@ -199,6 +203,8 @@ function Gone({ project, setting }: { project: Project; setting: AcceptSetting }
 }
 
 const STAYS = "What the Lead accepted before stays, and you can reopen it.";
+/** No yes from before lets the checks accept once this counted. */
+const UNLESS = ", unless a later yes of yours lets the checks accept a step";
 
 function TakeBack({ project, setting, children }: { project: Project; setting: AcceptSetting; children: string }) {
   const near = headingOf(setting.workflow);
@@ -206,7 +212,7 @@ function TakeBack({ project, setting, children }: { project: Project; setting: A
   const shown = useShown({ number: setting.number }, { number: "who accepts its results" });
   return (
     <Act about={near} change={change} shown={shown} onAct={({ number }) => void change.send<WhoAccepts, TakeBackAccepts>(`${paths.project(project.id)}/accepts/take-back`, { numbers: [number] }, {
-      say: `Taken back. You accept every result of this workflow. ${STAYS}`, shows: paths.read.accepts(project.id), focus: [near, "title"],
+      say: `Taken back. You accept every result of this workflow${UNLESS}. ${STAYS}`, shows: paths.read.accepts(project.id), focus: [near, "title"],
     })}>{children}</Act>
   );
 }
@@ -217,7 +223,7 @@ function TakeBackAll({ project, settings }: { project: Project; settings: Accept
   return (
     <div className="btns">
       <Act change={change} shown={shown} onAct={({ numbers }) => void change.send<WhoAccepts, TakeBackAccepts>(`${paths.project(project.id)}/accepts/take-back`, { numbers }, {
-        say: `Taken back. You accept every result in this project. ${STAYS}`, shows: paths.read.accepts(project.id), focus: "title",
+        say: `Taken back. You accept every result in this project${UNLESS}. ${STAYS}`, shows: paths.read.accepts(project.id), focus: "title",
       })}>Take back everything in this project</Act>
     </div>
   );
