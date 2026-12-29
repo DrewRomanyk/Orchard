@@ -14,7 +14,6 @@ import "./app.css";
 openSettings();
 openWindow();
 focusOnClick();
-followSections();
 const code = openAddress((later) => {
   if (host.status().phase.kind === "signed_in") void host.useUp(later);
   else void host.signIn(later);
