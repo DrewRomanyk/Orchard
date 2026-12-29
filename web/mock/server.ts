@@ -2058,10 +2058,14 @@ export class Mock {
     if (result !== resultId || flag !== plan.flag || newest !== Math.max(0, ...plan.words.map((word) => word.number))) throw outdated("What is known about this task has changed.");
     if (point === "design_approved" || point === "accepted") throw new Refused("blocked", "Orchard knows this itself. Approve the brief or accept the result instead.");
     if (flag === undefined && (point === "flag_some" || point === "flag_everyone")) throw new Refused("blocked", "This task ships behind no flag.");
-    const { sets } = ownerSays(plan.words, { resultId, flag }, point === "done" ? (flag === undefined ? "merged" : "flag_everyone") : point, reached);
+    const said = point === "done" ? (flag === undefined ? "merged" : "flag_everyone") : point;
+    // The flag is about all of several changes. Any of them can say it, and it stands with the last one.
+    const last = said === "merged" ? undefined : task.changes?.findLast(({ state }) => state !== "out");
+    const about = (last && this.#delivered(ofChange(task, last.id))) ?? resultId;
+    const { sets } = ownerSays(plan.words, { resultId: about, flag: task.changes && !last ? undefined : flag }, said, reached, last !== undefined);
     const number = this.#nextWord(task);
     plan.words.push(...sets.map((one) => ({
-      number, by: "owner" as const, name: this.world.owner, point: one, reached, resultId, at: iso(), readAt: iso(), fresh: true, proof: note.trim(), ...(flag !== undefined && one !== "merged" && { flag }),
+      number, by: "owner" as const, name: this.world.owner, point: one, reached, resultId: about, at: iso(), readAt: iso(), fresh: true, proof: note.trim(), ...(flag !== undefined && one !== "merged" && { flag }),
     })));
     if (task.stage !== "dropped") this.#staged(task);
   }

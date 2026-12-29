@@ -134,7 +134,9 @@ test("the owner says of one change that it is merged, and of the flag only once 
   await merged.getByText("Say it by hand").click();
   await merged.getByRole("radio", { name: "It is on for everyone", exact: true }).click();
   await merged.getByRole("button", { name: "Say so" }).click();
-  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ resultId: resultOf(onPage!), flag: "late-saves", point: "flag_everyone", reached: true });
+  // Any of its changes can say it, and it counts for the task.
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ resultId: resultOf(data!), flag: "late-saves", point: "flag_everyone", reached: true });
+  await expect(await opens()).toContainText("Counts as on for everyone.");
 });
 
 test("a design whose list of changes nobody can read is not approved", async ({ page, orchard }) => {
