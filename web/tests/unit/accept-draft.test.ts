@@ -36,6 +36,7 @@ test("what was sent is what one sees again", () => {
   assert.equal(acceptWords(sent), "The Lead accepts Build if every check passed, and Review if every check passed and an independent review says that it is clear.");
   assert.equal(acceptWords(acceptsOf(flow(build, review), [lead("Build", { untried: true })], false)), "The Lead accepts Build, also if nothing was tried. You accept Review.");
   assert.equal(acceptWords([]), "You accept every result.");
+  assert.equal(acceptWords(acceptsOf(flow(build, review), [lead("Build", { untried: true })], false), (name) => `“${name}”`), "The Lead accepts “Build”, also if nothing was tried. You accept “Review”.");
 });
 
 test("a setting counts for the text and the account that the owner saw, and until it ends", () => {
@@ -63,7 +64,7 @@ test("where a text changed is said in words, and a name from a pack cannot pass 
   assert.equal(at("workflow", "phases", "Review", "proof"), "Review, when it is done");
   assert.equal(at("workflow", "phases", "constructor"), "constructor");
   assert.equal(at("skills", "review", "text"), "The skill review");
-  assert.equal(at("workflow", "phases", "order"), "the phases and their order");
+  assert.equal(at("workflow", "phases", "order"), "the steps and their order");
   assert.equal(at("workflow", "phases", "Fix", "phase"), "Fix, which phase it belongs to");
   assert.equal(at("workflow", "phases", "Verify", "ownAgent"), "Verify, whether it gets a new agent");
   assert.equal(at("workflow"), "The workflow");
