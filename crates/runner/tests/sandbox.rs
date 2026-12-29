@@ -248,6 +248,10 @@ fn the_settings_of_each_openssl_open_and_nothing_else_does() {
         assert!(!list.contains(name), "{list}");
     }
 
+    // The folder with all settings may itself be a link. A room takes only real paths.
+    let link = room.desk.root().join("link-to-etc");
+    symlink(&etc, &link).unwrap();
+    assert_eq!(toolbox.with_openssl(&[&link]).files, room.room.files);
     // The Host asks again each time.
     fs::remove_dir_all(etc.join("openssl@3")).unwrap();
     let later = toolbox.with_openssl(&[&etc]).with_openssl(&[&etc]).files;

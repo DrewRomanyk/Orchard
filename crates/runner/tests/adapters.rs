@@ -472,7 +472,13 @@ fn text_that_could_add_a_rule_or_a_flag_is_refused() {
         // A folder that is open to the worker cannot hold the private one either.
         refuse(&|a| a.folder = root.clone());
         refuse(&|a| a.readable.push(root.clone()));
-        refuse(&|a| a.files.push(root.clone()));
+        // Nor is a single file in there open.
+        let mut inside = assignment(&dir);
+        let file = inside.private.join("orchard.db");
+        fs::write(&file, "private").unwrap();
+        inside.files.push(file);
+        let why = tool.prepare(&inside).unwrap_err().to_string();
+        assert!(why.contains("must be apart"), "{:?}: {why}", tool.kind());
         refuse(&|a| a.readable.push(a.run.path().into()));
         refuse(&|a| a.model = Some("--dangerously-skip-permissions".into()));
         refuse(&|a| a.model = Some("x\" y".into()));
