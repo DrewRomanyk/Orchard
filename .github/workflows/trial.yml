@@ -1,0 +1,13 @@
+name: Trial
+on:
+  pull_request:
+    branches: [trial/stale-base]
+    types: [labeled, synchronize]
+permissions:
+  contents: read
+jobs:
+  which:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "USED v1 for ${{ github.event.action }}, merge $GITHUB_SHA"
