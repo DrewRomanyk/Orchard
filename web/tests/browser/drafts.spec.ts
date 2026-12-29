@@ -125,6 +125,52 @@ test("words that leave their draft do not interrupt a run that began since", asy
   expect(sentTo(orchard, "/api/projects/prj-orchard/lead/messages")).toEqual([]);
 });
 
+test("words that leave their draft stand below those that another window wrote since", async ({ page, orchard }) => {
+  leave(orchard.mock, { projectId: "prj-orchard" });
+  await orchard.open("projects/prj-orchard/new");
+  // The empty field knows the run that is at work, but nobody knows it for the words of the other window.
+  await expect(send(page)).toHaveText("Queue");
+  await page.goto(`${orchard.url}#/projects/prj-orchard/new?draft=1`);
+  await expect(chip(page)).toBeVisible();
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/projects/prj-orchard/new`);
+  await wish(other).fill("Do not restart");
+  await other.close();
+  // A piece of what stands there is still something else.
+  await wish(page).fill("restart");
+  await page.getByRole("button", { name: "Do not send the draft" }).click();
+  await expect(chip(page)).toHaveCount(0);
+  await expect(wish(page)).toHaveValue("Do not restart\n\nrestart");
+  await sendAs(page, "Interrupt");
+  await expect(page.getByText(/^Orchard does not know which run you wrote this for, so nothing was stopped\./)).toBeVisible();
+  expect(sentTo(orchard, "/api/projects/prj-orchard/lead/messages")).toEqual([]);
+  await page.reload();
+  await expect(wish(page)).toHaveValue("Do not restart\n\nrestart");
+});
+
+test("words that never arrived stay, although another window sent the same draft", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  leave(mock, { projectId: "prj-pack" });
+  await orchard.open("projects/prj-pack/new?draft=1");
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/projects/prj-pack/new?draft=1`);
+  await expect(chip(other)).toBeVisible();
+  await wish(page).fill("Only for checks that must pass");
+  mock.leavesAtTap = true;
+  await send(page).click();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  mock.up = true;
+  await expect(send(other)).toBeEnabled();
+  await send(other).click();
+  await expect(other).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+  await expect(send(page)).toBeEnabled();
+  await send(page).click();
+  await expect(page.getByRole("alert")).toContainText("This draft is not here any more.");
+  await expect(page).toHaveURL(/new\?draft=1$/);
+  await expect(wish(page)).toHaveValue("Only for checks that must pass");
+  expect(mock.world.leadTalk.get("prj-pack")!.filter(({ draft }) => draft?.number === 1)).toHaveLength(1);
+});
+
 test("a way that an earlier version kept for these words does nothing any more", async ({ page, orchard }) => {
   await orchard.open("projects/prj-orchard/new");
   await wish(page).fill("Stop, this first");

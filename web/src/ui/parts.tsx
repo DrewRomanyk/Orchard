@@ -11,6 +11,7 @@ import { arrive, isUnheard, staysThere } from "./focus.ts";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock, useSettings } from "./settings.ts";
 import { useNothingShown, type Shown } from "./shown.ts";
+import { isHeld } from "./keys.ts";
 import { beganOn, useMoved } from "./moved.ts";
 import { FRAME } from "./trouble.ts";
 import { VoiceContext, useHost, useSent, useStatus, type Change, type Words } from "./use.ts";
@@ -50,7 +51,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   button?: RefObject<HTMLButtonElement | null>;
   /** The other half of this button, such as a menu with more ways to do it. It works also while this half is off. */
   beside?: ReactNode;
-  /** What a tap can do besides that is not in the facts, such as with a key held. If it changes under a finger, that tap counts for nothing. */
+  /** What a tap can do besides that is not in the facts, such as with a key held. If it changes under a finger, that tap counts for nothing, and so if the key itself goes down or up. */
   means?: string | undefined;
 }) {
   const { online } = useStatus();
@@ -60,14 +61,14 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   const button = given ?? mine;
   const { press, isMeant } = useMoved(button);
   // Whether the owner reads that a tap was not meant for this.
-  const [missed, miss] = useState(false);
+  const [missed, miss] = useState<string>();
   const { facts, changed } = shown;
   const reason = !online ? "Off until Orchard answers again."
     : changed.length ? "Off until you have read what changed."
     : !facts ? "Off until everything has loaded."
     : off;
   const disabled = Boolean(reason) || change.busy;
-  const means = () => (disabled ? undefined : JSON.stringify([facts, more]));
+  const means = (held = false) => (disabled ? undefined : JSON.stringify([facts, more, more !== undefined && held]));
   const all = [{ name: children, onAct, look, title }, ...also];
   // The page moves all of them together, so the first one says it for all.
   const draw = ({ name, onAct, look = "plain", title }: (typeof all)[number], i: number) => (
@@ -85,12 +86,14 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
         if (!event.repeat) press(event.currentTarget, "key", means());
         else if (event.key === "Enter") event.preventDefault();
       }}
-      onPointerDown={(event) => press(event.currentTarget, "finger", means())}
+      onPointerDown={(event) => press(event.currentTarget, "finger", means(isHeld(event)))}
       // The second tap of a double tap was aimed at whatever was here before.
       onClick={(event) => {
         if (disabled || !facts || event.detail > 1) return;
-        const meant = isMeant(event.currentTarget, event.detail === 0 ? "key" : "finger", means());
-        miss(!meant);
+        // A key on the button does what the button says, whatever else is held.
+        const by = event.detail === 0 ? "key" : "finger", held = by === "finger" && isHeld(event);
+        const meant = isMeant(event.currentTarget, by, means(held));
+        miss(meant ? undefined : more !== undefined && by === "finger" && isMeant(event.currentTarget, by, means(!held)) ? "The key went down or up during the click, so nothing was sent." : "The page had just changed here, so nothing was sent.");
         if (meant) onAct(facts);
       }}
     >
@@ -104,7 +107,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       {also.length ? <div className="flex max-w-full flex-wrap gap-1.5">{all.map(draw)}</div>
         : beside ? <div className="flex max-w-full gap-px [&>:first-child]:rounded-r-none">{all.map(draw)}{beside}</div> : all.map(draw)}
       {reason ? <span className={hush === "all" || hush && reason === off ? "sr-only" : "hint"} id={id}>{reason}</span>
-        : missed && <span className="hint" role="status">The page had just changed here, so nothing was sent.</span>}
+        : missed && <span className="hint" role="status">{missed}</span>}
       {!second && change.busy && <Sending text={sending} late={late} />}
     </div>
   );

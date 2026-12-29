@@ -262,6 +262,29 @@ test("a click with the key does nothing if another window changes under the fing
   expect(taps(orchard)).toEqual([]);
 });
 
+for (const [when, begins, ends] of [["let go", true, false], ["pressed", false, true]] as const) {
+  test(`a click during which the key is ${when} sends nothing`, async ({ page, orchard }) => {
+    test.skip(test.info().project.name === "phone", "There are no such keys.");
+    begun(orchard);
+    await usually(page, "interrupt");
+    await orchard.open("threads/h3");
+    await page.getByRole("textbox", { name: "Write back" }).fill("Look at the flag first");
+    await expect(send(page)).toHaveText("Interrupt");
+    await rested(send(page));
+    await send(page).hover();
+    if (begins) await page.keyboard.down(mod);
+    await page.mouse.down();
+    await page.keyboard[ends ? "down" : "up"](mod);
+    await page.mouse.up();
+    if (ends) await page.keyboard.up(mod);
+    await expect(page.getByText("The key went down or up during the click, so nothing was sent.")).toBeVisible();
+    expect(taps(orchard)).toEqual([]);
+    // The next one is a new tap.
+    await send(page).click();
+    await expect.poll(() => taps(orchard).map(({ body }) => body)).toEqual([expect.objectContaining({ interrupt: true })]);
+  });
+}
+
 test("a key that is held or pressed twice confirms nothing that the owner has not read", async ({ page, orchard }) => {
   test.skip(test.info().project.name === "phone", "There are no such keys.");
   begun(orchard);
@@ -1260,6 +1283,15 @@ for (const by of ["key", "click"]) test(`the ${by} for another way does not brin
   await expect(stays).toBeVisible();
   await audit(page);
   expect(taps(orchard)).toEqual([]);
+  // A tap that gets lost too was sent, so the page does not go on saying that nothing was.
+  await page.route("**/notes", (route) => route.abort());
+  const lost = page.waitForRequest("**/notes");
+  await send(page).click();
+  await lost;
+  await expect(send(page)).toHaveAttribute("aria-disabled", "false");
+  await expect(send(page)).toHaveText("Interrupt");
+  await expect(stays).toHaveCount(0);
+  await page.unroute("**/notes");
   await send(page).click();
   await expect.poll(() => taps(orchard).length).toBe(1);
   expect(taps(orchard)[0]!.body).toMatchObject({ text: "Look at the flag first", interrupt: true });

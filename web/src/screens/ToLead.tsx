@@ -3,7 +3,7 @@ import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Agent, BeginWithLead, Begun, LeadMessage, Project, WriteToLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { beside, DRAFT_GONE, DraftChip, Composer, giveBack, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, putAway, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
+import { beside, DRAFT_GONE, DraftChip, Composer, giveBack, hasLines, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, putAway, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
 import { isWaiting } from "../talk/steps.ts";
 import { seenWith } from "../talk/Ways.tsx";
 import { Inert } from "../text/Text.tsx";
@@ -73,16 +73,17 @@ export function useChosenLead(key: string): { accountId: string | undefined; new
 
 /** Adds the owner's words for one thing to those for another, with what they chose there. Nothing that stands there is lost. */
 export function moveWords(host: ReturnType<typeof useHost>, from: string, to: string): void {
-  const words = host.draft<string>(from) ?? "", there = host.draft<string>(to) ?? "";
-  if (words.trim() && !there.includes(words.trim())) seenWith(from, to, !there.trim());
+  const words = host.draft<string>(from) ?? "", there = host.keptDraft<string>(to) ?? "";
+  if (words.trim()) seenWith(from, to, !there.trim() ? "nothing" : there === host.draft<string>(to) ? "own" : "others");
   addWords(host, to, words);
-  const start = host.draft<Start>(startOf(from));
-  if (start && !host.draft<Start>(startOf(to))) host.setDraft(startOf(to), start);
+  const start = host.keptDraft<Start>(startOf(to)) ?? host.draft<Start>(startOf(from));
+  if (start) host.setDraft(startOf(to), start);
   for (const one of [from, startOf(from)]) host.setDraft(one, undefined);
 }
+/** Another window can have written there since this page was loaded. */
 export function addWords(host: ReturnType<typeof useHost>, to: string, words: string): void {
-  const there = host.draft<string>(to) ?? "";
-  if (words.trim() && !there.includes(words.trim())) host.setDraft(to, beside(there, words));
+  const there = host.keptDraft<string>(to) ?? "";
+  if (words.trim()) host.setDraft(to, hasLines(there, words) ? there : beside(there, words));
 }
 
 /**

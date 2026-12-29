@@ -53,9 +53,9 @@ export interface Ways {
  * away and come back with its words, and another run can have begun meanwhile. Nobody knows it for words from elsewhere.
  */
 const seen = new Map<string, string | undefined>();
-/** For words that go from one field to another. Beside others that stand there, nobody knows it unless it is the same for both. */
-export function seenWith(from: string, to: string, alone: boolean): void {
-  if (seen.has(from) && (alone || seen.has(to) && seen.get(to) === seen.get(from))) seen.set(to, seen.get(from));
+/** For words that go from one field to another. Beside others that stand there, nobody knows it unless it is the same for both, and never beside those of another window. */
+export function seenWith(from: string, to: string, beside: "nothing" | "own" | "others"): void {
+  if (seen.has(from) && (beside === "nothing" || beside === "own" && seen.has(to) && seen.get(to) === seen.get(from))) seen.set(to, seen.get(from));
   else seen.delete(to);
 }
 
@@ -100,7 +100,7 @@ export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, a
     const stay = () => say({ text, again: true, says: <>It is not known whether this arrived, so it only goes out again as it was: <b>{was && NAMES[was]}</b>. Nothing was sent now. To send it in another way, change it first.</> });
     return {
       sendOther: () => { if (isAnother) stay(); else tap.current?.click(); },
-      clicks: { onClickCapture: (event: MouseEvent) => { if (isAnother && isOther(event)) { event.stopPropagation(); stay(); } } },
+      clicks: { onClickCapture: (event: MouseEvent) => { if (isAnother && isOther(event)) { event.stopPropagation(); stay(); } else say(undefined); } },
       says: said?.again && said.text === text ? said.says : undefined,
     };
   };

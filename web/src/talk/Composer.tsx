@@ -84,8 +84,10 @@ export function putAway(host: ReturnType<typeof useHost>, key: string, sent: str
 export const beside = (there: string, words: string): string => (there.trim() ? `${there.trimEnd()}\n\n${words}` : words);
 
 const lines = (text: string) => `\n${text.trim().replace(/[^\S\n]+$/gm, "")}\n`;
+/** Whether they stand there as lines of their own. */
+export const hasLines = (there: string, words: string): boolean => lines(there).includes(lines(words));
 /** Whether they stand there already: as lines of their own, or at the beginning, where the owner went on from them. A piece of another word is not them. */
-const standsIn = (there: string, words: string) => lines(there).includes(lines(words)) || there.trim().startsWith(words.trim()) && !/^[\p{L}\p{N}]/u.test(there.trim().slice(words.trim().length));
+const standsIn = (there: string, words: string) => hasLines(there, words) || there.trim().startsWith(words.trim()) && !/^[\p{L}\p{N}]/u.test(there.trim().slice(words.trim().length));
 
 /**
  * Gives the owner the words of a tap that did not arrive, beside what another window wrote there since. What else they said
@@ -267,9 +269,9 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   );
 }
 
-/** Whether this message is the one of that tap. One without words is known by the draft that went with it. */
+/** Whether this message is the one of that tap. One without words is known by the draft that went with it. Another window can have sent the same draft with other words. */
 export const isWhatWasSent = (one: Line, { text, draft, newInitiative }: { text?: string; draft?: number; newInitiative?: NewAim }): boolean =>
-  (draft === undefined ? one.text === text : "draft" in one && one.draft?.number === draft) && (!newInitiative || ("initiative" in one && one.initiative?.name === newInitiative.name));
+  (draft === undefined ? one.text === text : "draft" in one && one.draft?.number === draft && (!text || one.text === text)) && (!newInitiative || ("initiative" in one && one.initiative?.name === newInitiative.name));
 /** The initiative that the owner wants it in, also if the same tap made that. */
 export const madeFor = (one: Line | undefined): string | undefined => (one && "initiative" in one ? one.initiative?.initiativeId : undefined);
 
