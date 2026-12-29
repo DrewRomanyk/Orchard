@@ -115,6 +115,10 @@ export function tapsLikeAPerson(page: Page): void {
  * session of the developer tools set, keys that are still down, the place where its mouse presses or turns the wheel next, and
  * the history, which ends at 50 steps, so that a test which counts them would see none. The returned function takes back the
  * last two, and throws the page away after any of the others, or if the history does not go.
+ *
+ * It also throws it away after a second tab, open or closed. To clear the storage, Playwright goes to the address of the test
+ * before, where public/sw.js answers that Orchard is gone, with a page that loads again after 5 s. After one tab Chrome clears
+ * in 30 ms, but after two it can take seconds. Then that page breaks it off, and the next test fails before it begins.
  */
 function staysAsItWas(page: Page): () => Promise<void> {
   const context = page.context(), { keyboard, mouse } = page, down = new Set<string>();
@@ -125,6 +129,7 @@ function staysAsItWas(page: Page): () => Promise<void> {
   };
   const reset = context.newCDPSession.bind(context);
   for (const name of ["grantPermissions", "newCDPSession"] as const) marks(context, name, () => { isMarked = true; });
+  context.on("page", () => { isMarked = true; });
   marks(keyboard, "down", (key) => down.add(key));
   marks(keyboard, "up", (key) => down.delete(key));
   marks(mouse, "down", () => down.add("mouse"));

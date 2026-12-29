@@ -9,7 +9,9 @@ use std::{
     time::Instant,
 };
 
-use orchard_core::{Budget as Spending, RunFor, identity, phase::Blocker, question::Refused};
+use orchard_core::{
+    Budget as Spending, RunFor, identity, limit::counts_the_rest, phase::Blocker, question::Refused,
+};
 use orchard_runner::{Becomes, Commit, is_a_model};
 use orchard_store::{
     self as store, Accept, Approve, Began, ByItself, Choice, Completing, Decide, Dropping,
@@ -1057,17 +1059,19 @@ impl OwnerDesk for Orchard {
         if view.pause.now.is_some() {
             for one in self.store.starts_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = self.why_not_right_then(&one, &account).await;
+                let why = self.why_not_right_then(&one, &account).await?;
                 starts.push((one, why));
             }
             for one in self.store.continues_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = self.why_no_agent(&account, &one.asks).await;
+                let why = self.why_no_agent(&account, &one.asks, true).await?;
                 goes_on.push((one, false, why));
             }
             for one in self.store.goes_on_after_pause(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = self.why_no_agent(&account, &one.asks).await;
+                let why = self
+                    .why_no_agent(&account, &one.asks, counts_the_rest(one.step))
+                    .await?;
                 let why = match one.waits {
                     true => {
                         let at = self.store.clock(one.at).await?;
@@ -1100,11 +1104,11 @@ impl OwnerDesk for Orchard {
         };
         let (mut starts, mut goes_on) = (vec![], vec![]);
         for one in self.store.starts_when_allowed(SPACE, &account.id).await? {
-            let why = self.why_not_right_then(&one, &account).await;
+            let why = self.why_not_right_then(&one, &account).await?;
             starts.push((one, why));
         }
         for one in (self.store.continues_when_allowed(SPACE, &account.id)).await? {
-            let why = self.why_no_agent(&account, &one.asks).await;
+            let why = self.why_no_agent(&account, &one.asks, true).await?;
             goes_on.push((one, false, why));
         }
         let tasks = self.store.task_lines(SPACE, None).await?;
@@ -2780,6 +2784,11 @@ impl OwnerDesk for Orchard {
 
     async fn set_at_limit(&self, owner: &str, account: &str, set: SetAtLimit) -> Reply<Account> {
         self.choose_at_limit(owner, account, set).await?;
+        self.account_on_page(account).await
+    }
+
+    async fn set_keeps(&self, owner: &str, account: &str, set: SetKeeps) -> Reply<Account> {
+        self.keep_a_rest(owner, account, set).await?;
         self.account_on_page(account).await
     }
 
