@@ -757,7 +757,7 @@ fn a_host_that_closes_leaves_no_command_for_a_token_behind() {
     let closes = std::time::Instant::now();
     thread::scope(|scope| {
         scope.spawn(|| {
-            thread::sleep(std::time::Duration::from_secs(3));
+            thread::sleep(std::time::Duration::from_secs(2));
             guard.signal("-CONT");
         });
         host.stop();

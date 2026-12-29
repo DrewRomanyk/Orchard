@@ -2314,12 +2314,11 @@ fn what_may_be_left_is_said_when_it_changes_and_ever_more_rarely() {
     assert!((140..160).contains(&lines.count()));
 }
 
-#[tokio::test]
-async fn a_refused_call_still_reached_orchard() {
-    use crate::desk::WorkerDesk;
-    let dir = tempfile::tempdir().unwrap();
-    let host = Orchard::open(super::Options {
-        data: dir.path().into(),
+/// An Orchard with nothing in it.
+#[cfg(test)]
+pub(super) async fn orchard_in(data: &std::path::Path) -> Orchard {
+    Orchard::open(super::Options {
+        data: data.into(),
         program: PathBuf::new(),
         packs: vec![],
         bundles: vec![],
@@ -2333,7 +2332,36 @@ async fn a_refused_call_still_reached_orchard() {
         demo: None,
     })
     .await
-    .unwrap();
+    .unwrap()
+}
+
+/// The end of the Host would end it too, only later and without an answer for whoever waits.
+#[tokio::test]
+async fn an_orchard_that_closes_ends_a_command_for_a_token_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = orchard_in(dir.path()).await;
+    let began = dir.path().join("began");
+    let script = format!("echo > '{}'; sleep 60; echo made-up", began.display());
+    let command = ["sh", "-c", &script].map(String::from);
+    let asked = tokio::spawn({
+        let host = host.clone();
+        async move { host.tokens.fresh(&command).await }
+    });
+    while !began.exists() {
+        assert!(!asked.is_finished(), "it never began");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    host.close(Duration::from_secs(10)).await;
+    let answer = tokio::time::timeout(Duration::from_secs(20), asked).await;
+    let why = answer.expect("it goes on").unwrap().unwrap_err();
+    assert_eq!(why, "The command for the token was ended.");
+}
+
+#[tokio::test]
+async fn a_refused_call_still_reached_orchard() {
+    use crate::desk::WorkerDesk;
+    let dir = tempfile::tempdir().unwrap();
+    let host = orchard_in(dir.path()).await;
     let setup = older_store::Host::open(&host.places.database())
         .await
         .unwrap();

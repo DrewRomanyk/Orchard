@@ -1115,6 +1115,32 @@ fn a_guard_starts_nothing_for_a_host_that_closes() {
     assert!(guarded().success());
 }
 
+/// A person has to end it, so they have to hear which one it is, wherever the data is.
+#[test]
+fn a_guard_that_is_left_is_named_wherever_the_data_is() {
+    use orchard_host::data::DataFolder;
+    let place = Place::new();
+    for folder in ["plain", "with  spaces", "Müller"] {
+        let data = place.path(folder).join("data");
+        let folder = DataFolder::open(&data).unwrap();
+        let lock = folder.path().join("programs.lock");
+        let mut guard = std::process::Command::new(env!("CARGO_BIN_EXE_orchard"))
+            .args(["guard-own", &std::process::id().to_string()])
+            .arg(&lock)
+            .args(["/bin/sh", "sh", "-c", "echo; read -r line"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut began = [0];
+        std::io::Read::read_exact(guard.stdout.as_mut().unwrap(), &mut began).unwrap();
+        let named = orchard_runner::guard::own::with_lock(&lock).unwrap();
+        drop(guard.stdin.take());
+        guard.wait().unwrap();
+        assert_eq!(named, [guard.id()], "{}", lock.display());
+    }
+}
+
 #[test]
 fn the_browser_of_a_finished_token_command_can_go_on() {
     let outside = Outside::new();

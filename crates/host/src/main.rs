@@ -328,7 +328,6 @@ fn serve(mut serve: Serve) -> Result<(), Stop> {
     );
     let runtime = tokio::runtime::Runtime::new()?;
     let outcome = runtime.block_on(host(&serve, &data, path, demo.as_ref()));
-    // Before the folder is given back, so nothing of this Host can still write to it.
     runtime.shutdown_timeout(Duration::from_secs(1));
     if let Some(who) = data.end_programs() {
         eprintln!(
@@ -336,7 +335,8 @@ fn serve(mut serve: Serve) -> Result<(), Stop> {
              start waits for it."
         );
     }
-    drop(data);
+    // The system gives the folder back when this process ends, and with it every thread that is left.
+    std::mem::forget(data);
     outcome
 }
 

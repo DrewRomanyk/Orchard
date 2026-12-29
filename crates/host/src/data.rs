@@ -23,7 +23,7 @@ pub(crate) use private::{open_file, open_lock, replace};
 const LEFT_BEHIND: Duration = Duration::from_secs(5);
 
 /// How long this Host waits at its end for what it started. Usually that takes no time at all. Together
-/// with all that comes before it, it has to be over before a service manager uses force.
+/// with all that comes before it, it has to be over within `TimeoutStopSec` of `docs/orchard.service`.
 const LAST_PROGRAMS: Duration = Duration::from_secs(10);
 
 /// How long the next Host waits for the same. Nobody looks at a service that starts, and one that

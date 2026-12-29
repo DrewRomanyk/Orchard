@@ -86,7 +86,9 @@ pub fn with_lock(lock: &Path) -> io::Result<Vec<u32>> {
         let output = crate::group::listed(
             Command::new("/bin/ps")
                 .args(["-x", "-ww", "-o", "pid=,command="])
-                .env_clear(),
+                .env_clear()
+                // With another one it writes a letter such as `é` in signs of its own.
+                .env("LC_ALL", "en_US.UTF-8"),
             Duration::from_secs(2),
         )?;
         let is_one = |command: &str| {
@@ -315,13 +317,13 @@ fn run() -> io::Result<u8> {
     signal_hook::flag::register(SIGCHLD, Arc::new(AtomicBool::new(false)))?;
     #[cfg(target_os = "linux")]
     rustix::process::set_child_subreaper(Some(rustix::process::getpid()))?;
-    if closes(lock.as_ref()) {
-        // No code, because that could count as an answer of the command that never ran.
-        signal_hook::low_level::emulate_default_handler(Signal::KILL.as_raw())?;
-    }
     let given_up =
         || parent_id() != parent || force.load(Ordering::Relaxed) || closes(lock.as_ref());
     if given_up() || stop.load(Ordering::Relaxed) {
+        if closes(lock.as_ref()) {
+            // No code, because that could count as an answer of the command that never ran.
+            signal_hook::low_level::emulate_default_handler(Signal::KILL.as_raw())?;
+        }
         return Ok(1);
     }
     // Without a name for this start of the computer the mark simply holds for longer.
