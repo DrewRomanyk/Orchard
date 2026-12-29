@@ -403,16 +403,22 @@ fn a_snoozed_thread_comes_back_at_its_time_also_after_a_night_without_orchard() 
 }
 
 /// The page says that it showed a thread, and that can arrive after the owner snoozed it in another
-/// window and the time was over. Then they still have to hear of that snooze.
+/// window and the time was over. Then they still have to hear of that snooze. The same goes for a page that
+/// knows already that the thread is back, and does not show its newest message yet.
 #[test]
 fn a_late_word_that_a_thread_was_seen_leaves_the_reminder_of_a_later_snooze() {
     const DAY: i64 = 24 * 60 * 60 * 1000;
     let place = Place::new();
-    place.script("thread", "call take_messages {}\ncrash 3\n");
+    place.script(
+        "thread",
+        "call take_messages {}\ncall reply_to_owner {\"answers\": 1, \"text\": \"Two.\"}\ncrash 3\n",
+    );
     let orchard = Orchard::start(&place);
     orchard.allow_spending();
     let thread = started(&orchard, "One");
     let ended = until(&orchard, &thread, "stopped");
+    let newest = ended["newest"].as_i64().unwrap();
+    assert_eq!(newest, 2, "one before it, and that is an answer: {ended:#}");
     let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
     let now = i64::try_from(now.as_millis()).unwrap();
     // The time is played, and each snooze gets another one.
@@ -430,13 +436,14 @@ fn a_late_word_that_a_thread_was_seen_leaves_the_reminder_of_a_later_snooze() {
             sleep(Duration::from_millis(40));
         }
     };
-    let seen = |back: Option<&Value>| {
-        let mut seen = json!({ "newest": ended["newest"] });
+    let seen_to = |newest: i64, back: Option<&Value>| {
+        let mut seen = json!({ "newest": newest });
         if let Some(back) = back {
             seen["back"] = back.clone();
         }
         orchard.tap(&at(&thread, "/seen"), &seen)["back"].clone()
     };
+    let seen = |back| seen_to(newest, back);
 
     let first = comes_back(now - 2 * DAY);
     assert_eq!(seen(None), first, "that page never showed it");
@@ -446,6 +453,8 @@ fn a_late_word_that_a_thread_was_seen_leaves_the_reminder_of_a_later_snooze() {
     let second = comes_back(now - DAY);
     assert_ne!(first, second);
     assert_eq!(seen(Some(&first)), second, "only the one before was seen");
+    let older = seen_to(newest - 1, Some(&second));
+    assert_eq!(older, second, "the newest message was not on screen");
     assert_eq!(seen(Some(&second)), Value::Null);
 }
 
