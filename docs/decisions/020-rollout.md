@@ -38,8 +38,9 @@ clean up: 14 days after everyone has it
 - **What the approval does answer:** the time of a step begins again with it, because the steps can be other ones. And the owner agrees to what the kind does for "off" now, so a flag that asked whether it may turn off like that is turned off.
 - **A step that the old right began is not taken for undone.** If its program did not write yet, it does not write any more. If nobody knows, the flag asks. Turning off goes on, and at once if the last try failed.
 - **From an old page only a pause and "off" count.** Going on, a yes and leaving the flag to the owner rest on the pause, on who has the flag and on whether it has to be off. So does the approval of a design that moves the flag, and it rests on the last right as well. Otherwise an old page could end a newer pause, take a flag back that the owner took over, or leave one open that it shows as off, and nobody would watch it.
-- **A task cannot be dropped, and its project not archived or its initiative completed, while its flag is open for somebody and Orchard watches it.** Otherwise nobody would watch. The owner first turns it off or leaves it, which is one tap.
-- **Going back to an older Orchard ends it.** Only the newer data knows what was done since.
+- **A task cannot be dropped, and its project not archived or its initiative completed, while somebody can have its flag and Orchard watches it,** whoever opened it. The same with an approval that says nothing about such a flag. If nobody can read the flag, somebody can have it. Otherwise nobody would watch, and nobody would hear of it. The owner first turns it off or leaves it, which is one tap. Orchard looks at the flag itself right before each of these, because its last look can be a day old, and that look moves nothing. It waits 20 seconds at most for a source that hangs, and then nobody can read the flag. "I move it myself" needs no look, so it is always the way out.
+- **An archived project keeps its rights,** and only a flag that somebody can have still reaches the Inbox from there. Such a project cannot be deleted either. The owner brings it back first, because nothing in it takes a tap.
+- **Going back to an older Orchard ends it.** Only the newer data knows what was done since. The command says so before and after, because nobody watches an open flag from then on.
 
 ## When it moves
 
@@ -55,7 +56,7 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 | The design names no number | The owner is asked after the time of each step |
 | A limit is crossed | Off at once. Going up again needs the owner and begins with the first step. |
 | It has to be off, and its kind now does something else for that than the owner agreed to | Orchard asks, and the owner's tap counts for the new way. If the kind cannot be used at all, it says that the owner has to do it there. |
-| The owner took back the yes to the kind of an open flag or of its number | That is always possible, because it is about what may run here. The Inbox says that nobody watches the flag any more: at once for the flag, and after 15 minutes for a number. |
+| The owner took back the yes to the kind of an open flag or of its number | That is always possible, because it is about what may run here. The Inbox says that nobody watches the flag any more, also one that somebody else opened: at once for the flag, and after 15 minutes for a number. A pause, an archived project or a newer design does not hide that. |
 | What ran does not have the change any more, or nobody can tell | Stands still, and the time begins again once it is there |
 | Somebody else moved the flag, or it gives another variant | Stands still and asks. A crossed limit still turns it off, also if the first step had not come yet. |
 | The owner paused it, the project is paused, or a newer version of the design is there | Stands still. A crossed limit still turns it off. |

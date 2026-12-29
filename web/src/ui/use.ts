@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { Host, Loaded, Read } from "../api/host.ts";
-import type { Command } from "../api/types.ts";
+import type { Command, Refusal } from "../api/types.ts";
 import { arrive, closed, placing, title, writesElsewhere } from "./focus.ts";
 import { parse } from "./route.ts";
 import { FRAME, Troubles } from "./trouble.ts";
@@ -191,7 +191,7 @@ export interface Then<T> {
   sent?: string | readonly string[];
   done?: (value: T) => void;
   /** Orchard said no, so nothing happened. It is not called while nobody knows. */
-  refused?: () => void;
+  refused?: (why: Refusal) => void;
   /** The very same went out before, and nobody knows the end of that. Being signed out says nothing about it, only that nobody looked at this one. */
   again?: boolean;
   /** What happens next, and what to focus. Only if the owner is still where they tapped. */
@@ -238,7 +238,7 @@ export function useChange(near = FRAME, keep = false): Change {
       if (stayed) then.next?.(outcome.value);
       if (stayed && then.focus && !writesElsewhere(had)) focusOn(typeof then.focus === "function" ? then.focus(outcome.value) : then.focus, host);
     }
-    if (outcome.kind === "refused" && !(then.again && outcome.refusal.error === "signed_out")) then.refused?.();
+    if (outcome.kind === "refused" && !(then.again && outcome.refusal.error === "signed_out")) then.refused?.(outcome.refusal);
     if (outcome.kind === "unknown") told?.("unknown");
     const text = outcome.kind === "refused" ? outcome.refusal.message
       : outcome.kind === "unknown" ? "Orchard did not answer, so it is not known whether this happened. Look at the page once it is back. " +

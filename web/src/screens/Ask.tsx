@@ -8,6 +8,7 @@ import { LeadSign, leadTitle } from "../frame/Glyph.tsx";
 import { PanelLink, useLeadOpen } from "../frame/SidePanel.tsx";
 import type { LeadIs } from "../frame/state.ts";
 import { useWish, useWritten } from "../talk/Composer.tsx";
+import { useChosen } from "../talk/Ways.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, LeadFace } from "../text/Text.tsx";
 import { arrive, staysThere } from "../ui/focus.ts";
@@ -64,6 +65,9 @@ function WithDraft({ number, where, projects }: { number: number; where: Where; 
   const sent = useBegunIn(key) !== undefined || open !== undefined;
   // It was here when the owner came, and its page stays with what they write.
   const stays = draft !== undefined && (!gone || words !== undefined || sent);
+  const [, choose] = useChosen(key);
+  const nothingLeft = !stays && words === undefined && (draft !== undefined || said.refusal !== undefined);
+  useEffect(() => { if (nothingLeft) choose(undefined); }, [nothingLeft, choose]);
   if (stays) return <PromptPage><Ask where={where} projects={projects} draft={{ draft, gone }} /></PromptPage>;
   if (draft?.givenTo !== undefined) return <GivenDraft draft={draft} />;
   if (said.refusal) return (
