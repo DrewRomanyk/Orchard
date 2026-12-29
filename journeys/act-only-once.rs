@@ -1801,9 +1801,11 @@ async fn news_that_another_worker_has_now_is_named() -> Result<()> {
     let (desk, store) = (&post.desk, &post.desk.store);
     let rests = NewsRests::begin(&post, false).await?;
     rests.turn_goes_away(desk).await?;
-    done(desk.start(&rests.task, 0).await?);
+    let worker = done(desk.start(&rests.task, 0).await?).worker;
+    store.lease(&worker, order().policy).await?;
     let news = store.news_of_task("home", &rests.task).await?;
-    assert!(news.iter().all(|one| one.waiting.is_empty()));
+    let news = news.iter().map(|one| (one.waiting.len(), one.given.len()));
+    assert_eq!(news.collect::<Vec<_>>(), [(0, 1)]);
     assert_eq!(rests.setting_ends(desk, false).await?.len(), 1);
     Ok(())
 }
