@@ -14,6 +14,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     drafts::{self, DraftForLead, WithDraft},
     initiatives::{self, Aim, takes_no_more},
+    interrupts::{Interrupting, give},
     lead_marks::{self, Mark},
     leads::{Lead, allow_time, end_overdue, may_act},
     own_words::Fate,
@@ -397,6 +398,37 @@ impl Store {
         base: &str,
         order: Order<'_>,
     ) -> Result<Tapped<Option<Handed>>> {
+        let told = self.tell_lead(tap, project, word, shown, (base, order), None);
+        Ok(told.await?.map(|(handed, _)| handed))
+    }
+
+    /// The same for a Lead at work, which ends here and goes on once with these words, see
+    /// [`Store::start_interrupted`]. The Host still has to end its process, as with [`Store::stop`].
+    pub async fn interrupt_lead(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        word: Word<'_>,
+        shown: TalkShown,
+        order: Order<'_>,
+        interrupts: Interrupting<'_>,
+    ) -> Result<Tapped<Worker>> {
+        let starts = ("", order);
+        let told = self.tell_lead(tap, project, Some(word), shown, starts, Some(interrupts));
+        Ok(told
+            .await?
+            .map(|(_, stopped)| stopped.expect("it was at work")))
+    }
+
+    async fn tell_lead(
+        &self,
+        tap: Tap<'_>,
+        project: &str,
+        word: Option<Word<'_>>,
+        shown: TalkShown,
+        (base, order): (&str, Order<'_>),
+        interrupts: Option<Interrupting<'_>>,
+    ) -> Result<Tapped<(Option<Handed>, Option<Worker>)>> {
         let says = word
             .map(|word| word.says.trim())
             .filter(|says| !says.is_empty());
@@ -430,6 +462,10 @@ impl Store {
             Some(draft) => json(&(what, "draft", draft)),
         };
         let what = with_pause(what, order.pause);
+        let what = match interrupts {
+            None => what,
+            Some(_) => json(&(what, "interrupt")),
+        };
         let space = tap.space;
         let mut tx = self.write().await?;
         if let Some(earlier) = tap
@@ -470,7 +506,10 @@ impl Store {
         if now != seen || lead.account != order.account {
             return Ok(Refusal::Outdated.into());
         }
-        if !working && !is_same(&mut tx, space, project, order.pause.number).await? {
+        if !working
+            && (interrupts.is_some()
+                || !is_same(&mut tx, space, project, order.pause.number).await?)
+        {
             return Ok(Refusal::Outdated.into());
         }
         if says.is_none()
@@ -498,11 +537,21 @@ impl Store {
         if working && answer != Disposition::EligibleForDispatch {
             return Ok(Refusal::Handoff(Blocked::Denied).into());
         }
+        let mut kept = None;
         if let Some(word) = word
             && says.is_some()
-            && let Err(not) = say(&mut tx, tap, project, &lead.phase, word).await?
         {
-            return Ok(not.into());
+            match say(&mut tx, tap, project, &lead.phase, word).await? {
+                Ok((message, _)) => kept = Some(message),
+                Err(not) => return Ok(not.into()),
+            }
+        }
+        let stopped = lead.worker.clone().filter(|_| interrupts.is_some());
+        if let (Some(worker), Some(message), Some(now)) = (&stopped, kept, interrupts) {
+            let start = For::Lead(project);
+            if let Err(why) = give(&mut tx, tap, worker, message, start, now).await? {
+                return Ok(why.into());
+            }
         }
         let mut handed = None;
         if !working {
@@ -514,7 +563,7 @@ impl Store {
         }
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
-        Ok(Tapped::Done(handed))
+        Ok(Tapped::Done((handed, stopped)))
     }
 
     /// The Lead answers the owner. That settles the message with the number `answers` and those
@@ -610,7 +659,8 @@ impl Store {
     }
 
     /// What a Lead or the agent of a thread reads: the last `limit` messages and every one without an
-    /// answer. If too many wait, it gets the oldest first and nothing after them. Of what stands above
+    /// answer. If too many wait, it gets the oldest first and nothing after them but the words that the owner
+    /// interrupted its last run with. Of what stands above
     /// the line where the owner let a Lead begin anew, it gets only what has no answer. The page shows
     /// from now on that this run read them. `None` means it was fenced.
     pub async fn talk_for_lead(&self, lead: &Worker, limit: i64) -> Result<Option<TalkForLead>> {
@@ -621,6 +671,20 @@ impl Store {
         }
         let talk = Talk::of(&mut tx, lead).await?;
         let (table, lines) = (talk.table(), talk.lines());
+        // In place of the last of the oldest ones, because no more than that surely fit into one answer.
+        let first: Option<i64> = sqlx::query_scalar(&format!(
+            "SELECT m.seq FROM interrupts i JOIN {table} m ON m.space=i.space AND m.seq=i.message
+            WHERE i.space=?1 AND i.phase=?2 AND i.started=?3 AND m.answer IS NULL
+            AND (SELECT count(*) FROM {table} b WHERE b.space=?1 AND b.phase=?2 AND b.speaker='owner'
+                AND b.answer IS NULL AND b.seq<m.seq)>=?4",
+        ))
+        .bind(&lead.space)
+        .bind(&lead.phase)
+        .bind(lead.generation)
+        .bind(AT_ONCE)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let besides = i64::from(first.is_some());
         let (last, waits): (i64, i64) = sqlx::query_as(&format!(
             "SELECT coalesce((SELECT seq-1 FROM {table}
                     WHERE space=?1 AND phase=?2 AND speaker='owner' AND answer IS NULL
@@ -631,18 +695,19 @@ impl Store {
         ))
         .bind(&lead.space)
         .bind(&lead.phase)
-        .bind(AT_ONCE)
+        .bind(AT_ONCE - besides)
         .fetch_one(&mut *tx)
         .await?;
         sqlx::query(&format!(
             "UPDATE {table} SET generation=?1, given=strftime('%Y-%m-%dT%H:%M:%fZ','now')
             WHERE space=?2 AND phase=?3
-            AND speaker='owner' AND answer IS NULL AND seq<=?4 AND generation IS NOT ?1",
+            AND speaker='owner' AND answer IS NULL AND (seq<=?4 OR seq=?5) AND generation IS NOT ?1",
         ))
         .bind(lead.generation)
         .bind(&lead.space)
         .bind(&lead.phase)
         .bind(last)
+        .bind(first)
         .execute(&mut *tx)
         .await?;
         allow_time(&mut tx, lead).await?;
@@ -660,20 +725,21 @@ impl Store {
         .fetch_one(&mut *tx)
         .await?;
         let rows: Vec<Row> = sqlx::query_as(&format!(
-            "{lines} WHERE m.space=?1 AND m.phase=?2 AND m.seq<=?4
+            "{lines} WHERE m.space=?1 AND m.phase=?2 AND (m.seq=?6 OR m.seq<=?4
             AND ((m.speaker='owner' AND m.answer IS NULL)
                 OR m.seq IN (SELECT seq FROM {table} WHERE space=?1 AND phase=?2
-                    AND seq<=?4 AND seq>?5 AND answer IS NOT seq ORDER BY seq DESC LIMIT ?3))
+                    AND seq<=?4 AND seq>?5 AND answer IS NOT seq ORDER BY seq DESC LIMIT ?3)))
             ORDER BY m.seq"
         ))
         .bind(&lead.space)
         .bind(&lead.phase)
-        .bind(limit.max(0))
+        .bind((limit - besides).max(0))
         .bind(last)
         .bind(began)
+        .bind(first)
         .fetch_all(&mut *tx)
         .await?;
-        let left_out = all - rows.len() as i64;
+        let left_out = all + besides - rows.len() as i64;
         let lines: Vec<_> = rows.into_iter().map(view).collect();
         let threads = read_for_lead(&mut tx, lead, &lines).await?;
         let drafts = drafts::read_for_lead(&mut tx, &lines).await?;
@@ -688,7 +754,7 @@ impl Store {
     }
 
     /// The projects in which a message of the owner has no answer, and only their tap starts the
-    /// Lead. It leaves out one whose Lead is at work, still stops, or has questions that wait:
+    /// Lead. It leaves out one whose Lead is at work, still stops, goes on, or has questions that wait:
     /// those start it soon or go to the owner. See [`Store::start_lead`].
     pub async fn leads_to_start(&self, space: &str) -> Result<Vec<(String, String)>> {
         let mut tx = self.0.begin().await?;
@@ -707,7 +773,9 @@ impl Store {
         let mut idle = vec![];
         for (project, since) in projects {
             let lead = Lead::read(&mut tx, space, &project).await?;
-            if lead.is_some_and(|lead| lead.settled && lead.last != LastRun::Working) {
+            let is_idle =
+                |lead: Lead| lead.settled && !lead.goes_on && lead.last != LastRun::Working;
+            if lead.is_some_and(is_idle) {
                 idle.push((project, since));
             }
         }
@@ -788,14 +856,14 @@ impl Store {
 }
 
 /// Keep what the owner writes to the Lead of this project, with all that comes with it. The words are
-/// not empty. Gives the initiative that it made for them.
+/// not empty. Gives their number, and the initiative that it made for them.
 pub(crate) async fn say(
     tx: &mut SqliteConnection,
     tap: Tap<'_>,
     project: &str,
     phase: &str,
     word: Word<'_>,
-) -> Result<std::result::Result<Option<String>, Refusal>> {
+) -> Result<std::result::Result<(i64, Option<String>), Refusal>> {
     let space = tap.space;
     let message: i64 = sqlx::query_scalar(
         "INSERT INTO lead_messages(space,project,speaker,written_by,says,phase)
@@ -839,7 +907,7 @@ pub(crate) async fn say(
     {
         return Ok(Err(Refusal::Outdated));
     }
-    Ok(Ok(made))
+    Ok(Ok((message, made)))
 }
 
 /// Keep what the owner had before them with this message. `false` if the project has no such task.

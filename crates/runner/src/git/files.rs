@@ -238,7 +238,12 @@ impl Project {
     }
 
     /// The names git finds, and the folders it was not allowed to open.
-    fn list(&self, folder: &Path, index: &Path, which: &[&str]) -> Result<(Vec<u8>, Vec<String>)> {
+    pub(super) fn list(
+        &self,
+        folder: &Path,
+        index: &Path,
+        which: &[&str],
+    ) -> Result<(Vec<u8>, Vec<String>)> {
         // Only `.gitignore` files count. A private exclude list would hide edits unseen.
         let output = self
             .indexed(index)
@@ -394,7 +399,7 @@ pub struct Named {
     pub id: String,
 }
 
-fn split(listed: &[u8]) -> impl Iterator<Item = &[u8]> + Clone {
+pub(super) fn split(listed: &[u8]) -> impl Iterator<Item = &[u8]> + Clone {
     listed.split(|b| *b == 0).filter(|p| !p.is_empty())
 }
 
@@ -545,13 +550,15 @@ pub fn has_room(folder: &Path, bytes: u64) -> io::Result<bool> {
 }
 
 /// Read one step at a time so that no link is ever followed.
-struct Root {
+pub(super) struct Root {
     root: OwnedFd,
     /// The folder of the last file, because files come sorted.
     near: Option<(PathBuf, OwnedFd)>,
     /// The names in each folder as they are spelled there. A Mac also finds `a` under `A`.
     names: HashMap<PathBuf, HashSet<Vec<u8>>>,
     entered: HashSet<PathBuf>,
+    /// Whether each folder on the way has a `.git` of its own.
+    pub(super) holds_git: HashMap<PathBuf, bool>,
 }
 
 const FILE: OFlags = OFlags::RDONLY
@@ -560,13 +567,14 @@ const FILE: OFlags = OFlags::RDONLY
     .union(OFlags::CLOEXEC);
 
 impl Root {
-    fn open(folder: &Path) -> Result<Self> {
+    pub(super) fn open(folder: &Path) -> Result<Self> {
         match rustix::fs::open(folder, FOLDER, Mode::empty()) {
             Ok(root) => Ok(Self {
                 root,
                 near: None,
                 names: HashMap::new(),
                 entered: HashSet::new(),
+                holds_git: HashMap::new(),
             }),
             Err(error) => refused(format!("The worker's folder cannot be read: {error}")),
         }
@@ -593,7 +601,7 @@ impl Root {
             .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
     }
 
-    fn parent(&mut self, path: &Path) -> std::result::Result<&OwnedFd, Errno> {
+    pub(super) fn parent(&mut self, path: &Path) -> std::result::Result<&OwnedFd, Errno> {
         let parent = path.parent().unwrap_or(Path::new(""));
         if parent.as_os_str().is_empty() {
             return Ok(&self.root);
@@ -752,7 +760,7 @@ fn holds_a_place(path: &Path, facts: &fs::Metadata) -> bool {
     cfg!(target_os = "linux") && at_the_top && facts.len() == 0 && mode == 0o444
 }
 
-fn entries(folder: &OwnedFd) -> std::result::Result<HashSet<Vec<u8>>, Errno> {
+pub(super) fn entries(folder: &OwnedFd) -> std::result::Result<HashSet<Vec<u8>>, Errno> {
     let mut names = HashSet::new();
     for entry in Dir::read_from(folder)? {
         let entry = entry?;
