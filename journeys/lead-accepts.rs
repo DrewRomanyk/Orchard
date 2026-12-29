@@ -1197,6 +1197,41 @@ async fn a_lead_that_does_not_decide_leaves_it_to_the_owner() -> Result<()> {
     Ok(())
 }
 
+/// Taking a dropped task up again starts nothing. Its checks can go on then, and what they say starts no Lead.
+#[tokio::test]
+async fn a_result_of_a_task_that_was_dropped_meanwhile_is_for_the_owner() -> Result<()> {
+    let trial = Trial::open().await?;
+    let store = &trial.desk.store;
+    let task = trial.task(DESIGN).await?;
+    let worker = trial.start(&task, 0).await?;
+    let result = trial.end(&worker, &task, &[], Word::Clear).await?;
+    trial.desk.drop(&task).await?;
+    trial.desk.take_up(&task).await?;
+    trial.check(CheckState::Pass).await?;
+    let new = store.results_to_offer("home", &trial.project).await?;
+    assert_eq!(new, []);
+    let view = trial.view(&result).await?;
+    assert!(!view.with_lead);
+    assert_eq!(view.because, "You dropped the task meanwhile.");
+    assert_eq!(trial.start_lead().await?, LeadStarted::NothingWaits);
+
+    // One from before the setting was the owner's all along.
+    let (old, from_before) = trial.built().await?;
+    assert_eq!(trial.allow(seen(1, false)).await?, 2);
+    trial.desk.drop(&old).await?;
+    trial.desk.take_up(&old).await?;
+    assert_eq!(store.result_offer("home", &from_before).await?, None);
+
+    // The next one is a new result.
+    let decided = trial.decide(&result, &task, Verdict::SendBack);
+    done(decided.await?);
+    let worker = trial.again(&task, 0).await?;
+    let result = trial.end(&worker, &task, &[], Word::Clear).await?;
+    trial.check(CheckState::Pass).await?;
+    trial.lead_with(&result).await?;
+    Ok(())
+}
+
 /// What the Lead would ask for reaches no worker by itself. It stays with its own result, also if the
 /// next one has the same commit.
 #[tokio::test]

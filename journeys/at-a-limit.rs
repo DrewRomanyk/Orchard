@@ -1080,6 +1080,40 @@ async fn it_does_not_go_on_with_work_that_changed_or_was_taken_over() -> Result<
     Ok(())
 }
 
+/// "Verify is back. Nothing has started."
+#[tokio::test]
+async fn it_does_not_go_on_with_a_phase_that_the_owner_went_on_without() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(reset())).await?);
+    let task = desk.ready("One").await?;
+    desk.by_hand("UPDATE phases SET read_only=1 WHERE position>1")
+        .await?;
+    desk.accept(&task, 0).await?;
+    let worker = done(desk.start(&task, 1).await?).worker;
+    desk.store.runs_for(&worker, "drew").await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    desk.time_goes_by().await?;
+    let ready = desk.store.to_go_on("home").await?;
+    assert_eq!(ready.len(), 1);
+    let rest = desk.store.task("home", &task).await?.unwrap().rest.unwrap();
+    done(desk.store.leave_out(tap(), &task, &rest).await?);
+    let left = desk.store.task("home", &task).await?.unwrap().left_out;
+    let left = left.unwrap().id;
+    let back = desk.store.bring_back(tap(), &task, &left);
+    done(back.await?);
+    assert_eq!(desk.go_on().await?, []);
+    let late = desk.go_on_as(&ready[0], BOTH).await?;
+    assert_eq!(late, Err(Refusal::Outdated));
+    let view = desk.store.task("home", &task).await?.unwrap();
+    let after = view.summary.phases[1].after_limit.clone();
+    assert_eq!(
+        after.map(|after| after.next),
+        asks(WhyAsks::Changed),
+        "it asks the owner"
+    );
+    Ok(())
+}
+
 /// The page showed what goes on, and that was another plan or another design.
 #[tokio::test]
 async fn a_new_plan_or_a_design_that_waits_asks_first() -> Result<()> {

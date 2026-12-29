@@ -565,15 +565,15 @@ function fit(one) {
   if (folder && !listOf(folder)) return true;
   const rivals = steps.filter(other => other.budget && (other === one || !other.is && Boolean(other.last) === Boolean(one.last)
     && (!isSplit || isOfPages(one) && (isOfPages(other) || isOfNone(other)))));
+  // The steps that wait for the end of Rust come before the pages, and nothing leaves them out.
+  const behind = one.budget.wants ? steps.filter(other => other.isBehindRust && !other.is).map(other => timesOfPages().steps[other.name] ?? UNTIMED.plugin) : [];
   // What a step needs beside its tests, such as the start of a server.
   const now = process.uptime(), time = hasNoLimit ? secondsLeft(now, repeatsFrom[sideOf(one)] ??= now) : secondsLeft(now, built);
-  const left = time - rivals.reduce((all, other) => all + (folderOf(other) ? timesOfPages().steps[keptAs(other)] ?? (keptAs(other) === other.name ? 0 : UNTIMED.build) : 0), 0);
+  const left = time - Math.max(0, ...behind, sum(behind) / MOST) - rivals.reduce((all, other) => all + (folderOf(other) ? timesOfPages().steps[keptAs(other)] ?? (keptAs(other) === other.name ? 0 : UNTIMED.build) : 0), 0);
   const fits = isWhole ? new Set(itemsOf(one)) : fitting(rivals.flatMap(itemsOf), left, item => !one.last && item.rank === CHANGED);
   if (one.budget.wants) {
     // rust-tests.mjs chooses by itself, because it knows at each moment what time is left.
-    // The steps that wait for its end come before the pages, and nothing leaves them out.
-    const behind = steps.filter(other => other.isBehindRust && !other.is).map(other => timesOfPages().steps[other.name] ?? UNTIMED.plugin);
-    const others = Math.max(0, ...behind, sum(behind) / MOST) + sum([...fits].filter(item => item.step !== one).map(item => item.seconds)), at = one.command.indexOf("--write");
+    const others = sum([...fits].filter(item => item.step !== one).map(item => item.seconds)), at = one.command.indexOf("--write");
     one.command = [...one.command.slice(0, at), "--until", String(Math.round(Date.now() + (left - others) * 1000)), ...(one.last ? [] : ["--always", String(one.budget.wants.filter(({ rank }) => rank === CHANGED).length)]), ...one.command.slice(at)];
     return true;
   }

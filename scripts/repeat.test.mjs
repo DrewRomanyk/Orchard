@@ -328,7 +328,7 @@ test("a new test is repeated first, then one whose own lines differ, and last on
   git("checkout", "--quiet", "--detach", both);
   git("merge", "--quiet", "--no-ff", "--message", "Join", second);
   const of = Object.fromEntries(repeatsOfJoining(root, packages(), both, [], [small, SPEC]).map(one => [one.file, [one.page.length, one.missed.length]]));
-  assert.deepEqual(of, { [small]: [0, 1], [SPEC]: [1, 0] }, "all of one file have one place");
+  assert.deepEqual(of, { [small]: [0, 2], [SPEC]: [1, 0] }, "all of one file have one place, and what is missed names the file too");
 });
 
 test("a test that merely moved is not repeated, also into another file, unless something decides there how it runs", () => {
@@ -358,6 +358,18 @@ test("a test that merely moved is not repeated, also into another file, unless s
   commit(SPEC, other);
   commit(next, uses("./orchard.ts").replace("unused", "another"));
   assert.deepEqual(changedPageTests(root, [old], next), []);
+  commit(next, `import "./setup.ts";\n${uses("./orchard.ts")}`);
+  assert.equal(changedPageTests(root, [old], next).length, 1, "a file without names runs too");
+  // What stands in a comment is no name and no quote.
+  const said = from => `import {\n  expect, // don't\n  test, // the (last\n} from "${from}";\n\n${one}`;
+  commit(next, "");
+  commit(SPEC, `${said("./orchard.ts")}\n${other}`);
+  const spoken = head();
+  commit(SPEC, other);
+  for (const [from, times] of [["./orchard.ts", 0], ["./other.ts", 1]]) {
+    commit(next, said(from));
+    assert.equal(changedPageTests(root, [spoken], next).length, times, from);
+  }
   commit(next, uses("./other.ts"));
   assert.equal(changedPageTests(root, [old], next).length, 1, "the same names come from another file");
 });
@@ -374,7 +386,15 @@ test("a test of Rust that moved is not repeated only if it means the same there"
     return changedRustTests(root, all, [base], to).length;
   };
   assert.deepEqual([moved("use b::ready;"), moved("use b::*;")], [0, 0]);
-  assert.deepEqual([moved("use b::ready;", "use c::ready;"), moved("use b::*;", "use c::*;"), moved("use super::ready;"), moved("use crate::{ready};")], [1, 1, 1, 1]);
+  assert.deepEqual([moved("use b::ready;", "use c::ready;"), moved("use b::*;", "use c::*;"), moved("use b::Ready;", "use c::Ready;"), moved("use b::Ready as _;", "use c::Ready as _;"), moved("use super::ready;"), moved("use crate::{ready};")], [1, 1, 1, 1, 1, 1]);
+});
+
+test("a file with one test that can be read has a place for the others too", () => {
+  const file = "web/tests/browser/one.spec.ts";
+  commit(file, "");
+  const base = head();
+  commit(file, 'test("one", async () => {});\nfor (const name of ["a", "b"]) test(name, async () => {});\n');
+  assert.deepEqual(changedPageTests(root, [base], file), ["tests/browser/one.spec.ts"]);
 });
 
 test("a changed part of the page needs the tests that have its name", () => {

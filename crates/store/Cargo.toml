@@ -86,6 +86,10 @@ name = "end-an-initiative"
 path = "../../journeys/end-an-initiative.rs"
 
 [[test]]
+name = "taken-up-again"
+path = "../../journeys/taken-up-again.rs"
+
+[[test]]
 name = "pause-a-project"
 path = "../../journeys/pause-a-project.rs"
 

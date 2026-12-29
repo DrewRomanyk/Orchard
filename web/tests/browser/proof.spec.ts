@@ -239,7 +239,10 @@ test("a table of many rows and data of another form are shown at once", async ({
   const files: Record<number, string> = { [table.file!.id]: `a,b\n${"1,1\n".repeat(200_000)}`, [data.file!.id]: deep };
   await page.route(/\/api\/evidence\/\d+$/, (route) => route.fulfill({ contentType: "text/plain; charset=utf-8", body: files[Number(route.request().url().split("/").at(-1))]! }));
   await orchard.open("tasks/t-late");
-  await expect(part(page).getByRole("img", { name: "b by a" })).toBeVisible();
+  const chart = part(page).getByRole("img", { name: "b by a" });
+  await expect(chart).toBeVisible();
+  // One bar for each row would be 19 million letters, which take a browser seconds.
+  expect((await chart.locator("path").getAttribute("d"))!.length).toBeLessThan(1_000_000);
   await expect(part(page).locator("pre")).toContainText("[[[[1,1,1");
 });
 
