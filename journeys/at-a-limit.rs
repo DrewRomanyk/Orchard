@@ -749,7 +749,8 @@ async fn talks(desk: &Desk, agent: &Worker, who: &str) -> Result<Agent> {
         had: Some("best"),
     };
     let decided = store.decide_agent(agent, same, || false).await?.unwrap();
-    store.name_conversation(agent, "a talk").await?;
+    let talk = format!("the talk of {}", agent.phase);
+    store.name_conversation(agent, &talk).await?;
     store.read_its_brief(agent).await?;
     Ok(decided.agent)
 }
