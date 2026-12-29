@@ -276,10 +276,12 @@ CREATE TABLE IF NOT EXISTS publications (
 
 -- Which revisions are designs, in a task whose workflow has an agent that designs. Any other revision
 -- there is a brief. `phase` and `generation` are the worker that wrote it, or empty if the owner did.
+-- `accepted` is the newest yes to a brief then, or 0, because a later one can be for an older revision.
 CREATE TABLE IF NOT EXISTS design_versions (
     space TEXT NOT NULL,
     task TEXT NOT NULL,
     revision INTEGER NOT NULL,
+    accepted INTEGER NOT NULL CHECK (accepted >= 0),
     phase TEXT,
     generation INTEGER,
     PRIMARY KEY (space, task, revision),
@@ -319,6 +321,15 @@ WHEN EXISTS (SELECT 1 FROM phases p WHERE p.space = new.space AND p.task = new.t
         AND d.task = new.task AND d.revision = new.revision)
 BEGIN
     SELECT RAISE(ABORT, 'this revision is a brief, and only a design can be approved');
+END;
+
+CREATE TRIGGER IF NOT EXISTS an_accepted_brief_stays_one BEFORE INSERT ON design_versions
+WHEN EXISTS (SELECT 1 FROM brief_yes y WHERE y.space = new.space AND y.task = new.task
+        AND y.revision = new.revision)
+    OR new.phase IS NOT NULL AND NOT EXISTS (SELECT 1 FROM phases p WHERE p.space = new.space
+        AND p.id = new.phase AND p.task = new.task AND p.designs = 1)
+BEGIN
+    SELECT RAISE(ABORT, 'a design is no accepted brief, and only an agent of its own task writes it');
 END;
 
 CREATE TRIGGER IF NOT EXISTS a_design_is_no_brief BEFORE INSERT ON brief_yes
@@ -1378,8 +1389,9 @@ CREATE INDEX IF NOT EXISTS requests_by_task ON requests (space, task);
 
 -- A trigger and no foreign key, because the step says which yes the number is from.
 CREATE TRIGGER IF NOT EXISTS a_question_is_about_a_yes BEFORE INSERT ON requests
-WHEN NOT EXISTS (SELECT 1 FROM step_yeses y WHERE y.space = new.space AND y.phase = new.phase
-    AND y.number = new.publication)
+WHEN NOT EXISTS (SELECT 1 FROM step_yeses y
+    JOIN phases p ON p.space = y.space AND p.id = y.phase AND p.task = new.task
+    WHERE y.space = new.space AND y.phase = new.phase AND y.number = new.publication)
 BEGIN
     SELECT RAISE(ABORT, 'a question needs a yes that it is about');
 END;
@@ -1531,11 +1543,12 @@ WHERE o.taken_back IS NULL AND o.publication = (SELECT max(b.number) FROM public
     WHERE b.space = o.space AND b.task = o.task);
 
 -- The accepted result of each whole task: the one of its last phase that is on and was not left out.
+-- Never one of a phase that designs, because that is no work anybody could merge.
 CREATE VIEW IF NOT EXISTS task_results AS
 SELECT p.space, p.project, p.task, r.id AS result, r.files, r.rowid AS turn
 FROM phases p JOIN results r ON r.space = p.space AND r.phase = p.id
     AND r.decision = 'accepted' AND r.superseded = 0
-WHERE p.task IS NOT NULL AND (EXISTS (SELECT 1 FROM left_out_now o
+WHERE p.task IS NOT NULL AND p.designs = 0 AND (EXISTS (SELECT 1 FROM left_out_now o
         WHERE o.space = p.space AND o.result = r.id)
     OR NOT EXISTS (SELECT 1 FROM phases l
         WHERE l.space = p.space AND l.task = p.task AND l.position > p.position
@@ -2670,6 +2683,8 @@ CREATE TABLE IF NOT EXISTS beforehand (
     tries INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0),
     -- 1 if it came with the yes to a brief. Then `publication` is the number of that yes.
     designs INTEGER NOT NULL DEFAULT 0 CHECK (designs IN (0, 1)),
+    -- Whoever deletes a project finds what belongs to its tasks by these keys.
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
     FOREIGN KEY (space, account) REFERENCES accounts (space, id)
 ) STRICT;
 
@@ -2696,10 +2711,11 @@ CREATE TABLE IF NOT EXISTS beforehand_phases (
     FOREIGN KEY (space, phase) REFERENCES phases (space, id)
 ) STRICT;
 
--- One yes never reaches over the approval of the design.
+-- One yes never reaches over the approval of the design, nor into another task.
 CREATE TRIGGER IF NOT EXISTS a_start_beforehand_stays_on_its_side BEFORE INSERT ON beforehand_phases
-WHEN (SELECT b.designs FROM beforehand b WHERE b.number = new.number)
-    <> (SELECT p.designs FROM phases p WHERE p.space = new.space AND p.id = new.phase)
+WHEN NOT EXISTS (SELECT 1 FROM beforehand b
+    JOIN phases p ON p.space = b.space AND p.task = b.task AND p.designs = b.designs
+    WHERE b.number = new.number AND p.space = new.space AND p.id = new.phase)
 BEGIN
     SELECT RAISE(ABORT, 'a yes to the brief starts no building, and one to the design no designing');
 END;

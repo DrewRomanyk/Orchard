@@ -131,7 +131,7 @@ test("news about what can be left out stops the tap", async ({ page, orchard }) 
   await expect(box(approve(page), "Rollout")).toBeChecked();
   task.optional![0]!.advice = { on: false, why: "The change is small." };
   orchard.mock.changed([task.id]);
-  await expect(page.getByRole("group", { name: "What changed" })).toContainText("what this task can leave out, or what the brief recommends for it");
+  await expect(page.getByRole("group", { name: "What changed" })).toContainText("what this task can leave out, or what is recommended for it");
   expect(taps(orchard)).toEqual([]);
 });
 
@@ -174,7 +174,7 @@ test("news beside another choice leaves the words in the bar readable", async ({
   task.optional![0]!.advice = { on: false, why: "The change is small." };
   orchard.mock.changed([task.id]);
   await expect(dock(page)).toContainText("Changed while you were here:");
-  const words = dock(page).locator("[data-slot=decide] p:visible").filter({ hasText: /^(Design r|Then )/ });
+  const words = dock(page).locator("[data-slot=decide] p:visible").filter({ hasText: /^(Brief r|Then )/ });
   await expect(words.first()).toBeVisible();
   for (const one of await words.all()) expect((await one.boundingBox())!.width).toBeGreaterThan(100);
   await audit(page);

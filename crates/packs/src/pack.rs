@@ -523,8 +523,13 @@ fn check_design_phase(phases: &[PhaseFile]) -> Checked {
         if number != 1 {
             return no("so it has to be the first one");
         }
-        if phases.len() == 1 {
-            return no("so it needs a phase after it that the design is for");
+        let always = |phase: &PhaseFile| {
+            phase.optional.is_none() && phase.steps.iter().any(|step| step.optional.is_none())
+        };
+        if !phases[1..].iter().any(always) {
+            return no(
+                "so it needs a phase after it that the design is for and that is not optional",
+            );
         }
         if phase.optional.is_some() || phase.steps.iter().any(|step| step.optional.is_some()) {
             return no("so neither it nor a step in it can be optional");

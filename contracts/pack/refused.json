@@ -209,6 +209,17 @@
       { "name": "Draft", "purpose": "Draft it.", "readOnly": true, "skills": [], "proof": "It is done." }
     ] }
   ] } },
+  { "why": "a design phase and nothing after it that is always on", "file": "workflow.json", "change": { "phases": [
+    { "name": "Design", "designs": true, "steps": [
+      { "name": "Draft", "purpose": "Draft it.", "readOnly": true, "skills": [], "proof": "It is done." }
+    ] },
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It is done.", "optional": "When it is worth it." }
+    ] },
+    { "name": "Rollout", "optional": "When it is worth it.", "steps": [
+      { "name": "Turn on", "purpose": "Turn it on.", "readOnly": false, "skills": [], "proof": "It is done." }
+    ] }
+  ] } },
   { "why": "a design phase that is null instead of absent", "file": "workflow.json", "change": { "phases": [
     { "name": "Design", "designs": null, "steps": [
       { "name": "Draft", "purpose": "Draft it.", "readOnly": true, "skills": [], "proof": "It is done." }

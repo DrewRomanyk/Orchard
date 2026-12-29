@@ -189,10 +189,12 @@ impl Store {
         .bind(text)
         .fetch_one(&mut *tx)
         .await?;
-        // Its answer can have been lost, and then it does not know that number.
-        if is_same && (after == newest || after == newest - 1) {
-            optional::advise(&mut tx, space, &task, advice).await?;
-            tx.commit().await?;
+        // Its answer can have been lost, and then it does not know that number. With other advice it is
+        // another proposal, and the owner could be reading this one.
+        if is_same
+            && (after == newest || after == newest - 1)
+            && optional::is_advised(&mut tx, space, &task, advice).await?
+        {
             return Ok(Designed::Already(newest));
         }
         if after != newest {
@@ -321,12 +323,7 @@ pub(crate) async fn read(
         i64,
     );
     let versions: Vec<Row> = sqlx::query_as(
-        "SELECT d.task, d.revision, r.author, r.at, d.phase, d.generation,
-        coalesce((SELECT n.publication FROM runs n WHERE n.space=d.space AND n.phase=d.phase
-                AND n.generation=d.generation),
-            -- Its brief is the newest accepted one from before it.
-            (SELECT max(y.number) FROM brief_yes y WHERE y.space=d.space AND y.task=d.task
-                AND y.revision<d.revision), 0)
+        "SELECT d.task, d.revision, r.author, r.at, d.phase, d.generation, d.accepted
         FROM design_versions d JOIN revisions r
             ON r.space=d.space AND r.task=d.task AND r.number=d.revision
         WHERE d.space=?1 AND (?2 IS NULL OR d.task=?2) ORDER BY d.revision",
@@ -421,7 +418,9 @@ pub(crate) async fn is_design(
     by: Option<&Worker>,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT INTO design_versions(space,task,revision,phase,generation) VALUES (?,?,?,?,?)",
+        "INSERT INTO design_versions(space,task,revision,phase,generation,accepted)
+        VALUES (?1,?2,?3,?4,?5,
+            (SELECT coalesce(max(number),0) FROM brief_yes WHERE space=?1 AND task=?2))",
     )
     .bind(space)
     .bind(task)
