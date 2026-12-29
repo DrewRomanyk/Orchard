@@ -145,7 +145,7 @@ Before, every run started fresh. The price of going on is that an agent keeps it
 - **What a person wrote ends a wait only if the owner chose that person,** or let this one through. A state that changed, such as a failed check, needs no choice.
 - **After ten starts in a row** the phase asks the owner again. So does a link after ten batches.
 - **It starts like every other start,** with the same checks and the budget of that moment. The run before has to be confirmed stopped.
-- **It ends if the owner puts the work aside,** by dropping the task or going on without the phase. [Taking it up again starts nothing](009-waiting.md#a-task-that-others-wait-for-is-dropped), whether the news came before, meanwhile or later. The news stays, and the next agent that the owner starts reads it.
+- **It ends if the owner puts the work aside,** by dropping the task or going on without the phase. [Taking it up again starts nothing](009-waiting.md#a-task-that-others-wait-for-is-dropped), whether the news came before, meanwhile or later. The news stays, and the next agent that the owner starts reads it. That also holds for a phase that comes back because earlier work or the design was opened again.
 
 ### When the limit of a plan is reached
 

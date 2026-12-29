@@ -1677,8 +1677,19 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         desk.take_up(task).await?;
     }
     let (mut before, mut now) = (before, desk.work().await?);
-    for asks_now in ["news_waits", "requests"] {
-        assert_ne!(before.remove(asks_now), now.remove(asks_now));
+    // One row of each says so, and every other row is as before.
+    for (table, says) in [("news_waits", &of_half), ("requests", &question)] {
+        let (before, now) = (before.remove(table).unwrap(), now.remove(table).unwrap());
+        assert_eq!(before.len(), now.len());
+        let changed: Vec<_> = (before.iter().zip(&now))
+            .filter(|(before, now)| before != now)
+            .collect();
+        assert_eq!(changed.len(), 1, "{table}: {changed:?}");
+        assert!(changed[0].1.contains(&format!("\"{says}\"")), "{table}");
+        assert!(
+            changed[0].1.contains("You dropped the task meanwhile."),
+            "{table}"
+        );
     }
     assert_eq!(now, before);
     assert_eq!(store.to_continue("home").await?, []);

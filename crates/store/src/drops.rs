@@ -96,8 +96,8 @@ impl Store {
         Ok(Tapped::Done(cut_off))
     }
 
-    /// Take a dropped task up again. Its work is where it was, and nothing starts by itself. What let an agent
-    /// go on without a tap ended with the drop, see decision 009.
+    /// Take a dropped task up again. Its work is where it was, and nothing starts by itself. Whatever would let an
+    /// agent go on without a tap ended with the drop or ends here, see decision 009.
     pub async fn take_up(
         &self,
         tap: Tap<'_>,

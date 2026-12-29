@@ -14,8 +14,8 @@ use cuts::{Cuts, cut_short};
 use desk::*;
 use orchard_core::phase::Status;
 use orchard_store::{
-    Aim, Batch, Completing, LeadStarted, LinkIds, Refusal, Saving, Store, TakingUp, Tap, Tapped,
-    Waiting, WaitsFor, Worker,
+    Aim, Approve, Batch, Completing, LeadStarted, LinkIds, Refusal, Saving, Store, TakingUp, Tap,
+    Tapped, Undoes, Waiting, WaitsFor, Worker,
 };
 use outside::Letter;
 use sqlx::Result;
@@ -23,8 +23,13 @@ use sqlx::Result;
 const DROPPED: &str = "You dropped the task meanwhile.";
 const WENT_ON: &str = "You went on without this phase meanwhile.";
 
-/// An agent that ended its run to wait until its letter is signed.
+/// What an agent waits for. The kind says of the second one that a task only observes it, so without the wait
+/// nobody would get it.
+const EVENTS: [&str; 2] = ["signed", "longer"];
+
+/// An agent that ended its run to wait for news of its letter.
 struct Waits {
+    event: &'static str,
     task: String,
     phase: String,
     run: Worker,
@@ -33,13 +38,22 @@ struct Waits {
 
 impl Waits {
     async fn begin(desk: &Desk, task: String, position: usize) -> Result<Self> {
+        Self::for_event(desk, task, position, "signed").await
+    }
+
+    async fn for_event(
+        desk: &Desk,
+        task: String,
+        position: usize,
+        event: &'static str,
+    ) -> Result<Self> {
         let store = &desk.store;
         let run = done(desk.start(&task, position).await?).worker;
         let letter = outside::followed(store, "home", &run.phase, &Letter::default()).await?;
         let on = [WaitsFor {
             artifact: letter.artifact.clone(),
             reading: 1,
-            events: vec!["signed".into()],
+            events: vec![event.into()],
         }];
         let saving = Saving {
             after: 0,
@@ -53,6 +67,7 @@ impl Waits {
         );
         store.confirm_stopped(&run).await?;
         Ok(Self {
+            event,
             task,
             phase: run.phase.clone(),
             run,
@@ -60,12 +75,13 @@ impl Waits {
         })
     }
 
-    async fn is_signed(&self, store: &Store) -> Result<()> {
-        let signed = Letter {
-            signed: true,
+    async fn news_comes(&self, store: &Store) -> Result<()> {
+        let now = Letter {
+            signed: self.event == "signed",
+            pages: i64::from(self.event == "longer"),
             ..Letter::default()
         };
-        let news = outside::see(store, "home", &self.letter.artifact, 2, &signed).await?;
+        let news = outside::see(store, "home", &self.letter.artifact, 2, &now).await?;
         assert_eq!(news, 1);
         Ok(())
     }
@@ -81,16 +97,30 @@ impl Waits {
         Ok(())
     }
 
+    /// The page has the news before anybody starts.
+    async fn is_shown(&self, store: &Store) -> Result<()> {
+        let news = store.news_of_task("home", &self.task).await?.remove(0);
+        let waiting: Vec<_> = news.waiting.iter().map(|one| &*one.event).collect();
+        assert_eq!(waiting, [self.event]);
+        Ok(())
+    }
+
     /// The owner starts the phase, and that agent hears the news. The one after it does not.
     async fn is_told_once(&self, desk: &Desk) -> Result<()> {
+        self.is_told(desk, false).await
+    }
+
+    /// `seen_before` says that another agent of the task had it and did not deal with it.
+    async fn is_told(&self, desk: &Desk, seen_before: bool) -> Result<()> {
         let store = &desk.store;
         let phases = desk.phases(&self.task).await?;
         let at = phases.iter().position(|one| one.0 == self.phase).unwrap();
         assert_eq!(phases[at].1, Status::Continue, "it asks the owner");
+        self.is_shown(store).await?;
         let next = done(desk.start(&self.task, at).await?).worker;
         let batch = store.lease(&next, order().policy).await?.unwrap();
-        assert_eq!(events(&batch), ["signed"]);
-        assert!(!batch.news[0].seen_before);
+        assert_eq!(events(&batch), [self.event]);
+        assert_eq!(batch.news[0].seen_before, seen_before);
         let saving = Saving {
             after: 1,
             files: "base",
@@ -132,37 +162,40 @@ async fn reads_at_the_end(desk: &Desk, title: &str) -> Result<String> {
     Ok(task)
 }
 
+/// When the news comes, seen from the time in which the work was put aside.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Signed {
-    BeforeTheDrop,
-    WhileDropped,
+enum Comes {
+    Before,
+    Meanwhile,
     Afterwards,
 }
 
+const COMES: [Comes; 3] = [Comes::Before, Comes::Meanwhile, Comes::Afterwards];
+
 #[tokio::test]
 async fn a_task_that_is_taken_up_again_starts_no_agent_and_loses_no_news() -> Result<()> {
-    for signed in [
-        Signed::BeforeTheDrop,
-        Signed::WhileDropped,
-        Signed::Afterwards,
-    ] {
+    for (event, comes) in EVENTS
+        .iter()
+        .flat_map(|event| COMES.map(|when| (*event, when)))
+    {
+        println!("{event} {comes:?}");
         let desk = free().await?;
         let store = &desk.store;
-        let waits = Waits::begin(&desk, desk.ready("A").await?, 0).await?;
-        if signed == Signed::BeforeTheDrop {
-            waits.is_signed(store).await?;
+        let waits = Waits::for_event(&desk, desk.ready("A").await?, 0, event).await?;
+        if comes == Comes::Before {
+            waits.news_comes(store).await?;
             host_looks(store).await?;
             assert_eq!(store.to_continue("home").await?.len(), 1, "it would go on");
         }
         desk.drop(&waits.task).await?;
-        if signed == Signed::WhileDropped {
-            waits.is_signed(store).await?;
+        if comes == Comes::Meanwhile {
+            waits.news_comes(store).await?;
             host_looks(store).await?;
         }
         assert_eq!(store.to_continue("home").await?, []);
         desk.take_up(&waits.task).await?;
-        if signed == Signed::Afterwards {
-            waits.is_signed(store).await?;
+        if comes == Comes::Afterwards {
+            waits.news_comes(store).await?;
         }
         waits.rests(store, DROPPED).await?;
         waits.is_told_once(&desk).await?;
@@ -182,9 +215,9 @@ async fn an_agent_that_the_owner_started_since_may_wait_and_go_on() -> Result<()
     store.confirm_stopped(&first).await?;
     desk.take_up(&task).await?;
     let waits = Waits::begin(&desk, task, 0).await?;
-    waits.is_signed(store).await?;
+    waits.news_comes(store).await?;
     // Another task that nobody dropped is not touched by any of it.
-    other.is_signed(store).await?;
+    other.news_comes(store).await?;
     host_looks(store).await?;
     let ready = store.to_continue("home").await?.into_iter();
     let ready: BTreeSet<_> = ready.map(|one| one.task).collect();
@@ -215,7 +248,7 @@ async fn a_crash_while_a_task_is_taken_up_starts_nothing_and_loses_nothing() -> 
         let pauses = cuts.pauses;
         let mut desk = free().await?;
         let waits = Waits::begin(&desk, desk.ready("A").await?, 0).await?;
-        waits.is_signed(&desk.store).await?;
+        waits.news_comes(&desk.store).await?;
         host_looks(&desk.store).await?;
         desk.drop(&waits.task).await?;
         let once = named("take up");
@@ -238,6 +271,40 @@ async fn a_crash_while_a_task_is_taken_up_starts_nothing_and_loses_nothing() -> 
     panic!("only {} of {} were cut short", cuts.made, Cuts::TRIES)
 }
 
+/// The cuts above hit each step only by chance. Here each write of the tap fails in turn, as on a full disk.
+#[tokio::test]
+async fn a_take_up_that_cannot_write_everything_writes_nothing() -> Result<()> {
+    let desk = free().await?;
+    let store = &desk.store;
+    let waits = Waits::begin(&desk, desk.ready("A").await?, 0).await?;
+    waits.news_comes(store).await?;
+    host_looks(store).await?;
+    desk.drop(&waits.task).await?;
+    let shown = TakingUp {
+        publication: 1,
+        ..TakingUp::default()
+    };
+    for write in [
+        "UPDATE ON drops",
+        "UPDATE ON news_waits",
+        "INSERT ON commands",
+    ] {
+        let full =
+            format!("CREATE TRIGGER full BEFORE {write} BEGIN SELECT RAISE(ABORT, 'full'); END");
+        sqlx::query(&full).execute(&desk.raw).await?;
+        let failed = store.take_up(tap(), &waits.task, shown).await;
+        assert!(failed.is_err(), "{write}");
+        sqlx::query("DROP TRIGGER full").execute(&desk.raw).await?;
+        let dropped = "SELECT count(*) FROM drops WHERE taken_up IS NULL";
+        let dropped: i64 = sqlx::query_scalar(dropped).fetch_one(&desk.raw).await?;
+        assert_eq!(dropped, 1, "{write}");
+        assert_eq!(store.to_continue("home").await?, [], "{write}");
+    }
+    desk.take_up(&waits.task).await?;
+    waits.rests(store, DROPPED).await?;
+    waits.is_told_once(&desk).await
+}
+
 /// Completing an initiative drops what is open in it. Opening it again starts nothing, and neither does taking
 /// its task up, which opens it too.
 #[tokio::test]
@@ -254,7 +321,7 @@ async fn an_initiative_that_is_opened_again_starts_no_agent() -> Result<()> {
         let it = done(store.create_initiative(tap(), &desk.project, aim).await?);
         let waits = Waits::begin(&desk, desk.ready("A").await?, 0).await?;
         done(store.move_task(tap(), &waits.task, None, Some(&it)).await?);
-        waits.is_signed(store).await?;
+        waits.news_comes(store).await?;
         host_looks(store).await?;
         let shown = store.initiative("home", &it).await?.unwrap();
         let warning = shown.warning.unwrap();
@@ -290,30 +357,93 @@ async fn an_initiative_that_is_opened_again_starts_no_agent() -> Result<()> {
     Ok(())
 }
 
-/// "Review is back. Nothing has started."
+/// How a phase returns that the owner went on without.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Returns {
+    /// "Review is back. Nothing has started."
+    BroughtBack,
+    /// They open the work before it again, and accept that anew.
+    Reopened,
+    /// They approve another design, and start nothing with it.
+    ApprovedAgain,
+}
+
 #[tokio::test]
-async fn a_phase_that_is_brought_back_starts_no_agent_and_loses_no_news() -> Result<()> {
-    for signed_before in [true, false] {
-        let desk = free().await?;
-        let store = &desk.store;
-        let task = reads_at_the_end(&desk, "A").await?;
-        let waits = Waits::begin(&desk, task, 1).await?;
-        if signed_before {
-            waits.is_signed(store).await?;
+async fn a_phase_that_was_left_out_starts_no_agent_and_loses_no_news() -> Result<()> {
+    let ways = [
+        Returns::BroughtBack,
+        Returns::Reopened,
+        Returns::ApprovedAgain,
+    ];
+    for (event, comes) in EVENTS
+        .iter()
+        .flat_map(|event| COMES.map(|when| (*event, when)))
+    {
+        for way in ways {
+            println!("{event} {comes:?} {way:?}");
+            let desk = free().await?;
+            let store = &desk.store;
+            let task = reads_at_the_end(&desk, "A").await?;
+            let waits = Waits::for_event(&desk, task, 1, event).await?;
+            let task = &waits.task;
+            if comes == Comes::Before {
+                waits.news_comes(store).await?;
+                host_looks(store).await?;
+                assert_eq!(store.to_continue("home").await?.len(), 1, "it would go on");
+            }
+            let rest = store.task("home", task).await?.unwrap().rest;
+            let rest = rest.expect("the rest only reads");
+            done(store.leave_out(tap(), task, &rest).await?);
             host_looks(store).await?;
-            assert_eq!(store.to_continue("home").await?.len(), 1, "it would go on");
+            if comes == Comes::Meanwhile {
+                waits.news_comes(store).await?;
+                // Nobody asks the owner to look at what only that agent wanted.
+                let asks = store.news_for_owner("home").await?.len();
+                assert_eq!(asks, usize::from(event == "signed"));
+            }
+            let left = store.task("home", task).await?.unwrap().left_out;
+            let left = left.unwrap().id;
+            match way {
+                Returns::BroughtBack => done(store.bring_back(tap(), task, &left).await?),
+                Returns::Reopened => {
+                    let undoes = Undoes {
+                        publication: 1,
+                        saves: &[(waits.phase.clone(), 1)],
+                        left_out: Some(&left),
+                        ..Undoes::default()
+                    };
+                    done(store.reopen(tap(), &rest.result, undoes, "Again").await?);
+                    desk.accept(task, 0).await?;
+                }
+                Returns::ApprovedAgain => {
+                    done(store.revise(tap(), task, "Another", 1).await?);
+                    let shown = Approve {
+                        revision: 2,
+                        newest: 2,
+                        publication: 1,
+                        plan: desk.plan(task).await?.version,
+                        closes: &[],
+                        stops: &[],
+                        outdates: &[],
+                        left_out: Some(&left),
+                        starts: None,
+                        rollouts: &[],
+                    };
+                    done(store.approve(tap(), task, shown).await?);
+                }
+            }
+            if comes == Comes::Afterwards {
+                waits.news_comes(store).await?;
+            }
+            waits.rests(store, WENT_ON).await?;
+            match way {
+                // The desk starts only what the first approval allows.
+                Returns::ApprovedAgain => waits.is_shown(store).await?,
+                // The agent that did the earlier work anew had it on the way.
+                Returns::Reopened => waits.is_told(&desk, comes != Comes::Afterwards).await?,
+                Returns::BroughtBack => waits.is_told_once(&desk).await?,
+            }
         }
-        let rest = store.task("home", &waits.task).await?.unwrap().rest;
-        let rest = rest.expect("the rest only reads");
-        done(store.leave_out(tap(), &waits.task, &rest).await?);
-        let left = store.task("home", &waits.task).await?.unwrap().left_out;
-        let left = left.unwrap().id;
-        done(store.bring_back(tap(), &waits.task, &left).await?);
-        if !signed_before {
-            waits.is_signed(store).await?;
-        }
-        waits.rests(store, WENT_ON).await?;
-        waits.is_told_once(&desk).await?;
     }
     Ok(())
 }
