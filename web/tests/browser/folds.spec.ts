@@ -75,6 +75,8 @@ test("a press that the browser ended, for example because the owner scrolled, fo
   await orchard.open("work");
   const fold = page.getByRole("main").getByRole("button", { name: "1 done" });
   const was = await fold.getAttribute("aria-expanded");
+  // Out of sight nothing folds anyway.
+  await fold.scrollIntoViewIfNeeded();
   /** Whether a click right where the press was folds it, once it has moved away from there. */
   const folds = (ends: string) => fold.evaluate((el, ends) => {
     const { x, y, width, height } = el.getBoundingClientRect();
