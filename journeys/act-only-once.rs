@@ -932,6 +932,36 @@ async fn a_question_goes_when_what_its_kind_does_is_decided_anew() -> Result<()>
     Ok(())
 }
 
+/// One change that ends the question of both tasks stands in the history once. Two reasons are two.
+#[tokio::test]
+async fn a_question_that_ended_for_all_tasks_stands_in_the_history_once() -> Result<()> {
+    for one_reason in [true, false] {
+        let mut post = Post::open().await?;
+        post.let_act(Who::ByItself).await?;
+        let first = post.task.clone();
+        let other = post.desk.ready("Write to the other baker").await?;
+        link(&post.desk.store, "home", outside::letter("one", &other)).await?;
+        for task in [&first, &other] {
+            post.desk.drop(task).await?;
+            post.desk.take_up(task).await?;
+            post.task = task.clone();
+            let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+            assert_eq!(post.by_rule(None, 2).await?, rests);
+        }
+        let (store, id) = (&post.desk.store, &post.ids.artifact);
+        if !one_reason {
+            let wanted = [(other, SEND.into())];
+            assert!(store.ask_no_more("home", id, &wanted, 3).await?);
+        }
+        post.set_rule(None, "").await?;
+        let there = (store.artifact("home", id).await?).unwrap();
+        let states: Vec<_> = there.actions.iter().map(|one| one.state).collect();
+        let once = [ActionState::Outdated; 2];
+        assert_eq!(states, once[usize::from(one_reason)..]);
+    }
+    Ok(())
+}
+
 /// Only a question can be the same as another one. What was stopped right before it left says why, each for itself.
 #[tokio::test]
 async fn each_try_that_was_stopped_says_why() -> Result<()> {
