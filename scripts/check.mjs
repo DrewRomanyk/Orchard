@@ -23,7 +23,7 @@
 //   --known <file>    the tests that did so before. Without it none may.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, constants, homedir, loadavg, release } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,7 +35,7 @@ import { brief, firstWrong } from "./first-wrong.mjs";
 import { ALSO_ON_A_MAC, buildOf, hasTest, markedPrograms, needsAMac, taggedRuns, unmarked } from "./on-a-mac.mjs";
 import { split } from "./lane.mjs";
 import { nearest, touched } from "./nearest.mjs";
-import { EVERY_TIME, GUARDS_OF_PAGE, guardsOf, SLOW, testsOfHost } from "./quick.mjs";
+import { EVERY_TIME, GUARDS_OF_PAGE, guardsOf, hostTestsThatSay, SLOW, testsOfHost } from "./quick.mjs";
 import { byHow, changedPageTests, changedRustTests, eachChanged, repeatsOfJoining, testsOfPages, worth } from "./repeat.mjs";
 import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, MACS_PART, needsNoTest, reaches, reachesAll, reachesProgram, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
@@ -343,13 +343,18 @@ else leftOut.push("Web");
 const specs = need.browser.filter(name => name !== "host" && name !== "panel");
 /** The runs of those that only guard what this touches. */
 const forGuards = new Set();
+/** Those against a real Host that expect what this change took away. */
+function hostTestsByWords() {
+  const folder = "web/tests/host", texts = readdirSync(join(cwd, folder)).filter(name => name.endsWith(".spec.ts")).map(name => [`${folder}/${name}`, readFileSync(join(cwd, folder, name), "utf8")]);
+  return hostTestsThatSay(ask("git", "diff", "--unified=0", since, "--", "web/src", "web/tests/browser"), Object.fromEntries(texts));
+}
 /** The page tests that changed or have the name of what did, all of those against a real Host if what they share did, and the guards. */
 function quickBrowser() {
   const own = [...new Set([...files.filter(file => /^web\/tests\/browser\/.*\.spec\.ts$/.test(file) && now(file)), ...testsOfPages(cwd, files)])].map(file => file.slice("web/".length));
   const isWholePage = EVERY_SPEC.every(name => need.browser.includes(name));
   const guards = [...(isWholePage ? GUARDS_OF_PAGE : []), ...(need.browser.includes("artifacts") ? ["artifacts"] : [])].map(name => `tests/browser/${name}.spec.ts`);
   const others = [...new Set(guards)].filter(file => !own.includes(file));
-  const host = files.some(file => /^web\/(tests\/host\/.*(?<!\.spec)|playwright(\.host)?\.config)\.ts$/.test(file)) ? [""] : [...new Set([...testsOfHost(files), ...hostTestsOfAreas(guarded)])].filter(now).map(file => ` ${file.slice("web/".length)}`);
+  const host = files.some(file => /^web\/(tests\/host\/.*(?<!\.spec)|playwright(\.host)?\.config)\.ts$/.test(file)) ? [""] : [...new Set([...testsOfHost(files), ...hostTestsOfAreas(guarded), ...hostTestsByWords()])].filter(now).map(file => ` ${file.slice("web/".length)}`);
   const left = EVERY_SPEC.filter(name => !["host", "panel"].includes(name) && ![...own, ...others].includes(`tests/browser/${name}.spec.ts`));
   leftOut.push(`Page tests in ${left.length} files: ${left.join(", ")}`);
   const isOnPhone = guarded.includes("rights");

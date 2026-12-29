@@ -71,5 +71,21 @@ export function guardsOf(files, isUnknown, programs) {
 /** The files of tests against a real Host: those that changed, and those that run with every change of its code or the store's. */
 export const testsOfHost = files => [...new Set([...files.filter(file => /^web\/tests\/host\/.*\.spec\.ts$/.test(file)), ...(files.some(isOfHost) ? EVERY_TIME_AT_HOST : [])])];
 
+/** What somebody reads or a test looks for: the texts that begin like a sentence or a name, in pieces where something is put in. */
+const textsOf = code => new Set([...code.matchAll(/"([^"\n]*)"|'([^'\n]*)'|`([^`\n]*)`|>([^<>{}\n]+)[<{]|[(\s]\/((?:\\.|[^/\\\n])+)\//g)]
+  .flatMap(found => found.slice(1).filter(Boolean)).flatMap(one => one.split(/\$\{[^}]*\}|\\\w|\.\*|[\^$|]/)).map(one => one.trim())
+  .filter(one => one.length > 3 && /^[\p{Lu}“].*\p{Ll}{2}/u.test(one) && !/^\w+[A-Z.]\w*$/.test(one)));
+/**
+ * The files of tests against a real Host that expect a text of a line which a change took away or altered, on the page or in a test of
+ * the page. Nobody else would play them before the merge, because they stand near no file of the page. A line that only moved is none of
+ * these. `diff` has no lines around, and `tests` has the text by the file.
+ */
+export function hostTestsThatSay(diff, tests) {
+  const of = sign => diff.split("\n").filter(line => line.startsWith(sign) && !line.startsWith(sign.repeat(3))).map(line => line.slice(1).trim()), now = new Set(of("+"));
+  const gone = [...textsOf(of("-").filter(line => !now.has(line) && !line.startsWith("import ")).join("\n"))]
+    .map(one => new RegExp(`(?<![\\p{L}\\p{N}])${one.replaceAll(/[\\^$.*+?()[\]{}|/]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "u"));
+  return Object.entries(tests).filter(([, code]) => [...textsOf(code)].some(text => gone.some(one => one.test(text)))).map(([file]) => file).sort();
+}
+
 /** Files of web/tests/browser about the closed frame, rights, signing in and what a tap decides. Any change of the page reaches them. */
 export const GUARDS_OF_PAGE = ["accepts", "app", "artifacts", "connected-tools", "decisions", "journey", "pause", "plugins", "proof", "pull-request"];

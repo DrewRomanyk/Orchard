@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { EVERY_TIME, GUARDS, GUARDS_OF_PAGE, guardsOf as guardsAmong, OTHERS, SLOW, testsOfHost } from "./quick.mjs";
+import { EVERY_TIME, GUARDS, GUARDS_OF_PAGE, guardsOf as guardsAmong, hostTestsThatSay, OTHERS, SLOW, testsOfHost } from "./quick.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { packages } = JSON.parse(execFileSync("cargo", ["metadata", "--format-version=1", "--locked", "--no-deps"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }));
@@ -66,4 +66,16 @@ test("a change of the Host or the store asks a real Host what a stranger can do,
   assert.deepEqual(testsOfHost(["crates/store/src/home.rs"]), ["web/tests/host/stranger.spec.ts", "web/tests/host/thread.spec.ts"]);
   assert.deepEqual(testsOfHost(["crates/host/README.md"]), []);
   assert.deepEqual(testsOfHost(["crates/core/src/lib.rs"]), []);
+});
+
+test("a test against a real Host plays if it expects a text that a change takes off the page", () => {
+  const tests = { ask: `await expect(you).toContainText("About Task: Cache the export");`, menu: "await page.getByRole('button', { name: /^Start fresh\\b/ }).click();", other: `getByText("Aboutness"); getByLabel("Name"); const kind = "about";` };
+  const said = (...lines) => hostTestsThatSay(["--- a/web/src/x.tsx", "+++ b/web/src/x.tsx", ...lines].join("\n"), tests);
+  // The change that turned main red on 2026-12-28, in the page and in its own test.
+  assert.deepEqual(said(`-        <p className="text-sm">About <a href={x}><Inert text={message.about.title} /></a></p>`), ["ask"]);
+  assert.deepEqual(said(`-  <p>About <a href={x}>{title}</a></p>`, `+  <p>About <Chip of={x} /></p>`), ["ask"], "the word stayed, and what follows did not");
+  assert.deepEqual(said("-  await expect(last).toContainText(`About ${LATE}`);"), ["ask"]);
+  assert.deepEqual(said(`-  <Button title="Start fresh">`), ["menu"]);
+  // It only moved, is new, is no text of the page, or is one piece of a longer word.
+  for (const lines of [["-<p>About <a>", "+  <p>About <a>"], ["+<p>About <a>"], [`-import { About } from "About";`], [`-  <p title="Bout" />`], ["-  const about = 1;"], [`-  <p>Bout</p>`]]) assert.deepEqual(said(...lines), [], lines.join());
 });
