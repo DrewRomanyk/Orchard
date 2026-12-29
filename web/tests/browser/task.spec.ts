@@ -395,6 +395,68 @@ test("neither older nor set-aside changes have the button that accepts the newes
   await expect(accepts(page)).toBeVisible();
 });
 
+test("beside the checks of an older commit nothing is decided about the newest", async ({ page, orchard }) => {
+  test.skip(!wide(), "There the panel has the place of the page.");
+  plain(orchard);
+  for (const [at, says] of [["t-late.t-late-build", "See the checks of this result"], ["t-drafts.t-drafts-build", "Close these older checks"]] as const) {
+    await orchard.open(`tasks/${at.split(".")[0]}?panel=checks.${at}.77d0e1b4c9aa`);
+    await expect(beside(page, "Checks")).toContainText("This is not the newest save");
+    await expect(dock(page).getByRole("button")).toHaveText([says]);
+    await dock(page).getByRole("button").click();
+    await expect(dock(page).getByRole("button", { name: /^(Accept|Continue)/ })).toBeVisible();
+  }
+  expect(orchard.sent()).toEqual([]);
+});
+
+test("the checks of an older result are never those of the newer save, also if nobody knows them any more", async ({ page, orchard }) => {
+  const { phase, result } = plain(orchard);
+  const newer = "5d2c8f7a90b1";
+  phase.status = "working";
+  phase.save = { ...phase.save!, number: phase.save!.number + 1, commit: newer };
+  for (const check of phase.checks) check.commit = newer;
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  const rows = page.locator("#main").getByRole("link", { name: /^Checks / });
+  await expect(rows).toHaveText([/that must pass did$/, /Not known any more$/]);
+  await rows.nth(1).click();
+  const checks = beside(page, "Checks");
+  await expect(checks).toContainText(`How the checks stood on ${result.commit.slice(0, 7)} is not known here any more.`);
+  await expect(checks).not.toContainText("Passed");
+  await expect(checks.getByRole("button", { name: "Run the checks again" })).toHaveCount(0);
+  await checks.getByRole("link", { name: `See the checks of save ${phase.save.number}` }).click();
+  await expect(checks).toContainText(`on a clean copy of ${newer.slice(0, 7)}`);
+  await expect(checks.getByRole("button", { name: "Run the checks again" })).toBeVisible();
+});
+
+test("what stands beside a result that went back is true of that one, whatever its task has now", async ({ page, orchard }) => {
+  const { phase, result } = plain(orchard);
+  const [older, first] = [result.commit, phase.checks[0]!.name];
+  const newer = "5d2c8f7a90b1";
+  phase.status = "stopped";
+  phase.save = { ...phase.save!, number: phase.save!.number + 1, commit: newer };
+  for (const check of phase.checks) check.commit = newer;
+  // It attached them to a save before the one that it handed in.
+  for (const claim of phase.evidence) Object.assign(claim, { commit: "77d0e1b4c9aa", current: false });
+  result.decision = { kind: "sent_back", by: "Kim", at: result.at, checks: [{ name: first, state: "running", attempt: 1 }] };
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  const main = page.locator("#main");
+  const row = main.getByRole("link", { name: /^Checks When sent back:/ });
+  await expect(row).toHaveText(new RegExp(`${first} still running$`));
+  // Another one can have been handed in and outdated since.
+  await expect(main).toContainText("The newest save is");
+  await expect(main).not.toContainText("It did not get to");
+  await row.click();
+  const checks = beside(page, "Checks");
+  await expect(checks.getByRole("listitem").filter({ hasText: first })).toHaveText(/Had not ended$/);
+  await expect(checks).toContainText(`So they stood on ${older.slice(0, 7)} when you sent it back`);
+  await expect(checks).toContainText("The worker claimed nothing about this commit.");
+  await expect(page.getByRole("tab", { name: /^Checks of Build.*had not ended/ })).toHaveCount(1);
+
+  result.decision.checks = [];
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  await expect(main).toContainText("This task had no checks then, so nothing but the worker’s word supported this result.");
+  await expect(main).not.toContainText("This task has no checks");
+});
+
 test("a review belongs to the version that it looked at, and its findings fold once the work went on", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [build] = mock.phase("t-index-build");

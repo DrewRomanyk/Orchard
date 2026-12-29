@@ -79,7 +79,7 @@ function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView;
   const title = <span className="flex flex-wrap items-baseline justify-between gap-x-4"><span id={`made-${phase.id}`} tabIndex={-1}><Inert text={phase.name} /></span><span className="text-sm font-normal text-muted-foreground"><Says phase={phase} view={view} /></span></span>;
   const body = () => (
     <Made phase={phase}>
-      {newer && !result && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet." : "It did not get to a result."} The newest save is <Quote text={newer.note} />, <code>{short(newer.commit)}</code>.</p>}
+      {newer && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet. " : !result && "It did not get to a result. "}The newest save is <Quote text={newer.note} />, <code>{short(newer.commit)}</code>.</p>}
       {onlyAside(phase) && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
           <p className="text-muted-foreground">These edits are set aside as unfinished, and no other worker gets them.</p>

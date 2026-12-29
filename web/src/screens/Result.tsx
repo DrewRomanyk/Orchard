@@ -23,7 +23,7 @@ import { commandsOf, Unread } from "./OlderChecks.tsx";
 import { Proof, showsOf } from "./Proof.tsx";
 import { factsOf, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
 import { ContinueYourself, GoesOnWith } from "./Question.tsx";
-import { CheckSign, checksFor, ended, ToMade, WaitsForCheck } from "./Shown.tsx";
+import { CheckSign, checksFor, checksOn, ended, signOf, ToMade, WaitsForCheck } from "./Shown.tsx";
 import { FindingCard } from "./ReviewText.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
@@ -38,6 +38,7 @@ export function Result({ result, phase, view, bar = true }: {
 }) {
   const { task } = view;
   const checks = checksFor(result.commit, phase);
+  const on = checksOn(result.commit, phase);
   const current = task.design.publication?.number === result.publication;
   const overtaken = ["working", "stopped", "continue", "left_out"].includes(phase.status);
   const open = !result.decision;
@@ -80,7 +81,7 @@ export function Result({ result, phase, view, bar = true }: {
       <div>
         <MadeRows phase={phase} commit={result.commit} view={view} waits={open} />
         <div className="grid grid-cols-[minmax(0,1fr)] gap-1 pt-2 text-sm text-muted-foreground empty:hidden">
-          {checks.length === 0 && <p>This task has no checks, so nothing but the worker’s word supports this result.</p>}
+          {on?.all.length === 0 && <p>{on.then ? "This task had no checks then, so nothing but the worker’s word supported this result." : "This task has no checks, so nothing but the worker’s word supports this result."}</p>}
           {task.stage !== "dropped" && <WaitsForCheck phase={phase} commit={result.commit} project={view.project} />}
           {open && view.projectUnread && <Unread />}
           {open && olderOf(task, view.project) && <p>The project has other checks now. This task keeps those from its first approval, and you can compare them under Checks.</p>}
@@ -103,11 +104,13 @@ export function ChangesRow({ phase, commit, view }: { phase: Phase; commit: stri
 /** What changed and what Orchard ran on it, each in one line. */
 /** `waits`: somebody decides about it now, so what failed stands out. Orchard handles the rest by itself. */
 export function MadeRows({ phase, commit, view, waits = false }: { phase: Phase; commit: string; view: TaskView; waits?: boolean }) {
-  const checks = checksFor(commit, phase);
+  const on = checksOn(commit, phase);
+  const state = worst(on?.all ?? []);
+  const then = on?.then && (on.then.kind === "accepted" ? "When accepted: " : "When sent back: ");
   return (
     <ul className={ROWS}>
       <li><ChangesRow phase={phase} commit={commit} view={view} /></li>
-      <li><ToMade what="checks" phase={phase} beside={view.beside} className={ROW}><Opens icon={<CheckSign state={worst(checks)} />} title="Checks" end={<span className={waits && worst(checks) === "fail" ? "text-destructive" : undefined}><Inert text={checksSay(checks)} /></span>} /></ToMade></li>
+      <li><ToMade what="checks" phase={phase} of={commit} beside={view.beside} className={ROW}><Opens icon={<CheckSign state={signOf(state, on?.then)} />} title="Checks" end={<span className={waits && state === "fail" ? "text-destructive" : undefined}>{then}<Inert text={on ? checksSay(on.all) : "Not known any more"} /></span>} /></ToMade></li>
     </ul>
   );
 }
@@ -195,7 +198,7 @@ function Decided({ result, phase, view: { task, accounts } }: { result: PhaseRes
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
       <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by {d.leadSaid === undefined ? "you" : <>the Lead on <Inert text={accountName(accounts, d.by)} /></>}, <When at={d.at} /></span></p>
       {d.leadSaid !== undefined && <Said lead="says" by="Why the Lead accepted it"><Doc text={d.leadSaid} top={3} /></Said>}
-      {d.checks && <ChecksThen then={d.checks} now={checksFor(result.commit, phase)} />}
+      {d.checks && <ChecksThen then={d.checks} now={checksOn(result.commit, phase)?.all ?? []} />}
       {/* Until the next worker takes it, the note stands with whatever else that one gets first. */}
       {d.note && !(task.stage !== "dropped" && phase.waiting.some((m) => m.text === d.note)) && <Said by={d.kind === "accepted" ? "What you tested yourself" : d.note === repair ? "With the note, in the Lead’s words" : "With the note"}><Doc text={d.note} top={3} /></Said>}
       {repair && d.note !== repair && <Said by="What the Lead would have asked the worker to change"><Doc text={repair} top={3} /></Said>}
