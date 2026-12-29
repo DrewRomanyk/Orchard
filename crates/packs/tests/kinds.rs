@@ -172,6 +172,64 @@ fn a_kind_can_say_what_stands_in_the_way_of_a_merge() {
     assert_eq!(merge("pull-request").unwrap().hold, "on_hold");
     assert!(merge("flag-file").is_none());
 }
+
+#[test]
+fn a_kind_can_let_a_merge_wait_after_the_owners_yes() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        let fields = kind["fields"].as_array_mut().unwrap();
+        fields.push(json!({"name": "held", "title": "Held", "type": "yes_no"}));
+        fields.push(json!({"name": "by", "title": "By", "type": "text"}));
+        let action = &mut kind["actions"][0];
+        action["asksBefore"] = json!(true);
+        let mut merges = action.clone();
+        merges["name"] = json!("merge");
+        kind["actions"].as_array_mut().unwrap().push(merges);
+        kind["merge"] = json!({"hold": "held", "heldBy": "by",
+            "unopposed": [{"field": "percent", "atMost": 0}],
+            "checked": [{"field": "test", "is": "passed"}],
+            "reviewed": [{"field": "test", "is": "passed"}],
+            "yes": {"action": "merge", "same": ["owner"], "notMore": ["percent"],
+                "waitsFor": [{"field": "state", "is": "on"}],
+                "over": [{"field": "state", "is": "off"}]}});
+    });
+    let read = Kind::load(folder.path())
+        .unwrap()
+        .merge
+        .unwrap()
+        .yes
+        .unwrap();
+    assert_eq!(
+        (&*read.action, &*read.same),
+        ("merge", &["owner".into()][..])
+    );
+    let wrong = [
+        ("action", json!("set_percent"), "no action that merges"),
+        ("action", json!("fly"), "no action that merges"),
+        ("same", json!([]), "same needs fields"),
+        ("same", json!(["none"]), "same needs fields"),
+        ("notMore", json!(["owner"]), "type number"),
+        ("notLess", json!(["none"]), "type number"),
+        ("waitsFor", json!([]), "waitsFor and one in over"),
+        ("over", json!([]), "waitsFor and one in over"),
+        (
+            "endsIf",
+            json!([{"field": "none", "is": true}]),
+            "not there",
+        ),
+    ];
+    for (name, value, why) in wrong {
+        let mut before = Value::Null;
+        change(&folder, "kind.json", |kind| {
+            before = kind["merge"]["yes"].clone();
+            kind["merge"]["yes"][name] = value;
+        });
+        let said = Kind::load(folder.path()).unwrap_err().to_string();
+        assert!(said.contains(why), "{name}: {said}");
+        change(&folder, "kind.json", |kind| kind["merge"]["yes"] = before);
+    }
+}
+
 #[test]
 fn a_kind_with_drafts_says_what_one_is_what_was_one_and_which_action_ends_it() {
     let folder = example();

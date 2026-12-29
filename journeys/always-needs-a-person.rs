@@ -785,6 +785,11 @@ const BY_ITSELF: &[(ByItself, &[&str])] = &[
         ByItself::Asks(&[Action::Flag]),
         &["move_on", "may_still_move"],
     ),
+    // The owner's one yes is the person, unless they kept merges for one after it.
+    (
+        ByItself::Asks(&[Action::Merge]),
+        &["merge_by_yes", "send_by_yes"],
+    ),
     (
         ByItself::No("always gets a blocker, because Orchard replaces no worker"),
         &["replace"],

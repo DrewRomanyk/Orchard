@@ -39,6 +39,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 - [A flag that opens step by step](decisions/020-rollout.md) by the schedule in the design. So far only with files as the flag and its numbers.
 - "Always needs a person" for the space, a project or an initiative, by action. Whatever was allowed before then waits for a tap ([021](decisions/021-needs-a-person.md)).
 - A hold on the merge of one change, in Orchard or as a label at the pull request. And nothing merges by itself that was not checked and reviewed as it is ([023](decisions/023-hold-a-merge.md)).
+- One yes of the owner to exactly one commit: Orchard makes it ready, waits for what the repository asks, and merges ([024](decisions/024-one-yes-merges.md)). So far tested only with a played GitHub.
 
 ## Not proven
 
@@ -56,7 +57,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 
 The issues and pull requests have the work. For now only the owner and their agents open or answer them, and [CONTRIBUTING](../CONTRIBUTING.md) says why. The large pieces:
 
-1. [One task, many changes](proposals/many-changes.md): a change opens as a draft by itself, several pull requests in one task, and one yes that also merges. The [first step](proposals/first-step.md) says which part is built.
+1. [One task, many changes](proposals/many-changes.md): a change opens as a draft by itself, several pull requests in one task, and one yes to all that are ready. The [first step](proposals/first-step.md) says which part is built.
 2. Optional phases, and workflows that one can read and change on a page
 3. A design made together with an agent, and reviewed by agents
 4. Interrupting and steering an agent

@@ -17,7 +17,7 @@ use orchard_core::{
         ValueTitles, Values, When, check_input,
     },
     effective::{Later, MINUTES, OfKind, Part, PartState, Ready},
-    merging::MergeOf,
+    merging::{MergeOf, YesOf},
     moment::{moment, moment_of},
     needs_person::{Action, Does},
 };
@@ -408,6 +408,22 @@ struct MergeFile {
     #[serde(default)]
     no_checks: Vec<ConditionFile>,
     reviewed: Vec<ConditionFile>,
+    yes: Option<YesFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct YesFile {
+    action: String,
+    same: Vec<String>,
+    #[serde(default)]
+    not_more: Vec<String>,
+    #[serde(default)]
+    not_less: Vec<String>,
+    #[serde(default)]
+    ends_if: Vec<ConditionFile>,
+    waits_for: Vec<ConditionFile>,
+    over: Vec<ConditionFile>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -781,6 +797,12 @@ impl Kind {
         let draft = file.draft.map(|one| draft(one, &fields, &actions));
         let draft = draft.transpose()?;
         let merge = file.merge.map(|one| merge(one, &fields)).transpose()?;
+        if let Some(yes) = merge.as_ref().and_then(|one| one.yes.as_ref()) {
+            let action = actions.iter().find(|one| one.name == yes.action);
+            ensure(action.is_some_and(|one| merges(&file.name, one)), || {
+                "merge.yes.action names no action that merges".into()
+            })?;
+        }
         // The owner can turn any of them into one that merges, such as a comment for a bot.
         let asks = |one: &KindAction| asks_before.contains(&one.name);
         ensure(merge.is_none() || actions.iter().all(asks), || {
@@ -2145,6 +2167,36 @@ fn merge(file: MergeFile, fields: &[Titled]) -> Result<MergeOf, String> {
         checked: of_this_version("merge.checked", file.checked)?,
         no_checks: of_this_version("merge.noChecks", file.no_checks)?,
         reviewed: of_this_version("merge.reviewed", file.reviewed)?,
+        yes: (file.yes)
+            .map(|one| yes_to_a_merge(one, fields))
+            .transpose()?,
+    })
+}
+
+fn yes_to_a_merge(file: YesFile, fields: &[Titled]) -> Result<YesOf, String> {
+    let is_one = |name: &String, of: Option<Type>| {
+        let mut fields = fields.iter().map(|one| &one.field);
+        fields.any(|one| one.name == *name && of.is_none_or(|of| one.of == of))
+    };
+    ensure(
+        !file.same.is_empty() && file.same.iter().all(|name| is_one(name, None)),
+        || "merge.yes.same needs fields that are there, such as the target".into(),
+    )?;
+    let mut numbers = file.not_more.iter().chain(&file.not_less);
+    ensure(numbers.all(|name| is_one(name, Some(Type::Number))), || {
+        "merge.yes.notMore and notLess name fields of the type number".into()
+    })?;
+    ensure(!file.waits_for.is_empty() && !file.over.is_empty(), || {
+        "merge.yes needs a condition in waitsFor and one in over".into()
+    })?;
+    Ok(YesOf {
+        action: file.action,
+        same: file.same,
+        not_more: file.not_more,
+        not_less: file.not_less,
+        ends_if: conditions("merge.yes.endsIf", file.ends_if, fields)?,
+        waits_for: conditions("merge.yes.waitsFor", file.waits_for, fields)?,
+        over: conditions("merge.yes.over", file.over, fields)?,
     })
 }
 

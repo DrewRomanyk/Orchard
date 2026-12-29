@@ -156,6 +156,7 @@ impl Post {
             names: &[],
             tasks: &[],
             retry_of: None,
+            merges: None,
         };
         self.desk.store.begin_action(tap(), new, 1).await
     }
@@ -1087,6 +1088,7 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                         names: &[],
                         tasks: &[],
                         retry_of: None,
+                        merges: None,
                     };
                     store.begin_action(named(&request), new, 1)
                 };
@@ -1209,6 +1211,7 @@ async fn owner_does(
         names: &[],
         tasks: &[],
         retry_of: None,
+        merges: None,
     };
     let id = done(post.desk.store.begin_action(tap(), new, 1).await?);
     let end = ActionEnd {
@@ -1507,6 +1510,7 @@ async fn what_was_sent_stays_known_whatever_the_owner_changes_meanwhile() -> Res
         names: &[],
         tasks: &[],
         retry_of: None,
+        merges: None,
     };
     let id = done(post.desk.store.begin_action(tap(), new, 1).await?);
     let kept = post.desk.store.action("home", &id).await?.unwrap();

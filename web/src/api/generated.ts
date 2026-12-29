@@ -612,6 +612,11 @@ export type Artifact = {
   afterDraft?: AfterDraft,
   /** Absent if nothing here merges it, or if it is merged already. */
   hold?: MergeHold,
+  /**
+   * One yes that also merges it, as soon as it may. Absent if the owner can say none now and none of
+   * theirs waits or asks for another one.
+   */
+  oneYes?: OneYes,
   id: string,
   kindId: string,
   /** The title of its kind. */
@@ -1649,11 +1654,27 @@ export type EndHold = {
   number: number,
 };
 
+/**
+ * Takes a yes back that merged nothing yet, or puts one aside that ended. It counts from an old page
+ * too, except once the merge began.
+ */
+export type EndMergeOnce = {
+  requestId: string,
+  /** `OneYesGiven.number` on screen. */
+  number: number,
+};
+
 export type EndRules = {
   requestId: string,
 };
 
 export type Ending = "finished" | "asked" | "stopped" | "failed" | "lost";
+
+/** `ReadyFirst.action` and `ReadyFirst.shown` on screen. */
+export type EndsDraft = {
+  action: string,
+  shown: string,
+};
 
 /** What a worker says about its own work. Everything here is its claim, also what a file shows. */
 export type Evidence = {
@@ -2928,6 +2949,30 @@ export type MergeHold = {
   there?: string,
 };
 
+/**
+ * The owner's one yes to exactly this version: Orchard merges it as soon as it may, and nothing else
+ * asks them. The Host refuses it if something is different or worse than on screen.
+ */
+export type MergeOnce = {
+  requestId: string,
+  /** `ArtifactSummary.version` and `ArtifactSummary.reading` on screen. */
+  version: string,
+  reading: number,
+  /** `OneYesOffer.action`, with what the owner chose for it. */
+  action: string,
+  input: Array<InputValue>,
+  /** `KindAction.shown` of that one on screen. */
+  shown: string,
+  /** `OneYesOffer.seen` on screen. */
+  seen: Array<InputValue>,
+  /** `OneYesOffer.again` on screen. */
+  again: number,
+  /** If `OneYesOffer.ready` is there. This yes ends the draft too. */
+  ready?: EndsDraft,
+  /** `OneYesOffer.by_itself` as on screen. Absent like an empty list. */
+  byItself?: Array<ActsThen>,
+};
+
 export type Message = {
   id: string,
   /**
@@ -3199,6 +3244,49 @@ export type OneFolder = {
   name: string,
   path: string,
   isRepository: boolean,
+};
+
+export type OneYes = {
+  /** It merges once all of these hold. */
+  once: Array<ConditionHere>,
+  /** It counts only while these hold, besides exactly this version. In words of Orchard's. */
+  stays: Array<string>,
+  /** If one of these holds, nothing merges it and the owner is asked again. A hold does that too. */
+  endsIf: Array<string>,
+  /** The owner can say it now with `MergeOnce`. */
+  offer?: OneYesOffer,
+  given?: OneYesGiven,
+};
+
+/**
+ * The newest one, as long as it waits or asks for another one. What became of its merge is in
+ * `Artifact.actions`.
+ */
+export type OneYesGiven = {
+  number: number,
+  by: string,
+  at: string,
+  version: string,
+  /** What it does at the end, in the words that the owner read. */
+  title: string,
+  changes: string,
+  /** Why it is not merged yet. */
+  waits?: string,
+  /** Why it does not count any more. Nothing was merged with it, and it asks for another one. */
+  ended?: string,
+};
+
+export type OneYesOffer = {
+  /** The one in `Artifact.can` that merges. Its optional inputs are only for a merge at once. */
+  action: string,
+  /** Goes back in `MergeOnce.seen` as it is, so that the yes is bound to what was on screen. */
+  seen: Array<InputValue>,
+  /** How often it was made a draft again. */
+  again: number,
+  /** What the owner's rules let happen from this yes on, if they wait for one. */
+  byItself: Array<ActsThen>,
+  /** It is a draft, and the same yes ends that at once. */
+  ready?: ReadyFirst,
 };
 
 /**
@@ -4085,6 +4173,14 @@ export type Reader = {
   drafts: number,
   /** Absent if it did not read since Orchard started. Nobody writes that down. */
   lastUsedAt?: string,
+};
+
+export type ReadyFirst = {
+  action: string,
+  title: string,
+  says: string,
+  /** Stands for what it does and the files of its kind, as `KindAction.shown`. */
+  shown: string,
 };
 
 /**
@@ -6203,7 +6299,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", hold: "MergeHold", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", hold: "MergeHold", oneYes: "OneYes", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
@@ -6326,6 +6422,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   MayCreateNow: { who: "WhoMay", kept: "KeptForPerson" },
   MayDraft: { kept: "KeptForPerson" },
   MergeHold: { own: "OwnHold" },
+  MergeOnce: { input: "InputValue", seen: "InputValue", ready: "EndsDraft", byItself: "ActsThen" },
   Message: { kind: "MessageKind", check: "CheckNews", fate: "Fate" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
@@ -6340,6 +6437,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   NotPassed: { state: "CheckState" },
   NumberIs: ["good", "between", "crossed", "unknown"],
   OlderChecks: { checks: "CheckCommand" },
+  OneYes: { once: "ConditionHere", offer: "OneYesOffer", given: "OneYesGiven" },
+  OneYesOffer: { seen: "InputValue", byItself: "ActsThen", ready: "ReadyFirst" },
   OnlyByTap: ["plan", "plugin", "spent", "no_budget", "account_asks", "lead_asks"],
   Optional: { part: "OptionalPart", advice: "OptionalAdvice" },
   OptionalPart: ["phase", "step"],

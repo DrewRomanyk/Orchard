@@ -326,6 +326,53 @@
         "was": "went well"
       }
     ],
+    "oneYes": {
+      "endsIf": [
+        "“Test” is “failed”"
+      ],
+      "given": {
+        "at": "2026-12-21T22:20:00Z",
+        "by": "Drew",
+        "changes": "Its changes are in main.",
+        "ended": "Somebody put it on hold after your yes.",
+        "number": 8,
+        "title": "Merge",
+        "version": "9c1d",
+        "waits": "It waits for its checks."
+      },
+      "offer": {
+        "action": "merge",
+        "again": 1,
+        "byItself": [
+          {
+            "action": "set_percent",
+            "shown": "3f9a",
+            "title": "Change the switch"
+          }
+        ],
+        "ready": {
+          "action": "make_ready",
+          "says": "People are asked to look at it.",
+          "shown": "41bd",
+          "title": "Make ready"
+        },
+        "seen": [
+          {
+            "name": "base",
+            "value": "main"
+          }
+        ]
+      },
+      "once": [
+        {
+          "holds": false,
+          "says": "“Test” is “went well”"
+        }
+      ],
+      "stays": [
+        "“Target branch” is “main”"
+      ]
+    },
     "panel": {
       "address": "p1",
       "version": "f1"

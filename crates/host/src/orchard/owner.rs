@@ -459,6 +459,7 @@ impl Orchard {
                 .collect(),
             news: self.store.news_for_owner(SPACE).await?,
             actions: self.store.open_actions(SPACE).await?,
+            merges_again: self.store.merges_asked_again(SPACE).await?,
             rollouts: self.store.rollouts(SPACE).await?,
             outside: self.titles_of_artifacts().await?,
             chosen: Vec::new(),
@@ -959,6 +960,19 @@ impl OwnerDesk for Orchard {
 
     async fn end_hold(&self, owner: &str, artifact: &str, end: EndHold) -> Reply<Artifact> {
         self.end_hold_by_owner(owner, artifact, end).await
+    }
+
+    async fn merge_once(&self, owner: &str, artifact: &str, yes: MergeOnce) -> Reply<Artifact> {
+        self.merge_once_by_owner(owner, artifact, yes).await
+    }
+
+    async fn end_merge_once(
+        &self,
+        owner: &str,
+        artifact: &str,
+        end: EndMergeOnce,
+    ) -> Reply<Artifact> {
+        self.end_merge_yes_by_owner(owner, artifact, end).await
     }
 
     async fn let_move(&self, owner: &str, task: &str, new: LetMove) -> Reply<Task> {

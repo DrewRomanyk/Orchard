@@ -456,6 +456,7 @@ impl Orchard {
             names: &titles(yes.by_itself.as_deref()),
             tasks: &tasks_of(&there),
             kind: &of_kind,
+            merges: None,
         };
         did(self.store.say_yes_after_draft(tap, said, now()).await?)?;
         drop(turn);
@@ -539,6 +540,8 @@ impl Orchard {
     }
 
     async fn act_by_rules_at(&self, id: &str) -> Reply<()> {
+        // Their own yes goes first, and needs no rule.
+        self.merge_by_yes_at(id).await?;
         if !self.store.acts_by_itself(SPACE).await? {
             // Nobody has to say no to what no rule wants any more.
             return self.ask_no_more(id, &[]).await;

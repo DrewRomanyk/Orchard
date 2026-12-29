@@ -125,6 +125,10 @@ name = "let-a-bot-merge"
 path = "../../journeys/let-a-bot-merge.rs"
 
 [[test]]
+name = "merged-with-one-yes"
+path = "../../journeys/merged-with-one-yes.rs"
+
+[[test]]
 name = "make-a-kind-yours"
 path = "../../journeys/make-a-kind-yours.rs"
 

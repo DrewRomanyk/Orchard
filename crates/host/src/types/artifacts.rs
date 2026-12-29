@@ -502,6 +502,61 @@ sent! {
         after_draft: AfterDraft,
         /// Absent if nothing here merges it, or if it is merged already.
         hold: MergeHold,
+        /// One yes that also merges it, as soon as it may. Absent if the owner can say none now and none of
+        /// theirs waits or asks for another one.
+        one_yes: OneYes,
+    }
+
+    struct OneYes {
+        /// It merges once all of these hold.
+        once: Vec<ConditionHere>,
+        /// It counts only while these hold, besides exactly this version. In words of Orchard's.
+        stays: Vec<String>,
+        /// If one of these holds, nothing merges it and the owner is asked again. A hold does that too.
+        ends_if: Vec<String>,
+        ;
+        /// The owner can say it now with `MergeOnce`.
+        offer: OneYesOffer,
+        given: OneYesGiven,
+    }
+
+    struct OneYesOffer {
+        /// The one in `Artifact.can` that merges. Its optional inputs are only for a merge at once.
+        action: String,
+        /// Goes back in `MergeOnce.seen` as it is, so that the yes is bound to what was on screen.
+        seen: Vec<InputValue>,
+        /// How often it was made a draft again.
+        again: i64,
+        /// What the owner's rules let happen from this yes on, if they wait for one.
+        by_itself: Vec<ActsThen>,
+        ;
+        /// It is a draft, and the same yes ends that at once.
+        ready: ReadyFirst,
+    }
+
+    struct ReadyFirst {
+        action: String,
+        title: String,
+        says: String,
+        /// Stands for what it does and the files of its kind, as `KindAction.shown`.
+        shown: String,
+    }
+
+    /// The newest one, as long as it waits or asks for another one. What became of its merge is in
+    /// `Artifact.actions`.
+    struct OneYesGiven {
+        number: i64,
+        by: String,
+        at: String,
+        version: String,
+        /// What it does at the end, in the words that the owner read.
+        title: String,
+        changes: String,
+        ;
+        /// Why it is not merged yet.
+        waits: String,
+        /// Why it does not count any more. Nothing was merged with it, and it asks for another one.
+        ended: String,
     }
 
     /// What stops every merge of this one, also one that the owner taps. `KindAction.rests` says it too.
@@ -920,6 +975,39 @@ received! {
         /// `AfterDraft.by_itself` as on screen. If something else can happen by itself then, the Host
         /// refuses. Absent like an empty list.
         by_itself: Option<Vec<ActsThen>>,
+    }
+
+    /// The owner's one yes to exactly this version: Orchard merges it as soon as it may, and nothing else
+    /// asks them. The Host refuses it if something is different or worse than on screen.
+    struct MergeOnce {
+        request_id: RequestId,
+        /// `ArtifactSummary.version` and `ArtifactSummary.reading` on screen.
+        version: String,
+        reading: i64,
+        /// `OneYesOffer.action`, with what the owner chose for it.
+        action: String,
+        input: Vec<InputValue>,
+        /// `KindAction.shown` of that one on screen.
+        shown: String,
+        /// `OneYesOffer.seen` on screen.
+        seen: Vec<InputValue>,
+        /// `OneYesOffer.again` on screen.
+        again: i64,
+        /// If `OneYesOffer.ready` is there. This yes ends the draft too.
+        ready: Option<EndsDraft>,
+        /// `OneYesOffer.by_itself` as on screen. Absent like an empty list.
+        by_itself: Option<Vec<ActsThen>>,
+    }
+
+    /// `ReadyFirst.action` and `ReadyFirst.shown` on screen.
+    struct EndsDraft { action: String, shown: String, }
+
+    /// Takes a yes back that merged nothing yet, or puts one aside that ended. It counts from an old page
+    /// too, except once the merge began.
+    struct EndMergeOnce {
+        request_id: RequestId,
+        /// `OneYesGiven.number` on screen.
+        number: i64,
     }
 
     /// Nothing merges it from then on, also no tap. It counts from an old page too.

@@ -195,7 +195,7 @@ Decided on 2026-12-27 for now, and it can change later. A pull request that Orch
 - **It names the rules of exactly the tasks that have the pull request.** If another one has it by the moment of the tap, the owner reads the list again.
 - **A repair and the tap that ends the draft wait for each other.** While “Make ready for review” is at work, Orchard sends no commit there by itself, and while one is on its way, the tap is refused. Whether it still is a draft is asked once more right before the push, because the looks before it can take minutes.
 - **No schedule moves a share at a draft,** so a kind cannot have both.
-- **The yes keeps who gave it, for which commit, what they read and which action it came with.** Only a tap of the owner counts today. One yes that makes ready and merges, and a right that needs no tap, can be added there. Neither is built.
+- **The yes keeps who gave it, for which commit, what they read and which action it came with.** Only a tap of the owner counts today. One yes that makes ready and merges is the same row ([024](024-one-yes-merges.md)). A right that needs no tap can be added there, and is not built.
 - **An old choice does not vanish.** One that acts at drafts, or one for “Make ready for review”, stays in sight, rests, and says why in one sentence. It is no yes.
 
 **What that costs today:**

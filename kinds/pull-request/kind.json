@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "orchard/pull-request",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "title": "Pull request",
   "icon": "pull_request",
   "description": "A pull request on github.com or on the GitHub of a company: its checks, reviews, conversations and what it builds on.",
@@ -253,7 +253,16 @@
     "unopposed": [{ "field": "changes_requested", "atMost": 0 }],
     "checked": [{ "field": "checks_ended_well", "is": true }],
     "noChecks": [{ "field": "checks", "is": "none" }],
-    "reviewed": [{ "field": "approvals", "atLeast": 1 }]
+    "reviewed": [{ "field": "approvals", "atLeast": 1 }],
+    "yes": {
+      "action": "merge",
+      "same": ["base"],
+      "notMore": ["changes_requested", "open_conversations"],
+      "notLess": ["approvals"],
+      "endsIf": [{ "field": "checks", "is": "failed" }, { "field": "conflicts", "is": true }, { "field": "merge", "is": "needs_update" }],
+      "waitsFor": [{ "field": "merge", "is": "ready" }, { "field": "in_queue", "is": false }],
+      "over": [{ "field": "state", "is": "merged" }, { "field": "state", "is": "closed" }]
+    }
   },
   "moments": ["result_accepted"],
   "reaches": [

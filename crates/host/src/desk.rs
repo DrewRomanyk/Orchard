@@ -98,6 +98,10 @@ desk! {
         hold_merge(owner: &str, artifact: &str, new: HoldMerge) -> Artifact;
         /// This merges nothing.
         end_hold(owner: &str, artifact: &str, end: EndHold) -> Artifact;
+        /// Merges it later without another tap, as long as it is exactly what the owner saw.
+        merge_once(owner: &str, artifact: &str, yes: MergeOnce) -> Artifact;
+        /// Takes that back, or puts one aside that ended.
+        end_merge_once(owner: &str, artifact: &str, end: EndMergeOnce) -> Artifact;
         /// The owner's yes to exactly this. It answers once the program has ended, and the program goes
         /// on if nobody waits for that.
         act(owner: &str, artifact: &str, act: ActOnArtifact) -> ArtifactAction;

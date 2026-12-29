@@ -1186,8 +1186,8 @@ async fn forty() -> Result<(Desk, sqlx::SqlitePool)> {
         "SELECT 'DROP ' || type || ' ' || name FROM sqlite_master
         WHERE type = 'trigger' AND (tbl_name IN (SELECT value FROM json_each(?1))
                 OR name GLOB 'moment_*' OR name GLOB 'drafts_*')
-            OR type = 'view' AND name IN ('actions_for_owner', 'chosen_news', 'link_phases', 'moments_now', 'open_actions',
-                'phase_facts')
+            OR type = 'view' AND name IN ('actions_for_owner', 'chosen_news', 'link_phases', 'merges_on_hold', 'moments_now',
+                'open_actions', 'phase_facts', 'yeses_for_owner')
             OR type = 'table' AND name IN (SELECT value FROM json_each(?1))
         ORDER BY type = 'table', rowid DESC",
     )

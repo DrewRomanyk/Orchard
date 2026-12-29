@@ -551,6 +551,7 @@ async fn the_right_does_nothing_with_what_is_there_already() -> Result<()> {
         names: &[],
         tasks: &[],
         retry_of: None,
+        merges: None,
     };
     done(store.begin_action(tap(), new, 1).await?);
     let grounds: i64 = sqlx::query_scalar("SELECT count(*) FROM rule_grounds")
@@ -825,6 +826,7 @@ impl Office {
             names: &["Print it".into()],
             tasks,
             kind: &kind(),
+            merges: None,
         };
         self.desk.store.say_yes_after_draft(tap(), yes, 9).await
     }
@@ -864,6 +866,7 @@ impl Office {
             names: &["Print it".into()],
             tasks,
             retry_of: None,
+            merges: None,
         };
         self.desk.store.begin_action(tap(), new, 9).await
     }
@@ -1272,7 +1275,8 @@ const WITHOUT_DRAFTS: &str = "DROP TRIGGER drafts_marked_insert; DROP TRIGGER dr
     DROP TRIGGER draft_yes_of_other_version; DROP TRIGGER draft_yes_not_done;
     DROP TRIGGER draft_yes_not_happened; DROP VIEW artifacts_of_tasks; DROP VIEW linked_or_sent;
     DROP VIEW artifacts_sent_as_drafts; DROP VIEW drafts_sent;
-    DROP TABLE draft_yeses; DROP TABLE drafts_known; ALTER TABLE artifacts DROP COLUMN was_draft;
+    DROP TRIGGER merge_yes_without_link; DROP TRIGGER merge_yes_archived; DROP VIEW actions_for_owner;
+    DROP VIEW yeses_for_owner; DROP TABLE draft_yeses; DROP TABLE drafts_known; ALTER TABLE artifacts DROP COLUMN was_draft;
     ALTER TABLE artifacts DROP COLUMN drafted_again;
     PRAGMA user_version = 65;";
 

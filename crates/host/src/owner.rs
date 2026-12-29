@@ -199,6 +199,8 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/artifacts/{id}/after-draft", yes_after_draft),
         tap!("/api/artifacts/{id}/hold", hold_merge),
         tap!("/api/artifacts/{id}/hold/end", end_hold),
+        tap!("/api/artifacts/{id}/merge-once", merge_once),
+        tap!("/api/artifacts/{id}/merge-once/end", end_merge_once),
         tap!("/api/artifacts/{id}/act", act),
         tap!("/api/actions/{id}/decline", decline_action),
         tap!("/api/actions/{id}/settle", settle_action),

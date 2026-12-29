@@ -14,6 +14,7 @@ use crate::{
     drafted::{DraftYes, is_overtaken, keep_yes, names_all},
     holds::stops_tap,
     leads::may_act,
+    one_yes::{MergeOnce, SentMerge, stops_yes},
     overrides::counts,
     requests_outside::{self, AskedView, Bound, COLUMNS, answered, begin, held, settle},
     values::{PhaseFacts, from_json, json, new_id},
@@ -67,6 +68,11 @@ impl ActionState {
             Self::Unsure => "unsure",
             Self::DidNot => "did_not",
         }
+    }
+
+    pub(crate) fn named(name: &str) -> Result<Self> {
+        let known = Self::ALL.into_iter().find(|one| one.name() == name);
+        known.ok_or_else(|| sqlx::Error::Decode(format!("no action has {name}").into()))
     }
 }
 
@@ -139,6 +145,8 @@ pub struct NewAction<'a> {
     /// The tasks whose rules those are.
     pub tasks: &'a [String],
     pub retry_of: Option<&'a str>,
+    /// The same yes also merges it later, if this ends a draft.
+    pub merges: Option<&'a MergeOnce<'a>>,
 }
 
 /// What the owner's page sent for it. The same again is the same tap.
@@ -153,6 +161,7 @@ pub struct SentYes<'a> {
     pub proposal: Option<&'a str>,
     pub again_of: Option<&'a str>,
     pub retry_of: Option<&'a str>,
+    pub merges: Option<SentMerge<'a>>,
 }
 
 impl SentYes<'_> {
@@ -163,8 +172,12 @@ impl SentYes<'_> {
             (self.version, self.reading, self.shown),
             (self.proposal, self.again_of),
         ));
-        match self.retry_of {
+        let key = match self.retry_of {
             Some(previous) => json(&(key, previous)),
+            None => key,
+        };
+        match self.merges {
+            Some(merges) => json(&(key, merges.what())),
             None => key,
         }
     }
@@ -182,6 +195,7 @@ impl<'a> NewAction<'a> {
             proposal: self.proposal,
             again_of: self.again_of,
             retry_of: self.retry_of,
+            merges: self.merges.map(MergeOnce::sent),
         }
     }
 }
@@ -389,6 +403,15 @@ impl Store {
         {
             return Ok(Refusal::Outdated.into());
         }
+        if let Some(merges) = new.merges {
+            // Only the end of a draft is a yes of its own. Every other one is in `say_yes_after_draft`.
+            if !is_yes {
+                return Ok(Refusal::Outdated.into());
+            }
+            if let Some(no) = stops_yes(&mut tx, here, new.kind, merges).await? {
+                return Ok(no.into());
+            }
+        }
         let open: Vec<(String, Option<i64>)> = sqlx::query_as(
             "SELECT o.id, iif(r.state IN ('asked','running'), r.asked_at, NULL) FROM open_actions o
             LEFT JOIN action_requests r ON r.space=o.space AND r.action=o.id
@@ -462,33 +485,8 @@ impl Store {
                 }
                 draft.to_owned()
             }
-            None => {
-                let id = new_id(&mut tx, "x").await?;
-                sqlx::query(
-                    "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,
-                        words,operation,state,by,at,decided_by,decided_at,again_of,runs,settings)
-                    VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running','owner',?10,?11,?10,?12,?13,?14)",
-                )
-                .bind(tap.space)
-                .bind(&id)
-                .bind(new.artifact)
-                .bind(new.action)
-                .bind(&input)
-                .bind(new.version)
-                .bind(&new.kind.digest)
-                .bind(json(new.words))
-                .bind(new.operation)
-                .bind(now)
-                .bind(tap.owner)
-                .bind(new.again_of.or(new.retry_of))
-                .bind(new.runs)
-                .bind(values_json(&new.kind.settings))
-                .execute(&mut *tx)
-                .await?;
-                id
-            }
+            None => write_owners(&mut tx, (tap.space, tap.owner), new, now).await?,
         };
-        rest_on(&mut tx, tap.space, &id, new.kind).await?;
         if is_yes {
             let yes = DraftYes {
                 artifact: new.artifact,
@@ -497,16 +495,11 @@ impl Store {
                 names: new.names,
                 tasks: new.tasks,
                 kind: new.kind,
+                merges: new.merges,
             };
             keep_yes(&mut tx, tap, yes, Some(&id), now).await?;
         }
-        if let Some(outcome) = outcome {
-            let here = (tap.space, new.artifact, new.action);
-            let rule = rule_by_itself(&mut tx, here, new.kind).await?;
-            let bound = Bound::to(&mut tx, here, new.kind, rule.as_ref()).await?;
-            begin(&mut tx, tap.space, &id, outcome, &bound, true).await?;
-        }
-        count_anew(&mut tx, tap.space, new.artifact).await?;
+        begin_owners(&mut tx, tap.space, &id, new).await?;
         tap.record(&mut tx, &what, &id, None).await?;
         tx.commit().await?;
         Ok(Tapped::Done(id))
@@ -822,6 +815,55 @@ pub(crate) async fn count_anew(
     Ok(())
 }
 
+/// One of the owner, saved as running. [`begin_owners`] has the rest.
+pub(crate) async fn write_owners(
+    tx: &mut SqliteConnection,
+    (space, owner): (&str, &str),
+    new: NewAction<'_>,
+    now: i64,
+) -> Result<String> {
+    let id = new_id(tx, "x").await?;
+    sqlx::query(
+        "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,
+            words,operation,state,by,at,decided_by,decided_at,again_of,runs,settings)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'running','owner',?10,?11,?10,?12,?13,?14)",
+    )
+    .bind(space)
+    .bind(&id)
+    .bind(new.artifact)
+    .bind(new.action)
+    .bind(values_json(new.input))
+    .bind(new.version)
+    .bind(&new.kind.digest)
+    .bind(json(new.words))
+    .bind(new.operation)
+    .bind(now)
+    .bind(owner)
+    .bind(new.again_of.or(new.retry_of))
+    .bind(new.runs)
+    .bind(values_json(&new.kind.settings))
+    .execute(tx)
+    .await?;
+    Ok(id)
+}
+
+/// What one of the owner means for their rules, and what Orchard waits for if it only asks.
+pub(crate) async fn begin_owners(
+    tx: &mut SqliteConnection,
+    space: &str,
+    id: &str,
+    new: NewAction<'_>,
+) -> Result<()> {
+    rest_on(tx, space, id, new.kind).await?;
+    if let Some(outcome) = new.kind.later(new.action) {
+        let here = (space, new.artifact, new.action);
+        let rule = rule_by_itself(tx, here, new.kind).await?;
+        let bound = Bound::to(tx, here, new.kind, rule.as_ref()).await?;
+        begin(tx, space, id, outcome, &bound, true).await?;
+    }
+    count_anew(tx, space, new.artifact).await
+}
+
 /// What came of an action belongs to the task that it was for, and otherwise to each task of the
 /// artifact. Whoever let the action happen read nothing of the rules that count for the new one, so the
 /// owner confirms the link first. One that they confirmed before stays so.
@@ -883,8 +925,6 @@ async fn keep_made(
 }
 
 fn view(row: &SqliteRow) -> Result<ActionView> {
-    let state: &str = row.try_get("state")?;
-    let other = |what: &str| sqlx::Error::Decode(format!("no action has {what}").into());
     let action: String = row.try_get("action")?;
     let runs: Option<String> = row.try_get("runs")?;
     Ok(ActionView {
@@ -901,9 +941,7 @@ fn view(row: &SqliteRow) -> Result<ActionView> {
         digest: row.try_get("digest")?,
         operation: row.try_get("operation")?,
         words: from_json(row.try_get("words")?)?,
-        state: (ActionState::ALL.into_iter())
-            .find(|one| one.name() == state)
-            .ok_or_else(|| other(state))?,
+        state: ActionState::named(row.try_get("state")?)?,
         by: ActionBy::named(row.try_get("by")?)?,
         task: row.try_get("task")?,
         for_task: row.try_get("for_task")?,

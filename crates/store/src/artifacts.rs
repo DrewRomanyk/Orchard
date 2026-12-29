@@ -23,6 +23,7 @@ use crate::{
     contained::{self, STILL_WANTED},
     drafted::{HAS_YES, ReadAs, keep_drafted, kept_of},
     holds::read_hold,
+    one_yes::WAITS,
     overrides::BY_ITSELF,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
     values::{from_json, json},
@@ -286,14 +287,15 @@ impl Store {
 
     /// Everything that some task still needs. Whoever looks decides how often. While something may
     /// happen by itself there, a finished task counts too, until nothing changes any more. So it does
-    /// until what failed there is asked for again. What waits for its answer needs no task at all. An
-    /// archived project needs nothing.
+    /// until what failed there is asked for again. What waits for its answer, or for the merge that the
+    /// owner said yes to, needs no task at all. An archived project needs nothing.
     pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
         let rows = sqlx::query(&format!(
             "SELECT id, kind, theirs, version, asked_at, not_before FROM artifacts a
             WHERE space=?1 AND (EXISTS (SELECT 1 FROM action_requests q
                 WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
                 AND q.state IN ('asked','running'))
+            OR EXISTS (SELECT 1 FROM draft_yeses y WHERE y.space=a.space AND y.artifact=a.id AND {WAITS})
             OR EXISTS (SELECT 1 FROM artifact_links l
                 JOIN plans p ON p.space=l.space AND p.task=l.task
                 JOIN tasks t ON t.space=l.space AND t.id=l.task

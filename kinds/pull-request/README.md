@@ -51,6 +51,10 @@ Without a sign-in that it can reach, the kind opens no pull request either. In t
 - **If GitHub shows only a part of the labels, and none of those holds, it is unknown.** Orchard then merges nothing.
 - `act.mjs` reads the labels and the newest commit once more as the last thing before a merge, also before it puts one in the merge queue and before a comment that Orchard calls a merge, such as `/merge` for a bot. If the commit is another one, nothing goes out. A label that comes later than that is not seen, and in the queue GitHub goes on without Orchard. GitHub compares the commit of a merge once more, but not of a comment.
 
+## One yes that also merges
+
+`merge.yes` in `kind.json` says what the owner's [one yes](../../docs/decisions/024-one-yes-merges.md) is bound to: the target, and no more requested changes or open conversations and no fewer approvals than on screen. A failed check, a conflict or a branch that has to take in its target first ends it. For everything else that GitHub asks for, Orchard waits until `merge` is `ready`. So `ready_without_all_checks` never merges this way, because only a tap at that moment can name the checks that did not pass.
+
 ## One check by its name
 
 An [override](../../contracts/artifact/README.md#what-is-different-for-the-owner) can name a check, such as the job of a bot that merges. The kind then gives every run of that name on that commit, from check runs and commit statuses, the newest 20 for each name.

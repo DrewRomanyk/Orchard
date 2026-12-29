@@ -61,6 +61,7 @@ fn kind() -> OfKind {
         checked: field("green", Test::Is(Value::YesNo(true))),
         no_checks: field("checks", Test::Is(Value::Text("none".into()))),
         reviewed: field("approvals", Test::AtLeast(1.0)),
+        yes: None,
     });
     // Nothing acts at a pull request whose kind cannot tell whether it is a draft.
     kind.draft = Some(DraftOf {
@@ -317,6 +318,7 @@ impl Change {
             names: &[],
             tasks: &[],
             retry_of: None,
+            merges: None,
         };
         self.desk.store.begin_action(tap(), new, 9).await
     }
@@ -966,7 +968,7 @@ async fn data_from_before_takes_a_hold() -> Result<()> {
     let version: i64 = sqlx::query_scalar("PRAGMA user_version")
         .fetch_one(&change.desk.raw)
         .await?;
-    let before = "DROP VIEW actions_for_owner;
+    let before = "DROP VIEW actions_for_owner; DROP VIEW yeses_for_owner; DROP VIEW merges_on_hold;
         CREATE VIEW actions_for_owner AS SELECT x.space, x.id, x.artifact FROM open_actions x
             WHERE x.state IN ('asks', 'unsure');
         DROP TRIGGER needs_person_insert; DROP TRIGGER needs_person_update;
@@ -998,6 +1000,13 @@ async fn data_from_before_takes_a_hold() -> Result<()> {
     done(change.ends(number).await?);
     let first = change.by_rule().await?;
     assert_eq!(first, Allowed::No(NotNow::AskedOwner));
+    assert_eq!(change.at_home().await?, 1);
+    // An earlier build with the same number asked for a column that is not there any more.
+    let between = "DROP VIEW actions_for_owner; CREATE VIEW actions_for_owner AS
+        SELECT x.space, x.id, x.artifact FROM open_actions x JOIN artifacts a ON a.id = x.artifact
+        WHERE a.held = 0";
+    change.sql(between).await?;
+    change.desk.restart().await?;
     assert_eq!(change.at_home().await?, 1);
     Ok(())
 }

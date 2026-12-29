@@ -867,6 +867,10 @@ END;
 -- a draft more often than `again`. `by` is what gave it, and only 'owner' counts now. `names` has what the owner read that rules do there from then on, and `action`
 -- is there if the tap that ended the draft was the yes. `ended` says why one counts no longer, and nothing
 -- brings it back.
+-- `merges` is there if the owner said that this also merges it, as soon as it may: the action with its input
+-- and words, who it acts as, and what was on screen. There is no other place that says so. `turn` is when
+-- they said it, on the one clock. `merge_action` is the merge that it became, so it becomes no second one.
+-- `about` is what was different, and `aside` when the owner put that aside.
 CREATE TABLE IF NOT EXISTS draft_yeses (
     number INTEGER PRIMARY KEY AUTOINCREMENT,
     space TEXT NOT NULL,
@@ -879,8 +883,16 @@ CREATE TABLE IF NOT EXISTS draft_yeses (
     action TEXT,
     at INTEGER NOT NULL,
     ended TEXT,
+    merges TEXT CHECK (json_valid(merges)),
+    turn INTEGER,
+    merge_action TEXT,
+    about TEXT CHECK (json_valid(about)),
+    aside INTEGER,
     FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id),
-    FOREIGN KEY (space, action) REFERENCES artifact_actions (space, id)
+    FOREIGN KEY (space, action) REFERENCES artifact_actions (space, id),
+    FOREIGN KEY (space, merge_action) REFERENCES artifact_actions (space, id),
+    CHECK (merges IS NOT NULL OR merge_action IS NULL),
+    CHECK ((merges IS NULL) = (turn IS NULL))
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_draft_yes ON draft_yeses (space, artifact) WHERE ended IS NULL;
@@ -903,7 +915,16 @@ END;
 CREATE TRIGGER IF NOT EXISTS draft_yes_not_done AFTER UPDATE OF state ON artifact_actions
 WHEN new.state IN ('refused', 'did_not') BEGIN
     UPDATE draft_yeses SET ended = 'not_done'
-    WHERE space = new.space AND action = new.id AND ended IS NULL;
+    WHERE space = new.space AND new.id IN (action, merge_action) AND ended IS NULL;
+END;
+
+-- Nobody looks at it any more, so a yes from before would merge something that nobody watched since.
+CREATE TRIGGER IF NOT EXISTS merge_yes_without_link AFTER UPDATE OF ended ON artifact_links
+WHEN new.ended IS NOT NULL AND old.ended IS NULL BEGIN
+    UPDATE draft_yeses SET ended = 'unlinked'
+    WHERE space = new.space AND artifact = new.artifact AND merges IS NOT NULL AND ended IS NULL
+        AND NOT EXISTS (SELECT 1 FROM artifact_links l
+            WHERE l.space = new.space AND l.artifact = new.artifact AND l.ended IS NULL);
 END;
 
 -- An action that only asks for something, and what came of it. It is `sending` from the step on that
@@ -952,7 +973,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_request ON action_requests (space, artifac
 CREATE TRIGGER IF NOT EXISTS draft_yes_not_happened AFTER UPDATE OF state ON action_requests
 WHEN new.state = 'failed' BEGIN
     UPDATE draft_yeses SET ended = 'not_done'
-    WHERE space = new.space AND action = new.action AND ended IS NULL;
+    WHERE space = new.space AND new.action IN (action, merge_action) AND ended IS NULL;
 END;
 
 -- Its end is a reading of its own too, or an agent could wait for one that it saw before.
@@ -971,21 +992,41 @@ WHERE x.state IN ('asks', 'running') OR (x.state = 'unsure' AND NOT EXISTS (
 OR (x.state = 'asked' AND EXISTS (SELECT 1 FROM action_requests r WHERE r.space = x.space
     AND r.action = x.id AND r.replaced = 0 AND r.state IN ('asked', 'running', 'no_answer')));
 
+-- What nothing merges now, because somebody holds it.
+CREATE VIEW IF NOT EXISTS merges_on_hold AS
+SELECT a.space, a.id AS artifact FROM artifacts a WHERE a.hold IS 'yes'
+    OR EXISTS (SELECT 1 FROM needs_person n JOIN artifacts o ON o.space = n.space AND o.id = n.artifact
+        WHERE n.space = a.space AND n.ended_at IS NULL
+        AND (o.id = a.id OR lower(o.link) = lower(a.link)))
+    -- The same as `STILL_READ` in `holds.rs`.
+    OR EXISTS (SELECT 1 FROM artifacts o JOIN artifact_links l ON l.space = o.space AND l.artifact = o.id
+        JOIN tasks t ON t.space = l.space AND t.id = l.task
+        WHERE o.space = a.space AND lower(o.link) = lower(a.link) AND o.hold = 'yes' AND l.ended IS NULL
+        AND NOT EXISTS (SELECT 1 FROM archived_projects p
+            WHERE p.space = t.space AND p.project = t.project));
+
+-- A yes of the owner that was to merge something and does not count any more, so they are asked again. What
+-- they ended themselves asks nothing.
+CREATE VIEW IF NOT EXISTS yeses_for_owner AS
+SELECT y.space, y.number, y.artifact FROM draft_yeses y
+JOIN artifacts a ON a.space = y.space AND a.id = y.artifact
+WHERE y.merges IS NOT NULL AND y.aside IS NULL AND a.gone = 0
+AND y.ended IN ('changed', 'a_draft_again', 'held', 'different', 'needs_person', 'not_done')
+AND NOT EXISTS (SELECT 1 FROM draft_yeses n
+    WHERE n.space = y.space AND n.artifact = y.artifact AND n.number > y.number)
+AND (y.merge_action IS NULL OR EXISTS (SELECT 1 FROM artifact_actions x
+    WHERE x.space = y.space AND x.id = y.merge_action AND x.state IN ('refused', 'did_not')))
+-- Their next yes could not count before that ends.
+AND NOT EXISTS (SELECT 1 FROM merges_on_hold h WHERE h.space = y.space AND h.artifact = y.artifact);
+
 -- Those that only the owner can bring on. A merge that somebody holds asks for nothing until that ends.
 CREATE VIEW IF NOT EXISTS actions_for_owner AS
 SELECT x.space, x.id, x.artifact FROM open_actions x WHERE x.state IN ('asks', 'unsure')
 AND NOT (x.state = 'asks' AND EXISTS (SELECT 1 FROM artifact_actions w, json_each(w.does) d
         WHERE w.space = x.space AND w.id = x.id AND d.value = 'merge')
-    AND EXISTS (SELECT 1 FROM artifacts a WHERE a.space = x.space AND a.id = x.artifact AND (a.hold IS 'yes'
-        OR EXISTS (SELECT 1 FROM needs_person n JOIN artifacts o ON o.space = n.space AND o.id = n.artifact
-            WHERE n.space = a.space AND n.ended_at IS NULL
-            AND (o.id = a.id OR lower(o.link) = lower(a.link)))
-        -- The same as `STILL_READ` in `holds.rs`.
-        OR EXISTS (SELECT 1 FROM artifacts o JOIN artifact_links l ON l.space = o.space AND l.artifact = o.id
-            JOIN tasks t ON t.space = l.space AND t.id = l.task
-            WHERE o.space = a.space AND lower(o.link) = lower(a.link) AND o.hold = 'yes' AND l.ended IS NULL
-            AND NOT EXISTS (SELECT 1 FROM archived_projects p
-                WHERE p.space = t.space AND p.project = t.project)))))
+    AND EXISTS (SELECT 1 FROM merges_on_hold h WHERE h.space = x.space AND h.artifact = x.artifact))
+UNION ALL
+SELECT y.space, 'y' || y.number, y.artifact FROM yeses_for_owner y
 UNION ALL
 SELECT r.space, r.action, r.artifact FROM action_requests r
 JOIN artifacts a ON a.space = r.space AND a.id = r.artifact
@@ -3009,6 +3050,17 @@ JOIN pauses p ON p.number = r.pause WHERE r.back_at IS NULL AND p.ended_at IS NU
 
 CREATE TRIGGER IF NOT EXISTS archives_insert AFTER INSERT ON archives BEGIN
     INSERT INTO changes (space, project) SELECT space, project FROM pauses WHERE number = new.pause;
+END;
+
+-- As with `merge_yes_without_link`: whoever brings the project back says yes to what is there by then.
+CREATE TRIGGER IF NOT EXISTS merge_yes_archived AFTER INSERT ON archives BEGIN
+    UPDATE draft_yeses SET ended = 'unlinked' WHERE merges IS NOT NULL AND ended IS NULL
+        AND space = (SELECT space FROM pauses WHERE number = new.pause)
+        AND NOT EXISTS (SELECT 1 FROM artifact_links l
+            JOIN tasks t ON t.space = l.space AND t.id = l.task
+            WHERE l.space = draft_yeses.space AND l.artifact = draft_yeses.artifact AND l.ended IS NULL
+            AND NOT EXISTS (SELECT 1 FROM archived_projects p
+                WHERE p.space = t.space AND p.project = t.project));
 END;
 
 CREATE TRIGGER IF NOT EXISTS archives_update AFTER UPDATE ON archives BEGIN

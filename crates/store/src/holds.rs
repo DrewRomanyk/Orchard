@@ -17,6 +17,7 @@ use crate::{
     artifacts::values,
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
+    one_yes::WAITS,
     values::json,
 };
 
@@ -98,6 +99,14 @@ async fn mark(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<
     sqlx::query(&format!(
         "UPDATE artifacts SET held_until=looks, held_versions={WITH_THIS}
         WHERE space=?1 AND id IN {SAME}"
+    ))
+    .bind(space)
+    .bind(artifact)
+    .execute(&mut *tx)
+    .await?;
+    // A yes that waits would merge as soon as the hold ends, and that merges nothing.
+    sqlx::query(&format!(
+        "UPDATE draft_yeses AS y SET ended='held' WHERE y.space=?1 AND y.artifact IN {SAME} AND {WAITS}"
     ))
     .bind(space)
     .bind(artifact)
@@ -343,7 +352,7 @@ pub fn merges(kind: (&str, &OfKind), action: &str, says: &Values) -> bool {
 }
 
 /// Orchard sends exactly the files of a result, so what is known about those holds for that commit.
-async fn in_orchard(
+pub(crate) async fn in_orchard(
     tx: &mut SqliteConnection,
     (space, artifact): (&str, &str),
     version: &str,

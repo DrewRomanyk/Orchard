@@ -31,6 +31,7 @@ mod leads;
 mod left_out;
 mod limits;
 mod needs_person;
+mod one_yes;
 mod optional;
 mod overrides;
 mod own_words;
@@ -115,6 +116,10 @@ pub use limits::{
     ReachedLimit, ToGoOn, WhyAsks,
 };
 pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
+pub use one_yes::{
+    AsksAgain, ByYes, Different, Ended, MergeBegun, MergeOffer, MergeOnce, MergeWaits, MergeYes,
+    SETTLES, SentMerge, Stands,
+};
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords};
@@ -642,6 +647,15 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (artifact IS NULL OR (project IS NULL AND action = 'merge'))",
         ),
         ("artifacts", "drafted_again", "INTEGER NOT NULL DEFAULT 0"),
+        ("draft_yeses", "merges", "TEXT CHECK (json_valid(merges))"),
+        ("draft_yeses", "turn", "INTEGER"),
+        (
+            "draft_yeses",
+            "merge_action",
+            "TEXT CHECK (merges IS NOT NULL OR merge_action IS NULL)",
+        ),
+        ("draft_yeses", "about", "TEXT CHECK (json_valid(about))"),
+        ("draft_yeses", "aside", "INTEGER"),
         ("sendings", "merge", "INTEGER"),
         (
             "artifact_actions",
@@ -880,22 +894,19 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
         tx.execute("DROP VIEW open_drafts").await?;
     }
-    let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='actions_for_owner'
-        AND sql NOT LIKE '%held%')";
-    if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
-        tx.execute("DROP VIEW actions_for_owner").await?;
-    }
     // Whatever build made these. One that is as the schema has it stays. An older one can be the beginning
     // of the one of now, so its end has to be the same too.
-    let made: Vec<(String, String)> = sqlx::query_as(
-        "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
-        AND name IN ('steps_off','step_yeses','phase_facts','task_results')",
+    let made: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT type, name, substr(sql,length('CREATE '||type||' ')+1)||';' FROM sqlite_master
+        WHERE type IN ('view','trigger') AND name IN ('steps_off','step_yeses','phase_facts',
+            'task_results','actions_for_owner','yeses_for_owner','merges_on_hold','draft_yes_not_done',
+            'draft_yes_not_happened')",
     )
     .fetch_all(&mut *tx)
     .await?;
-    for (view, made) in made {
+    for (what, name, made) in made {
         if !include_str!("schema.sql").contains(&made) {
-            tx.execute(&*format!("DROP VIEW {view}")).await?;
+            tx.execute(&*format!("DROP {what} {name}")).await?;
         }
     }
     // Also for this version. One from before there were numbers can have used the data since.
@@ -1021,6 +1032,11 @@ mod tests {
             "{}: {asked:#?}",
             asked.len()
         );
+        // Data that this very build made has nothing old in it.
+        let old = ["DROP VIEW", "DROP view", "DROP trigger"];
+        let mut asked = asked.iter();
+        let again = asked.find(|one| old.iter().any(|old| one.contains(old)));
+        assert_eq!(again, None);
         Ok(())
     }
 

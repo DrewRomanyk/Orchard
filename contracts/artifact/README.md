@@ -195,7 +195,14 @@ Some things take the work of somebody in, and nobody can take that back. With `m
   "unopposed": [{"field":"changes_requested","atMost":0}],
   "checked": [{"field":"checks_ended_well","is":true}],
   "noChecks": [{"field":"checks","is":"none"}],
-  "reviewed": [{"field":"approvals","atLeast":1}]
+  "reviewed": [{"field":"approvals","atLeast":1}],
+  "yes": {
+    "action": "merge", "same": ["base"],
+    "notMore": ["changes_requested"], "notLess": ["approvals"],
+    "endsIf": [{"field":"checks","is":"failed"}],
+    "waitsFor": [{"field":"merge","is":"ready"}],
+    "over": [{"field":"state","is":"merged"}]
+  }
 }
 ```
 
@@ -203,6 +210,10 @@ Some things take the work of somebody in, and nobody can take that back. With `m
 - **Every action of such a kind has [`asksBefore`](#the-program),** because the owner can set a hold in the last moment and can turn any action into one that merges.
 - **The program asks its source for a hold and for the version once more as the last thing before it merges,** and refuses if there is a hold, if it cannot tell, or if it is another version. `"merges": true` in `act` says that this one merges. Another action can too, such as a comment that a bot waits for.
 - The conditions of `checked`, `noChecks` and `reviewed` have to be about exactly the version of the reading, so Orchard takes only fields with `perVersion` there. An older approval counts for nothing. `unopposed` needs a condition too, because otherwise nobody can tell whether somebody is against it. All of `unopposed`, `checked` and `reviewed` have to hold before anything merges by itself. If those of `noChecks` hold, the checks that Orchard ran on this version count, and its own reviews always do.
+- **`yes` lets the owner say yes before everything is there** ([decision 024](../../docs/decisions/024-one-yes-merges.md)). Orchard then does `action` by itself, once and only for the version on screen, as soon as it may. Without `yes` the owner merges when it is time.
+  - Fields in `same` have to say what they said on screen, numbers in `notMore` may not rise and those in `notLess` may not fall. If one does, or one of `unopposed` or `endsIf` speaks against it, nothing is merged and the owner is asked again. Name in `endsIf` what waiting does not help with.
+  - It waits for `checked`, for each review that the workflow asks for, and for all of `waitsFor`. `noChecks` stands in for `checked` only if there was no check on screen either. `reviewed` is not needed, because the owner said yes.
+  - Once one of `over` holds, there is nothing left to do. A value that nobody knows neither merges nor ends anything.
 - If one of `underWay` holds, the source goes on without Orchard, and the page says that a hold there stops nothing.
 - Which actions merge is what [021](../../docs/decisions/021-needs-a-person.md#what-counts-as-a-merge-and-as-a-flag) says. Without `merge`, one of them happens by itself only for a version that Orchard sent, checked and reviewed. A hold of the owner in Orchard works for every kind. Without `asksBefore` it counts only until the program starts.
 

@@ -29,6 +29,7 @@ import { inPull } from "./Drop.tsx";
 import { Note, takesNotes } from "./Note.tsx";
 import { addWords } from "./ToLead.tsx";
 import { ContainsIt } from "./Contains.tsx";
+import { AS_SOON, AskOneYes, GivenYes, mergeOf } from "./OneYes.tsx";
 import { OnHold } from "./OnHold.tsx";
 import { OpenLink } from "./OpenLink.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
@@ -110,10 +111,11 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
   const newest = useSeen(artifact);
   const lookAgain = () => void look.send<Artifact, LookAgain>(`${paths.artifact(artifact.id)}/look`, {}, { say: "Orchard looked again", shows: paths.read.artifact(artifact.id) });
   const holding = useChange("artifact");
-  const { hold } = artifact;
+  const { hold, oneYes } = artifact;
+  const [saying, sayYes] = useState(false);
   // This only takes away, so nothing on screen has to be right for it.
   const holdIt = () => void holding.send<Artifact, HoldMerge>(`${paths.artifact(artifact.id)}/hold`, {}, { say: "On hold. Nothing merges it now.", shows: paths.read.artifact(artifact.id), focus: "on-hold" });
-  const busy = question !== undefined || link !== undefined || choosing !== undefined;
+  const busy = saying || question !== undefined || link !== undefined || choosing !== undefined;
   const of = (name: string) => can.find((one) => one.name === name);
   const asks: Asks = {
     look: lookAgain,
@@ -145,8 +147,11 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
   const wasDraft = artifact.afterDraft?.still === false ? artifact.afterDraft : undefined;
   const asksFirst = artifact.placeBefore !== undefined || Boolean(here && !here.confirmed);
   const movedOrConfirm = asksFirst || wasDraft !== undefined;
-  const hasNeeds = drafts.length > 0 || unsure.length > 0 || (mine?.held.length ?? 0) > 0 || movedOrConfirm;
-  const heldPrimary = !movedOrConfirm && unsure.length === 0 && drafts.length === 0;
+  const endedYes = oneYes?.given?.ended !== undefined;
+  // The card of a yes that ended has the button for the next one.
+  const once = oneYes?.offer && kind?.agreedAt !== undefined && mergeOf(artifact) ? () => sayYes(true) : undefined;
+  const hasNeeds = endedYes || drafts.length > 0 || unsure.length > 0 || (mine?.held.length ?? 0) > 0 || movedOrConfirm;
+  const heldPrimary = !movedOrConfirm && !endedYes && unsure.length === 0 && drafts.length === 0;
   const notes = task.phaseDetails.find((phase) => takesNotes(phase, task) && !isFinished(phase));
   const beginTask = () => {
     addWords(host, NEW_TASK, `About ${[`“${title}”`, artifact.link].filter((one) => one !== undefined).map((one) => plain(one.replace(/\s+/g, " ").trim()).slice(0, 300)).join(", ")}:\n`);
@@ -166,6 +171,8 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
   const later = offered?.name === "merge" && !mergeHelps(artifact, pull) ? offered : undefined;
   const nextAction = later ? undefined : offered;
   const reopens = state === "open" && task.pullRequest?.artifactId === artifact.id && prWrong(artifact, pull) ? inPull(task) : undefined;
+  // Where the merge itself is the next action, as in the bar of the task, there is nothing worth waiting for.
+  const asSoon = once && !endedYes && nextAction?.name !== oneYes?.offer?.action ? once : undefined;
   const lines = linesOf(artifact);
   const freshLines = lines.filter(({ news }) => news.some(({ id, actionId }) => actionId === undefined && id > newest));
   const again = kind?.agreedAt === undefined || artifact.state === "gone" ? undefined : ask;
@@ -283,13 +290,20 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
         {/* Facts in a quiet table. */}
         {rest.length > 0 && <Fields of={rest} />}
 
+        {/* One yes instead of one now and another one later. */}
+        {asSoon && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
+            <p className="min-w-0 flex-1 text-sm text-muted-foreground">You say yes once, to exactly this commit, and Orchard merges it when nothing stands in its way.</p>
+            <Button variant={hasNeeds ? "outline" : "default"} onClick={asSoon}>{AS_SOON}…</Button>
+          </div>
+        )}
         {/* The next action as one button. */}
         {nextAction && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-3">
             <p className="min-w-0 flex-1 text-sm text-muted-foreground">
               {nextAction.says !== nextAction.title ? <Inert text={nextAction.says} /> : "Next action"}
             </p>
-            <Button variant={hasNeeds ? "outline" : "default"} onClick={() => ask({ action: nextAction, input: starts(nextAction, artifact.fields), from: "you" })}>
+            <Button variant={hasNeeds || asSoon ? "outline" : "default"} onClick={() => ask({ action: nextAction, input: starts(nextAction, artifact.fields), from: "you" })}>
               <span><Inert text={nextAction.title} />…</span>
             </Button>
           </div>
@@ -308,9 +322,10 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
       {artifact.placeBefore !== undefined && artifact.place !== undefined && <Moved artifact={artifact} place={artifact.place} was={artifact.placeBefore} />}
       {here && !here.confirmed && <Confirm link={here} artifact={artifact} />}
       {hold && <OnHold artifact={artifact} hold={hold} />}
+      {oneYes?.given && <GivenYes artifact={artifact} yes={oneYes} given={oneYes.given} ask={once} primary={!movedOrConfirm && unsure.length === 0} />}
       {wasDraft && <WasDraft artifact={artifact} after={wasDraft} primary={!asksFirst} />}
       {unsure.map((one) => <Unsure key={one.id} action={one} of={of(one.action)} kind={kind} ask={ask} open={open} />)}
-      {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} kind={kind} action={of(one.action)} ask={ask} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} primary={!movedOrConfirm && unsure.length === 0 && i === 0} />)}
+      {drafts.map((one, i) => <Draft key={one.id} draft={one} artifact={artifact} kind={kind} action={of(one.action)} ask={ask} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} primary={!movedOrConfirm && !endedYes && unsure.length === 0 && i === 0} />)}
       {mine && mine.held.length > 0 && <Held at={mine} artifact={artifact} task={task} primary={heldPrimary} />}
 
       {kind && artifact.panel && !state && <Panel artifact={artifact} kind={kind} asks={asks} />}
@@ -381,6 +396,7 @@ function Shown({ artifact, kind, task }: { artifact: Artifact; kind: Kind | unde
       </div>
 
       {kind && <AskToAct artifact={artifact} kind={kind} question={question && { ...question, action: of(question.action.name) ?? question.action }} close={() => ask(undefined)} tell={(says) => setCame({ key: says + Date.now(), at: "happened", says })} />}
+      {kind && <AskOneYes artifact={artifact} kind={kind} open={saying} close={() => sayYes(false)} />}
       {kind && <ChooseWhoMay about={choosing && { artifact, kind, action: of(choosing.name) ?? choosing, projectId: task.projectId, taskId: task.id }} close={() => choose(undefined)} />}
       <OpenLink url={link} close={() => open(undefined)} />
       <OutOfSight came={came} openActivity={() => setActivityOpen(true)} asks={[

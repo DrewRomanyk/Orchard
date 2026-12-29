@@ -105,7 +105,7 @@ function Menu({ task, view, phase, edits, design }: Parameters<typeof TaskBar>[0
     ],
     [
       // Once nothing stands in its way, it stands in the bar at the bottom.
-      merge && !merge.ready && <DropdownMenuItem key="merge" onClick={merge.ask}>Merge…</DropdownMenuItem>,
+      merge?.ask && !merge.ready && <DropdownMenuItem key="merge" onClick={merge.ask}>Merge…</DropdownMenuItem>,
       ...ends!.map(item),
     ],
   ].map((group) => group.filter(Boolean)).filter((group) => group.length);

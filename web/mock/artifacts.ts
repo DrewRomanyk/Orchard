@@ -20,6 +20,7 @@ interface Step { title: string; shows?: string; reached: T.Condition[][] }
 
 /** What stands in the `kind.json` of a kind, as far as the mock reads it. */
 interface Manifest extends Pick<T.Kind, "version" | "title" | "icon" | "description" | "reaches" | "finds"> {
+  merge?: { checked: T.Condition[]; noChecks: T.Condition[]; yes?: { action: string; same: string[]; notMore: string[]; notLess: string[]; endsIf: T.Condition[]; waitsFor: T.Condition[] } };
   name: string; place?: T.KindPlace; parts?: T.KindParts; command: string[]; token?: string[]; contains?: boolean; moments?: string[]; creates?: Pick<T.KindAction, "title" | "says" | "changes" | "risk" | "seenByOthers" | "canBeUndone"> & { input: Pick<T.KindInput, "name" | "title" | "type">[] };
   fields: (Pick<T.KindField, "name" | "title" | "type"> & { values?: string[]; valueTitles?: Record<string, string>; tones?: Record<string, T.Tone> })[];
   steps?: Step[];
@@ -75,6 +76,9 @@ function stepsOf({ kindId, fields, reading }: Pick<T.ArtifactSummary, "kindId" |
 /** How a kind says that one of its artifacts is a draft, and which action ends that. */
 const DRAFTS = Object.fromEntries(OWN.map((name) => [manifest(name).name, manifest(name).draft]));
 
+/** What one yes to a merge is bound to and waits for. */
+const MERGES = Object.fromEntries(OWN.map((name) => [manifest(name).name, manifest(name).merge]));
+
 const TONES = Object.fromEntries(OWN.map((name) => [manifest(name).name, Object.fromEntries(manifest(name).fields.map((field) => [field.name, field.tones ?? {}]))]));
 
 /** The fields of a reading, in the order and with the words of its kind. */
@@ -93,7 +97,9 @@ const whyHeld = ({ own, there, unknown }: T.MergeHold): string | undefined =>
   : there !== undefined ? `It is on hold: ${there}. Take the hold away first if you want it merged.`
   : unknown ? "Nobody can tell now whether somebody holds this merge, so it waits. Look at it again." : undefined);
 
-type Kept = Omit<T.Artifact, "kindFields" | "rules" | "can" | "panel" | "asks" | "steps" | "unseen" | "afterDraft" | "hold"> & {
+type Kept = Omit<T.Artifact, "kindFields" | "rules" | "can" | "panel" | "asks" | "steps" | "unseen" | "afterDraft" | "hold" | "oneYes"> & {
+  /** The owner said yes once to its merge. */
+  once?: NonNullable<T.OneYes["given"]>;
   /** The owner holds its merge. */
   held?: NonNullable<T.MergeHold["own"]>;
   seen: number;
@@ -255,6 +261,9 @@ export class Artifacts {
       ...one.actions.filter((action) => needs(action) && action.taskId !== undefined).map((action) => ({
         section: "needs_you" as const, kind: "action" as const, title: one.title === titleOf(action.taskId!) ? action.title : `${action.title}: ${one.title}`, detail: action.why ?? action.changes, taskId: action.taskId!, artifactId: one.id, actionId: action.id, at: action.at,
       })),
+      ...(one.once?.ended === undefined || !one.links[0] ? [] : [{
+        section: "needs_you" as const, kind: "action" as const, title: one.title === titleOf(one.links[0].taskId) ? "It was not merged" : `Not merged: ${one.title}`, detail: `Your yes to its merge does not count any more. ${one.once.ended}`, taskId: one.links[0].taskId, artifactId: one.id, at: one.once.at,
+      }]),
       ...one.links.flatMap(({ taskId, id }) => this.of(taskId).filter(({ linkId, held }) => linkId === id && held.length > 0).map(({ held }) => ({
         section: "needs_you" as const, kind: "news" as const, title: one.title === titleOf(taskId) ? "News from outside" : `News about ${one.title}`, detail: `${held.length === 1 ? held[0]!.says : `${held.length} news`} at “${one.title}”`, taskId, artifactId: one.id, at: held[0]!.at,
       }))),
@@ -280,8 +289,8 @@ export class Artifacts {
   }
 
   #summary(one: Kept): T.ArtifactSummary {
-    const { entries: _, more: _m, news, actions, data: _d, beganAgainAt: _b, over: _o, wasDraft: _w, yes: _y, seen, ...rest } = one;
-    return { ...rest, steps: stepsOf(one), asks: actions.filter(needs).length, unseen: news.filter(({ id, actionId }) => actionId === undefined && id > seen).length };
+    const { entries: _, more: _m, news, actions, data: _d, beganAgainAt: _b, over: _o, wasDraft: _w, yes: _y, once: _on, held: _h, seen, ...rest } = one;
+    return { ...rest, steps: stepsOf(one), asks: actions.filter(needs).length + (one.once?.ended === undefined ? 0 : 1), unseen: news.filter(({ id, actionId }) => actionId === undefined && id > seen).length };
   }
 
   list = (): T.ArtifactSummary[] => [...this.all.values()].map((one) => this.#summary(one));
@@ -325,6 +334,33 @@ export class Artifacts {
     return { unknown: there === undefined, underWay: now("in_queue") === true || now("auto_merge") === true, ...(one.held && { own: one.held }), ...(there === true && { there: String(now("held_by") ?? "") }) };
   }
 
+  /** The one yes to its merge that the owner can say, and the one that they said. */
+  #oneYes(one: Kept, fields: T.KindField[]): T.OneYes | undefined {
+    const merge = MERGES[one.kindId];
+    const yes = merge?.yes;
+    if (!merge || !yes) return undefined;
+    const is = (all: T.Condition[]) => all.every((each) => holds(one.fields, each) === true);
+    const value = (name: string) => one.fields.find((of) => of.name === name)?.value;
+    const hold = this.#hold(one);
+    const waiting = one.once !== undefined && one.once.ended === undefined;
+    const drafted = this.#drafted(one);
+    const none = is(merge.noChecks);
+    const waits = drafted === "still" || !is([...(none ? [] : merge.checked), ...yes.waitsFor]);
+    const worse = yes.endsIf.some((each) => holds(one.fields, each) === true) || Number(value("changes_requested") ?? 0) > 0;
+    const can = one.state === "known" && this.kind(one.kindId).agreedAt !== undefined && value("state") === "open" && hold !== undefined && whyHeld(hold) === undefined && !waiting && waits && !worse;
+    if (!can && !one.once) return undefined;
+    const names = [...yes.same, ...yes.notMore, ...yes.notLess, ...merge.noChecks.map(({ field }) => field)];
+    const ready = this.kind(one.kindId).actions.find(({ onlyYou }) => onlyYou);
+    const says = (each: T.Condition) => { const now = holds(one.fields, each); return { says: conditionSaid(fields, each), ...(now !== undefined && { holds: now }) }; };
+    return {
+      once: [...(none ? [{ says: "It has no check. If one begins before the merge, Orchard waits for it", holds: true }] : merge.checked.map(says)), ...yes.waitsFor.map(says)],
+      stays: [...yes.same.map((field) => ({ field, is: value(field)! })), ...yes.notMore.map((field) => ({ field, atMost: value(field) as number }))].map((each) => conditionSaid(fields, each)),
+      endsIf: yes.endsIf.map((each) => conditionSaid(fields, each)),
+      ...(can && { offer: { action: yes.action, seen: names.flatMap((name) => { const now = value(name); return now === undefined ? [] : [{ name, value: now }]; }), again: this.#again(one), byItself: drafted ? this.#thenAfterDraft(one) : [], ...(drafted === "still" && ready && { ready: { action: ready.name, title: ready.title, says: ready.says, shown: ready.shown } }) } }),
+      ...(one.once && { given: one.once }),
+    };
+  }
+
   /** How often it became a draft again. */
   #again = (one: Kept): number => Number(one.fields.find(({ name }) => name === DRAFTS[one.kindId]?.again)?.value ?? 0);
 
@@ -360,8 +396,9 @@ export class Artifacts {
         return { title, needs: conditionSaid(fields, each).slice(`“${title}” is `.length), ...(value !== undefined && { is: within(of, value) }) };
       }) }];
     });
-    const { seen: _, over: __, wasDraft: _w, yes: _y, held: _h, ...rest } = one;
+    const { seen: _, over: __, wasDraft: _w, yes: _y, held: _h, once: _o, ...rest } = one;
     const hold = this.#hold(one);
+    const oneYes = this.#oneYes(one, fields);
     const stops = hold && whyHeld(hold);
     const { asks, steps, unseen } = this.#summary(one);
     const panel = kind.hasPanel && kind.agreedAt !== undefined && this.#panelOf(kind.id) !== undefined;
@@ -373,7 +410,7 @@ export class Artifacts {
     });
     const byItself = this.#thenThere(one);
     const waits = drafted === "still" || (drafted === "unapproved" && rules.some(({ who }) => who !== "owner"));
-    return { ...rest, links, ...(byItself.length && { byItself }), ...(waits && { afterDraft: { still: drafted === "still", again: this.#again(one), byItself: this.#thenAfterDraft(one) } }), asks, steps, unseen, rules, can: actions.map((action) => (stops !== undefined && action.name === "merge" ? { ...action, rests: stops } : action)), ...(hold && { hold }), kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
+    return { ...rest, links, ...(byItself.length && { byItself }), ...(waits && { afterDraft: { still: drafted === "still", again: this.#again(one), byItself: this.#thenAfterDraft(one) } }), asks, steps, unseen, rules, can: actions.map((action) => (stops !== undefined && action.name === "merge" ? { ...action, rests: stops } : action)), ...(hold && { hold }), ...(oneYes && { oneYes }), kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
   }
 
   #panelOf = (kind: string): string | undefined => this.files.get(kind) ?? (PANELS[kind] === undefined ? undefined : file(PANELS[kind]));
@@ -479,7 +516,7 @@ export class Artifacts {
   opened(taskId: string, { repository, number, address, branch, base, draft, title, commit }: T.SentPullRequest, confirmed: boolean): string {
     const id = this.#link({ requestId: randomUUID(), kindId: PULL, theirs: `${repository}#${number}`, taskId, role: "The pull request of this work", wants: [] });
     const one = this.get(id);
-    const now: Record<string, string | number | boolean> = { state: "open", draft, checks: "waiting", number: number!, repository, base, head: branch };
+    const now: Record<string, string | number | boolean> = { state: "open", draft, checks: "waiting", on_hold: false, number: number!, repository, base, head: branch };
     Object.assign(one, { title, link: address, version: commit, reading: 1, fields: reading(PULL, now), wasDraft: draft });
     one.links.at(-1)!.confirmed = confirmed;
     this.changed(one);
@@ -749,6 +786,23 @@ export class Artifacts {
       delete one.held;
     }
     else if (part === "hold") one.held ??= { number: ++this.#number, by: this.owner, at: at(0) };
+    else if (part === "merge-once" && more === "end") {
+      if ((body as T.EndMergeOnce).number !== one.once?.number) throw this.#refuse("outdated", "This has changed since the page showed it.");
+      delete one.once;
+    }
+    else if (part === "merge-once") {
+      const { version, input, seen, again, ready, byItself } = body as T.MergeOnce;
+      const offer = this.shown(id).oneYes?.offer;
+      if (!offer || version !== (one.version ?? "") || again !== offer.again || JSON.stringify(seen) !== JSON.stringify(offer.seen) || ready?.shown !== offer.ready?.shown) throw this.#refuse("outdated", "It has changed since the page showed it.");
+      this.read(byItself, offer.byItself);
+      if (offer.ready) {
+        this.#does(one, offer.ready.action, [], "owner", { decidedBy: this.owner });
+        one.wasDraft = true;
+      }
+      one.yes = version;
+      const merge = this.#found(this.#here(one).actions.find(({ name }) => name === offer.action));
+      one.once = { number: ++this.#number, by: this.owner, at: at(0), version, title: merge.title, changes: changesSaid(merge.changes, input, merge.input) ?? merge.title, waits: "It waits for its checks." };
+    }
     else if (part === "after-draft") {
       const { version, again, byItself } = body as T.YesAfterDraft;
       if (version !== (one.version ?? "") || again !== this.#again(one) || this.#drafted(one) !== "unapproved") throw this.#refuse("outdated", "It has changed since the page showed it.");

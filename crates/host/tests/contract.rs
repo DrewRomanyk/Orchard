@@ -719,6 +719,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         by_itself: None,
         after_draft: None,
         hold: None,
+        one_yes: None,
         ..artifact()
     };
     let field = ArtifactField {
@@ -922,6 +923,11 @@ const PARTS: &[&str] = &[
     "NeededHere",
     "OverrideProblem",
     "OwnHold",
+    "OneYes",
+    "OneYesOffer",
+    "ReadyFirst",
+    "OneYesGiven",
+    "EndsDraft",
     "PanelAt",
     "RuleEverywhere",
     "RuleHere",
@@ -1167,6 +1173,8 @@ fn the_host_reads_what_the_client_sends() {
             "YesAfterDraft" => reads::<YesAfterDraft>(name, &body, required),
             "HoldMerge" => reads::<HoldMerge>(name, &body, required),
             "EndHold" => reads::<EndHold>(name, &body, required),
+            "MergeOnce" => reads::<MergeOnce>(name, &body, required),
+            "EndMergeOnce" => reads::<EndMergeOnce>(name, &body, required),
             "TakeBackKind" => reads::<TakeBackKind>(name, &body, required),
             "ChoosePerson" => reads::<ChoosePerson>(name, &body, required),
             "LinkArtifact" => reads::<LinkArtifact>(name, &body, required),

@@ -183,6 +183,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/artifacts/:id/after-draft YesAfterDraft → Artifact   It was a draft, and the owner's rules act at exactly this version from now on
  * POST   /api/artifacts/:id/hold HoldMerge → Artifact   Nothing merges it from then on, also no tap
  * POST   /api/artifacts/:id/hold/end EndHold → Artifact   Takes the owner's own hold away. This merges nothing
+ * POST   /api/artifacts/:id/merge-once MergeOnce → Artifact   The owner's one yes to exactly this version. Orchard merges it as soon as it may, and asks again if something is different by then
+ * POST   /api/artifacts/:id/merge-once/end EndMergeOnce → Artifact   Takes that back, or puts one aside that ended
  * POST   /api/artifacts/:id/act  ActOnArtifact → ArtifactAction   The owner's yes, from Orchard's own question. Answers once the program has ended
  * POST   /api/links/:id          ChangeLink → Artifact   What the task wants to hear. Also confirms a link of an agent
  * POST   /api/links/:id/unlink   Unlink → Artifact

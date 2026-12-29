@@ -77,6 +77,8 @@ pub struct Around {
     pub news: Vec<store::ForOwner>,
     /// Actions on artifacts that wait for the owner.
     pub actions: Vec<store::ActionView>,
+    /// Where a yes to a merge ended without one.
+    pub merges_again: Vec<store::AsksAgain>,
     /// The flags that Orchard moves.
     pub rollouts: Vec<store::RolloutView>,
     /// The title of each artifact, by ID.
@@ -2803,6 +2805,24 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
             artifact_id: Some(one.artifact.clone()),
             action_id: Some(one.id.clone()),
             at: moment(one.ended_at.unwrap_or(one.at)),
+            ..item(task)
+        });
+    }
+    for one in (around.merges_again.iter()).filter(|one| one.task == task.id) {
+        items.push(InboxItem {
+            id: format!("{}:yes:{}", task.id, one.number),
+            section: Section::NeedsYou,
+            kind: InboxKind::Action,
+            title: match one.title == task.title {
+                true => "It was not merged".into(),
+                false => format!("Not merged: {}", one.title),
+            },
+            detail: format!(
+                "Your yes to its merge does not count any more. {}",
+                super::one_yes::ended_short(&one.ended)
+            ),
+            artifact_id: Some(one.artifact.clone()),
+            at: moment(one.at),
             ..item(task)
         });
     }

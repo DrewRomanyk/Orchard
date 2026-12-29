@@ -9,7 +9,9 @@ use crate::{
     OfKind, Store,
     artifact_actions::{count_anew, only_archived},
     artifacts::values,
+    board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
+    one_yes::{MergeOnce, stops_yes},
     values::json,
 };
 
@@ -58,18 +60,23 @@ pub struct DraftYes<'a> {
     /// The tasks whose rules they read.
     pub tasks: &'a [String],
     pub kind: &'a OfKind,
+    /// It is also merged as soon as it may be, see [`crate::one_yes`].
+    pub merges: Option<&'a MergeOnce<'a>>,
 }
 
 impl Store {
     /// It was a draft, and somebody else than the owner ended that, or it is another version since. The
-    /// owner lets their rules act at exactly this one.
+    /// owner lets their rules act at exactly this one. Or it never was one, and the yes is to its merge.
     pub async fn say_yes_after_draft(
         &self,
         tap: Tap<'_>,
         yes: DraftYes<'_>,
         now: i64,
     ) -> Result<Tapped<()>> {
-        let what = json(&("yes after a draft", yes.artifact, yes.version, yes.again));
+        let mut what = json(&("yes after a draft", yes.artifact, yes.version, yes.again));
+        if let Some(merges) = yes.merges {
+            what = json(&(what, merges.sent().what()));
+        }
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
@@ -97,8 +104,15 @@ impl Store {
         let overtaken = is_overtaken(&mut tx, tap.space, yes.artifact).await?;
         let on_screen = (&*version, kept.again) == (yes.version, yes.again);
         let read = names_all(&mut tx, tap.space, yes.artifact, yes.tasks).await?;
-        if !readable || overtaken || !on_screen || !read || is != Drafted::Unapproved {
+        let fits = is == Drafted::Unapproved || is == Drafted::No && yes.merges.is_some();
+        if !readable || overtaken || !on_screen || !read || !fits {
             return Ok(Refusal::Outdated.into());
+        }
+        if let Some(merges) = yes.merges {
+            let here = (tap.space, yes.artifact);
+            if let Some(no) = stops_yes(&mut tx, here, yes.kind, merges).await? {
+                return Ok(no.into());
+            }
         }
         keep_yes(&mut tx, tap, yes, None, now).await?;
         count_anew(&mut tx, tap.space, yes.artifact).await?;
@@ -233,9 +247,13 @@ pub(crate) async fn keep_yes(
     .bind(yes.artifact)
     .execute(&mut *tx)
     .await?;
+    let turn = match yes.merges {
+        Some(_) => Some(tick(&mut *tx).await?),
+        None => None,
+    };
     sqlx::query(
-        "INSERT INTO draft_yeses(space,artifact,version,again,by,who,names,action,at)
-        VALUES (?,?,?,?,'owner',?,?,?,?)",
+        "INSERT INTO draft_yeses(space,artifact,version,again,by,who,names,action,at,merges,turn)
+        VALUES (?,?,?,?,'owner',?,?,?,?,?,?)",
     )
     .bind(tap.space)
     .bind(yes.artifact)
@@ -245,6 +263,8 @@ pub(crate) async fn keep_yes(
     .bind(json(&yes.names))
     .bind(action)
     .bind(now)
+    .bind(yes.merges.map(MergeOnce::stored))
+    .bind(turn)
     .execute(tx)
     .await?;
     Ok(())

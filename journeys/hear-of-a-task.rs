@@ -286,6 +286,7 @@ async fn an_end_is_a_reason_until_it_is_taken_back() -> Result<()> {
         names: &[],
         tasks: &[],
         retry_of: None,
+        merges: None,
     };
     let said = desk.store.begin_action(tap(), yes, 7).await?;
     assert_eq!(said, Tapped::Done(draft.id));

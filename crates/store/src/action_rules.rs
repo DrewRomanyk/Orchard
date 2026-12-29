@@ -379,13 +379,13 @@ fn grounds(text: &str) -> Result<Grounds> {
 }
 
 /// The last reading, as far as a rule can rest on it.
-struct Now {
-    kind: String,
-    look: i64,
+pub(crate) struct Now {
+    pub kind: String,
+    pub look: i64,
     /// Without any field if nobody could read it the last time, because then nobody knows them.
-    reading: Reading,
-    readable: bool,
-    draft: DraftKept,
+    pub reading: Reading,
+    pub readable: bool,
+    pub draft: DraftKept,
 }
 
 impl Store {
@@ -1078,7 +1078,7 @@ async fn stamp(
         .bind(space).bind(what.artifact).bind(what.task).bind(project).fetch_one(tx).await
 }
 
-async fn kind_allowed(
+pub(crate) async fn kind_allowed(
     tx: &mut SqliteConnection,
     space: &str,
     artifact: &str,
@@ -1601,7 +1601,12 @@ async fn ask_owner(
 /// Whether nobody may act for this task any more without the owner. The accepted result of the whole
 /// task ends the right of the Lead and of the worker. What the owner lets happen by itself goes on,
 /// because a merge often can only happen then. It ends with a dropped task and a complete initiative.
-async fn is_over(tx: &mut SqliteConnection, space: &str, task: &str, who: Who) -> Result<bool> {
+pub(crate) async fn is_over(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    who: Who,
+) -> Result<bool> {
     if Touches::Task(task)
         .stops_request(tx, space)
         .await?
@@ -1620,7 +1625,11 @@ async fn is_accepted(tx: &mut SqliteConnection, space: &str, task: &str) -> Resu
         .await
 }
 
-async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<Option<Now>> {
+pub(crate) async fn known(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<Option<Now>> {
     let row = sqlx::query(&format!(
         "SELECT kind, kept, version, fields, (gone=0 AND why IS NULL AND read_at IS NOT NULL) AS readable,
             link, was_draft, drafted_again, {HAS_YES} AS draft_yes

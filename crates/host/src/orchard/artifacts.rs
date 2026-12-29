@@ -780,6 +780,10 @@ impl Orchard {
         }
         let rules = self.rules_at(known, there).await?;
         let (hold, stops) = self.merge_hold(known, there, &whole.actions).await?;
+        let one_yes = match known {
+            Some(known) => self.one_yes(known, there).await?,
+            None => None,
+        };
         Ok(Artifact {
             summary,
             entries: (whole.entries.iter())
@@ -800,6 +804,7 @@ impl Orchard {
                 actions(known, all)
             }),
             hold,
+            one_yes,
             actions: actions_here(known, there, &whole.actions),
             after_draft: match known {
                 Some(known) => self.after_draft(known, there, &rules).await?,

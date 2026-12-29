@@ -436,6 +436,7 @@ impl World {
             names: &[],
             tasks: &[],
             retry_of: None,
+            merges: None,
         };
         (self.desk.store)
             .begin_action(tap(), new, self.now.get())
@@ -1464,6 +1465,7 @@ async fn whoever_comes_at_the_same_moment_only_one_asks() -> Result<()> {
                     names: &[],
                     tasks: &[],
                     retry_of: None,
+                    merges: None,
                 };
                 Ok(match store.begin_action(tap(), new, now).await? {
                     Tapped::Done(_) => true,

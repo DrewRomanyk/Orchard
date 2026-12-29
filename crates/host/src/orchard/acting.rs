@@ -19,6 +19,7 @@ use super::{
     Orchard, Reply, SPACE, fault,
     kinds::{self, Known, scalar},
     nothing_here,
+    one_yes::WithMerge,
     owner::{Did, did, outdated, refused, tap},
     runs::now,
     show::moment,
@@ -30,6 +31,8 @@ use crate::{secret, types::*};
 pub(super) enum Last {
     Rule(Arc<store::PreparedAction>),
     Tap(Box<store::OfKind>),
+    /// The owner's yes to a merge that waited, with the look that was made for it.
+    Yes(Box<store::OfKind>, i64),
     Rollout,
     Already,
 }
@@ -107,6 +110,17 @@ impl Orchard {
         artifact: &str,
         new: ActOnArtifact,
     ) -> Reply<ArtifactAction> {
+        self.act_with(owner, artifact, new, None).await
+    }
+
+    /// The same if one yes ends a draft and also merges it later.
+    pub(super) async fn act_with(
+        &self,
+        owner: &str,
+        artifact: &str,
+        new: ActOnArtifact,
+        merge: Option<WithMerge>,
+    ) -> Reply<ArtifactAction> {
         // Nobody looks and nobody else acts until it is known how this one ended. Where it is can change
         // with a look, and with that what the action does.
         let turn = self.artifacts.turn(artifact).await;
@@ -123,6 +137,7 @@ impl Orchard {
             proposal: new.proposal.as_deref(),
             again_of: new.again_of.as_deref(),
             retry_of: new.retry_of.as_deref(),
+            merges: merge.as_ref().map(WithMerge::sent),
         };
         if let Some(before) = self.store.acted_before(tap, sent_yes).await?
             && let Did::Before(id) | Did::Now(id) = did(before)?
@@ -152,7 +167,8 @@ impl Orchard {
         // have put a merge on hold since the last look.
         let of_kind = known.of_kind(&there);
         let merges = store::merges((&known.kind.name, &of_kind), &new.action, &input);
-        if merges || (action.later.iter()).any(|later| later.parts().next().is_some()) {
+        let has_part = (action.later.iter()).any(|later| later.parts().next().is_some());
+        if merges || merge.is_some() || has_part {
             // Nothing outside is asked for an archived project either.
             if self.store.only_archived(SPACE, artifact).await? {
                 return Err(refused(store::Refusal::ProjectArchived));
@@ -161,7 +177,9 @@ impl Orchard {
             let now = self.store.artifact(SPACE, artifact).await?;
             there = now.ok_or_else(|| nothing_here("artifact"))?.artifact;
             action = as_shown(&there)?;
-            if merges && let Some(why) = self.on_hold(known, &there).await? {
+            if (merges || merge.is_some())
+                && let Some(why) = self.on_hold(known, &there).await?
+            {
                 return Err(Refusal::new(Problem::Blocked, why));
             }
         }
@@ -192,6 +210,9 @@ impl Orchard {
             tasks = tasks_of(&now);
         }
         let names = titles(new.by_itself.as_deref());
+        let full = merge.as_ref().map(|merge| merge.full(known, &there));
+        let full = full.transpose()?;
+        let once = (merge.as_ref().zip(full.as_ref())).map(|(merge, full)| merge.once(full));
         let begun = self.store.begin_action(
             tap,
             NewAction {
@@ -211,6 +232,7 @@ impl Orchard {
                 names: &names,
                 tasks: &tasks,
                 retry_of: new.retry_of.as_deref(),
+                merges: once.as_ref(),
             },
             now(),
         );
@@ -251,7 +273,7 @@ impl Orchard {
         let (ended, end) = oneshot::channel();
         let (known, artifact) = (known.clone(), artifact.to_owned());
         self.spawn(|orchard| async move {
-            let kept = orchard.run_action(&known, asked).await;
+            let kept = orchard.run_action(&known, asked, &artifact).await;
             drop(turn);
             let made = match kept {
                 Ok(Finished::Sent(made)) => made,
@@ -285,14 +307,19 @@ impl Orchard {
 
     /// Runs the program for a yes that is saved, and keeps how it ended. The answer is another
     /// artifact that came of it.
-    async fn run_action(&self, known: &Arc<Known>, asked: Asked) -> Reply<Finished> {
+    async fn run_action(
+        &self,
+        known: &Arc<Known>,
+        asked: Asked,
+        artifact: &str,
+    ) -> Reply<Finished> {
         let pending = match &asked.last {
             Last::Rule(plan) => Some(plan.clone()),
             _ => None,
         };
         let (old, only_asks) = (asked.id.clone(), asked.only_asks);
         let host = tokio::runtime::Handle::current();
-        let orchard = self.clone();
+        let (orchard, there) = (self.clone(), artifact.to_owned());
         let ran = self.ask_kind(known, move |kind, ask| {
             let mut id = asked.id.clone();
             let mut decision = Decision::NotAsked;
@@ -328,6 +355,24 @@ impl Orchard {
                         {
                             return Err(
                                 "The approval or work changed before it could be sent, or somebody set a hold.".into()
+                            );
+                        }
+                    }
+                    Last::Yes(of_kind, look) => {
+                        let by = store::ByYes {
+                            artifact: &there,
+                            look: *look,
+                            kind: of_kind,
+                            account: asked.account.as_deref(),
+                            operation: &asked.operation,
+                        };
+                        let id = id.as_deref().ok_or("Missing merge.")?;
+                        let sends = orchard.store.send_by_yes(SPACE, id, by, now());
+                        let sends = host.block_on(sends);
+                        if !sends.map_err(|_| "Orchard could not save the decision.".to_owned())? {
+                            return Err(
+                                "Something changed right before it was merged, so your yes does not count for it."
+                                    .into(),
                             );
                         }
                     }

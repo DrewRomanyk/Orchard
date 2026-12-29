@@ -561,6 +561,57 @@
           "minItems": 1,
           "maxItems": 12,
           "items": { "$ref": "#/$defs/condition" }
+        },
+        "yes": {
+          "description": "The owner can say yes before everything is there, and Orchard merges exactly that version once it may. Without it they merge when it is time.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["action", "same", "waitsFor", "over"],
+          "properties": {
+            "action": {
+              "description": "The action that merges.",
+              "$ref": "#/$defs/name"
+            },
+            "same": {
+              "description": "Fields that have to say what they said on screen, such as the target. Otherwise the owner is asked again.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "items": { "$ref": "#/$defs/name" }
+            },
+            "notMore": {
+              "description": "Numbers that may not be higher than on screen, such as reviewers who want changes.",
+              "type": "array",
+              "maxItems": 12,
+              "items": { "$ref": "#/$defs/name" }
+            },
+            "notLess": {
+              "description": "Numbers that may not be lower than on screen, such as approvals.",
+              "type": "array",
+              "maxItems": 12,
+              "items": { "$ref": "#/$defs/name" }
+            },
+            "endsIf": {
+              "description": "If one of them holds, waiting does not help and the owner is asked again, such as a failed check.",
+              "type": "array",
+              "maxItems": 12,
+              "items": { "$ref": "#/$defs/condition" }
+            },
+            "waitsFor": {
+              "description": "It merges only once all of them hold.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "items": { "$ref": "#/$defs/condition" }
+            },
+            "over": {
+              "description": "If one of them holds, there is nothing to merge any more.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "items": { "$ref": "#/$defs/condition" }
+            }
+          }
         }
       }
     },

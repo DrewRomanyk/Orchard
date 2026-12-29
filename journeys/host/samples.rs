@@ -1868,6 +1868,13 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         ("HoldMerge", json!({"requestId": "1"})),
         ("EndHold", json!({"requestId": "1", "number": 7})),
+        (
+            "MergeOnce",
+            json!({"requestId": "1", "version": "9c1d", "reading": 3, "action": "merge", "shown": "3f9a",
+            "input": [{"name": "method", "value": "squash"}], "seen": [{"name": "base", "value": "main"}],
+            "again": 1, "ready": {"action": "make_ready", "shown": "41bd"}, "byItself": [acts_then()]}),
+        ),
+        ("EndMergeOnce", json!({"requestId": "1", "number": 8})),
         ("TakeBackKind", json!({"requestId": "1", "at": AT})),
         (
             "ChoosePerson",
@@ -3287,6 +3294,39 @@ pub fn artifact() -> Artifact {
                 at: s(AT),
             }),
             there: Some(s("the label “hold”, set by lee")),
+        }),
+        one_yes: Some(OneYes {
+            once: vec![ConditionHere {
+                says: s("“Test” is “went well”"),
+                holds: Some(false),
+            }],
+            stays: vec![s("“Target branch” is “main”")],
+            ends_if: vec![s("“Test” is “failed”")],
+            offer: Some(OneYesOffer {
+                action: s("merge"),
+                seen: vec![InputValue {
+                    name: s("base"),
+                    value: Scalar::Text(s("main")),
+                }],
+                again: 1,
+                by_itself: vec![acts_then()],
+                ready: Some(ReadyFirst {
+                    action: s("make_ready"),
+                    title: s("Make ready"),
+                    says: s("People are asked to look at it."),
+                    shown: s("41bd"),
+                }),
+            }),
+            given: Some(OneYesGiven {
+                number: 8,
+                by: s("Drew"),
+                at: s(AT),
+                version: s("9c1d"),
+                title: s("Merge"),
+                changes: s("Its changes are in main."),
+                waits: Some(s("It waits for its checks.")),
+                ended: Some(s("Somebody put it on hold after your yes.")),
+            }),
         }),
     }
 }
