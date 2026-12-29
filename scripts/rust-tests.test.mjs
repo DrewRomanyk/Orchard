@@ -23,14 +23,16 @@ const program = (path, text) => {
 };
 
 /** From here on rust-tests.mjs goes by a clock that stands still until one of its programs moves it, because on a busy
- * computer Node alone can take seconds to start. `on` is the line of shell that moves it on by so many milliseconds. */
+ * computer Node alone can take seconds to start. `on` is the line of shell that moves it on by so many milliseconds,
+ * and `limits` has how many each limit was set for. */
 function playClock() {
-  const clock = join(root, "clock"), file = join(root, "clock.mjs");
+  const [clock, set, file] = ["clock", "limits", "clock.mjs"].map(name => join(root, name));
   const begins = 1_000_000, reset = () => writeFileSync(clock, String(begins));
   reset();
-  writeFileSync(file, `import { readFileSync } from "node:fs";
+  writeFileSync(file, `import { appendFileSync, readFileSync } from "node:fs";
     const now = Date.now = () => Number(readFileSync(${JSON.stringify(clock)}, "utf8"));
     globalThis.setTimeout = (act, after) => {
+      appendFileSync(${JSON.stringify(set)}, after + "\\n");
       const due = now() + after, timer = setInterval(() => {
         if (now() < due) return;
         clearInterval(timer);
@@ -40,7 +42,8 @@ function playClock() {
     };`);
   before = ["--import", pathToFileURL(file).href];
   // In one step, so that nobody reads an empty file.
-  return { begins, reset, on: by => `echo $(($(cat "${clock}") + ${by})) > "${clock}.new"; mv "${clock}.new" "${clock}"` };
+  const limits = () => readFileSync(set, "utf8").trim().split("\n").map(Number);
+  return { begins, reset, limits, on: by => `echo $(($(cat "${clock}") + ${by})) > "${clock}.new"; mv "${clock}.new" "${clock}"` };
 }
 
 /** The file of a program as rust-tests.mjs names it. */
@@ -92,6 +95,7 @@ test("one that hangs is stopped after its time and has failed, and the others go
   assert.match(said, /^began\nIt did not end within 1 s, so it was stopped\.$/m);
   assert.match(said, /^failures:\n {4}one hangs$/m);
   assert(!existsSync(join(root, "over")), "it was stopped, and did not end by itself");
+  assert.deepEqual(clock.limits(), [1000, 1000, 1000, 1000]);
   const { isWhole, files } = JSON.parse(readFileSync(join(root, "written.json"), "utf8"));
   assert.deepEqual([isWhole, Object.values(files)], [true, [{ ran: 4, wrong: 2, failed: ["hangs"] }]]);
 });
@@ -220,13 +224,11 @@ test("whoever stops it reads which ones still ran, and nothing of them goes on",
   assert.match(said, /^test result: FAILED\. 0 passed; 1 failed/m);
   assert.equal(JSON.parse(readFileSync(join(root, "report"), "utf8")).isWhole, false);
   // It has its signal by now, but on a busy computer it can need a moment to go. Left alone it says that it came to its end.
-  const pid = Number(readFileSync(join(root, "pid"), "utf8")), isThere = () => {
-    try {
-      return process.kill(pid, 0);
-    } catch (error) {
-      assert.equal(error.code, "ESRCH");
-      return false;
-    }
+  const pid = readFileSync(join(root, "pid"), "utf8").trim(), isThere = () => {
+    const { stdout, error } = spawnSync("ps", ["-o", "stat=", "-p", pid], { encoding: "utf8" });
+    assert.ifError(error);
+    // A dead one that nobody cleared away yet is a Z.
+    return /^[^Z\s]/.test(stdout);
   };
   while (isThere()) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   assert(!existsSync(join(root, "over")), "it was stopped, and did not end by itself");
