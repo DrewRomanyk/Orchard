@@ -155,13 +155,13 @@ function OfThread({ id, ...has }: Has & { id: string }) {
 }
 
 function KnownThread({ thread, ...has }: Has & { thread: Thread }) {
-  const { id, place, status, until, begins } = thread;
+  const { id, place, until, begins } = thread;
   const { at: { from, place: where } } = has;
   // Nobody sees here what comes in meanwhile. So a tap is about how the thread stood when the menu opened, and the Host refuses if that is over.
   const [opened] = useState(thread);
   const { busy, put } = usePutAway(opened, opened.newest, has.near, place);
   const [snoozing, snooze] = useState(false);
-  const works = status === "working" || opened.status === "working", settled = place === "settled", at = ["threads", id];
+  const works = place === "working" || opened.place === "working", settled = place === "settled", at = ["threads", id];
   return (
     <>
       <Menu {...has} name={begins}>

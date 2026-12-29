@@ -101,7 +101,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
   task: Task; project: Project | undefined; projectUnread: boolean; accounts: Account[] | undefined; params: URLSearchParams;
 }) {
   const [draft] = useDraft(`design ${task.id}`);
-  const [switched] = useSwitched(task.id);
+  const { switched } = useSwitched(task);
   const rev = Number(params.get("rev")) || undefined;
   // What was switched before stays, but where nothing can be switched, the page must not say that somebody does.
   const switches = switched !== undefined && canChooseAgain(task) && (rev ?? task.design.latest.number) === task.design.latest.number;
@@ -213,8 +213,8 @@ function coversIn(panel: string | undefined, task: Task, bar: Phase | undefined)
   const phase = task.phaseDetails.find(({ id }) => id === phaseId);
   const newest = phase?.save?.commit ?? phase?.result?.commit;
   const shown = rest.join(".") || newest;
-  if (!bar) return what === "checks" || shown?.split("..").at(-1) === newest ? undefined : { back: "Close these older changes", leave: closePanel };
+  if (!bar) return shown?.split("..").at(-1) === newest ? undefined : { back: `Close these older ${what}`, leave: closePanel };
   const { commit } = bar.result!;
-  if (what === "checks" ? phaseId === bar.id : shown === commit) return undefined;
-  return { back: `See the ${what} of this result`, leave: () => go(withPanel(location.hash, what === "checks" ? panelOf(what, bar) : panelOf(what, bar, commit)), { replace: true }) };
+  if (shown === commit && (what === "changes" || phaseId === bar.id)) return undefined;
+  return { back: `See the ${what} of this result`, leave: () => go(withPanel(location.hash, panelOf(what, bar, commit)), { replace: true }) };
 }

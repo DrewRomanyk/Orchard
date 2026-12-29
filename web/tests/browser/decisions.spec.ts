@@ -1445,6 +1445,86 @@ test("signing out reaches every tab, and the next session starts empty", async (
   await other.close();
 });
 
+const NOT_SURE = "Orchard did not answer, so you may still be signed in. Try again.";
+test("a tap at Sign out counts while the page still loads, and says it if Orchard does not answer", async ({ page, orchard }) => {
+  await orchard.open("settings");
+  let arrives = () => {};
+  const held = new Promise<void>((done) => (arrives = done));
+  await page.route("**/api/projects", async (route) => { await held; await route.continue().catch(() => {}); });
+  await page.reload();
+  const out = page.getByRole("button", { name: "Sign out" });
+  await page.route("**/api/session", (route) => route.request().method() === "DELETE" ? route.abort() : route.continue());
+  await out.click();
+  await expect(page.getByText(NOT_SURE)).toBeVisible();
+  // Also wherever the owner has gone meanwhile.
+  await page.unroute("**/api/session");
+  let fails = () => {};
+  const failed = new Promise<void>((done) => (fails = done));
+  await page.route("**/api/session", async (route) => { if (route.request().method() !== "DELETE") return route.continue(); await failed; await route.abort(); });
+  await out.click();
+  await expect(page.getByRole("button", { name: "Signing out…" })).toBeVisible();
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  await expect(page.getByRole("button", { name: "Signing out…" })).toHaveCount(0);
+  await page.goto(`${orchard.url}#/settings`);
+  await expect(page.getByRole("button", { name: "Signing out…" })).toBeVisible();
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  await expect(page.getByText(NOT_SURE)).toHaveCount(0);
+  fails();
+  await expect(page.getByText(NOT_SURE)).toBeVisible();
+  await page.unroute("**/api/session");
+  await page.goto(`${orchard.url}#/settings`);
+  await out.click();
+  await expect(page.getByLabel("One-time code")).toBeVisible();
+  arrives();
+});
+
+for (const how of ["the news comes before the key", "the news comes while the tab still asks who is signed in"] as const) {
+  test(`a tab that is signed out comes back when the owner signs in in another one, also if ${how}`, async ({ page, orchard }) => {
+    // Between two tabs a browser brings what one kept and what one said on two ways, and either can be first.
+    if (how === "the news comes before the key") await page.addInitScript(() => {
+      const read = Storage.prototype.getItem;
+      let isLate = false;
+      new BroadcastChannel("orchard").addEventListener("message", ({ data }) => { isLate = data === "began"; });
+      Storage.prototype.getItem = function (name) { return isLate && name === "orchard.page-key" ? null : read.call(this, name); };
+      addEventListener("storage", (event) => {
+        if (event.key !== "orchard.page-key" || !event.newValue || !event.isTrusted) return;
+        event.stopImmediatePropagation();
+        setTimeout(() => { isLate = false; dispatchEvent(new StorageEvent("storage", { key: event.key, newValue: event.newValue })); }, 300);
+      });
+    });
+    await orchard.open("projects");
+    const other = await page.context().newPage();
+    await other.goto(`${orchard.url}#/settings`);
+    await other.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByLabel("One-time code")).toBeVisible();
+    const isAsking = how !== "the news comes before the key";
+    if (isAsking) {
+      // The page itself holds the answer back, because in Safari's engine `page.route` let it through.
+      await page.addInitScript(() => {
+        const ask = window.fetch;
+        const waits = new Promise<void>((done) => addEventListener("answers", () => done()));
+        window.fetch = async (...all) => {
+          const answer = await ask(...all);
+          if (all[0] === "/api/session") await waits;
+          return answer;
+        };
+        new BroadcastChannel("orchard").onmessage = ({ data }) => { document.documentElement.dataset.heard = data; };
+      });
+      const asked = page.waitForResponse("**/api/session");
+      await page.reload();
+      await asked;
+    }
+    await other.goto(`${orchard.url}#code=${orchard.mock.code}`);
+    await expect(other.locator("#main")).toBeVisible();
+    if (isAsking) {
+      await expect(page.locator("html"), "it did not load again meanwhile").toHaveAttribute("data-heard", "began");
+      await page.evaluate(() => dispatchEvent(new Event("answers")));
+    }
+    await expect(page.locator("#main")).toBeVisible();
+    await other.close();
+  });
+}
+
 test("a new session behind this tab's back drops the old token, keeps the same owner's words and says that the page is old", async ({ page, orchard }) => {
   await orchard.open("projects/new");
   await page.getByLabel("Repository folder").fill("Half a name");

@@ -777,7 +777,26 @@ impl Orchard {
         self.send("GET", path, None).expect("Orchard answers")
     }
 
+    /// What pages are told from now on, until nothing came for too long. The first says to load everything.
+    pub fn news(&self) -> impl Iterator<Item = Value> {
+        let stream = self.request("GET", "/api/events", None);
+        let lines = BufReader::new(stream.expect("Orchard answers")).lines();
+        let began = Instant::now();
+        // It also says now and then that it is still there.
+        let lines = lines.map_while(move |line| line.ok().filter(|_| began.elapsed() < PATIENCE));
+        lines.filter_map(|line| serde_json::from_str(line.strip_prefix("data: ")?).ok())
+    }
+
     fn send(&self, method: &str, path: &str, body: Option<&Value>) -> Option<(String, Vec<u8>)> {
+        let mut stream = self.request(method, path, body)?;
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).ok()?;
+        let end = answer.windows(4).position(|four| four == b"\r\n\r\n")? + 4;
+        let body = answer.split_off(end);
+        Some((String::from_utf8(answer).unwrap(), body))
+    }
+
+    fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Option<TcpStream> {
         let body = body.map(Value::to_string).unwrap_or_default();
         let mut stream = TcpStream::connect(("127.0.0.1", self.port())).ok()?;
         // A Mac refuses this if the Host has died since the line above.
@@ -793,11 +812,7 @@ impl Orchard {
             body.len()
         );
         stream.write_all(request.as_bytes()).ok()?;
-        let mut answer = Vec::new();
-        stream.read_to_end(&mut answer).ok()?;
-        let end = answer.windows(4).position(|four| four == b"\r\n\r\n")? + 4;
-        let body = answer.split_off(end);
-        Some((String::from_utf8(answer).unwrap(), body))
+        Some(stream)
     }
 
     pub fn try_get(&self, path: &str) -> Option<(u16, Value)> {
