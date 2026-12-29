@@ -1,9 +1,9 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "cn";
 import type { Chart } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { plain } from "../text/inert.ts";
-import { drawing, type Drawing } from "../ui/table.ts";
+import { drawing, isAlone, rowsToDraw, wayThrough, type Drawing } from "../ui/table.ts";
 import { sayNumber, sayTicks } from "../ui/words.ts";
 
 /** By their order, so a color stays with its column. What was before is always the pale one. */
@@ -26,6 +26,31 @@ function bar(x: number, width: number, zero: number, end: number): string {
   return `M${x} ${zero}V${end + to}Q${x} ${end} ${x + round} ${end}H${x + width - round}Q${x + width} ${end} ${x + width} ${end + to}V${zero}Z`;
 }
 
+/** Where everything stands in a chart of this size. */
+function layOut({ names, series, places, ticks }: Drawing, { kind }: Chart, width: number, height: number) {
+  const said = sayTicks(ticks);
+  const left = Math.ceil(Math.max(...said.map((one) => one.length)) * SIGN) + 8;
+  const [inner, high] = [Math.max(1, width - left - 4), Math.max(1, height - TOP - BOTTOM)];
+  const [low, top] = [ticks[0]!, ticks.at(-1)!];
+  const x = (n: number) => left + places[n]! * inner;
+  const y = (value: number) => TOP + (1 - (value - low) / (top - low)) * high;
+  const band = inner / names.length;
+  const gap = band / series.length > 4 ? 2 : 0;
+  const wide = Math.max(0.5, Math.min(24, (band * 0.72 - gap * (series.length - 1)) / series.length));
+  const group = wide * series.length + gap * (series.length - 1);
+  const leftOf = (n: number, s: number) => x(n) - group / 2 + s * (wide + gap);
+  const longest = Math.min(14, names.reduce((most, name) => Math.max(most, name.length), 0)) * SIGN + 10;
+  const named: number[] = [];
+  names.forEach((_, n) => { if (!named.length || x(n) - x(named.at(-1)!) >= longest) named.push(n); });
+  const drawn = series.map(({ values }, s) => {
+    const rows = rowsToDraw(kind, values, x, y);
+    return kind === "bar"
+      ? { d: rows.map((n) => bar(leftOf(n, s), wide, y(0), y(values[n]!))).join(""), alone: [] }
+      : { d: wayThrough(rows, values, x, y), alone: rows.filter((n) => isAlone(values, n)) };
+  });
+  return { said, left, high, x, y, band, wide, leftOf, longest, named, drawn };
+}
+
 /** Drawn here from the worker's table. The number of rows and the text in it are the worker's, so nothing of it is more than text. */
 export function ProofChart({ rows, chart, className }: { rows: string[][]; chart: Chart; className?: string }) {
   const box = useRef<HTMLDivElement>(null);
@@ -39,23 +64,13 @@ export function ProofChart({ rows, chart, className }: { rows: string[][]; chart
     size.observe(el);
     return () => size.disconnect();
   }, []);
-  const drawn = drawing(rows, chart);
-  if (!drawn) return <div ref={box} className={className}><p>The chart does not fit its table.</p></div>;
+  const drawn = useMemo(() => drawing(rows, chart), [rows, chart]);
+  // Once for each size, and not whenever the pointer moves.
+  const laid = useMemo(() => drawn && layOut(drawn, chart, width, height), [drawn, chart, width, height]);
+  if (!drawn || !laid) return <div ref={box} className={className}><p>The chart does not fit its table.</p></div>;
   const { names, series, places, ticks } = drawn;
+  const { said, left, high, x, y, band, wide, leftOf, longest, named } = laid;
   const looks = LOOKS(drawn);
-  const said = sayTicks(ticks);
-  const left = Math.ceil(Math.max(...said.map((one) => one.length)) * SIGN) + 8;
-  const [inner, high] = [Math.max(1, width - left - 4), Math.max(1, height - TOP - BOTTOM)];
-  const [low, top] = [ticks[0]!, ticks.at(-1)!];
-  const x = (n: number) => left + places[n]! * inner;
-  const y = (value: number) => TOP + (1 - (value - low) / (top - low)) * high;
-  const band = inner / names.length;
-  const gap = band / series.length > 4 ? 2 : 0;
-  const wide = Math.max(0.5, Math.min(24, (band * 0.72 - gap * (series.length - 1)) / series.length));
-  const group = wide * series.length + gap * (series.length - 1);
-  const leftOf = (n: number, s: number) => x(n) - group / 2 + s * (wide + gap);
-  const longest = Math.min(14, names.reduce((most, name) => Math.max(most, name.length), 0)) * SIGN + 10;
-  const named = names.reduce<number[]>((all, _, n) => (all.length && x(n) - x(all.at(-1)!) < longest ? all : [...all, n]), []);
   const nearest = (px: number) => places.reduce((best, _, n) => (Math.abs(x(n) - px) < Math.abs(x(best) - px) ? n : best), 0);
   const point = ({ clientX, currentTarget }: { clientX: number; currentTarget: Element }) => look(nearest(clientX - currentTarget.getBoundingClientRect().left));
   return (
@@ -73,15 +88,15 @@ export function ProofChart({ rows, chart, className }: { rows: string[][]; chart
             {at !== undefined && (chart.kind === "bar"
               ? <rect x={x(at) - band / 2} width={band} y={TOP} height={high} className="fill-hover" />
               : <line x1={x(at)} x2={x(at)} y1={TOP} y2={TOP + high} className="stroke-input" />)}
-            {names.map((name, n) => named.includes(n) && (
+            {named.map((n) => (
               <text key={n} x={x(n)} y={height - 5} textAnchor={chart.kind === "bar" ? "middle" : n === 0 ? "start" : x(n) + longest / 2 > width ? "end" : "middle"} className="fill-muted-foreground">
-                {plain(name.length > 14 ? `${name.slice(0, 13)}…` : name)}
+                {plain(names[n]!.length > 14 ? `${names[n]!.slice(0, 13)}…` : names[n]!)}
               </text>
             ))}
             {series.map(({ values }, s) => (chart.kind === "bar"
               ? (
                 <g key={s}>
-                  <path className={looks[s]!.fill} d={values.map((value, n) => (value === undefined ? "" : bar(leftOf(n, s), wide, y(0), y(value)))).join("")} />
+                  <path className={looks[s]!.fill} d={laid.drawn[s]!.d} />
                   {names.length * series.length <= FEW && wide >= 20 && values.map((value, n) => value !== undefined && (
                     <text key={n} x={leftOf(n, s) + wide / 2} y={y(Math.max(0, value)) - 4} textAnchor="middle" className="fill-foreground font-semibold">{sayNumber(value)}</text>
                   ))}
@@ -90,9 +105,9 @@ export function ProofChart({ rows, chart, className }: { rows: string[][]; chart
               : (
                 <g key={s}>
                   <path className={cn("fill-none stroke-2", looks[s]!.line)} strokeLinejoin="round" strokeLinecap="round"
-                    d={values.map((value, n) => (value === undefined ? "" : `${n && values[n - 1] !== undefined ? "L" : "M"}${x(n)} ${y(value)}`)).join("")} />
-                  {values.map((value, n) => value !== undefined && (n === at || (values[n - 1] === undefined && values[n + 1] === undefined))
-                    && <circle key={n} cx={x(n)} cy={y(value)} r="4" className={cn("stroke-background stroke-2", looks[s]!.fill)} />)}
+                    d={laid.drawn[s]!.d} />
+                  {[...new Set([...laid.drawn[s]!.alone, ...(at !== undefined && values[at] !== undefined ? [at] : [])])]
+                    .map((n) => <circle key={n} cx={x(n)} cy={y(values[n]!)} r="4" className={cn("stroke-background stroke-2", looks[s]!.fill)} />)}
                 </g>
               )))}
           </svg>
