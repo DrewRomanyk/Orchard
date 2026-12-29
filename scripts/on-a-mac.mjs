@@ -33,7 +33,7 @@ function holds(condition, on) {
   const words = condition.replaceAll(/\/\/.*$/gm, "").match(/"[^"]*"|\w+|[(),=]/g) ?? [];
   const known = {
     unix: () => true, windows: () => false, test: () => true, target_family: value => value === "unix", target_os: value => value === on,
-    target_arch: value => on === "linux" ? value === "x86_64" : undefined, target_env: value => on === "linux" ? value === "gnu" : undefined,
+    target_arch: value => on === "linux" ? value === "x86_64" : undefined, target_env: value => value === (on === "linux" ? "gnu" : ""),
     target_vendor: value => on === "macos" ? value === "apple" : value === "apple" ? false : undefined,
   };
   const read = () => {
@@ -104,11 +104,28 @@ const testsOf = (text) => [...text.matchAll(FUNCTION)].filter(([, above]) => TES
   return { name: inside(text, found.index) + found[2], gates, marked: found[1].includes("on_a_mac_too"), body: withoutComments(text.slice(from, endOf(text, from, indentOf(found[0])))) };
 });
 
-/** The macros that make tests which ask for the system or which Linux does not have. Nobody sees their names here. */
-const macrosOf = (text, inherited) => [...text.matchAll(MACRO)].filter(([body]) => TEST.test(body)).filter(([body, , name]) => {
-  const uses = [...text.matchAll(USE)].filter(use => use[2] === name).map(use => [inherited, topOf(text), use[1], ...around(text, use.index).map(one => one.gates)].join("\n"));
-  return uses.some(gates => !isOfLinux({ gates }) && (SYSTEM.test(withoutComments(body)) || leavesOut(gates, "linux")));
-}).map(([, , name]) => name);
+const makeTests = (text) => [...text.matchAll(MACRO)].filter(([body]) => TEST.test(body)).map(([body, , name]) => ({ name, asks: SYSTEM.test(withoutComments(body)) }));
+/** The macros here that make tests which ask for the system, and those that make them where Linux has none. Nobody sees the names of such tests. `makers` has the macros of all files. */
+const macrosOf = (text, inherited, makers) => {
+  const uses = [...text.matchAll(USE)].map(use => ({ name: use[2], gates: [inherited, topOf(text), use[1], ...around(text, use.index).map(one => one.gates)].join("\n") }));
+  // One that is used elsewhere can be used on a Mac.
+  const asking = makeTests(text).filter(({ name, asks }) => asks && (!uses.some(use => use.name === name) || uses.some(use => use.name === name && !isOfLinux(use))));
+  const apart = uses.filter(use => makers.has(use.name) && !isOfLinux(use) && leavesOut(use.gates, "linux"));
+  return new Set([...asking, ...apart].map(({ name }) => name));
+};
+
+/** What stands in each `cfg_attr` after its condition. */
+const conditional = (text) => [...text.matchAll(/\bcfg_attr\(/g)].map((found) => {
+  const its = [""];
+  let depth = 1;
+  for (const [word] of text.slice(found.index + found[0].length).matchAll(/"(?:[^"\\]|\\[^])*"|\/\/.*|[^]/g)) {
+    if (word === "(") depth++;
+    if (word === ")" && --depth === 0) break;
+    if (word === "," && depth === 1) its.push("");
+    else if (!word.startsWith("//")) its[its.length - 1] += word;
+  }
+  return its.slice(1).map(one => one.trim());
+});
 
 /** What the marks in a file say: whether it is all of it, which tests, and which marks nobody would heed. */
 export function marksIn(text) {
@@ -116,7 +133,7 @@ export function marksIn(text) {
   const marks = [...text.matchAll(MARK)];
   if (marks.length !== text.split("on_a_mac_too").length - 1) wrong.push("has a mark that is not written as scripts/on-a-mac.mjs says");
   for (const [, name] of text.matchAll(/cfg_attr\(\s*(\w+)\s*,/g)) if (!SPELLED.includes(name)) wrong.push(`has the unknown mark ${name}`);
-  if (/cfg_attr\((?!\s*on_a_mac_too)[^\]]*,\s*(?:ignore\b[^\]]*|(?:tokio::)?test\s*,?\s*)\)\]/.test(text)) wrong.push("has a test only on some systems by way of cfg_attr, which nothing here reads. Write cfg above it");
+  if (conditional(text).flat().some(one => /^(?:tokio::)?test\b|^ignore\b/.test(one))) wrong.push("has a test only on some systems by way of cfg_attr, which nothing here reads. Write cfg above it");
   let whole = false;
   const above = [...text.matchAll(FUNCTION)].map(found => ({ at: found.index, all: found[0], attributes: found[1], name: found[2] }));
   for (const mark of marks) {
@@ -202,6 +219,7 @@ export function needsAMac(root, packages, file, texts = [textOf(root, file)]) {
 /** Every mark that would be ignored or is too wide, and every test that would miss one. */
 export function wrongMarks(root, packages, rustFiles) {
   const wrong = [], programs = packages.flatMap(one => one.targets).filter(hasTest).map(one => modulesOf(root, one.src_path));
+  const makers = new Set(rustFiles.flatMap(file => makeTests(textOf(root, file)).map(one => one.name)));
   for (const file of rustFiles) {
     const text = textOf(root, file), marks = marksIn(text);
     wrong.push(...marks.wrong.map(why => `${file} ${why}`));
@@ -222,7 +240,7 @@ export function wrongMarks(root, packages, rustFiles) {
       if (isOfLinux({ gates }) || chain.some(one => marksIn(textOf(root, one)).whole)) continue;
       const needs = run.filter(one => !isMarked(one) && (leavesOut(`${gates}\n${top}\n${one.gates}`, "linux") || SYSTEM.test(one.body)));
       wrong.push(...needs.map(one => `${file} has the test ${one.name}, which asks for the system or which Linux does not have, so it needs a mark`));
-      if (!marks.whole) wrong.push(...macrosOf(text, gates).map(name => `${file} has the macro ${name}, whose tests ask for the system or are not on Linux. Write them out, each with a mark`));
+      if (!marks.whole) wrong.push(...[...macrosOf(text, gates, makers)].map(name => `${file} has the macro ${name}, whose tests ask for the system or are not on Linux. Write them out, each with a mark`));
       const [other, name] = PROVED_BY[file] ?? [];
       const there = name && marksIn(textOf(root, other));
       const isProved = marks.tests.length > 0 || name && textOf(root, other).includes(`fn ${name.split("::").at(-1)}(`) && (there.whole || there.tests.includes(name));

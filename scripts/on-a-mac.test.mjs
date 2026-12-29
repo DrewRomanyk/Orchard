@@ -50,7 +50,7 @@ test("a mark that nobody would heed is named", () => {
   for (const [text, why] of [
     ['#[cfg_attr(on_a_mac_to, doc = "Why")]\n' + A_TEST, /unknown mark on_a_mac_to$/],
     ['#[cfg_attr(on_mac, doc = "Why")]\n' + A_TEST, /unknown mark on_mac$/],
-    ["#[cfg_attr(on_a_mac_too, ignore)]\n" + A_TEST, /not written as/],
+    ["#[cfg_attr(on_a_mac_too, inline)]\n" + A_TEST, /not written as/],
     ['#[cfg_attr(on_a_mac_too, doc = "")]\n' + A_TEST, /not written as/],
     ["// " + ONE + A_TEST, /not written as/],
     ["#[cfg(on_a_mac_too)]\n" + A_TEST, /not written as/],
@@ -58,8 +58,10 @@ test("a mark that nobody would heed is named", () => {
     [ONE + "mod tests {}\n" + A_TEST, /stands above none/],
     [ONE + "#[ignore]\n" + A_TEST, /never runs by itself/],
     ['#[cfg_attr(target_os = "linux", ignore)]\n' + A_TEST + ONE + "#[test]\nfn other() {}\n", /Write cfg above it$/],
+    ["#[cfg_attr(test, allow(dead_code))]\n#[cfg_attr(all(unix, test), allow(dead_code))]\nfn helps() {}\n" + ONE + "fn no() {}\n", /stands above none/],
     ['#[cfg_attr(not(unix), ignore = "Why")]\n' + A_TEST, /Write cfg above it$/],
-    ['#[cfg_attr(target_os = "macos", test)]\nfn works() {}\n' + ONE + "#[test]\nfn other() {}\n", /Write cfg above it$/],
+    ...["test", "test, should_panic", 'tokio::test(flavor = "current_thread")', "// Why, so\n    test", "should_panic, test"].map(one =>
+      [`#[cfg_attr(target_os = "macos", ${one})]\nfn works() {}\n${ONE}#[test]\nfn other() {}\n`, /Write cfg above it$/]),
     ["use std::fs;\n" + WHOLE + A_TEST, /does not stand at its top/],
     ["mod tests {\n    " + WHOLE + "    #[test]\n    fn works() {}\n}\n", /does not stand at its top/],
     [WHOLE + "fn helps() {}\n", /no test belongs to it/],
@@ -113,7 +115,8 @@ test("a test that only a Mac has, and one that asks for the system, needs a mark
     ['#[cfg(any(\n    windows, // Here, it is Windows\n    target_os = "macos"\n))]\n', ["tests::works"]],
     ['#[cfg(target_arch = "aarch64")]\n', ["tests::works"]],
     ['#[cfg(not(target_arch = "x86_64"))]\n', ["tests::works"]],
-    ['#[cfg(all(unix, target_env = "musl"))]\n', ["tests::works"]],
+    ['#[cfg(not(target_env = "gnu"))]\n', ["tests::works"]],
+    ['#[cfg(target_env = "musl")]\n', []],
     ['#[cfg(target_arch = "x86_64")]\n', []],
     ['#[cfg(any(target_os = "linux", target_os = "android"))]\n', []],
     ['#[cfg(all(target_os = "linux", test))]\n', []],
@@ -145,6 +148,15 @@ test("a test that only a Mac has, and one that asks for the system, needs a mark
   assert.match(wrong("crates/a/src/one.rs")[0], /has the test works/);
   write("crates/a/src/one.rs", makes("", ""));
   assert.match(wrong("crates/a/src/one.rs")[0], /has the macro many/);
+  // It stands in another file than its use.
+  const [macro] = makes("", "").replace(MARKED, "").split("many!"), [asks] = makes(' cfg!(target_os = "macos"); ', "").replace(MARKED, "").split("many!");
+  write("crates/a/src/one.rs", "many!(works);\n");
+  for (const [text, file] of [[macro, "crates/a/src/one.rs"], [asks, "crates/a/src/lib.rs"]]) {
+    write("crates/a/src/lib.rs", `${text}#[cfg(target_os = "macos")]\nmod one;\n`);
+    assert(wrong("crates/a/src/lib.rs", "crates/a/src/one.rs").some(one => one.startsWith(`${file} has the macro many`)), file);
+  }
+  write("crates/a/src/lib.rs", `${macro}mod one;\n`);
+  assert.deepEqual(wrong("crates/a/src/lib.rs", "crates/a/src/one.rs"), []);
   write("crates/a/src/one.rs", A_TEST);
   write("crates/a/src/lib.rs", '#[cfg(any(target_os = "linux", target_os = "macos"))]\nmod one;\n');
   assert.deepEqual(wrong("crates/a/src/one.rs"), [], "both have it");
