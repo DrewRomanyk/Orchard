@@ -1493,8 +1493,9 @@ async fn taking_a_flag_out_starts_no_agent_that_waited() -> Result<()> {
             .await?;
         let store = &shop.desk.store;
         let run = done(shop.desk.start(&shop.task, 2).await?);
-        let letter = outside::followed(store, "home", &run.worker.phase, &Letter::default());
-        let letter = letter.await?.artifact;
+        let phase = &run.worker.phase;
+        let letter = outside::followed(store, "home", phase, &Letter::default()).await?;
+        let letter = letter.artifact;
         let on = [WaitsFor {
             artifact: letter.clone(),
             reading: 1,
