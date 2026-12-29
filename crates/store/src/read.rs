@@ -28,6 +28,7 @@ use crate::{
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
     limits::{AfterLimitView, LimitChoiceView, choices, view, views},
+    lines,
     optional::{self, OffStep, OptionalView},
     own_words::{Fate, note_fate, place},
     pauses::{self, For, PauseView},
@@ -1161,7 +1162,9 @@ impl Store {
         let open = summary.requests.iter().filter(|r| r.state == State::Open);
         let closes = open.map(|request| request.id.clone()).collect();
         let phases = phases(&mut tx, space, task).await?;
-        let sending = sending(&mut tx, space, task).await?;
+        let line = lines::first(&mut tx, space, task).await?;
+        let line = line.as_deref().unwrap_or_default();
+        let sending = sending(&mut tx, space, line).await?;
         let drafted_by = sqlx::query_scalar(
             "SELECT r.name FROM drafts d JOIN readers r ON r.space=d.space AND r.id=d.reader
             WHERE d.space=?1 AND (d.task=?2 OR d.number=
@@ -1175,8 +1178,8 @@ impl Store {
             drafted_by,
             came_from: came_from(&mut tx, space, task).await?,
             review: review(&mut tx, space, task).await?,
-            left_out: left_out(&mut tx, space, task).await?,
-            rest: rest(&mut tx, space, task).await?,
+            left_out: left_out(&mut tx, space, line).await?,
+            rest: rest(&mut tx, space, (task, line)).await?,
             optional: optional::read(&mut tx, space, task).await?,
 
             sending,

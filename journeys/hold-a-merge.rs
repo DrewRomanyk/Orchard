@@ -279,9 +279,9 @@ impl Change {
         let sql =
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
                 parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,
-                branch_there,request_there)
+                branch_there,request_there,line)
             SELECT space,'s-1',?2,id,'github','github.com','tide/timer',0,'main','orchard/x','base',
-                files,'Kim','Alarms','','',1,'drew',?3,'opened',7,'open','yes','yes'
+                files,'Kim','Alarms','','',1,'drew',?3,'opened',7,'open','yes','yes',?2||'-1'
                 FROM results WHERE id=?1";
         let done = sqlx::query(sql).bind(&result).bind(&self.task).bind(commit);
         assert_eq!(done.execute(&self.desk.raw).await?.rows_affected(), 1);
@@ -650,6 +650,12 @@ async fn every_review_that_the_workflow_asks_for_has_to_end_with_clear() -> Resu
     word("1", "'clear'").await?;
     word(last, "'clear'").await?;
     assert!(change.plan().await?.is_some(), "both are clear");
+    // Another change of the task has reviews of its own, and nobody did those.
+    change.desk.another_change(&change.task).await?;
+    assert!(change.plan().await?.is_some(), "of another change");
+    change
+        .sql("DELETE FROM phases WHERE line LIKE '%-2'; DELETE FROM lines WHERE number=2")
+        .await?;
     // It was about other files.
     let of_last = format!("WHERE phase=(SELECT id FROM phases WHERE position={last})");
     let files = format!("UPDATE results SET files='other' {of_last}");

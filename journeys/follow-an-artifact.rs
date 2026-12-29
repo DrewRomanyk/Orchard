@@ -189,9 +189,9 @@ async fn merged(commit: &str) -> Result<(Desk, sqlx::SqlitePool, LinkIds)> {
 async fn sent(raw: &sqlx::SqlitePool, task: &str, id: &str, number: i64) -> Result<()> {
     sqlx::query(
         "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
-            files,author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,later)
+            files,author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,later,line)
         VALUES('home',?2,?1,'r1','github','github.com','cafe/shop',0,'main','b','p',
-            '[]','Kim','New menu','','',1,'Drew','w1','opened','yes',?3,'open',iif(?3=1,NULL,'s1'))",
+            '[]','Kim','New menu','','',1,'Drew','w1','opened','yes',?3,'open',iif(?3=1,NULL,'s1'),?1||'-1')",
     )
     .bind(task)
     .bind(id)

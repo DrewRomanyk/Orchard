@@ -1610,11 +1610,16 @@ async fn is_over(tx: &mut SqliteConnection, space: &str, task: &str, who: Who) -
 }
 
 async fn is_accepted(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<bool> {
-    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM task_results WHERE space=? AND task=?)")
-        .bind(space)
-        .bind(task)
-        .fetch_one(tx)
-        .await
+    // Every change of it.
+    sqlx::query_scalar(
+        "SELECT count(*)>0 AND count(*)=count(r.result) FROM lines l
+        LEFT JOIN task_results r ON r.space=l.space AND r.task=l.task AND r.line=l.id
+        WHERE l.space=? AND l.task=?",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_one(tx)
+    .await
 }
 
 async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<Option<Now>> {

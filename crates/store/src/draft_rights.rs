@@ -102,7 +102,7 @@ pub(crate) fn told(right: Option<DraftRight<'_>>) -> String {
 }
 
 /// Each result that a draft can be opened for now, or that goes onto the one that is open, with its files.
-/// Only the newest one of the last phase that changes files, handed in under the same approval, and not
+/// Only the newest one of the last phase of a change that changes files, handed in under the same approval, and not
 /// sent back. If somebody closed or merged that draft, changed it, or the owner sent something themselves,
 /// nothing goes there without them.
 pub(crate) async fn due(
@@ -111,24 +111,24 @@ pub(crate) async fn due(
     task: Option<&str>,
 ) -> Result<Vec<(ToCreate, String)>> {
     let rows = sqlx::query(&format!(
-        "SELECT p.project, p.task, r.id AS result, r.files, a.number
+        "SELECT p.project, p.task, p.line, r.id AS result, r.files, a.number
         FROM draft_rights a
         JOIN phases p ON p.space=a.space AND p.task=a.task AND p.read_only=0
             AND NOT EXISTS (SELECT 1 FROM phases l WHERE l.space=p.space AND l.task=p.task
-                AND l.position>p.position AND l.read_only=0
+                AND l.line=p.line AND l.position>p.position AND l.read_only=0
                 AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=l.space AND x.phase=l.id))
             AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space=p.space AND x.phase=p.id)
         JOIN results r ON r.space=p.space AND r.phase=p.id AND r.superseded=0
             AND r.publication=a.publication AND r.decision IS NOT 'sent_back'
         WHERE a.space=?1 AND (?2 IS NULL OR a.task=?2) AND {COUNT} AND NOT {PAUSED}
         AND NOT EXISTS (SELECT 1 FROM phase_facts f JOIN phases b ON b.space=f.space AND b.id=f.phase
-            WHERE f.space=p.space AND f.task=p.task AND f.is_first AND b.designs=0
+            WHERE f.space=p.space AND f.task=p.task AND f.is_first AND b.line=p.line
             AND f.started_from IS r.files)
-        AND NOT EXISTS (SELECT 1 FROM create_wishes n WHERE n.space=a.space AND n.task=a.task
+        AND NOT EXISTS (SELECT 1 FROM create_wishes n WHERE n.space=p.space AND n.line=p.line
             AND n.state='declined' AND n.back IS NULL)
         AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=a.space AND d.task=a.task
             AND d.taken_up IS NULL)
-        AND NOT EXISTS (SELECT 1 FROM sendings s WHERE s.space=a.space AND s.task=a.task
+        AND NOT EXISTS (SELECT 1 FROM sendings s WHERE s.space=p.space AND s.line=p.line
             AND s.state<>'set_aside' AND s.later IS NULL
             AND (s.by_design IS NULL OR s.state<>'opened' OR s.stood<>'open' OR s.as_sent=0
                 OR s.files=r.files))
@@ -143,6 +143,7 @@ pub(crate) async fn due(
         let (task, result): (String, String) = (row.try_get("task")?, row.try_get("result")?);
         let one = ToCreate {
             project: row.try_get("project")?,
+            line: row.try_get("line")?,
             needs: needs(tx, space, (&task, &result)).await?,
             task,
             result,

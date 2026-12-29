@@ -9,11 +9,12 @@ use crate::{
     Store,
     board::{Board, New, settle, tick},
     commands::{Refusal, Tap, Tapped, Touches},
+    lines,
     tasks::project_of,
     values::json,
 };
 
-/// The last phases of a task, with the accepted result that is then the one of the whole task.
+/// The last phases of a change, with the accepted result that is then the one of the whole change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rest {
     /// The approval it is for.
@@ -21,7 +22,7 @@ pub struct Rest {
     pub result: String,
     /// All after the phase of that result, in order.
     pub phases: Vec<String>,
-    /// The newest [`LeftOut::id`] of the task, also if it was taken back. So a page from before the
+    /// The newest [`LeftOut::id`] of the change, also if it was taken back. So a page from before the
     /// owner took it back does not undo that.
     pub last: Option<String>,
 }
@@ -57,7 +58,11 @@ impl Store {
             let all: BTreeSet<_> = now.phases.iter().collect();
             ((now.publication, &now.result, &now.last), all) == (on, phases)
         };
-        if !rest(&mut tx, space, task).await?.as_ref().is_some_and(same) {
+        let now = match lines::of_result(&mut tx, space, &shown.result).await? {
+            Some(line) => rest(&mut tx, space, (task, &line)).await?,
+            None => None,
+        };
+        if !now.as_ref().is_some_and(same) {
             return Ok(Refusal::Outdated.into());
         }
         let at = tick(&mut tx).await?;
@@ -88,7 +93,17 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
         }
-        let now = left_out(&mut tx, space, task).await?;
+        let line: Option<Option<String>> =
+            sqlx::query_scalar("SELECT line FROM left_out_now WHERE space=? AND task=? AND id=?")
+                .bind(space)
+                .bind(task)
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let Some(line) = line.flatten() else {
+            return Ok(Refusal::Outdated.into());
+        };
+        let now = left_out(&mut tx, space, &line).await?;
         let Some(now) = now.filter(|now| now.id == id) else {
             return Ok(Refusal::Outdated.into());
         };
@@ -123,19 +138,20 @@ impl Store {
 pub(crate) async fn rest(
     tx: &mut SqliteConnection,
     space: &str,
-    task: &str,
+    (task, line): (&str, &str),
 ) -> Result<Option<Rest>> {
     let phases: Vec<(String, i64, Option<String>, bool)> = sqlx::query_as(
         "SELECT f.phase, f.publication, (SELECT r.id FROM results r WHERE r.space=f.space
             AND r.phase=f.phase AND r.decision='accepted' AND r.superseded=0),
         p.read_only AND NOT (f.active OR f.proposed OR f.open_question OR f.left_out)
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
-        WHERE f.space=?1 AND f.task=?2 AND p.designs=0 AND NOT EXISTS (SELECT 1 FROM drops d
+        WHERE f.space=?1 AND f.task=?2 AND p.line=?3 AND NOT EXISTS (SELECT 1 FROM drops d
             WHERE d.space=?1 AND d.task=?2 AND d.taken_up IS NULL)
         ORDER BY f.position",
     )
     .bind(space)
     .bind(task)
+    .bind(line)
     .fetch_all(&mut *tx)
     .await?;
     let done = phases
@@ -153,40 +169,44 @@ pub(crate) async fn rest(
         result: result.clone(),
         phases: left.iter().map(|(phase, ..)| phase.clone()).collect(),
         last: sqlx::query_scalar(
-            "SELECT id FROM left_out WHERE space=? AND task=? ORDER BY at DESC LIMIT 1",
+            "SELECT o.id FROM left_out o JOIN results r ON r.space=o.space AND r.id=o.result
+            JOIN phases p ON p.space=r.space AND p.id=r.phase
+            WHERE o.space=? AND o.task=? AND p.line=? ORDER BY o.at DESC LIMIT 1",
         )
         .bind(space)
         .bind(task)
+        .bind(line)
         .fetch_optional(tx)
         .await?,
     }))
 }
 
-/// What the owner went on without, if that still counts.
+/// What of this change the owner went on without, if that still counts.
 pub(crate) async fn left_out(
     tx: &mut SqliteConnection,
     space: &str,
-    task: &str,
+    line: &str,
 ) -> Result<Option<LeftOut>> {
     type Row = (String, i64, String, String, i64, bool);
     let row: Option<Row> = sqlx::query_as(
         "SELECT o.id, o.publication, o.result, o.by, o.at, EXISTS (SELECT 1 FROM sendings s
             WHERE s.space=o.space AND s.result=o.result AND NOT (s.state IN ('half','set_aside')
                 AND s.branch_there='no' AND s.request_there='no'))
-        FROM left_out_now o WHERE o.space=? AND o.task=?",
+        FROM left_out_now o WHERE o.space=? AND o.line=?",
     )
     .bind(space)
-    .bind(task)
+    .bind(line)
     .fetch_optional(&mut *tx)
     .await?;
     let Some((id, publication, result, by, at, sent)) = row else {
         return Ok(None);
     };
     let phases = sqlx::query_scalar(
-        "SELECT phase FROM phase_facts WHERE space=? AND task=? AND left_out ORDER BY position",
+        "SELECT f.phase FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
+        WHERE f.space=? AND p.line=? AND f.left_out ORDER BY f.position",
     )
     .bind(space)
-    .bind(task)
+    .bind(line)
     .fetch_all(tx)
     .await?;
     Ok(Some(LeftOut {
@@ -215,6 +235,9 @@ pub(crate) async fn is_left_out(
     task: &str,
     shown: Option<&str>,
 ) -> Result<bool> {
-    let now = left_out(tx, space, task).await?;
+    let now = match lines::first(tx, space, task).await? {
+        Some(line) => left_out(tx, space, &line).await?,
+        None => None,
+    };
     Ok(now.as_ref().map(|now| &*now.id) == shown)
 }

@@ -407,7 +407,7 @@ impl Board {
     pub async fn read(tx: &mut SqliteConnection, space: &str) -> Result<Self> {
         let phases: Vec<PhaseRow> = sqlx::query_as(
             "SELECT p.task, p.position, p.name, r.id, EXISTS (SELECT 1 FROM left_out_now o
-                WHERE o.space=p.space AND o.task=p.task AND o.position<p.position),
+                WHERE o.space=p.space AND o.task=p.task AND o.line=p.line AND o.position<p.position),
             EXISTS (SELECT 1 FROM workers w
                 WHERE w.space=p.space AND w.phase=p.id)
             FROM phases p LEFT JOIN results r ON r.space=p.space AND r.phase=p.id

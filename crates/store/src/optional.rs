@@ -462,17 +462,20 @@ pub(crate) async fn came_in(
 ) -> Result<()> {
     let still = off_in(tx, space, task).await?;
     let came = (was_off.iter()).filter(|step| still.iter().all(|one| one.id != step.id));
-    let Some(first) = came.map(|step| step.number).min() else {
+    let came: Vec<_> = came.map(|step| &step.id).collect();
+    if came.is_empty() {
         return Ok(());
-    };
+    }
     let later: Vec<String> = sqlx::query_scalar(
-        "SELECT p.id FROM phases p WHERE p.space=? AND p.task=? AND p.position>?
+        "SELECT p.id FROM phases p WHERE p.space=? AND p.task=? AND EXISTS (SELECT 1 FROM phases c
+            WHERE c.space=p.space AND c.task=p.task AND c.line IS p.line AND c.position<p.position
+            AND c.id IN (SELECT value FROM json_each(?)))
         AND EXISTS (SELECT 1 FROM workers w WHERE w.space=p.space AND w.phase=p.id
             AND w.generation>p.redo_after)",
     )
     .bind(space)
     .bind(task)
-    .bind(first)
+    .bind(json(&came))
     .fetch_all(&mut *tx)
     .await?;
     for phase in &later {

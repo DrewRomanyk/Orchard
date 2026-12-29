@@ -304,9 +304,9 @@ impl Menu {
         sqlx::query(
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
                 files,author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,merged_as,
-                merge)
+                merge,line)
             SELECT 'home',?2,?1,?3,'github','github.com','cafe/shop',0,'main','b','p','[]','Kim','A','',
-                '',1,'Kim','w','opened','yes',1,'merged',?2,count(*) FROM sendings",
+                '',1,'Kim','w','opened','yes',1,'merged',?2,count(*),?1||'-1' FROM sendings",
         )
         .bind(&self.task)
         .bind(commit)

@@ -792,7 +792,7 @@ pub(crate) fn with_pause(what: String, pause: PauseShown) -> String {
     }
 }
 
-/// Whether each of these is still the accepted result of a phase before this one.
+/// Whether each of these is still the accepted result of a phase before this one in the same work.
 async fn still_stand(
     tx: &mut SqliteConnection,
     space: &str,
@@ -803,7 +803,8 @@ async fn still_stand(
         let stands: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM results r
             JOIN phases q ON q.space=r.space AND q.id=r.phase
-            JOIN phases p ON p.space=q.space AND p.task=q.task AND p.position>q.position
+            JOIN phases p ON p.space=q.space AND p.task=q.task AND p.line IS q.line
+                AND p.position>q.position
             WHERE p.space=? AND p.id=? AND r.id=? AND r.decision='accepted' AND r.superseded=0)",
         )
         .bind(space)

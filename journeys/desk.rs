@@ -437,6 +437,21 @@ impl Desk {
         Ok(self.phases(task).await?.pop().unwrap().3)
     }
 
+    /// A second change of this task, built by the same steps after those of the first one. No design can
+    /// name one yet.
+    pub async fn another_change(&self, task: &str) -> Result<()> {
+        for sql in [
+            "INSERT INTO lines(space,id,task,number) VALUES ('home',?1||'-2',?1,2)",
+            "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,
+                review,line)
+            SELECT space,id||'-2',project,task,position+3,name,purpose,proof,read_only,skills,review,
+                ?1||'-2' FROM phases WHERE task=?1",
+        ] {
+            sqlx::query(sql).bind(task).execute(&self.raw).await?;
+        }
+        Ok(())
+    }
+
     /// Take back the result of the last phase.
     pub async fn take_back(&self, task: &str) -> Result<()> {
         let undoes = Undoes {

@@ -2740,6 +2740,8 @@ async fn a_run_can_be_for_neither_a_task_nor_a_lead() -> Result<()> {
         desk.store.tasks("home").await?,
     );
     let homeless = phase("three", "NULL", &format!("'{task}'"), 9);
+    let homeless = homeless.replace("skills)", "skills,line)");
+    let homeless = homeless.replace("'[]')", &format!("'[]','{task}-1')"));
     let refused = sqlx::query(&homeless).execute(&desk.raw).await.unwrap_err();
     assert!(refused.to_string().contains("CHECK"), "{refused}");
 

@@ -1042,6 +1042,59 @@ fn a_draft(result: &str, files: &str, onto: Option<i64>) -> NewSending {
     }
 }
 
+/// Each change of a task gets a draft of its own, and a no to one is none to the other.
+#[tokio::test]
+async fn each_change_of_a_task_is_opened_once_for_itself() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = office.drafts("A").await?;
+    desk.another_change(&task).await?;
+    let lines = [1, 2].map(|number| format!("{task}-{number}"));
+    let mut opened = vec![];
+    for (line, position) in lines.iter().zip([0, 3]) {
+        let handed = done(desk.start(&task, position).await?);
+        store.lease(&handed.worker, order().policy).await?;
+        // The same files, so nothing but the change tells them apart.
+        let result = desk.propose_with(&handed, "one").await?;
+        let of = office.due(&task).await?.expect("it is due");
+        assert_eq!((&of.line, &of.result), (line, &result));
+        let new = a_draft(&result, "one", None);
+        let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+        let sent = sent.await?.expect("it goes");
+        assert_eq!(&sent.line, line);
+        office.stands(&sent.id, Stood::Open, (true, true)).await?;
+        assert_eq!(office.due(&task).await?, None, "not twice");
+        opened.push((sent.id, result));
+    }
+    let stand_for = async || -> Result<Vec<String>> {
+        sqlx::query_scalar("SELECT result FROM sendings WHERE later IS NULL ORDER BY line")
+            .fetch_all(&desk.raw)
+            .await
+    };
+    done(desk.decide(store, tap(), &opened[0].1).await?);
+    let last = office.accepts_the_rest(&task, &[1, 2], "one").await?;
+    // The accepted work of the first one is its pull request, and says nothing about the second.
+    assert_eq!(stand_for().await?, [last, opened[1].1.clone()]);
+    done(desk.decide(store, tap(), &opened[1].1).await?);
+    let other = office.accepts_the_rest(&task, &[4, 5], "one").await?;
+    assert_eq!(stand_for().await?[1], other);
+
+    // Without a draft, each waits for its own word.
+    let task = desk.task("B").await?;
+    desk.approve(&task).await?;
+    desk.another_change(&task).await?;
+    for position in 0..6 {
+        desk.accept(&task, position).await?;
+    }
+    let wish = office.asks(&office.lead, &task, "It is done.").await?;
+    assert_eq!(wish.line, format!("{task}-2"), "what was handed in last");
+    office.declines(&task, &wish.id).await?;
+    let due = store.to_create("home").await?;
+    let due: Vec<_> = due.iter().map(|one| one.line.clone()).collect();
+    assert_eq!(due, [format!("{task}-1")]);
+    Ok(())
+}
+
 /// Everything that is true of the first draft is asked again in the step that sends.
 #[tokio::test]
 async fn a_draft_that_was_chosen_goes_nowhere_once_its_right_is_gone() -> Result<()> {

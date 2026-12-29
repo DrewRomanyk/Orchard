@@ -1341,9 +1341,10 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     let of_half = phase(&half, 1).await?;
     // What was sent of it is open, and no kind found that yet.
     let open = "INSERT INTO sendings (space,id,task,result,kind,host,repository,public,base,branch,
-        parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,request_there)
-        VALUES ('home','of half',?,?,'github','github.com','tide/timer',0,'main','orchard/x','base',
-        'save','Kim','Alarms','','',1,'drew','sent','opened',7,'open','yes')";
+        parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,request_there,
+        line)
+        VALUES ('home','of half',?1,?2,'github','github.com','tide/timer',0,'main','orchard/x','base',
+        'save','Kim','Alarms','','',1,'drew','sent','opened',7,'open','yes',?1||'-1')";
     let open = sqlx::query(open).bind(&half).bind(&accepted);
     open.execute(&desk.raw).await?;
     let before = desk.work().await?;

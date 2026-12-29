@@ -556,7 +556,7 @@ impl Store {
             "SELECT l.phase, l.active, l.save, (SELECT id FROM results r WHERE r.space=l.space
                 AND r.phase=l.phase AND r.decision='accepted' AND r.superseded=0)
             FROM phase_facts l JOIN phase_facts p
-            ON p.space=l.space AND p.task=l.task AND l.position>p.position
+            ON p.space=l.space AND p.task=l.task AND p.line IS l.line AND l.position>p.position
             WHERE p.space=? AND p.phase=?",
         )
         .bind(space)
@@ -569,7 +569,8 @@ impl Store {
         let accepted = later.iter().filter_map(|(.., result)| result.as_deref());
         let open: Vec<(String, i64)> = sqlx::query_as(
             "SELECT q.id, q.version FROM requests q JOIN phases l ON l.space=q.space
-                AND l.id=q.phase JOIN phases p ON p.space=l.space AND p.task=l.task
+                AND l.id=q.phase
+            JOIN phases p ON p.space=l.space AND p.task=l.task AND p.line IS l.line
             WHERE p.space=? AND p.id=? AND l.position>p.position AND q.state='open'",
         )
         .bind(space)
@@ -587,7 +588,8 @@ impl Store {
         // One that is off counts for nothing now. What it had is as old, should it be on again.
         let off: Vec<String> = sqlx::query_scalar(
             "SELECT l.id FROM phases p JOIN steps_off o ON o.space=p.space AND o.task=p.task
-            JOIN phases l ON l.space=o.space AND l.id=o.phase AND l.position>p.position
+            JOIN phases l ON l.space=o.space AND l.id=o.phase AND l.line IS p.line
+                AND l.position>p.position
             WHERE p.space=? AND p.id=?",
         )
         .bind(space)

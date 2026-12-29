@@ -15,6 +15,7 @@ use crate::{
     identities,
     initiatives::takes_no_more,
     left_out::{ends, is_left_out},
+    lines,
     optional::{self, Advice, Choice, Optional},
     rollouts::{MayMove, begin, goes_on, moves},
     threads::became,
@@ -532,13 +533,14 @@ pub(crate) async fn insert(
             .execute(&mut *tx)
             .await?;
     }
+    let line = lines::add(tx, space, &id).await?;
     let mut phases = Vec::new();
     for (position, phase) in (1..).zip(new.phases) {
         let phase_id = new_id(tx, "p").await?;
         sqlx::query(
             "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,
-            read_only,review,skills,part_of,shares_agent,designs)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            read_only,review,skills,part_of,shares_agent,designs,line)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&phase_id)
@@ -554,6 +556,7 @@ pub(crate) async fn insert(
         .bind(phase.part_of)
         .bind(phase.shares_agent)
         .bind(phase.designs)
+        .bind((!phase.designs).then_some(&line))
         .execute(&mut *tx)
         .await?;
         phases.push(phase_id);

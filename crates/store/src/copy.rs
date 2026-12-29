@@ -411,6 +411,16 @@ async fn accepted(data: &mut SqliteConnection) -> Result<Vec<Accepted>> {
 /// again here as [`crate::Store::reopen`] does it. Only to ask for the same yes once more would leave
 /// the phases after it accepted, and those looked at the old work.
 async fn open_again(tx: &mut SqliteConnection, newer: &[Accepted]) -> Result<()> {
+    // The copy can be from before a task had more than one change, and then all of its steps are of one.
+    let has_lines: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('phases') WHERE name='line')",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let same_line = match has_lines {
+        true => "AND line IS (SELECT o.line FROM phases o WHERE o.space=?1 AND o.id=?4)",
+        false => "AND ?4=?4",
+    };
     for owed in accepted(tx).await? {
         // What rested already when the copy was made still needs a tap before anything arrives.
         let is_wanted = |now: &Accepted| now.is(&owed) && (owed.rests || !now.rests);
@@ -426,17 +436,18 @@ async fn open_again(tx: &mut SqliteConnection, newer: &[Accepted]) -> Result<()>
         } = owed;
         for sql in [
             "UPDATE results SET superseded=1 WHERE space=?1 AND phase IN
-                (SELECT id FROM phases WHERE space=?1 AND task=?2 AND position>=?3)",
+                (SELECT id FROM phases WHERE space=?1 AND task=?2 AND position>=?3",
             "UPDATE requests SET state='closed' WHERE space=?1 AND state='open' AND phase IN
-                (SELECT id FROM phases WHERE space=?1 AND task=?2 AND position>?3)",
+                (SELECT id FROM phases WHERE space=?1 AND task=?2 AND position>?3",
             "UPDATE phases SET redo_after=(SELECT coalesce(max(w.generation),0) FROM workers w
                     WHERE w.space=phases.space AND w.phase=phases.id)
-                WHERE space=?1 AND task=?2 AND position>?3",
+                WHERE (space=?1 AND task=?2 AND position>?3",
         ] {
-            sqlx::query(sql)
+            sqlx::query(&format!("{sql} {same_line})"))
                 .bind(&space)
                 .bind(&task)
                 .bind(position)
+                .bind(&phase)
                 .execute(&mut *tx)
                 .await?;
         }
@@ -560,14 +571,14 @@ mod tests {
         ),
         (
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
-                files,author,title,text,credit,at,sent_by,commit_id,state,allowed_by)
-            VALUES ('s','w','t','r','github','','',0,'','','','','','','','',1,'Drew','','half',1)",
+                files,author,title,text,credit,at,sent_by,commit_id,state,line,allowed_by)
+            VALUES ('s','w','t','r','github','','',0,'','','','','','','','',1,'Drew','','half','t-1',1)",
             "SELECT count(*) FROM sendings WHERE rule_ended=0 AND allowed_by IS NOT NULL",
         ),
         (
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
-                files,author,title,text,credit,at,sent_by,commit_id,state,by_design)
-            VALUES ('s','d','u','r','github','','',0,'','','','','','','','',1,'Drew','','half',1)",
+                files,author,title,text,credit,at,sent_by,commit_id,state,line,by_design)
+            VALUES ('s','d','u','r','github','','',0,'','','','','','','','',1,'Drew','','half','u-1',1)",
             "SELECT count(*) FROM sendings WHERE rule_ended=0 AND by_design IS NOT NULL",
         ),
         (
@@ -601,7 +612,7 @@ mod tests {
         let mut data = there(&file).foreign_keys(false).connect().await.unwrap();
         let yes =
             "INSERT INTO publications(space,task,number,revision,by) VALUES ('s','t',1,1,'Drew')";
-        for one in [yes].into_iter().chain(COUNTS.map(|(one, _)| one)) {
+        for one in [yes, LINES].into_iter().chain(COUNTS.map(|(one, _)| one)) {
             sqlx::query(one).execute(&mut data).await.unwrap();
         }
         // A budget that is used up is no yes.
@@ -628,13 +639,18 @@ mod tests {
         assert_eq!(budgets, ["not_set", "not_set", "spent"]);
     }
 
+    /// The task `t` has a second change, which has nothing to do with the first one.
+    const LINES: &str = "INSERT INTO lines(space,id,task,number)
+        VALUES ('s','t-1','t',1), ('s','t-2','t',2), ('s','u-1','u',1)";
     const PHASES: &str = "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,
-            read_only,skills)
-        VALUES ('s','x','p','t',1,'','','',1,'[]'), ('s','i','p','t',2,'','','',0,'[]'),
-            ('s','v','p','t',3,'','','',1,'[]'), ('s','o','p','u',1,'','','',0,'[]')";
+            read_only,skills,line)
+        VALUES ('s','x','p','t',1,'','','',1,'[]','t-1'), ('s','i','p','t',2,'','','',0,'[]','t-1'),
+            ('s','v','p','t',3,'','','',1,'[]','t-1'), ('s','o','p','u',1,'','','',0,'[]','u-1'),
+            ('s','w','p','t',4,'','','',1,'[]','t-2')";
 
     /// A task whose work did not arrive, with a phase before and one after it, and a task whose work did.
-    const ACCEPTED: [&str; 9] = [
+    const ACCEPTED: [&str; 10] = [
+        LINES,
         PHASES,
         "INSERT INTO workers(space,phase,generation,state,automatic,own_logins)
         VALUES ('s','x',1,'fenced',0,0), ('s','i',1,'fenced',0,0), ('s','v',4,'fenced',0,0)",
@@ -662,8 +678,8 @@ mod tests {
 
     #[tokio::test]
     async fn work_that_did_not_arrive_is_open_again_unless_the_newer_data_still_wants_it() {
-        let holds = "ri ro rv rx|qv qx|t u|m n||0";
-        let opened = "ro rx|qx|u|n|v4|1";
+        let holds = "ri ro rv rw rx|qv qx|t u|m n||0";
+        let opened = "ro rw rx|qx|u|n|v4|1";
         let pause = "INSERT INTO pauses(number,space,project,at,by) VALUES (1,'s','p',1,'Drew')";
         let away = "INSERT INTO archives(pause) VALUES (1)";
         let dropped = "INSERT INTO drops(space,task,at,by,note) VALUES ('s','t',1,'Drew','')";

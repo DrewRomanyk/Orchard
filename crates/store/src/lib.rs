@@ -30,6 +30,7 @@ mod lead_marks;
 mod leads;
 mod left_out;
 mod limits;
+mod lines;
 mod needs_person;
 mod optional;
 mod overrides;
@@ -228,7 +229,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 74; // drafts, design review and what needs a person, a provisional number
+pub const VERSION: i64 = 90; // the changes of a task, a provisional number
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -522,6 +523,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         tx.execute("DROP INDEX IF EXISTS sent_once").await?;
     }
     let mut never_said_where_undone = false;
+    let mut had_no_lines = false;
     // What the owner asks a tool for, what a review says, and which accounts are paid by use. These
     // came without a number of their own.
     let additions = [
@@ -770,6 +772,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "undone_after",
             "INTEGER CHECK (undone_after >= generation)",
         ),
+        ("phases", "line", "TEXT"),
+        ("sendings", "line", "TEXT"),
+        ("create_wishes", "line", "TEXT"),
     ];
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.
@@ -804,6 +809,19 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                     "DROP INDEX IF EXISTS needs_person_once",
                     "DROP TRIGGER IF EXISTS needs_person_insert",
                     "DROP TRIGGER IF EXISTS needs_person_update",
+                ] {
+                    tx.execute(old).await?;
+                }
+            }
+            if column == "line" {
+                had_no_lines = true;
+                // They were about the whole task.
+                for old in [
+                    "DROP INDEX IF EXISTS sent_once",
+                    "DROP INDEX IF EXISTS one_wish",
+                    "DROP TRIGGER IF EXISTS drafts_accepted",
+                    "DROP TRIGGER IF EXISTS drafts_left_out",
+                    "DROP TRIGGER IF EXISTS drafts_insert",
                 ] {
                     tx.execute(old).await?;
                 }
@@ -884,7 +902,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // of the one of now, so its end has to be the same too.
     let made: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
-        AND name IN ('steps_off','step_yeses','phase_facts','task_results')",
+        AND name IN ('steps_off','step_yeses','phase_facts','task_results','left_out_now')",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -904,6 +922,9 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     )
     .await?;
     identities::fill(&mut tx).await?;
+    if had_no_lines {
+        lines::fill(&mut tx).await?;
+    }
     if never_said_where_undone {
         // Of several times only the last one is known. The oldest data had no phases before the schema.
         tx.execute(
