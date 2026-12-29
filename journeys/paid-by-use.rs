@@ -792,7 +792,7 @@ fn no_host_starts_while_a_guard_of_the_last_one_is_left_and_both_say_so() {
 /// Nobody sets a sign for this one, as for the token.
 #[test]
 fn a_host_that_closes_ends_a_question_to_a_tool_too() {
-    let place = Place::new();
+    let place = Place::lasting();
     let says = made_up(&place, "codex");
     says("sleep 90");
     let host = Orchard::start(&place);
