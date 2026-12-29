@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ViteDevServer } from "vite";
 import { Host } from "../../src/api/host.ts";
 import * as paths from "../../src/api/paths.ts";
-import type { HelpRequest, Inbox, Task, Thread, ThreadMessage } from "../../src/api/types.ts";
+import type { Account, HelpRequest, Inbox, Task, Thread, ThreadMessage } from "../../src/api/types.ts";
 import { pageLoader } from "./page.ts";
 import { tab } from "./tab.ts";
 
@@ -37,10 +37,14 @@ async function draw(file: string, name: string, props: object, watched: string[]
   return renderToStaticMarkup(createElement(HostContext, { value: host }, createElement(screen, props)));
 }
 
+/** What an account without a budget asks before the owner can allow it. */
+const allowing = (sample("accounts") as Account[]).map(({ id }) => paths.read.allowing(id));
+
 const common = {
   "/api/session": sample("session"), [paths.read.projects]: sample("projects"), [paths.read.accounts]: sample("accounts"),
   [paths.read.packs]: sample("packs"), [paths.read.bundles]: sample("bundles"), [paths.read.plugins]: sample("host/Plugins")[0], [paths.read.inbox]: sample("inbox"), [paths.read.allTasks]: sample("tasks"),
   [paths.read.initiatives]: sample("host/InitiativeSummary"), [paths.read.artifacts]: [],
+  ...Object.fromEntries(allowing.map((path) => [path, sample("host/Allowing")[0]])),
 };
 
 /** What the page of a task waits for. */
@@ -73,7 +77,7 @@ for (const [file, name, path, section] of [
   ["Settings", "SettingsPage", paths.read.accounts, "accounts"], ["Settings", "SettingsPage", paths.read.packs, "packs"], ["Work", "WorkPage", paths.read.allTasks, undefined],
 ] as const) {
   test(`${name} ${section ?? ""} is drawn`, async () => {
-    const html = await draw(file, name, { params: new URLSearchParams(), section }, [path, paths.read.projects, paths.read.inbox, paths.read.bundles, paths.read.plugins, paths.read.initiatives, paths.read.allTasks, paths.read.accounts, ...rows], common);
+    const html = await draw(file, name, { params: new URLSearchParams(), section }, [path, paths.read.projects, paths.read.inbox, paths.read.bundles, paths.read.plugins, paths.read.initiatives, paths.read.allTasks, paths.read.accounts, ...allowing, ...rows], common);
     assert.match(html, /<h1/);
     assert.doesNotMatch(html, /undefined|NaN|\[object|Loading/);
   });
