@@ -18,6 +18,7 @@ use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
+    interrupts,
     lead_accepts::{self, to_owner},
     pauses::{For, PauseShown, end_if_paused_since, is_same, pace},
     projects::{dispatch, stored_policy},
@@ -115,6 +116,11 @@ impl Store {
         // This one may just have been fenced, and then it still has to stop. What one that goes on
         // may have is checked again when it reads and when it answers.
         if lead.last == LastRun::Working {
+            tx.commit().await?;
+            return Ok(LeadStarted::Busy);
+        }
+        // The owner interrupted it, and the same Lead goes on in a moment.
+        if lead.goes_on {
             tx.commit().await?;
             return Ok(LeadStarted::Busy);
         }
@@ -633,8 +639,9 @@ pub(crate) async fn may_act(tx: &mut SqliteConnection, worker: &Worker) -> Resul
 }
 
 /// Give a Lead's run as long as the questions it has may wait, but never past its own limit and
-/// never less than before. Once it read a message of the owner, it has all the time that a run may
-/// have, and so does the agent of a thread. Does nothing for a task's worker.
+/// never less than before. Once it read a message of the owner, or if it goes on with the words of an
+/// interrupt, it has all the time that a run may have, and so does the agent of a thread. Does nothing for a
+/// task's worker.
 pub(crate) async fn allow_time(tx: &mut SqliteConnection, worker: &Worker) -> Result<()> {
     sqlx::query(
         "INSERT INTO run_deadlines(space,phase,generation,at)
@@ -656,7 +663,9 @@ pub(crate) async fn allow_time(tx: &mut SqliteConnection, worker: &Worker) -> Re
         WHERE space=?2 AND phase=?3 AND generation=?4 AND (EXISTS (SELECT 1 FROM lead_messages
             WHERE space=?2 AND phase=?3 AND generation=?4 AND speaker='owner')
             OR EXISTS (SELECT 1 FROM thread_messages
-            WHERE space=?2 AND phase=?3 AND generation=?4 AND speaker='owner'))
+            WHERE space=?2 AND phase=?3 AND generation=?4 AND speaker='owner')
+            OR EXISTS (SELECT 1 FROM interrupts i JOIN phases p ON p.space=i.space AND p.id=i.phase
+            WHERE i.space=?2 AND i.phase=?3 AND i.started=?4 AND p.task IS NULL))
         ON CONFLICT DO UPDATE SET at=max(at,excluded.at)",
     )
     .bind(RUN_MINUTES)
@@ -682,6 +691,8 @@ pub(crate) struct Lead {
     pub settled: bool,
     /// False if that rests on a risk that the owner accepted. Then only they start the next one.
     is_proven: bool,
+    /// The owner interrupted its last run, and the same agent goes on with their words.
+    pub goes_on: bool,
 }
 
 impl Lead {
@@ -707,7 +718,6 @@ impl Lead {
         let newest = Newest::read(tx, space, &phase, &account).await?;
         Ok(Some(Self {
             space: space.into(),
-            phase,
             account,
             allowed,
             asks: Asks { model, effort },
@@ -716,6 +726,8 @@ impl Lead {
             last: newest.last,
             settled: newest.settled,
             is_proven: newest.is_proven,
+            goes_on: interrupts::waits(tx, space, &phase).await?,
+            phase,
         }))
     }
 
@@ -733,7 +745,11 @@ impl Lead {
         let at_limit = limits(tx, &self.space, 0)
             .await?
             .contains_key(&self.account);
-        Ok(may_take(self.allowed, answer, self.last, at_limit, pace))
+        let last = match self.goes_on {
+            true => LastRun::Working,
+            false => self.last,
+        };
+        Ok(may_take(self.allowed, answer, last, at_limit, pace))
     }
 
     /// Whether a new question or result of this worker may go to this Lead. A chain that no

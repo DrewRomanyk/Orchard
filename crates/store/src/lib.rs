@@ -20,6 +20,7 @@ mod home;
 mod host;
 mod identities;
 mod initiatives;
+mod interrupts;
 mod kinds;
 mod lead_accepts;
 mod lead_marks;
@@ -96,6 +97,7 @@ pub use host::{
 };
 pub use identities::Identity;
 pub use initiatives::{Aim, Completing, InitiativeView, Told, WarningView};
+pub use interrupts::{EditsTo, Interrupt, InterruptView, Interrupted, Interrupting, Over, Until};
 pub use kinds::{ChosenPerson, KindYes};
 pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use lead_marks::{Mark, MarkKind, MarkedLead};
@@ -129,7 +131,7 @@ pub use results::{
 pub use reviews::{CopyOf, EarlierReview, NewReview, ReviewView, Whose, can_run_on_others};
 pub use rollouts::{
     AtPlace, FlagBefore, FlagMove, Looked, MayMove, MoveView, RolloutEnd, RolloutTap, RolloutView,
-    Way, asks,
+    RolloutsOf, Way, asks,
 };
 pub use runs::{AtWork, Ending, LogKind, NO_RESET, NewLine, Process, Reason, SetAside};
 pub use sendings::{
@@ -218,7 +220,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 70; // optional phases
+pub const VERSION: i64 = 71; // interrupt
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;

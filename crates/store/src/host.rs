@@ -80,6 +80,8 @@ pub struct Standing {
     pub before: Option<String>,
     /// What it reads, if it runs in a thread with a folder.
     pub reads: Option<FolderRead>,
+    /// The owner interrupted the run before, so only the same agent may go on in this one.
+    pub interrupts: bool,
 }
 
 /// Something a worker was handed.
@@ -397,12 +399,15 @@ impl Store {
             Option<String>,
             Option<String>,
             Option<String>,
+            bool,
         );
         let row: Option<Row> = sqlx::query_as(
             "SELECT p.project, p.task, r.account, p.read_only, r.publication,
             (SELECT coalesce(max(number),0) FROM saves a WHERE a.space=p.space AND a.phase=p.id),
             r.base, s.files, w.automatic, r.asked_model, r.asked_effort,
-            (SELECT v.base FROM reviews v WHERE v.space=p.space AND v.task=p.task)
+            (SELECT v.base FROM reviews v WHERE v.space=p.space AND v.task=p.task),
+            EXISTS (SELECT 1 FROM interrupts i WHERE i.space=r.space AND i.phase=r.phase
+                AND i.started=r.generation)
             FROM runs r JOIN phases p ON p.space=r.space AND p.id=r.phase
             JOIN workers w ON w.space=r.space AND w.phase=r.phase AND w.generation=r.generation
             LEFT JOIN saves s ON s.space=r.space AND s.phase=r.phase AND s.number=
@@ -439,6 +444,7 @@ impl Store {
                 model,
                 effort,
                 before,
+                interrupts,
             )| Standing {
                 is_for: is_for(project, task),
                 account,
@@ -451,6 +457,7 @@ impl Store {
                 asks: Asks { model, effort },
                 before,
                 reads,
+                interrupts,
             },
         ))
     }

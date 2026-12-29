@@ -20,7 +20,7 @@ import { addressOf, PullRequestPart, standsOf, WhatWasSent } from "./PullRequest
 import { PrBadge } from "./PullState.tsx";
 import { ChangesRow, isOlder, MadeRows, Result } from "./Result.tsx";
 import { Reviews } from "./Review.tsx";
-import { asidesOf, ToMade } from "./Shown.tsx";
+import { asidesOf, ToMade, whoTakes } from "./Shown.tsx";
 import { StepBar } from "./StepBar.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Details } from "./TaskFacts.tsx";
@@ -76,13 +76,14 @@ function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView;
   const { result, save } = phase;
   // The work can have gone on after the result was sent back.
   const newer = save && save.commit !== result?.commit ? save : undefined;
+  const taken = asidesOf(phase).flatMap((one) => whoTakes(one) ?? []);
   const title = <span className="flex flex-wrap items-baseline justify-between gap-x-4"><span id={`made-${phase.id}`} tabIndex={-1}><Inert text={phase.name} /></span><span className="text-sm font-normal text-muted-foreground"><Says phase={phase} view={view} /></span></span>;
   const body = () => (
     <Made phase={phase}>
-      {newer && !result && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet." : "It did not get to a result."} The newest save is <Quote text={newer.note} />, <code>{short(newer.commit)}</code>.</p>}
+      {newer && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet. " : !result && "It did not get to a result. "}The newest save is <Quote text={newer.note} />, <code>{short(newer.commit)}</code>.</p>}
       {onlyAside(phase) && (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
-          <p className="text-muted-foreground">These edits are set aside as unfinished, and no other worker gets them.</p>
+          <p className="text-muted-foreground">These edits are set aside as unfinished{taken.length ? <>. {taken.join(" ")}</> : ", and no other worker gets them."}</p>
           <ul className={ROWS}>
             {asidesOf(phase).map(({ generation, ref, files }) => (
               <li key={generation}><ToMade what="changes" phase={phase} of={ref} beside={view.beside} className={ROW}><Opening icon={<Changed className="text-muted-foreground" />} title={`Set aside from worker ${generation}`} end={count(files, "file")} /></ToMade></li>
