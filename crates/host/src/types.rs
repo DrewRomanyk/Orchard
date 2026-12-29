@@ -3928,6 +3928,8 @@ received! {
         request_id: RequestId,
         /// The last message that was on screen. What came after it stays unread.
         newest: i64,
+        /// `Thread.back` on screen. The end of any other snooze stays unseen.
+        back: Option<String>,
     }
 
     /// The owner settles a thread, snoozes it or takes it back. It starts, stops and deletes nothing, and
