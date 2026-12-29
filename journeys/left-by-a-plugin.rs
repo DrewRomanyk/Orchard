@@ -19,6 +19,14 @@ use program::*;
 use serde_json::{Value, json};
 
 const BUILD: &str = "Implement";
+const HANDS_IN: &str = r#"
+call get_brief {}
+write whole.txt All.
+call save_progress {"note": "Written"}
+call take_messages {}
+call finish_phase {"summary": "Quiet", "gaps": [], "handled": "$ids"}
+finish
+"#;
 const HANGS: &str = "call get_brief {}\nwrite half.txt Half of it.\nhang";
 
 /// Asks again until this gives something.
@@ -178,10 +186,7 @@ fn a_worker_that_a_plugin_left_blocks_its_task_until_the_owner_looked() {
         1,
         "{stopped:#}"
     );
-    place.script(
-        "implement",
-        "call get_brief {}\nwrite whole.txt All.\nfinish",
-    );
+    place.script("implement", HANDS_IN);
     orchard.resume(&task, BUILD);
     orchard.until_status(&task, BUILD, "result");
     orchard.stop();
@@ -274,12 +279,7 @@ fn that_somebody_wrote_to_the_agent_of_a_plugin_stays_with_the_work() {
         "phases": phases.collect::<Vec<_>>(), "leadAccountId": STAND_IN,
     });
     orchard.tap(&format!("/api/projects/{project}/accepts"), &set);
-    place.script(
-        "implement",
-        "call get_brief {}\nwrite whole.txt All.\ncall save_progress {\"note\": \"Written\"}\n\
-         call take_messages {}\n\
-         call finish_phase {\"summary\": \"Quiet\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish",
-    );
+    place.script("implement", HANDS_IN);
     orchard.resume(&task, BUILD);
     let view = orchard.until(&task, BUILD, |phase| {
         phase["result"]["offer"]["with"] == "lead"
@@ -310,10 +310,7 @@ fn that_somebody_wrote_to_the_agent_of_a_plugin_stays_with_the_work() {
 #[test]
 fn a_brief_names_no_tool_for_work_that_a_plugin_ran() {
     let place = Place::new();
-    place.script(
-        "implement",
-        "call get_brief {}\nwrite whole.txt All.\nfinish",
-    );
+    place.script("implement", HANDS_IN);
     let orchard = Orchard::start(&place);
     let task = orchard.add_task(&orchard.add_project(&place), "Quiet hours");
     orchard.start_phase(&task, BUILD);
@@ -323,7 +320,7 @@ fn a_brief_names_no_tool_for_work_that_a_plugin_ran() {
     has_an_account_of_a_plugin(&place);
     place.sql("UPDATE runs SET account = 'of-t3'");
 
-    place.script("implement", "hang\n");
+    place.script("verify", "hang\n");
     let orchard = Orchard::start(&place);
     orchard.start_phase(&task, "Verify");
     let at_work = "SELECT phase FROM runs WHERE process_group IS NOT NULL AND account <> 'of-t3'";

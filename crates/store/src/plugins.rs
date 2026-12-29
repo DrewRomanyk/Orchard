@@ -188,6 +188,18 @@ impl Store {
             .await
     }
 
+    /// Whether the log of this run has exactly this line already, also from before a restart.
+    pub async fn has_logged(&self, worker: &Worker, line: &str) -> Result<bool> {
+        let sql = format!("SELECT EXISTS (SELECT 1 FROM log_lines WHERE {OF} AND text=?4)");
+        sqlx::query_scalar(&sql)
+            .bind(&worker.space)
+            .bind(&worker.phase)
+            .bind(worker.generation)
+            .bind(line)
+            .fetch_one(&self.0)
+            .await
+    }
+
     /// Keeps a model that was named for this run. One that answers again after another one moves to
     /// the end, so the last one that answered is the one at work. Returns whether that is news.
     pub async fn name_model(&self, worker: &Worker, named: &Named) -> Result<bool> {

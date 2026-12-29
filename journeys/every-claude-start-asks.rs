@@ -93,8 +93,6 @@ const WAYS: &[(&str, Way)] = &[
     ("host/orchard/demo/story::start", Demo),
     ("host/orchard/demo/story::talk", Demo),
     ("host/orchard/demo/story::tell", Demo),
-    ("host/orchard/held_room::start_room", Unrelated),
-    ("host/orchard/mod::open", Unrelated),
     ("host/orchard/previews::hold_preview", Unrelated),
     (
         "host/orchard/runs::a_refused_call_still_reached_orchard",

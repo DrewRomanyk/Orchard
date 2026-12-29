@@ -65,7 +65,10 @@ impl Orchard {
                     "Orchard started this agent through {product} and cannot ask any more whether it \
                      still works. {nobody} before you looked and said so on the Agents and plans page."
                 );
-                self.say_once(worker, &line).await;
+                // It can wait through many starts of Orchard.
+                if !self.store.has_logged(worker, &line).await? {
+                    self.write_down(worker, &[(LogKind::Problem, &line)]).await;
+                }
                 self.everything_changed();
             }
             tokio::select! {
