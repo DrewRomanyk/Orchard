@@ -503,7 +503,7 @@ END;
 
 -- A worker that was fenced has no right to go on, so nothing makes it the second one later.
 CREATE TRIGGER IF NOT EXISTS a_worker_never_comes_back BEFORE UPDATE OF state, phase ON workers
-WHEN new.phase <> old.phase OR new.state = 'active' AND old.state <> 'active'
+WHEN new.state = 'active' AND (new.phase <> old.phase OR old.state <> 'active')
 BEGIN
     SELECT RAISE(ABORT, 'whoever goes on gets a worker of their own');
 END;

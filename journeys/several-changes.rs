@@ -1067,7 +1067,7 @@ async fn an_approval_is_for_what_becomes_of_each_change_as_it_was_shown() -> Res
         .execute(&desk.raw)
         .await?;
     assert_eq!(desk.store.half_sendings("home").await?.len(), 1);
-    sqlx::query("UPDATE sendings SET state='opened', number=8, stood='open'")
+    sqlx::query("UPDATE sendings SET state='opened', request_there='yes', number=8, stood='open'")
         .execute(&desk.raw)
         .await?;
     let old = why(approve(&desk, &task, &seen, None).await?);
@@ -1076,7 +1076,7 @@ async fn an_approval_is_for_what_becomes_of_each_change_as_it_was_shown() -> Res
     assert_eq!(seen.open, [(format!("{task}-3"), 8)]);
     done(approve(&desk, &task, &seen, None).await?);
 
-    sqlx::query("UPDATE sendings SET state='half', number=NULL, stood=NULL")
+    sqlx::query("UPDATE sendings SET state='half', request_there='no', number=NULL, stood=NULL")
         .execute(&desk.raw)
         .await?;
     let half = desk.store.half_sendings("home").await?;
@@ -1107,8 +1107,13 @@ async fn what_was_accepted_without_its_last_steps_stays_so_once_nobody_works_on_
         .report(repository(&task, &results[0], true))
         .await?;
     let has = async || -> Result<Vec<Option<String>>> {
-        let lines = lines(&desk, &task).await?;
-        Ok(lines.iter().map(|line| line.result.clone()).collect())
+        // The page of a change that is out has none, so this asks what a merge counts for.
+        let sql = "SELECT (SELECT r.result FROM task_results r WHERE r.line=l.id)
+            FROM lines l WHERE l.task=? ORDER BY l.number";
+        sqlx::query_scalar(sql)
+            .bind(&task)
+            .fetch_all(&desk.raw)
+            .await
     };
 
     approved(&desk, &task, &[("data", "nothing"), ("page", "nothing")]).await?;
@@ -1169,8 +1174,8 @@ async fn the_agent_of_the_next_change_hears_nothing_that_was_for_the_last_one() 
         accepts(&desk, &task, &done(desk.start(&task, at).await?)).await?;
     }
     let sql = "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,
-            files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,line)
-        VALUES ('home','s1',?1,?2,'github','','',0,'','','','','','','','',1,'','','opened',7,'open',
+            files,author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,line)
+        VALUES ('home','s1',?1,?2,'github','','',0,'','','','','','','','',1,'','','opened','yes',7,'open',
             ?1||'-1')";
     let sent = sqlx::query(sql).bind(&task).bind(&result);
     sent.execute(&desk.raw).await?;
