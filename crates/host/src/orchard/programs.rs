@@ -9,7 +9,8 @@ use std::{
 };
 
 use orchard_runner::{
-    Adapter, Assignment, Outcome, Toolbox, Tried, Where, before_mise, mise_ignores, try_programs,
+    Adapter, Assignment, HOMEBREWS_SETTINGS, Outcome, Toolbox, Tried, Where, before_mise,
+    mise_ignores, try_programs,
 };
 use orchard_store::{ProjectView, Worker};
 
@@ -46,7 +47,8 @@ impl Programs {
         let here = (self.here).get_or_init(|| {
             Toolbox::new(path, &home).with_choice_for_npm(path, &home, &places.private())
         });
-        here.for_project(project, &home)
+        here.with_openssl(&HOMEBREWS_SETTINGS)
+            .for_project(project, &home)
     }
 
     /// For a worker in this folder, wherever its commands run. `strange` means that somebody else
@@ -283,6 +285,27 @@ mod tests {
             "npm: Operation not permitted",
         ];
         assert_eq!(commands.do_not_run, not);
+    }
+
+    /// Homebrew can bring another one while Orchard runs, and Node ends at once without its settings.
+    #[test]
+    fn each_use_asks_again_which_openssl_there_is() {
+        let folder = tempfile::tempdir().unwrap();
+        let of_before = HOMEBREWS_SETTINGS.map(|at| Path::new(at).join("openssl@0/openssl.cnf"));
+        let other = PathBuf::from("/other/openssl.cnf");
+        let here = Toolbox {
+            path: String::new(),
+            env: vec![],
+            readable: vec![],
+            files: [&of_before[..], std::slice::from_ref(&other)].concat(),
+            missing: vec![],
+        };
+        let now = here.with_openssl(&HOMEBREWS_SETTINGS).files;
+        let programs = Programs::default();
+        programs.here.set(here).unwrap();
+        let files = programs.of("", &Places::open(folder.path()).unwrap(), folder.path());
+        assert_eq!(files.files, now);
+        assert!(now.contains(&other) && of_before.iter().all(|file| !now.contains(file)));
     }
 
     #[test]
