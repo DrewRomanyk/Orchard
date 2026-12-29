@@ -20,12 +20,17 @@ use super::{
     Orchard, Reply, SPACE, blocking,
     kinds::{AllKinds, Known},
     owner::{did, outdated, tap},
+    places,
 };
 use crate::{data, secret, types::*};
 
 const LIST: &str = "copies.json";
+/// A crash can leave this one while the list is written.
+const HALF_LIST: &str = "copies.new";
 /// Where the files of somebody else lie until all of them are there. No kind has such a name.
 const UNFINISHED: &str = ".new-";
+/// How many random bytes follow that.
+const NUMBER: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Copy {
@@ -109,21 +114,39 @@ impl Copies {
         )
     }
 
-    /// Deletes whatever is not in the list any more, such as what a crash left behind.
+    /// Deletes every copy that is not in the list any more, such as what a crash left behind. What else
+    /// lies there is the owner's.
     fn sweep(&self) -> io::Result<()> {
-        if self.all.is_empty() {
-            return fs::remove_dir_all(&self.folder);
-        }
         for entry in fs::read_dir(&self.folder)? {
             let entry = entry?;
             let name = entry.file_name();
-            let is_known = self.all.iter().any(|copy| *copy.digest == *name);
-            if !is_known && entry.file_type()?.is_dir() {
-                fs::remove_dir_all(entry.path())?;
+            let is_list = name == LIST || name == HALF_LIST;
+            if is_list || self.all.iter().any(|copy| *copy.digest == *name) {
+                continue;
+            }
+            match name.to_str().is_some_and(is_digest) && entry.file_type()?.is_dir() {
+                true => fs::remove_dir_all(entry.path())?,
+                false => places::say_that_it_stays(&entry.path()),
             }
         }
-        Ok(())
+        if !self.all.is_empty() {
+            return Ok(());
+        }
+        for list in [LIST, HALF_LIST] {
+            match fs::remove_file(self.folder.join(list)) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+        }
+        match fs::remove_dir(&self.folder) {
+            Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
+            removed => removed,
+        }
     }
+}
+
+fn is_digest(name: &str) -> bool {
+    secret::from_hex(name).is_some_and(|bytes| bytes.len() == 32)
 }
 
 fn is_unfinished(entry: &fs::DirEntry) -> bool {
@@ -138,8 +161,13 @@ fn drop_unfinished(place: &Path) -> io::Result<()> {
     }
     for entry in fs::read_dir(place)? {
         let entry = entry?;
-        if is_unfinished(&entry) {
-            fs::remove_dir_all(entry.path())?;
+        let path = entry.path();
+        let number = places::name_of(&path).strip_prefix(UNFINISHED);
+        let number = number.and_then(secret::from_hex);
+        if number.is_some_and(|number| number.len() == NUMBER) {
+            fs::remove_dir_all(path)?;
+        } else if is_unfinished(&entry) {
+            places::say_that_it_stays(&path);
         }
     }
     Ok(())
@@ -229,7 +257,7 @@ impl Orchard {
         let place = self.copied_kinds();
         let (name, copies) = blocking(move || {
             data::private_folder(&place)?;
-            let new = place.join(format!("{UNFINISHED}{}", secret::random::<8>()));
+            let new = place.join(format!("{UNFINISHED}{}", secret::random::<NUMBER>()));
             let done = copy_in(&place, &new, &from, &all);
             if new.exists() {
                 fs::remove_dir_all(&new)?;

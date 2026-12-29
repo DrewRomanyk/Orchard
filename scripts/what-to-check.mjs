@@ -58,11 +58,11 @@ const TABLE = [
   // The runners' own tests use these too.
   [/^scripts\/runner_\w+\.py$/, { contracts: true, runners: true }],
   [/^scripts\/tidy(\.test)?\.mjs$/, { tidy: true }],
-  [/^scripts\/((merge|lane)(\.test)?\.mjs|chance-issues\.mjs|what-ran\.mjs|divide\.mjs|weights\.json|light|github\/.+)$|^\.github\//, { join: true }],
+  [/^scripts\/((merge|lane)(\.test)?\.mjs|(strict|quick|chance|first-wrong|chance-issues|what-ran|rust-files)\.mjs|divide\.mjs|weights\.json|light|github\/.+)$|^\.github\//, { join: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
   [/^scripts\/callers(\.test)?\.mjs$/, { callers: true }],
   // Its tests always run.
-  [/^scripts\/(check-repo\.mjs|(budget|first-wrong|nearest|chance|quick|strict)(\.test)?\.mjs|near\.mjs|rust-files\.mjs|measure\.py)$/, {}],
+  [/^scripts\/(check-repo\.mjs|(budget|nearest)(\.test)?\.mjs|(first-wrong|chance|quick|strict)\.test\.mjs|near\.mjs|measure\.py)$/, {}],
 
   [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],

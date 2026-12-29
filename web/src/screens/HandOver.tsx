@@ -22,7 +22,7 @@ import { InitiativeChoice, ProjectChoice } from "./Choices.tsx";
 import { NewInitiativeForm } from "./InitiativeForm.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { theAgent } from "./Threads.tsx";
-import { ToTheLead, useBegunIn, useChosenLead, WISH, type Where } from "./ToLead.tsx";
+import { ToTheLead, useBegunIn, useChosenLead, type Where } from "./ToLead.tsx";
 
 // Where the owner makes a task of a thread: they hand it to the Lead of a project, which then proposes tasks. See docs/decisions/017-threads.md.
 
@@ -69,7 +69,8 @@ export function TurnPanel({ id }: { id: string }) {
   );
 }
 
-const [PROJECT, INITIATIVE] = ["turn-project", "turn-initiative"];
+/** The page beside the panel can have a field to a Lead too, and that Lead can be another one. */
+const [PROJECT, INITIATIVE, WISH] = ["turn-project", "turn-initiative", "turn-wish"];
 
 function Hand({ thread, talk, projects, initiatives }: { thread: Thread; talk: ThreadMessage[]; projects: Project[]; initiatives: InitiativeSummary[] }) {
   const accounts = useAccounts().value;
@@ -131,7 +132,7 @@ function Hand({ thread, talk, projects, initiatives }: { thread: Thread; talk: T
       {!adds && (
         <>
           {project?.lead && !locked && <Meanwhile key={project.id} project={project} accounts={accounts} />}
-          <ToTheLead where={where} label="What do you want from the Lead?" without="Write what you want first." written={wish.to(project?.id ?? "")} take={pick}
+          <ToTheLead id={WISH} where={where} label="What do you want from the Lead?" without="Write what you want first." written={wish.to(project?.id ?? "")} take={pick}
             about={thread.begins} next={(to) => { keep(undefined); go(href(["projects", to], { panel: leadPanel(to) })); }} initiative={initiative && { ...initiative, off: over }}
             {...(talk.length > 0 && { thread: { id: thread.id, newest: talk.at(-1)!.n, says: HANDED } })} />
         </>
