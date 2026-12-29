@@ -690,8 +690,17 @@ async fn a_design_is_never_the_work_that_a_task_leaves() -> Result<()> {
     let store = &work.desk.store;
     let left = store.accepted_commits("home", &work.desk.project).await?;
     assert!(left.is_empty(), "{left:?}");
-    // So the owner cannot go on with it and without the rest either, even if that only reads.
-    done(work.approves(tap(), 2).await?);
+    Ok(())
+}
+
+/// Not even if all that comes after it only reads, which no pack may have either.
+#[tokio::test]
+async fn nobody_goes_on_with_a_design_and_without_the_rest() -> Result<()> {
+    let work = Work::accepted().await?;
+    let designer = done(work.desk.start(&work.task, DESIGN).await?);
+    work.designs(&designer, 1, "v1").await?;
+    work.hands_in(&designer).await?;
+    assert_eq!(work.status(DESIGN).await?, Status::Done);
     sqlx::query("UPDATE phases SET read_only=1")
         .execute(&work.desk.raw)
         .await?;
