@@ -1,10 +1,7 @@
 //! The end of a flag that everyone has, see decision 020. Only [`Orchard::end_by_owner`] deletes one, and
 //! no route but the owner's own leads there: an agent, the Lead, a rule and a workflow have none.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Duration,
-};
+use std::{collections::BTreeMap, time::Duration};
 
 use futures_util::future;
 use orchard_core::flag_end::{Ask, Next, Reads, Runs, Why};
@@ -49,24 +46,20 @@ struct Says {
 }
 
 impl Says {
-    fn of(all: &AllKinds, linked: &[ArtifactView], one: &RolloutView) -> Self {
+    fn of(all: &AllKinds, linked: &[ArtifactView], one: &RolloutView, others: &[String]) -> Self {
         let there = linked.iter().find(|there| there.id == one.flag);
         let known = there.and_then(|there| Some((there, all.named(&there.kind)?)));
-        // Another task with this flag has code that asks for it, and that runs at its own places.
-        let tasks = there.iter().flat_map(|there| &there.links);
-        let tasks: BTreeSet<_> = tasks.map(|link| &link.task).chain([&one.task]).collect();
-        let places = linked.iter().filter(|there| {
-            let has_task = there.links.iter().any(|link| tasks.contains(&link.task));
-            let tells = all.named(&there.kind).is_some_and(|one| one.kind.contains);
-            has_task && tells && there.id != one.flag
-        });
+        let tells = |there: &ArtifactView| {
+            let kind = all.named(&there.kind);
+            kind.is_some_and(|one| one.kind.contains) && there.id != one.flag
+        };
         Self {
             way: known.and_then(|(there, known)| way(known, there, &one.schedule).ok()),
             deletes: known.and_then(|(there, known)| deletes(known, there)),
             reads: known
                 .and_then(|(_, known)| known.kind.ends.as_ref())
                 .and_then(|ends| ends.reads.clone()),
-            places: places.map(|there| there.id.clone()).collect(),
+            places: places(linked, tells, &one.task, others),
         }
     }
 
@@ -83,6 +76,22 @@ impl Says {
             fresh: None,
         }
     }
+}
+
+/// Where somebody has to look: the places of this task, and of the `others` that take the same flag out of
+/// their code. That runs at their own places.
+fn places(
+    linked: &[ArtifactView],
+    tells: impl Fn(&ArtifactView) -> bool,
+    task: &str,
+    others: &[String],
+) -> Vec<String> {
+    let counts = |there: &&ArtifactView| {
+        let mut tasks = there.links.iter().map(|link| &link.task);
+        tasks.any(|one| one == task || others.contains(one)) && tells(there)
+    };
+    let all = linked.iter().filter(counts);
+    all.map(|there| there.id.clone()).collect()
 }
 
 fn deletes(known: &Known, there: &ArtifactView) -> Option<(store::ActionWords, String)> {
@@ -251,6 +260,11 @@ fn says_next(one: &RolloutView, end: &EndView, next: Next) -> String {
                  delete it at its source once nobody needs it.",
                 other_task(end, at)
             ),
+            Ask::LinkedTask(at) => format!(
+                "{} is linked to this flag as well, and no approved design says that its code does not \
+                 ask for it. Take the flag from that task if it does not need it, or keep the flag.",
+                other_task(end, at)
+            ),
             Ask::IsLive => {
                 "The change without the flag is merged. Say when it runs everywhere where people use it."
                     .into()
@@ -282,7 +296,7 @@ fn runs_everywhere(next: Next) -> bool {
         next,
         Next::Stands(
             Why::OtherTask(_) | Why::StillRead(_) | Why::ReadsUnknown | Why::Deleting | Why::Shows
-        ) | Next::Asks(Ask::OtherTask(_) | Ask::Delete | Ask::DeleteThere)
+        ) | Next::Asks(Ask::OtherTask(_) | Ask::LinkedTask(_) | Ask::Delete | Ask::DeleteThere)
     )
 }
 
@@ -405,12 +419,22 @@ pub struct EndAsks {
 }
 
 impl Orchard {
+    async fn says(
+        &self,
+        kinds: &AllKinds,
+        linked: &[ArtifactView],
+        one: &RolloutView,
+    ) -> Reply<Says> {
+        let others = self.store.who_takes_out(SPACE, &one.flag).await?;
+        Ok(Says::of(kinds, linked, one, &others))
+    }
+
     /// The flags of this task with how their ends stand, and what a change says that takes one out.
     pub(super) async fn with_flag_ends(&self, task: &mut Task, all: &[RolloutView]) -> Reply<()> {
         let now = self.clock();
         let (kinds, linked) = (self.all_kinds().await?, self.store.artifacts(SPACE).await?);
         for (one, shows) in all.iter().zip(&mut task.rollouts) {
-            let says = Says::of(&kinds, &linked, one);
+            let says = self.says(&kinds, &linked, one).await?;
             let end = self.store.flag_end(SPACE, &one.id, says.looked(), now);
             let Some(end) = end.await? else { continue };
             if end.over.is_none() && end.begun.is_some() && end.merged.is_none() {
@@ -434,7 +458,7 @@ impl Orchard {
             let Some(one) = self.store.rollout(SPACE, &id).await? else {
                 continue;
             };
-            let says = Says::of(&kinds, &linked, &one);
+            let says = self.says(&kinds, &linked, &one).await?;
             let end = self.store.flag_end(SPACE, &id, says.looked(), now).await;
             // One that cannot be read keeps nothing else out of the Inbox.
             let Ok(end) =
@@ -519,7 +543,7 @@ impl Orchard {
             return Ok(false);
         };
         let (kinds, linked) = (self.all_kinds().await?, self.store.artifacts(SPACE).await?);
-        let says = Says::of(&kinds, &linked, &one);
+        let says = self.says(&kinds, &linked, &one).await?;
         let at = (self.clock(), acts_at);
         let may = self
             .store
@@ -534,7 +558,7 @@ impl Orchard {
         one: &RolloutView,
         names: Option<Option<Vec<String>>>,
     ) -> Reply<()> {
-        let says = Says::of(kinds, linked, one);
+        let says = self.says(kinds, linked, one).await?;
         let looked = EndLooked {
             names: names.as_ref().map(Option::as_deref),
             ..says.looked()
@@ -633,7 +657,7 @@ impl Orchard {
         let kinds = self.all_kinds().await?;
         let mut linked = self.store.artifacts(SPACE).await?;
         let (mut fresh, mut names) = (None, None);
-        let before = Says::of(&kinds, &linked, &one);
+        let before = self.says(&kinds, &linked, &one).await?;
         let to_read: Vec<_> = (linked.iter())
             .filter(|there| match new.does {
                 EndDoes::Delete => there.id == one.flag || before.places.contains(&there.id),
@@ -679,7 +703,7 @@ impl Orchard {
         // The owner can take the yes to its kind back in between.
         let kinds = self.all_kinds().await?;
         linked = self.store.artifacts(SPACE).await?;
-        let says = Says::of(&kinds, &linked, &one);
+        let says = self.says(&kinds, &linked, &one).await?;
         let there = linked.iter().find(|there| there.id == one.flag);
         let there = there.ok_or_else(|| nothing_here("artifact"))?;
         let known = kinds.named(&there.kind);
@@ -851,17 +875,66 @@ mod tests {
         for next in [
             Next::Stands(Why::OtherTask(0)),
             Next::Asks(Ask::OtherTask(0)),
+            Next::Asks(Ask::LinkedTask(0)),
         ] {
             let mut both = end(next);
             both.others = vec!["Book on the phone".into()];
             let page = shown(&flag("menu"), &says(), both);
-            assert!(
-                page.now
-                    .contains("The task “Book on the phone” has this flag as well")
-            );
+            assert!(page.now.starts_with("The task “Book on the phone” "));
             assert_eq!(page.can, [EndDoes::Keep]);
             assert!(page.delete.is_none());
         }
+    }
+
+    #[test]
+    fn only_the_places_of_tasks_that_take_it_out_are_read() {
+        let at = |id: &str, task: &str| ArtifactView {
+            id: id.into(),
+            kind: "acme/deployment".into(),
+            theirs: id.into(),
+            title: id.into(),
+            link: None,
+            acts_as: None,
+            reading: 1,
+            version: String::new(),
+            fields: BTreeMap::new(),
+            more: false,
+            data: String::new(),
+            digest: String::new(),
+            changed_at: 0,
+            read_at: None,
+            asked_at: None,
+            not_before: None,
+            gone: false,
+            why: None,
+            why_since: None,
+            began_again: None,
+            unseen: 0,
+            place: orchard_core::effective::Where::default(),
+            contains: None,
+            asks: 0,
+            links: vec![store::LinkView {
+                id: format!("l-{id}"),
+                artifact: id.into(),
+                task: task.into(),
+                role: String::new(),
+                wants: vec![],
+                phase: None,
+                by: store::LinkedBy::Owner,
+                confirmed: true,
+                number: 1,
+                at: 0,
+                made_by: None,
+            }],
+        };
+        let all = [
+            at("a", "t1"),
+            at("b", "t2"),
+            at("c", "t3"),
+            at("ticket", "t1"),
+        ];
+        let read = places(&all, |there| there.id != "ticket", "t1", &["t2".into()]);
+        assert_eq!(read, ["a", "b"]);
     }
 
     #[test]

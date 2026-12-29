@@ -712,7 +712,7 @@ fn is_out_of_the_code(shop: &Shop, host: &Orchard, task: &str) -> String {
     assert_eq!(waits["state"], "done", "{waits}");
     assert_ne!(host.task(task)["stage"], "done", "its flag is still there");
     assert_eq!(waits_for_owner(host), [""; 0]);
-    shop.passes(EVERY_DAY, 0.01);
+    shop.waits(EVERY_DAY);
     let asks = until_end(host, task, "Shall an agent take the flag out of the code?");
     assert_eq!(waits_for_owner(host).len(), 1);
     let (path, body) = end_tap(&asks, "take_out");
@@ -810,83 +810,65 @@ fn a_flag_that_everyone_has_goes_out_of_the_code_and_the_owner_deletes_it() {
     host.stop();
 }
 
-/// The owner tapped, and the release is taken back in the moment before the program would run.
+/// What happens between the tap of the owner and the end of the program, one after the other: the release is
+/// taken back right before it would run, and Orchard dies before it and after it. One tap deletes the flag
+/// once or not at all, and nobody has to guess which.
 #[test]
-fn a_release_taken_back_after_the_tap_still_stops_what_deletes_a_flag() {
+fn what_comes_between_a_tap_and_its_program_deletes_a_flag_once_or_not_at_all() {
     let shop = Shop::new();
-    let (at, hold) = Hold::at(&shop.place, "a flag is deleted");
-    let program = own(env!("CARGO_BIN_EXE_orchard"));
-    let host = Orchard::start_with(&program, &shop.place, &[OFTEN, ("ORCHARD_HOLD_AT", &at)]);
+    let host = shop.host();
     let task = shop.task(&host);
     shop.link_all(&host, &task);
     approve(&host, &task);
     let commit = is_out_of_the_code(&shop, &host, &task);
     shop.runs(&[&commit]);
-    let asks = until_end(&host, &task, "Delete it?");
-    let (path, body) = end_tap(&asks, "delete");
+    until_end(&host, &task, "Delete it?");
+    host.stop();
+    let program = own(env!("CARGO_BIN_EXE_orchard"));
+
+    let (at, hold) = Hold::at(&shop.place, "a flag is deleted");
+    let held = Orchard::start_with(&program, &shop.place, &[OFTEN, ("ORCHARD_HOLD_AT", &at)]);
+    let (path, body) = end_tap(&until_end(&held, &task, "Delete it?"), "delete");
     hold.on();
     std::thread::scope(|scope| {
-        let taps = scope.spawn(|| host.try_tap(&path, &body));
+        let taps = scope.spawn(|| held.try_tap(&path, &body));
         hold.until_there();
         shop.runs(&[]);
-        until_seen(&host, &task, |one| {
+        until_seen(&held, &task, |one| {
             one["end"]["places"][0]["is"] == "taken_back"
         });
         hold.go_on();
         taps.join().unwrap();
     });
-    until_end(&host, &task, "somebody took it back there");
+    until_end(&held, &task, "somebody took it back there");
     assert!(has_flag(&shop), "its program did not run");
     assert_eq!(ends(&shop), ["end refused owner"]);
-
-    // Nothing of it is left behind: once it runs again, another tap deletes the flag.
     shop.runs(&[&commit]);
-    let asks = until_end(&host, &task, "Delete it?");
-    let (path, body) = end_tap(&asks, "delete");
-    host.tap(&path, &body);
-    assert!(!has_flag(&shop));
-    until_done(&host, &task);
-    host.stop();
-}
+    until_end(&held, &task, "Delete it?");
+    held.stop();
 
-/// Wherever Orchard dies, one tap deletes the flag once or not at all, and nobody has to guess which.
-#[test]
-fn a_stop_at_any_point_deletes_a_flag_once() {
-    for point in ["a flag is deleted", "a kind did it"] {
-        let shop = Shop::new();
-        let host = shop.host();
-        let task = shop.task(&host);
-        shop.link_all(&host, &task);
-        approve(&host, &task);
-        let commit = is_out_of_the_code(&shop, &host, &task);
-        shop.runs(&[&commit]);
-        until_end(&host, &task, "Delete it?");
-        host.stop();
-
-        let dying = Orchard::start_with(
-            Path::new(env!("CARGO_BIN_EXE_orchard")),
-            &shop.place,
-            &[OFTEN, ("ORCHARD_DIE_AT", point)],
-        );
-        let asks = until_end(&dying, &task, "Delete it?");
-        let (path, body) = end_tap(&asks, "delete");
+    let dies = |point| {
+        let dying = Orchard::start_with(&program, &shop.place, &[OFTEN, ("ORCHARD_DIE_AT", point)]);
+        let (path, body) = end_tap(&until_end(&dying, &task, "Delete it?"), "delete");
         assert!(dying.try_tap(&path, &body).is_none(), "{point}: it died");
         dying.died();
-        let happened = point == "a kind did it";
-        assert_eq!(has_flag(&shop), !happened, "{point}");
+    };
+    dies("a flag is deleted");
+    assert!(has_flag(&shop));
+    let host = shop.host();
+    // It looks first, and asks again once a source would show it.
+    shop.passes(10 * MINUTE, 0.01);
+    until_end(&host, &task, "Delete it?");
+    assert!(has_flag(&shop));
+    assert_eq!(ends(&shop).len(), 2, "nothing was tried again");
+    assert_eq!(waits_for_owner(&host).len(), 1);
+    host.stop();
 
-        let host = shop.host();
-        if happened {
-            until_done(&host, &task);
-            assert_eq!(ends(&shop), ["end did owner"], "{point}");
-        } else {
-            // It looks first, and asks again once a source would show it.
-            shop.passes(10 * MINUTE, 0.01);
-            until_end(&host, &task, "Delete it?");
-            assert!(has_flag(&shop));
-            assert_eq!(ends(&shop).len(), 1, "nothing was tried again");
-            assert_eq!(waits_for_owner(&host).len(), 1);
-        }
-        host.stop();
-    }
+    dies("a kind did it");
+    assert!(!has_flag(&shop));
+    let host = shop.host();
+    until_done(&host, &task);
+    let ends = ends(&shop);
+    assert_eq!((ends.len(), &*ends[2]), (3, "end did owner"), "{ends:?}");
+    host.stop();
 }

@@ -688,6 +688,8 @@ CREATE TABLE IF NOT EXISTS flag_ends (
     ran TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(ran)),
     -- The owner said that it runs, because no place can say so.
     is_live INTEGER NOT NULL DEFAULT 0 CHECK (is_live IN (0, 1)),
+    -- By the last look no code asks for the flag any more, so who gets it says nothing now.
+    is_out INTEGER NOT NULL DEFAULT 0 CHECK (is_out IN (0, 1)),
     -- The files that still have its name. NULL if nobody could look.
     names TEXT CHECK (json_valid(names)),
     -- What the page showed the last time. A tap has to bring back exactly this.

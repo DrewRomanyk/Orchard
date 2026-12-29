@@ -157,6 +157,8 @@ struct State {
     /// The accepted result of the change that takes it out, once that is merged.
     result: Option<String>,
     since: Option<i64>,
+    /// No code asks for the flag any more.
+    is_out: bool,
 }
 
 /// What an approval owes for this flag. An end that an earlier design of the task had for the same flag
@@ -240,9 +242,9 @@ pub(crate) async fn of_tasks(
     tx: &mut SqliteConnection,
     space: &str,
 ) -> Result<Vec<(String, Ends)>> {
-    type Line = (String, Option<String>, Option<String>, Option<String>);
+    type Line = (String, Option<String>, bool, Option<String>, Option<String>);
     let rows: Vec<Line> = sqlx::query_as(
-        "SELECT r.task, e.over, e.was, e.result FROM flag_ends e
+        "SELECT r.task, e.over, e.is_out, e.was, e.result FROM flag_ends e
         JOIN rollouts r ON r.space=e.space AND r.id=e.rollout
         WHERE e.space=? AND (r.ended IS NULL OR r.ended='done') AND e.over IS NOT 'replaced'
         ORDER BY r.task, e.begun, r.rowid",
@@ -251,11 +253,11 @@ pub(crate) async fn of_tasks(
     .fetch_all(tx)
     .await?;
     let mut all: Vec<(String, Ends)> = vec![];
-    for (task, over, was, result) in rows {
+    for (task, over, is_out, was, result) in rows {
         if all.last().is_none_or(|(last, _)| *last != task) {
             let ends = Ends {
                 clean_up: Owes::Over,
-                gone: true,
+                out: true,
                 was: None,
             };
             all.push((task, ends));
@@ -264,7 +266,7 @@ pub(crate) async fn of_tasks(
         if over.is_none() {
             ends.clean_up = Owes::Owed;
         }
-        ends.gone &= over.as_deref() == Some("gone");
+        ends.out &= is_out;
         // The newest one that was begun comes last.
         ends.was = was.map(|was| (was, result)).or(ends.was.take());
     }
@@ -384,10 +386,18 @@ async fn places(
 /// A task that has the same flag, by its newest right to it. Of one that was dropped while nobody had the
 /// flag, its code asks for something that is off for everyone.
 struct OtherTask {
+    /// Or the link, if that is all there is.
     rollout: String,
     title: String,
     is: Other,
 }
+
+/// The newest right of each task to a flag that is not over there.
+const WITH_FLAG: &str = "FROM rollouts r JOIN tasks t ON t.space=r.space AND t.id=r.task
+    LEFT JOIN flag_ends e ON e.space=r.space AND e.rollout=r.id
+    WHERE r.space=?1 AND r.artifact=?2 AND r.ended IS NOT 'over' AND e.over IS NOT 'gone'
+        AND r.rowid=(SELECT max(n.rowid) FROM rollouts n
+            WHERE n.space=r.space AND n.artifact=r.artifact AND n.task=r.task)";
 
 async fn others(
     tx: &mut SqliteConnection,
@@ -395,18 +405,14 @@ async fn others(
     (task, flag): (&str, &str),
     looked: &EndLooked<'_>,
 ) -> Result<Vec<OtherTask>> {
-    let rows = sqlx::query(
-        "SELECT r.id, t.title, r.ended IS NULL AS opens, e.over, e.rollout IS NOT NULL AS has_end,
+    let rows = sqlx::query(&format!(
+        "SELECT r.id, t.title, r.ended IS NULL AS opens, e.over IS NOT NULL AS kept,
+            e.rollout IS NOT NULL AND coalesce(r.ended,'done')='done' AS has_end,
             EXISTS (SELECT 1 FROM drops d WHERE d.space=r.space AND d.task=r.task
                 AND d.taken_up IS NULL) OR EXISTS (SELECT 1 FROM archived_projects j
                 WHERE j.space=t.space AND j.project=t.project) AS is_away
-        FROM rollouts r JOIN tasks t ON t.space=r.space AND t.id=r.task
-        LEFT JOIN flag_ends e ON e.space=r.space AND e.rollout=r.id
-        WHERE r.space=?1 AND r.artifact=?2 AND r.task<>?3 AND r.ended IS NOT 'over'
-            AND e.over IS NOT 'gone' AND r.rowid=(SELECT max(n.rowid) FROM rollouts n
-                WHERE n.space=r.space AND n.artifact=r.artifact AND n.task=r.task)
-        ORDER BY r.rowid",
-    )
+        {WITH_FLAG} AND r.task<>?3 ORDER BY r.rowid"
+    ))
     .bind(space)
     .bind(flag)
     .bind(task)
@@ -415,12 +421,12 @@ async fn others(
     let mut all = vec![];
     for one in rows {
         let rollout: String = one.try_get("id")?;
-        let kept = one.try_get::<Option<&str>, _>("over")?.is_some();
-        let has_end = one.try_get("has_end")? && !kept;
+        let has_end: bool = one.try_get("has_end")?;
+        // Also where the owner kept the flag after its code was gone.
         if has_end && is_out(tx, space, &rollout, looked).await? {
             continue;
         }
-        let goes = one.try_get("opens")? || has_end;
+        let goes = one.try_get("opens")? || has_end && !one.try_get::<bool, _>("kept")?;
         all.push(OtherTask {
             rollout,
             title: one.try_get("title")?,
@@ -430,6 +436,25 @@ async fn others(
             },
         });
     }
+    // Its design can still ask for a schedule, or its code asks for the flag without one.
+    let linked: Vec<(String, String)> = sqlx::query_as(
+        "SELECT l.id, t.title FROM artifact_links l JOIN tasks t ON t.space=l.space AND t.id=l.task
+        WHERE l.space=?1 AND l.artifact=?2 AND l.task<>?3 AND l.ended IS NULL AND l.confirmed=1
+        AND NOT EXISTS (SELECT 1 FROM rollouts r WHERE r.space=l.space AND r.artifact=l.artifact
+            AND r.task=l.task AND (r.ended IS NOT 'over' OR EXISTS (SELECT 1 FROM drops d
+                WHERE d.space=r.space AND d.task=r.task AND d.taken_up IS NULL)))
+        ORDER BY l.at, l.id",
+    )
+    .bind(space)
+    .bind(flag)
+    .bind(task)
+    .fetch_all(tx)
+    .await?;
+    all.extend(linked.into_iter().map(|(rollout, title)| OtherTask {
+        rollout,
+        title,
+        is: Other::Linked,
+    }));
     Ok(all)
 }
 
@@ -518,6 +543,7 @@ fn word(next: Next) -> &'static str {
             Ask::TurnedBack(_) => "turned_back",
             Ask::IsLive => "is_live",
             Ask::OtherTask(_) => "other_task",
+            Ask::LinkedTask(_) => "linked_task",
             Ask::Delete => "delete",
             Ask::DeleteThere => "delete_there",
         },
@@ -656,6 +682,11 @@ async fn state(
     .fetch_one(&mut *tx)
     .await?;
     let runs: Vec<_> = places.iter().map(|place| place.runs).collect();
+    let said: bool = row.try_get("is_live")?;
+    let runs_everywhere = match runs.is_empty() {
+        true => said,
+        false => runs.iter().all(|runs| *runs == Runs::Yes),
+    };
     let uses: Vec<_> = others.iter().map(|other| other.is).collect();
     // The place that the design names counts only while the task has it. Nothing else can stand in.
     let mut linked = vec![&*flag_id];
@@ -670,7 +701,7 @@ async fn state(
         newer_design,
         code,
         places: &runs,
-        said: row.try_get("is_live")?,
+        said,
         reads,
         others: &uses,
         can: match (opened_here, looked.deletes) {
@@ -737,6 +768,7 @@ async fn state(
         },
         result,
         since,
+        is_out: code == Code::Merged && runs_everywhere,
     })
 }
 
@@ -758,9 +790,10 @@ async fn keep(tx: &mut SqliteConnection, row: &SqliteRow, state: &State, now: i6
     let over = (state.next == Next::Over).then_some("gone");
     let kept = sqlx::query(
         "UPDATE flag_ends SET since=?3, merged=?4, result=?5, ran=?6, names=?7, shown=?8, over=?9,
-            over_at=iif(?9 IS NULL,NULL,?10)
+            over_at=iif(?9 IS NULL,NULL,?10), is_out=?11
         WHERE space=?1 AND rollout=?2 AND (since IS NOT ?3 OR merged IS NOT ?4 OR result IS NOT ?5
-            OR ran<>?6 OR names IS NOT ?7 OR shown<>?8 OR over IS NOT ?9)",
+            OR ran<>?6 OR names IS NOT ?7 OR shown<>?8 OR over IS NOT ?9
+            OR is_out<>?11)",
     )
     .bind(space)
     .bind(rollout)
@@ -772,6 +805,7 @@ async fn keep(tx: &mut SqliteConnection, row: &SqliteRow, state: &State, now: i6
     .bind(&state.view.shown)
     .bind(over)
     .bind(now)
+    .bind(state.is_out)
     .execute(&mut *tx)
     .await?;
     // The flag of an ended rollout is still read for whoever waits for everyone to have it.
@@ -794,7 +828,7 @@ async fn keep(tx: &mut SqliteConnection, row: &SqliteRow, state: &State, now: i6
         .execute(&mut *tx)
         .await?;
     }
-    if over.is_some() {
+    if over.is_some() || state.is_out != row.try_get::<bool, _>("is_out")? {
         settle(tx, space, &[&state.task], New::default()).await?;
     }
     Ok(kept.rows_affected() > 0)
@@ -848,6 +882,18 @@ impl Store {
             may_keep: false,
             shown: String::new(),
         }))
+    }
+
+    /// The tasks that take this flag out of their code or did so, if anybody still has to know whether
+    /// that runs. The Host looks at the places of these, also of one that lost its link to the flag.
+    pub async fn who_takes_out(&self, space: &str, flag: &str) -> Result<Vec<String>> {
+        sqlx::query_scalar(&format!(
+            "SELECT r.task {WITH_FLAG} AND e.rollout IS NOT NULL ORDER BY r.rowid"
+        ))
+        .bind(space)
+        .bind(flag)
+        .fetch_all(&self.0)
+        .await
     }
 
     /// The rollouts whose flags still have to go, the oldest first, with the project of each.

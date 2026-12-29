@@ -28,8 +28,8 @@ use orchard_core::{
 use orchard_store::{
     About, ActionEnd, ActionState, ActionWords, Allowed, Approve, AtPlace, ByRule, DeleteNow,
     EndLooked, EndTap, EndView, FlagMove, FlagOver, Kept, Looked, MayMove, NewDelete, NewLink,
-    NewPhase, NewTask, NotNow, OfKind, ReadsIn, Refusal, Seen, SeenArchiving, Store, Tap, Tapped,
-    ToActFor, Way,
+    NewPhase, NewTask, NotNow, OfKind, ReadsIn, Refusal, Seen, SeenArchiving, SendingState, Stood,
+    Store, Tap, Tapped, ToActFor, Way,
 };
 use outside::link;
 use sqlx::Result;
@@ -248,6 +248,12 @@ impl Shop {
 
     /// This result is merged as a new commit.
     async fn sent(&self, result: &str) -> Result<String> {
+        let commit = self.records(result).await?;
+        self.desk.merged(&self.task, true).await?;
+        Ok(commit)
+    }
+
+    async fn records(&self, result: &str) -> Result<String> {
         let commit = format!("c{}", MERGES.fetch_add(1, Ordering::Relaxed));
         let raw = &self.desk.raw;
         sqlx::query("UPDATE sendings SET later=? WHERE later IS NULL")
@@ -266,8 +272,48 @@ impl Shop {
         .bind(result)
         .execute(raw)
         .await?;
-        self.desk.merged(&self.task, true).await?;
         Ok(commit)
+    }
+
+    /// A pull request with this result is open, and its source has not said yet that it was merged.
+    async fn opened(&self, result: &str) -> Result<String> {
+        let id = self.records(result).await?;
+        sqlx::query(
+            "UPDATE sendings SET stood='open', as_sent=1, merged_as=NULL, merge=NULL WHERE id=?",
+        )
+        .bind(&id)
+        .execute(&self.desk.raw)
+        .await?;
+        Ok(id)
+    }
+
+    /// The pull requests that Orchard still asks about.
+    async fn asks_about(&self) -> Result<usize> {
+        let all = (self.desk.store).open_sendings("home", &self.desk.project);
+        Ok(all.await?.len())
+    }
+
+    /// The owner takes the flag from this task.
+    async fn unlinks(&self, task: &str) -> Result<()> {
+        let link =
+            "SELECT id, number FROM artifact_links WHERE task=? AND artifact=? AND ended IS NULL";
+        let (id, number): (String, i64) = sqlx::query_as(link)
+            .bind(task)
+            .bind(&self.flags["menu"].id)
+            .fetch_one(&self.desk.raw)
+            .await?;
+        done(
+            (self.desk.store)
+                .unlink(tap(), &id, number, self.now)
+                .await?,
+        );
+        Ok(())
+    }
+
+    /// The tasks whose places the Host asks before anybody deletes this flag.
+    async fn asked(&self) -> Result<Vec<String>> {
+        let flag = &self.flags["menu"].id;
+        self.desk.store.who_takes_out("home", flag).await
     }
 
     /// This place says it of this commit from now on.
@@ -772,12 +818,38 @@ async fn whoever_waited_for_the_change_does_not_wait_again() -> Result<()> {
     let commit = shop.sent(&taken_out).await?;
     assert_eq!(needs(&shop).await?, before, "merged as another commit");
     assert_eq!(met(&shop).await?, reached, "after its merge");
+    // Somebody turns the flag off at its source. That takes nothing away once no code asks for it.
+    shop.flags.get_mut("menu").unwrap().share = 0.0;
+    shop.ticks().await?;
+    let not_yet = orchard_core::point::Reading::NotYet;
+    assert_eq!(met(&shop).await?, not_yet, "the old code still runs");
     shop.runs("production", &commit, Contains::Yes).await?;
+    shop.ticks().await?;
+    assert_eq!(met(&shop).await?, reached, "it runs without the flag");
     let begun = shop.begins("menu").await?;
     shop.deletes("menu", &begun).await?;
     shop.ended(&begun.action, ActionState::Did).await?;
     shop.ticks().await?;
     assert_eq!(met(&shop).await?, reached, "after the flag is gone");
+    assert!(shop.is_done().await?);
+    Ok(())
+}
+
+/// Its owner turns the flag off first, and leaves it there or deletes it. Both end the task.
+#[tokio::test]
+async fn a_flag_that_is_off_and_that_no_code_reads_ends_its_task_as_well() -> Result<()> {
+    for wants in ["keep Its history is needed", "delete"] {
+        let mut shop = Shop::everyone_has(MENU).await?;
+        shop.is_ready("menu").await?;
+        shop.flags.get_mut("menu").unwrap().share = 0.0;
+        shop.ticks().await?;
+        if let Some(begun) = done(shop.tapped("menu", wants).await?) {
+            shop.deletes("menu", &begun).await?;
+            shop.ended(&begun.action, ActionState::Did).await?;
+        }
+        shop.ticks().await?;
+        assert!(shop.is_done().await?, "{wants}");
+    }
     Ok(())
 }
 
@@ -1242,16 +1314,29 @@ async fn a_merge_that_nobody_saw_is_live_when_the_owner_says_so() -> Result<()> 
     let mut shop = Shop::everyone_has(MENU).await?;
     shop.later(14 * DAY).await?;
     done(shop.tapped("menu", "take out").await?);
-    shop.desk.accept_all(&shop.task).await?;
+    let result = shop.desk.accept_all(&shop.task).await?;
+    let sent = shop.opened(&result).await?;
+    assert_eq!(shop.asks_about().await?, 1, "it is open");
     let merged = shop.desk.say(&shop.task, Point::Merged, true).await?;
     done(merged.unwrap());
     assert_eq!(shop.says("menu").await?, Next::Asks(Ask::IsLive));
     refused(&shop.tapped("menu", "delete").await?, "nobody said it");
     done(shop.tapped("menu", "is live").await?);
     assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
-    // Its source says later as which commit. From then on its place is asked, whatever somebody said.
-    let result = shop.desk.result(&shop.task).await?.unwrap();
-    let commit = shop.sent(&result).await?;
+    // Orchard goes on asking as which commit. Once its source says that, its place is asked, whatever
+    // somebody said.
+    assert_eq!(shop.asks_about().await?, 1, "nobody knows the commit yet");
+    let commit = "c".repeat(40);
+    let is_merged = SendingState::Opened {
+        number: 1,
+        as_sent: true,
+        draft: false,
+        stood: Stood::Merged,
+        merged_as: Some(commit.clone()),
+        by_us: true,
+    };
+    shop.desk.store.stands("home", &sent, &is_merged).await?;
+    assert_eq!(shop.asks_about().await?, 0, "there is nothing left to ask");
     let unknown = Next::Stands(Why::CannotTellLive(0));
     assert_eq!(shop.says("menu").await?, unknown);
     shop.runs("production", &commit, Contains::No).await?;
@@ -1418,6 +1503,58 @@ async fn a_flag_that_is_kept_for_another_task_is_not_deleted_here() -> Result<()
     assert_eq!(shop.tries().await?, 0);
     done(shop.tapped("menu", "keep The other task has it").await?);
     assert!(shop.is_done().await?);
+    Ok(())
+}
+
+/// The owner kept it for a task whose code does not ask for it any more.
+#[tokio::test]
+async fn a_flag_that_was_kept_after_its_code_was_gone_holds_nobody_back() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.is_ready("menu").await?;
+    let first = shop.another_task().await?;
+    shop.merges().await?;
+    shop.everyone_has_it_already().await?;
+    let commit = shop.is_taken_out("menu").await?;
+    shop.runs("production", &commit, Contains::Yes).await?;
+    // Everyone had it already, so Orchard never opened it for this task.
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::DeleteThere));
+    done(shop.tapped("menu", "keep Somebody else has it").await?);
+    let second = shop.turns_to(first);
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+    shop.runs("production", &commit, Contains::No).await?;
+    let stays = Next::Asks(Ask::OtherTask(0));
+    assert_eq!(shop.says("menu").await?, stays, "somebody took it back");
+    shop.runs("production", &commit, Contains::Yes).await?;
+
+    // Its places are asked also after it lost its link to the flag, or a tap could never delete it.
+    shop.unlinks(&second.0).await?;
+    let both = [shop.task.clone(), second.0];
+    assert_eq!(shop.asked().await?, both);
+    let begun = shop.begins("menu").await?;
+    shop.deletes("menu", &begun).await?;
+    shop.ended(&begun.action, ActionState::Did).await?;
+    shop.ticks().await?;
+    assert_eq!(shop.over("menu").await?, Some(FlagOver::Gone));
+    // What is over there is asked no more.
+    assert_eq!(shop.asked().await?, both[1..]);
+    Ok(())
+}
+
+/// No design that was approved says a word about the flag there, and its code can still ask for it.
+#[tokio::test]
+async fn a_flag_that_is_only_linked_to_another_task_is_not_deleted() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.is_ready("menu").await?;
+    let shown = shop.view("menu").await?.shown;
+    let other = new_task(&shop.desk, "# The next menu").await?;
+    in_task(&shop.desk, "menu", &other).await?;
+    let tapped = shop.taps(tap(), ("menu", &shown), "delete").await?;
+    refused(&tapped, "another task has it now");
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::LinkedTask(0)));
+    refused(&shop.tapped("menu", "delete").await?, "it may need it");
+    assert_eq!(shop.tries().await?, 0);
+    shop.unlinks(&other).await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
     Ok(())
 }
 

@@ -108,6 +108,40 @@ fn a_kind_that_the_contract_refuses_does_not_load() {
     assert!(tried > 10);
 }
 
+/// What deletes it for good stands beside the actions, so nobody who names an action can reach it.
+#[test]
+fn the_way_to_delete_it_is_no_action_and_no_action_can_take_its_name() {
+    let folder = example();
+    change(&folder, "kind.json", |kind| {
+        kind["share"] = json!({"field": "percent", "set": {"action": "set_percent", "input": "percent"},
+            "off": {"when": [{"field": "percent", "atMost": 0}], "action": "set_percent",
+                "input": {"percent": 0}}});
+        kind["ends"] = json!({"title": "Delete it", "says": "Takes it away.",
+            "changes": "It is gone.", "protects": "Nothing."});
+    });
+    let kind = Kind::load(folder.path()).unwrap();
+    assert!(kind.ends.is_some());
+    assert!(kind.action("end").is_none(), "only the owner's tap has it");
+    assert!(kind.actions.iter().all(|one| one.name != "end"));
+
+    change(&folder, "kind.json", |kind| {
+        let mut other = kind["actions"][0].clone();
+        other["name"] = "end".into();
+        kind["actions"].as_array_mut().unwrap().push(other);
+    });
+    let refused = Kind::load(folder.path()).unwrap_err();
+    assert!(
+        refused
+            .why
+            .contains("cannot have an action with the name end")
+    );
+    // Without a way to delete it that name is one like any other.
+    change(&folder, "kind.json", |kind| {
+        kind.as_object_mut().unwrap().remove("ends");
+    });
+    assert!(Kind::load(folder.path()).unwrap().action("end").is_some());
+}
+
 fn values(all: Value) -> Values {
     let all = all.as_object().unwrap().iter();
     all.map(|(name, value)| (name.clone(), value_of(value).unwrap()))

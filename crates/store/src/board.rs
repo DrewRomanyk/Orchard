@@ -361,13 +361,15 @@ impl Known {
         let words = self.heard.iter().map(|heard| {
             let word = heard.word();
             // Nobody asks about these any more: that work gave way to the change that takes the flag
-            // out, and the flag itself is gone.
-            let rests = Some(word.result) == was
-                && word.reached
-                && (word.point == Point::Merged || self.ends.gone);
+            // out. Once no code asks for the flag, everyone has the new way, also if somebody turned it
+            // off at its source since.
+            let is_before = Some(word.result) == was;
+            let has_way = is_before && word.point != Point::Merged && self.ends.out;
+            let rests = is_before && word.point == Point::Merged && word.reached;
             Word {
                 old: Some(heard.view.read_at) < self.flag_at,
-                fresh: word.fresh || rests,
+                reached: word.reached || has_way,
+                fresh: word.fresh || rests || has_way,
                 ..word
             }
         });
@@ -409,8 +411,8 @@ impl Known {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ends {
     pub clean_up: point::CleanUp,
-    /// Every one of them is gone at its source.
-    pub gone: bool,
+    /// No code asks for any of them any more.
+    pub out: bool,
     /// The result that was accepted before the newest change that takes one out, and the result of that
     /// change once it is merged.
     pub was: Option<(String, Option<String>)>,

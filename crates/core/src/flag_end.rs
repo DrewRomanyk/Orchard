@@ -69,6 +69,8 @@ pub enum Other {
     Goes,
     /// Nothing there takes it out, such as after the owner kept it.
     Stays,
+    /// It is only linked there, and no approved design says what becomes of it.
+    Linked,
 }
 
 /// Whether the owner can delete it here.
@@ -157,6 +159,8 @@ pub enum Ask {
     IsLive,
     /// Whether to keep it for this one among the other tasks, where nothing takes it out.
     OtherTask(usize),
+    /// Whether this one among the other tasks needs it at all.
+    LinkedTask(usize),
     Delete,
     /// Only at its source can this be done.
     DeleteThere,
@@ -234,6 +238,9 @@ pub fn next(given: &Now<'_>) -> Next {
     }
     if let Some(at) = other(Other::Stays) {
         return Asks(Ask::OtherTask(at));
+    }
+    if let Some(at) = other(Other::Linked) {
+        return Asks(Ask::LinkedTask(at));
     }
     match given.reads {
         Reads::Times(times) if times > 0.0 => return Stands(Why::StillRead(times)),
@@ -494,8 +501,10 @@ mod tests {
         let goes = Next::Stands(Why::OtherTask(1));
         assert_eq!(with(&[Other::Stays, Other::Goes]), goes);
         let stays = Next::Asks(Ask::OtherTask(0));
-        assert_eq!(with(&[Other::Stays]), stays);
-        for next in [goes, stays] {
+        assert_eq!(with(&[Other::Stays, Other::Linked]), stays);
+        let linked = Next::Asks(Ask::LinkedTask(0));
+        assert_eq!(with(&[Other::Linked]), linked);
+        for next in [goes, stays, linked] {
             assert!(next.may_keep(Code::Merged));
             assert!(!next.is_wrong());
         }

@@ -41,7 +41,7 @@ clean up: 14 days after everyone has it
 |---|---|
 | **Out of the code** | Everyone had the flag for all of these days, and has it now. No agent works on the task, and no newer design waits for a yes. Then the owner lets an agent take it out: a change like any other, with its checks, its review and the owner's yes. |
 | **Live** | That change is merged, and it runs in every place of the task whose kind [can tell what it contains](../artifact/README.md#whether-it-contains-a-change). A place that cannot tell holds it. Without such a place the owner says it once for this change. |
-| **Delete the flag** | All of that. Orchard opened the flag itself, its kind [has a way to delete one](../artifact/README.md#deleting-one-for-good), and where that kind says how often the flag is `reads`, that is 0. No other task has the flag in code that can still ask for it. Each time the owner taps for exactly this flag. |
+| **Delete the flag** | All of that. Orchard opened the flag itself, its kind [has a way to delete one](../artifact/README.md#deleting-one-for-good), and where that kind says how often the flag is `reads`, that is 0. No other task has the flag in code that can still ask for it, or is linked to the flag without an approved schedule. Each time the owner taps for exactly this flag. |
 
 A task with such a flag is done when the flag is gone, or when the owner keeps it with a reason. With `stays, because …` it is done once everyone has it. [Decision 020](../../docs/decisions/020-rollout.md#the-end-of-a-flag) says what holds it up.
 
