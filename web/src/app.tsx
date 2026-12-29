@@ -89,7 +89,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
         {wide
           // Not sticky: the browser would scroll the page for what has the focus in there.
           ? <div data-frame="" className="fixed inset-y-0 left-0 w-(--side) border-r border-border">{folded ? <Rail {...frame} onFold={fold} /> : <Sidebar {...frame} folds={folds} onFold={fold} />}</div>
-          : <TopBar place={place} steps={steps} searching={searching} needs={work.needs} target={target} onSearch={search}><MenuArea><Sidebar {...frame} folds={folds} /></MenuArea></TopBar>}
+          : <TopBar place={place} steps={steps} searching={searching} needs={work.needs} target={target} onSearch={search}><MenuArea near="drawer"><Sidebar {...frame} folds={folds} /></MenuArea></TopBar>}
         {/* As high as the window at least. A page that fills it takes with `grow` whatever is left below what stands above it. */}
         <div inert={full} className={`stage col-start-2 flex flex-col ${full ? "invisible" : ""}`}>
           {(wide || !panel) && <Where steps={steps} up={!wide} comes={wayComes(path, work)} />}

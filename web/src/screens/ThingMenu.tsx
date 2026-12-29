@@ -8,8 +8,9 @@ import { afterMenu } from "../frame/SidePanel.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { inOneLine, ofArtifact } from "../ui/chips.ts";
-import { closed, isField } from "../ui/focus.ts";
-import { href, opensElsewhere, withPanel } from "../ui/route.ts";
+import { closed } from "../ui/focus.ts";
+import { Place } from "../ui/parts.tsx";
+import { href, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { readOf } from "../ui/tabs.ts";
 import { useRead, useSay } from "../ui/use.ts";
 import { ArchiveArea, useArchiving } from "./Archived.tsx";
@@ -22,7 +23,7 @@ import { AT_WORK, Until, usePutAway } from "./Threads.tsx";
 // by the same function and with the same question.
 
 /** What it is about, what had the tap or the key, and where it stands. */
-interface At { n: number; about: string; from: HTMLElement; place: DOMRect }
+interface At { n: number; about: string; from: HTMLElement; place: DOMRect; page: string }
 
 /** The owner selected some of this, and wants to copy it. */
 const isSelected = (one: Element): boolean => {
@@ -38,17 +39,20 @@ function touched(button: HTMLElement): DOMRect {
 
 /**
  * Opens the menu for whatever in it says with `menuOf` what it is about. Everywhere else, in a field and on selected text the
- * browser's own one stays. A drawer needs an area of its own, or a tap on the menu would be one beside the drawer.
+ * browser's own one stays. A drawer needs an area of its own, with `near` for what
+ * is refused there, because it hides what stands on the page.
  */
-export function MenuArea({ children }: { children: ReactNode }) {
+export function MenuArea({ near, children }: { near?: string; children: ReactNode }) {
+  // Whoever goes to another page leaves the menu too, and whatever a tap in it still waits for.
+  const page = withPanel(usePlace().hash);
   const [at, stand] = useState<At>();
   const [open, setOpen] = useState(false);
   const show = (event: MouseEvent | KeyboardEvent, from: HTMLElement, about: string, place: DOMRect) => {
     event.preventDefault();
-    stand((was) => ({ n: (was?.n ?? 0) + 1, about, from, place }));
+    stand((was) => ({ n: (was?.n ?? 0) + 1, about, from, place, page }));
     setOpen(true);
   };
-  const find = (target: EventTarget | null) => (target instanceof Element && !isField(target) ? target.closest<HTMLElement>("[data-menu]") : null);
+  const find = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>("[data-menu]") : null);
   return (
     <div className="contents"
       onContextMenu={(event) => {
@@ -68,12 +72,13 @@ export function MenuArea({ children }: { children: ReactNode }) {
         if (from && !event.defaultPrevented) show(event, from, from.dataset["more"]!, touched(from));
       }}>
       {children}
-      {at && <Of key={at.n} at={at} open={open} setOpen={setOpen} />}
+      {near !== undefined && <div className="absolute inset-x-2.5 bottom-2.5 z-1 empty:hidden"><Place id={near} /></div>}
+      {at?.page === page && <Of key={at.n} at={at} near={near} open={open} setOpen={setOpen} />}
     </div>
   );
 }
 
-interface Has { at: At; open: boolean; setOpen: (open: boolean) => void }
+interface Has { at: At; near: string | undefined; open: boolean; setOpen: (open: boolean) => void }
 
 function Of(has: Has) {
   const { about } = has.at;
@@ -86,7 +91,7 @@ function Of(has: Has) {
   }
 }
 
-function Menu({ at: { from, place }, open, setOpen, name, children }: Has & { name: string; children: ReactNode }) {
+function Menu({ at: { from, place }, open, setOpen, name, children }: Omit<Has, "near"> & { name: string; children: ReactNode }) {
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuContent anchor={{ getBoundingClientRect: () => place }} aria-label={plain(`Actions for ${name}`)} finalFocus={() => (from.isConnected ? from : true)}>{children}</DropdownMenuContent>
@@ -146,9 +151,11 @@ function OfThread({ id, ...has }: Has & { id: string }) {
 function KnownThread({ thread, ...has }: Has & { thread: Thread }) {
   const { id, place, status, until, begins } = thread;
   const { at: { from, place: where } } = has;
-  const { busy, put } = usePutAway(thread, thread.newest);
+  // Nobody sees here what comes in meanwhile. So a tap is about how the thread stood when the menu opened, and the Host refuses if that is over.
+  const [opened] = useState(thread);
+  const { busy, put } = usePutAway(opened, opened.newest, has.near);
   const [snoozing, snooze] = useState(false);
-  const works = status === "working", settled = place === "settled", at = ["threads", id];
+  const works = status === "working" || opened.status === "working", settled = place === "settled", at = ["threads", id];
   return (
     <>
       <Menu {...has} name={begins}>
@@ -180,7 +187,7 @@ function OfProject({ id, ...has }: Has & { id: string }) {
 function KnownProject({ project, ...has }: Has & { project: Project }) {
   const { id, name, lead } = project;
   const { from } = has.at;
-  const archiving = useArchiving(project);
+  const archiving = useArchiving(project, has.near);
   const { step } = archiving;
   const cancel = () => { archiving.cancel(""); };
   const at = ["projects", id];
@@ -204,17 +211,17 @@ function KnownProject({ project, ...has }: Has & { project: Project }) {
 function OfArtifact({ of, ...has }: Has & { of: string }) {
   const [taskId, id] = readOf(of);
   const one: ArtifactSummary | undefined = useRead(paths.read.artifacts).value?.find((one) => one.id === id);
-  const [asks, ask] = useState(false);
+  const [asked, ask] = useState<string>();
   if (!one) return null;
   const words = ofArtifact(one), { address } = words, { from } = has.at;
   return (
     <>
       <Menu {...has} name={inOneLine(words)}>
         {taskId && <PanelItem panel={`artifact.${of}`}>Open in the panel</PanelItem>}
-        {address !== undefined && <DropdownMenuItem onClick={() => ask(true)}>Open outside…</DropdownMenuItem>}
+        {address !== undefined && <DropdownMenuItem onClick={() => ask(address)}>Open outside…</DropdownMenuItem>}
         {address !== undefined ? <><DropdownMenuSeparator /><CopyLink address={address} close={() => has.setOpen(false)} /></> : <p className="px-2 py-1 text-xs text-muted-foreground">It has no address outside.</p>}
       </Menu>
-      <OpenLink url={asks ? address : undefined} close={() => ask(false)} instead={() => (from.isConnected ? from : null)} />
+      <OpenLink url={asked} close={() => ask(undefined)} instead={() => (from.isConnected ? from : null)} />
     </>
   );
 }

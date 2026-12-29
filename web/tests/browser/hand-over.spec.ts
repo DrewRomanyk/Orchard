@@ -57,7 +57,9 @@ test("the owner hands a thread to a Lead, and reads before the tap who gets what
   expect(sentTo(orchard, PACK)[0]).not.toHaveProperty("initiative");
   const mine = page.getByRole("group", { name: "You" });
   await expect(mine).toContainText("With the thread");
-  await mine.getByRole("link", { name: /^Thread Should a finished task still show/ }).click();
+  const its = mine.getByRole("link", { name: /^Thread Should a finished task still show/ });
+  await expect(its).toHaveAttribute("title", /: Should a finished task still show its log\?$/);
+  await its.click();
   await page.getByRole("link", { name: "Open thread" }).click();
   await expect(page.getByText(/^Handed to the Lead of Engineering pack at/)).toBeVisible();
   await expect(page.getByText("without what came later")).toHaveCount(0);

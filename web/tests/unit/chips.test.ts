@@ -24,6 +24,14 @@ test("an address in a text is found with what its author called it, and the rest
   }
 });
 
+test("a long text without an end is read once and not again from each of its signs", () => {
+  for (const end of [".", ")", "*", "]"]) {
+    const began = performance.now();
+    assert.equal(addresses(`${PULL}${end.repeat(200_000)}x ${PULL}${end.repeat(200_000)}`).length > 1, true);
+    assert.ok(performance.now() - began < 1000, `${end} took ${Math.round(performance.now() - began)} ms`);
+  }
+});
+
 test("only the very same address is the thing that Orchard knows", () => {
   const all = [thing()];
   assert.equal(artifactAt(PULL, all)?.id, "a1");
@@ -67,6 +75,9 @@ test("what cannot be read now is not said as if it still held", () => {
 
 test("words of a tracker bring no other place, no hidden signs and no endless name", () => {
   assert.equal(ofArtifact(thing({ link: "javascript:alert(1)" })).address, undefined);
+  const named = PULL.replace("https://", "https://github.example@evil.example/");
+  assert.equal(ofArtifact(thing({ link: named })).address, undefined, "a name before the host looks like the host");
+  assert.equal(artifactAt(named, [thing({ link: named })]), undefined);
   assert.equal(keyOf(ticket({ fields: [field("key", "WEB 1, Done")] })), undefined);
   assert.equal(keyOf(ticket({ fields: [field("key", "W".repeat(60))] })), undefined);
   assert.equal(keyOf(thing({ fields: [field("key", "WEB-1")] })), undefined, "only a ticket has one");

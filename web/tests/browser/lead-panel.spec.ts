@@ -54,6 +54,7 @@ test("the Lead opens from a task with what it is about, and gets the very same w
   await send(page).click();
   const about = talk(page).getByRole("group", { name: "You" }).last().getByRole("link", { name: /^Task .*: Refuse late saves from a stopped worker$/ });
   await expect(about).toBeVisible();
+  await expect(talk(page).getByRole("group", { name: "You" }).last()).toContainText(/About\s+[A-Z]+-\d+/);
   expect(last(orchard)).toMatchObject({ path: TALK, body: { text: "Is this still needed?", about: { kind: "task", taskId: "t-late", says: LATE } } });
   // The next message is about nothing, unless one opens it from there once more.
   await expect(chip(page)).toHaveCount(0);

@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, sidebar, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, expect, reads, sidebar, tapRow, test, type Orchard } from "./orchard.ts";
 
 // A thing that Orchard knows is one chip everywhere, and one menu belongs to it, to a task, a thread and a project.
 
@@ -175,6 +175,8 @@ test("a task, a thread and a project have the same menu in the sidebar", async (
     await audit(page);
     await page.keyboard.press("Escape");
     await expect(menu(page)).toHaveCount(0);
+    // On a phone this closes the menu, and not the drawer behind it.
+    await expect(page.getByRole("navigation", { name: "Orchard" })).toBeVisible();
   }
   await openMenu(page, (await sidebar(page)).locator('[data-task="t-late"]'));
   await tapRow(entry(page, "Open in the panel"));
@@ -190,8 +192,10 @@ test("the keys for a menu open it, and Escape gives the focus back", async ({ pa
     await task.focus();
     await page.keyboard.press(key);
     await expect(menu(page)).toHaveAccessibleName(`Actions for ${LATE}`);
+    // It takes the keyboard by itself. A key before that belongs to the row.
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest("[role=menu]") !== null)).toBe(true);
     await page.keyboard.press("ArrowDown");
-    await expect(menu(page).getByRole("menuitem").filter({ has: page.locator(":scope:focus") }).or(menu(page).locator("[role=menuitem]:focus"))).toHaveCount(1);
+    await expect(menu(page).locator("[role=menuitem]:focus")).toHaveCount(1);
     await page.keyboard.press("Escape");
     await expect(menu(page)).toHaveCount(0);
     await expect(task).toBeFocused();
@@ -256,6 +260,80 @@ test("the menu settles and snoozes a thread as its page does, and not while an a
   for (const name of ["Settle", "Snooze…"]) await expect(entry(page, name)).toHaveAttribute("aria-disabled", "true");
   await expect(menu(page)).toContainText("Not while an agent is at work");
   await expect(entry(page, "Turn into a task")).toBeVisible();
+});
+
+test("a message that comes while the menu is open keeps its thread in sight", async ({ page, orchard }) => {
+  await orchard.open("settings");
+  const row = (await sidebar(page)).locator('[data-thread="h1"]');
+  await openMenu(page, row);
+  await reads(page, "/api/threads", () => orchard.mock.agentReplies("h1", "Wait, there is more."));
+  // Longer than a message has to stand on the thread's own page before a tap is meant for it too.
+  await page.waitForTimeout(1300);
+  await tapRow(entry(page, "Settle"));
+  await expect.poll(() => orchard.sent().map(({ body }) => body["newest"])).toEqual([2]);
+  await expect(page.getByRole("alert").filter({ visible: true }).first()).toBeVisible();
+  await expect((await sidebar(page)).locator('[data-thread="h1"]')).toBeVisible();
+});
+
+for (const [name, at, path] of [["Settle", '[data-thread="h1"]', "**/api/threads/h1/away"], ["Archive", '[data-project="prj-pack"]', "**/api/projects/prj-pack/archive"]] as const) {
+  test(`a refused ${name} is said where the owner sees it`, async ({ page, orchard }) => {
+    await page.route(path, (route) => (route.request().method() === "GET" ? route.continue() : route.fulfill({ status: 409, json: { error: "outdated", message: "It went on meanwhile." } })));
+    await orchard.open("settings");
+    await openMenu(page, (await sidebar(page)).locator(at));
+    await tapRow(entry(page, name));
+    const says = page.getByText("It went on meanwhile.").filter({ visible: true });
+    await expect(says).toHaveCount(1);
+    // On a phone the sidebar lies above the page.
+    await expect.poll(() => says.evaluate((el) => { const { x, y, width, height } = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(x + width / 2, y + height / 2)); })).toBe(true);
+    await audit(page);
+  });
+}
+
+test("a thing that goes away takes its menu with it, and the next menu opens", async ({ page, orchard }) => {
+  await orchard.open("settings");
+  await openMenu(page, (await sidebar(page)).locator('[data-thread="h1"]'));
+  const { threads } = orchard.mock.world;
+  threads.splice(threads.findIndex(({ id }) => id === "h1"), 1);
+  orchard.mock.changed([], [], ["h1"]);
+  await expect(menu(page)).toHaveCount(0);
+  await openMenu(page, (await sidebar(page)).locator('[data-thread="h2"]'));
+});
+
+test("an address that changes while the page asks about it opens the one that the owner read", async ({ page, orchard }) => {
+  const last = await leadSays(page, orchard, `Look at ${PULL}`);
+  await openMenu(page, chip(last, /^Pull request/));
+  await tapRow(entry(page, "Open outside…"));
+  await expect(asksFirst(page)).toContainText(PULL);
+  await reads(page, "/api/artifacts", () => {
+    orchard.mock.artifacts.all.get("art-pull")!.link = "https://github.example/other/place/pull/9";
+    orchard.mock.changed();
+  });
+  await expect(asksFirst(page)).toContainText(PULL);
+  await expect(asksFirst(page).getByRole("link", { name: "Open", exact: true })).toHaveAttribute("href", PULL);
+});
+
+for (const how of ["Close", "Escape", "going back"]) test(`while the page still looks what is under way, ${how} archives nothing`, async ({ page, orchard }) => {
+  let free = () => {};
+  const late = new Promise<void>((done) => { free = done; });
+  await page.route("**/api/projects/*/archive", async (route) => {
+    if (route.request().method() === "GET") await late;
+    await route.continue();
+  });
+  await orchard.open("settings");
+  await page.goto(`${orchard.url}#/projects`);
+  await openMenu(page, (await sidebar(page)).locator('[data-project="prj-pack"]'));
+  await tapRow(entry(page, "Archive"));
+  const box = page.getByRole("dialog", { name: "Archive Engineering pack" });
+  await expect(box).toContainText("Looking what is under way in it…");
+  if (how === "Close") await box.getByRole("button", { name: "Close" }).click();
+  else if (how === "Escape") await page.keyboard.press("Escape");
+  else await page.goBack();
+  await expect(box).toHaveCount(0);
+  const answered = page.waitForResponse((one) => one.url().endsWith("/prj-pack/archive"));
+  free();
+  await (await answered).finished();
+  await page.waitForTimeout(300);
+  expect(orchard.sent()).toEqual([]);
 });
 
 test("a project archives with the same question as on its page", async ({ page, orchard }) => {

@@ -19,14 +19,14 @@ export function OpenLink({ url, close, instead }: { url: string | undefined; clo
   );
 }
 
-/** A link that asks first, whichever button of the mouse takes it. */
+/** A link that asks first, whichever button of the mouse takes it. What it asks about stays the address that was there at the tap. */
 export function LinkOutside({ url, ...props }: { url: string } & Omit<ComponentProps<"a">, "href" | "target" | "rel" | "onClick" | "onAuxClick">) {
-  const [asks, ask] = useState(false);
+  const [asked, ask] = useState<string>();
   return (
     <>
       <a {...props} href={url} target="_blank" rel="noopener noreferrer" aria-haspopup="dialog"
-        onClick={(event) => { event.preventDefault(); ask(true); }} onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); ask(true); } }} />
-      <OpenLink url={asks ? url : undefined} close={() => ask(false)} />
+        onClick={(event) => { event.preventDefault(); ask(url); }} onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); ask(url); } }} />
+      <OpenLink url={asked} close={() => ask(undefined)} />
     </>
   );
 }

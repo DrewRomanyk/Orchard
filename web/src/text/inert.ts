@@ -72,6 +72,14 @@ const ADDRESS = (() => {
   return new RegExp(String.raw`(?<!!)\[([^\[\]\n]*)\]\((${any}()]+)\)|<(${any}]+)>|(?<![\p{L}\p{N}])${any}]+`, "gu");
 })();
 
+/** Without the signs that end a sentence. Sign by sign, because an expression for it looks again from each of a long row of them. */
+function trimmed(address: string, ends: string): string {
+  let to = address.length;
+  while (to > 0 && ends.includes(address[to - 1]!)) to--;
+  return address.slice(0, to);
+}
+const ENDS = ".,;:!?'*]}";
+
 /** The addresses in a text and what stands between them. Whoever draws them decides whether one is more than text. */
 export function addresses(text: string): (string | Address)[] {
   const out: (string | Address)[] = [];
@@ -80,8 +88,8 @@ export function addresses(text: string): (string | Address)[] {
     let [raw, label] = m;
     if (m[2] === undefined && m[3] === undefined) {
       // What ends the sentence is no part of it.
-      raw = raw.replace(/[.,;:!?'*\]}]+$/, "");
-      if (raw.endsWith(")") && !raw.includes("(")) raw = raw.replace(/[).,;:!?'*\]}]+$/, "");
+      raw = trimmed(raw, ENDS);
+      if (raw.endsWith(")") && !raw.includes("(")) raw = trimmed(raw, ENDS + ")");
     }
     if (m.index > from) out.push(text.slice(from, m.index));
     out.push({ url: m[2] ?? m[3] ?? raw, ...(label && { label }), raw });
