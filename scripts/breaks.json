@@ -1,6 +1,36 @@
 [
  {
   "file": "crates/store/src/schema.sql",
+  "line": 1786,
+  "old": "AND o.line = p.line AND",
+  "new": "AND"
+ },
+ {
+  "file": "crates/store/src/schema.sql",
+  "line": 2627,
+  "old": " AND l.task = new.task",
+  "new": ""
+ },
+ {
+  "file": "crates/store/src/schema.sql",
+  "line": 2706,
+  "old": "(space, line)",
+  "new": "(space, task)"
+ },
+ {
+  "file": "crates/store/src/holds.rs",
+  "line": 385,
+  "old": " AND NOT EXISTS (SELECT 1 FROM foreign_one)",
+  "new": ""
+ },
+ {
+  "file": "crates/store/src/holds.rs",
+  "line": 386,
+  "old": " AND NOT EXISTS (SELECT 1 FROM foreign_one)",
+  "new": ""
+ },
+ {
+  "file": "crates/store/src/schema.sql",
   "line": 3356,
   "old": "lower('https://' || s.host || '/' || s.repository || '/pull/' || coalesce(s.number, s.onto))));",
   "new": "NULL));"
@@ -10,5 +40,11 @@
   "line": 25,
   "old": "EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space=a.space AND c.artifact=a.id)",
   "new": "1"
+ },
+ {
+  "file": "crates/store/src/left_out.rs",
+  "line": 241,
+  "old": "p.line=o.line",
+  "new": "p.task=o.task"
  }
 ]
