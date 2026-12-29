@@ -545,6 +545,7 @@ function makesReady(words, { fails, waits = [], free = 85e6 } = {}) {
 name=\${0##*/}
 says="$name $*"
 echo "\${GITHUB_TOKEN:+token }$says" >> "$ASKED"
+[ "$name $1" != "mise exec" ] || [ "$MISE_EXEC_AUTO_INSTALL" = false ] || echo "loads the rest itself" >> "$ASKED"
 if [ -n "$AFTER" ] && [[ $says =~ $ONE ]]; then
   for ((n = 0; n < 200; n++)); do grep -Eq -- "$AFTER" "$ASKED" && break; /bin/sleep 0.05; done
   [ "$n" -lt 200 ] || { echo "ALONE: $says" >> "$ASKED"; exit 1; }
@@ -580,11 +581,19 @@ test("each job gets the tools that it needs, and only mise has the token", () =>
     assert.equal(status, 0, stderr);
     for (const one of needs) assert(has(asked, one), `${words} without ${one}`);
     for (const one of not) assert(!has(asked, one), `${words} with ${one}`);
+    // Else what is played before all tools are there loads them a second time.
+    assert(!has(asked, "loads the rest itself"));
     // Whatever else mise.toml names comes too, and only `web` leaves the rest out, also in the steps after it.
     assert.equal(asked.at(-1) === "token mise install", words[0] !== "web");
     assert.equal(env, words[0] === "web" ? "MISE_EXEC_AUTO_INSTALL=false\n" : "");
     assert.deepEqual(asked.filter(line => line.startsWith("token ") !== /^(token )?mise install\b/.test(line)), []);
   }
+});
+
+test("only a job that builds no Rust begins without it", () => {
+  // Cargo answers check.mjs in the plan. Without the version of mise.toml, the one that came with the computer would answer.
+  const words = Object.keys(jobs).map(name => [name, stepsOf(name).map(step => /run: exec scripts\/github\/ready\.sh(.*)$/m.exec(step)?.[1].trim()).filter(its => its !== undefined).join()]);
+  assert.deepEqual(Object.fromEntries(words), { plan: "", build: 'room "${PART:-}"', behind: 'room "${PART:-}"', alone: 'room "${PART:-}"', result: "web", chance: "web" });
 });
 
 test("a job whose tools are not all there does not begin, whichever of them is missing", () => {
