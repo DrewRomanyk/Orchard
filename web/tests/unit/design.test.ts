@@ -98,7 +98,7 @@ const finding = (answer?: object) => ({ found: { weight: "matters", text: "It is
 const review = (resultId: string, ...findings: object[]) => ({ review: { resultId, accountId: "b", at, word: "findings", summary: "", gaps: [], findings }, reviews: [{ phaseId: "read", generation: 1 }] });
 const reads = (status: string, more: object = {}) => phase("read", status, { designs: true, review: true, partOf: "Design", ...more });
 const reviewed = version(2, review("r-1", finding()));
-const repairs = (more: object = {}, status = "continue") => task([1], [reviewed, version(3, more)], [draft("done", { run, yes: 1 }), reads(status, { yes: 1 }), build()], { accepted: yes(1, 1) });
+const repairs = (more: object = {}, status = "continue") => task([1], [reviewed, version(3, more)], [draft("done", { run, yes: 1 }), reads(status, { run, yes: 1 }), build()], { accepted: yes(1, 1) });
 const again = (of: Task) => ({ ...of, designing: { ...of.designing, reviewAgain: "read" } }) as Task;
 
 test("a design that was repaired waits for the owner, and for another review only if they ask for one", () => {
