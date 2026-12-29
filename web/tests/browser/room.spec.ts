@@ -287,6 +287,20 @@ test("a page that shows itself what its panel showed keeps the focus and its nam
   await expect(page).toHaveTitle(/Build and review · Orchard$/);
   await wide(page, WIDE);
   await stands(page, WIDE);
+  await expect(card("Review")).toBeFocused();
   await expect(page).toHaveTitle(/Build and review · Orchard$/);
   expect(await page.evaluate(() => document.querySelectorAll("body > .contents").length)).toBe(0);
+});
+
+test("whoever is in what the page showed itself is in the panel once there is room", async ({ page, orchard }) => {
+  await wide(page, NARROW);
+  await orchard.open("packs/flow-build");
+  const lanes = page.getByRole("list", { name: /^Phases of / });
+  await lanes.getByRole("link", { name: /^Build.*agent/i }).click();
+  const inside = lanes.getByRole("region", { name: "Build", exact: true }).locator("summary", { hasText: "implement" });
+  await inside.focus();
+  await expect(inside).toBeFocused();
+  await wide(page, WIDE);
+  await stands(page, WIDE);
+  await expect(page.locator("[data-panel]")).toBeFocused();
 });

@@ -177,6 +177,8 @@ let elsewhere = false;
 /** Right before a panel closes: what it did says itself where the focus goes, and that is not its button. */
 export const goesElsewhere = (): void => { elsewhere = true; };
 
+const focusPanel = () => document.querySelector<HTMLElement>("[data-panel]")?.focus({ preventScroll: true });
+
 /** The focus goes into a panel that the owner opens on a page, and back to where it was. A page that brings one along keeps it. */
 export function usePanelFocus(open: Panel | undefined, page: string, room: boolean): void {
   const { at: panel, link: address } = open ?? {};
@@ -191,8 +193,11 @@ export function usePanelFocus(open: Panel | undefined, page: string, room: boole
     elsewhere = false;
     if (!was.room || !room) {
       // The page was away meanwhile, and its title takes the focus as it comes back. What has a name of its own gets it again after that.
-      if (panel !== undefined && was.panel === undefined) opener.current = { was: openerOf(address), at: hash };
-      else if (panel === undefined && !room && !leads && opener.current?.was?.id) {
+      if (panel !== undefined && was.panel === undefined) {
+        opener.current = { was: openerOf(address), at: hash };
+        // The page showed this itself, and what had the focus in there is gone. A focus beside it stays.
+        if (room && document.activeElement === document.body) focusPanel();
+      } else if (panel === undefined && !room && !leads && opener.current?.was?.id) {
         // A page that comes back can take it for its own field, and on a phone that brings the keyboard.
         const { id } = opener.current.was;
         void closed().then(() => arrive(document.getElementById(id), {}));
@@ -202,7 +207,7 @@ export function usePanelFocus(open: Panel | undefined, page: string, room: boole
     if (panel !== undefined) {
       if (was.panel === undefined) opener.current = { was: openerOf(address), at: hash };
       if (onTab()) return;
-      document.querySelector<HTMLElement>("[data-panel]")?.focus({ preventScroll: true });
+      focusPanel();
       return;
     }
     const from = opener.current;
