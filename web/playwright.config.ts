@@ -21,7 +21,7 @@ export default defineConfig({
   reporter: "list",
   use: { locale: "en-GB", trace: "off", reuseContext: true },
   projects: [
-    { name: "desktop", use: { ...(chrome ? { channel: "chrome" } : {}), viewport: { width: 1280, height: 1800 }, reuseContext: false } },
-    { name: "phone", use: { ...devices["Desktop Safari"], viewport: { width: 1280, height: 1800 }, reuseContext: false } },
+    { name: "desktop", use: { ...(chrome ? { channel: "chrome" } : {}), viewport: { width: 1280, height: 800 }, reuseContext: false } },
+    { name: "phone", use: { ...devices["Desktop Safari"], viewport: { width: 1280, height: 800 }, reuseContext: false } },
   ],
 });
