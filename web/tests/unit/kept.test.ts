@@ -1,4 +1,4 @@
-// Guards rights: somebody else reads nothing of what was kept
+// Guards rights, data: somebody else reads nothing of what was kept, and no window loses what another one wrote
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { keptIn } from "../../src/api/kept.ts";

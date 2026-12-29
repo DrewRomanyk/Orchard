@@ -1,4 +1,4 @@
-// Guards room: a hostile program of a kind gets nothing and ends
+// Guards room, rights: a hostile program of a kind gets nothing and ends, and a run that ends badly is never a pass
 //! Real programs, most of them hostile.
 #![cfg(unix)]
 #![cfg_attr(on_a_mac_too, doc = "It ends programs by their group")]

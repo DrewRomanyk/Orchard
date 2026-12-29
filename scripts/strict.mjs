@@ -103,7 +103,10 @@ export const insideOf = (folder, areas) => execFileSync("git", ["ls-files", "cra
   .filter(file => file && guardedBy(file).some(one => areas.includes(one)) && existsSync(join(folder, file)) && HAS_TEST.test(readFileSync(join(folder, file), "utf8")));
 
 /** The lines that begin a test, and those that keep one from running. */
-const TEST = /^#\[(\w+::)?test\b|^(for \(.*\) )?(test|it)\(|^def test_/, LEFT_OUT = /^@(unittest\.)?(skip|expectedFailure)|\bself\.skipTest\(|^#\[(ignore|cfg_attr\b.*\bignore|cfg\((?!test\)))|\b(test|it|describe)\.(skip|fixme|only|todo)\(|\b(skip|todo): /;
+const TEST = /^#\[(\w+::)?test\b|^(for \(.*\) )?(test|it)\(|^def test_/, LEFT_OUT = new RegExp([
+  /^@(unittest\.|pytest\.mark\.)?(skip|xfail|expectedFailure)|\bself\.skipTest\(|\braise (unittest\.)?SkipTest\b/, /^(#\[(\w+::)?test\b.*\] *)?#!?\[(ignore|cfg_attr\b.*\bignore|cfg\((?!test\)))/,
+  /\b(test|it|describe)\.(skip|fixme|only|todo)\(|\bt\.(skip|todo)\(|\b(skip|todo)["']?: |\bof \[\]\)/,
+].map(one => one.source).join("|"));
 
 /** The areas that lost a mark in this file, or a test that a mark of theirs is about. */
 function lostIn(file, before, now, isGone) {

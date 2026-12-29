@@ -59,15 +59,16 @@ test("a mark that nobody would heed is refused", () => {
   const folder = mkdtempSync(join(tmpdir(), "guards-"));
   try {
     const files = { [rust]: `// ${mark} rigths: x\n${TESTS[rust]}`, [page]: TESTS[page], "journeys/helper.rs": "fn a() {}\n", "crates/core/src/a.rs": `// ${mark} data: x\n${TESTS[rust]}`, "crates/core/src/b.rs": TESTS[rust], "web/tests/unit/a.test.ts": `// ${mark} nothing\n${TESTS[page]}`,
-      "crates/runner/tests/room/way.rs": TESTS[rust], "web/tests/unit/b.test.ts": "for (const one of all) test(`a ${one}`, () => {});\n", "extensions/a/tests/a.rs": TESTS[rust], "web/src/a.test.ts": TESTS[page], "runners/a/b.py": TESTS[python] };
+      "crates/runner/tests/room/way.rs": TESTS[rust], "web/tests/unit/b.test.ts": "for (const one of all) test(`a ${one}`, () => {});\n", "extensions/a/tests/a.rs": TESTS[rust], "web/src/a.test.ts": TESTS[page], "runners/a/b.py": TESTS[python],
+      "kinds/a/check.mjs": "assert(a);\n", "kinds/b/check.py": `# ${mark} data: x\nassert a\n`, "kinds/a/main.mjs": "a();\n", "web/src/b.test.js": TESTS[page], "crates/host/demo/a/tests/a.test.js": TESTS[page] };
     for (const [file, text] of Object.entries(files)) {
       mkdirSync(dirname(join(folder, file)), { recursive: true });
       writeFileSync(join(folder, file), text);
     }
     const wrong = wrongGuards(folder, Object.keys(files));
-    assert.equal(wrong.length, 9, wrong.join("\n"));
+    assert.equal(wrong.length, 11, wrong.join("\n"));
     for (const why of [/^journeys\/a\.rs, line 1 is no mark/, /^journeys\/a\.rs does not say what it guards/, /^web\/tests\/browser\/a\.spec\.ts does not say what it guards\. At its top: \/\/ /, /^crates\/core\/src\/a\.rs has a mark that nobody reads there/,
-      /^crates\/runner\/tests\/room\/way\.rs does not say/, /^web\/tests\/unit\/b\.test\.ts does not say/, /^extensions\/a\/tests\/a\.rs has tests, and scripts\/guards\.mjs does not know its place/, /^web\/src\/a\.test\.ts has tests, and/, /^runners\/a\/b\.py has tests, and/]) assert(wrong.some(one => why.test(one)), `${why}`);
+      /^crates\/runner\/tests\/room\/way\.rs does not say/, /^web\/tests\/unit\/b\.test\.ts does not say/, /^extensions\/a\/tests\/a\.rs has tests, and scripts\/guards\.mjs does not know its place/, /^web\/src\/a\.test\.ts has tests, and/, /^runners\/a\/b\.py has tests, and/, /^kinds\/a\/check\.mjs does not say/, /^web\/src\/b\.test\.js has tests, and/]) assert(wrong.some(one => why.test(one)), `${why}`);
   } finally {
     rmSync(folder, { recursive: true });
   }

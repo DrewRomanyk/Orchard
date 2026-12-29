@@ -14,7 +14,7 @@
 // if a mark or such a test goes away. Which tests a strict check runs stands in quick.mjs and
 // strict.mjs, and no mark changes that. A mark above one test can only add to what its file guards.
 // A file that says nothing counts as all of it, and the repository check refuses it. Tests inside
-// of crates/*/src need no mark: strict.mjs knows their files.
+// of crates/*/src need no mark: strict.mjs says by their files what they decide.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -22,15 +22,17 @@ export const WORDS = ["room", "leaves", "rights", "tap", "data"];
 /** The area of strict.mjs that a word belongs to. */
 export const AREA_OF = { room: "start", leaves: "rights", rights: "rights", tap: "rights", data: "data" };
 
-const FILES = /^(journeys\/.+\.rs|crates\/[^/]+\/tests\/.+\.rs|web\/tests\/(browser|host|panel)\/.*\.spec\.ts|web\/tests\/unit\/.*\.test\.tsx?|scripts\/.*\.test\.mjs|(scripts|runners\/[^/]+\/trial)\/.*\.(py|mjs))$/;
-/** Tests inside of the code, which strict.mjs knows by their file. */
-const INSIDE = /^crates\/[^/]+\/src\//;
+const FILES = /^(journeys\/.+\.rs|crates\/[^/]+\/tests\/.+\.rs|web\/tests\/(browser|host|panel)\/.*\.spec\.ts|web\/tests\/unit\/.*\.test\.tsx?|scripts\/.*\.test\.mjs|kinds\/[^/]+\/check\.(mjs|py)|(scripts|runners\/[^/]+\/trial)\/.*\.(py|mjs))$/;
+/** Tests of a kind have no line that begins each of them, so the whole file is one. */
+const WHOLE = /^kinds\//;
+/** Tests inside of the code, of which strict.mjs says by their file what they decide, and those of the projects that the demo shows. */
+const INSIDE = /^crates\/([^/]+\/src|host\/demo)\//, CODE = /\.(rs|tsx?|[mc]?js|[mc]ts|py)$/;
 /** The line that begins a test, with its name. */
 const TEST = { rs: /^\s*(?:pub )?(?:async )?fn (\w+)/, py: /^\s*def (test_\w+)/, other: /^\s*(?:for \(.*\) )?(?:test|it)(?:\.\w+)?\(\s*(?:(["'`])(.*?)\1)?/ };
 const endOf = file => /\.(rs|py)$/.exec(file)?.[1] ?? "other";
 const HAS_TEST = { rs: /^\s*#\[(tokio::)?test\b/m, py: /^\s+def test_/m, other: /^\s*(for \(.*\) )?(test|it)(\.\w+)?\(/m };
 /** Whether this is a file of tests that needs a mark, and not one that helps others. */
-export const hasTests = (file, text) => FILES.test(file) && HAS_TEST[endOf(file)].test(text);
+export const hasTests = (file, text) => FILES.test(file) && text !== "" && (WHOLE.test(file) || HAS_TEST[endOf(file)].test(text));
 
 const LOOKS_LIKE = /^\s*(?:\/\/|#|\*)[\/!*\s]*guards?\b/i, MARK = /^\s*(?:\/\/|#) Guards (nothing|([a-z]+(?:, [a-z]+)*): (\S.*))$/;
 const QUIET = /^\s*($|\/\/|\/?\*|#)/;
@@ -72,7 +74,7 @@ export function wrongGuards(root, files) {
   return files.flatMap((file) => {
     const text = readFileSync(join(root, file), "utf8");
     if (!hasTests(file, text)) {
-      if (FILES.test(file) || !/\.(rs|ts|tsx|mjs|py)$/.test(file)) return [];
+      if (FILES.test(file) || !CODE.test(file)) return [];
       const unread = text.split("\n").filter(line => MARK.test(line)).map(line => `${file} has a mark that nobody reads there: ${line.trim()}`);
       return [...unread, ...(HAS_TEST[endOf(file)].test(text) && !INSIDE.test(file) ? [`${file} has tests, and scripts/guards.mjs does not know its place. Name it in FILES there`] : [])];
     }

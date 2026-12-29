@@ -136,6 +136,10 @@ test("a test of Python, one in a folder below and one that a loop makes on its l
       python.replace(/pass\n$/, "self.skipTest('x')\n")].map(text => ["runners/a/trial/cases.py", python, text, "start"]),
     ["runners/a/trial/cases.py", python, `${python}    def test_c(self):\n        pass\n`, ""], ["runners/a/trial/cases.py", python, python.replace("pass", "a.b()"), ""],
     ["crates/runner/tests/room/way.rs", "// Guards room: x\nuse b;\n#[test]\nfn a() {}\n", "", "start"], ["web/tests/unit/a.test.ts", loop, "// Guards tap: x\nimport a;\n", "rights"], ["web/tests/browser/a.spec.ts", "// Guards tap: x\nimport a;\ntest.describe('a', all);\n", "", "rights"], ["web/tests/unit/a.test.ts", loop, loop.replace("test(", "test.skip("), "rights"],
+    ...["raise unittest.SkipTest('x')", "raise SkipTest('x')"].map(line => ["runners/a/trial/cases.py", python, python.replace("pass", line), "start"]), ["runners/a/trial/cases.py", python, python.replace("    def test_b", "    @pytest.mark.skip\n    def test_b"), "start"],
+    ...["#![cfg(any())]\nuse b;\n#[test]\nfn a() {}\n", "use b;\n#[test] #[ignore]\nfn a() {}\n"].map(text => ["journeys/a.rs", "// Guards tap: x\nuse b;\n#[test]\nfn a() {}\n", `// Guards tap: x\n${text}`, "rights"]),
+    ...["test('a', (t) => {\n  t.skip();\n});\n", "test('a', { \"skip\": true }, () => {});\n", "for (const b of []) test('a', () => {});\n"].map(text => ["web/tests/unit/a.test.ts", "// Guards tap: x\nimport a;\ntest('a', () => {});\n", `// Guards tap: x\nimport a;\n${text}`, "rights"]),
+    ["kinds/a/check.mjs", "// Guards leaves: x\nimport a;\nassert(a);\n", "", "rights"], ["kinds/a/check.py", "# Guards data: x\nimport a\n", "# Guards nothing\nimport a\n", "data"], ["kinds/a/check.mjs", "// Guards leaves: x\nimport a;\nassert(a);\n", "// Guards leaves: x\nimport a;\nassert(b);\n", ""],
   ]) folder({ [file]: before }, (its) => {
     its.write(file, now);
     assert.equal(its.now(), is, `${file}: ${now}`);

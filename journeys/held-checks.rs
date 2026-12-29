@@ -1,4 +1,4 @@
-// Guards room, data: no check reaches the next one, also after a crash
+// Guards room, rights, data: no check reaches the next one, also after a crash, and one that was stopped is no pass
 //! No check reaches the next one, whatever it leaves behind, and nobody calls it a result when
 //! Orchard cannot say how a check ended. All through the real program.
 #![cfg_attr(on_a_mac_too, doc = "Finds and ends in another way what is left")]
