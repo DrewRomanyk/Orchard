@@ -38,6 +38,7 @@ export function Result({ result, phase, view, bar = true }: {
 }) {
   const { task } = view;
   const checks = checksFor(result.commit, phase);
+  const on = checksOn(result.commit, phase);
   const current = task.design.publication?.number === result.publication;
   const overtaken = ["working", "stopped", "continue", "left_out"].includes(phase.status);
   const open = !result.decision;
@@ -80,7 +81,7 @@ export function Result({ result, phase, view, bar = true }: {
       <div>
         <MadeRows phase={phase} commit={result.commit} view={view} waits={open} />
         <div className="grid grid-cols-[minmax(0,1fr)] gap-1 pt-2 text-sm text-muted-foreground empty:hidden">
-          {checksOn(result.commit, phase)?.all.length === 0 && <p>This task has no checks, so nothing but the worker’s word supports this result.</p>}
+          {on?.all.length === 0 && <p>{on.then ? "This task had no checks then, so nothing but the worker’s word supported this result." : "This task has no checks, so nothing but the worker’s word supports this result."}</p>}
           {task.stage !== "dropped" && <WaitsForCheck phase={phase} commit={result.commit} project={view.project} />}
           {open && view.projectUnread && <Unread />}
           {open && olderOf(task, view.project) && <p>The project has other checks now. This task keeps those from its first approval, and you can compare them under Checks.</p>}

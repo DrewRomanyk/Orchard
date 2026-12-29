@@ -74,7 +74,7 @@ function Step({ phase, view, open, bar, above }: { phase: Phase; view: TaskView;
   const title = <span className="flex flex-wrap items-baseline justify-between gap-x-4"><span id={`made-${phase.id}`} tabIndex={-1}><Inert text={phase.name} /></span><span className="text-sm font-normal text-muted-foreground"><Says phase={phase} view={view} /></span></span>;
   const body = () => (
     <Made phase={phase}>
-      {newer && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet." : `It did not get to ${result ? "another" : "a"} result.`} The newest save is <Quote text={newer.note} />, <code>{short(newer.commit)}</code>.</p>}
+      {newer && <p className="text-muted-foreground">{isRunning(phase) ? "Not finished yet. " : !result && "It did not get to a result. "}The newest save is <Quote text={newer.note} />, <code>{short(newer.commit)}</code>.</p>}
       {newer && <MadeRows phase={phase} commit={newer.commit} view={view} />}
       {/* What it does now stands above, and with it what it tried before. */}
       {(view.task.stage === "dropped" || ["result", "done", "left_out"].includes(phase.status)) && <Tried phase={phase} view={view} said={bar} />}

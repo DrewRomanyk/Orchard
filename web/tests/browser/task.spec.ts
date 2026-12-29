@@ -423,6 +423,36 @@ test("the checks of an older result are never those of the newer save, also if n
   await expect(checks.getByRole("button", { name: "Run the checks again" })).toBeVisible();
 });
 
+test("what stands beside a result that went back is true of that one, whatever its task has now", async ({ page, orchard }) => {
+  const { phase, result } = plain(orchard);
+  const [older, first] = [result.commit, phase.checks[0]!.name];
+  const newer = "5d2c8f7a90b1";
+  phase.status = "stopped";
+  phase.save = { ...phase.save!, number: phase.save!.number + 1, commit: newer };
+  for (const check of phase.checks) check.commit = newer;
+  // It attached them to a save before the one that it handed in.
+  for (const claim of phase.evidence) Object.assign(claim, { commit: "77d0e1b4c9aa", current: false });
+  result.decision = { kind: "sent_back", by: "Kim", at: result.at, checks: [{ name: first, state: "running", attempt: 1 }] };
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  const main = page.locator("#main");
+  const row = main.getByRole("link", { name: /^Checks When sent back:/ });
+  await expect(row).toHaveText(new RegExp(`${first} still running$`));
+  // Another one can have been handed in and outdated since.
+  await expect(main).toContainText("The newest save is");
+  await expect(main).not.toContainText("It did not get to");
+  await row.click();
+  const checks = beside(page, "Checks");
+  await expect(checks.getByRole("listitem").filter({ hasText: first })).toHaveText(/Had not ended$/);
+  await expect(checks).toContainText(`So they stood on ${older.slice(0, 7)} when you sent it back`);
+  await expect(checks).toContainText("The worker claimed nothing about this commit.");
+  await expect(page.getByRole("tab", { name: /^Checks of Build.*had not ended/ })).toHaveCount(1);
+
+  result.decision.checks = [];
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  await expect(main).toContainText("This task had no checks then, so nothing but the worker’s word supported this result.");
+  await expect(main).not.toContainText("This task has no checks");
+});
+
 test("a review belongs to the version that it looked at, and its findings fold once the work went on", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [build] = mock.phase("t-index-build");

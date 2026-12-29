@@ -133,8 +133,9 @@ export function checksOn(commit: string, phase: Phase): { all: Checked[]; then?:
 
 /** One that still ran at a decision does not run now, so it has no sign that says so. */
 export const signOf = (state: Checked["state"], then: Decided | undefined): Checked["state"] => (then && state === "running" ? "waiting" : state);
-const wordOf = (check: Checked, then: Decided | undefined) =>
-  (then && check.state === "running" ? "Had not ended" : then && check.state === "waiting" ? "Had not run" : ended(check));
+/** Neither do its words say so. */
+export const saidOf = (state: Checked["state"], then: Decided | undefined): string =>
+  (then && state === "running" ? "Had not ended" : then && state === "waiting" ? "Had not run" : checkWord[state]);
 
 const SIGNS: Record<Checked["state"], ReactNode> = {
   pass: <Glyph state="done" />, running: <Glyph state="working" />, fail: <Failed className="size-4 shrink-0 text-destructive" />,
@@ -187,7 +188,7 @@ function ChecksPage({ phase, task, project, of }: { phase: Phase; task: Task; pr
           <ul className="list-none divide-y divide-border border-y border-border">
             {checks.map((c) => (
               <li key={c.name} className="px-1.5 py-2">
-                <p className="grid min-h-6 grid-cols-[auto_minmax(0,1fr)_minmax(0,11rem)] items-center gap-2.5"><CheckSign state={signOf(c.state, then)} /><b className="font-semibold"><Inert text={c.name} /></b><span className={c.state === "fail" ? "text-destructive" : "text-muted-foreground"}>{wordOf(c, then)}</span></p>
+                <p className="grid min-h-6 grid-cols-[auto_minmax(0,1fr)_minmax(0,11rem)] items-center gap-2.5"><CheckSign state={signOf(c.state, then)} /><b className="font-semibold"><Inert text={c.name} /></b><span className={c.state === "fail" ? "text-destructive" : "text-muted-foreground"}>{saidOf(c.state, then)}{c.attempt > 1 && `, run ${c.attempt}`}</span></p>
                 {c.output && <div className="pl-5"><Output text={c.output} state={c.state} /></div>}
               </li>
             ))}
@@ -202,7 +203,7 @@ function ChecksPage({ phase, task, project, of }: { phase: Phase; task: Task; pr
       </section>
       <section className={`${PART} mt-3`}>
         <h2 className="text-title font-semibold">What the worker says it showed</h2>
-        {claims.length === 0 ? <p className="text-muted-foreground">{live && isRunning(phase) ? "No claims yet." : "The worker left no evidence."}</p> : (
+        {claims.length === 0 ? <p className="text-muted-foreground">{commit !== undefined && !live ? "The worker claimed nothing about this commit." : isRunning(phase) ? "No claims yet." : "The worker left no evidence."}</p> : (
           <>
             <p className="text-sm text-muted-foreground">These are the worker’s own claims. Orchard did not check them.</p>
             <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-3">
