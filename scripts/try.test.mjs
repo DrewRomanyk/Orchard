@@ -1,3 +1,4 @@
+// Guards rights: a try counts for no merge, gets no token and no right to write, and turns nothing that is sent along into a command
 // node --test scripts/try.test.mjs
 // What may be tried on GitHub's computers, when a try has to wait or go, and what is said of it. GitHub is played here.
 import assert from "node:assert/strict";
