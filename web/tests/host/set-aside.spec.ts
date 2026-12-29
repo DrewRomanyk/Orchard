@@ -1,3 +1,4 @@
+// Guards data: edits that were set aside before the first save stay within reach, also once the task is dropped
 import type { Page } from "@playwright/test";
 import { beside, dock, more } from "../browser/orchard.ts";
 import { expect, test, toApprove, type Orchard } from "./orchard.ts";
