@@ -1,6 +1,6 @@
 # Runner, format 1
 
-A runner starts agents for Orchard and says what it sees of them. Omnigent and T3 Code each have a plugin that speaks this contract. Orchard starts and ends agents through it, each after a tap of the owner. [Decision 008](../../docs/decisions/008-runner-contract.md) has the reasons.
+A runner starts agents for Orchard and says what it sees of them. No plugin comes along any more, and [this contract goes too](https://github.com/DrewRomanyk/Orchard/issues/285). Orchard starts and ends agents through it, each after a tap of the owner. [Decision 008](../../docs/decisions/008-runner-contract.md) has the reasons.
 
 **The idea.** What a runner says is a report. Only a call to [Orchard's own tools](../worker-tools/README.md), with the token of that run, changes a task. So a runner may lose lines, be away or be wrong about the end, and no work is lost or accepted by mistake. Two things must never go wrong: a run starts at most one agent, and nobody takes its place while something of it may still run.
 
@@ -68,12 +68,12 @@ All text is untrusted, also a reason or a model's name.
 
 ## Planned: going on with a conversation
 
-**Not built.** Orchard starts a new agent for each run of a plugin, and the page says so. T3 Code keeps a thread and Omnigent a session, so both could go on with one. It would need, without a change of what is required today:
+**Not built.** Orchard starts a new agent for each run of a plugin, and the page says so. A product that keeps its conversations could go on with one. It would need, without a change of what is required today:
 
 - an ability of its own in the account's list of optional calls (`goesOn` already means something else), so that Orchard asks no other plugin for it,
 - a demand in `prepare` that names the earlier run, and a refusal if its conversation is not there, or if account, model or rights cannot be those of the new run,
 - a call that removes a conversation for good,
-- and a look at what `nothing` promises: that nothing of a run can start again. It has to stay true of the run, while its conversation can be used by a later one. T3 Code archives the thread for this today.
+- and a look at what `nothing` promises: that nothing of a run can start again. It has to stay true of the run, while its conversation can be used by a later one.
 
 An Orchard that does not know these fields refuses such an answer, so a plugin sends them only to a newer one.
 
