@@ -276,8 +276,19 @@ async fn nothing_that_becomes_of_one_change_touches_another() -> Result<()> {
     done(desk.store.leave_out(tap(), &task, &rest).await?);
     let status = desk.phases(&task).await?;
     let status: Vec<_> = status.iter().map(|phase| phase.1).collect();
-    let (done, out) = (Status::Done, Status::LeftOut);
-    assert_eq!(status, [done, out, out, done, done, done]);
+    let (over, out) = (Status::Done, Status::LeftOut);
+    assert_eq!(status, [over, out, out, over, over, over]);
+    // What is still to do of the second one is not left out with that.
+    let undoes = Undoes {
+        publication: 1,
+        ..Undoes::default()
+    };
+    done(
+        desk.store
+            .reopen(tap(), &whole[0].1, undoes, "Again")
+            .await?,
+    );
+    assert_ne!(desk.phases(&task).await?[5].1, out);
     Ok(())
 }
 
@@ -383,6 +394,9 @@ async fn no_step_and_no_pull_request_is_of_a_change_of_another_task() -> Result<
             );
         }
     }
+    // Its result and its change fit, and only the task does not.
+    let to_other = sent(&own).replacen(&format!("'{task}'"), &format!("'{other}'"), 1);
+    assert!(sqlx::query(&to_other).execute(&desk.raw).await.is_err());
     desk.another_change(&task).await?;
     let second = format!("'{task}-2'");
     assert!(
@@ -429,5 +443,15 @@ async fn no_step_and_no_pull_request_is_of_a_change_of_another_task() -> Result<
         let refused = sqlx::query(&sql).execute(&desk.raw).await.unwrap_err();
         assert!(refused.to_string().contains("change"), "{refused}: {sql}");
     }
+
+    // Each change has one wish that is open.
+    desk.accept(&task, 3).await?;
+    let more = |line: &str, position: i64| {
+        let wish = wish(line).replace("'x'", "'y'");
+        wish.replace("position=1", &format!("position={position}"))
+    };
+    let twice = sqlx::query(&more(&own, 1)).execute(&desk.raw).await;
+    assert!(twice.unwrap_err().to_string().contains("UNIQUE"));
+    sqlx::query(&more(&second, 4)).execute(&desk.raw).await?;
     Ok(())
 }
