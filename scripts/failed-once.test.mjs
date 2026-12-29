@@ -290,13 +290,15 @@ test("it repeats the whole file, or by its name the test alone, and nothing that
   assert.throws(() => readKey(KEY, "ten times"));
 });
 
+/** Without what a check tells its own steps, for example that the page is built already. The job of the workflow has none of it. */
+const own = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("ORCHARD_")));
 /** Plays a step of the workflow with a page test and a pnpm that says `said` for the round of this number. */
 function steps(how, said, slow = "") {
   const folder = mkdtempSync(join(tmpdir(), "repeat-")), bin = join(folder, "bin"), rounds = join(folder, "rounds");
   mkdirSync(bin);
   writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "$ORCHARD_PAGE_IS_BUILT $COMMIT$TEST$CI $*" >> "${folder}/asked"\ncase "$*" in *test:browser*) echo x >> "${rounds}"; ${slow}\ncase $(wc -l < "${rounds}" | tr -d ' ') in ${said} esac ;; esac\n`);
   chmodSync(join(bin, "pnpm"), 0o755);
-  const env = { ...process.env, PATH: [bin, process.env.PATH].join(delimiter), RUNNER_TEMP: folder, CI: "true", COMMIT: "b", TEST: "web/tests/browser/a.spec.ts › it is", HOW: how };
+  const env = { ...own, PATH: [bin, process.env.PATH].join(delimiter), RUNNER_TEMP: folder, CI: "true", COMMIT: "b", TEST: "web/tests/browser/a.spec.ts › it is", HOW: how };
   const ends = ["--measure", "--play", "--say"].map(step => spawnSync(process.execPath, [join(ROOT, "scripts/repeat-at-rest.mjs"), step], { env, encoding: "utf8", cwd: folder }));
   const read = name => existsSync(join(folder, name)) ? readFileSync(join(folder, name), "utf8").trim().split("\n") : [], all = { codes: ends.map(one => one.status), asked: read("asked"), rounds: read("rounds").length, said: ends.map(one => one.stdout + one.stderr) };
   rmSync(folder, { recursive: true, force: true });
@@ -321,7 +323,7 @@ test("it plays the file once to measure it and then exactly 20 times, and ends a
 test("the last step finds a failure in a round that somebody stopped, and nothing where none was", () => {
   const folder = mkdtempSync(join(tmpdir(), "repeat-")), ends = (said) => {
     writeFileSync(join(folder, "repeat.log"), said);
-    return spawnSync(process.execPath, [join(ROOT, "scripts/repeat-at-rest.mjs"), "--say"], { env: { ...process.env, RUNNER_TEMP: folder }, encoding: "utf8" }).status;
+    return spawnSync(process.execPath, [join(ROOT, "scripts/repeat-at-rest.mjs"), "--say"], { env: { ...own, RUNNER_TEMP: folder }, encoding: "utf8" }).status;
   };
   const shown = "  \u2713  1 [desktop] \u203a tests/browser/a.spec.ts:3:1 \u203a it is (1ms)\n";
   assert.deepEqual([ends(shown), ends(`${shown}  \u2718  2 [phone] \u203a tests/browser/a.spec.ts:3:1 \u203a it is (1ms)\n`), ends("Failed just now: one-tap a\n"), ends("")], [0, 1, 1, 0]);
