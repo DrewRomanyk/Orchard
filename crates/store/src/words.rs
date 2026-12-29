@@ -74,100 +74,128 @@ pub struct Says<'a> {
     pub note: &'a str,
 }
 
-impl Store {
-    /// Save what a source says now. If it says the same as before, the answer keeps its time.
-    ///
-    /// A repository that does not have the commit proves nothing, unless it had it before. See
-    /// decision 009. So such a no is not saved, and the Host can report just what it read.
-    pub async fn report(&self, report: Report<'_>) -> Result<Taken> {
-        let Report { space, task, .. } = report;
-        let (source, name) = named(report.source);
-        let known = |point| match report.source {
-            Source::Repository => point == Point::Merged,
-            Source::Connector(name) => !name.is_empty() && outside(point),
-            Source::Owner => false,
+/// Save what a source says now. If it says the same as before, the answer keeps its time.
+///
+/// A repository that does not have the commit proves nothing, unless it had it before. See
+/// decision 009. So such a no is not saved, and the Host can report just what it read.
+pub(crate) async fn report(tx: &mut SqliteConnection, report: Report<'_>) -> Result<Taken> {
+    let Report { space, task, .. } = report;
+    let (source, name) = named(report.source);
+    let known = |point| match report.source {
+        Source::Repository => point == Point::Merged,
+        Source::Connector(name) => !name.is_empty() && outside(point),
+        Source::Owner => false,
+    };
+    let flags = |point| point == Point::Merged || report.flag.is_some();
+    let mut points = report.points.iter().map(|(point, _)| *point);
+    let twice = (points.clone().enumerate())
+        .any(|(at, point)| report.points[..at].iter().any(|(other, _)| *other == point));
+    if twice || !points.all(|point| known(point) && flags(point)) {
+        return Ok(Taken::Refused);
+    }
+    let of_task: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM results r JOIN phases p ON p.space=r.space
+        AND p.id=r.phase WHERE r.space=? AND r.id=? AND p.task=? AND r.decision='accepted')",
+    )
+    .bind(space)
+    .bind(report.result)
+    .bind(task)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !of_task {
+        return Ok(Taken::Refused);
+    }
+    let board = Board::read(&mut *tx, space).await?;
+    let known = board.find(task).ok_or(sqlx::Error::RowNotFound)?;
+    let (heard, words) = (&known.heard, known.words());
+    let now = tick(&mut *tx).await?;
+    let mut taken = Taken::Same;
+    let mut again = true;
+    for (point, reached) in report.points {
+        let flag = report.flag.filter(|_| *point != Point::Merged);
+        let word = Word {
+            source: report.source,
+            point: *point,
+            reached: *reached,
+            result: report.result,
+            flag,
+            at: now,
+            fresh: true,
+            old: false,
         };
-        let flags = |point| point == Point::Merged || report.flag.is_some();
-        let mut points = report.points.iter().map(|(point, _)| *point);
-        let twice = (points.clone().enumerate())
-            .any(|(at, point)| report.points[..at].iter().any(|(other, _)| *other == point));
-        if twice || !points.all(|point| known(point) && flags(point)) {
-            return Ok(Taken::Refused);
+        let before = |old: &&Heard| {
+            let old = old.word();
+            (old.source, old.point, old.result, old.flag)
+                == (word.source, word.point, word.result, word.flag)
+        };
+        let at = number(&words, &word);
+        let on_for = report.on_for.filter(|_| flag.is_some());
+        if let Some(old) = heard.iter().filter(before).find(|old| old.view.at == at) {
+            sqlx::query("UPDATE words SET read_at=?, fresh=1, on_for=?, proof=? WHERE id=?")
+                .bind(now)
+                .bind(on_for)
+                .bind(report.proof)
+                .bind(old.id)
+                .execute(&mut *tx)
+                .await?;
+            if !old.view.fresh {
+                taken = Taken::New;
+            }
+            continue;
         }
-        let mut tx = self.write().await?;
-        let of_task: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM results r JOIN phases p ON p.space=r.space
-            AND p.id=r.phase WHERE r.space=? AND r.id=? AND p.task=? AND r.decision='accepted')",
+        if word.source == Source::Repository && !reached && !heard.iter().any(|h| before(&h)) {
+            continue;
+        }
+        taken = Taken::New;
+        again = false;
+        save(
+            &mut *tx,
+            (space, task),
+            (source, name),
+            word,
+            on_for,
+            report.proof,
         )
-        .bind(space)
-        .bind(report.result)
-        .bind(task)
-        .fetch_one(&mut *tx)
         .await?;
-        if !of_task {
-            return Ok(Taken::Refused);
-        }
-        let board = Board::read(&mut tx, space).await?;
-        let known = board.find(task).ok_or(sqlx::Error::RowNotFound)?;
-        let (heard, words) = (&known.heard, known.words());
-        let now = tick(&mut tx).await?;
-        let mut taken = Taken::Same;
-        let mut again = true;
-        for (point, reached) in report.points {
-            let flag = report.flag.filter(|_| *point != Point::Merged);
-            let word = Word {
-                source: report.source,
-                point: *point,
-                reached: *reached,
-                result: report.result,
-                flag,
-                at: now,
-                fresh: true,
-                old: false,
-            };
-            let before = |old: &&Heard| {
-                let old = old.word();
-                (old.source, old.point, old.result, old.flag)
-                    == (word.source, word.point, word.result, word.flag)
-            };
-            let at = number(&words, &word);
-            let on_for = report.on_for.filter(|_| flag.is_some());
-            if let Some(old) = heard.iter().filter(before).find(|old| old.view.at == at) {
-                sqlx::query("UPDATE words SET read_at=?, fresh=1, on_for=?, proof=? WHERE id=?")
-                    .bind(now)
-                    .bind(on_for)
-                    .bind(report.proof)
-                    .bind(old.id)
-                    .execute(&mut *tx)
-                    .await?;
-                if !old.view.fresh {
-                    taken = Taken::New;
-                }
-                continue;
-            }
-            if word.source == Source::Repository && !reached && !heard.iter().any(|h| before(&h)) {
-                continue;
-            }
-            taken = Taken::New;
-            again = false;
-            save(
-                &mut tx,
-                (space, task),
-                (source, name),
-                word,
-                on_for,
-                report.proof,
-            )
-            .await?;
-        }
-        if taken == Taken::New {
-            let new = New {
-                quiet: report.first,
-                again,
-                ..New::default()
-            };
-            settle(&mut tx, space, &[task], new).await?;
-        }
+    }
+    if taken == Taken::New {
+        let new = New {
+            quiet: report.first,
+            again,
+            ..New::default()
+        };
+        settle(&mut *tx, space, &[task], new).await?;
+    }
+    Ok(taken)
+}
+
+pub(crate) async fn cannot_read(
+    tx: &mut SqliteConnection,
+    space: &str,
+    source: Source<'_>,
+    (project, task): (&str, Option<&str>),
+) -> Result<()> {
+    let (source, name) = named(source);
+    sqlx::query(
+        "UPDATE words SET fresh=0 WHERE space=?1 AND source=?2 AND name=?3 AND fresh=1
+        AND source<>'owner' AND task IN (SELECT id FROM tasks
+            WHERE space=?1 AND project=?4 AND (?5 IS NULL OR id=?5))",
+    )
+    .bind(space)
+    .bind(source)
+    .bind(name)
+    .bind(project)
+    .bind(task)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+impl Store {
+    /// See the function of the same name.
+    pub async fn report(&self, report: Report<'_>) -> Result<Taken> {
+        let mut tx = self.write().await?;
+        let taken = self::report(&mut tx, report).await?;
         tx.commit().await?;
         Ok(taken)
     }
@@ -350,21 +378,9 @@ impl Store {
         project: &str,
         task: Option<&str>,
     ) -> Result<()> {
-        let (source, name) = named(source);
-        self.change(
-            sqlx::query(
-                "UPDATE words SET fresh=0 WHERE space=?1 AND source=?2 AND name=?3 AND fresh=1
-            AND source<>'owner' AND task IN (SELECT id FROM tasks
-                WHERE space=?1 AND project=?4 AND (?5 IS NULL OR id=?5))",
-            )
-            .bind(space)
-            .bind(source)
-            .bind(name)
-            .bind(project)
-            .bind(task),
-        )
-        .await?;
-        Ok(())
+        let mut tx = self.write().await?;
+        self::cannot_read(&mut tx, space, source, (project, task)).await?;
+        tx.commit().await
     }
 
     /// The owner says that a point is reached, or is not any more. It counts for the points that

@@ -569,7 +569,6 @@ impl Orchard {
             .watch_flag_end(SPACE, &one.id, looked, now)
             .await?
         {
-            self.store.report_flags(SPACE, &one.id).await?;
             self.changed();
             self.maybe_free.notify_one();
         }
@@ -745,11 +744,7 @@ impl Orchard {
             .store
             .tap_flag_end(tap, shown, wants, looked, now)
             .await;
-        // Also after a no, what the looks found is on the page and with whoever waits for the flag. A delete
-        // is written down as begun by now, so nothing here may end this tap.
-        if let Err(error) = self.store.report_flags(SPACE, rollout).await {
-            eprintln!("Who has the flag of {rollout} was not told: {error}");
-        }
+        // Also after a no, what the looks found is on the page.
         self.changed();
         if let (Did::Now(Some(starts)), Some(known), Some(turn)) = (did(done?)?, known, turn) {
             fault::point("a flag is deleted");

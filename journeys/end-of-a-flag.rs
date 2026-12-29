@@ -295,11 +295,15 @@ impl Shop {
 
     /// The owner takes the flag from this task.
     async fn unlinks(&self, task: &str) -> Result<()> {
+        self.takes_from(task, &self.flags["menu"].id).await
+    }
+
+    async fn takes_from(&self, task: &str, artifact: &str) -> Result<()> {
         let link =
             "SELECT id, number FROM artifact_links WHERE task=? AND artifact=? AND ended IS NULL";
         let (id, number): (String, i64) = sqlx::query_as(link)
             .bind(task)
-            .bind(&self.flags["menu"].id)
+            .bind(artifact)
             .fetch_one(&self.desk.raw)
             .await?;
         done(
@@ -512,7 +516,6 @@ impl Shop {
                     .await
             });
             watched.await?;
-            self.desk.store.report_flags("home", &flag.rollout).await?;
         }
         Ok(())
     }
@@ -844,6 +847,32 @@ async fn whoever_waited_for_the_change_does_not_wait_again() -> Result<()> {
     Ok(())
 }
 
+/// The owner takes away the only place that could say it, and the design names none.
+#[tokio::test]
+async fn a_place_that_is_taken_away_takes_nothing_back() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let place = shop.places["production"].0.clone();
+    sqlx::query("UPDATE rollouts SET place=NULL")
+        .execute(&shop.desk.raw)
+        .await?;
+    let other = shop.desk.task("Next menu").await?;
+    shop.is_ready("menu").await?;
+    let wait = until(&shop.task, Point::FlagEveryone);
+    done(shop.desk.set(&other, None, &[wait]).await?.unwrap());
+    let met = async |shop: &Shop| {
+        let plan = shop.desk.plan(&other).await?;
+        Ok::<_, sqlx::Error>(plan.waits[0].reads == orchard_core::point::Reading::Reached)
+    };
+    shop.flags.get_mut("menu").unwrap().share = 0.0;
+    shop.ticks().await?;
+    assert!(met(&shop).await?);
+    shop.takes_from(&shop.task, &place).await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::IsLive));
+    refused(&shop.tapped("menu", "delete").await?, "nobody can say it");
+    assert!(met(&shop).await?, "its code was gone everywhere");
+    Ok(())
+}
+
 /// Its owner turns the flag off first, and leaves it there or deletes it. Both end the task.
 #[tokio::test]
 async fn a_flag_that_is_off_and_that_no_code_reads_ends_its_task_as_well() -> Result<()> {
@@ -859,6 +888,18 @@ async fn a_flag_that_is_off_and_that_no_code_reads_ends_its_task_as_well() -> Re
         shop.ticks().await?;
         assert!(shop.is_done().await?, "{wants}");
     }
+    // One look finds all of it, and nobody looks at this flag again.
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let commit = shop.is_taken_out("menu").await?;
+    shop.runs("production", &commit, Contains::No).await?;
+    shop.flags.get_mut("menu").unwrap().share = 0.0;
+    shop.ticks().await?;
+    assert!(!shop.is_done().await?);
+    shop.runs("production", &commit, Contains::Yes).await?;
+    shop.flags.get_mut("menu").unwrap().is_there = false;
+    shop.ticks().await?;
+    assert_eq!(shop.over("menu").await?, Some(FlagOver::Gone));
+    assert!(shop.is_done().await?, "live and gone at once");
     // Another flag of the same task that stays in the code changes nothing about it.
     let mut shop = Shop::everyone_has(&["menu", "menu-eu"]).await?;
     done(shop.tapped("menu", "keep Support needs it").await?);

@@ -25,7 +25,7 @@ use crate::{
     tasks::project_of,
     values::{from_json, json, new_id},
     waits::{By, NewWait, Plan, set},
-    words::Report,
+    words::{self, Report},
 };
 
 const MOST_MOVES: i64 = 30;
@@ -1096,6 +1096,59 @@ async fn there(
     }))
 }
 
+/// Who gets the flags of the task of this one, for whoever waits for that. It counts as long as
+/// Orchard watches them. Of a flag that no code asks for any more everyone has the new way, also if
+/// somebody turned it off at its source since.
+pub(crate) async fn report_flags(
+    tx: &mut SqliteConnection,
+    space: &str,
+    rollout: &str,
+) -> Result<()> {
+    let Some(of) = row(tx, space, rollout).await? else {
+        return Ok(());
+    };
+    let (task, project): (String, String) = (of.try_get("task")?, of.try_get("project")?);
+    let all: Vec<(Option<f64>, bool)> = sqlx::query_as(
+        "SELECT iif(e.is_out IS 1,100.0,r.seen), r.ended IS NULL OR r.ended='done' FROM rollouts r
+        LEFT JOIN flag_ends e ON e.space=r.space AND e.rollout=r.id
+        WHERE r.space=?1 AND r.task=?2 AND r.publication=(SELECT max(publication) FROM rollouts
+            WHERE space=?1 AND task=?2)",
+    )
+    .bind(space)
+    .bind(&task)
+    .fetch_all(&mut *tx)
+    .await?;
+    let board = Board::read(tx, space).await?;
+    let known = board.find(&task).ok_or(Error::RowNotFound)?;
+    let (flag, result) = (known.flag.clone(), known.counted().map(str::to_owned));
+    let source = Source::Connector(CONNECTOR);
+    let seen = all.iter().map(|(seen, watched)| seen.filter(|_| *watched));
+    let Some(seen) = seen.collect::<Option<Vec<_>>>() else {
+        return words::cannot_read(tx, space, source, (&project, Some(&task))).await;
+    };
+    let least = seen.into_iter().fold(100.0, f64::min);
+    let (Some(flag), Some(result)) = (flag, result) else {
+        return Ok(());
+    };
+    let on_for = percent(least);
+    let says = Report {
+        space,
+        task: &task,
+        source,
+        result: &result,
+        flag: Some(&flag),
+        points: &[
+            (Point::FlagSome, least > 0.0),
+            (Point::FlagEveryone, is(least, 100.0)),
+        ],
+        on_for: Some(&on_for),
+        proof: rollout,
+        first: false,
+    };
+    words::report(tx, says).await?;
+    Ok(())
+}
+
 impl Store {
     /// Whether the change that a flag of this task waits for is merged.
     pub async fn is_merged(&self, space: &str, task: &str) -> Result<bool> {
@@ -1108,55 +1161,11 @@ impl Store {
         Ok(all.into_iter().next())
     }
 
-    /// Who gets the flags of the task of this one, for whoever waits for that. It counts as long as
-    /// Orchard watches them. Of a flag that no code asks for any more everyone has the new way, also if
-    /// somebody turned it off at its source since.
+    /// See the function of the same name.
     pub async fn report_flags(&self, space: &str, rollout: &str) -> Result<()> {
-        let mut tx = self.0.begin().await?;
-        let Some(of) = row(&mut tx, space, rollout).await? else {
-            return Ok(());
-        };
-        let (task, project): (String, String) = (of.try_get("task")?, of.try_get("project")?);
-        let all: Vec<(Option<f64>, bool)> = sqlx::query_as(
-            "SELECT iif(e.is_out IS 1,100.0,r.seen), r.ended IS NULL OR r.ended='done' FROM rollouts r
-            LEFT JOIN flag_ends e ON e.space=r.space AND e.rollout=r.id
-            WHERE r.space=?1 AND r.task=?2 AND r.publication=(SELECT max(publication) FROM rollouts
-                WHERE space=?1 AND task=?2)",
-        )
-        .bind(space)
-        .bind(&task)
-        .fetch_all(&mut *tx)
-        .await?;
-        let board = Board::read(&mut tx, space).await?;
-        let known = board.find(&task).ok_or(Error::RowNotFound)?;
-        let (flag, result) = (known.flag.clone(), known.counted().map(str::to_owned));
-        drop(tx);
-        let source = Source::Connector(CONNECTOR);
-        let seen = all.iter().map(|(seen, watched)| seen.filter(|_| *watched));
-        let Some(seen) = seen.collect::<Option<Vec<_>>>() else {
-            return self.cannot_read(space, source, &project, Some(&task)).await;
-        };
-        let least = seen.into_iter().fold(100.0, f64::min);
-        let (Some(flag), Some(result)) = (flag, result) else {
-            return Ok(());
-        };
-        let on_for = percent(least);
-        self.report(Report {
-            space,
-            task: &task,
-            source,
-            result: &result,
-            flag: Some(&flag),
-            points: &[
-                (Point::FlagSome, least > 0.0),
-                (Point::FlagEveryone, is(least, 100.0)),
-            ],
-            on_for: Some(&on_for),
-            proof: rollout,
-            first: false,
-        })
-        .await?;
-        Ok(())
+        let mut tx = self.write().await?;
+        self::report_flags(&mut tx, space, rollout).await?;
+        tx.commit().await
     }
 
     /// What another yes for a flag of this task rests on.

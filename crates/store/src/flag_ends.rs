@@ -20,7 +20,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     contained,
     results::{Later, Proposal, later, open_later},
-    rollouts::{Merged, Way, are_linked, merged},
+    rollouts::{Merged, Way, are_linked, merged, report_flags},
     tasks::project_of,
     values::{from_json, json, new_id},
 };
@@ -685,7 +685,7 @@ async fn state(
     let said: bool = row.try_get("is_live")?;
     // Only a clear no takes this back. A look that failed takes nothing away from anybody.
     let runs_everywhere = match &*runs {
-        [] => said,
+        [] => said || row.try_get("is_out")?,
         runs if runs.iter().any(|runs| matches!(runs, Runs::No { .. })) => false,
         runs => runs.iter().all(|runs| *runs == Runs::Yes) || row.try_get("is_out")?,
     };
@@ -811,13 +811,16 @@ async fn keep(tx: &mut SqliteConnection, row: &SqliteRow, state: &State, now: i6
     .execute(&mut *tx)
     .await?;
     // The flag of an ended rollout is still read for whoever waits for everyone to have it.
+    let mut is_new = kept.rows_affected() > 0;
     if let Some(share) = state.view.share {
-        sqlx::query("UPDATE rollouts SET seen=?3 WHERE space=?1 AND id=?2 AND seen IS NOT ?3")
-            .bind(space)
-            .bind(rollout)
-            .bind(share)
-            .execute(&mut *tx)
-            .await?;
+        let seen =
+            sqlx::query("UPDATE rollouts SET seen=?3 WHERE space=?1 AND id=?2 AND seen IS NOT ?3")
+                .bind(space)
+                .bind(rollout)
+                .bind(share)
+                .execute(&mut *tx)
+                .await?;
+        is_new |= seen.rows_affected() > 0;
     }
     if state.view.is_gone {
         // There is nothing left to find out about the last try.
@@ -830,10 +833,14 @@ async fn keep(tx: &mut SqliteConnection, row: &SqliteRow, state: &State, now: i6
         .execute(&mut *tx)
         .await?;
     }
-    if over.is_some() || state.is_out != row.try_get::<bool, _>("is_out")? {
+    if is_new {
+        // In the same step, because nobody looks at one that is over again.
+        report_flags(tx, space, rollout).await?;
+    }
+    if over.is_some() {
         settle(tx, space, &[&state.task], New::default()).await?;
     }
-    Ok(kept.rows_affected() > 0)
+    Ok(is_new)
 }
 
 impl Store {
