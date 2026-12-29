@@ -848,6 +848,8 @@ async fn after_exactly_ten_in_a_row_the_owner_has_to_do_something() -> Result<()
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum End {
+    /// Another change of the task is still open.
+    OneChangeAccepted,
     Accepted,
     Merged,
     Complete,
@@ -861,14 +863,15 @@ enum End {
 async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
     let over = NotNow::TaskIsOver;
     for (end, by_itself, by_agents) in [
-        (End::Accepted, None, over.clone()),
-        (End::Merged, None, over.clone()),
-        (End::Complete, Some(over.clone()), over.clone()),
-        (End::Dropped, Some(over.clone()), over),
+        (End::OneChangeAccepted, None, None),
+        (End::Accepted, None, Some(over.clone())),
+        (End::Merged, None, Some(over.clone())),
+        (End::Complete, Some(over.clone()), Some(over.clone())),
+        (End::Dropped, Some(over.clone()), Some(over)),
         (
             End::Unlinked,
             Some(NotNow::Rule(No::NotConfirmed)),
-            NotNow::Outdated,
+            Some(NotNow::Outdated),
         ),
     ] {
         for who in [Who::ByItself, Who::Lead, Who::Worker] {
@@ -901,6 +904,13 @@ async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
                 }
                 End::Unlinked => {
                     done(desk.store.unlink(tap(), &post.ids.link, 1, 1).await?);
+                }
+                End::OneChangeAccepted => {
+                    desk.finish(&handed).await?;
+                    desk.another_change(task).await?;
+                    for position in 1..3 {
+                        desk.accept(task, position).await?;
+                    }
                 }
                 _ => {
                     desk.finish(&handed).await?;
@@ -937,7 +947,7 @@ async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
                 Who::ByItself => by_itself.clone(),
                 // Each of these ends its run before, and its right with it.
                 Who::Worker if end != End::Unlinked => Some(NotNow::Fenced),
-                _ => Some(by_agents.clone()),
+                _ => by_agents.clone(),
             };
             let is_there = no.is_none();
             assert_eq!(here.contains(task), is_there, "{end:?} {who:?}");

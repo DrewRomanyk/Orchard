@@ -1140,6 +1140,28 @@ async fn each_change_of_a_task_is_opened_once_for_itself() -> Result<()> {
     let due = store.to_create("home").await?;
     let due: Vec<_> = due.iter().map(|one| one.line.clone()).collect();
     assert_eq!(due, [format!("{task}-1")]);
+
+    // What the Lead accepted of one of them keeps no other from going out.
+    let task = desk.task("C").await?;
+    desk.approve(&task).await?;
+    desk.another_change(&task).await?;
+    for position in 0..6 {
+        desk.accept(&task, position).await?;
+    }
+    let by_lead = "UPDATE result_decisions SET role='lead', permission='setting', setting=1, generation=1
+        WHERE result IN (SELECT r.id FROM results r JOIN phases p ON p.id=r.phase WHERE p.line=?||'-1')";
+    let by_lead = sqlx::query(by_lead).bind(&task);
+    by_lead.execute(&desk.raw).await?;
+    let mut goes = vec![];
+    for of in store.to_create("home").await? {
+        if of.task == task {
+            let new = sending(&of.result);
+            let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+            goes.push((of.line.clone(), sent.await?.is_some()));
+        }
+    }
+    let [one, two] = [1, 2].map(|number| format!("{task}-{number}"));
+    assert_eq!(goes, [(one, false), (two, true)]);
     Ok(())
 }
 

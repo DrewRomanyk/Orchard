@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 
 use desk::*;
 use orchard_core::phase::Status;
-use orchard_store::{NewSending, SendingState, Stood, Store, There, Undoes};
+use orchard_store::{
+    NewSending, Order, Refusal, SendingState, Stood, Store, Tapped, There, Undoes,
+};
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
 fn sending(result: &str, files: &str) -> NewSending {
@@ -197,7 +199,7 @@ async fn goes_on_without(missing: &[&str], no_changes: bool) -> Result<()> {
     // What was accepted goes on from there, and what was sent goes nowhere a second time.
     let once_more = sending(&result, "base");
     let again = (desk.store).send(tap(), &sent, &once_more, (None, None));
-    assert!(!matches!(again.await?, orchard_store::Tapped::Done(_)));
+    assert!(!matches!(again.await?, Tapped::Done(_)));
     assert_eq!(desk.phases(&begun).await?[0].3, Some(first));
     for position in 1..3 {
         desk.accept(&begun, position).await?;
@@ -216,6 +218,15 @@ async fn nothing_that_becomes_of_one_change_touches_another() -> Result<()> {
     desk.another_change(&task).await?;
     let first = desk.accept(&task, 0).await?;
     let verified = desk.accept(&task, 1).await?;
+    // A page that shows work of the first one before a step of the second one is wrong.
+    let next = desk.phases(&task).await?.remove(3).0;
+    let shows = std::slice::from_ref(&first);
+    let order_of_now = Order {
+        plan: desk.plan(&task).await?.version,
+        ..order()
+    };
+    let wrong = (desk.store).start(tap(), &next, "base", shows, &[], order_of_now);
+    assert!(matches!(wrong.await?, Tapped::Refused(Refusal::Outdated)));
     // The second one begins at its own first step, not from the work of the first one.
     let handed = done(desk.start(&task, 3).await?);
     desk.finish(&handed).await?;
