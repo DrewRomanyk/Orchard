@@ -36,7 +36,7 @@ const look = ({ id, follow = [] }) => {
   const one = all().find(({ number }) => id === `node-${number}`);
   if (!one) return { id, gone: "It is not there." };
   const parts = is("job") ? follow.map(({ name, version }) => ({ name, version, run: "1", state: "passed" })) : [];
-  return { id, reading: { parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { state: one.state, draft: one.draft, was_draft: one.was_draft ?? one.draft, drafts_again: one.drafts_again ?? 0 }, entries: [], data: {} } };
+  return { id, reading: { parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { state: one.state, draft: one.draft, was_draft: one.was_draft ?? one.draft, drafts_again: one.drafts_again ?? 0, on_hold: false, held_by: null, checked: true, approvals: 1 }, entries: [], data: {} } };
 };
 switch (asked.question) {
   case "find": {
@@ -93,7 +93,15 @@ impl Desk {
                 {"name": "state", "title": "State", "type": "choice", "values": ["open", "closed"]},
                 {"name": "draft", "title": "Draft", "type": "yes_no"},
                 {"name": "was_draft", "title": "Ever a draft", "type": "yes_no"},
-                {"name": "drafts_again", "title": "Times a draft again", "type": "number"}],
+                {"name": "drafts_again", "title": "Times a draft again", "type": "number"},
+                {"name": "on_hold", "title": "On hold", "type": "yes_no"},
+                {"name": "held_by", "title": "What holds it", "type": "text"},
+                {"name": "checked", "title": "Its checks passed", "type": "yes_no"},
+                {"name": "approvals", "title": "Approvals", "type": "number"}],
+            // Nothing merges by itself without checks and a review, and somebody did both here.
+            "merge": {"hold": "on_hold", "heldBy": "held_by",
+                "checked": [{"field": "checked", "is": true}],
+                "reviewed": [{"field": "approvals", "atLeast": 1}]},
             "draft": {"field": "draft", "ever": "was_draft", "again": "drafts_again", "ends": "ready"},
             "place": {"title": "Repository", "example": "github.com/cafe/shop"},
             "settings": [{"name": "team", "title": "Team", "type": "text", "value": "nobody"}],

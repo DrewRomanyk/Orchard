@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use desk::*;
 use orchard_core::{
-    artifact::{Choice, Condition, Field, Look, No, Of, Test, Type, Value, Values, Who},
+    artifact::{Choice, Condition, DraftOf, Field, Look, No, Of, Test, Type, Value, Values, Who},
     merging::{MergeOf, Merging},
     needs_person::Action,
 };
@@ -40,6 +40,9 @@ fn kind() -> OfKind {
         ("checks", Type::Text),
         ("green", Type::YesNo),
         ("approvals", Type::Number),
+        ("draft", Type::YesNo),
+        ("was_draft", Type::YesNo),
+        ("drafts_again", Type::Number),
     ];
     kind.fields.extend(fields.map(|(name, of)| Field {
         name: name.into(),
@@ -56,6 +59,13 @@ fn kind() -> OfKind {
         checked: field("green", Test::Is(Value::YesNo(true))),
         no_checks: field("checks", Test::Is(Value::Text("none".into()))),
         reviewed: field("approvals", Test::AtLeast(1.0)),
+    });
+    // Nothing acts at a pull request whose kind cannot tell whether it is a draft.
+    kind.draft = Some(DraftOf {
+        field: "draft".into(),
+        ever: "was_draft".into(),
+        again: "drafts_again".into(),
+        ends: "make_ready".into(),
     });
     kind
 }
@@ -91,6 +101,9 @@ fn good(commit: &str) -> Look {
         ("checks", Value::Text("passed".into())),
         ("green", Value::YesNo(true)),
         ("approvals", Value::Number(1.0)),
+        ("draft", Value::YesNo(false)),
+        ("was_draft", Value::YesNo(false)),
+        ("drafts_again", Value::Number(0.0)),
     ];
     let fields = fields.map(|(name, value)| (name.to_owned(), value));
     look.reading.fields.extend(fields);
@@ -265,9 +278,11 @@ impl Change {
         let result = self.desk.accept_all(&self.task).await?;
         let sql =
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
-                parent,files,author,title,text,credit,at,sent_by,commit_id,state,number)
+                parent,files,author,title,text,credit,at,sent_by,commit_id,state,number,stood,
+                branch_there,request_there)
             SELECT space,'s-1',?2,id,'github','github.com','tide/timer',0,'main','orchard/x','base',
-                files,'Kim','Alarms','','',1,'drew',?3,'opened',7 FROM results WHERE id=?1";
+                files,'Kim','Alarms','','',1,'drew',?3,'opened',7,'open','yes','yes'
+                FROM results WHERE id=?1";
         let done = sqlx::query(sql).bind(&result).bind(&self.task).bind(commit);
         assert_eq!(done.execute(&self.desk.raw).await?.rows_affected(), 1);
         Ok(result)

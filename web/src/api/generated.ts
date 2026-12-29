@@ -610,6 +610,8 @@ export type Artifact = {
    * until then.
    */
   afterDraft?: AfterDraft,
+  /** Absent if nothing here merges it, or if it is merged already. */
+  hold?: MergeHold,
   id: string,
   kindId: string,
   /** The title of its kind. */
@@ -1640,6 +1642,13 @@ export type EndDrafts = {
   number: number,
 };
 
+/** This merges nothing: what is there now waits for a tap. */
+export type EndHold = {
+  requestId: string,
+  /** `OwnHold.number` on screen. */
+  number: number,
+};
+
 export type EndRules = {
   requestId: string,
 };
@@ -1991,6 +2000,11 @@ export type HelpRequest = {
 };
 
 export type HelpState = "open" | "answered" | "closed";
+
+/** Nothing merges it from then on, also no tap. It counts from an old page too. */
+export type HoldMerge = {
+  requestId: string,
+};
 
 /**
  * - `observe`: it is on the page and goes to nobody.
@@ -2896,6 +2910,21 @@ export type Mentions = {
   unclear: boolean,
 };
 
+/** What stops every merge of this one, also one that the owner taps. `KindAction.rests` says it too. */
+export type MergeHold = {
+  /** Nobody can tell now whether somebody holds it where it is. Nothing merges then. */
+  unknown: boolean,
+  /**
+   * It is being merged: its source does that by itself now, or Orchard asked for it. No hold in
+   * Orchard stops that any more.
+   */
+  underWay: boolean,
+  /** The owner set it in Orchard. */
+  own?: OwnHold,
+  /** What holds it where it is and who set that, in words of others. Empty if its kind does not say. */
+  there?: string,
+};
+
 export type Message = {
   id: string,
   /**
@@ -3247,6 +3276,12 @@ export type OverrideProblem = {
   /** Such as “Line 6, defaults, actions, merge”. */
   at: string,
   why: string,
+};
+
+export type OwnHold = {
+  number: number,
+  by: string,
+  at: string,
 };
 
 /** How a limit is used, compared with its time, when it was read. It holds up nothing. */
@@ -6165,7 +6200,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", kept: "KeptForPerson", panel: "PanelAt", byItself: "ActsThen", afterDraft: "AfterDraft", hold: "MergeHold", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
@@ -6287,6 +6322,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   MayCreate: { choices: "CreateChoice", now: "MayCreateNow" },
   MayCreateNow: { who: "WhoMay", kept: "KeptForPerson" },
   MayDraft: { kept: "KeptForPerson" },
+  MergeHold: { own: "OwnHold" },
   Message: { kind: "MessageKind", check: "CheckNews", fate: "Fate" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
