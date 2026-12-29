@@ -4,6 +4,11 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["summary", "gaps"],
+  "not": {
+    "description": "Send either `findings` or `answered`: a review finds, and the agent that builds answers.",
+    "required": ["findings", "answered"],
+    "properties": { "findings": { "minItems": 1 }, "answered": { "minItems": 1 } }
+  },
   "properties": {
     "summary": {
       "$ref": "#/$defs/text",
@@ -42,7 +47,7 @@
       }
     },
     "answered": {
-      "description": "If your brief has `findings`: what became of each one. The owner sees it beside the finding. One that you leave out stays open. It is your word and no review.",
+      "description": "If your brief has `findings`: what became of each one. The owner sees it beside the finding. One that you leave out stays open. It is your word and no review. Never beside `findings`.",
       "type": "array", "maxItems": 50, "uniqueItems": true,
       "items": {
         "type": "object",
