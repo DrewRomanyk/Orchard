@@ -209,6 +209,7 @@ fn circle<Id: Ord + Clone>(
     designs: impl Fn(&Id) -> u32,
 ) -> Option<Vec<(Id, Wait<Id>)>> {
     type Place<'a, Id> = (&'a Id, usize);
+    let designs = &designs;
     let needs = |(task, at): Place<'_, Id>| {
         let wait = &all[task][at];
         let found = all.get_key_value(&wait.on);
