@@ -4,6 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [lints]
 workspace = true
@@ -16,6 +17,7 @@ sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 
 [dev-dependencies]
+log = "0.4"
 tempfile = "3"
 tokio = { version = "1", features = ["sync", "time"] }
 
@@ -50,6 +52,10 @@ path = "../../journeys/act-only-once.rs"
 [[test]]
 name = "answer-once"
 path = "../../journeys/answer-once.rs"
+
+[[test]]
+name = "several-questions"
+path = "../../journeys/several-questions.rs"
 
 [[test]]
 name = "told-once"
@@ -102,3 +108,7 @@ path = "../../journeys/change-your-words.rs"
 [[test]]
 name = "a-right-to-open"
 path = "../../journeys/a-right-to-open.rs"
+
+[[test]]
+name = "open-step-by-step"
+path = "../../journeys/open-step-by-step.rs"

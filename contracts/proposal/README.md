@@ -11,6 +11,7 @@ A running Lead proposes a list with `propose_tasks`. The owner accepts exactly t
 | `message` | The owner's message that the list is for, by its `n` in `take_messages`. A run that read what the owner wrote has to name one, also one that an earlier run answered. |
 | `key`, `onNew` | A name inside this list, so that one new task can wait for another |
 | `design.accept` | `true` for a small task: the tap approves this design too. `false`: it stays a draft and is approved later. |
+| `design.draft` | In place of `design.text`: the number of a [draft of a connected tool](../reader/README.md) that the owner gave the Lead. The design is then exactly that text, which the Host fills in. |
 | `starts` | What the Lead suggests: these phases start by themselves on this account. Only together with `accept: true`. Without it the owner can still let the task start, see below. |
 | `waits`, `flag` | As in [waits](../waits/README.md). Always include `waits`. Send `"waits": []` if the task is independent. |
 | `priority` | `urgent`, `high`, `normal` or `low`, only if the owner said how important the task is. Without it, the task has that of its initiative or project. The page shows it beside the title, and the tap accepts it with the list. |
@@ -19,13 +20,15 @@ A running Lead proposes a list with `propose_tasks`. The owner accepts exactly t
 The Host refuses the whole list, and says which line and why, if
 
 - it does not say which message it is for, or no Lead of the project has read that one,
-- something it names does not exist, was dropped, or is not open to this project or this run,
+- something it names does not exist, was dropped, or is not open to this project or this run, such as a draft that the owner gave to no Lead of it, or one without a design,
 - the waits break a rule of [waits](../waits/README.md), for example with a circle,
 - `design.accept` is `true` and designing still waits for something that the same tap does not settle.
 
 A missing budget or a signed-out tool is no reason to refuse it. The owner sees both beside the line and can repair them.
 
 **Each message of the owner has at most one open list, and a newer one for the same message replaces it.** So a second wish never erases the first, and the owner decides about each alone. `read_plan` names the message of each open list, and a Lead that changes a list names that one again. Lists without a message, such as those from before data number 46, replace each other in the same way. A list waits under Needs you, also after its Lead's run ended. It keeps the workflows and the project's checks as they were when it was made.
+
+**If the owner gave a draft with that message, the list says what became of it.** The Host compares the texts and never asks the Lead. Where a line has the design word for word, it says so. Where none has, each line shows what differs from the draft, open and above the button. A Lead can ask back first and send its list for the next message, so a draft that came with an earlier one is named too, with the difference one tap away, until the owner accepts a list that showed it.
 
 ## What the owner taps
 
@@ -52,7 +55,7 @@ Which phases start is no part of the tap. The Host takes those that the Lead nam
 
 **The tap also approves which checks will test each line with `accept: true`,** because a task keeps the [checks from its approval](../../docs/decisions/011-changing-checks.md). The page names them with their commands under “Details”.
 
-**In front stands only what the owner decides,** corrected on 2026-12-26 after the owner found the pages “really clunky and over engineered and not easy” ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)): how many tasks start, with which agent and plan, which designs the tap approves, which stay drafts, and what is unusual, such as a pack from somebody else, only some of the phases, or no checks. Workflow, phases, flag, initiative, branch, checks and what the agent can reach are one tap away. The tap rests on them as before, and if one of them changes, the page names it and holds the tap back.
+**In front stands only what the owner decides,** corrected on 2026-12-26 after the owner found the pages “really clunky and over engineered and not easy” (old-566): how many tasks start, with which agent and plan, which designs the tap approves, which stay drafts, and what is unusual, such as a pack from somebody else, only some of the phases, or no checks. Workflow, phases, flag, initiative, branch, checks and what the agent can reach are one tap away. The tap rests on them as before, and if one of them changes, the page names it and holds the tap back.
 
 In one step the Host then
 

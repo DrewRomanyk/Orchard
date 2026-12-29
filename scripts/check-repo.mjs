@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
 import { markedPrograms, needsAMac, taggedRuns, wrongMarks } from "./on-a-mac.mjs";
 import { testsWith } from "./rust-files.mjs";
-import { changedFiles, EVERY_KIND, EVERY_SPEC, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
+import { ORIGINS, TRUNK } from "./trunk.mjs";
+import { changedFiles, EVERY_KIND, EVERY_SPEC, needsNoTest, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 
@@ -171,7 +172,7 @@ function checkChoice() {
     [["journeys/ticket/kind.json"], some("host", "store"), ["contracts", "killed"]],
     [["web/tests/browser/artifacts.spec.ts"], [], ["web"], ["artifacts", "panel"]],
     [["scripts/callers.mjs"], [], ["callers"], []],
-    [["scripts/join.test.mjs"], [], ["join"], []],
+    [["scripts/merge.test.mjs"], [], ["join"], []],
     [["scripts/tidy.test.mjs"], [], ["tidy"], []],
     [["runners/t3-code/t3.mjs"], [], ["contracts", "runners"], []],
     [["runners/omnigent/inside.sh"], [], ["contracts", "runners"], []],
@@ -218,6 +219,16 @@ function checkChoice() {
       assert(reads || need.rust.includes(crate), `scripts/what-to-check.mjs leaves out ${crate}, but ${file} takes in ${taken}`);
     }
   }
+  // A page that code reads in another way has tests too. Without them its change would be green without a single one.
+  const pages = [];
+  for (const file of execFileSync("git", ["ls-files", "*.rs", "*.ts", "*.tsx", "*.mjs", "*.py"], { encoding: "utf8" }).split("\n").filter(file => file && existsSync(file))) {
+    for (const [, page] of read(file).matchAll(/\.\.\/(docs\/[\w./-]+)["'`]/g)) {
+      if (!existsSync(page)) continue;
+      pages.push(page);
+      assert(!needsNoTest(whatToCheck([page], uses)), `scripts/what-to-check.mjs says that ${page} needs no test, but ${file} reads it`);
+    }
+  }
+  assert(["docs/orchard.service", "docs/first-tasks/README.md"].every(page => pages.includes(page)), "Nobody reads a page any more, or this does not see it");
 }
 
 // A test without the mark runs only on Linux, so a wrong mark must not be ignored in silence.
@@ -260,7 +271,30 @@ function checkChanged() {
   }
 }
 
+/** What is wrong with the number of the data, next to how it was at some commits. */
+function wrongNumber(now, ...others) {
+  const numberOf = text => /^pub const VERSION: i64 = (\d+);/m.exec(text)?.[1], bare = text => text.replaceAll(/^\s*--.*$/gm, "").replaceAll(/\s+/g, " ").trim();
+  if (!/^pub const VERSION: i64 = \d+; \/\/ \S.*$/m.test(now.lib)) return "Behind the number of the data stands which change took it, so that Git finds two that took the same: pub const VERSION: i64 = 70; // Name of the change";
+  const same = others.find(one => numberOf(one.lib) === numberOf(now.lib) && bare(one.sql) !== bare(now.sql));
+  return same && `schema.sql or host.sql differ from ${same.at}, which has the number ${numberOf(now.lib)} too. Take the next free one, with the name of the change behind it.`;
+}
+function checkNumber() {
+  const lib = (number, name = " // A change") => `x\npub const VERSION: i64 = ${number};${name}\n`, before = { at: "next", lib: lib(4, ""), sql: "-- Why\nCREATE TABLE a (b);\n" };
+  for (const [now, is] of [
+    [{ lib: lib(4), sql: before.sql }, undefined], [{ lib: lib(4), sql: "-- Another reason\n\nCREATE TABLE a (b);" }, undefined], [{ lib: lib(5), sql: "CREATE TABLE a (b, c);" }, undefined],
+    [{ lib: lib(5, ""), sql: before.sql }, /^Behind the number/], [{ lib: lib(4), sql: "CREATE TABLE a (b, c);" }, /^schema\.sql or host\.sql differ from next, which has the number 4 too/],
+  ]) is ? assert.match(wrongNumber(now, before) ?? "", is) : assert.equal(wrongNumber(now, before), is);
+  const files = ["lib.rs", "schema.sql", "host.sql"].map(name => `crates/store/src/${name}`), of = read => ({ lib: read(files[0]), sql: read(files[1]) + read(files[2]) });
+  const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
+  let others = [];
+  try {
+    others = [[`the commit where this left ${TRUNK}`, git("merge-base", ORIGINS, "HEAD").trim()], [TRUNK, ORIGINS]].map(([at, commit]) => ({ at, ...of(file => git("show", `${commit}:${file}`)) }));
+  } catch { /* A copy inside of Orchard knows no trunk. */ }
+  assert.equal(wrongNumber(of(read), ...others), undefined);
+}
+
 checkSkills();
+checkNumber();
 checkChoice();
 checkChanged();
 checkMarks();

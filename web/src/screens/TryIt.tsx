@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { HowToTry, Phase, PhaseResult, Preview, StartPreview, StopPreview, Task } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
+import { toSettings } from "../ui/groups.ts";
 import { Act, Output } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
@@ -27,7 +28,7 @@ export function TryIt({ result, phase, view, waits }: { result: PhaseResult; pha
   // Whoever wrote what is reviewed would run their program with it, so the Host never starts one.
   if (task.review || !own && !(waits && project)) return null;
   if (!own && !project?.howToTry) {
-    const settings = <a className="text-primary" href={href(["projects", project!.id, "settings"])}>the settings of the project</a>;
+    const settings = <a className="text-primary" href={toSettings(project!.id, "work", "try")}>the settings of the project</a>;
     if (project!.proposedToTry) return <p>A worker proposes how you can open this project’s page. You can agree in {settings}.</p>;
     return (
       <p className="text-sm text-muted-foreground">

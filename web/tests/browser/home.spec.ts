@@ -179,21 +179,40 @@ for (const [where, address, of, says] of [["a row of Home", "home", "#main td:nt
     mock.world.tasks.find(({ id }) => id === "t-replay")!.agent = "acc-claude";
     mock.world.accounts.find(({ id }) => id === "acc-claude")!.signedIn = "somebody-1";
     mock.offers.set("acc-claude", [{ name: "opus", standsFor: "claude-opus-5-6" }]);
-    let [arrived, again] = [false, 0];
-    await page.route("**/api/accounts/acc-claude/models", async (route) => { await new Promise((late) => setTimeout(late, 500)); arrived = true; await route.continue(); });
-    page.on("request", (one) => void (again += Number(arrived && one.url().endsWith("/api/tasks/t-replay"))));
+    let free = () => undefined as void;
+    const late = new Promise<void>((resolve) => { free = resolve; });
+    // When its line to the Host opens, the page reads everything, and once more for the first event on it. Only then does it rest.
+    let [open, rounds] = [false, 0];
+    page.on("response", (one) => void (open ||= one.url().endsWith("/api/events")));
+    page.on("request", (one) => void (rounds += Number(open && one.url().endsWith("/api/inbox"))));
+    await page.route("**/api/accounts/acc-claude/models", async (route) => { await late; await route.continue(); });
     await page.addInitScript(({ of, says }) => {
       const shown: string[] = [];
-      Object.assign(window, { shown });
+      const again: string[] = [];
+      Object.assign(window, { shown, again });
+      const stands = () => [...document.querySelectorAll(of)].map((one) => one.textContent).find((text) => text.includes(says));
+      const ask = window.fetch;
+      window.fetch = (what, how) => {
+        if (stands() !== undefined && String(what).endsWith("/api/tasks/t-replay")) again.push(String(what));
+        return ask(what, how);
+      };
       new MutationObserver(() => {
-        const now = [...document.querySelectorAll(of)].map((one) => one.textContent).find((text) => text.includes(says));
+        const now = stands();
         if (now !== undefined && shown.at(-1) !== now) shown.push(now);
       }).observe(document, { subtree: true, childList: true, characterData: true });
     }, { of, says });
+    // The page gives up waiting by its own clock, which only goes on here. So a busy computer cannot use that time up.
+    const now = Date.now();
+    await page.clock.install({ time: now - 60_000 });
+    await page.clock.pauseAt(now);
     await orchard.open(address);
+    await expect.poll(() => rounds).toBe(2);
+    await page.clock.runFor(900);
+    expect(await page.evaluate(() => (window as unknown as { shown: string[] }).shown)).toEqual([]);
+    free();
     await expect(page.locator("#main").getByText("Build goes on with Claude Code, Opus 5.6, on your Claude plan")).toBeVisible();
     expect(await page.evaluate(() => (window as unknown as { shown: string[] }).shown)).toHaveLength(1);
-    expect(again, "what the page waited for is not read again when it is shown").toBe(0);
+    expect(await page.evaluate(() => (window as unknown as { again: string[] }).again), "what the page waited for is not read again when it is shown").toEqual([]);
   });
 }
 
@@ -575,11 +594,11 @@ test("one opens a decision beside the list, takes it, and J leads to the next on
   const panel = phone() ? page.locator("#main") : page.getByRole("complementary", { name: "Your decision" });
   await expect(panel.getByRole("heading", { name: "Refuse late saves from a stopped worker" })).toBeVisible();
   const next = panel.getByRole("button", { name: /^Next: / });
-  // The link beside the title is not under what lies over it.
+  // The link beside the title is not under what stands above it.
   const whole = panel.getByRole("link", { name: "Open task" });
   await whole.click({ trial: true });
   const [link, over] = [(await whole.boundingBox())!, (await next.boundingBox())!];
-  expect(link.x + link.width).toBeLessThanOrEqual(over.x);
+  expect(link.y).toBeGreaterThanOrEqual(over.y + over.height);
   await expect(next).toHaveAccessibleName("Next: 7 more need you");
   // The title needs the room, so one word has to do.
   await expect(next).toHaveText("Next", { useInnerText: true });
@@ -650,8 +669,10 @@ test("Home begins with what needs the owner, and without a project it says how t
   const { world } = orchard.mock;
   for (const all of [world.projects, world.tasks, world.initiatives, world.threads]) all.length = 0;
   await page.reload();
-  await page.getByRole("main").getByRole("link", { name: "Add a project" }).click();
-  await expect(page).toHaveURL(/#\/projects\/new$/);
+  await expect(page.getByRole("main").getByRole("link", { name: "add a repository" })).toHaveAttribute("href", "#/projects/new");
+  await page.getByRole("main").getByRole("link", { name: "Say what you want" }).click();
+  await expect(page).toHaveURL(/#\/new$/);
+  await expect(page.getByLabel("What should be done?")).toBeFocused();
 });
 
 test("Home names each project whole where there is room, and a name that is cut whole on hover", async ({ page, orchard }) => {

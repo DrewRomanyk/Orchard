@@ -184,7 +184,7 @@ const othersAt = (root, commits, file) => once(`${commits} ${file}`, () => {
  * Rust the whole of each `use` that has one of its names, or can have it. A trait works without being named. Nothing if another place would change what it means.
  */
 function importsOf(file, text, body) {
-  const isRust = file.endsWith(".rs"), uses = name => new RegExp(`(?<![\\w$])${name.replaceAll(/\W/g, "\\$&")}(?![\\w$])`).test(body);
+  const isRust = file.endsWith(".rs"), uses = name => new RegExp(`(?<![\\w$])${name.replaceAll("$", "\\$")}(?![\\w$])`).test(body);
   if (!isRust) {
     return [...text.replaceAll(/\/\/.*|\/\*[\s\S]*?\*\//g, "").matchAll(/^import\b(?:([^"';]*?)\bfrom)?\s*(["'][^"']+["'])/gm)].flatMap(([, names, from]) => names === undefined ? [from]
       : names.replaceAll(/[{}]/g, ",").split(",").map(name => name.trim().replaceAll(/\s+/g, " ")).filter(name => name && uses(name.split(" ").at(-1))).map(name => `${name} ${from}`)).sort();

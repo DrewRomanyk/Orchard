@@ -125,7 +125,7 @@ test("a no holds for the task until the owner lets their rule count there again"
   await expect(no(page).getByRole("button")).toHaveCount(0);
   await audit(page);
 
-  await page.goto(`${orchard.url}#/projects/prj-orchard/settings`);
+  await page.goto(`${orchard.url}#/projects/prj-orchard/settings/connections`);
   const part = page.getByRole("region", { name: "On GitHub" }).getByRole("group", { name: "Who may open one without your tap" }).first();
   await unfold(page);
   await part.getByRole("radio", { name: "The worker of a task, if it asks for one" }).check();
@@ -159,7 +159,7 @@ test("the owner stops one that a rule is just sending", async ({ page, orchard }
 test("the owner allows it in a sentence that says all of it, and takes it back", async ({ page, orchard }) => {
   const { mock } = orchard;
   accepted(orchard);
-  await orchard.open("projects/prj-orchard/settings");
+  await orchard.open("projects/prj-orchard/settings/connections");
   const part = page.getByRole("region", { name: "On GitHub" }).getByRole("group", { name: "Who may open one without your tap" }).first();
   await unfold(page);
   const allow = part.getByRole("button", { name: "Allow this" });

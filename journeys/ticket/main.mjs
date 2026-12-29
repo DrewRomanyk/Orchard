@@ -16,6 +16,7 @@ function look({ id, settings }) {
 
 function act({ artifact, action, input, operation, settings }) {
   const ticket = read(artifact.id);
+  if (ticket.refuse) return { refused: "Try later." };
   if (String(ticket.version) !== artifact.version) return { refused: "It changed." };
   if (action === "comment") ticket.comments.unshift({ id: operation, type: "comment", by: { name: "Me" }, text: input.text });
   if (action === "move") ticket.column = input.to === "open" ? "Open" : settings[`column_${input.to}`];

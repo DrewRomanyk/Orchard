@@ -113,10 +113,11 @@ async function mayHaveIt(base, issueKey, { accountId }) {
   return people(await send(base, "GET", `/user/assignable/search?${new URLSearchParams({ accountId, issueKey })}`)).some((one) => one.accountId === accountId);
 }
 
-export async function act(base, id, { artifact: { version }, action, input, operation, settings }) {
+export async function act(base, id, { artifact: { version }, action, input, operation, settings, account }) {
   try {
     // Without it, somebody whose sign-in ended would hear that the ticket is gone.
-    await me(base);
+    const mine = await me(base);
+    if (account && account !== mine.id) no("The signed-in account changed. Check again.");
     const ticket = await read(base, id, settings);
     if (versionOf(ticket) !== version) no(`Somebody changed it since you looked. It is in “${ticket.status.name}” now.`);
     return { did: await actions[action]({ ...input, base, id, settings, ticket, operation }) };

@@ -3,12 +3,25 @@ import { beside, expect, needsYou, part, sidebar, step, test } from "./orchard.t
 // An address is a promise. Each of these has to open the same page for ever. `place` is the marked row of the sidebar.
 // A panel has the place of the page on a phone, and then its heading stands there.
 type Address = [address: string, heading: string | RegExp, place: string | undefined, panel?: string];
+const PAYS = "Show who pays before every start";
 const THREAD = "Why do people leave the first run?";
 /** In the sidebar it is a sign without a word. */
 const NEW_THREAD = "$";
 const ADDRESSES: Record<string, Address[]> = {
+  "from when a new task could begin a new project": [
+    ["#/new", "New task", undefined],
+    ["#/drafts/1", "This draft is not here any more", undefined],
+  ],
+  "from when the panel got tabs": [
+    ["#/tasks/t-pays?panel=artifact.t-pays.art-pull", PAYS, PAYS, "Pull request #482"],
+    ["#/tasks/t-pays?panel=design.t-pays", PAYS, PAYS, "Design"],
+    ["#/tasks/t-pays?panel=design.t-pays.1", PAYS, PAYS, "Design"],
+  ],
+  "from when an artifact stood beside its task or was a page of its own": [
+    ["#/tasks/t-pays?artifact=art-pull", PAYS, PAYS, "Pull request #482"],
+  ],
   "from when a page got a panel": [
-    ["#/projects/prj-orchard/write", "Write a task", undefined],
+    ["#/projects/prj-orchard/write", "New task", undefined],
     ["#/projects/prj-orchard/proposal?message=3", "No new tasks from the Lead", "Orchard"],
   ],
   "from when artifacts came": [
@@ -49,6 +62,12 @@ const ADDRESSES: Record<string, Address[]> = {
     ["#/initiatives/i-handoff/change", "Change Nothing is lost when a worker stops", "Nothing is lost when a worker stops"],
     ["#/projects/prj-orchard/new-initiative", "New initiative", "Orchard"],
   ],
+  "from when the settings of a project got groups": [
+    ["#/projects/prj-orchard/settings/lead", "Settings of Orchard", "Orchard"],
+    ["#/projects/prj-orchard/settings/work", "Settings of Orchard", "Orchard"],
+    ["#/projects/prj-orchard/settings/work?at=checks", "Settings of Orchard", "Orchard"],
+    ["#/projects/prj-orchard/settings/connections", "Settings of Orchard", "Orchard"],
+  ],
   "from when the Lead could propose tasks": [
     ["#/projects/prj-orchard/proposal", "No new tasks from the Lead", "Orchard"],
   ],
@@ -87,12 +106,13 @@ const ADDRESSES: Record<string, Address[]> = {
 
 for (const [which, addresses] of Object.entries(ADDRESSES)) {
   test(`every address ${which} opens its page, also after loading it again`, async ({ page, orchard }) => {
+    orchard.mock.artifacts.fill();
     await orchard.open();
     for (const [address, heading, place, panel] of addresses) {
       await test.step(address || "no address", async () => {
         const opens = async () => {
           await expect(page.locator("h1").filter({ visible: true })).toHaveText(test.info().project.name === "phone" ? panel ?? heading : heading);
-          if (panel) await expect(page.getByRole("heading", { name: panel })).toBeVisible();
+          if (panel && test.info().project.name !== "phone") await expect(page.getByRole("complementary").getByRole("heading", { name: panel }).first()).toBeVisible();
           await expect((await sidebar(page)).locator("[aria-current]:not([href*='panel='])")).toHaveText(place ? [new RegExp(`^${place}`)] : []);
         };
         await page.goto(orchard.url + address);
@@ -260,11 +280,11 @@ for (const [where, address, heading] of [
 
     // The page still changes the address by itself in the new session, and Back works.
     await page.goto(`${orchard.url}#/tasks/t-pays`);
-    await page.getByRole("link", { name: /Conversation$/ }).first().click();
-    await expect(beside(page, "Conversation")).toBeVisible();
+    await page.getByRole("link", { name: /Thread$/ }).first().click();
+    await expect(beside(page, "Thread")).toBeVisible();
     expect(page.url()).toContain("panel=talk.");
     await page.goBack();
-    await expect(beside(page, "Conversation")).toHaveCount(0);
+    await expect(beside(page, "Thread")).toHaveCount(0);
     await expect(step(page, "Review")).toHaveAttribute("aria-current", "step");
     await page.goBack();
     await expect(title).toHaveText(heading);

@@ -57,11 +57,11 @@ const TABLE = [
   // The runners' own tests use these too.
   [/^scripts\/runner_\w+\.py$/, { contracts: true, runners: true }],
   [/^scripts\/tidy(\.test)?\.mjs$/, { tidy: true }],
-  [/^scripts\/((join|lane)(\.test)?\.mjs|chance-issues\.mjs|what-ran\.mjs|light|github\/.+)$|^\.github\//, { join: true }],
+  [/^scripts\/((merge|lane)(\.test)?\.mjs|chance-issues\.mjs|what-ran\.mjs|light|github\/.+)$|^\.github\//, { join: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
   [/^scripts\/callers(\.test)?\.mjs$/, { callers: true }],
   // Its tests always run.
-  [/^scripts\/(check-repo\.mjs|(budget|first-wrong|nearest|chance|quick)(\.test)?\.mjs|near\.mjs|rust-files\.mjs|measure\.py)$/, {}],
+  [/^scripts\/(check-repo\.mjs|(budget|first-wrong|nearest|chance|quick|strict)(\.test)?\.mjs|near\.mjs|rust-files\.mjs|measure\.py)$/, {}],
 
   [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],
@@ -134,6 +134,9 @@ export function whatToCheck(files, uses, testsWith = () => [], needsAMac = () =>
   return { ...need, kinds: [...need.kinds].sort(), rust: [...need.rust].sort(), browser: [...need.browser].sort() };
 }
 
+/** Whether nothing that has tests reads what changed. */
+export const needsNoTest = need => Object.values(need).every(one => Array.isArray(one) ? one.length === 0 : !one);
+
 /**
  * What a check after a repair goes by, see `check.mjs --after`. `--changed` may leave out what a change seldom breaks,
  * and this may not: it has all that a change can break. A step that stands in no row always runs.
@@ -146,7 +149,8 @@ const REACHED = [
   // They read the contracts too.
   [/^(T3 Code|Omnigent) plugin: /, need => need.runners || need.contracts],
   [/^Skill pack$/, need => need.pack],
-  [/^Script: (callers|tidy|join)$/, (need, name) => need[name]],
+  [/^Script: (callers|tidy)$/, (need, name) => need[name]],
+  [/^Script: merge$/, need => need.join],
   [/^Web$/, need => need.web],
   // These start the real Host.
   [/^Browser: test:host/, need => need.browser.includes("host") || need.rust.includes("orchard-host")],

@@ -18,6 +18,7 @@ use crate::{
     leads::{Which, hand_up, hand_up_held},
     pauses,
     read::{open_tasks, settled},
+    rollouts::{RolloutsOf, watched},
     runs::{AtWork, Of, at_work, cut_off},
     values::{from_json, json},
 };
@@ -155,6 +156,9 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
 
+        if let Some(title) = watched(&mut tx, space, RolloutsOf::Project(project)).await? {
+            return Ok(Refusal::FlagIsOpen(title).into());
+        }
         // A pause of its own, because in the one before the owner may have let tasks go on.
         let at = tick(&mut tx).await?;
         sqlx::query(
@@ -570,7 +574,9 @@ async fn forget(tx: &mut SqliteConnection, space: &str, project: &str) -> Result
     )
     .fetch_all(&mut *tx)
     .await?;
-    let mut shrunk = vec!["projects".to_owned(), "artifacts".to_owned()];
+    let mut shrunk = ["projects", "artifacts", "drafts"]
+        .map(str::to_owned)
+        .to_vec();
     while let Some(parent) = shrunk.pop() {
         for key in keys.chunk_by(|a, b| (&a.0, a.1) == (&b.0, b.1)) {
             let child = &key[0].0;

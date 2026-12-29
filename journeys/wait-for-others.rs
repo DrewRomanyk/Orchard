@@ -386,14 +386,20 @@ async fn a_change_ends_what_an_answer_lets_go_on() -> Result<()> {
             },
         ] {
             let late = store
-                .answer_and_go_on(tap(), choice, receiver, wrong)
+                .answer_and_go_on(tap(), &[choice], receiver, wrong)
                 .await?;
             assert_eq!(late, Tapped::Refused(Refusal::Outdated), "{wrong:?}");
         }
         let on = on("codex", &Asks::NOTHING, 0);
         let same = named(title);
-        done(store.answer_and_go_on(same, choice, receiver, on).await?);
-        let again = store.answer_and_go_on(same, choice, receiver, on).await?;
+        done(
+            store
+                .answer_and_go_on(same, &[choice], receiver, on)
+                .await?,
+        );
+        let again = store
+            .answer_and_go_on(same, &[choice], receiver, on)
+            .await?;
         assert_eq!(again, Tapped::Repeat(question.clone()));
         let number = goes_on(&task).await?.unwrap().number;
         let phase = desk.phases(&task).await?.remove(position).0;
@@ -495,7 +501,11 @@ async fn an_answer_to_a_run_for_nobody_known_lets_nothing_go_on() -> Result<()> 
         without: None,
         starts_from: &from,
     };
-    done(store.answer_and_go_on(tap(), choice, receiver, on).await?);
+    done(
+        store
+            .answer_and_go_on(tap(), &[choice], receiver, on)
+            .await?,
+    );
     let who = Some("another gateway");
     let start = store.start_approved("home", &worker.phase, "", order(), who);
     let ask = Refusal::Handoff(Blocked::AskOwner);
@@ -2425,21 +2435,20 @@ const ADDED: [&str; 21] = [
 impl Desk {
     /// The database as the version before had it. Nothing that was there before has changed.
     async fn as_before(&self) -> Result<()> {
+        let mut setup = self.raw.begin().await?;
         for one in ADDED {
             let drop = format!("DROP {one}");
-            sqlx::query(&drop).execute(&self.raw).await?;
+            sqlx::query(&drop).execute(&mut *setup).await?;
         }
         // This one was there before and said less. What it says does not matter here.
-        for old in [
-            "DROP VIEW IF EXISTS lead_queue",
-            "CREATE VIEW lead_queue AS SELECT 'old' AS space",
-        ] {
-            sqlx::query(old).execute(&self.raw).await?;
-        }
-        sqlx::query("PRAGMA user_version = 0")
-            .execute(&self.raw)
-            .await?;
-        Ok(())
+        sqlx::raw_sql(
+            "DROP VIEW IF EXISTS lead_queue;
+             CREATE VIEW lead_queue AS SELECT 'old' AS space;
+             PRAGMA user_version = 0;",
+        )
+        .execute(&mut *setup)
+        .await?;
+        setup.commit().await
     }
 
     /// The statements that this version added, in the order in which they ran.

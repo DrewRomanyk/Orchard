@@ -1,0 +1,166 @@
+//! What the page knows of a flag that opens by its schedule. See `docs/decisions/020-rollout.md`.
+
+use serde::{Deserialize, Serialize};
+
+#[cfg(test)]
+use super::page;
+use super::{Id, RequestId};
+
+words! {
+    /// - `waits`: nobody has it yet, and Orchard waits for the change.
+    /// - `opens`: some have it, and the time of its step runs.
+    /// - `stands`: some have it, and the time of its step does not run.
+    /// - `asks`: it stands still until the owner answered `Rollout.asks`.
+    /// - `off`: Orchard turns it off, or tries that again.
+    /// - `replaced`: another design was approved.
+    /// - `left`: the owner moves the flag now.
+    /// - `over`: its task was dropped, or an older Orchard came back.
+    enum RolloutState { Waits, Opens, Stands, Asks, Off, Done, Replaced, Left, Over, }
+    enum StepIs { Over, Now, Next, }
+    /// `between` is not good, and not as bad as its limit.
+    enum NumberIs { Good, Between, Crossed, Unknown, }
+    /// - `go_on`: after a pause.
+    /// - `yes`: to `Rollout.asks`.
+    /// - `leave`: Orchard does nothing with this flag any more, and it stays as it is.
+    enum RolloutDoes { Pause, GoOn, Yes, Off, Leave, }
+}
+
+sent! {
+    /// What a design says about one flag that Orchard may not move yet.
+    struct RolloutPlan {
+        /// As the design names it, or the title of what is linked.
+        flag: String,
+        steps: Vec<RolloutStep>,
+        /// What Orchard does after the owner's yes. `Approval.rollouts` sends it back.
+        says: String,
+        /// What has to be done first. Orchard gets no right for this flag as long as there is something.
+        missing: Vec<String>,
+        clean_up: String,
+        ;
+        /// Stands for what the kind of the flag does for it. It is there once nothing is missing, and
+        /// `ReadPlan` sends it back.
+        shown: String,
+        /// Stands for the last right for this flag in the task: how it ended, the pause, the newest step,
+        /// who has the flag and whether it has to be off. Without it there was none. `ReadPlan` sends it
+        /// back.
+        before: String,
+        /// What else has to happen after it is off, if that is not enough.
+        not_enough: String,
+    }
+
+    struct RolloutPlans {
+        plans: Vec<RolloutPlan>,
+        ;
+        /// Why Orchard cannot read the schedule. The design cannot be approved like this.
+        wrong: String,
+    }
+
+    struct RolloutStep {
+        /// Such as "10%".
+        share: String,
+        /// Such as "2 days".
+        lasts: String,
+        ;
+        is: StepIs,
+    }
+
+    /// One flag that Orchard moves, or moved last.
+    struct Rollout {
+        id: Id,
+        artifact_id: Id,
+        flag: String,
+        state: RolloutState,
+        steps: Vec<RolloutStep>,
+        /// Why it is where it is, in Orchard's words.
+        now: String,
+        numbers: Vec<RolloutNumber>,
+        /// The newest one first.
+        moves: Vec<RolloutMove>,
+        clean_up: String,
+        /// What the owner agreed to.
+        says: String,
+        by: String,
+        at: String,
+        paused: bool,
+        /// Stands for this pause, the newest step, who has the flag and whether it has to be off.
+        /// `MoveRollout.shown` sends it back.
+        shown: String,
+        /// What the owner can do with it now.
+        can: Vec<RolloutDoes>,
+        ;
+        /// Who gets it by the last look, such as "10%". Without it nobody can say that now.
+        share: String,
+        /// Who had it before it was turned off, as long as it is off since.
+        was: String,
+        /// Since when `now` is so.
+        since: String,
+        asks: RolloutAsks,
+        not_enough: String,
+    }
+
+    struct RolloutAsks {
+        /// `MoveRollout.asks` sends it back.
+        id: String,
+        ;
+        /// What the tap with a yes says. Without it only the owner can bring it back, at the flag itself.
+        yes: String,
+    }
+
+    struct RolloutNumber {
+        artifact_id: Id,
+        title: String,
+        /// Such as "good up to 0.1, off from 0.2".
+        limits: String,
+        ;
+        /// Without it nobody has the flag, so nothing is measured.
+        is: NumberIs,
+        /// The worst one that was read last, and how much was measured for it.
+        value: String,
+    }
+
+    struct RolloutMove {
+        action_id: Id,
+        /// Such as "10% → 50%".
+        says: String,
+        at: String,
+        /// Orchard saw it at the flag.
+        seen: bool,
+        ;
+        /// What came of it if nobody saw it, or why it was turned off.
+        why: String,
+    }
+}
+
+received! {
+    /// One flag of a design, as the owner read it before the yes: `RolloutPlan.says`, `.shown` and
+    /// `.before`.
+    struct ReadPlan {
+        says: String,
+        shown: String,
+        before: Option<String>,
+    }
+
+    /// For a design that is approved already. `Approval.rollouts` does it with the approval.
+    struct LetMove {
+        request_id: RequestId,
+        /// Both of the approval on screen. It has to be the one of the newest version.
+        publication: i64,
+        revision: i64,
+        /// Each flag of the design, in that order.
+        rollouts: Vec<ReadPlan>,
+    }
+
+    struct MoveRollout {
+        request_id: RequestId,
+        does: RolloutDoes,
+        /// `Rollout.asks.id` on screen, for a yes.
+        asks: Option<String>,
+        /// `Rollout.shown`, for each but `pause` and `off`, which count from an old page as well.
+        shown: Option<String>,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn written(cfg: &ts_rs::Config) -> Vec<page::Declared> {
+    [words(cfg), sent(cfg), received(cfg)].concat()
+}

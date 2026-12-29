@@ -66,6 +66,16 @@
                   "maxLength": 200
                 }
               },
+              "measure": {
+                "description": "Only for a kind with `measures`. Orchard wants to know how the number was in this time.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["from", "until"],
+                "properties": {
+                  "from": { "$ref": "#/$defs/time" },
+                  "until": { "$ref": "#/$defs/time" }
+                }
+              },
               "follow": {
                 "description": "Only for a kind with `parts`. What to say about each of these is in `parts` of the reading.",
                 "type": "array",
@@ -411,6 +421,10 @@
     }
   ],
   "$defs": {
+    "time": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z(?![\\s\\S])"
+    },
     "text": {
       "description": "One line, without spaces around it, control or hidden characters, or direction marks.",
       "type": "string",

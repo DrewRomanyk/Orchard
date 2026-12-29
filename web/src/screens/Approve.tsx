@@ -2,6 +2,7 @@ import { useLayoutEffect, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Approval, ByItself, CheckCommand, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
+import { Tick } from "../components/choice.tsx";
 import { Decide, Ways } from "../frame/Bar.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act } from "../ui/parts.tsx";
@@ -12,6 +13,7 @@ import { Plan } from "./Begin.tsx";
 import { Starting, starting, startingFacts, startingNames, useStarting, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, isHeld, LEFT_OUT, leftOut, olderOf, undecided } from "./facts.ts";
+import { isReady, Plans, readPlans } from "./MovedFlag.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Follows } from "./TaskHead.tsx";
 
@@ -22,6 +24,11 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
   const { task, project, projectUnread, accounts } = view;
   const [later, setLater] = useState(false);
   const change = useChange("task");
+  const [alone, moveAlone] = useState(false);
+  // An older revision has no right of its own, because only the newest one can be read for that.
+  const plans = revision === task.design.latest.number ? task.rolloutPlans?.plans ?? [] : [];
+  const wrong = revision === task.design.latest.number ? task.rolloutPlans?.wrong : undefined;
+  const moves = isReady(plans) && !alone;
   const itself = useStarting(view);
   const known = commandsOf({ task, project, projectUnread });
   const { publication, edit, latest, untouched } = task.design;
@@ -36,6 +43,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
     running: publication ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
     leftOut: leftOut(task),
+    rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong,
   };
   const { chosen, agent: { draft, picked, keeps, receipt } } = itself;
   const [refused, setRefused] = useState(false);
@@ -48,6 +56,7 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined, takes: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT,
+    rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it",
   });
   // The owner's own tap just below is no news to them. Whatever else changed still is.
   const [taken, setTaken] = useState<CheckCommand[]>();
@@ -58,13 +67,13 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
     read(round);
     setTaken(undefined);
   }, [own, read, round]);
-  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : off;
+  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : wrong !== undefined ? "Off until the schedule of its flag can be read." : off;
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
       revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
-      ...(startsItself && { startsItself }),
+      ...(startsItself && { startsItself }), ...(moves && { rollouts: readPlans(was.rollouts) }),
     }, {
       say: (now) => `Approved r${was.revision}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
       shows: paths.read.task(task.id), sent: draft, next: () => view.open(), refused: () => setRefused(startsItself !== undefined),
@@ -95,11 +104,19 @@ export function Approve({ view, shown: revision, off, write }: { view: TaskView;
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
       {left && <p>You went on without <Inert text={list(left.phases)} />. That was for the design before this one, so approving brings {left.phases.length === 1 ? "it" : "them"} back.</p>}
       <Plan task={task} />
+      {wrong !== undefined && <p className="note"><b>Orchard cannot read the schedule of a flag in this design:</b> <Inert text={wrong} /></p>}
+      {plans.length > 0 && (
+        <>
+          <Plans plans={plans} />
+          {isReady(plans) ? <Tick checked={!alone} onTick={(yes) => moveAlone(!yes)}>Let Orchard move {plans.length === 1 ? "this flag" : "these flags"} by {plans.length === 1 ? "this schedule" : "these schedules"}</Tick>
+            : <p className="text-sm text-muted-foreground">You can approve the design now and say yes to this later, under Rollout.</p>}
+        </>
+      )}
       {projectUnread && <Unread />}
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} of={itself} />}
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched)} /></p>}
-      <Decide about={<span>Design r{revision}</span>} next={<Follows view={view} />}>
+      <Decide about={<span>Design r{revision}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={<Follows view={view} />}>
         {write && <Button variant="outline" onClick={write}>Edit the design</Button>}
         {starts ? <Ways of={{ now: "Approve and start", later: "Approve, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}
       </Decide>

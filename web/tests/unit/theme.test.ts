@@ -113,6 +113,19 @@ test("the four states look different to everybody with blue and orange, and to m
   assert.ok(apart(meaning.get("done")![1], meaning.get("destructive")![1], EYES.deuteranopia!) < 4);
 });
 
+test("a bar of what is left is the same gray in every theme and can be seen in each of them, with the line across it", () => {
+  const level = meaning.get("level")!;
+  for (const own of [other, ...Object.values(THEMES)]) assert.ok(!own.has("level"), "nothing gives it another color");
+  for (const [i, scheme] of ["light", "dark"].entries()) {
+    const parts = [1, 3, 5].map((at) => parseInt(level[i]!.slice(at, at + 2), 16));
+    assert.ok(Math.max(...parts) - Math.min(...parts) <= 10, `${scheme}: ${level[i]} is a color`);
+    for (const [name, theme] of Object.entries(THEMES)) for (const what of ["muted", "background", "foreground"]) {
+      const has = contrast(level[i]!, theme.get(what)![i]!);
+      assert.ok(has >= 3, `${name}, ${scheme}: the bar on ${what} has ${has.toFixed(2)}`);
+    }
+  }
+});
+
 test("a screen takes every color from theme.css, so all of them follow the choice", () => {
   const src = new URL("../../src/", import.meta.url);
   const own = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((file) => /\.tsx?$/.test(file) && /-\[(?:#|rgba?\(|hsla?\(|oklch\(|oklab\(|light-dark\()/i.test(readFileSync(new URL(file, src), "utf8"))).sort();

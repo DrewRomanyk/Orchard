@@ -7,7 +7,7 @@
 
 /** Programs of Rust tests by what they guard. */
 export const GUARDS = {
-  rights: ["a-right-to-open", "accept-a-list", "answer-once", "archive-a-project", "change-checks", "connected-tool", "contract", "end-an-initiative", "lead-accepts", "one-conversation", "pause-a-project",
+  rights: ["a-right-to-open", "accept-a-list", "answer-once", "archive-a-project", "begin-a-project", "change-checks", "connected-tool", "contract", "end-an-initiative", "lead-accepts", "one-conversation", "pause-a-project",
     "recover-approval", "review-a-pull-request", "show-proof", "sign-in", "survive-handoff", "talk-in-a-thread", "told-once", "who-accepts", "worker-tools"],
   room: ["agent_room", "checks", "closed-room", "held-checks", "locks", "only_gateway", "port", "process", "programs", "project-settings", "room-on-the-disk", "run-in-a-room", "sandbox", "sandbox_linux", "second_mount", "try-a-result", "way_in"],
   accounts: ["adapters", "conversations", "only_gateway", "paid-by-use", "private-tools"],
@@ -39,7 +39,7 @@ const ROWS = [
   [/^crates\/core\/src\/room\.rs$/, ["rights", "room", "start", "outside"]],
   [/^crates\/core\//, ["rights", "start", "outside"]],
   [/^crates\/store\/src\/(action_rules|artifact\w*|requests_outside|reviews|sendings|wishes)\.rs$/, ["rights", "outside"]],
-  [/^crates\/store\/src\/(beforehand|conversations|leads|pauses|threads|tries|waits)\.rs$/, ["rights", "start"]],
+  [/^crates\/store\/src\/(beforehand|begin|conversations|leads|pauses|threads|tries|waits)\.rs$/, ["rights", "start"]],
   [/^crates\/store\/src\/(board|comments|drafts|events|favorites|home|identities|lead_marks|read|values|words)\.rs$/, ["rights"]],
   [HOST(["demo", "feed", "moments", "reading"]), ["rights"]],
   [HOST(["bridge", "crowd", "door", "guard", "link", "owner", "proof", "reader", "readers", "room_tools", "run_file", "schema", "secret", "server", "tools", "turns", "types"]), ["rights", "room"]],
@@ -49,18 +49,22 @@ const ROWS = [
   [HOST(["fits", "follow", "found", "incoming", "may_create", "merges", "newer", "review_text", "reviews", "sending", "upstream"]), ["rights", "outside"]],
   [HOST(["acting", "agents_outside", "artifacts", "kinds", "kinds_copied", "kinds_different", "named_entries", "panel", "show", "who_may"]), ["rights", "outside", "kinds"]],
   [HOST(["runs"]), ALL],
-  [HOST(["asks", "beforehand", "brief", "conversations", "first", "lead", "threads"]), ["rights", "accounts", "start", "data"]],
+  [HOST(["asks", "beforehand", "begin", "brief", "conversations", "first", "lead", "threads"]), ["rights", "accounts", "start", "data"]],
   [HOST(["worker"]), ["rights", "room", "start", "data"]],
   [HOST(["attached", "plugins", "through"]), ["rights", "room", "accounts", "plugins"]],
   [/^(crates|contracts)\//, ALL],
   [/^(kinds|packs)\//, ["kinds"]],
 ];
 
+/** The programs that read a page of `docs`, by themselves or by how the Host has to come back. No other guard is about a page. */
+const READERS = { "docs/decisions/005-join.md": ["sign-in"], "docs/orchard.service": GUARDS.data };
+
 /** The names of those among these programs of Rust tests that guard what the files touch. */
 export function guardsOf(files, isUnknown, programs) {
   const groups = files.flatMap(file => isUnknown(file) ? ALL : /\.md$/.test(file) ? [] : ROWS.find(([pattern]) => pattern.test(file))?.[1] ?? []);
   const guards = [...groups.flatMap(one => GUARDS[one]), ...(files.some(isOfHost) ? EVERY_TIME : [])], placed = [...Object.values(GUARDS).flat(), ...SLOW, ...OTHERS];
-  return guards.length === 0 ? [] : programs.filter(name => guards.includes(name) || !placed.includes(name)).sort();
+  const readers = files.flatMap(file => READERS[file] ?? []);
+  return programs.filter(name => guards.includes(name) || readers.includes(name) || guards.length > 0 && !placed.includes(name)).sort();
 }
 
 /** The files of tests against a real Host: those that changed, and those that run with every change of its code or the store's. */
