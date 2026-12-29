@@ -695,30 +695,27 @@ print(json.dumps({
 /// Bubblewrap asks for that itself. The guard is made to stand still, so that it cannot help.
 #[test]
 fn a_room_dies_with_bubblewrap() {
+    let (stage, nap) = (Stage::new(), nap("outer"));
+    let (run, events) = stage.play(&forks_away(&nap, "time.sleep(60)"));
+    until("it lives", || {
+        stage.path("private/notes/home/lives").exists()
+    });
+    let guard = run.recorded().group.to_string();
     let signal = |what: &str, id: &str| {
         let sent = Command::new("/bin/kill").args([what, id]).status();
         assert!(sent.unwrap().success());
     };
-    let by_itself = |_| {
-        let (stage, nap) = (Stage::new(), nap("outer"));
-        let (run, events) = stage.play(&forks_away(&nap, "time.sleep(60)"));
-        until("it lives", || {
-            stage.path("private/notes/home/lives").exists()
-        });
-        let guard = run.recorded().group.to_string();
-        let children = fs::read_to_string(format!("/proc/{guard}/task/{guard}/children")).unwrap();
-        signal("-STOP", &guard);
-        signal("-KILL", children.trim());
-        until("all of it is gone", || !runs(&nap));
-        let stat = fs::read_to_string(format!("/proc/{guard}/stat")).unwrap_or_default();
-        let stands = stat.rsplit(')').next().unwrap().starts_with(" T ");
-        // Without this test nobody would let the guard go on, and it would stand there for ever.
-        ended(&events);
-        stands
-    };
-    // The Host lets a guard go on that somebody stopped, every two seconds. If that came in between,
-    // nobody knows who ended the room.
-    assert!((0..5).any(by_itself), "only the guard ends it");
+    let children = fs::read_to_string(format!("/proc/{guard}/task/{guard}/children")).unwrap();
+    signal("-STOP", &guard);
+    signal("-KILL", children.trim());
+    // The Host lets a guard go on that somebody stopped, after about two seconds.
+    let end = Instant::now() + SECOND;
+    while runs(&nap) {
+        assert!(Instant::now() < end, "it goes on");
+        thread::sleep(Duration::from_millis(5));
+    }
+    // Without this test nobody would let the guard go on, and it would stand there for ever.
+    ended(&events);
 }
 
 /// The program has the time that it was given, although everything in the room is told at once.
