@@ -23,7 +23,7 @@ import { verdict } from "../chance.mjs";
 import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
 import { onOneLine, say as sayKept, take } from "../failed-pages.mjs";
 import { outside } from "../lane.mjs";
-import { ofAMatrix, placesOf } from "../places.mjs";
+import { divisionOf, ofAMatrix, placesOf } from "../places.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
 import { ORIGINS } from "../trunk.mjs";
 import { AT_GITHUB, hidden, ONLY_BY_CHANCE, saysNoTest, TEST, testsIn } from "../what-ran.mjs";
@@ -31,17 +31,25 @@ import { choose, judge } from "./checks.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /**
- * Seconds of tests that one job takes, and how many jobs a kind may have. All pull requests share 20 jobs, and each needs up to 20
- * seconds for its tools. One check has at most 10 of these at once, so those of two checks fit. The short jobs beside them can still wait.
- * The pages get up to 5 of them if Rust and the tests with a real Host need fewer, but no more than 3 while another check waits for a computer.
+ * Seconds of tests that one job takes, and how many jobs a kind may have. Each job needs up to 20 seconds for its tools, and all pull requests share the places
+ * of places.mjs, which says which of these divisions a check takes. A whole check takes the `most` of each kind. The short jobs beside them can still wait.
+ * The pages get up to 5 if Rust and the tests with a real Host leave them, but no more than their `most` while another check waits for a computer.
  */
-export const DIVIDED = { rust: { seconds: 1500, most: 5 }, host: { seconds: 1000, most: 2 }, pages: { seconds: 700, most: 5 } }, AT_ONCE = 10, WHILE_OTHERS_WAIT = 3;
+const HOST = { seconds: 1000, most: 2 };
+export const DIVISIONS = {
+  few: { rust: { seconds: 1500, most: 5 }, host: HOST, pages: { seconds: 700, most: 3 } },
+  many: { rust: { seconds: 1100, most: 8 }, host: HOST, pages: { seconds: 700, most: 4 } },
+  most: { rust: { seconds: 800, most: 10 }, host: { seconds: 300, most: 3 }, pages: { seconds: 700, most: 6 } },
+};
+const PAGES_ALONE = 5;
 
-/** The parts that a plan of check.mjs needs, those behind the build by themselves. `othersWait` says whether another check had no computer when this one was planned. */
-export function partsOf({ steps, othersWait = false }) {
+/** The parts that a plan of check.mjs needs, those behind the build by themselves. `othersWait` says whether another check had no computer when this one was planned, and `division` is the one of places.mjs from then. */
+export function partsOf({ steps, othersWait = false, division = "few" }) {
+  if (!Object.hasOwn(DIVISIONS, division)) throw new Error(`Nobody knows a division called ${JSON.stringify(division)}.`);
+  const DIVIDED = DIVISIONS[division], atOnce = DIVIDED.rust.most + DIVIDED.host.most + DIVIDED.pages.most;
   const kinds = Map.groupBy(steps, one => one.kind);
   const partsFor = (kind, most) => (kinds.get(kind) ?? []).some(one => isDivided(one.name)) ? Math.min(most, Math.max(1, Math.ceil(kinds.get(kind).reduce((sum, one) => sum + one.seconds, 0) / DIVIDED[kind].seconds))) : 1;
-  const [rust, host] = ["rust", "host"].map(kind => kinds.has(kind) ? partsFor(kind, DIVIDED[kind].most) : 0), forPages = Math.min(othersWait ? WHILE_OTHERS_WAIT : DIVIDED.pages.most, AT_ONCE - rust - host);
+  const [rust, host] = ["rust", "host"].map(kind => kinds.has(kind) ? partsFor(kind, DIVIDED[kind].most) : 0), forPages = Math.min(othersWait ? DIVIDED.pages.most : Math.max(PAGES_ALONE, DIVIDED.pages.most), atOnce - rust - host);
   const all = [...kinds].flatMap(([kind, its]) => {
     const of = kind in DIVIDED ? partsFor(kind, kind === "pages" ? forPages : DIVIDED[kind].most) : 1;
     // The page alone is no reason for a build: whoever needs it builds it, see check.mjs.
@@ -181,12 +189,11 @@ async function plan() {
   const code = await check("--plan", PLAN);
   if (code !== 0) return process.exitCode = code;
   // Nobody asks for the whole of the trunk, which goes behind all others anyway.
-  const said = { ...JSON.parse(readFileSync(PLAN, "utf8")), began: Date.now(), othersWait: process.env.OTHERS_WAIT !== "no" };
+  // The last job counts the parts again, and by then the variable can have another number. So the plan says by which one it went.
+  const places = placesOf(process.env.PLACES), said = { ...JSON.parse(readFileSync(PLAN, "utf8")), began: Date.now(), othersWait: process.env.OTHERS_WAIT !== "no", division: divisionOf(places) };
   writeFileSync(PLAN, JSON.stringify(said));
   // The trunk as it is now, for all parts, because it can move until they begin.
   const trunk = execFileSync("git", ["rev-parse", ORIGINS], { cwd: root, encoding: "utf8" }).trim();
-  // Only for the order in which jobs begin. What passes goes by the plan above, which does not know of it.
-  const places = placesOf(process.env.PLACES);
   for (const [name, value] of Object.entries({ ...partsOf(said), trunk, most: event().pull_request ? places : ofAMatrix(places) })) {
     console.log(`${name}: ${JSON.stringify(value)}`);
     appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${JSON.stringify(value)}\n`);

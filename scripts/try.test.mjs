@@ -9,7 +9,7 @@ import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { askerOf } from "./github/asks.mjs";
-import { OF_A_CHECK, placesOf, triesOf } from "./places.mjs";
+import { ofACheck, placesOf, triesOf } from "./places.mjs";
 import { commandsOf, endOf, freePlace, LIMIT, makesRoom, readWhat, sayEnd, sayWaits, unmetOf, wants } from "./try.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url)), SHA = "a".repeat(40);
@@ -84,18 +84,21 @@ test("no words of a try sound like a check that passed, and nothing without a te
 
 const job = (name, status = "in_progress", created_at = "2026-12-29T00:00:00Z") => ({ name, status, created_at });
 const check = (id = 1, status = "in_progress") => ({ id, status, path: ".github/workflows/github.yml", display_title: "x" });
-const tried = (id, place, status = "in_progress") => ({ id, status, path: ".github/workflows/try.yml", display_title: `Try, which is no check, in place ${place}` });const repeated = (id, status = "in_progress") => ({ id, status, path: ".github/workflows/repeat.yml", display_title: "Repeat" });
+const tried = (id, place, status = "in_progress") => ({ id, status, path: ".github/workflows/try.yml", display_title: `Try, which is no check, in place ${place}` });
+const repeated = (id, status = "in_progress") => ({ id, status, path: ".github/workflows/repeat.yml", display_title: "Repeat" });
 test("a try begins only if every check that runs can still have all that it may want", () => {
   const begins = [job("Plan", "completed"), job("Build"), job("plugins"), job("small")], behind = [job("Build", "completed"), job("small", "completed"), ...[1, 2, 3].map(at => job(`rust:${at}/3`))];
-  assert.deepEqual([wants([job("Plan")]), wants([]), wants(begins), wants(behind), wants([job("Plan", "completed"), job("small")])], [OF_A_CHECK, OF_A_CHECK, OF_A_CHECK, 3, 1]);
+  assert.deepEqual([wants([job("Plan")]), wants([]), wants(begins), wants(behind), wants([job("Plan", "completed"), job("small")])], [18, 18, 18, 3, 1]);
+  assert.deepEqual([6, 11, 12, 39, 40, 60].map(places => [ofACheck(places), wants([], places)]), [14, 14, 18, 18, 23, 23].map(many => [many, many]));
   assert.deepEqual(freePlace([], []), { place: "1" });
-  assert.deepEqual(freePlace([check(), tried(5, 1), tried(6, 3), tried(7, 2, "completed")], [begins]), { place: "2" });
-  assert.match(freePlace([check(1), check(2)], [begins, begins]).why, /^2 checks may want 28 of GitHub's 20 computers$/);
-  assert.deepEqual(freePlace([check(1), check(2)], [begins, behind]), { place: "1" });
-  // With 14 and 3 wanted there is room for two more, whoever takes it.
-  const three = [1, 2, 3].map(at => job(`rust:${at}/3`));
-  assert.deepEqual(freePlace([check(1), check(2), tried(5, 1), tried(6, 2)], [begins, three]), { place: "3" });
-  assert.equal(freePlace([check(1), check(2), tried(5, 1), tried(6, 2), tried(7, 3)], [begins, three]).by, "checks");
+  assert.deepEqual(freePlace([tried(5, 1), tried(6, 3), tried(7, 2, "completed")], []), { place: "2" });
+  assert.deepEqual(freePlace([check(), tried(5, 1), tried(7, 2, "completed")], [begins]), { place: "2" });
+  assert.match(freePlace([check(1), check(2)], [begins, begins]).why, /^2 checks may want 36 of GitHub's 20 computers$/);
+  // With 18 and 1 wanted there is room for one more, whoever takes it.
+  const last = [job("rust:1/2")];
+  assert.deepEqual(freePlace([check(1), check(2)], [begins, last]), { place: "1" });
+  assert.equal(freePlace([check(1), check(2), tried(5, 1)], [begins, last]).by, "checks");
+  assert.deepEqual(freePlace([check(1), check(2), tried(5, 1), tried(6, 2)], [behind, behind]), { place: "3" });
   const all = Array.from({ length: 20 }, (_, at) => job(`rust:${at}/20`));
   assert.deepEqual([freePlace([check(1), check(2)], [begins, begins]).isFull, freePlace([check(1), check(2)], [all, []]).isFull], [false, true], "what they may want, and what they have");
   // As GitHub lists a check that builds nothing.
@@ -118,22 +121,22 @@ test("with few places a try begins only where no check wants them, and goes as s
   assert.deepEqual([free([5, 6, 7].map(at => tried(at, at - 4)), []), free([5, 6, 7, 8].map(at => tried(at, at - 4)), []).why], [{ place: "4" }, "all 4 places for tries are taken"]);
   // Some that began when there were more places.
   assert.equal(free([5, 6, 7, 8].map(at => tried(at, at)), []).by, "tries");
-  assert.match(free([check()], [begins]).why, new RegExp(`^1 check may want ${OF_A_CHECK} of GitHub's 6 computers$`));
+  assert.match(free([check()], [begins]).why, new RegExp(`^1 check may want ${ofACheck(6)} of GitHub's 6 computers$`));
   assert.deepEqual([free([check()], [ends(5)]), free([check()], [ends(6)]).isFull, free([], [], 2), free([check()], [ends(4)], 2).by], [{ place: "1" }, true, { place: "1" }, "checks"]);
   assert.deepEqual([room([tried(5, 1)], [waits]), room([tried(5, 1)], [ends(5)]), room([tried(5, 1)], [], 2)], [5, undefined, undefined], "beside a single check too");
   // With 13 two tries leave 11, and a check whose short jobs still play when its build ends wants more.
   assert.equal(room([tried(5, 1), tried(6, 2)], [[...ends(11), job("rust:5/5", "queued")]], 0, 13), 6);
   // With 60 there are fifteen, one with two digits, and none goes beside a few checks.
   const all = Array.from({ length: 15 }, (_, at) => tried(at + 1, at + 1));
-  assert.deepEqual([free(all.slice(0, -1), [begins, begins], 0, 60), free(all, [], 0, 60).why, free(all.slice(0, 5), Array(5).fill(begins), 0, 60).by], [{ place: "15" }, "all 15 places for tries are taken", "checks"]);
-  assert.deepEqual([3, 4].map(many => room(all, Array(many).fill(waits), 0, 60)), [undefined, 15]);
+  assert.deepEqual([free(all.slice(0, 13), [begins, begins], 0, 60), free(all, [], 0, 60).why, free(all.slice(0, 5), Array(5).fill(begins), 0, 60).by], [{ place: "14" }, "all 15 places for tries are taken", "checks"]);
+  assert.deepEqual([1, 2].map(many => room(all, Array(many).fill(waits), 0, 60)), [undefined, 15]);
   // Somebody set a lower number while ten played. Those that play count and not those that may.
-  assert.deepEqual([10, 7, 6].map(many => room(all.slice(0, many), [[...ends(9), job("rust:9/9", "queued")]], 0, 20)), [10, 7, undefined]);
-  // A repeat of a test that failed once has a computer too, and nobody stops it. With 15 a check has room beside a try or beside a repeat.
+  assert.deepEqual([10, 3, 2].map(many => room(all.slice(0, many), [[...ends(9), job("rust:9/9", "queued")]], 0, 20)), [10, 3, undefined]);
+  // A repeat of a test that failed once has a computer too, and nobody stops it. With 19 a check has room beside a try or beside a repeat.
   const queued = [[...ends(13), job("rust:5/5", "queued")]];
-  assert.deepEqual([[tried(5, 1)], [tried(5, 1), repeated(9)], [tried(5, 1), repeated(9, "completed")], [repeated(9)]].map(runs => room(runs, queued, 0, 15)), [undefined, 5, undefined, undefined]);
-  assert.deepEqual([free([], [begins], 0, 15), free([repeated(9, "completed")], [begins], 0, 15), free([repeated(9)], [begins], 0, 16)], [{ place: "1" }, { place: "1" }, { place: "1" }]);
-  assert.deepEqual([free([repeated(9)], [begins], 0, 15), free([repeated(8), repeated(9)], [ends(4)])], [{ by: "checks", isFull: false, why: "1 check and 1 repeat may want 15 of GitHub's 15 computers" }, { by: "checks", isFull: true, why: "1 check and 2 repeats may want 6 of GitHub's 6 computers" }]);
+  assert.deepEqual([[tried(5, 1)], [tried(5, 1), repeated(9)], [tried(5, 1), repeated(9, "completed")], [repeated(9)]].map(runs => room(runs, queued, 0, 19)), [undefined, 5, undefined, undefined]);
+  assert.deepEqual([free([], [begins], 0, 19), free([repeated(9, "completed")], [begins], 0, 19), free([repeated(9)], [begins], 0, 20)], [{ place: "1" }, { place: "1" }, { place: "1" }]);
+  assert.deepEqual([free([repeated(9)], [begins], 0, 19), free([repeated(8), repeated(9)], [ends(4)])], [{ by: "checks", isFull: false, why: "1 check and 1 repeat may want 19 of GitHub's 19 computers" }, { by: "checks", isFull: true, why: "1 check and 2 repeats may want 6 of GitHub's 6 computers" }]);
   // All four go for a single check, one after the other.
   assert.deepEqual([4, 3, 2, 1].map(many => room([5, 6, 7, 8].slice(0, many).map(at => tried(at, at - 4)), [waits])), [8, 7, 6, 5]);
 });
@@ -167,7 +170,8 @@ test("whoever stands behind a try that waits for checks waits for them too", asy
 test("only the youngest try goes, and only if a job of a check waits longer than a moment", () => {
   const now = Date.parse("2026-12-29T00:01:00Z"), waits = [[job("rust:1/3", "queued")]], runs = [check(), tried(5, 1), tried(6, 2), tried(7, 3, "completed")];
   assert.equal(makesRoom(runs, [...waits, []], 0, now), 6);
-  assert.equal(makesRoom(runs, waits, 0, now), undefined, "beside one check there is room for all, and GitHub is only slow");
+  assert.equal(makesRoom(runs, waits, 0, now), undefined, "beside one check there is room for both, and GitHub is only slow");
+  assert.equal(makesRoom([...runs, tried(9, 4)], waits, 0, now), 9, "not for a third one");
   assert.deepEqual([freePlace([check()], waits, 0, now).by, freePlace([check()], waits, 0, now - 50_000).place], ["checks", "1"], "but nothing begins then");
   assert.equal(makesRoom(runs, [...waits, []], 0, now - 50_000), undefined, "it only just came");
   assert.equal(makesRoom(runs, [[job("rust:1/3")], []], 0, now), undefined);
@@ -177,18 +181,18 @@ test("only the youngest try goes, and only if a job of a check waits longer than
 
 /** The whole of `main` as GitHub listed run 52488080662 at 9:24 on 2026-12-29: it holds three parts back by `max-parallel`, one for eight minutes. */
 const OF_MAIN = [["Plan", "completed"], ["Build", "completed"], ["pages:2/3"], ["plugins", "queued"], ["lint"], ["small", "completed"], ["pages:1/3"], ["pages:3/3"], ["host"], ["rust:3/5"], ["rust:4/5", "queued"], ["rust:1/5"], ["rust:5/5", "queued"], ["rust:2/5"]].map(one => job(...one));
-/** The same run once its three of the pages have ended. */
-const LESS_OF_MAIN = OF_MAIN.filter(one => !one.name.startsWith("pages"));
+/** The same run once only one of these still plays. */
+const LESS_OF_MAIN = OF_MAIN.filter(one => one.status !== "in_progress" || one.name === "lint");
 /** One that waits for the run before it has no job there. */
 const main = (id, status = "in_progress") => ({ ...check(id, status), event: "push", jobs: status === "pending" ? [] : OF_MAIN });
 test("what the whole of main holds back by itself lacks no computer, and what it has still counts", () => {
   const now = Date.parse("2026-12-29T00:01:00Z"), playing = OF_MAIN.filter(one => one.status === "in_progress").length, begins = [job("Plan", "completed"), job("Build")], waits = [job("rust:1/3", "queued")];
-  assert.deepEqual([playing, LESS_OF_MAIN.filter(one => one.status === "in_progress").length], [8, 5]);
+  assert.deepEqual([playing, LESS_OF_MAIN.filter(one => one.status === "in_progress").length], [8, 1]);
   assert.deepEqual(freePlace([], [], playing, now), { place: "1" });
   assert.deepEqual(freePlace([tried(5, 1), tried(6, 2), tried(7, 3)], [], playing, now), { place: "4" });
-  // 5 and 14 leave one.
-  assert.deepEqual(freePlace([], [begins], 5, now), { place: "1" });
-  assert.match(freePlace([tried(5, 1)], [begins], 5, now).why, /^1 check and a whole run of main may want 19 of GitHub's 20 computers$/);
+  // 1 and 18 leave one.
+  assert.deepEqual(freePlace([], [begins], 1, now), { place: "1" });
+  assert.match(freePlace([tried(5, 1)], [begins], 1, now).why, /^1 check and a whole run of main may want 19 of GitHub's 20 computers$/);
   assert.deepEqual([freePlace([tried(5, 1)], [Array.from({ length: 11 }, (_, at) => job(`rust:${at}/11`))], playing, now).isFull, freePlace([tried(5, 1)], [begins], playing, now).isFull], [true, false]);
   assert.deepEqual([makesRoom([tried(5, 1)], [], playing, now), makesRoom([tried(5, 1)], [waits], playing, now), makesRoom([tried(5, 1)], [waits], 0, now)], [undefined, 5, undefined]);
 });
@@ -333,7 +337,7 @@ test("a try waits while two checks need the computers, and goes if one comes bac
   const wait = [{ ...job("rust:1/2", "queued") }], both = [{ ...check(1), jobs: [job("Build")] }, { ...check(2), jobs: [job("Build")] }];
   const first = await tries({ runs: both, then: [{ 2: DONE }, {}, {}, { 2: { status: "in_progress", jobs: wait } }, {}, {}, {}, { 2: DONE }, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(first.code, 0, first.said);
-  assert.match(first.said, /^Waits: 2 checks may want 28 of GitHub's 20 computers\.\nTries .*\nIt lost its place, most likely to a check, and waits for one again\.\nTries .*\nNothing failed/);
+  assert.match(first.said, /^Waits: 2 checks may want 36 of GitHub's 20 computers\.\nTries .*\nIt lost its place, most likely to a check, and waits for one again\.\nTries .*\nNothing failed/);
   assert.equal(first.asked.filter(one => one.includes("runs/102/cancel")).length, 1);
   const { stdout } = spawnSync(process.execPath, ["scripts/try.mjs", "--waits"], { cwd: repo, encoding: "utf8", env: { ...process.env, HOME: join(root, "home") } });
   assert.match(stdout, /^Of 1 tries since .* UTC, 1 were put off because running checks may have wanted all computers of GitHub, 0 of them while there was really none left\. Those that began waited \d+ s in the middle and \d+ s at most, all their waits together\. 0 of them never began or still wait\. 1 had to make room for a check after they began\.\n$/);
@@ -374,14 +378,17 @@ test("whoever may not read the variable goes by 20, and one with no questions le
 
 test("with few places a single check gets the computer of a try, and an answer that did not come is no missing number", async () => {
   const waits = { status: "in_progress", conclusion: null, jobs: [job("rust:1/2", "queued")] };
-  const { code, said, asked } = await tries({ runs: [check(1, "completed")], then: [{}, {}, {}, { 1: waits }, {}, {}, {}, { 1: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END), places: "6", breaks: { "/variables/PLACES": 1 } }, "journeys/a.rs");
-  assert.equal(code, 0, said);
-  assert.match(said, /^Tries .*\nIt lost its place, most likely to a check, and waits for one again\.\n(?:Waits: .*\n)?Tries .*\nNothing failed/);
-  assert.equal(asked.filter(one => one.includes("runs/101/cancel")).length, 1);
-  assert.equal(asked.filter(one => one.endsWith("/actions/variables/PLACES")).length, 2);
-  // Also if the script of somebody else stopped it.
-  rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true });
-  const other = await tries({ runs: [check(1, "completed")], then: [{}, {}, {}, { 1: { ...waits, jobs: [job("Build")] } }, {}, { 101: { status: "completed", conclusion: "cancelled", jobs: [{ steps: [{ name: "Try" }], started_at: "2026-12-29T00:00:05Z", completed_at: "2026-12-29T00:01:05Z" }] } }, { 1: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END), places: "6" }, "journeys/a.rs");
+  // With 16 a check of 18 is too many as well.
+  for (const places of ["6", "16"]) {
+    const { code, said, asked } = await tries({ runs: [check(1, "completed")], then: [{}, {}, {}, { 1: waits }, {}, {}, {}, { 1: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END), places, breaks: { "/variables/PLACES": 1 } }, "journeys/a.rs");
+    assert.equal(code, 0, said);
+    assert.match(said, /^Tries .*\nIt lost its place, most likely to a check, and waits for one again\.\n(?:Waits: .*\n)?Tries .*\nNothing failed/);
+    assert.equal(asked.filter(one => one.includes("runs/101/cancel")).length, 1);
+    assert.equal(asked.filter(one => one.endsWith("/actions/variables/PLACES")).length, 2);
+    rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true });
+  }
+  // Also if the script of somebody else stopped it. With 20 one check of 18 and all five tries are too many.
+  const other = await tries({ runs: [check(1, "completed")], then: [{}, {}, {}, { 1: { ...waits, jobs: [job("Build")] } }, {}, { 101: { status: "completed", conclusion: "cancelled", jobs: [{ steps: [{ name: "Try" }], started_at: "2026-12-29T00:00:05Z", completed_at: "2026-12-29T00:01:05Z" }] } }, { 1: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END), places: "20" }, "journeys/a.rs");
   assert.equal(other.code, 0, other.said);
   assert.match(other.said, /\nIt lost its place, most likely to a check, and waits for one again\.\n/);
   assert.equal(other.asked.filter(one => one.includes("/cancel")).length, 0);
@@ -389,7 +396,7 @@ test("with few places a single check gets the computer of a try, and an answer t
   // And if a repeat has the computer that would do for both.
   const ended = { status: "completed", conclusion: "cancelled", jobs: [{ steps: [{ name: "Try" }], started_at: "2026-12-29T00:00:05Z", completed_at: "2026-12-29T00:01:05Z" }] };
   const stops = () => ({ 1: waits }), isStopped = id => ({ 1: { ...waits, jobs: [job("Build")] }, [id]: ended });
-  for (const [many, places, comes, more = []] of [[9, "20", stops], [6, "20", isStopped], [0, "15", stops, [repeated(30)]], [0, "18", isStopped, [repeated(30)]]]) {
+  for (const [many, places, comes, more = []] of [[9, "24", stops], [6, "24", isStopped], [0, "19", stops, [repeated(30)]], [0, "23", isStopped, [repeated(30)]]]) {
     const others = [...Array.from({ length: many }, (_, at) => tried(at + 10, at + 1)), ...more], id = 101 + others.length;
     const then = [{}, {}, {}, comes(id), {}, {}, {}, {}, Object.fromEntries([1, ...others.map(one => one.id)].map(id => [id, DONE])), {}, {}, {}, { [id + 1]: DONE }];
     rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true });
@@ -397,7 +404,8 @@ test("with few places a single check gets the computer of a try, and an answer t
     assert.equal(fewer.code, 0, fewer.said);
     assert.match(fewer.said, /\nIt lost its place, most likely to a check, and waits for one again\.\n/);
     assert(fewer.asked.some(one => one.includes(`inputs[place]=${many + 1}`)), "a place can have two digits");
-    assert.equal(fewer.asked.filter(one => one.includes("/cancel")).map(one => /runs\/(\d+)/.exec(one)[1]).join().slice(0, 3), comes === stops ? String(id) : "", "itself first, and never the repeat");
+    const gone = fewer.asked.filter(one => one.includes("/cancel")).map(one => Number(/runs\/(\d+)/.exec(one)[1]));
+    assert.deepEqual([gone[0], gone.includes(30), new Set(gone).size], [comes === stops ? id : undefined, false, gone.length], "itself first, each once, and never the repeat");
   }
   // Whoever waits for a place stops one too, because the script of that one can be gone.
   rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true });
@@ -445,7 +453,7 @@ test("a script makes room with the youngest try, also if that is another one's, 
 
 test("a try begins beside the whole of main, also if a second one waits, and stops no other try for it", async () => {
   const other = { ...tried(900, 4), jobs: [] };
-  // Beside 5 that play and 14 that a check may want there is one place, and not if what waits by itself counts too.
+  // Beside 1 that plays and 18 that a check may want there is one place, and not if what waits by itself counts too.
   for (const runs of [[main(1), other], [main(1), main(2, "pending"), other], [{ ...main(1), jobs: LESS_OF_MAIN }, { ...check(2), event: "pull_request", jobs: [job("Build")] }]]) {
     const at = 100 + runs.length, { code, said, asked } = await tries({ runs, then: [{}, {}, {}, {}, {}, { [at]: DONE }], log: logOf(END) }, "journeys/a.rs");
     assert.equal(code, 0, said);
@@ -488,7 +496,7 @@ test("a try that plays beside the whole of main goes for a check that comes late
   const second = await tries({ runs: [main(1), main(2, "pending")], then: [{}, {}, {}, { 102: taken }, {}, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(second.code, 0, second.said);
   assert.match(second.said, /It lost its place, most likely to a check, and waits for one again\./);
-  // With 5 of main, 14 that a check may want and one try there is no place left.
+  // With 1 of main, 18 that a check may want and one try there is no place left.
   const third = await tries({ runs: [{ ...main(1), jobs: LESS_OF_MAIN }, asks([job("Build")]), { ...tried(900, 4), jobs: [] }], then: [{}, { 2: DONE }, {}, {}, {}, { 103: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(third.code, 0, third.said);
   assert.match(third.said, /^Waits: 1 check and a whole run of main may want 19 of GitHub's 20 computers\.$/m);
@@ -533,7 +541,7 @@ test("nobody begins by what another script heard, however new that is", async ()
   hears(LIST, { workflow_runs: [] });
   const { code, said } = await tries({ runs: [1, 2].map(id => ({ ...check(id), jobs: [job("Build")] })), then: [{ 2: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(code, 0, said);
-  assert.match(said, /^Waits: 2 checks may want 28 of GitHub's 20 computers\.$/m);
+  assert.match(said, /^Waits: 2 checks may want 36 of GitHub's 20 computers\.$/m);
 });
 
 test("whoever only waits for an end hears it from another script, and asks nothing for that", async () => {
