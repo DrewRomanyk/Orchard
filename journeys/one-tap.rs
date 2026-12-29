@@ -742,7 +742,6 @@ fn a_late_approval_brings_no_stopped_phase_back() {
     orchard.stop();
 }
 
-/// The design got an edit that nobody approved yet, and a worker would start with it on record.
 /// The worker asked and its run is over, but nobody has confirmed yet that all of it is gone. The answer
 /// waits for that, and nothing starts beside it.
 #[test]
@@ -781,6 +780,7 @@ fn an_answer_says_that_it_waits_for_an_end_that_nobody_confirmed() {
     orchard.stop();
 }
 
+/// The design got an edit that nobody approved yet, and a worker would start with it on record.
 #[test]
 fn an_answer_from_before_an_edit_starts_nothing() {
     let place = Place::new();

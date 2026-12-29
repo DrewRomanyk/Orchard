@@ -1305,7 +1305,8 @@ if sys.argv[1] == "exec":
         threading.Thread(target=flood, args=one, daemon=True).start()
     # A Host that keeps all of them takes no more of them at some point.
     while len(held[port]) < 1000 and time.time() < began + 3: time.sleep(0.01)
-    open(here + "/full", "w").close()
+    open(here + "/held", "w").write(f"{len(held[proxy])} {len(held[port])}")
+    os.rename(here + "/held", here + "/full")
     while time.time() < over: time.sleep(0.1)
     for one in held[proxy] + held[port]: one.close()
     time.sleep(0.5)
@@ -1344,6 +1345,10 @@ fn the_host_answers_the_owner_while_a_held_tool_floods_it() {
         eprintln!("asked {asked} times, the longest took {longest:?}");
         (longest, works.join().unwrap())
     });
+    // Far more than the Host has files. Its system takes a connection before the Host does.
+    let held = fs::read_to_string(place.path("tools/full")).unwrap();
+    let held: Vec<usize> = held.split(' ').map(|one| one.parse().unwrap()).collect();
+    assert!(held.iter().all(|one| *one > 512), "{held:?}");
     assert!(longest < Duration::from_secs(1), "{longest:?}");
     assert_eq!(gateway.asked().len(), 4, "its work went on\n{log}");
     host.stop();

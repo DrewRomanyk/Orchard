@@ -183,20 +183,21 @@ fn server() -> u16 {
 }
 
 /// For the command line of a second program. What it reached stands in the failure, and only nobody is "closed".
-const CONNECTS: &str = r"import socket\ndef tells(port):\n try: one = socket.create_connection(('127.0.0.1', port), 2)\n except OSError: return 'closed'\n if one.getsockname() == one.getpeername(): return 'closed'\n one.settimeout(2)\n try: one.sendall(b'hello'); return f'reached {one.getpeername()}, who said {one.recv(99)}'\n except OSError as why: return f'reached {one.getpeername()}, and then {why}'";
+const CONNECTS: &str = r"import errno, socket\ndef tells(port):\n try: one = socket.create_connection(('127.0.0.1', port), 2)\n except OSError as why: return 'closed' if why.errno in (errno.ECONNREFUSED, errno.ENETUNREACH) else f'no answer: {why}'\n if one.getsockname() == one.getpeername(): return 'closed'\n one.settimeout(2)\n try: one.sendall(b'hello'); return f'reached {one.getpeername()}, who said {one.recv(99)}'\n except OSError as why: return f'reached {one.getpeername()}, and then {why}'";
 
 const TOOLS: &str = r#"
-import os, socket, subprocess, sys
+import errno, os, socket, subprocess, sys
+NOBODY = (errno.ECONNREFUSED, errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EADDRNOTAVAIL)
 PROXY = ("127.0.0.1", int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1]))
 def connect(to):
     """Not to the port that this run asks through, which can have any number, and not to itself, which the system
     allows on a free port. No one else can be at either."""
-    try: one = socket.create_connection(to, 3)
-    except OSError: return None
+    one = socket.create_connection(to, 3)
     if one.getpeername() in (PROXY, one.getsockname()): return one.close()
     return one
 def direct(port, host="127.0.0.1"):
-    one = connect((host, port))
+    try: one = connect((host, port))
+    except OSError as why: return "closed" if why.errno in NOBODY else f"no answer: {why}"
     if not one: return "closed"
     with one:
         try: one.settimeout(5); one.sendall(b"tool?"); return one.recv(5).decode()
@@ -220,7 +221,9 @@ def ask(server):
 
 #[test]
 fn it_reaches_its_gateway_and_its_tools_and_nothing_else() {
-    let (stage, gateway, other) = (Stage::new(), server(), server());
+    let (stage, gateway) = (Stage::new(), server());
+    let near = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = near.local_addr().unwrap().port();
     let hidden = format!("orchard-test-{}", std::process::id());
     let name = std::os::unix::net::SocketAddr::from_abstract_name(&hidden).unwrap();
     let _hidden = UnixListener::bind_addr(&name).unwrap();
@@ -243,8 +246,10 @@ fn it_reaches_its_gateway_and_its_tools_and_nothing_else() {
     };
     // From here all of them can be reached, so that a closed one below means something. The first is
     // a name that the system finds in a file.
-    for to in [("localhost", other), (&own, wide_port)] {
-        assert!(TcpStream::connect(to).is_ok(), "{to:?}");
+    for (to, server) in [(("localhost", other), &near), ((&own, wide_port), &wide)] {
+        let _one = TcpStream::connect(to).unwrap_or_else(|why| panic!("{to:?}: {why}"));
+        server.accept().unwrap();
+        server.set_nonblocking(true).unwrap();
     }
     looks.connect((&*own, letters_port)).unwrap();
     looks.send(b"y").unwrap();
@@ -252,14 +257,17 @@ fn it_reaches_its_gateway_and_its_tools_and_nothing_else() {
     letters.set_nonblocking(true).unwrap();
     for (is_there, what) in [
         (newer_port > 0, "an address such as ::1"),
-        (has_virtual_machines(), "sockets to a virtual machine"),
+        (has_sockets("40, 1"), "sockets to a virtual machine"),
+        (has_sockets("38, 5"), "sockets for ciphers"),
     ] {
         if !is_there {
             eprintln!("Not tried: this computer has no {what}");
         }
     }
+    let door = stage.root.join("private/p1-1/door");
     let program = format!(
         r#"{TOOLS}
+print("at its door", os.listdir({door:?}))
 print("gateway", direct({gateway}), ask("127.0.0.1:{gateway}"))
 print("tools", direct({HOST}), ask("127.0.0.1:{HOST}"))
 print("other port", direct({other}), ask("127.0.0.1:{other}"))
@@ -272,8 +280,9 @@ try: print("name", socket.getaddrinfo("elsewhere.example", 443))
 except OSError: print("name closed")
 try: socket.socket(socket.AF_UNIX).connect("\0{hidden}"); print("hidden socket open")
 except OSError: print("hidden socket closed")
-try: socket.socket(40, socket.SOCK_STREAM); print("virtual machine open")
-except OSError: print("virtual machine closed")
+for what, kind, way in (("virtual machine", 40, 1), ("ciphers", 38, 5)):
+    try: socket.socket(kind, way); print(what, "open")
+    except OSError: print(what, "closed")
 "#
     );
     let (_run, events) = stage
@@ -292,18 +301,24 @@ except OSError: print("virtual machine closed")
         "name closed",
         "hidden socket closed",
         "virtual machine closed",
+        "ciphers closed",
+        "at its door []",
         "Something in the room asked for a server that you did not confirm: elsewhere.example:443",
     ] {
         assert!(lines.iter().any(|one| one == line), "{line:?} in {lines:?}");
     }
     assert_eq!(*stage.asked.lock().unwrap(), ["tool?"]);
     assert!(letters.recv(&mut [0; 9]).is_err(), "a letter came out");
+    // Whatever the program itself says of these.
+    for (server, what) in [(near, "the other port"), (wide, "the own address")] {
+        assert!(server.accept().is_err(), "somebody came to {what}");
+    }
 }
 
-fn has_virtual_machines() -> bool {
-    let said = Command::new("python3")
-        .args(["-c", "import socket; socket.socket(40, socket.SOCK_STREAM)"])
-        .output();
+/// Whether a program without a sandbox gets such a socket here.
+fn has_sockets(kind: &str) -> bool {
+    let program = format!("import socket; socket.socket({kind})");
+    let said = Command::new("python3").args(["-c", &program]).output();
     said.unwrap().status.success()
 }
 

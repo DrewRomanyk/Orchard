@@ -3,7 +3,10 @@
 //! and starts the tool.
 
 use std::{
-    os::fd::{AsRawFd, OwnedFd},
+    os::{
+        fd::{AsRawFd, OwnedFd},
+        unix::process::{CommandExt, ExitStatusExt},
+    },
     process::{Child, Stdio},
 };
 
@@ -12,13 +15,18 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 
-/// Whether a program with this word among its arguments runs anywhere.
-fn runs(word: &str) -> bool {
-    fs::read_dir("/proc").unwrap().flatten().any(|one| {
+/// How many programs run anywhere with this word among their arguments.
+fn count(word: &str) -> usize {
+    let has = |one: &fs::DirEntry| {
         let line = fs::read(one.path().join("cmdline")).unwrap_or_default();
         line.split(|byte| *byte == 0)
             .any(|part| part == word.as_bytes())
-    })
+    };
+    fs::read_dir("/proc").unwrap().flatten().filter(has).count()
+}
+
+fn runs(word: &str) -> bool {
+    count(word) > 0
 }
 
 fn until_none_runs(word: &str) {
@@ -55,7 +63,7 @@ fn a_guard_that_is_killed_takes_the_program_with_it() {
     until_none_runs(&nap);
 }
 
-/// Bubblewrap asks the kernel to end it with its parent, and that can come too late.
+/// The Host looks for what is left, and the first program ends itself. Nothing may slip through between the two.
 #[test]
 fn a_guard_that_is_killed_while_the_program_starts_leaves_none() {
     if !is_alone("first_program::a_guard_that_is_killed_while_the_program_starts_leaves_none") {
@@ -99,6 +107,8 @@ impl Alone {
             .args(program)
             .env("ORCHARD_LEASH_END", self.end.as_raw_fd().to_string())
             .env("ORCHARD_ROOM_SECRET", "of this test")
+            // As in its own sandbox. What it starts belongs to its group.
+            .process_group(0)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -120,16 +130,27 @@ impl Alone {
     }
 }
 
+/// Here is no Host that would look for what is left.
 #[test]
-fn it_ends_when_nobody_holds_it() {
+fn it_ends_with_all_that_it_started_when_nobody_holds_it() {
     let (alone, held) = Alone::new();
-    let mut first = alone.start(&["/usr/bin/sleep", "60"]);
+    let nap = format!("nap-alone-{}", std::process::id());
+    let sleeps = "import time; time.sleep(60)";
+    let mut first = alone.start(&["/usr/bin/python3", "-c", sleeps, &nap]);
     alone.take_over();
+    let end = Instant::now() + Duration::from_secs(10);
+    // It has the word itself, too.
+    while count(&nap) < 2 {
+        assert!(Instant::now() < end, "it started nothing");
+        thread::sleep(Duration::from_millis(5));
+    }
     thread::sleep(Duration::from_millis(200));
     assert!(first.try_wait().unwrap().is_none(), "it is still held");
     drop(held);
     let began = Instant::now();
-    assert_eq!(first.wait().unwrap().code(), Some(127));
+    assert_eq!(first.wait().unwrap().signal(), Some(9));
+    until_none_runs(&nap);
+    // It refuses, and nobody has to end it.
     let late = alone.start(&["/bin/echo", "it started"]);
     let late = late.wait_with_output().unwrap();
     assert_eq!(late.status.code(), Some(127), "it was too late");
@@ -160,6 +181,23 @@ fn a_program_that_is_not_there_is_named() {
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(said.contains("cannot start /nowhere/tool"), "{said}");
     assert_eq!(output.status.code(), Some(127));
+}
+
+/// The Host decides by this whether a tool did its work.
+#[test]
+fn how_the_tool_ended_reaches_the_host() {
+    for (program, code) in [
+        ("import os; os._exit(7)", 7),
+        ("import os; os.kill(os.getpid(), 9)", 128 + 9),
+    ] {
+        let stage = Stage::new();
+        let (_run, events) = stage.start("127.1:4430", program).unwrap();
+        let (lines, end) = ended(&events);
+        let Ending::Failed { detail, .. } = &end.ending else {
+            panic!("{end:?} {lines:?}");
+        };
+        assert_eq!(*detail, format!("Some({code})"), "{lines:?}");
+    }
 }
 
 /// What the first program needs itself must not come along: the end by which it is held, the words

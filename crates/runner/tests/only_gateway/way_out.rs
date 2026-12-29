@@ -21,7 +21,8 @@ const SECOND: Duration = Duration::from_secs(1);
 
 /// What every program here starts with. `ask` is what a program does that knows proxies.
 const ASKS: &str = r#"
-import json, os, socket, subprocess, sys, time
+import errno, json, os, socket, subprocess, sys, time
+NOBODY = (errno.ECONNREFUSED, errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EADDRNOTAVAIL)
 PROXY = ("127.0.0.1", int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1]))
 def open_to(line, first=b""):
     one = socket.create_connection(PROXY, 10)
@@ -42,12 +43,12 @@ def says(server):
 def connect(to):
     """Not to the port that this run asks through, which can have any number, and not to itself, which the system
     allows on a free port. No one else can be at either."""
-    try: one = socket.create_connection(to, 3)
-    except OSError: return None
+    one = socket.create_connection(to, 3)
     if one.getpeername() in (PROXY, one.getsockname()): return one.close()
     return one
 def direct(to):
-    one = connect(to)
+    try: one = connect(to)
+    except OSError as why: return "closed" if why.errno in NOBODY else f"no answer: {why}"
     if not one: return "closed"
     with one:
         try:
@@ -843,30 +844,49 @@ fn the_way_out_ends_with_the_run() {
     }
 }
 
+/// A server that is slow finds out that the rest is missing, and does not take what it has for all of it.
+#[test]
+fn an_upload_that_the_end_of_the_run_cuts_off_does_not_look_whole() {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (stage, name) = (
+        Stage::new(),
+        format!("127.1:{}", server.local_addr().unwrap().port()),
+    );
+    // Much more than all buffers in between take.
+    let program = format!(
+        "one, _ = open_to('CONNECT {name} HTTP/1.1')\none.settimeout(60)\none.sendall(b'7' * 200_000_000)"
+    );
+    let (run, events) = play(&stage, &name, HERE, &program);
+    let mut one = server.accept().unwrap().0;
+    one.set_read_timeout(Some(10 * SECOND)).unwrap();
+    one.peek(&mut [0]).unwrap();
+    drop(run);
+    ended(&events);
+    let end = io::copy(&mut one, &mut io::sink());
+    let why = end.expect_err("it looks whole").kind();
+    assert_eq!(why, io::ErrorKind::ConnectionReset);
+}
+
 /// Whoever is first at the socket gets nothing from the run, and then no program starts.
 #[test]
 fn nothing_starts_if_its_ports_went_elsewhere() {
     let starts = "open('lives', 'w').close()";
-    let stage = Stage::new();
+    let mut stage = Stage::new();
+    // The room itself comes too late.
+    stage.helper = GuardCommand {
+        program: "/bin/sh".into(),
+        args: vec![
+            "-c".into(),
+            LATE.into(),
+            helper().program.display().to_string(),
+        ],
+    };
     let folder = stage.root.join("private/p1-1/door");
-    let (_run, events) = thread::scope(|scope| {
-        let first = scope.spawn(|| {
-            until("the folder is there", || folder.is_dir());
-            let folder = fs::File::open(&folder).unwrap();
-            // The path itself can be too long for a socket.
-            let short = format!("/proc/self/fd/{}/out", folder.as_raw_fd());
-            let end = Instant::now() + 10 * SECOND;
-            loop {
-                match UnixStream::connect(&short) {
-                    Ok(one) => return one,
-                    Err(why) => assert!(Instant::now() < end, "{why}"),
-                }
-            }
-        });
-        let started = play(&stage, "127.1:4430", HERE, starts);
-        drop(first.join().unwrap());
-        started
-    });
+    let (_run, events) = play(&stage, "127.1:4430", HERE, starts);
+    // The path itself can be too long for a socket.
+    let held = fs::File::open(&folder).unwrap();
+    let short = format!("/proc/self/fd/{}/out", held.as_raw_fd());
+    drop(UnixStream::connect(short).unwrap());
     let (lines, end) = ended(&events);
     let part = "did not hand over its ports: it is not in a network of its own";
     assert!(lines.iter().any(|line| line.contains(part)), "{lines:?}");
@@ -878,6 +898,7 @@ fn nothing_starts_if_its_ports_went_elsewhere() {
     let folder = stage.root.join("private/p1-1/door");
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("out"), "").unwrap();
-    assert!(tries(&stage, "127.1:4430", HERE, starts).is_err());
+    let why = tries(&stage, "127.1:4430", HERE, starts).err().unwrap();
+    assert!(why.to_string().contains("in use"), "{why}");
     assert!(!made(&stage, "lives").exists());
 }

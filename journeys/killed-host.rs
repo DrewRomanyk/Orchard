@@ -1109,6 +1109,52 @@ fn a_project_with_edits_that_could_not_be_kept_is_not_deleted() {
     assert_eq!(folders_of(&place, &project), Vec::<PathBuf>::new());
 }
 
+/// Orchard tries it again by itself, and the owner reads why no new worker can start, but not each time.
+#[test]
+fn what_orchard_itself_cannot_finish_is_in_the_log_once() {
+    let place = Place::new();
+    let (full, tried) = (place.path("full"), place.path("tried"));
+    place.before_git(&format!(
+        "case \"$*\" in *commit-tree*)
+            if [ -e {} ]; then echo x >> {}
+            echo 'fatal: write error: No space left on device' >&2; exit 128; fi;; esac",
+        full.display(),
+        tried.display()
+    ));
+    place.script("implement", "write quiet.txt Hush.\nhang\n");
+    let limits = format!("{LIMITS}|sweep=200");
+    let host = Orchard::start_as(&place, Some(("ORCHARD_LIMITS", &limits)));
+    let project = host.add_project_with(&place, &json!([]));
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    until("it works", || !folders_of(&place, "quiet.txt").is_empty());
+    let part = || phase(&host.task(&task), "Implement").clone();
+    let said = || {
+        let words =
+            "Orchard could not finish this run yet. The disk of this computer is nearly full.";
+        host.log_text(&part()).matches(words).count()
+    };
+
+    fs::write(&full, "").unwrap();
+    let stop = format!("/api/phases/{}/stop", text(&part()["id"]));
+    host.tap(&stop, &json!({ "generation": 1 }));
+    until("the owner reads it", || said() > 0);
+    until("it is tried again and again", || {
+        fs::read_to_string(&tried).is_ok_and(|all| all.lines().count() > 3)
+    });
+    assert!(part()["handoffBlocked"].is_string(), "{:#}", part());
+    assert_eq!(said(), 1);
+
+    fs::remove_file(&full).unwrap();
+    host.until_status(&task, "Implement", "stopped");
+    assert_eq!(said(), 1);
+    assert_eq!(
+        place.number("SELECT count(*) FROM workers WHERE stopped=0"),
+        Some(0)
+    );
+    host.stop();
+}
+
 /// The disk was full when a stopped worker's folder was put away, or it is during the deletion. Its edits are
 /// settled by then, and only the folder that was moved says that there is something else.
 #[test]
