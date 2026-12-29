@@ -1445,6 +1445,39 @@ test("signing out reaches every tab, and the next session starts empty", async (
   await other.close();
 });
 
+const NOT_SURE = "Orchard did not answer, so you may still be signed in. Try again.";
+test("a tap at Sign out counts while the page still loads, and says it if Orchard does not answer", async ({ page, orchard }) => {
+  await orchard.open("settings");
+  let arrives = () => {};
+  const held = new Promise<void>((done) => (arrives = done));
+  await page.route("**/api/projects", async (route) => { await held; await route.continue().catch(() => {}); });
+  await page.reload();
+  const out = page.getByRole("button", { name: "Sign out" });
+  await page.route("**/api/session", (route) => route.request().method() === "DELETE" ? route.abort() : route.continue());
+  await out.click();
+  await expect(page.getByText(NOT_SURE)).toBeVisible();
+  // Also wherever the owner has gone meanwhile.
+  await page.unroute("**/api/session");
+  let fails = () => {};
+  const failed = new Promise<void>((done) => (fails = done));
+  await page.route("**/api/session", async (route) => { if (route.request().method() !== "DELETE") return route.continue(); await failed; await route.abort(); });
+  await out.click();
+  await expect(page.getByRole("button", { name: "Signing out…" })).toBeVisible();
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  await expect(page.getByRole("button", { name: "Signing out…" })).toHaveCount(0);
+  await page.goto(`${orchard.url}#/settings`);
+  await expect(page.getByRole("button", { name: "Signing out…" })).toBeVisible();
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  await expect(page.getByText(NOT_SURE)).toHaveCount(0);
+  fails();
+  await expect(page.getByText(NOT_SURE)).toBeVisible();
+  await page.unroute("**/api/session");
+  await page.goto(`${orchard.url}#/settings`);
+  await out.click();
+  await expect(page.getByLabel("One-time code")).toBeVisible();
+  arrives();
+});
+
 for (const how of ["the news comes before the key", "the news comes while the tab still asks who is signed in"] as const) {
   test(`a tab that is signed out comes back when the owner signs in in another one, also if ${how}`, async ({ page, orchard }) => {
     // Between two tabs a browser brings what one kept and what one said on two ways, and either can be first.

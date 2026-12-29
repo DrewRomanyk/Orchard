@@ -693,6 +693,20 @@ test("the owner can make a panel larger while there is more of it, and nothing e
   await expect.poll(high).toBe(200);
 });
 
+test("a panel that the owner makes larger while it opens gets as high as it says", async ({ page, orchard }) => {
+  orchard.mock.artifacts.files.set("orchard/flag-file", panel(""));
+  await orchard.open(FLAG);
+  const its = page.locator('iframe[title="Panel by orchard/flag-file"]');
+  const frame = (await (await its.elementHandle())!.contentFrame())!;
+  await frame.waitForFunction("typeof say === 'function'");
+  // With a key, because after a tap the height waits for a moment.
+  await page.getByRole("button", { name: "Larger" }).press("Enter");
+  await expect(page.getByRole("button", { name: "Smaller" })).toBeVisible();
+  await frame.evaluate(`say("ui/notifications/size-changed", { height: 200 }); ${READY}`);
+  await expect(its).toHaveAttribute("data-shown");
+  expect(await its.evaluate((el) => el.clientHeight)).toBe(200);
+});
+
 test("a panel that opens out of sight still gets the height that it needs", async ({ page, orchard }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 200 });
   const frame = page.locator('iframe[title="Panel by orchard/flag-file"]');
@@ -984,6 +998,39 @@ for (const height of [130, 600]) {
     await expect(doing(page, "Switch the flag").getByRole("button", { name: "Switch the flag…" })).toBeVisible();
     await expect(its).toHaveAttribute("data-shown");
     expect(await its.evaluate((el) => el.clientHeight), "it gets it after the tap").toBe(height);
+  });
+}
+
+for (const height of [130, 640]) {
+  test(`a tap below a panel counts, also if the panel said right before it that it wants to be ${height} px high`, async ({ page, orchard }) => {
+    orchard.mock.artifacts.files.set("orchard/flag-file", panel(""));
+    await orchard.open(FLAG);
+    const [line, its] = [page.getByText(/^All actions and permissions/), page.locator('iframe[title="Panel by orchard/flag-file"]')];
+    const frame = (await (await its.elementHandle())!.contentFrame())!;
+    await frame.waitForFunction("typeof say === 'function'");
+    // What React leaves for later waits here until the owner presses. A slow computer does the same.
+    await page.evaluate(() => {
+      const waits: (() => void)[] = [];
+      const post = MessagePort.prototype.postMessage;
+      MessagePort.prototype.postMessage = function (this: MessagePort, ...all: unknown[]) { waits.push(() => Reflect.apply(post, this, all)); };
+      Object.assign(window, {
+        heard: new Promise<number>((done) => { addEventListener("message", () => done(document.querySelector("iframe")!.clientHeight), { once: true }); }),
+        draws: () => { MessagePort.prototype.postMessage = post; waits.forEach((go) => go()); },
+      });
+    });
+    await frame.evaluate(`say("ui/notifications/size-changed", { height: ${height} }); ${READY}`);
+    const drawn = await page.evaluate(() => (window as unknown as { heard: Promise<number> }).heard);
+    await line.evaluate((el) => el.scrollIntoView({ block: "end" }));
+    const at = async () => (await line.boundingBox())!;
+    const was = await at();
+    const lift = await presses(page, { x: was.x + 20, y: was.y + was.height / 2 });
+    await page.evaluate(() => (window as unknown as { draws: () => void }).draws());
+    // Nothing on the page tells that there is nothing left to draw.
+    await page.waitForTimeout(200);
+    expect((await at()).y, "it stands still under the finger").toBe(was.y);
+    await lift();
+    await expect(doing(page, "Switch the flag").getByRole("button", { name: "Switch the flag…" })).toBeVisible();
+    expect(drawn, "it had its height as soon as the page had heard it").toBe(height);
   });
 }
 
