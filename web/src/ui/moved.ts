@@ -38,22 +38,27 @@ let went = -Infinity;
 /** For whatever holds buttons and goes as one, such as the bar at the bottom. Call it while the page draws that. */
 export const goes = () => { if (!owns) went = performance.now(); };
 
-const NEW = "new";
 /**
- * Whether this button came a moment ago or does something else since then. A key asks only this: it is aimed at no place, but
- * nobody has read yet who gets the words now.
+ * Whether this button came a moment ago, or does something else or for somebody else since then. A key asks only this: it is
+ * aimed at no place, but nobody has read yet who gets the words now.
  */
 export function isNew(button: HTMLElement): boolean {
   looks.get(button)?.(); // The key can come before the next frame.
-  return button.dataset.moved === NEW;
+  return button.dataset.new !== undefined;
 }
 const looks = new WeakMap<HTMLElement, () => void>();
 
-/** It stands at the button itself, so that nothing is drawn again for it, and the tests can wait as a person does. */
-const rests = (el: HTMLElement, isNew: boolean) => {
-  if (isNew) el.dataset.moved = NEW;
-  else el.dataset.moved ??= "";
-  return setTimeout(() => delete el.dataset.moved, SETTLES);
+type Rest = Partial<Record<"moved" | "new", ReturnType<typeof setTimeout>>>;
+/**
+ * It stands at the button itself, so that nothing is drawn again for it, and the tests can wait as a person does. One that is
+ * new takes no tap either. Each has its own time, or a new one that moves again and again would never take a key.
+ */
+const rests = (el: HTMLElement, rest: Rest, isNew: boolean) => {
+  for (const what of isNew ? ["moved", "new"] as const : ["moved"] as const) {
+    clearTimeout(rest[what]);
+    el.dataset[what] = "";
+    rest[what] = setTimeout(() => delete el.dataset[what], SETTLES);
+  }
 };
 
 /**
@@ -61,11 +66,13 @@ const rests = (el: HTMLElement, isNew: boolean) => {
  * it do something else, so that a tap may have been aimed at what stood there before. All of that comes from
  * the Host. So it looks only when something came: once before that is drawn, and once after. In the bar at the bottom a
  * button stands over the page, so one that comes there covers what the owner may have aimed at. So does Stop, which comes beside Send where the owner writes.
+ * `who` is whom a tap reaches, if the button does not say it itself. Another one makes it new.
  */
-export function useMoved(button: RefObject<HTMLElement | null>): () => boolean {
+export function useMoved(button: RefObject<HTMLElement | null>, who?: string): () => boolean {
   const host = useHost();
   const before = useRef<Stand>(undefined);
-  const rest = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const rest = useRef<Rest>({});
+  const reaches = useRef(who);
   const look = useRef(() => {
     const [was, el] = [before.current, button.current];
     before.current = undefined;
@@ -74,19 +81,24 @@ export function useMoved(button: RefObject<HTMLElement | null>): () => boolean {
     // In the bar at the bottom a button can also stay where it is and do something else from now on.
     const isOther = was.says !== now.says;
     if (!isOther && !hasMoved(was, now)) return;
-    clearTimeout(rest.current);
-    rest.current = rests(el, isOther);
+    rests(el, rest.current, isOther);
   });
   useLayoutEffect(() => {
+    if (reaches.current !== who && !owns && button.current) rests(button.current, rest.current, true);
+    reaches.current = who;
+  }, [who, button]);
+  useLayoutEffect(() => {
     if (button.current) looks.set(button.current, look.current);
-    if (!owns && button.current && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words]"))) rest.current = rests(button.current, true);
+    if (!owns && button.current && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words]"))) rests(button.current, rest.current, true);
     return goes;
   }, [button]);
   useEffect(() => {
     // One listener for all buttons: adding the same one again does nothing.
     for (const kind of ["click", "keydown", "input"]) addEventListener(kind, own, true);
     let frame = 0;
-    const leave = host.subscribe(() => {
+    const leave = host.subscribe((isNews) => {
+      // News can come between a key and the end of its time, and nobody called that.
+      if (isNews) owns = false;
       if (owns || before.current || !button.current) return;
       before.current = standOf(button.current);
       cancelAnimationFrame(frame);

@@ -7,7 +7,7 @@ import { ArrowUp, Close, Square } from "../components/icons.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "../screens/AskAgain.tsx";
 import type { Takes } from "../screens/Asks.tsx";
-import { chosenAccount, notReady, type Terms } from "../screens/facts.ts";
+import { chosenAccount, notReady, whoGets, type Terms } from "../screens/facts.ts";
 import { COPYING } from "../screens/Folder.tsx";
 import { Limit } from "../screens/Limit.tsx";
 import { Through } from "../screens/Plugins.tsx";
@@ -313,10 +313,12 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
     : initiative?.off !== undefined ? initiative.off
     : way ?? (!starts ? undefined
     : (account && notReady(account)) ?? payer.off ?? not));
+  // Also while nothing is written, when nobody has to read a change: words can come and go out in one moment.
+  const who = whoGets(payer.of(payer.facts), payer.more?.(payer.facts), about && !about.gone && about.says, thread?.newest, initiative?.name);
   // An empty field shows no words that would go out, so the button says it.
   const says = idle ? undefined : starts && account?.limit ? "Try anyway" : text || draft ? undefined : "Send it now";
   return (
-    <Act change={change} shown={shown} off={off} hush={idle || off !== undefined && off === way} look="go" button={tap} {...(says ? { size: "sm" as const } : { className: ROUND })} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && COPYING)}
+    <Act change={change} shown={shown} off={off} hush={idle || off !== undefined && off === way} look="go" button={tap} who={who} {...(says ? { size: "sm" as const } : { className: ROUND })} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && COPYING)}
       about={[(written.told ? written.told.about : about && !about.gone) && `${focus}-about`, starts && notesOf(focus, account, paused), starts && reads, thread?.says, draft && `${focus}-draft`].filter(Boolean).join(" ")} onAct={(was) => {
       const by = payer.of(was.payer);
       if (!by) return;

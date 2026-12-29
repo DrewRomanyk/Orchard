@@ -30,7 +30,7 @@ const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destru
  * few seconds, for something that can take long. `second` is for a button beside another one with the same `shown` and
  * `change`: that one already says what changed and what the Host refused. `hush` keeps the reason for a screen reader, where nobody has to be told, and "all" does so also with what holds for every button.
  */
-export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given }: {
+export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given, who }: {
   children: ReactNode;
   shown: Shown<T>;
   onAct: (was: T) => void;
@@ -48,13 +48,15 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   hush?: boolean | "all";
   className?: string;
   button?: RefObject<HTMLButtonElement | null>;
+  /** Whom a tap reaches, where the button does not say it. See `useMoved`. */
+  who?: string | undefined;
 }) {
   const { online } = useStatus();
   const id = useId();
   const own = useId();
   const mine = useRef<HTMLButtonElement>(null);
   const button = given ?? mine;
-  const moved = useMoved(button);
+  const moved = useMoved(button, who);
   // The tap that began too soon after the page had moved the button, and whether the owner reads that.
   const early = useRef(false);
   const [missed, miss] = useState(false);

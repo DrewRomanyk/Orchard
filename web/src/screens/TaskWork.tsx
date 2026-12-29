@@ -16,6 +16,7 @@ import { useChange } from "../ui/use.ts";
 import { accountName, isRunning, toolWord } from "../ui/words.ts";
 import { Silence } from "./Begin.tsx";
 import { PhaseLog, ToMade } from "./Shown.tsx";
+import { terms, whoGets } from "./facts.ts";
 import { noteKey, useNote } from "./Note.tsx";
 import { Unseen } from "./OutOfSight.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -74,7 +75,7 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
       <Field id={id} label="Tell the worker something" placeholder="Tell the worker something" busy={change.busy} tap={tap} written={{ text: words.text, told: undefined, set: (text = "") => set({ text }) }} ways={ways}
         tools={account && <span title={OTHER} className="min-w-0 px-2"><Agent account={account} of={phase.run ?? {}} /><span className="sr-only">. {OTHER}</span></span>}>
         <Stop phase={phase} task={task} />
-        <Act look="go" className={ROUND} button={tap} change={change} shown={shown} hush={!words.old} onAct={(was) => send(was, id)}
+        <Act look="go" className={ROUND} button={tap} who={whoGets(account && terms(account))} change={change} shown={shown} hush={!words.old} onAct={(was) => send(was, id)}
           off={text ? off : words.old ? "Use what you wrote again, or throw it away." : "Write your message first."}>{SEND}</Act>
       </Field>
     </div>

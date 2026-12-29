@@ -67,3 +67,65 @@ test("Enter after another account began to pay sends nothing until the owner has
   await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
   expect(orchard.sent().map(({ path, body }) => [path, body.text])).toEqual([[PACK, "Ring by day"]]);
 });
+
+/** Writes and presses Enter in the very moment in which the page names another agent, faster than anybody can read that. */
+const sendAtOnce = (page: Page, name: string, words?: string) => page.evaluate(([name, words]) => {
+  const field = document.querySelector<HTMLTextAreaElement>("[data-slot=words] textarea")!, box = field.closest("[data-slot=words]")!;
+  const look = new MutationObserver(() => {
+    if (!box.textContent!.includes(name!)) return;
+    look.disconnect();
+    if (words !== undefined) {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    setTimeout(() => {
+      const button = [...box.querySelectorAll("button")].find((one) => one.textContent === "Send");
+      document.body.dataset.pressed = `Send off: ${button?.getAttribute("aria-disabled")}`;
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    }, 30);
+  });
+  look.observe(box, { subtree: true, childList: true, characterData: true });
+}, [name, words] as const);
+
+test("Enter right after another account began to pay, while nothing was written yet, sends nothing", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const lead = mock.project("prj-pack").lead!;
+  await orchard.open("projects/prj-pack/new");
+  await expect(wish(page)).toBeFocused();
+  await rested(send(page));
+  const other = mock.world.accounts.find(({ id, available }) => available && id !== lead.accountId)!;
+  await sendAtOnce(page, other.name, "Ring by day");
+  lead.accountId = other.id;
+  mock.changed([], ["prj-pack"]);
+  await expect(page.locator("body")).toHaveAttribute("data-pressed", "Send off: false");
+  await expect(page.getByText(TOO_NEW)).toBeVisible();
+  await expect(wish(page)).toHaveValue("Ring by day");
+  await rested(send(page));
+  expect(orchard.sent()).toEqual([]);
+  await wish(page).press("Enter");
+  await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+  expect(orchard.sent()).toHaveLength(1);
+});
+
+for (const [where, address] of [["a project", "projects/prj-pack/new"], ["a thread", "threads/h1"], ["a new thread", "threads/new"]] as const)
+  test(`Enter in ${where} right after the page could first say who answers sends nothing`, async ({ page, orchard }) => {
+    const { mock } = orchard, { handle } = mock;
+    let come = () => {};
+    const held = new Promise<void>((done) => (come = done));
+    mock.handle = async (req, res) => {
+      if (req.method === "GET" && req.url === "/api/accounts") await held;
+      return handle.call(mock, req, res);
+    };
+    await orchard.open(address);
+    const field = page.locator("[data-slot=words] textarea");
+    await field.fill("Ring by day");
+    await expect(send(page)).toBeDisabled();
+    await rested(send(page));
+    const id = where === "a project" ? mock.project("prj-pack").lead!.accountId : where === "a thread" ? mock.thread("h1").run.accountId : mock.threads.list()[0]!.run.accountId;
+    await sendAtOnce(page, mock.world.accounts.find((one) => one.id === id)!.name);
+    come();
+    await expect(page.locator("body")).toHaveAttribute("data-pressed", "Send off: false");
+    await expect(page.getByText(TOO_NEW)).toBeVisible();
+    await expect(field).toHaveValue("Ring by day");
+    expect(orchard.sent()).toEqual([]);
+  });

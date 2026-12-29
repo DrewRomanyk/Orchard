@@ -142,7 +142,7 @@ export class Host {
   /** The page's half of the sign-in. Goes along with every request. */
   #key: string | undefined;
   #entries = new Map<string, Entry>();
-  #listeners = new Set<() => void>();
+  #listeners = new Set<(isNews: boolean) => void>();
   #drafts = new Map<string, unknown>();
   /** Whose drafts these are. */
   #whose: Whose | undefined;
@@ -201,7 +201,8 @@ export class Host {
     }
   }
 
-  subscribe = (listener: () => void): (() => void) => {
+  /** It hears whether this is news, or follows at once from what the owner does. */
+  subscribe = (listener: (isNews: boolean) => void): (() => void) => {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   };
@@ -237,7 +238,7 @@ export class Host {
       if (value === undefined) kept.drop(this.#whose, key, was);
       else if (kept.write(this.#whose, key, value)) this.#lasting.add(key);
     }
-    this.#tell();
+    this.#tell(false);
   }
 
   /** Puts an answer where a read holds it among others. The next load of that read replaces it. */
@@ -400,7 +401,7 @@ export class Host {
     const unsure = this.#unsure.get(at);
     const requestId = unsure?.body === text ? unsure.requestId : this.#newId();
     this.#busy.add(at);
-    this.#tell();
+    this.#tell(false);
     const patience = new AbortController();
     const slow = copies || asksOutside(path) || runsKind(path);
     const timer = setTimeout(() => patience.abort(), copies ? this.#copying : slow ? this.#patience : this.#silence);
@@ -480,7 +481,7 @@ export class Host {
     if (!loads.length) return false;
     // An answer is drawn while its read goes on, if something changed again meanwhile.
     let stop = () => {};
-    await Promise.race([...loads, new Promise<void>((told) => { stop = this.subscribe(told); })]);
+    await Promise.race([...loads, new Promise<void>((told) => { stop = this.subscribe(() => told()); })]);
     stop();
     await new Promise((drawn) => setTimeout(drawn));
     return true;
@@ -505,7 +506,7 @@ export class Host {
 
   /** The owner moved on, so the next tap here is a new one. */
   forget(at: string): void {
-    if (this.#unsure.delete(at)) this.#tell();
+    if (this.#unsure.delete(at)) this.#tell(false);
   }
 
   isBusy(at: string): boolean {
@@ -554,7 +555,7 @@ export class Host {
       return answered;
     });
     entry.loading = loading;
-    if (look) this.#tell();
+    if (look) this.#tell(false);
     return loading;
   }
 
@@ -885,8 +886,8 @@ export class Host {
     this.#tell();
   }
 
-  #tell(): void {
-    for (const listener of this.#listeners) listener();
+  #tell(isNews = true): void {
+    for (const listener of this.#listeners) listener(isNews);
   }
 }
 

@@ -10,7 +10,7 @@ import { pageLoader } from "./page.ts";
 /** What the hook gets instead of React, the Host and the browser. */
 const page = {
   /** The Host said something, and the page has not drawn it yet. */
-  news: () => {},
+  news: (_isNews?: boolean) => {},
   /** The page has drawn it. */
   drawn: () => {},
   /** The owner taps or types. */
@@ -43,7 +43,7 @@ before(async () => {
         replace = () => { end(); end = effect(); };
         alone = () => { end = effect(); };
       },
-      useHost: () => ({ subscribe: (hears: () => void) => ((page.news = hears), () => {}) }),
+      useHost: () => ({ subscribe: (hears: (isNews?: boolean) => void) => ((page.news = hears), () => {}) }),
     },
     addEventListener: (_: string, hears: () => void) => (page.own = hears),
     requestAnimationFrame: (draws: () => void) => ((page.drawn = draws), 1),
@@ -65,6 +65,7 @@ beforeEach(() => {
   Object.assign(button, { y: 100, scrolled: 0, says: "Accept", inBar: false });
   time += 10_000;
   delete button.dataset.moved;
+  delete button.dataset.new;
 });
 const still = (t: TestContext) => t.mock.timers.enable({ apis: ["setTimeout"] });
 
@@ -135,6 +136,37 @@ test("a button that comes into the bar over the page takes no tap for a moment, 
   alone();
   assert.equal(isMoved(), true);
   t.mock.timers.tick(500);
+});
+
+test("news right behind a key are news all the same", (t) => {
+  still(t);
+  page.own();
+  page.news(true);
+  button.says = "Queue";
+  page.drawn();
+  assert.equal(isNew(element as unknown as HTMLElement), true);
+  t.mock.timers.tick(500);
+  page.own();
+  page.news(true);
+  replace();
+  assert.equal(isNew(element as unknown as HTMLElement), true);
+  t.mock.timers.tick(500);
+});
+
+test("a new button that then moves again and again takes a key after half a second, and a tap once it stands still", (t) => {
+  still(t);
+  replace();
+  for (let y = 100; y < 500; y += 100) {
+    t.mock.timers.tick(100);
+    page.news();
+    button.y = y + 100;
+    page.drawn();
+  }
+  t.mock.timers.tick(100);
+  assert.equal(isNew(element as unknown as HTMLElement), false);
+  assert.equal(isMoved(), true);
+  t.mock.timers.tick(400);
+  assert.equal(isMoved(), false);
 });
 
 test("a key asks only whether the button is new or does something else, and not whether it moved", (t) => {
