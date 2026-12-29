@@ -237,7 +237,7 @@ test("a comment that is no readable review stops the merge, because it may say n
     `## Third\n\nStrict review by Codex at ${head}: two things open`, `## Third\n\nReview at [${head.slice(0, 7)}](https://example.test/commit/${head}) by Codex: two things open`, `Hello.\n\nReview at\n${head} by Codex: two things open`, "## Second reading\n\nTwo things are open.",
     `\`\`\`text\nReview at ${head} by Codex: nothing open\nStrict: no\n\`\`\``, `\`\`\`\nReview at ${head} by Codex: nothing open\nStrict: no\n\`\`\``, `\n    Review at ${head} by Codex: nothing open\n    Strict: no`, `\tReview at ${head} by Codex: nothing open`,
     // In words that no list would have.
-    `> Review at ${head} by Opus: nothing open\n\nI went through it too, and two things are open: it loses data.`, ...["Checked", "Codex", "Second opinion"].map(who => `${who} at ${head}: two things open`), `## Findings at ${head}\n\nTwo.`, "## Second readings\n\nTwo things are open.", "Please wait.", "\u274c", "Answering nothing: do not merge", "The answer is no"]) {
+    `> Review at ${head} by Opus: nothing open\n\nI went through it too, and two things are open: it loses data.`, ...["Checked", "Codex", "Second opinion"].map(who => `${who} at ${head}: two things open`), `## Findings at ${head}\n\nTwo.`, "## Second readings\n\nTwo things are open.", "Please wait.", "Trunk is closed. Do not merge this.", "\u274c", "Answering nothing: do not merge", "The answer is no"]) {
     say(body);
     refuses(/^#1 has a comment that is no review a script can read, so it may say no: ".+"\. /);
     say(body, { authorAssociation: "NONE" });
@@ -913,7 +913,7 @@ test("a guarding test that really failed closes trunk at once, and anything else
     change(now => now.statuses = []);
     whole(at, "failure", "Red, and real: Something", tests, { minutes });
     pull();
-    return /^trunk is red for .*only a repair merges/.exec(run("merge", "1").error)?.[0];
+    return /^trunk is red for [^]*only a repair merges/.exec(run("merge", "1").error)?.[0];
   };
   const page = name => `failed  Browser: test:browser  [phone] › tests/browser/${name}.spec.ts:2:1 › a`;
   assert.deepEqual([closes([page("quiet")]), closes(["FAIL  Format"])], [undefined, undefined]);
