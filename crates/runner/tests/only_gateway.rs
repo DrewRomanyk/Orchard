@@ -1,3 +1,4 @@
+// Guards room, leaves: a program reaches its gateway and nothing else
 //! A program that is held to the gateway of its account, and tries everything else.
 #![cfg(target_os = "linux")]
 

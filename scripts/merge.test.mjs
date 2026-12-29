@@ -1,8 +1,9 @@
+// Guards rights: what may merge
 // node --test scripts/merge.test.mjs
 // What merge.mjs does with a repository of its own, and stand-ins for GitHub, the lock and the checks.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -34,9 +35,10 @@ function gitHub(path) {
   const [, sha] = /(\w{40})/.exec(what) ?? [];
   if (what.includes("/issues?")) now.issues.forEach(answer);
   else if (what.endsWith("/issues")) {
-    now.issues.push({ number: 100, title: fields.title, body: fields.body, state: "open", html_url: "https://example.test/issues/100" });
+    const number = 100 + now.issues.length;
+    now.issues.push({ number, title: fields.title, body: fields.body, state: "open", html_url: `https://example.test/issues/${number}` });
     answer(now.issues.at(-1));
-  } else if (what.includes("/check-runs?")) answer({ check_runs: now.checks.filter(one => one.sha === sha) });
+  } else if (what.includes("/check-runs?")) answer({ check_runs: now.checks.filter(one => one.sha === sha).slice(what.includes("&filter=all") ? 0 : -1) });
   else if (group === "api" && what.includes("/statuses/")) now.statuses.unshift({ sha, created_at: new Date().toISOString(), ...fields });
   else if (group === "api" && now.isSilent?.some(one => what.includes(one))) process.exit(1);
   else if (what === "graphql") {
@@ -91,7 +93,6 @@ function pull(files = { "a.txt": "a\n" }, { onto = "origin/trunk", check = GREEN
 }
 const trunk = (files, onto = "origin/trunk") => commit(files, { onto, branch: "trunk" });
 
-const SCRIPTS = ["merge.mjs", "strict.mjs", "quick.mjs", "what-ran.mjs", "first-wrong.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "trunk.mjs"];
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "merge-")));
   [repo, home] = [join(root, "repo"), join(root, "home")];
@@ -102,7 +103,8 @@ beforeEach(() => {
   git("config", "user.email", "somebody@example.test");
   git("remote", "add", "origin", join(root, "origin"));
   write(join(repo, "shared.txt"), "first\n");
-  for (const name of SCRIPTS) copyFileSync(fileURLToPath(new URL(name, import.meta.url)), (mkdirSync(join(repo, "scripts"), { recursive: true }), join(repo, "scripts", name)));
+  // All of them, because a list lacks what one of them imports later.
+  cpSync(fileURLToPath(new URL(".", import.meta.url)), join(repo, "scripts"), { recursive: true, filter: from => statSync(from).isDirectory() || from.endsWith(".mjs") });
   // So that these tests hold whatever the real one is called, and see a name that a script has for itself.
   write(join(repo, "scripts/trunk.mjs"), readFileSync(join(repo, "scripts/trunk.mjs"), "utf8").replace(/TRUNK = "\w+"/, 'TRUNK = "trunk"'));
   git("add", ".");
@@ -499,6 +501,61 @@ test("a trunk that is red for less than an hour, only by chance or no longer sto
   refuses(/^trunk is red for/);
 });
 
+test("two run the whole of trunk, and neither covers what the other found", () => {
+  const begin = git("rev-parse", "origin/trunk"), bad = trunk({ "bad.txt": "bad\n" }), later = trunk({ "more.txt": "more\n" });
+  const HUB = { context: "Linux at GitHub" }, GOOD = ["success", "Passed the whole: 5 tests"], BAD = ["failure", "Red, and real: Web"], CUT = ["error", "No result: rust:1/5 is missing"];
+  pull(undefined, { onto: later });
+  const its = hub().statuses;
+  /** What was said, the oldest first: where, by whom and what. */
+  const ends = (...all) => {
+    change(now => Object.assign(now, { statuses: its, pulls: now.pulls.map(one => ({ ...one, state: "OPEN" })) }));
+    for (const [at, who, [state, text], minutes] of all) says(at, state, text, { ...who, minutes });
+    const { error } = run("merge", "1");
+    return /^trunk is red for/.test(error) ? "red" : error ? error : "good";
+  };
+  for (const [one, other] of [[HUB, {}], [{}, HUB]]) {
+    assert.equal(ends([bad, one, BAD, 90], [bad, other, GOOD, 80]), "red", "a pass beside it, at the same commit and later");
+    assert.equal(ends([bad, other, GOOD, 95], [bad, one, BAD, 90]), "red", "a pass beside it, and earlier");
+    assert.equal(ends([bad, one, BAD, 90], [later, other, GOOD, 80]), "red", "a pass of the other at a later commit");
+    assert.equal(ends([bad, other, GOOD, 95], [later, one, BAD, 90]), "red", "a pass of the other at an earlier commit");
+    assert.equal(ends([bad, one, BAD, 90], [bad, one, CUT, 80], [later, one, CUT, 70], [later, one, ["pending", "It runs"], 1]), "red", "a run that was cut, and one that still runs");
+    assert.equal(ends([bad, one, BAD, 90], [later, one, ["success", GREEN], 80]), "red", "less than the whole");
+    assert.equal(ends([bad, one, BAD, 90], [later, one, GOOD, 80]), "good", "its own later pass");
+    assert.equal(ends([bad, one, CUT, 90], [bad, other, GOOD, 80]), "good", "a run that was cut found nothing");
+  }
+  // A repair needs both faults in it, and the one that is red for longer decides about the hour.
+  for (const [one, other] of [[HUB, {}], [{}, HUB]]) assert.equal(ends([bad, one, BAD, 90], [later, other, BAD, 5]), "red");
+  assert.match(run("status").out, new RegExp(`^trunk is red for \\d+ minutes, since ${bad.slice(0, 7)}: Red, and real: Web\ntrunk is red for \\d+ minutes, since ${later.slice(0, 7)}, on GitHub's computers: Red, and real: Web\n`));
+  pull(undefined, { onto: bad });
+  refuses(new RegExp(`^#1 does not contain ${later.slice(0, 7)}, where trunk became red`), "merge", "1", "--repairs", "It takes it back");
+
+  const newest = () => /passed everything, also the Mac's part: (\w+)/.exec(run("status").out)?.[1];
+  const all = (...some) => {
+    change(now => now.statuses = []);
+    says(begin, "success", "Passed the Mac's part: 5 tests", { context: "Mac" });
+    for (const [who, [state, text]] of some) says(begin, state, text, who);
+    return newest();
+  };
+  assert.deepEqual([all([HUB, GOOD]), all([{}, GOOD], [HUB, CUT])], [begin, begin], "one of both is enough");
+  /** The same over three commits, each with the Mac's part. What was said stands as in `ends`. */
+  const over = (...some) => {
+    change(now => now.statuses = []);
+    for (const at of [begin, bad, later]) says(at, "success", "Passed the Mac's part: 5 tests", { context: "Mac" });
+    for (const [at, who, [state, text]] of some) says(at, state, text, who);
+    return newest();
+  };
+  for (const [one, other] of [[HUB, {}], [{}, HUB]]) {
+    const before = [begin, one, GOOD];
+    assert.equal(over(before, [bad, one, BAD], [later, other, GOOD]), begin, "the other is still red since an earlier commit");
+    assert.equal(over(before, [bad, one, BAD], [later, one, CUT], [later, other, GOOD]), begin, "also if its last run was cut");
+    assert.equal(over(before, [bad, one, BAD], [later, one, ["success", GREEN]], [later, other, GOOD]), begin, "also after less than the whole");
+    assert.equal(over(before, [bad, one, BAD], [later, one, GOOD]), later, "its own later pass");
+    assert.equal(over([begin, one, BAD], [bad, one, GOOD], [later, other, GOOD]), later, "a red that ended before");
+    assert.equal(over(before, [bad, one, ["failure", "Red by chance only: 1 test passed in all tries"]], [later, other, GOOD]), later, "only by chance, and earlier");
+  }
+  assert.deepEqual([all(), all([HUB, CUT]), all([HUB, GOOD], [{}, BAD]), all([{}, GOOD], [HUB, BAD]), all([{}, GOOD], [HUB, ["failure", "Red by chance only: 1 test passed in all tries"]])], Array(5).fill(undefined));
+});
+
 test("it judges only by the scripts of trunk, and says so if GitHub did not merge", () => {
   pull();
   write(join(repo, "scripts/strict.mjs"), readFileSync(join(repo, "scripts/strict.mjs"), "utf8").replace('"data", "rights", "start"', '"data", "rights", "start" '));
@@ -789,6 +846,10 @@ test("what GitHub's check of trunk left there gets its issue", () => {
   change(now => now.checks.push({ sha: at, output: { text: `What it reads:\n\n<!-- again ${JSON.stringify([one])} -->` } }));
   assert.match(works("chance", at), /^journeys\/go-back\.rs › goes back: https:\/\/example\.test\/issues\/100$/m);
   assert.match(hub().issues[0].title, /^Fails by chance: journeys\/go-back\.rs/);
+  // The other one that runs the whole found something else at the same commit.
+  const two = trunk({ "c.txt": "c\n" }), left = ["reads", "focus"].map(name => ({ sha: two, output: { text: `What it reads:\n\n<!-- again ${JSON.stringify([{ ...one, commit: two, file: `web/tests/browser/${name}.spec.ts` }])} -->` } }));
+  change(now => now.checks.push(...left));
+  assert.deepEqual(works("chance", two).match(/\w+(?=\.spec\.ts › goes back: https)/g), ["reads", "focus"]);
   assert.match(run("chance", "abc").error, /^Name the whole ID/);
   assert.match(run().error, /^Usage: /);
 });

@@ -1,3 +1,4 @@
+// Guards tap: a prompt starts the Lead that the page names
 import { sidebar, tapRow, takes } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
@@ -38,6 +39,7 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   await expect(page.getByRole("region", { name: "Time the export", exact: true }).getByRole("link")).toHaveCount(0);
   await page.getByRole("main").getByRole("link", { name: "Cache the export" }).first().click();
   await expect(page.locator("h1")).toHaveText("Cache the export");
+  const [, taskId] = /#\/tasks\/([^/?]+)/.exec(page.url())!;
 
   // From that task to the Lead, which begins anew first. The Host refuses other words for the task than its own.
   if (beside) await page.getByRole("navigation", { name: "Where you are" }).getByRole("link", { name: /^Lead\b/ }).click();
@@ -52,7 +54,9 @@ test("a new task is a prompt: the project's first Lead, its list for that messag
   await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Is it needed?");
   await expect(lead.getByText("Task: Cache the export")).toBeVisible();
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(lead.getByRole("group", { name: "You" }).last()).toContainText("About Task: Cache the export");
+  const about = lead.getByRole("group", { name: "You" }).last().getByRole("link", { name: "Task BEL-1, Design to approve: Cache the export", exact: true });
+  await expect(about).toBeVisible();
+  await expect(about).toHaveAttribute("href", new RegExp(`(#/tasks/|[?&]panel=task\\.)${taskId}$`));
   await expect(lead.getByText("Yes, it is.")).toBeVisible();
   await expect(lead.getByText("Make the export fast again.").first()).toBeVisible();
 });

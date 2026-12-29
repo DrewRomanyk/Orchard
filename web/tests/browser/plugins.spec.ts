@@ -1,3 +1,4 @@
+// Guards rights, tap, room: a plugin runs only after a yes to it, its account and its closed room
 import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
 import { about, audit, dock, expect, more, needsYou, standing, test, type Orchard, takes, asksFor, chosen, effortOf, picker, beside } from "./orchard.ts";

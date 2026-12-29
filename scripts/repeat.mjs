@@ -181,15 +181,15 @@ const othersAt = (root, commits, file) => once(`${commits} ${file}`, () => {
 
 /**
  * What a test uses from other files, as it is written there. In a page test each name with the file it comes from. In
- * Rust the whole of each `use` that has one of its names, or can have it. Nothing if another place would change what it means.
+ * Rust the whole of each `use` that has one of its names, or can have it. A trait works without being named. Nothing if another place would change what it means.
  */
 function importsOf(file, text, body) {
   const isRust = file.endsWith(".rs"), uses = name => new RegExp(`(?<![\\w$])${name.replaceAll("$", "\\$")}(?![\\w$])`).test(body);
   if (!isRust) {
-    return [...text.matchAll(/^import\b(?:([^"';]*?)\bfrom)?\s*(["'][^"']+["'])/gm)].flatMap(([, names, from]) => names === undefined ? [from]
+    return [...text.replaceAll(/\/\/.*|\/\*[\s\S]*?\*\//g, "").matchAll(/^import\b(?:([^"';]*?)\bfrom)?\s*(["'][^"']+["'])/gm)].flatMap(([, names, from]) => names === undefined ? [from]
       : names.replaceAll(/[{}]/g, ",").split(",").map(name => name.trim().replaceAll(/\s+/g, " ")).filter(name => name && uses(name.split(" ").at(-1))).map(name => `${name} ${from}`)).sort();
   }
-  const all = [...text.matchAll(/^\s*(?:pub(?:\([^)]*\))? )?(use [^;]+;)/gm)].map(([, one]) => one.replaceAll(/\s+/g, " ")).filter(one => one.includes("*") || one.match(/\w+/g).slice(1).some(uses));
+  const all = [...text.matchAll(/^\s*(?:pub(?:\([^)]*\))? )?(use [^;]+;)/gm)].map(([, one]) => one.replaceAll(/\s+/g, " ")).filter(one => one.includes("*") || one.match(/\w+/g).slice(1).some(name => uses(name) || /^[A-Z_]/.test(name)));
   return [body, ...all].some(one => /\b(self|super|crate)::/.test(one)) ? undefined : [...new Set(all)].sort();
 }
 
@@ -213,7 +213,8 @@ function changedIn(root, commits, file, from = () => 0) {
     if (same.length === 0 && isMoved(one)) return [];
     return [{ ...one, how: same.length === 0 ? "new" : same.some(({ own }) => own === one.own) ? "around" : "own" }];
   });
-  return { isAll: tests.length === all.length && all.length !== 1, tests };
+  // All of a program of Rust has the tests of its other files too, so one alone keeps its name there.
+  return { isAll: tests.length === all.length && (all.length !== 1 || !file.endsWith(".rs")), tests };
 }
 
 /** The tests of Rust in a file that differ from each of these commits: `place` is what `rust-tests.mjs --only` needs, and all of a module has one of its own without `isEach`. */

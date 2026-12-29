@@ -1,3 +1,4 @@
+// Guards tap, data: the tap accepts what is left of the list, and no choice is lost
 import type { Page } from "@playwright/test";
 import { audit, expect, reads, test, type Orchard } from "./orchard.ts";
 

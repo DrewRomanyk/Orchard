@@ -29,7 +29,7 @@ import { fileURLToPath } from "node:url";
 import { CHANCE, overdue, putDown, readIssues } from "./chance-issues.mjs";
 import { AREAS, changesOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
-import { coveredBy, failedByThemselves, failedSoFar, failedTests, HIDDEN, last, lastLinux, ofFailed, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, whyFailed } from "./what-ran.mjs";
+import { coveredBy, failedByThemselves, failedSoFar, failedTests, HIDDEN, last, lastLinux, ofFailed, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, WHOLES, whyFailed } from "./what-ran.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard");
 /** So long others may still merge while main is red. */
@@ -90,21 +90,36 @@ function isBefore(one, other) {
   }
 }
 
-/** Since when `main` is really red, with the commit that began it. Only a check of the whole ends that. */
-function redTrunk() {
-  let red, isKnown = false;
-  for (const at of git("rev-list", "--first-parent", "-n", "50", ORIGINS).split("\n")) {
-    const its = statusesOf(at).filter(one => one.state !== "success" || one.description.startsWith(PASSED_THE_WHOLE)), status = lastLinux(its);
-    if (!status) continue;
-    isKnown = true;
-    if (status.state === "success" || status.description.startsWith(ONLY_BY_CHANCE)) break;
-    const first = its.filter(one => one.context === "Linux" && one.state === "failure").at(-1);
-    red = { at, says: status.description, minutes: Math.floor((Date.now() - Date.parse(first.created_at)) / 60_000), now: red?.now ?? at };
-  }
-  if (!isKnown) console.log(`Nobody knows whether ${TRUNK} is red: none of its last 50 commits has a result.`);
-  return red;
+/** The last commits of `main`, the newest first, with all that was said of each, and what of that is about the whole. */
+function trunkSoFar() {
+  const commits = git("rev-list", "--first-parent", "-n", "50", ORIGINS).split("\n"), asked = new Map();
+  const all = at => asked.get(at) ?? asked.set(at, statusesOf(at)).get(at);
+  return { commits, all, wholesOf: at => all(at).filter(one => one.state !== "success" || one.description.startsWith(PASSED_THE_WHOLE)) };
 }
-const sayRed = red => `${TRUNK} is red for ${red.minutes} minutes, since ${short(red.at)}: ${red.says}`;
+const endsRed = status => status.state === "success" || status.description.startsWith(ONLY_BY_CHANCE);
+
+/**
+ * Since when `main` is really red, with the commit that began it, the longest first. Two run the whole of it: a computer of the owner and those
+ * of GitHub. Each finds faults that the other does not, so only its own later pass ends what it said. A run that was cut ends nothing.
+ */
+function redTrunk({ commits, wholesOf } = trunkSoFar()) {
+  let isKnown = false;
+  const reds = WHOLES.map((context) => {
+    let red;
+    for (const at of commits) {
+      const its = wholesOf(at), status = lastLinux(its, context);
+      if (!status) continue;
+      isKnown = true;
+      if (endsRed(status)) break;
+      const first = its.filter(one => one.context === context && one.state === "failure").at(-1);
+      red = { at, context, says: status.description, minutes: Math.floor((Date.now() - Date.parse(first.created_at)) / 60_000) };
+    }
+    return red;
+  });
+  if (!isKnown) console.log(`Nobody knows whether ${TRUNK} is red: none of its last 50 commits has a result.`);
+  return reds.filter(Boolean).toSorted((one, other) => other.minutes - one.minutes);
+}
+const sayRed = reds => reds.map(red => `${TRUNK} is red for ${red.minutes} minutes, since ${short(red.at)}${red.context === "Linux" ? "" : ", on GitHub's computers"}: ${red.says}`).join("\n");
 
 const FIRST = /^(strict )?review at ([0-9a-f]{40}) by ([^:]+): *(.+?)[ .]*$/i;
 /** All that was said at a pull request by those who may write to the repository, the oldest first. Nobody else can say yes. */
@@ -234,13 +249,14 @@ function merge(number, flag, how) {
   if (mac?.state === "failure") refuse(`#${number} is red on a Mac, because the Mac's part did not pass at ${short(mac.at)}: ${mac.description}. ${HELPS}`);
   if (areas.includes("start") && !(mac?.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac ? `the Mac's part did not pass at ${short(mac.at)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}. On a Mac: node scripts/merge.mjs mac ${number}`);
 
-  const red = redTrunk(), isLate = red?.minutes > PATIENCE;
-  if (red && !how && isLate) refuse(`${sayRed(red)}. After ${PATIENCE} only a repair merges. If this is one: merge ${number} --repairs "<how>"`);
-  if (red && how && !isBefore(red.at, head)) refuse(`#${number} does not contain ${short(red.at)}, where ${TRUNK} became red, so its check says nothing about that. Take in ${TRUNK}.`);
+  const reds = redTrunk(), isRed = reds.length > 0, isLate = isRed && reds[0].minutes > PATIENCE;
+  if (isLate && !how) refuse(`${sayRed(reds)}. After ${PATIENCE} only a repair merges. If this is one: merge ${number} --repairs "<how>"`);
+  const without = how && reds.find(red => !isBefore(red.at, head));
+  if (without) refuse(`#${number} does not contain ${short(without.at)}, where ${TRUNK} became red, so its check says nothing about that. Take in ${TRUNK}.`);
 
   const since = git("rev-list", "--count", "--no-merges", `${head}..${ORIGINS}`);
-  console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${mac?.state === "success" && mac.at !== head ? ` The Mac's part passed at ${short(mac.at)}, and only ${TRUNK} came after that.` : ""}${since === "0" ? "" : ` ${TRUNK} got ${since} commits meanwhile, which nobody tested together with this.`}${red ? `\n${sayRed(red)}` : ""}`);
-  if (red && how) gh("pr", "comment", number, "--body", `${sayRed(red)}. This merges all the same, because it repairs that, says whoever merges: ${how}`);
+  console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${mac?.state === "success" && mac.at !== head ? ` The Mac's part passed at ${short(mac.at)}, and only ${TRUNK} came after that.` : ""}${since === "0" ? "" : ` ${TRUNK} got ${since} commits meanwhile, which nobody tested together with this.`}${isRed ? `\n${sayRed(reds)}` : ""}`);
+  if (isRed && how) gh("pr", "comment", number, "--body", `${sayRed(reds)}. This merges all the same, because it repairs that, says whoever merges: ${how}`);
   gh("pr", "merge", number, "--merge", "--match-head-commit", head);
   if (look().state !== "MERGED") refuse(`GitHub took the order, but #${number} is not merged yet. Look there.`);
   console.log(`#${number} is merged at ${short(head)}. GitHub now checks the whole of ${TRUNK}.`);
@@ -249,12 +265,19 @@ function merge(number, flag, how) {
 function status() {
   const pulls = JSON.parse(gh("pr", "list", "--state", "open", "--base", TRUNK, "--limit", "200", "--json", FIELDS));
   fetch(...pulls.map(one => one.headRefOid));
-  const commits = git("rev-list", "--first-parent", "-n", "50", ORIGINS).split("\n"), known = new Map();
-  const of = (at) => known.get(at) ?? known.set(at, statusesOf(at)).get(at);
-  const played = commits.find(at => ["success", "failure"].includes(macOf(of(at))?.state)), itsMac = played && macOf(of(played));
+  const { commits, all, wholesOf } = trunkSoFar();
+  const played = commits.find(at => ["success", "failure"].includes(macOf(all(at))?.state)), itsMac = played && macOf(all(played));
   if (itsMac?.state === "failure") console.log(`${TRUNK} IS RED ON A MAC since ${short(played)} or before: ${itsMac.description}\nThat stops no merge by itself. If one of these tests guards something, let nothing merge but its repair.\n`);
-  const red = redTrunk(), good = commits.find(at => lastLinux(of(at))?.description.startsWith(PASSED_THE_WHOLE) && macOf(of(at))?.state === "success");
-  console.log(red ? sayRed(red) : `${TRUNK} is not red.`);
+  const reds = redTrunk({ commits, wholesOf });
+  const good = commits.find((at, nth) => {
+    // One of both is enough, but not beside a red of the other. That can be from an earlier commit, if the other has not passed since.
+    const has = WHOLES.some(context => lastLinux(wholesOf(at), context)?.state === "success"), isRed = (context) => {
+      const from = commits.slice(nth).find(one => lastLinux(wholesOf(one), context));
+      return from && !(from === at ? lastLinux(wholesOf(at), context).state === "success" : endsRed(lastLinux(wholesOf(from), context)));
+    };
+    return has && !WHOLES.some(isRed) && macOf(all(at))?.state === "success";
+  });
+  console.log(reds.length > 0 ? sayRed(reds) : `${TRUNK} is not red.`);
   console.log(good ? `The newest commit of ${TRUNK} that passed everything, also the Mac's part: ${good}` : `None of the last 50 commits of ${TRUNK} has passed everything, with the Mac's part.`);
   for (const pull of pulls) {
     const { files } = joined(ORIGINS, pull.headRefOid), { areas } = strictnessOf(pull);
@@ -347,7 +370,8 @@ async function mac(given) {
 function chance(given) {
   const commit = given === TRUNK ? headOf(TRUNK) : given;
   if (!/^[0-9a-f]{40}$/.test(commit ?? "")) refuse(`Name the whole ID of a commit, or ${TRUNK}.`);
-  const { check_runs } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/check-runs?check_name=${encodeURIComponent(CHANCE)}&per_page=100`)));
+  // Both that run the whole of `main` leave one with this name at the same commit, and of those GitHub may name only the newest unless asked for all.
+  const { check_runs } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/check-runs?check_name=${encodeURIComponent(CHANCE)}&filter=all&per_page=100`)));
   const failures = check_runs.flatMap(({ output }) => JSON.parse(HIDDEN("again").exec(output?.text ?? "")?.[1] ?? "[]")), issues = readIssues(gh);
   for (const { key, url } of putDown(gh, issues, failures)) console.log(`${key}: ${url}`);
   if (failures.length === 0) console.log(`No test failed by chance at ${short(commit)}.`);
