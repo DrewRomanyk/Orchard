@@ -3,7 +3,7 @@
 // What GitHub starts on the owner's computer, with stand-ins for GitHub, mise and systemctl. The lane is the real one, in a home of its own.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
@@ -113,7 +113,7 @@ test("while a check runs, the status says what it said last on its way", () => i
   assert.equal(soFar(`So far: ${"x".repeat(500)}`).length, 140);
   assert.equal(soFar("a\n"), "");
   const repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: repo, encoding: "utf8" }).trim();
-  for (const name of ["first-wrong.mjs", "what-ran.mjs", "strict.mjs", "guards.mjs", "quick.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "trunk.mjs", "github/checks.mjs"]) write(`repo/scripts/${name}`, readFileSync(join(ROOT, "scripts", name), "utf8"));
+  scriptsTo(join(root, "repo"));
   // Without the real lane, so that this also runs on a Mac.
   write("repo/scripts/lane.mjs", `import { writeFileSync } from "node:fs";
 export const [NO_RESULT, REPLACED] = [76, 75];
@@ -323,6 +323,9 @@ test("a job that has nothing to check says so, and fails if it cannot tell", { s
   }
 }));
 
+/** All of them, because a list lacks what one of them imports later. */
+const scriptsTo = repo => cpSync(join(ROOT, "scripts"), join(repo, "scripts"), { recursive: true, filter: from => statSync(from).isDirectory() || from.endsWith(".mjs") });
+
 /** A folder with programs of its own, which goes at the end. */
 async function inside(what) {
   const root = mkdtempSync(join(tmpdir(), "checks-"));
@@ -368,7 +371,7 @@ test("a whole run names each test once with how it ended, and a step that names 
 });
 
 test("two whole runs of a commit are compared by name, and one that names nothing is no equal", () => inside(({ root, write, read, env }) => {
-  for (const name of ["first-wrong.mjs", "what-ran.mjs", "strict.mjs", "quick.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "trunk.mjs", "github/names.mjs"]) write(`repo/scripts/${name}`, readFileSync(join(ROOT, "scripts", name), "utf8"));
+  scriptsTo(join(root, "repo"));
   const sha = "a".repeat(40), log = tests => ["##[group]Run", ...tests, "::x::"].map(line => `2026-12-29T00:00:00.0000000Z ${line}\r`).join("\n");
   const compare = (...logs) => {
     write("statuses", JSON.stringify(["Linux", "Linux at GitHub"].slice(0, logs.length).flatMap((context, at) => [{ context, state: "pending", target_url: null }, { context, state: "success", description: "Passed the whole", target_url: `https://github.com/a/b/actions/runs/${at + 1}` }])));
@@ -571,8 +574,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
   const job = (check, { branch = BRANCH, cutAfter } = {}) => inside(async ({ root, write, read, env }) => {
     const repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: repo, encoding: "utf8", env }).trim();
     mkdirSync(join(root, "home/.cache/orchard"), { recursive: true });
-    mkdirSync(join(repo, "scripts/github"), { recursive: true });
-    for (const name of ["first-wrong.mjs", "lane.mjs", "what-ran.mjs", "strict.mjs", "guards.mjs", "quick.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "trunk.mjs", "github/checks.mjs"]) copyFileSync(join(ROOT, "scripts", name), join(repo, "scripts", name));
+    scriptsTo(repo);
     git("init", "--quiet");
     git("add", ".");
     git("commit", "--quiet", "-m", "Begin");
