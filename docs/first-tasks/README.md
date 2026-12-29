@@ -105,7 +105,7 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 | The Mac's part of a pull request that alters how an agent starts, and of `main` | Whoever has a Mac | `mise exec -- node scripts/merge.mjs mac <number>`, or `mac main` |
 | `main`, after each merge | [GitHub starts it](#github-starts-the-checks) | `mise exec -- node scripts/check.mjs --browser` |
 
-- **A test runs on Linux only, unless it says that a Mac has to run it too.** Decide by what it reaches: the sandbox, processes, ports, locks, files, git or Safari. When in doubt, mark it. [`on-a-mac.mjs`](../../scripts/on-a-mac.mjs) shows the three marks. The repository check refuses one that nobody would heed, and tests without one beside code that differs by system.
+- **A test runs on Linux only, unless it says that a Mac has to run it too.** Decide by what it reaches: the sandbox, processes, ports, locks, files, git or Safari. When in doubt, mark it. [`on-a-mac.mjs`](../../scripts/on-a-mac.mjs) shows the marks. The repository check refuses one that nobody would heed, and tests without one beside code that differs by system.
 - `--list` only says what a check would run and what not.
 - A checkout never shares its Cargo target folder with another. Cargo compares only times, so a check could run the other one's code without a word.
 - Nothing runs again only because `main` moved, and nobody takes in `main` unless Git reports a conflict.
