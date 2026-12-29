@@ -170,13 +170,13 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 1. the new and changed tests, each once, however long they take
 2. the others that stand nearest to the change, or in a changed file
 3. `right-repository`, `sign-in` and two files against a real Host with every change of the Host or the store, because these small ones found something again and again. Tests against a real Host that expect words which the change altered on the page. The closed frame of a panel with every change that can reach it.
-4. the tests that guard what the change touches: rights, the closed room, accounts, saved data and whatever goes outside. Those programs come first that take the least.
+4. the tests that guard what the change touches: rights, the closed room, accounts, saved data and whatever goes outside. Those programs come first that take the least. With a change of the page that is every file of page tests whose first line says that it guards something.
 5. the new and changed tests [several times](#new-tests-run-several-times), if all else passed
 
 [`budget.mjs`](../../scripts/budget.mjs) decides what finds time shortly before each step begins, from how long each test took on that computer.
 
 - [`quick.mjs`](../../scripts/quick.mjs) says which tests guard what. A file that nobody knows gets all of them. A new program of tests runs with every change that has guards, until it has a place there too, also among those that guard nothing.
-- **It names what it left out:** `NO TIME for` with the number of tests in each file, the six guards that take too long for each branch, and the guards of the page on the screen of a phone. The whole check of `main` runs all of them.
+- **It names what it left out:** `NO TIME for` with the number of tests in each file, the six guards that take too long for each branch, the page tests that guard nothing, and the others on the screen of a phone. The whole check of `main` runs all of them.
 - **It says how many of the new and changed tests it repeated.**
 - **It can take longer than ten minutes** if Cargo builds for long, because the tests get at least four after that, if a change touches many tests, and if it is [strict](#merge-a-change). The result says how long it took, and each step.
 - [The decision](../decisions/005-join.md#a-quick-check-on-a-branch) has the reasons and the price.

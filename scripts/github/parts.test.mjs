@@ -198,6 +198,10 @@ test("the divided parts of two checks fit into the 20 jobs that GitHub gives at 
   const { behind, alone } = count(RUST, AGAIN, "Browser: test:host", "Browser: test:host, 10 times", "Browser: test:browser", PAGES, "Browser: test:browser, 10 times");
   assert.deepEqual([behind.length, alone.length], [7, 3]);
   assert.deepEqual(count("Browser: test:host").behind, ["host"]);
+  // Without so much of Rust more computers take the pages.
+  const pages = (...names) => count("Browser: test:panel", PAGES, ...names).alone.length;
+  assert.deepEqual([pages(), pages("Browser: test:host"), pages(RUST), pages(RUST, "Browser: test:host", "Browser: test:host, 10 times")], [5, 5, 5, 3]);
+  assert.deepEqual(count("Browser: test:panel").alone, ["pages"], "nothing in it can be divided");
 });
 
 test("every test belongs to exactly one share, in whatever order they come", () => {

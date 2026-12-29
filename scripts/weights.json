@@ -1,7 +1,8 @@
 {
  "steps": {
   "Browser: test:browser": 7600,
-  "Browser: test:browser, the guards": 2300,
+  "Browser: test:browser, the guards": 3600,
+  "Browser: test:browser, the guards on a phone": 1000,
   "Browser: test:host": 900
  },
  "programs": {

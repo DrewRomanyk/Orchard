@@ -579,9 +579,16 @@ test("a quick check has what is nearest and what guards it, and names all that i
   assert.deepEqual(names(page), ["Browser: test:browser", "Browser: test:browser, 3 times", "Browser: test:browser, the guards", "Browser: test:panel", "Format", "Repository", "Web", "Web: build the page"]);
   assert.match(page.steps["Browser: test:browser"], /test:browser tests\/browser\/home\.spec\.ts --reporter/);
   assert.match(page.steps["Browser: test:browser, the guards"], /tests\/browser\/decisions\.spec\.ts .*--project=desktop --reporter/);
-  assert.match(page.leftOut, /^ *On the screen of a phone: accepts, .*decisions/m);
+  assert.match(page.leftOut, /^ *On the screen of a phone: accepts, .*decisions.*waits/m);
   assert.match(page.leftOut, /^ *Page tests in \d+ files: .*settings/m);
   assert.match(page.leftOut, /^ *Tests against a real Host$/m);
+  // On 2026-12-29 a change of this one turned `main` red in these two, which nobody had played: no test has its name.
+  const shared = quick("web/src/talk/Composer.tsx"), [, left] = /^ *Page tests in \d+ files: (.*)$/m.exec(shared.leftOut);
+  for (const name of ["question-lead-refresh", "model-picker"]) {
+    assert(shared.steps["Browser: test:browser, the guards"].includes(` tests/browser/${name}.spec.ts `), name);
+    assert(!left.split(", ").includes(name), name);
+  }
+  assert(left.split(", ").includes("settings"), "it guards nothing, and says so");
   // Its button has other words now, and tests against a real Host tap it.
   const screen = join(root, "web/src/screens/NewProject.tsx"), before = readFileSync(screen, "utf8"), after = before.replace('children: "Add project"', 'children: "Add it"');
   assert.notEqual(after, before);
@@ -736,6 +743,11 @@ test("a quick check leaves out what finds no time, the guards before all else, a
     assert.match(began("Browser-test-browser-10-times"), /--test-list \S+ --repeat-each 10 --reporter/);
     assert.match(began("Rust-the-nearest"), / --until \d+ --always 0 --write /);
 
+    // Those about rights and the closed frame come before the others of the page that guard something, also behind them in the list.
+    const waits = at("browser/waits", 1, "another guard"), later = quick([], [], { lists: [waits, ...lists], times: { "quick.json": { pages: { ...took([1, 1, 1, 300 * workers, 1, 1, 1]), [key(waits)]: 400 * workers }, steps: { "Browser: test:panel": 1 } } } });
+    assert.equal(later.status, 0, later.said);
+    assert.match(later.said, /^ *NO TIME for 1 tests, which the whole check of next runs: web\/tests\/browser\/waits\.spec\.ts 1$/m);
+
     // What the change itself touched runs, however long it takes. Only its repeats find no time then.
     const large = quick([1, 600 * workers, 1, 1, 1, 1, 1]);
     assert.equal(large.status, 0, large.said);
@@ -823,8 +835,11 @@ test("a strict change has every guard of its area, without a limit of time but f
   assert.match(data.leftOut, /^ *Guards that take too long for each branch: build-on-others, let-a-bot-merge, open-as-an-artifact, what-is-told$/m);
   const page = comparedBy("\nfunction Act() {\n}\n", "linux", ["web/src/ui/parts.tsx"], "--quick", "HEAD", "--browser");
   assert.doesNotMatch(quick("web/src/ui/parts.tsx").said, /strict/);
-  assert.match(page.steps["Browser: test:browser, the guards"], /tests\/browser\/decisions\.spec\.ts (?!.*--project)/, "on the phone too");
-  assert.doesNotMatch(page.leftOut, /screen of a phone/);
+  assert.match(page.steps["Browser: test:browser, the guards"], /tests\/browser\/decisions\.spec\.ts .*tests\/browser\/waits\.spec\.ts --project=desktop /);
+  const onPhone = page.steps["Browser: test:browser, the guards on a phone"];
+  assert.match(onPhone, /tests\/browser\/decisions\.spec\.ts .*--project=phone /);
+  assert.doesNotMatch(onPhone, /waits/);
+  assert.match(page.leftOut, /^ *On the screen of a phone: (?!.*(accepts|decisions)).*waits/m, "those that are not about rights stay named");
   assert.match(page.steps["Browser: test:host"], / tests\/host\/proof\.spec\.ts tests\/host\/stranger\.spec\.ts /);
   assert(page.steps[rust].includes("journeys/what-is-told.rs"));
   const said = compared("linux", ["crates/store/src/home.rs"], "--quick", "HEAD", "--browser", "--strict", "start");

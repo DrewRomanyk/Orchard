@@ -29,14 +29,17 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 /**
  * Seconds of tests that one job takes, and how many jobs a kind may have. All pull requests share 20 jobs, and each spends a minute on
  * its tools. One check has at most 10 of these at once, so those of two checks fit. The short jobs beside them can still wait.
+ * The pages get 3 of them, and up to 5 if Rust and the tests with a real Host need fewer.
  */
-export const DIVIDED = { rust: { seconds: 1500, most: 5 }, pages: { seconds: 700, most: 3 }, host: { seconds: 1000, most: 2 } };
+export const DIVIDED = { rust: { seconds: 1500, most: 5 }, host: { seconds: 1000, most: 2 }, pages: { seconds: 700, most: 5 } }, AT_ONCE = 10;
 
 /** The parts that a plan of check.mjs needs, those behind the build by themselves. */
 export function partsOf({ steps }) {
-  const all = [...Map.groupBy(steps, one => one.kind)].flatMap(([kind, its]) => {
-    const { seconds, most } = DIVIDED[kind] ?? { seconds: Infinity, most: 1 };
-    const of = its.some(one => isDivided(one.name)) ? Math.min(most, Math.max(1, Math.ceil(its.reduce((sum, one) => sum + one.seconds, 0) / seconds))) : 1;
+  const kinds = Map.groupBy(steps, one => one.kind);
+  const partsFor = (kind, most) => (kinds.get(kind) ?? []).some(one => isDivided(one.name)) ? Math.min(most, Math.max(1, Math.ceil(kinds.get(kind).reduce((sum, one) => sum + one.seconds, 0) / DIVIDED[kind].seconds))) : 1;
+  const [rust, host] = ["rust", "host"].map(kind => kinds.has(kind) ? partsFor(kind, DIVIDED[kind].most) : 0), forPages = Math.min(DIVIDED.pages.most, AT_ONCE - rust - host);
+  const all = [...kinds].flatMap(([kind, its]) => {
+    const of = kind in DIVIDED ? partsFor(kind, kind === "pages" ? forPages : DIVIDED[kind].most) : 1;
     // The page alone is no reason for a build: whoever needs it builds it, see check.mjs.
     if (kind === "build" && its.every(one => one.name === "Web: build the page")) return [];
     return Array.from({ length: of }, (_, at) => ({ kind, at: at + 1, of }));
