@@ -689,6 +689,7 @@ impl Visitor {
             drafts: None,
             optional: None,
             rollouts: None,
+            changes: None,
         };
         let id = &task.summary.id;
         self.orchard.approve(&self.owner, id, approval).await
@@ -788,7 +789,7 @@ impl Visitor {
 
     async fn leave_out_the_rest(&self, task: &Task) -> Reply<()> {
         let id = &task.summary.id;
-        let rest = self.orchard.task(id).await?.rest;
+        let rest = self.orchard.task(id).await?.change.rest;
         let leave = LeaveOut {
             request_id: Self::tap(),
             rest: rest.expect("its first phase is accepted"),
@@ -800,7 +801,7 @@ impl Visitor {
     /// Opens the pull request as Orchard suggests it. Gives the ID of what it became.
     async fn send(&self, task: &Task) -> Reply<String> {
         let (desk, id) = (&self.orchard, &task.summary.id);
-        let shown = desk.pull_request(id, None).await?;
+        let shown = desk.pull_request(id, None, None).await?;
         let send = SendPullRequest {
             request_id: Self::tap(),
             sends: shown.sends,

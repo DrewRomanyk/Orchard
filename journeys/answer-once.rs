@@ -18,13 +18,14 @@ use orchard_core::{
     question::{Kind, Refused, State},
 };
 use orchard_store::{
-    Answered, Approve, Asked, Asking, AtWork, Attached, Begun, Call, CheckOn, CheckState,
-    CheckView, Choice, Decide, Ending, FileShown, Finds, Finished, GoesOn, Handed, HowToTry,
-    LeadShown, LeadStarted, LeadStatus, LeadView, LogKind, Loose, MOST_EVIDENCE, MOST_SHOWN,
-    MessageView, Moved, NewEvidence, NewPhase, NewProject, NewTask, Offered, Order, PauseShown,
-    PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published, Reach, Receipt,
-    Receiver, Refusal, Reported, RequestView, Role, RunView, Saving, SetAside, Shown, Steered,
-    Store, TalkShown, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker, Wrote, Yes,
+    Answered, Approve, Asked, Asking, AtWork, Attached, Begun, Call, ChangesShown, CheckOn,
+    CheckState, CheckView, Choice, Decide, Ending, FileShown, Finds, Finished, GoesOn, Handed,
+    HowToTry, LeadShown, LeadStarted, LeadStatus, LeadView, LogKind, Loose, MOST_EVIDENCE,
+    MOST_SHOWN, MessageView, Moved, NewEvidence, NewPhase, NewProject, NewTask, Offered, Order,
+    PauseShown, PhaseSummary, PhaseView, PluginRun, Process, Progress, ProjectCheck, Published,
+    Reach, Receipt, Receiver, Refusal, Reported, RequestView, Role, RunView, Saving, SetAside,
+    Shown, Steered, Store, TalkShown, Tap, Tapped, TaskView, Undoes, Verdict, Wording, Worker,
+    Wrote, Yes,
 };
 use sqlx::Result;
 
@@ -390,6 +391,7 @@ impl Team {
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         self.one.approve(tap, task, shown).await
     }
@@ -868,6 +870,7 @@ async fn an_answer_and_an_approval_at_once_leave_one_of_them() -> Result<()> {
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         let yes = [choice(&question, Some(0), "")];
         let answer = team.one.answer(tap(), &yes, ENDED);
@@ -1073,6 +1076,7 @@ async fn an_approval_stops_work_and_outdates_results_and_leaves_finished_phases(
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     let published = team.one.approve(named("p"), &team.task, shown).await?;
     assert_eq!(done(published).fenced, std::slice::from_ref(&reviewer));
@@ -2293,6 +2297,7 @@ async fn a_crash_during_a_tap_leaves_the_whole_change_or_none_of_it() -> Result<
                 drafts: None,
                 optional: &[],
                 rollouts: &[],
+                changes: ChangesShown::default(),
             };
             let request = format!("approve {task}");
             Ok(once(host.approve(named(&request), task, shown).await?))
@@ -5313,6 +5318,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         team.one.approve(tap(), &team.task, shown).await
     };
@@ -5358,6 +5364,7 @@ async fn an_approval_stops_and_outdates_only_what_was_on_screen() -> Result<()> 
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     done(team.one.approve(tap(), &team.task, again).await?);
     done(team.one.note_now(tap(), build, "Hm", 3, None).await?);

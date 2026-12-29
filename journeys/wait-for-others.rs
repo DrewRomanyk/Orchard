@@ -3190,8 +3190,8 @@ async fn taking_it_back_too_late_names_the_phase_that_works() -> Result<()> {
 async fn only_phases_that_read_and_wait_for_nobody_can_be_left_out() -> Result<()> {
     let desk = Desk::open().await?;
     let rest = async |task: &str| -> Result<_> {
-        let view = desk.store.task("home", task).await?.unwrap();
-        Ok(view.rest)
+        let mut view = desk.store.task("home", task).await?.unwrap();
+        Ok(view.lines.remove(0).rest)
     };
     let writes = desk.ready("Writes").await?;
     desk.accept(&writes, 0).await?;
@@ -3232,8 +3232,15 @@ async fn what_was_merged_without_its_last_phases_stays_without_them() -> Result<
     let older = async |desk: &Desk| -> Result<usize> {
         Ok(desk.store.projects("home").await?[0].older.len())
     };
-    let task_now =
-        async |desk: &Desk| -> Result<_> { Ok(desk.store.task("home", &task).await?.unwrap()) };
+    let task_now = async |desk: &Desk| -> Result<_> {
+        Ok(desk
+            .store
+            .task("home", &task)
+            .await?
+            .unwrap()
+            .lines
+            .remove(0))
+    };
     assert_eq!(older(&desk).await?, 1);
     let rest: Rest = task_now(&desk).await?.rest.unwrap();
     done(desk.store.leave_out(tap(), &task, &rest).await?);

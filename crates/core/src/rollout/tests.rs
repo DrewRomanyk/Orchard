@@ -2,6 +2,8 @@ use serde_json::Value as Json;
 
 use super::*;
 
+const BEGINS: &str = "```rollout";
+const ENDS: &str = "```";
 const BLOCK: &str = "flag: /home/kim/flags.json#menu\n\
     with: variant = new\n\
     needs: this change\n\

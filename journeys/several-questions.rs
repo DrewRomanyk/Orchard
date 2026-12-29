@@ -13,9 +13,9 @@ use orchard_core::{
     question::{Kind, Refused, State},
 };
 use orchard_store::{
-    Answered, Approve, Asked, Asking, Asks, Choice, GoesOn, LeadStarted, Moved, PauseShown,
-    Progress, Receiver, Refusal, RequestView, Running, Saving, Store, Tapped, Undoes, Wording,
-    Worker,
+    Answered, Approve, Asked, Asking, Asks, ChangesShown, Choice, GoesOn, LeadStarted, Moved,
+    PauseShown, Progress, Receiver, Refusal, RequestView, Running, Saving, Store, Tapped, Undoes,
+    Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -495,6 +495,7 @@ async fn a_new_design_closes_what_is_open_and_keeps_what_was_answered() -> Resul
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     // Every question that this closes was on screen.
     let some = [(team.ids[1].clone(), 1)];

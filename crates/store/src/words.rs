@@ -30,13 +30,15 @@ pub struct Report<'a> {
     pub first: bool,
 }
 
-/// The accepted result of a whole task, with the commit that has to be merged. If it was sent, it
+/// The accepted result of a whole change of a task, with the commit that has to be merged. If it was sent, it
 /// comes once more with the commit that was made for that.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcceptedCommit {
     pub task: String,
     pub result: String,
     pub commit: String,
+    /// The design does not have this change any more, so nobody waits for its merge.
+    pub is_out: bool,
     /// The pull request that GitHub names it for, if it is the one that a merge there made.
     pub merged_by: Option<i64>,
 }
@@ -174,7 +176,7 @@ impl Store {
         let (mut others, mut again) = (Vec::new(), Vec::new());
         for report in reports {
             let known = board.find(report.task);
-            let known = known.filter(|known| known.result() == Some(report.result));
+            let known = known.filter(|known| known.results().any(|one| one == report.result));
             let (Some(known), [(Point::Merged, reached)]) = (known, report.points) else {
                 others.push(report);
                 continue;
@@ -222,15 +224,15 @@ impl Store {
         space: &str,
         project: &str,
     ) -> Result<Vec<AcceptedCommit>> {
-        let rows: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
-            "WITH accepted AS (SELECT space, task, result AS id, files, turn
+        let rows: Vec<(String, String, String, bool, Option<i64>)> = sqlx::query_as(
+            "WITH accepted AS (SELECT space, task, result AS id, files, turn, is_out
                 FROM task_results a WHERE space=? AND project=? AND NOT EXISTS (
                     SELECT 1 FROM reviews v WHERE v.space=a.space AND v.task=a.task))
-            SELECT task, id, files, number FROM (
-                SELECT task, id, files, NULL AS number, turn FROM accepted
-                UNION SELECT a.task, a.id, s.commit_id, NULL, a.turn FROM accepted a
+            SELECT task, id, files, is_out, number FROM (
+                SELECT task, id, files, is_out, NULL AS number, turn FROM accepted
+                UNION SELECT a.task, a.id, s.commit_id, is_out, NULL, a.turn FROM accepted a
                     JOIN sendings s ON s.space=a.space AND s.result=a.id
-                UNION SELECT a.task, a.id, s.merged_as, s.number, a.turn FROM accepted a
+                UNION SELECT a.task, a.id, s.merged_as, is_out, s.number, a.turn FROM accepted a
                     JOIN sendings s ON s.space=a.space AND s.result=a.id
                     WHERE s.merged_as IS NOT NULL)
             ORDER BY turn",
@@ -241,10 +243,11 @@ impl Store {
         .await?;
         let rows = rows
             .into_iter()
-            .map(|(task, result, commit, merged_by)| AcceptedCommit {
+            .map(|(task, result, commit, is_out, merged_by)| AcceptedCommit {
                 task,
                 result,
                 commit,
+                is_out,
                 merged_by,
             });
         Ok(rows.collect())
@@ -359,21 +362,28 @@ impl Store {
         let Some(known) = board.find(task) else {
             return Ok(Ok(Refusal::Missing.into()));
         };
-        let words = known.words();
-        let newest = words.iter().map(|word| word.at).max().unwrap_or(0);
-        let now = known.task(&words);
-        if (now.result, now.flag, newest) != (says.result, says.flag, says.newest) {
+        let words = board.words();
+        let mut now = board.look(&words).find(task).expect("it is on this board");
+        let newest = now.words.iter().map(|word| word.at).max().unwrap_or(0);
+        let flag = now.flag;
+        if !now.also.is_empty() && says.point == Point::Merged {
+            // Each of several changes is merged for itself, so this is about one of them.
+            now.result = known.results().find(|one| Some(*one) == says.result);
+            (now.also, now.flag) = (&[], None);
+        }
+        if (now.result, flag, newest) != (says.result, says.flag, says.newest) {
             return Ok(Ok(Refusal::Outdated.into()));
         }
         let sets = match now.owner_says(says.point, says.reached) {
             Ok(tap) => tap.sets,
             Err(why) => return Ok(Err(why)),
         };
-        let result = now
-            .result
-            .expect("the owner speaks about an accepted result");
+        let about: Vec<_> = sets
+            .iter()
+            .flat_map(|point| now.about(*point).into_iter().map(|result| (*point, result)))
+            .collect();
         let at = tick(&mut tx).await?;
-        for point in sets {
+        for (point, result) in about {
             let word = Word {
                 source: Source::Owner,
                 point,

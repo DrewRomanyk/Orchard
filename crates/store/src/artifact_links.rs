@@ -825,7 +825,7 @@ async fn holds_back(
 ///
 /// While the turn of the phase is `away`, its news can stand at another one, with the worker there, which
 /// can give it back, or nowhere if the owner went on without the rest. All of it can come to this phase,
-/// but not what a link has for a later one.
+/// but not what a link has for a later one, or for another change.
 async fn has_news(tx: &mut SqliteConnection, space: &str, phase: &str, away: bool) -> Result<bool> {
     let (news, in_a_row): (bool, i64) = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM link_news n JOIN link_phases l USING(space,link)
@@ -833,7 +833,8 @@ async fn has_news(tx: &mut SqliteConnection, space: &str, phase: &str, away: boo
                 OR ?3 AND EXISTS (SELECT 1 FROM artifact_links k
                     JOIN phases a ON a.space=k.space AND a.task=k.task AND a.id=?2
                     LEFT JOIN phases b ON b.space=k.space AND b.id=k.phase
-                    WHERE k.space=?1 AND k.id=l.link AND coalesce(b.position<=a.position,1)))
+                    WHERE k.space=?1 AND k.id=l.link
+                    AND coalesce(b.position<=a.position AND coalesce(b.line=a.line,1),1)))
             AND (n.state='waiting' OR ?3 AND n.state='given' OR n.state='held'
                 AND n.seq IN (SELECT seq FROM chosen_news WHERE space=?1))),
         (SELECT count(*) FROM workers w WHERE w.space=?1 AND w.phase=?2 AND w.generation>

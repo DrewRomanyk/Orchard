@@ -183,15 +183,25 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_task_number ON tasks (space, project, numb
 
 -- The changes of a task, each with a pull request of its own. `number` counts them from 1, in the order in
 -- which they are built. `id` stays for good.
+--
+-- `name` and `title` are what the approved design calls it, and both are NULL as long as no design named
+-- changes. `stands_on` is another line of the task that has to be merged first. `out_by` is the approval
+-- whose design left it out: nobody works on it then, and what is open for it outside stays open.
 CREATE TABLE IF NOT EXISTS lines (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
     task TEXT NOT NULL,
     number INTEGER NOT NULL CHECK (number > 0),
+    name TEXT,
+    title TEXT,
+    stands_on TEXT,
+    out_by INTEGER,
     PRIMARY KEY (space, id),
     UNIQUE (space, task, number),
     FOREIGN KEY (space, task) REFERENCES tasks (space, id)
 ) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_name ON lines (space, task, name);
 
 -- A phase is one of a task, or a project's Lead, which has no task, or a thread, which has no
 -- project either. `is_for` in the store reads which. When earlier work is reopened, `redo_after` is
@@ -206,6 +216,8 @@ CREATE TABLE IF NOT EXISTS lines (
 -- to the brief, and all others with the one to a design.
 -- `line` is the change of the task that the step builds. One that designs has none, because the design
 -- names the changes. What comes before or after a step in its work is only what has the same `line`.
+-- `position` is the order of all steps of the task, and an approval can lay it anew. `place` is the place
+-- of the step in the workflow, which the same step of each line has, and NULL where that is `position`.
 CREATE TABLE IF NOT EXISTS phases (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -225,6 +237,7 @@ CREATE TABLE IF NOT EXISTS phases (
     designs INTEGER NOT NULL DEFAULT 0
         CHECK (designs = 0 OR (designs = 1 AND read_only = 1 AND part_of IS NOT NULL)),
     line TEXT,
+    place INTEGER CHECK (place > 0),
     PRIMARY KEY (space, id),
     UNIQUE (space, task, position),
     FOREIGN KEY (space, project) REFERENCES projects (space, id),
@@ -286,10 +299,16 @@ CREATE TABLE IF NOT EXISTS reviews (
 -- its task that the agent of the same phase of the workflow does.
 CREATE VIEW IF NOT EXISTS one_agent AS
 SELECT space, id AS phase, id AS step FROM phases
-UNION ALL
+UNION
 SELECT a.space, a.id, b.id FROM phases a
 JOIN phases b ON b.space = a.space AND b.task = a.task AND b.part_of = a.part_of AND b.id <> a.id
-WHERE a.shares_agent = 1 AND b.shares_agent = 1;
+WHERE a.shares_agent = 1 AND b.shares_agent = 1
+UNION
+-- Whoever built one change builds the next. What reads a change begins without what another reader knew.
+SELECT a.space, a.id, b.id FROM phases a
+JOIN phases b ON b.space = a.space AND b.task = a.task AND b.line <> a.line
+    AND coalesce(b.place, b.position) = coalesce(a.place, a.position)
+WHERE a.read_only = 0 AND a.review = 0;
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_lead ON phases (space, project) WHERE task IS NULL;
 
@@ -424,7 +443,7 @@ CREATE TABLE IF NOT EXISTS optional_choices (
 ) STRICT;
 
 -- The steps that are off now, because the owner did not switch on the step itself or its phase.
-CREATE VIEW IF NOT EXISTS steps_off AS
+CREATE VIEW IF NOT EXISTS parts_off AS
 SELECT p.space, p.task, p.id AS phase
 FROM phases p
 WHERE EXISTS (SELECT 1 FROM optional_parts o WHERE o.space = p.space AND o.task = p.task
@@ -433,6 +452,14 @@ WHERE EXISTS (SELECT 1 FROM optional_parts o WHERE o.space = p.space AND o.task 
         WHERE c.space = o.space AND c.task = o.task AND c.part = o.part AND c.name = o.name
         AND c.is_on = 1 AND c.publication = (SELECT max(b.number) FROM publications b
             WHERE b.space = o.space AND b.task = o.task)));
+
+-- Every step on which nobody works now: those, and all of a change that the design left out.
+CREATE VIEW IF NOT EXISTS steps_off AS
+SELECT space, task, phase FROM parts_off
+UNION
+SELECT p.space, p.task, p.id FROM lines l
+JOIN phases p ON p.space = l.space AND p.task = l.task AND p.line = l.id
+WHERE l.out_by IS NOT NULL;
 
 -- A phase has one worker. A fenced worker keeps its place until someone replaces it. `automatic`
 -- means that Orchard started it by itself, without a tap of the owner. A Lead at work loses that once the
@@ -461,7 +488,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_worker ON workers (space, phase) WHERE sta
 CREATE TRIGGER IF NOT EXISTS nobody_works_on_what_is_off BEFORE INSERT ON workers
 WHEN EXISTS (SELECT 1 FROM steps_off o WHERE o.space = new.space AND o.phase = new.phase)
 BEGIN
-    SELECT RAISE(ABORT, 'the owner did not switch on this optional step');
+    SELECT RAISE(ABORT, 'the owner did not switch on this step, or their design left its change out');
+END;
+
+-- One agent builds the changes of a task after each other, and never two at once.
+CREATE TRIGGER IF NOT EXISTS one_change_at_a_time BEFORE INSERT ON workers
+WHEN new.state = 'active' AND EXISTS (SELECT 1 FROM phases p
+    JOIN phases o ON o.space = p.space AND o.task = p.task AND o.line <> p.line
+    JOIN workers w ON w.space = o.space AND w.phase = o.id AND w.state = 'active'
+    WHERE p.space = new.space AND p.id = new.phase)
+BEGIN
+    SELECT RAISE(ABORT, 'an agent works on another change of this task');
 END;
 
 -- Nor does anybody build before the owner approved a design, or design before they accepted the brief
@@ -1701,16 +1738,19 @@ WHERE o.taken_back IS NULL AND o.publication = (SELECT max(b.number) FROM public
     WHERE b.space = o.space AND b.task = o.task);
 
 -- The accepted result of each whole change of a task: the one of its last phase that is on and was not left
--- out. Never one of a phase that designs, because that is no work anybody could merge.
+-- out. Never one of a phase that designs, because that is no work anybody could merge. `is_out` is 1 for a
+-- change that the design does not have any more. Somebody can still merge that one, but nothing is sent.
 CREATE VIEW IF NOT EXISTS task_results AS
-SELECT p.space, p.project, p.task, p.line, r.id AS result, r.files, r.rowid AS turn
+SELECT p.space, p.project, p.task, p.line, r.id AS result, r.files, r.rowid AS turn,
+    EXISTS (SELECT 1 FROM lines n WHERE n.space = p.space AND n.id = p.line
+        AND n.out_by IS NOT NULL) AS is_out
 FROM phases p JOIN results r ON r.space = p.space AND r.phase = p.id
     AND r.decision = 'accepted' AND r.superseded = 0
 WHERE p.task IS NOT NULL AND p.designs = 0 AND (EXISTS (SELECT 1 FROM left_out_now o
         WHERE o.space = p.space AND o.result = r.id)
     OR NOT EXISTS (SELECT 1 FROM phases l
         WHERE l.space = p.space AND l.task = p.task AND l.line = p.line AND l.position > p.position
-        AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = l.space AND x.phase = l.id)));
+        AND NOT EXISTS (SELECT 1 FROM parts_off x WHERE x.space = l.space AND x.phase = l.id)));
 
 -- A newer commit of the base branch came into the work on a phase, as the save of this number. From
 -- that save on the work counts as begun at `start`. `into_work` is the commit it was joined with, and
@@ -1738,7 +1778,8 @@ CREATE TABLE IF NOT EXISTS joined (
 -- `files` are the latest save that counts, and `started_from` is where the work that counts began.
 -- `task_began` is where the first work on the whole change began, whether it still counts or not.
 CREATE VIEW IF NOT EXISTS phase_facts AS
-SELECT p.space, p.id AS phase, p.project, p.task, p.line, p.position, p.redo_after,
+SELECT p.space, p.id AS phase, p.project, p.task, p.line, p.position,
+    coalesce(p.place, p.position) AS place, p.redo_after,
     NOT EXISTS (SELECT 1 FROM phases e WHERE e.space = p.space AND e.task = p.task
         AND e.position < p.position AND e.line IS p.line
         AND NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = e.space AND x.phase = e.id))
@@ -1789,18 +1830,24 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.line, p.position, p.redo_aft
     -- The wait that its newest worker began: whether it goes on, or is over.
     (SELECT iif(n.ended IS NULL, 'goes_on', 'over') FROM news_waits n WHERE n.space = p.space
         AND n.phase = p.id AND n.generation = (SELECT max(w.generation) FROM workers w
-            WHERE w.space = p.space AND w.phase = p.id)) AS news_wait
+            WHERE w.space = p.space AND w.phase = p.id)) AS news_wait,
+    (SELECT l.stands_on FROM lines l WHERE l.space = p.space AND l.id = p.line) AS stands_on,
+    EXISTS (SELECT 1 FROM phases o JOIN workers w ON w.space = o.space AND w.phase = o.id
+        AND w.state = 'active' WHERE o.space = p.space AND o.task = p.task AND o.line <> p.line)
+        AS elsewhere
 FROM phases p
 WHERE NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = p.space AND x.phase = p.id);
 
 -- Which phase gets the news of a link: its own as long as that is not over, and otherwise the first
--- one that is not. NULL after the last one, and then the owner gets it.
+-- one of its change that is not. NULL after the last one, and then the owner gets it, because the agent
+-- of another change is about something else.
 CREATE VIEW IF NOT EXISTS link_phases AS
 SELECT l.space, l.id AS link, l.task, l.artifact, coalesce(
     (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.phase = l.phase
         AND f.accepted = 0 AND f.left_out = 0),
     (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.task = l.task
-        AND f.accepted = 0 AND f.left_out = 0 ORDER BY f.position LIMIT 1)) AS phase
+        AND f.accepted = 0 AND f.left_out = 0 AND coalesce(f.line = (SELECT p.line FROM phases p
+            WHERE p.space = l.space AND p.id = l.phase), 1) ORDER BY f.position LIMIT 1)) AS phase
 FROM artifact_links l WHERE l.ended IS NULL;
 
 -- Every check that counts for a phase's current save, with its state there. One that did not run
@@ -3025,8 +3072,8 @@ CREATE TRIGGER IF NOT EXISTS after_limits_update AFTER UPDATE ON after_limits BE
 END;
 
 -- Each run that Orchard started after another one of the same phase, because the yes `number` still
--- covered that. The run before it is the one with the generation before. `n` says which try of that yes
--- it is, or is NULL if it is none. `failed` has the checks that failed then, as [name, attempt, output],
+-- covered that. The run before it is the one with the generation before. `n` counts the tries of that yes
+-- over all changes of the task, though each change has as many as the yes says, or is NULL if it is none. `failed` has the checks that failed then, as [name, attempt, output],
 -- because another run of a check takes its output away. Nothing changes a row later.
 CREATE TABLE IF NOT EXISTS went_on (
     space TEXT NOT NULL,

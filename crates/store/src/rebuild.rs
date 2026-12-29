@@ -1,5 +1,5 @@
-//! Making a table anew, for a change that `ALTER TABLE` cannot do. Everything here is part of the
-//! upgrade's own transaction, so it happened as a whole or not at all.
+//! Making a table anew, for a change that `ALTER TABLE` cannot do, and filling one that is new.
+//! Everything here is part of the upgrade's own transaction, so it happened as a whole or not at all.
 
 use std::collections::BTreeSet;
 
@@ -180,6 +180,15 @@ fn table(name: &str) -> &'static str {
     let from = &all[start.expect("schema.sql makes it")..];
     let end = from.find(") STRICT;").expect("every table is strict");
     &from[..end + ") STRICT;".len()]
+}
+
+/// Gives each task from before there were lines the one that it always had. What was built and sent for it
+/// already names that one.
+pub(crate) async fn lines(tx: &mut SqliteConnection) -> Result<()> {
+    let sql = "INSERT INTO lines(space,id,task,number) SELECT space, id||'-1', id, 1 FROM tasks
+        WHERE NOT EXISTS (SELECT 1 FROM lines l WHERE l.space=tasks.space AND l.task=tasks.id)";
+    sqlx::query(sql).execute(tx).await?;
+    Ok(())
 }
 
 /// Dies here if `ORCHARD_DIE_AT` names this step, the way a power cut would. Only debug builds have

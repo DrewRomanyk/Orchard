@@ -8,9 +8,13 @@ mod desk;
 use std::collections::BTreeMap;
 
 use desk::*;
-use orchard_core::phase::Status;
+use orchard_core::{
+    phase::{Blocker, Status},
+    point::Stage,
+};
 use orchard_store::{
-    NewSending, Order, Refusal, SendingState, Stood, Store, Tapped, There, Undoes,
+    Approve, ByItself, ChangeShown, ChangesShown, Handed, LineView, NewSending, Order, Refusal,
+    SendingState, StartsShown, Stood, Store, Tapped, There, Undoes,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -43,7 +47,7 @@ fn sending(result: &str, files: &str) -> NewSending {
     }
 }
 
-/// The number before knew only tasks. This makes such data out of what a store of today wrote, with the
+/// The numbers before knew only tasks. This makes such data out of what a store of today wrote, with the
 /// indexes, views and triggers that knew nothing of a change. Another build can have left some of it: then
 /// only these tables have no `line`, the others say nothing in it, and the changes themselves are gone or not.
 async fn without_lines(desk: &Desk, missing: &[&str], no_changes: bool) -> Result<()> {
@@ -70,9 +74,10 @@ async fn without_lines(desk: &Desk, missing: &[&str], no_changes: bool) -> Resul
         DROP TRIGGER a_wish_is_for_one_change; DROP TRIGGER a_step_stays_with_its_change;
         DROP TRIGGER a_pull_request_stays_with_its_change; DROP TRIGGER a_wish_stays_with_its_change;
         DROP TRIGGER a_change_stays_with_its_task; DROP TRIGGER a_change_goes_with_its_task;
-        DROP INDEX sendings_by_task; {} {gone} PRAGMA user_version = {};",
+        DROP INDEX sendings_by_task; DROP TRIGGER one_change_at_a_time; {} DROP VIEW parts_off;
+        ALTER TABLE phases DROP COLUMN place; {gone} PRAGMA user_version = {};",
         include_str!("one-change-each.sql"),
-        orchard_store::VERSION - 1
+        orchard_store::VERSION - 2
     ))
     .execute(&mut one)
     .await?;
@@ -84,8 +89,14 @@ async fn shows(store: &Store, tasks: &[&String]) -> Result<Vec<String>> {
     let mut all = vec![];
     for task in tasks {
         all.push(format!("{:?}", store.task("home", task).await?.unwrap()));
-        all.push(format!("{:?}", store.wish("home", task).await?));
-        all.push(format!("{:?}", store.no_to_wish("home", task).await?));
+        all.push(format!(
+            "{:?}",
+            store.wish("home", &format!("{task}-1")).await?
+        ));
+        all.push(format!(
+            "{:?}",
+            store.no_to_wish("home", &format!("{task}-1")).await?
+        ));
     }
     all.push(format!("{:?}", store.plans("home").await?));
     all.push(format!("{:?}", store.to_create("home").await?));
@@ -260,13 +271,59 @@ async fn nothing_that_becomes_of_one_change_touches_another() -> Result<()> {
 
     // The owner goes on without the rest of the first one.
     desk.accept(&task, 0).await?;
-    let rest = desk.store.task("home", &task).await?.unwrap().rest.unwrap();
+    let rest = desk
+        .store
+        .task("home", &task)
+        .await?
+        .unwrap()
+        .lines
+        .remove(0)
+        .rest
+        .unwrap();
     assert_eq!(rest.phases.len(), 2);
     done(desk.store.leave_out(tap(), &task, &rest).await?);
     let status = desk.phases(&task).await?;
     let status: Vec<_> = status.iter().map(|phase| phase.1).collect();
     let (done, out) = (Status::Done, Status::LeftOut);
     assert_eq!(status, [done, out, out, done, done, done]);
+    Ok(())
+}
+
+/// The owner goes on without the rest of one change. That says nothing about the next one, and opening that
+/// one again does not bring this rest back.
+#[tokio::test]
+async fn going_on_without_the_rest_of_one_change_leaves_the_task_open() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Alarms").await?;
+    sqlx::query("UPDATE phases SET read_only=1 WHERE position>1")
+        .execute(&desk.raw)
+        .await?;
+    desk.another_change(&task).await?;
+    desk.accept(&task, 0).await?;
+    let view = desk.store.task("home", &task).await?.unwrap();
+    let rest = view.lines[0].rest.clone().unwrap();
+    assert_eq!(rest.phases.len(), 2, "of its own change");
+    done(desk.store.leave_out(tap(), &task, &rest).await?);
+    assert_eq!(desk.plan(&task).await?.stage, Stage::Open);
+    let second = desk.accept(&task, 3).await?;
+    let undoes = Undoes {
+        publication: 1,
+        ..Undoes::default()
+    };
+    done(desk.store.reopen(tap(), &second, undoes, "Again").await?);
+    let left = "SELECT count(*) FROM left_out_now WHERE line=?1||'-1'";
+    let left: i64 = sqlx::query_scalar(left)
+        .bind(&task)
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(left, 1);
+    assert_eq!(desk.plan(&task).await?.stage, Stage::Open);
+    // Nothing of the second one was left out, so it ends with its own last step.
+    for position in 3..6 {
+        assert_eq!(desk.plan(&task).await?.stage, Stage::Open);
+        desk.accept(&task, position).await?;
+    }
+    assert_eq!(desk.plan(&task).await?.stage, Stage::OnItsWay);
     Ok(())
 }
 
@@ -353,5 +410,407 @@ async fn no_step_and_no_pull_request_is_of_a_change_of_another_task() -> Result<
         let refused = sqlx::query(&sql).execute(&desk.raw).await.unwrap_err();
         assert!(refused.to_string().contains("change"), "{refused}: {sql}");
     }
+    Ok(())
+}
+
+/// A design that names these changes, each with the one that it stands on.
+fn design(changes: &[(&str, &str)]) -> String {
+    let block = |(name, on): &(&str, &str)| {
+        format!("```change\nname: {name}\ntitle: The {name}\nstands on: {on}\n```\n")
+    };
+    format!(
+        "# Alarms\n\n{}",
+        changes.iter().map(block).collect::<String>()
+    )
+}
+
+/// What the owner saw beside a tap on an approval.
+#[derive(Default)]
+struct Seen {
+    revision: i64,
+    named: Vec<ChangeShown>,
+    out: Vec<String>,
+    left_out: Vec<String>,
+}
+
+/// Another version of the design, as the page shows it.
+async fn writes(desk: &Desk, task: &str, text: &str) -> Result<Seen> {
+    let view = desk.store.task("home", task).await?.unwrap();
+    let newest = view.revisions.iter().map(|one| one.number).max().unwrap();
+    let revision = done(desk.store.revise(tap(), task, text, newest).await?);
+    let left_out = view.lines.iter().filter(|line| !line.is_merged);
+    let left_out = left_out.filter_map(|line| line.left_out.as_ref().map(|one| one.id.clone()));
+    let seen = Seen {
+        revision,
+        left_out: left_out.collect(),
+        ..Seen::default()
+    };
+    Ok(
+        match desk.store.changes_named("home", task, revision).await? {
+            Ok(now) => Seen {
+                named: (now.changes.iter().map(|one| one.name.clone()))
+                    .zip(now.lines)
+                    .collect(),
+                out: now.out,
+                ..seen
+            },
+            Err(_) => seen,
+        },
+    )
+}
+
+/// The owner approves what they saw, and lets these phases start by themselves with it.
+async fn approve(
+    desk: &Desk,
+    task: &str,
+    seen: &Seen,
+    starts: Option<ByItself<'_>>,
+) -> Result<Tapped<()>> {
+    let view = desk.store.task("home", task).await?.unwrap();
+    let shown = Approve {
+        revision: seen.revision,
+        newest: seen.revision,
+        publication: view.summary.publication.map_or(0, |one| one.number),
+        plan: desk.plan(task).await?.version,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        starts,
+        drafts: None,
+        optional: &[],
+        rollouts: &[],
+        changes: ChangesShown {
+            named: &seen.named,
+            out: &seen.out,
+            left_out: &seen.left_out,
+        },
+    };
+    let tapped = desk.store.approve(tap(), task, shown).await?;
+    Ok(match tapped {
+        Tapped::Done(_) => Tapped::Done(()),
+        Tapped::Repeat(_) => panic!("each tap is a new one"),
+        Tapped::Refused(why) => Tapped::Refused(why),
+    })
+}
+
+fn why<T>(tapped: Tapped<T>) -> Option<Refusal> {
+    match tapped {
+        Tapped::Refused(why) => Some(why),
+        _ => None,
+    }
+}
+
+async fn approved(desk: &Desk, task: &str, changes: &[(&str, &str)]) -> Result<()> {
+    let seen = writes(desk, task, &design(changes)).await?;
+    done(approve(desk, task, &seen, None).await?);
+    Ok(())
+}
+
+async fn lines(desk: &Desk, task: &str) -> Result<Vec<LineView>> {
+    Ok(desk.store.task("home", task).await?.unwrap().lines)
+}
+
+/// Each change by its name, with whatever became of it.
+async fn told(desk: &Desk, task: &str) -> Result<Vec<String>> {
+    let lines = lines(desk, task).await?;
+    Ok((lines.iter())
+        .map(|line| {
+            let name = line.name.as_deref().unwrap_or("nameless");
+            let is = [(line.is_merged, " merged"), (line.is_out, " out")];
+            is.iter().filter(|(is, _)| *is).fold(
+                format!("{} {name}", line.id.rsplit('-').next().unwrap()),
+                |all, (_, word)| all + word,
+            )
+        })
+        .collect())
+}
+
+/// The place of the first step of this change among all steps that the task shows.
+async fn first_of(desk: &Desk, task: &str, name: &str) -> Result<usize> {
+    let phases = desk.phases(task).await?;
+    let first: String = sqlx::query_scalar(
+        "SELECT p.id FROM phases p JOIN lines l ON l.space=p.space AND l.id=p.line
+        WHERE p.task=? AND l.name=? ORDER BY p.position LIMIT 1",
+    )
+    .bind(task)
+    .bind(name)
+    .fetch_one(&desk.raw)
+    .await?;
+    Ok(phases.iter().position(|phase| phase.0 == first).unwrap())
+}
+
+/// Builds all of this change, and the owner accepts it. Gives its result.
+async fn builds(desk: &Desk, task: &str, name: &str) -> Result<String> {
+    let first = first_of(desk, task, name).await?;
+    let mut last = String::new();
+    for at in first..first + 3 {
+        let handed = done(desk.start(task, at).await?);
+        last = accepts(desk, task, &handed).await?;
+    }
+    Ok(last)
+}
+
+async fn accepts(desk: &Desk, task: &str, handed: &Handed) -> Result<String> {
+    desk.store.lease(&handed.worker, order().policy).await?;
+    let result = desk.propose(handed).await?;
+    let view = desk.store.task("home", task).await?.unwrap();
+    let decide = orchard_store::Decide {
+        result: &result,
+        commit: "base",
+        publication: view.summary.publication.unwrap().number,
+        checks: &[],
+        verdict: orchard_store::Verdict::Accept {
+            despite_checks: false,
+        },
+        note: "",
+    };
+    done(desk.store.decide(tap(), decide).await?);
+    Ok(result)
+}
+
+const THREE: [(&str, &str); 3] = [("data", "nothing"), ("page", "data"), ("watch", "nothing")];
+
+#[tokio::test]
+async fn approving_a_design_approves_exactly_the_changes_that_the_owner_saw() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    let seen = writes(&desk, &task, &design(&THREE)).await?;
+    let own = format!("{task}-1");
+    let names = [("data", Some(own.clone())), ("page", None), ("watch", None)];
+    let names = names.map(|(name, line)| (name.to_owned(), line));
+    assert_eq!(seen.named, names, "what the task was so far goes on");
+
+    // A page that shows no list, another one or another order approves nothing.
+    let wrong = [vec![], names[..2].to_vec(), {
+        let mut other = names.to_vec();
+        other.swap(1, 2);
+        other
+    }];
+    for named in wrong {
+        let other = Seen {
+            revision: seen.revision,
+            named,
+            ..Seen::default()
+        };
+        let refused = approve(&desk, &task, &other, None).await?;
+        assert_eq!(why(refused), Some(Refusal::Outdated));
+    }
+    let broken = writes(&desk, &task, &design(&[("page", "data")])).await?;
+    let refused = why(approve(&desk, &task, &broken, None).await?);
+    assert!(matches!(refused, Some(Refusal::Changes(_))), "{refused:?}");
+    assert_eq!(told(&desk, &task).await?, ["1 nameless"]);
+    assert_eq!(desk.phases(&task).await?.len(), 3);
+
+    let seen = writes(&desk, &task, &design(&THREE)).await?;
+    done(approve(&desk, &task, &seen, None).await?);
+    assert_eq!(told(&desk, &task).await?, ["1 data", "2 page", "3 watch"]);
+    let now = lines(&desk, &task).await?;
+    assert_eq!(now[0].title.as_deref(), Some("The data"));
+    assert_eq!(now[1].stands_on.as_ref(), Some(&own));
+    assert_eq!(now[2].stands_on, None);
+    let steps: Vec<(String, i64, i64)> = sqlx::query_as(
+        "SELECT line||' '||name, position, place FROM phases WHERE task=? ORDER BY position",
+    )
+    .bind(&task)
+    .fetch_all(&desk.raw)
+    .await?;
+    assert_eq!(steps.len(), 9);
+    for (at, (name, position, place)) in steps.iter().enumerate() {
+        let of = format!("{task}-{} {}", at / 3 + 1, PHASES[at % 3]);
+        let has = (at as i64 + 1, at as i64 % 3 + 1);
+        assert_eq!((name, (*position, *place)), (&of, has));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_agent_works_on_one_change_after_the_other() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    approved(&desk, &task, &THREE).await?;
+    let blocked = |by| Some(Refusal::PhaseBlocked(by));
+    let first = done(desk.start(&task, 0).await?);
+    assert_eq!(
+        why(desk.start(&task, 3).await?),
+        blocked(Blocker::ChangeBelow)
+    );
+    assert_eq!(
+        why(desk.start(&task, 6).await?),
+        blocked(Blocker::OtherChange)
+    );
+    // Nor does the data take it, whoever asks.
+    let watch = desk.phases(&task).await?[6].0.clone();
+    let raw = "INSERT INTO workers SELECT * FROM workers WHERE phase=?";
+    let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('workers')")
+        .fetch_all(&desk.raw)
+        .await?;
+    let taken: Vec<_> = (columns.iter())
+        .map(|name| match name.as_str() {
+            "phase" => format!("'{watch}'"),
+            "id" => "'other'".into(),
+            _ => format!("\"{name}\""),
+        })
+        .collect();
+    let raw = raw.replace("SELECT *", &format!("SELECT {}", taken.join(",")));
+    let raw = raw.replace(
+        "INTO workers",
+        &format!("INTO workers({})", columns.join(",")),
+    );
+    let step = desk.phases(&task).await?.remove(0).0;
+    let raw = sqlx::query(&raw).bind(&step);
+    let refused = raw.execute(&desk.raw).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("another change of this task"),
+        "{refused}"
+    );
+
+    // A result that waits for the owner holds up no other change, but only a merge lets one stand on it.
+    let result = desk.propose(&first).await?;
+    assert_eq!(
+        why(desk.start(&task, 3).await?),
+        blocked(Blocker::ChangeBelow)
+    );
+    let other = done(desk.start(&task, 6).await?);
+    accepts(&desk, &task, &other).await?;
+    done(desk.decide(&desk.store, tap(), &result).await?);
+    let mut last = result;
+    for at in 1..3 {
+        last = desk.accept(&task, at).await?;
+    }
+    assert_eq!(
+        why(desk.start(&task, 3).await?),
+        blocked(Blocker::ChangeBelow)
+    );
+    desk.store.report(repository(&task, &last, true)).await?;
+    assert_eq!(
+        told(&desk, &task).await?,
+        ["1 data merged", "2 page", "3 watch"]
+    );
+    let page = done(desk.start(&task, 3).await?);
+    // Whatever is said about the one below, work that began goes on.
+    desk.store.report(repository(&task, &last, false)).await?;
+    assert_eq!(desk.phases(&task).await?[3].1, Status::Working);
+    accepts(&desk, &task, &page).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_version_takes_a_change_out_and_brings_it_back_with_its_work() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    approved(&desk, &task, &THREE).await?;
+    let data = builds(&desk, &task, "data").await?;
+    desk.store.report(repository(&task, &data, true)).await?;
+    let watch = first_of(&desk, &task, "watch").await?;
+    let kept = accepts(&desk, &task, &done(desk.start(&task, watch).await?)).await?;
+
+    // Several changes are there, so nobody could say which of them a design without names is about.
+    let none = writes(&desk, &task, "# Alarms, all of them").await?;
+    let refused = why(approve(&desk, &task, &none, None).await?);
+    assert!(matches!(refused, Some(Refusal::Changes(_))), "{refused:?}");
+
+    let without = [("sound", "nothing"), ("page", "nothing")];
+    let seen = writes(&desk, &task, &design(&without)).await?;
+    assert_eq!(seen.out, [format!("{task}-3")]);
+    let blind = Seen {
+        revision: seen.revision,
+        named: seen.named.clone(),
+        ..Seen::default()
+    };
+    let refused = why(approve(&desk, &task, &blind, None).await?);
+    assert_eq!(
+        refused,
+        Some(Refusal::Outdated),
+        "the page says what is out"
+    );
+    done(approve(&desk, &task, &seen, None).await?);
+    // What is merged stays, though the design does not name it any more.
+    let now = ["1 data merged", "4 sound", "2 page", "3 watch out"];
+    assert_eq!(told(&desk, &task).await?, now);
+    assert_eq!(
+        desk.phases(&task).await?.len(),
+        9,
+        "without those that are out"
+    );
+    let step: String = sqlx::query_scalar("SELECT phase FROM results WHERE id=?")
+        .bind(&kept)
+        .fetch_one(&desk.raw)
+        .await?;
+    let order = Order {
+        publication: 2,
+        plan: desk.plan(&task).await?.version,
+        ..order()
+    };
+    let gone = desk.store.start(tap(), &step, "base", &[], &[], order);
+    assert!(why(gone.await?).is_some(), "nobody works on it");
+
+    let again = [
+        ("sound", "nothing"),
+        ("page", "nothing"),
+        ("watch", "nothing"),
+    ];
+    approved(&desk, &task, &again).await?;
+    let now = ["1 data merged", "4 sound", "2 page", "3 watch"];
+    assert_eq!(told(&desk, &task).await?, now);
+    let watch = first_of(&desk, &task, "watch").await?;
+    let steps = desk.phases(&task).await?;
+    assert_eq!(steps[watch].3, Some(kept), "with what was built for it");
+    Ok(())
+}
+
+/// The owner agreed to a start of each step, and an agent begins the first change and nothing else.
+#[tokio::test]
+async fn a_yes_to_start_begins_one_change_after_the_other() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.task("Alarms").await?;
+    let seen = writes(&desk, &task, &design(&THREE)).await?;
+    let phases = desk.phases(&task).await?;
+    let phases: Vec<_> = phases.iter().map(|phase| (phase.0.clone(), 0)).collect();
+    let from = desk.starts_from().await?;
+    let starts = ByItself {
+        account: "codex",
+        phases: &phases,
+        policy: order().policy,
+        signed_in: Some("drew"),
+        before: StartsShown::default(),
+        asks: &orchard_store::Asks::NOTHING,
+        pause: desk.sees(&task).await?,
+        keep: false,
+        starts_from: &from,
+        tries: 1,
+    };
+    done(approve(&desk, &task, &seen, Some(starts)).await?);
+    let next = async || -> Result<Vec<usize>> {
+        let steps = desk.phases(&task).await?;
+        let due = desk.store.to_start("home").await?;
+        let at = |id: &String| steps.iter().position(|step| step.0 == *id).unwrap();
+        Ok(due.iter().map(|one| at(&one.phase)).collect())
+    };
+    let begin = async |at: usize| -> Result<Handed> {
+        assert_eq!(next().await?, [at]);
+        let one = desk.store.to_start("home").await?.remove(0);
+        let order = Order {
+            plan: desk.plan(&task).await?.version,
+            ..order()
+        };
+        let start = (desk.store).start_approved("home", &one.phase, "base", order, Some("drew"));
+        Ok(start.await?.expect("it may start"))
+    };
+    let first = begin(0).await?;
+    assert_eq!(next().await?, [0_usize; 0], "one at a time");
+    // The first change waits for the owner, so the agent goes on with the one that stands on none.
+    let result = desk.propose(&first).await?;
+    let other = begin(6).await?;
+    done(desk.decide(&desk.store, tap(), &result).await?);
+    assert_eq!(next().await?, [0_usize; 0]);
+    accepts(&desk, &task, &other).await?;
+    let mut last = String::new();
+    for at in 1..3 {
+        last = accepts(&desk, &task, &begin(at).await?).await?;
+    }
+    assert_eq!(next().await?, [7], "nothing begins on what is not merged");
+    desk.store.report(repository(&task, &last, true)).await?;
+    assert_eq!(next().await?, [3], "in the order of the design");
     Ok(())
 }

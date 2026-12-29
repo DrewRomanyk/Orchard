@@ -81,7 +81,7 @@ pub use artifacts::{
 };
 pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
 pub use begin::{Begin, BegunWithLead, In};
-pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
+pub use board::{ChangeLine, Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
 pub use briefs::{AcceptBrief, Designed, FindingAnswer};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
@@ -115,6 +115,7 @@ pub use limits::{
     AfterLimitView, AgreedAtLimit, AtEnd, KnownAs, LimitChoiceView, NewLimitChoice, NextAfterLimit,
     ReachedLimit, ToGoOn, WhyAsks,
 };
+pub use lines::{ChangeShown, ChangesShown, Named as ChangesNamed};
 pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
@@ -229,7 +230,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 90; // the changes of a task, a provisional number
+pub const VERSION: i64 = 91; // the names of changes, a provisional number
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -780,6 +781,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("phases", "line", "TEXT"),
         ("sendings", "line", "TEXT"),
         ("create_wishes", "line", "TEXT"),
+        // A task from before has one line, which no design named.
+        ("phases", "place", "INTEGER CHECK (place > 0)"),
+        ("lines", "name", "TEXT"),
+        ("lines", "title", "TEXT"),
+        ("lines", "stands_on", "TEXT"),
+        ("lines", "out_by", "INTEGER"),
     ];
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.
@@ -820,6 +827,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 }
             }
             had_no_lines |= column == "line";
+            if column == "place" {
+                // Its words said nothing about a change that the design left out.
+                tx.execute("DROP TRIGGER IF EXISTS nobody_works_on_what_is_off")
+                    .await?;
+            }
             if column == "given" {
                 own_words::given_before(&mut tx, table).await?;
             }
@@ -896,8 +908,8 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // of the one of now, so its end has to be the same too.
     let made: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
-        AND name IN ('steps_off','step_yeses','phase_facts','task_results','left_out_now',
-            'actions_for_owner')",
+        AND name IN ('one_agent','parts_off','steps_off','step_yeses','phase_facts','task_results','left_out_now',
+            'link_phases','actions_for_owner')",
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -918,7 +930,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     .await?;
     identities::fill(&mut tx).await?;
     if had_no_lines {
-        lines::fill(&mut tx).await?;
+        rebuild::lines(&mut tx).await?;
     }
     if never_said_where_undone {
         // Of several times only the last one is known. The oldest data had no phases before the schema.

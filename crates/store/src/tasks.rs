@@ -14,8 +14,8 @@ use crate::{
     events::HostEvent,
     identities,
     initiatives::takes_no_more,
-    left_out::{ends, is_left_out},
-    lines,
+    left_out::{are_left_out, ends},
+    lines::{self, ChangesShown},
     optional::{self, Advice, Choice, Optional},
     rollouts::{MayMove, begin, goes_on, moves},
     threads::became,
@@ -94,7 +94,8 @@ pub struct Approve<'a> {
     pub stops: &'a [(String, i64)],
     /// The results nobody decided yet, which this makes outdated, in any order.
     pub outdates: &'a [String],
-    /// What the owner went on without, see [`crate::LeftOut`]. It ends with this.
+    /// What the owner went on without, see [`crate::LeftOut`]. It ends with this. With several changes
+    /// [`ChangesShown::left_out`] has all of them.
     pub left_out: Option<&'a str>,
     /// The phases that start by themselves from now on, if the owner says so with the same tap.
     pub starts: Option<ByItself<'a>>,
@@ -105,6 +106,8 @@ pub struct Approve<'a> {
     /// The flags that Orchard moves from now on, if the owner says so with the same tap. One for each
     /// schedule of the design in its order, or none.
     pub rollouts: &'a [MayMove<'a>],
+    /// The changes that the design names, and what becomes of those that are there.
+    pub changes: ChangesShown<'a>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -301,7 +304,8 @@ impl Store {
             + &ends(shown.left_out)
             + &draft_rights::told(shown.drafts)
             + &optional::chosen(shown.optional)
-            + &moves(shown.rollouts);
+            + &moves(shown.rollouts)
+            + &lines::told(shown.changes);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
             return Ok(earlier.into());
@@ -355,7 +359,7 @@ impl Store {
                 None => true,
             };
         if !same
-            || !is_left_out(&mut tx, space, task, shown.left_out).await?
+            || !are_left_out(&mut tx, space, task, shown.left_out, shown.changes.left_out).await?
             || !optional::fits(&mut tx, space, task, shown.optional).await?
             || (open, working, undecided) != (closes, stops, outdates)
         {
@@ -370,9 +374,15 @@ impl Store {
         .bind(shown.publication)
         .fetch_optional(&mut *tx)
         .await?;
+        let of = (task, shown.revision);
+        let changes = match lines::as_shown(&mut tx, space, of, shown.changes).await? {
+            Ok(changes) => changes,
+            Err(refusal) => return Ok(refusal.into()),
+        };
         let was_off = optional::off_in(&mut tx, space, task).await?;
         publish(&mut tx, tap, task, number, shown.revision, shown.optional).await?;
         optional::came_in(&mut tx, space, task, &was_off).await?;
+        let added = lines::approve(&mut tx, space, (task, number), changes).await?;
         let approved = (number, shown.revision);
         let flags = match counted == Some(shown.revision) {
             true => goes_on(&mut tx, space, task, approved, shown.rollouts).await?,
@@ -407,6 +417,17 @@ impl Store {
             if starts.keep {
                 keep_agent(&mut tx, space, &project, starts).await?;
             }
+            // Nobody could name the steps of a change that this very tap makes. The page says that the
+            // yes is for them too.
+            let phases = [
+                starts.phases,
+                &lines::to_start(&mut tx, space, &added).await?,
+            ]
+            .concat();
+            let starts = ByItself {
+                phases: &phases,
+                ..starts
+            };
             if let Err(refusal) = add(&mut tx, tap, task, starts, Had::Workers).await? {
                 return Ok(refusal.into());
             }

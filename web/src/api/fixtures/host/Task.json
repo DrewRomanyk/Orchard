@@ -55,6 +55,7 @@
         "status": "ready"
       },
       {
+        "changeId": "t-1-2",
         "id": "p-1",
         "name": "Build",
         "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",
@@ -285,6 +286,99 @@
       "begins": "Why is the export slow?",
       "threadId": "h-1"
     },
+    "changes": [
+      {
+        "id": "t-1-2",
+        "leftOut": {
+          "at": "2026-12-21T22:20:00Z",
+          "by": "Drew",
+          "id": "l-1",
+          "phaseIds": [
+            "p-2"
+          ],
+          "sent": true
+        },
+        "phaseIds": [
+          "p-4",
+          "p-5"
+        ],
+        "pullRequest": {
+          "base": "next",
+          "becomes": {
+            "byItself": [
+              {
+                "action": "merge",
+                "asks": true,
+                "shown": "c04d",
+                "title": "Merge"
+              }
+            ],
+            "kindId": "orchard/pull-request",
+            "opens": false,
+            "title": "Pull request"
+          },
+          "beforeYes": false,
+          "branch": "orchard/t1-alarms",
+          "changed": false,
+          "commit": "c2",
+          "draft": false,
+          "host": "github.com",
+          "left": [
+            {
+              "branch": "orchard/t1-alarms-old",
+              "host": "github.com",
+              "repository": "tide/timer"
+            }
+          ],
+          "letBe": true,
+          "notLinked": false,
+          "onto": false,
+          "problem": "Nobody knows.",
+          "repository": "tide/timer",
+          "resultId": "r1",
+          "sentAt": "2026-12-21T22:20:00Z",
+          "shown": {
+            "id": "s1",
+            "tries": 1
+          },
+          "state": "half",
+          "title": "Alarms",
+          "work": "c1"
+        },
+        "rest": {
+          "last": "l-1",
+          "phaseIds": [
+            "p-2"
+          ],
+          "publication": 1,
+          "resultId": "r-1"
+        },
+        "saidNo": {
+          "at": "2026-12-21T22:20:00Z",
+          "by": "Drew",
+          "id": "w0",
+          "rule": 1,
+          "says": "Orchard opens a pull request by itself."
+        },
+        "says": "Its result waits for you",
+        "standsOn": "t-1-1",
+        "state": "yours",
+        "title": "Quiet hours on the phone",
+        "wish": {
+          "allowed": true,
+          "at": "2026-12-21T22:20:00Z",
+          "by": "lead",
+          "id": "w1",
+          "problem": "No check ran on it.",
+          "state": "asks",
+          "why": "The team reads it there."
+        }
+      }
+    ],
+    "changesMerged": {
+      "merged": 1,
+      "of": 3
+    },
     "design": {
       "edit": {
         "closes": [
@@ -500,9 +594,29 @@
       ],
       "sent": true
     },
+    "namesChanges": {
+      "changes": [
+        {
+          "id": "t-1-2",
+          "name": "phone",
+          "says": "goes on",
+          "standsOn": "Quiet hours in the settings",
+          "title": "Quiet hours on the phone"
+        }
+      ],
+      "out": [
+        {
+          "id": "t-1-3",
+          "says": "Its pull request stays open, and nobody works on it.",
+          "title": "Quiet hours on the watch"
+        }
+      ],
+      "wrong": "Two changes are called “phone”."
+    },
     "offSteps": [
       {
         "after": 2,
+        "changeId": "t-1-2",
         "generation": 0,
         "id": "p-3",
         "name": "Watch",
@@ -910,6 +1024,7 @@
         "status": "ready"
       },
       {
+        "changeId": "t-1-2",
         "id": "p-1",
         "name": "Build",
         "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",

@@ -120,7 +120,7 @@ pub(crate) struct PhaseFacts {
 
 /// The columns of the `phase_facts` view, as `f`, that decide what a phase is doing.
 pub(crate) const FACTS: &str =
-    "f.task, f.position, f.is_first, f.publication, f.base, f.generation,
+    "f.task, f.line, f.place, f.stands_on, f.elsewhere, f.is_first, f.publication, f.base, f.generation,
     f.redo_after, f.active, f.open_question, f.has_message, f.news_wait, f.accepted, f.left_out,
     f.proposed";
 
@@ -134,7 +134,7 @@ impl PhaseFacts {
         let Some(row) = row else { return Ok(None) };
         let task: Option<&str> = row.try_get("task")?;
         let board = match task {
-            Some(task) => Board::if_waiting(tx, space, Some(task)).await?,
+            Some(task) => Board::if_asked(tx, space, task).await?,
             None => None,
         };
         let words = board.as_ref().map(Board::words).unwrap_or_default();
@@ -146,8 +146,13 @@ impl PhaseFacts {
     /// task, unless that waits for nothing.
     pub fn rules(row: &SqliteRow, look: Option<&Look<'_>>) -> Result<Facts> {
         let task: Option<&str> = row.try_get("task")?;
-        let position: i64 = row.try_get("position")?;
-        let holds = |look: &Look<'_>| task.is_some_and(|task| look.holds(task, position));
+        let place: i64 = row.try_get("place")?;
+        let holds = |look: &Look<'_>| task.is_some_and(|task| look.holds(task, place));
+        let on: Option<&str> = row.try_get("stands_on")?;
+        let is_open = |look: &Look<'_>| {
+            let of = task.zip(on);
+            of.is_some_and(|(task, line)| !look.is_merged(task, line))
+        };
         let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
         // Earlier work was reopened and accepted again since the last worker here.
         let news_wait: Option<&str> = row.try_get("news_wait")?;
@@ -159,6 +164,8 @@ impl PhaseFacts {
             held: look.is_some_and(holds),
             // Nothing stores yet which other design one was written against.
             read_again: false,
+            stands_on_open: look.is_some_and(is_open),
+            elsewhere: row.try_get("elsewhere")?,
             worker: if generation == 0 {
                 Worker::Never
             } else if row.try_get("active")? {

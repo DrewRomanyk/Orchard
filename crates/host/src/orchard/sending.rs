@@ -24,8 +24,8 @@ use orchard_runner::{
 };
 use orchard_store::{
     Arrived, CheckState, CheckView, Decided, FoundSending, GH, IN_LINE, LinkedSending, NewSending,
-    PhaseView, ProjectView, ResultView, RulesFor, SendingState, SendingView, Speaker, Stood,
-    TaskView, There as Has, UpstreamView, Worked, within,
+    OneChange, PhaseView, ProjectView, ResultView, RulesFor, SendingState, SendingView, Speaker,
+    Stood, TaskView, There as Has, UpstreamView, Worked, within,
 };
 use tokio::{
     runtime::Handle,
@@ -171,8 +171,8 @@ type Phase<'a> = (&'a str, &'a PhaseView, &'a ResultView);
 /// Which yes of the owner a sending rests on.
 #[derive(Clone, Copy)]
 pub(super) enum Of<'a> {
-    /// All of the task is accepted.
-    Accepted,
+    /// All of this change is accepted, or of the only one that the task has.
+    Accepted(Option<&'a str>),
     /// As if they had accepted this result too.
     Accepting(&'a str),
     /// The approved design lets this result be a draft, whoever accepts it later.
@@ -180,12 +180,12 @@ pub(super) enum Of<'a> {
 }
 
 impl<'a> Of<'a> {
-    pub(super) fn once(accepting: Option<&'a str>) -> Self {
-        accepting.map_or(Self::Accepted, Self::Accepting)
+    pub(super) fn once(accepting: Option<&'a str>, change: Option<&'a str>) -> Self {
+        accepting.map_or(Self::Accepted(change), Self::Accepting)
     }
 }
 
-/// All the work of a task.
+/// All the work of a change.
 struct Span {
     /// Where it began.
     parent: Commit,
@@ -194,8 +194,12 @@ struct Span {
 
 impl Span {
     /// Of a draft that went out already. The task can have other work since.
-    fn of_draft(view: &TaskView, what: &NewSending) -> Reply<Self> {
-        let first = view.phases.first().and_then(|phase| phase.base.as_ref());
+    fn of_draft(view: &OneChange, what: &NewSending) -> Reply<Self> {
+        let first = view
+            .phases
+            .iter()
+            .find(|phase| !phase.designs)
+            .and_then(|phase| phase.base.as_ref());
         let Some(parent) = first else {
             return Err(blocked(NO_START));
         };
@@ -208,7 +212,7 @@ impl Span {
 
 const NO_START: &str = "Orchard does not know where this task started.";
 
-/// A finished task, as far as Orchard alone can tell.
+/// A finished change of a task, as far as Orchard alone can tell.
 struct Finished<'a> {
     span: Span,
     last: &'a ResultView,
@@ -222,7 +226,7 @@ struct Finished<'a> {
 }
 
 impl<'a> Finished<'a> {
-    fn of(view: &'a TaskView) -> Reply<Self> {
+    fn of(view: &'a OneChange) -> Reply<Self> {
         let plan = &view.summary.plan;
         if plan.stage == Stage::Dropped {
             return Err(blocked("This task was dropped. Take it up again first."));
@@ -242,9 +246,10 @@ impl<'a> Finished<'a> {
             let accepted = result.filter(|r| r.decision.as_ref().is_some_and(|d| d.accepted));
             let Some(result) = accepted else {
                 return Err(blocked(format!(
-                    "{} is not accepted yet. A pull request is for a task whose phases are all \
+                    "{} is not accepted yet. A pull request is for a {} whose phases are all \
                      accepted or left out.",
-                    summary.name
+                    summary.name,
+                    if view.of > 1 { "change" } else { "task" }
                 )));
             };
             done.push((&*summary.name, phase, result));
@@ -254,7 +259,10 @@ impl<'a> Finished<'a> {
             return Err(blocked("This task has no phases."));
         };
         if plan.stage == Stage::Done || plan.merged.contains(&last.id) {
-            return Err(blocked("This task is merged already."));
+            return Err(blocked(match view.of > 1 {
+                true => "This change is merged already.",
+                false => "This task is merged already.",
+            }));
         }
         let Some(parent) = &first.base else {
             return Err(blocked(NO_START));
@@ -600,6 +608,29 @@ pub(super) struct Ready {
     pub programs: Vec<String>,
 }
 
+/// Of several changes of a task, one that is not there.
+fn other_change(view: &TaskView) -> Refusal {
+    let names = view.named().filter_map(|one| one.title.as_deref());
+    let names: Vec<_> = names.collect();
+    outdated(&format!(
+        "This task has several changes, and this names none of them: {}.",
+        names.join(", ")
+    ))
+}
+
+/// What a pull request says that it is for. That of one change says of which task it is a part.
+fn says_what(view: &OneChange) -> String {
+    match view.of > 1 {
+        true => format!(
+            "One of {} changes of “{}”.\n\n{}",
+            view.of,
+            one_line(&seen(&view.summary.title)),
+            view.outcome.trim()
+        ),
+        false => view.outcome.clone(),
+    }
+}
+
 /// The place of a project, as it is now.
 struct There<'a> {
     upstream: &'a UpstreamView,
@@ -719,15 +750,18 @@ impl Orchard {
         &self,
         task: &str,
         accepting: Option<&str>,
+        change: Option<&str>,
     ) -> Reply<PullRequest> {
-        Ok(self.ready_to_send(task, Of::once(accepting)).await?.shown)
+        let of = Of::once(accepting, change);
+        Ok(self.ready_to_send(task, of).await?.shown)
     }
 
-    /// The task, as it is once the owner accepted this result too.
-    async fn view_once(&self, task: &str, of: Of<'_>) -> Reply<TaskView> {
+    /// The change that this is about, as it is once the owner accepted this result too.
+    async fn view_once(&self, task: &str, of: Of<'_>) -> Reply<OneChange> {
         let mut view = self.task_view(task).await?;
-        let (Of::Accepting(result) | Of::Draft(result)) = of else {
-            return Ok(view);
+        let result = match of {
+            Of::Accepted(change) => return view.change(change).ok_or_else(|| other_change(&view)),
+            Of::Accepting(result) | Of::Draft(result) => result,
         };
         let place = view.summary.phases.iter().position(|phase| {
             let own = phase.result.as_ref();
@@ -759,7 +793,8 @@ impl Orchard {
         if view.summary.plan.stage == Stage::Open {
             view.summary.plan.stage = Stage::OnItsWay;
         }
-        Ok(view)
+        let change = view.change_of_result(result);
+        change.ok_or_else(|| other_change(&view))
     }
 
     /// Everything that has to be so before anything is sent, for the first tap and for Finish.
@@ -829,15 +864,15 @@ impl Orchard {
         let mut view = self.view_once(task, of).await?;
         // Nothing outside is asked for an archived one.
         let project = self.project_view(&view.summary.project).await?;
-        if let Some(one) = &view.sending
+        if let Some(one) = &view.line.sending
             && let SendingState::Half { .. } = one.state
         {
             // It can be there after all. Then nothing takes its place.
             self.look_at_sending(&view.summary.project, one).await?;
             view = self.view_once(task, of).await?;
         }
-        let instead = view.sending.as_ref().map(show::sending);
-        if let Some(one) = &view.sending {
+        let instead = view.line.sending.as_ref().map(show::sending);
+        if let Some(one) = &view.line.sending {
             match one.state {
                 SendingState::Half { .. } if one.there.request.is_none() => {
                     let left = in_minutes(self.can_arrive_for(one));
@@ -860,7 +895,7 @@ impl Orchard {
         }
         let to = named(&project)?;
         let finished = Finished::of(&view)?;
-        let earlier = match &view.sending {
+        let earlier = match &view.line.sending {
             Some(one) => self.opened_before(one).await?,
             None => None,
         };
@@ -883,7 +918,7 @@ impl Orchard {
             Some(one) if one.stood == Stood::Open => (Some(one), None),
             over => (None, over),
         };
-        let opened = self.store.opened_so_far(SPACE, task).await?;
+        let opened = self.store.opened_so_far(SPACE, &view.line.id).await?;
         let open = onto
             .as_ref()
             .map(|one| Commit::parse(&one.what.commit))
@@ -912,7 +947,7 @@ impl Orchard {
                         what.repository == upstream.repository && what.branch == name
                     })
                 };
-                let own = show::task_branch(&view.summary);
+                let own = show::change_branch(&view.summary, &view.line.id);
                 let other = show::other_name(&own, &finished.last.id);
                 let mut names = vec![own.clone(), other.clone()];
                 if !opened.is_empty() {
@@ -938,7 +973,7 @@ impl Orchard {
         };
 
         let new = (&*upstream.host, &*upstream.repository, &*branch);
-        let leaves = view.sending.as_ref().map(|old| old.leaves(new));
+        let leaves = view.line.sending.as_ref().map(|old| old.leaves(new));
         let leaves = show::left(&leaves.unwrap_or_default());
         let new = match &onto {
             Some(_) => None,
@@ -984,23 +1019,28 @@ impl Orchard {
         let credit = format!("Made with Orchard by {}", self.who_worked(&made).await?);
         // What they wrote for the one before is still theirs, as long as it is about the same. Of one that
         // a right of theirs sent they wrote nothing.
-        let before = view.sending.as_ref().filter(|old| old.allowed.is_none());
+        let before = view
+            .line
+            .sending
+            .as_ref()
+            .filter(|old| old.allowed.is_none());
         let before = before
             .map(|old| &old.what)
             .filter(|old| old.result == finished.last.id && old.onto.is_some() == onto.is_some());
+        let outcome = says_what(&view);
         let plain = match onto {
             // What is open keeps its text.
             Some(_) => String::new(),
-            None => finished.plain(&view.outcome, &credit, is_draft),
+            None => finished.plain(&outcome, &credit, is_draft),
         };
-        let title = one_line(&seen(&view.summary.title));
+        let title = one_line(&seen(show::change_title(&view.summary, &view.line.id)));
         let (title, mut text) = match (before, &onto) {
             (Some(old), _) => (old.title.clone(), old.text.clone()),
             // Nobody reads the words of an agent before a draft goes out.
             (None, Some(_)) if is_draft => (later(&title), String::new()),
             // The two commits stand below each other there.
             (None, Some(_)) => (later_line(&title, &finished, &made), String::new()),
-            (None, None) => (title, finished.text(&view.outcome, &made, &credit)),
+            (None, None) => (title, finished.text(&outcome, &made, &credit)),
         };
         let begins = |name| begins(creates.as_ref(), name);
         let title = match begins("title") {
@@ -1037,7 +1077,7 @@ impl Orchard {
         let own_draft = matches!(begins("draft"), Some((Value::YesNo(true), _)));
         let files = finished.span.files.as_str();
         let wish = match of {
-            Of::Accepted => self.wish_to_send(&view, &project, None).await?,
+            Of::Accepted(_) => self.wish_to_send(&view, &project, None).await?,
             Of::Accepting(_) => self.wish_to_send(&view, &project, Some(files)).await?,
             Of::Draft(_) => None,
         };
@@ -1231,20 +1271,31 @@ impl Orchard {
             }
             new => new?,
         };
+        let (view, position) = self.phase_in_task(phase).await?;
+        let change = view.summary.phases[position].line.clone();
+        let change = change.unwrap_or_default();
         let (owner, task, phase) = (owner.to_owned(), task.to_owned(), phase.to_owned());
         self.to_the_end(|orchard| async move {
             // A right to open must not send it first, without the words that the owner saw.
-            lock(&orchard.accepting).insert(task.clone());
+            lock(&orchard.accepting).insert(change.clone());
             let done = async {
                 orchard.decide(&owner, &phase, decision).await?;
                 let sent = orchard.record(&owner, &task, send, new).await;
                 sent.map_err(accepted)
             };
             let done = done.await;
-            lock(&orchard.accepting).remove(&task);
+            lock(&orchard.accepting).remove(&change);
             done
         })
         .await
+    }
+
+    /// What can be sent of the change that this accepted result is of.
+    async fn ready_with(&self, task: &str, result: &str) -> Reply<Ready> {
+        let change = self.task_view(task).await?.change_of_result(result);
+        let change = change.ok_or_else(|| outdated("What would be sent has changed."))?;
+        let of = Of::Accepted(Some(&change.line.id));
+        self.ready_to_send(task, of).await
     }
 
     /// Looks at everything again that the owner had on screen. None if the same tap was made before.
@@ -1293,7 +1344,10 @@ impl Orchard {
         }
         fault::point("send asked");
         // All of this can take long, so no other tap waits for it. The store looks again.
-        let ready = self.ready_to_send(task, Of::once(accepting)).await;
+        let ready = match accepting {
+            Some(result) => self.ready_to_send(task, Of::Accepting(result)).await,
+            None => self.ready_with(task, &send.sends.result_id).await,
+        };
         let ready = ready.and_then(|ready| {
             let wish = ready.shown.wish.as_ref().map(|wish| &wish.id);
             let same = is_same(&send.sends, &ready.shown.sends)
@@ -1350,7 +1404,9 @@ impl Orchard {
                 && !orchard.store.was_made(tap).await?
             {
                 let view = orchard.task_view(&task).await?;
-                let onto = view.sending.as_ref().and_then(|one| one.artifact.as_ref());
+                let change = view.change_of_result(&new.result);
+                let onto = change.as_ref().and_then(|one| one.line.sending.as_ref());
+                let onto = onto.and_then(|one| one.artifact.as_ref());
                 let onto = onto.filter(|_| new.onto.is_some());
                 let now = orchard.counts_for(&view, &new, new.confirms.as_ref(), onto);
                 let now = now.await?.map(|now| now.by_itself);
@@ -1407,7 +1463,8 @@ impl Orchard {
             let _turn = orchard.owner_turn.lock().await;
             if !orchard.store.was_made(tap).await? {
                 let view = orchard.task_view(&task).await?;
-                let now = match &view.sending {
+                let change = view.change_of_sending(shown.0);
+                let now = match change.as_ref().and_then(|one| one.line.sending.as_ref()) {
                     Some(one) => {
                         let (named, artifact) = (one.named.as_ref(), one.artifact.as_ref());
                         (orchard.counts_for(&view, &one.what, named, artifact)).await?
@@ -1434,7 +1491,9 @@ impl Orchard {
         leave: LeavePullRequest,
     ) -> Reply<()> {
         let tap = tap(owner, &leave.request_id);
-        let was = self.task_view(task).await?.sending;
+        let view = self.task_view(task).await?;
+        let was = view.change_of_sending(&leave.shown.id);
+        let was = was.and_then(|one| one.line.sending);
         let says = was.as_ref().and_then(|one| show::sent(one, None).problem);
         if says.as_ref() != Some(&leave.problem) && !self.store.was_made(tap).await? {
             return Err(outdated("More is known about it now."));
@@ -1448,7 +1507,11 @@ impl Orchard {
 
     pub(super) async fn may_finish(&self, view: &TaskView, shown: &str) -> Reply<()> {
         let project = self.project_view(&view.summary.project).await?;
-        let Some(one) = view.sending.as_ref().filter(|one| one.id == shown) else {
+        let change = view.change_of_sending(shown);
+        let sent = (change.as_ref())
+            .and_then(|view| Some((view, view.line.sending.as_ref()?)))
+            .filter(|(_, one)| one.id == shown);
+        let Some((view, one)) = sent else {
             return Err(outdated("This was replaced by another one."));
         };
         // Everything below is asked about the place that the project has now.
@@ -1469,7 +1532,7 @@ impl Orchard {
             true => Span::of_draft(view, &one.what)?,
             false => Finished::of(view)?.span,
         };
-        let opened = self.store.opened_so_far(SPACE, &view.summary.id).await?;
+        let opened = self.store.opened_so_far(SPACE, &view.line.id).await?;
         let onto = one.what.onto.map(|_| &parent);
         let there = self.there(&project, &span, &opened, onto).await?;
         // What came in is the same as long as the result is, and the store compares that.
@@ -1501,7 +1564,10 @@ impl Orchard {
             return Ok(());
         }
         self.look_at_sending(&view.summary.project, one).await?;
-        let now = self.task_view(&view.summary.id).await?.sending;
+        let now = self.task_view(&view.summary.id).await?;
+        let now = now
+            .change_of_sending(&one.id)
+            .and_then(|now| now.line.sending);
         let now = now.filter(|now| now.id == one.id);
         match now.map(|now| (now.state, now.there.request)) {
             Some((SendingState::Opened { number, .. }, _)) => Err(outdated(&format!(
@@ -1689,21 +1755,27 @@ impl Orchard {
         Ok(all)
     }
 
-    /// For each task whose work is accepted and not merged: whether somebody is at it, or who has to be.
+    /// For each change that is accepted and not merged: whether somebody is at it, or who has to be.
     pub(super) async fn after_the_yes(
         &self,
         known: &orchard_store::InboxView,
         linked: &kinds::Linked,
     ) -> Reply<BTreeMap<String, show::AfterYes>> {
         let accepted = |task: &&orchard_store::TaskSummary| {
-            show::may_go_on(task) && task.plan.dropped.is_none() && !task.plan.only_reads
+            task.plan.dropped.is_none() && !task.plan.only_reads
         };
-        let tasks: Vec<_> = known.tasks.iter().filter(accepted).collect();
+        let tasks = known.tasks.iter().filter(accepted);
+        let changes = tasks.flat_map(|task| {
+            let changes = task.plan.changes.iter();
+            let changes = changes.map(move |change| (task, &change.id));
+            changes.filter(|(task, change)| show::may_go_on(task, change))
+        });
+        let changes: Vec<_> = changes.collect();
         let mut all = BTreeMap::new();
-        if tasks.is_empty() {
+        if changes.is_empty() {
             return Ok(all);
         }
-        let ids: Vec<_> = tasks.iter().map(|task| &*task.id).collect();
+        let ids: Vec<_> = changes.iter().map(|(task, _)| &*task.id).collect();
         // Before what was sent. The other way round, one that goes out in between is in neither, and
         // the owner would be asked for what they just did.
         let accepting = lock(&self.accepting).clone();
@@ -1713,13 +1785,16 @@ impl Orchard {
         let projects = self.store.projects(SPACE).await?;
         let noes = self.store.noes_to_wishes(SPACE).await?;
         let requests: Vec<_> = linked.pull_requests().collect();
-        for task in tasks {
-            let Some(result) = show::last_result(task) else {
+        for (task, change) in changes {
+            let Some(result) = show::last_result(task, change) else {
                 continue;
             };
-            let last = sent.get(&task.id);
+            let mut last = sent.get(&task.id).into_iter().flatten();
+            let last = last.find(|one| one.line == *change);
             let project = projects.iter().find(|one| one.id == task.project);
-            let own = last.and_then(|one| one.artifact.as_ref());
+            // What another change sent takes this one no further.
+            let own = sent.get(&task.id).into_iter().flatten();
+            let own: Vec<_> = own.filter_map(|one| one.artifact.as_ref()).collect();
             let words = task.plan.words.iter().rev();
             let mut by_owner = words.filter(|word| {
                 let about = (word.point, &*word.result) == (Point::Merged, result);
@@ -1727,11 +1802,11 @@ impl Orchard {
             });
             let way = show::Way {
                 has_place: project.is_some_and(|one| one.upstream.is_some()),
-                said_no: noes.contains(&task.id),
-                opens_itself: due.iter().any(|one| one.task == task.id)
-                    || accepting.contains(&task.id),
+                said_no: noes.contains(change),
+                opens_itself: due.iter().any(|one| one.line == *change)
+                    || accepting.contains(change),
                 has_other: (requests.iter())
-                    .any(|one| Some(&one.id) != own && show::is_open_for(&task.id, one)),
+                    .any(|one| !own.contains(&&one.id) && show::is_open_for(&task.id, one)),
                 not_merged: by_owner.next().is_some_and(|word| !word.reached),
                 looked: last
                     .zip(project)
@@ -1747,7 +1822,7 @@ impl Orchard {
                 newest: one.what.result == result,
                 let_be: one.let_be,
             });
-            all.insert(task.id.clone(), show::after_yes(last, way));
+            all.insert(change.clone(), show::after_yes(last, way));
         }
         Ok(all)
     }
@@ -1763,7 +1838,7 @@ impl Orchard {
             if !self.is_in_use(&view.summary.project).await {
                 continue;
             }
-            if let Some(one) = &view.sending {
+            for one in view.lines.iter().filter_map(|line| line.sending.as_ref()) {
                 // Nobody waits for it. The next look asks again.
                 let _ = self.look_at_sending(&view.summary.project, one).await;
             }
@@ -2274,7 +2349,7 @@ impl Orchard {
     /// All of this took a while. What is shown has to be about one moment.
     async fn still_the_same(
         &self,
-        view: &TaskView,
+        view: &OneChange,
         project: &ProjectView,
         of: Of<'_>,
     ) -> Reply<()> {

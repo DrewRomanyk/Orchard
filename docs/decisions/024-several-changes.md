@@ -1,6 +1,6 @@
 # 024 · One task, several changes
 
-**Decided by the owner** ([many changes](../proposals/many-changes.md)): one task can hold several changes, each with a pull request of its own. The approval of the design approves their list. How it is built stands below. So far the data can hold several, and no design can name more than one.
+**Decided by the owner** ([many changes](../proposals/many-changes.md)): one task can hold several changes, each with a pull request of its own. The approval of the design approves their list. How it is built stands below. So far a change that stands on another one begins once that one is merged.
 
 ## A change is a line
 
@@ -15,6 +15,27 @@ The data calls a change of a task a *line*, because "change" there is already wh
 
 A line has steps of its own instead of steps that repeat. So runs, saves, results, checks, reviews and tries keep the rules that they have, and there is no second place that says what a run was for.
 
+## The design names them
+
+A design names each change with [a block](../../contracts/change/README.md) that Orchard reads without a model, so the owner approves the list that they read. The tap sends the list back as it was on screen, with what goes on, what is new and what is taken out. If any of it is different by then, nothing is approved.
+
+- **A name makes a change the same one** in another version of the design. The first name goes to the work that a task had before its design named anything.
+- **A change that a version leaves out is out:** nobody works on it, nothing of it is sent, and nobody waits for it. Orchard closes no pull request, and the page says before the tap that an open one stays open. If its name comes back, it goes on with what was built.
+- **What is merged stays,** whether a design names it or not, because it happened. What the owner went on without there stays too.
+- **A design without names is refused** once a task has several changes. Nobody could say which one the work is for.
+- **The agent may propose another split,** as another version of the design. Only an approval makes it so.
+
+## One agent, one change at a time
+
+The steps of a change are the steps of the workflow once more, and the same agent goes on in the same conversation. A reviewer is a fresh one for each change.
+
+- **Never two agents in one task.** The data refuses the second worker, whoever starts it.
+- **What waits for a person holds up no other change.** The agent goes on with the next one that can begin, and the page says which one it works on while the owner looks at another.
+- **The lowest change that can go on does,** so what is sent back comes before what is new.
+- **A yes to start holds for the steps of every change that the design names,** also for those that come with that tap, and the page says so there. Each change has the tries that the owner chose, because one that failed often says nothing about the next.
+- **Merged means that all changes are,** for whoever waits for the task. A flag waits for all of them too.
+- **News of a pull request** go to the steps of its change. Once they are done, the owner hears them.
+
 ## A task from before
 
 It gets one line, and everything that was built and sent for it is of that one. No approval, right, result or decision is touched, so no old yes counts for more. A review of somebody else's pull request has one line too, which nobody can merge.
@@ -27,4 +48,6 @@ The columns came with `ALTER TABLE`, which can add no reference to two columns. 
 |---|---|
 | A task for each change, held together by a plan | The owner would approve several designs for one outcome, and each agent would have to read again what the last one knew |
 | Steps that repeat, with the number of the round in each result | Every question about a result would need that number too, and one that forgets it mixes two changes without a word |
+| The names as a field beside the design | The owner would approve a list that the text does not say, and agents that read only the text would miss it |
+| A step for each change in the workflow | A workflow would have to know how many changes a task has before anybody designed it |
 | Only a list of pull requests at the task | Checks, reviews and a yes are for a result, and a task would still have only one |

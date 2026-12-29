@@ -22,8 +22,8 @@ use orchard_core::{
     point::{Point, Source, Stage},
 };
 use orchard_store::{
-    About, AcceptBrief, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice,
-    Completing, Decide, Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown,
+    About, AcceptBrief, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, ChangesShown,
+    Choice, Completing, Decide, Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown,
     LeadStarted, Linked, LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords,
     NewsView, NotNow, OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report,
     Rest, Saving, Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes,
@@ -356,6 +356,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     let approved = desk.store.approve(tap(), &task, approve).await?;
     assert_eq!(approved, Tapped::Refused(dropped()));
@@ -1435,6 +1436,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     let said = store.approve(tap(), &undecided, approve).await?;
     check("approve", said == Tapped::Refused(NO)).await?;
@@ -1559,6 +1561,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         input: &input,
         why: "It is ready.",
         how: "gh",
+        change: None,
     };
     let said = store.wish_to_create(&lead, wish, 4).await?;
     check("wish_to_create", said == Wished::Refused(NO)).await?;
@@ -1774,7 +1777,7 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     let why = ("gh", "A check did not pass.");
     desk.drop(&of.task).await?;
     assert!(!store.wait_for_owner("home", &of, None, why, 5).await?);
-    assert_eq!(store.wish("home", &of.task).await?, None);
+    assert_eq!(store.wish("home", &format!("{}-1", of.task)).await?, None);
     desk.take_up(&of.task).await?;
     assert!(store.wait_for_owner("home", &of, None, why, 5).await?);
     Ok(())

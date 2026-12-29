@@ -543,6 +543,7 @@ There is nothing to send before the result is accepted, and by then the worker's
 | Input | |
 |---|---|
 | `task` | Only for a Lead, and required then. A Lead can ask only for work that somebody handed in. |
+| `change` | Only for a Lead, and required if the design names [several changes](../change/README.md): the name of one. A worker asks for the change that it builds. |
 | `input` | A list of `name` and `value`, as in `propose_action`: `title`, `text`, `draft`. What is left out is what the owner would see without the wish. A name that the owner fixed is refused. |
 | `why` | One sentence for the owner |
 
@@ -552,7 +553,7 @@ There is no `kind`, because the owner chose who opens one. The answer has `state
 - **Its words do nothing.** Orchard takes apart what calls people, closes issues or skips checks, before it keeps them.
 - **The same wish twice is one,** and another one of the same task takes its place. Whoever then asks for the first one again, as after a lost answer, hears `old`. Once something was sent, the answer says how that went.
 - **It is about what this run hands in.** It is out of date, says so and cannot be sent if the result is sent or taken back, another run works on it, other files were accepted in the end, the task is dropped, or the place, who opens it there or how changes, also if the owner hides it.
-- **The owner's no holds for the task.** No right of theirs opens anything for it, whatever files come later, until they send something themselves or let the right count there again. Whoever asks for the same files again hears `declined`. After something new was accepted it can be asked for anew, and that waits for the owner's tap.
+- **The owner's no holds for the task,** or for that one of its changes. No right of theirs opens anything for it, whatever files come later, until they send something themselves or let the right count there again. Whoever asks for the same files again hears `declined`. After something new was accepted it can be asked for anew, and that waits for the owner's tap.
 - **Putting away what is out of date decides nothing.** The tap is refused if it is not out of date any more.
 
 ### Who may open one without the owner's tap

@@ -26,6 +26,10 @@ pub struct Facts {
     pub held: bool,
     /// See [`crate::point::read_again`].
     pub read_again: bool,
+    /// It builds a change that stands on another one of the task, and that one is not merged yet.
+    pub stands_on_open: bool,
+    /// An agent works on another change of the task now.
+    pub elsewhere: bool,
     pub worker: Worker,
     pub open_question: bool,
     /// An answer, a note, a new design or a new starting commit waits for the next worker.
@@ -41,6 +45,10 @@ pub enum Blocker {
     PreviousPhase,
     OtherTask,
     ReadAgain,
+    /// The change that this one stands on is not merged.
+    ChangeBelow,
+    /// One agent builds the changes of a task after each other, and works on another one now.
+    OtherChange,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +94,11 @@ pub fn status(facts: Facts) -> Status {
             Worker::Never | Worker::Ended if facts.read_again => {
                 Status::Blocked(Blocker::ReadAgain)
             }
+            // Work that began goes on, also if somebody takes back the merge below it.
+            Worker::Never if facts.stands_on_open => Status::Blocked(Blocker::ChangeBelow),
+            Worker::Never | Worker::Ended if facts.elsewhere => {
+                Status::Blocked(Blocker::OtherChange)
+            }
             Worker::Never => Status::Ready,
             Worker::Ended if facts.news => Status::Continue,
             Worker::Ended if facts.waits => Status::Waits,
@@ -109,7 +122,7 @@ mod tests {
 
     fn all() -> Vec<Facts> {
         let mut all = Vec::new();
-        for flags in 0..128 {
+        for flags in 0..512_u16 {
             let yes = |bit: u8| flags >> bit & 1 == 1;
             for worker in [Worker::Never, Worker::Active, Worker::Ended] {
                 for outcome in [
@@ -127,6 +140,8 @@ mod tests {
                         open_question: yes(3),
                         news: yes(4),
                         waits: yes(6),
+                        stands_on_open: yes(7),
+                        elsewhere: yes(8),
                         outcome,
                     });
                 }
@@ -138,7 +153,7 @@ mod tests {
     /// Written without the order `status` uses.
     #[test]
     fn every_combination_of_facts_has_the_status_it_promises() {
-        assert_eq!(all().len(), 1536);
+        assert_eq!(all().len(), 6144);
         for facts in all() {
             let accepted = facts.outcome == Outcome::Accepted;
             let left_out = facts.outcome == Outcome::LeftOut;
@@ -147,8 +162,11 @@ mod tests {
             let proposed = facts.outcome == Outcome::Proposed;
             let quiet = can_run && !facts.open_question && !proposed;
             let free = !facts.held && !facts.read_again;
-            let ended = quiet && facts.worker == Worker::Ended && free;
-            let never = quiet && facts.worker == Worker::Never && free;
+            let below = quiet && facts.worker == Worker::Never && free && facts.stands_on_open;
+            let turn = free && !below && facts.worker != Worker::Active;
+            let elsewhere = quiet && turn && facts.elsewhere;
+            let ended = quiet && facts.worker == Worker::Ended && turn && !elsewhere;
+            let never = quiet && facts.worker == Worker::Never && turn && !elsewhere;
             let idle = quiet && facts.worker != Worker::Active;
             let read_again = idle && !facts.held && facts.read_again;
             let not_approved = !over && !facts.approved;
@@ -160,6 +178,8 @@ mod tests {
                 (Status::Blocked(Blocker::PreviousPhase), waits),
                 (Status::Blocked(Blocker::OtherTask), idle && facts.held),
                 (Status::Blocked(Blocker::ReadAgain), read_again),
+                (Status::Blocked(Blocker::ChangeBelow), below),
+                (Status::Blocked(Blocker::OtherChange), elsewhere),
                 (Status::Asks, can_run && facts.open_question),
                 (Status::Result, can_run && !facts.open_question && proposed),
                 (Status::Ready, never),
@@ -188,6 +208,8 @@ mod tests {
                 Status::Continue,
                 Status::Waits,
                 Status::Stopped,
+                Status::Blocked(Blocker::ChangeBelow),
+                Status::Blocked(Blocker::OtherChange),
             ]
             .contains(&free);
             let expected = if starts {
@@ -200,6 +222,33 @@ mod tests {
                 free
             };
             assert_eq!(status(facts), expected, "{facts:?}");
+        }
+    }
+
+    /// Nothing about another change of the task hides what an agent does or left to decide here.
+    #[test]
+    fn another_change_only_keeps_one_from_starting() {
+        for facts in all() {
+            let alone = Facts {
+                stands_on_open: false,
+                elsewhere: false,
+                ..facts
+            };
+            let starts = [
+                Status::Ready,
+                Status::Continue,
+                Status::Waits,
+                Status::Stopped,
+            ];
+            let is = status(facts);
+            if is != status(alone) {
+                assert!(starts.contains(&status(alone)), "{facts:?}");
+                let why = [Blocker::ChangeBelow, Blocker::OtherChange];
+                assert!(why.map(Status::Blocked).contains(&is), "{facts:?}");
+            }
+            if facts.elsewhere {
+                assert!(!starts.contains(&is), "{facts:?}");
+            }
         }
     }
 

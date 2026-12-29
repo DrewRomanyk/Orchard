@@ -1617,7 +1617,7 @@ async fn is_accepted(tx: &mut SqliteConnection, space: &str, task: &str) -> Resu
     sqlx::query_scalar(
         "SELECT count(*)>0 AND count(*)=count(r.result) FROM lines l
         LEFT JOIN task_results r ON r.space=l.space AND r.task=l.task AND r.line=l.id
-        WHERE l.space=? AND l.task=?",
+        WHERE l.space=? AND l.task=? AND l.out_by IS NULL",
     )
     .bind(space)
     .bind(task)

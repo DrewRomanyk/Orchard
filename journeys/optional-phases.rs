@@ -9,9 +9,9 @@ use orchard_core::{
     may_create::Bound, phase::Status, point::Point, question::State, tries::Next, wait::Step,
 };
 use orchard_store::{
-    Advice, Approve, ByItself, CheckOn, CheckState, Chosen, Decide, DraftRight, Finished, Fixed,
-    Handed, NewPhase, NewProject, NewSending, NewTask, NewWait, Optional, Order, Part, PauseShown,
-    Published, Saving, Shown, StartsShown, Tapped, Undoes, UpstreamView, Verdict,
+    Advice, Approve, ByItself, ChangesShown, CheckOn, CheckState, Chosen, Decide, DraftRight,
+    Finished, Fixed, Handed, NewPhase, NewProject, NewSending, NewTask, NewWait, Optional, Order,
+    Part, PauseShown, Published, Saving, Shown, StartsShown, Tapped, Undoes, UpstreamView, Verdict,
 };
 use sqlx::Result;
 
@@ -79,6 +79,7 @@ async fn approves_with(
         drafts: None,
         optional: chosen,
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     desk.store.approve(tap, task, shown).await
 }
@@ -98,6 +99,7 @@ fn first(chosen: &[Chosen]) -> Approve<'_> {
         drafts: None,
         optional: chosen,
         rollouts: &[],
+        changes: ChangesShown::default(),
     }
 }
 
@@ -614,6 +616,54 @@ async fn work_that_was_built_without_a_step_counts_no_more_once_it_comes_in() ->
     Ok(())
 }
 
+/// Another change of the task was not built on what came in.
+#[tokio::test]
+async fn a_step_that_comes_in_undoes_no_work_of_another_change() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = task(&desk, "Times").await?;
+    let block = |name| format!("```change\nname: {name}\ntitle: {name}\nstands on: nothing\n```\n");
+    let design = format!("{}{}", block("data"), block("page"));
+    let writes = sqlx::query("UPDATE revisions SET text=? WHERE task=?");
+    let writes = writes.bind(&design).bind(&task);
+    writes.execute(&desk.raw).await?;
+    let one = format!("{task}-1");
+    let named = [("data".into(), Some(one.clone())), ("page".into(), None)];
+    let off = chosen(false, false);
+    let new = Approve {
+        changes: ChangesShown {
+            named: &named,
+            ..ChangesShown::default()
+        },
+        ..first(&off)
+    };
+    done(desk.store.approve(tap(), &task, new).await?);
+    let named = "UPDATE phases SET name='Build the other' WHERE line=?||'-2' AND name='Build'";
+    sqlx::query(named).bind(&task).execute(&desk.raw).await?;
+    let (build, _) = begins(&desk, &task, "Build the other").await?;
+    ends(&desk, &build, "built", true).await?;
+    let two = Some(format!("{task}-2"));
+    let named = [("data".into(), Some(one)), ("page".into(), two)];
+    let on = chosen(true, false);
+    let again = Approve {
+        publication: 1,
+        plan: desk.plan(&task).await?.version,
+        changes: ChangesShown {
+            named: &named,
+            ..ChangesShown::default()
+        },
+        ..first(&on)
+    };
+    done(desk.store.approve(tap(), &task, again).await?);
+    let undone: i64 = sqlx::query_scalar("SELECT redo_after FROM phases WHERE id=?")
+        .bind(&build.worker.phase)
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(undone, 0);
+    let (_, from) = begins(&desk, &task, "Build").await?;
+    assert_eq!(from, "main");
+    Ok(())
+}
+
 /// Switched off and on again, a step goes on from what it had, if nothing came in between.
 #[tokio::test]
 async fn a_step_that_is_on_again_goes_on_from_its_own_work() -> Result<()> {
@@ -809,7 +859,7 @@ async fn what_was_sent_or_merged_gets_no_further_step_after_another_approval() -
         let view = desk.store.task("home", &task).await?.unwrap();
         done(
             desk.store
-                .leave_out(tap(), &task, &view.rest.unwrap())
+                .leave_out(tap(), &task, view.lines[0].rest.as_ref().unwrap())
                 .await?,
         );
         let over = if merged {
@@ -843,11 +893,12 @@ async fn what_was_sent_or_merged_gets_no_further_step_after_another_approval() -
             closes: &[],
             stops: &[],
             outdates: &[],
-            left_out: view.left_out.as_ref().map(|one| &*one.id),
+            left_out: view.lines[0].left_out.as_ref().map(|one| &*one.id),
             starts: None,
             drafts: None,
             optional: &off,
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(desk.store.approve(tap(), &task, shown).await?);
         assert_eq!(fixed(&desk, &task).await?, [Some(over); 2]);

@@ -19,11 +19,11 @@ use orchard_core::{
     wait,
 };
 use orchard_store::{
-    AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, Designed, DraftRight, Ending,
-    Finding, FindingAnswer, Finished, Handed, KnownAs, MayMove, NeedsAt, NewLimitChoice, NewPhase,
-    NewTask, NextAfterLimit, Optional, Order, Part, PauseShown, Published, Refusal, Saving, Shown,
-    StartsByItself, StartsShown, Store, Tap, Tapped, TaskView, Undoes, Weight, WhyAsks, Wording,
-    Worker,
+    AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, ChangesShown, Designed,
+    DraftRight, Ending, Finding, FindingAnswer, Finished, Handed, KnownAs, MayMove, NeedsAt,
+    NewLimitChoice, NewPhase, NewTask, NextAfterLimit, Optional, Order, Part, PauseShown,
+    Published, Refusal, Saving, Shown, StartsByItself, StartsShown, Store, Tap, Tapped, TaskView,
+    Undoes, Weight, WhyAsks, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -205,6 +205,7 @@ impl Work {
             drafts,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         self.desk.store.approve(tap, &self.task, shown).await
     }
@@ -1093,7 +1094,7 @@ async fn nobody_goes_on_with_a_design_and_without_the_rest() -> Result<()> {
     sqlx::query("UPDATE phases SET read_only=1")
         .execute(&work.desk.raw)
         .await?;
-    assert_eq!(work.view().await?.rest, None);
+    assert_eq!(work.view().await?.lines[0].rest, None);
     Ok(())
 }
 

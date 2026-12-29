@@ -137,6 +137,14 @@ words! {
     /// - `on_its_way`: accepted, but nobody said that it is merged, or on for everyone if it has a
     ///   flag.
     enum TaskStage { Open, OnItsWay, Done, Dropped, }
+    /// Where one of several changes of a task stands.
+    ///
+    /// - `waits`: for the change that it stands on, or for its turn.
+    /// - `working`: the agent of the task works on this one now.
+    /// - `yours`: one of its steps waits for the owner.
+    /// - `accepted`: all of its steps are, and nobody said that it is merged.
+    /// - `out`: the design does not have it any more, so nobody works on it. What is open stays open.
+    enum ChangeState { Waits, Working, Yours, Accepted, Merged, Out, }
     /// What of a task waits. `merging` can wait only in words, because the owner merges.
     enum StepKind { Designing, Phase, Merging, }
     /// What a workflow can leave to the owner: all steps of one of its phases, or one step.
@@ -783,6 +791,8 @@ sent! {
         name: String,
         status: PhaseStatus,
         ;
+        /// `TaskChange.id` of the one that it builds, if its task has several.
+        change_id: Id,
         /// Present while a worker is at work and Orchard cannot see it.
         unseen: Unseen,
         /// Why its worker has not begun yet: the disk has too little room. One sentence of Orchard's,
@@ -820,10 +830,14 @@ sent! {
         only_reads: bool,
         priority: Ranked,
         ;
+        /// If it has several changes, how many of them are merged.
+        changes_merged: ChangesMerged,
         initiative_id: Id,
         /// The account of the agent that worked on it last. Absent if none ever did.
         agent: Id,
     }
+
+    struct ChangesMerged { merged: usize, of: usize, }
 
     /// The whole sentence is Orchard's. `on` is the other task, for a link.
     struct WaitLine { on: Id, until: Point, says: String, }
@@ -834,6 +848,9 @@ sent! {
     struct Task {
         #[serde(flatten)]
         summary: TaskSummary,
+        /// Of its only change. If it has `changes`, each of those has its own.
+        #[serde(flatten)]
+        change: ChangeFacts,
         outcome: String,
         /// If an agent designs in this task, its revisions are briefs and designs, and `designing` says
         /// which ones are designs.
@@ -855,21 +872,18 @@ sent! {
         /// The newest such approval, also once all of it has started. Send it back as `before` when
         /// the owner approves another one. Absent if there never was one.
         starts_before: StartsShown,
-        pull_request: SentPullRequest,
-        /// What the owner went on without.
-        left_out: LeftOut,
-        /// What the owner can go on without now.
-        rest: Rest,
+        /// Its changes, if it has more than one or ever had: each with steps and a pull request of its own,
+        /// in the order in which one agent builds them. Those that the design left out come last.
+        changes: Vec<TaskChange>,
+        /// What approving the newest version of the design makes of its changes, also if it is approved
+        /// already. Absent if that names none.
+        names_changes: NamedChanges,
         /// The connected tool that wrote its first text, by the owner's name for it.
         drafted_by: String,
         /// The thread that the owner made it of.
         came_from: CameFrom,
         /// Set if the task reviews what somebody else wrote.
         review: Review,
-        /// What somebody else wants to open for this work. Absent once it was sent, declined or put away.
-        wish: Wish,
-        /// Absent once the owner sent something themselves, or let their right count here again.
-        said_no: SaidNo,
         /// Set if an agent designs in it before anything is built.
         designing: Designing,
         /// What its workflow leaves to the owner. Absent if that is nothing. `phases` has only what is on.
@@ -880,6 +894,65 @@ sent! {
         rollout_plans: RolloutPlans,
         /// The owner allowed it with the design, and it counts now.
         drafts: AllowsDrafts,
+    }
+
+    /// What was sent of one change of a task, and what the owner said about its end.
+    #[derive(Default)]
+    struct ChangeFacts {
+        ;
+        pull_request: SentPullRequest,
+        /// What the owner went on without.
+        left_out: LeftOut,
+        /// What the owner can go on without now.
+        rest: Rest,
+        /// What somebody else wants to open for this work. Absent once it was sent, declined or put away.
+        wish: Wish,
+        /// Absent once the owner sent something themselves, or let their right count here again.
+        said_no: SaidNo,
+    }
+
+    struct NamedChanges {
+        /// In the order of the design.
+        changes: Vec<NamedChange>,
+        /// Those that are there and that this version does not have.
+        out: Vec<ChangeOut>,
+        ;
+        /// Why Orchard cannot read the list. The design cannot be approved like this.
+        wrong: String,
+    }
+
+    struct NamedChange {
+        name: String,
+        title: String,
+        /// What becomes of it, in a word or two of Orchard's.
+        says: String,
+        ;
+        /// The change that is there already. Absent for a new one.
+        id: Id,
+        /// The title of the one that has to be merged before it.
+        stands_on: String,
+    }
+
+    struct ChangeOut {
+        id: Id,
+        title: String,
+        /// What becomes of it and of its pull request. Orchard closes nothing by itself.
+        says: String,
+    }
+
+    struct TaskChange {
+        id: Id,
+        title: String,
+        state: ChangeState,
+        /// What it waits for or how it stands. One sentence of Orchard's.
+        says: String,
+        /// Its steps, of those in `Task.phases`. None if the design left it out.
+        phase_ids: Vec<Id>,
+        #[serde(flatten)]
+        facts: ChangeFacts,
+        ;
+        /// The `id` of the change that has to be merged before it.
+        stands_on: Id,
     }
 
     /// Orchard opens a draft of the work by itself, and puts later work of the task onto it. It ends with
@@ -989,6 +1062,8 @@ sent! {
         read_only: bool,
         ;
         part_of: String,
+        /// Only if the task has several changes, see `TaskChange.id`.
+        change_id: Id,
     }
 
     /// The owner declined a wish of this task, so no right of theirs opens anything for it. An agent can
@@ -1022,22 +1097,22 @@ sent! {
         allowed: bool,
     }
 
-    /// The last phases of a task, if each of them only reads and nobody works on one or waits for an
+    /// The last phases of a change, if each of them only reads and nobody works on one or waits for an
     /// answer about it. Send it back as it is to go on without them.
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Rest {
         /// The approval it is for.
         publication: i64,
-        /// The accepted result that is then the one of the whole task.
+        /// The accepted result that is then the one of the whole change.
         result_id: Id,
         phase_ids: Vec<Id>,
         ;
-        /// The newest `LeftOut.id` of the task, also if the owner took it back.
+        /// The newest `LeftOut.id` of the change, also if the owner took it back.
         last: Id,
     }
 
-    /// These phases have no result, and nobody reviewed the work in them. The task counts as accepted
+    /// These phases have no result, and nobody reviewed the work in them. The change counts as accepted
     /// all the same. It ends if that result is reopened or a design is approved again.
     struct LeftOut {
         /// Send it back to bring them back.
@@ -1898,6 +1973,8 @@ sent! {
         project: String,
         at: String,
         ; phase_id: Id, request_id: Id, artifact_id: Id, action_id: Id,
+        /// The change that it is about, if its task has several.
+        change_id: Id,
         /// How many open questions of one run this stands for, if there is more than one. `requestId`
         /// is the first of them. Those that the Lead has are not counted while others wait for the owner.
         questions: i64,
@@ -3571,7 +3648,20 @@ received! {
         rollouts: Option<Vec<ReadPlan>>,
         /// With the same tap: Orchard may open the work of this task as a draft.
         drafts: Option<YesToDrafts>,
+        /// `Task.namesChanges` as it was on screen, or what the owner went on without in a task that has
+        /// several changes.
+        changes: Option<ReadChanges>,
     }
+
+    struct ReadChanges {
+        named: Vec<ReadChange>,
+        /// Each `ChangeOut.id`.
+        out: Vec<Id>,
+        /// The `leftOut.id` of each of `Task.changes` that is not merged. This ends them.
+        left_out: Vec<Id>,
+    }
+
+    struct ReadChange { name: String, id: Option<Id>, }
 
     /// Both from `MayDraft`, as they were on screen. If one is another one now, the tap is outdated.
     struct YesToDrafts { says: String, shown: String, }

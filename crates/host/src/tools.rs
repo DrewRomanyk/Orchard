@@ -319,9 +319,9 @@ impl Tool {
             Self::CreateArtifact => About {
                 name: "create_artifact",
                 roles: BOTH,
-                description: "Ask for a pull request with the work of your task, if people are to read or \
-                    merge it outside. This opens nothing. Orchard keeps what you propose, and once the \
-                    whole task is accepted the owner sees it and sends it, changes it or declines it. \
+                description: "Ask for a pull request with the work of your task, or of the one change of it \
+                    that you build, if people are to read or merge it outside. This opens nothing. \
+                    Orchard keeps what you propose, and once all of that work is accepted the owner sees it and sends it, changes it or declines it. \
                     If a right of theirs covers it, Orchard opens it then. So a worker calls this \
                     before finish_phase, and never waits for it. `input` takes `title`, `text` and \
                     `draft`, each only if you want something else than Orchard's own. Write for whoever \

@@ -1,0 +1,14 @@
+[
+  {
+    "id": "t-1-2",
+    "name": "phone",
+    "says": "goes on",
+    "standsOn": "Quiet hours in the settings",
+    "title": "Quiet hours on the phone"
+  },
+  {
+    "name": "phone",
+    "says": "goes on",
+    "title": "Quiet hours on the phone"
+  }
+]

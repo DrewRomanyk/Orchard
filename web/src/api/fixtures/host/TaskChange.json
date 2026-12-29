@@ -1,0 +1,534 @@
+[
+  {
+    "id": "t-1-2",
+    "phaseIds": [
+      "p-4",
+      "p-5"
+    ],
+    "says": "Its result waits for you",
+    "state": "waits",
+    "title": "Quiet hours on the phone"
+  },
+  {
+    "id": "t-1-2",
+    "leftOut": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "id": "l-1",
+      "phaseIds": [
+        "p-2"
+      ],
+      "sent": true
+    },
+    "phaseIds": [
+      "p-4",
+      "p-5"
+    ],
+    "pullRequest": {
+      "base": "next",
+      "becomes": {
+        "byItself": [
+          {
+            "action": "merge",
+            "asks": true,
+            "shown": "c04d",
+            "title": "Merge"
+          }
+        ],
+        "kindId": "orchard/pull-request",
+        "opens": false,
+        "title": "Pull request"
+      },
+      "beforeYes": false,
+      "branch": "orchard/t1-alarms",
+      "changed": false,
+      "commit": "c2",
+      "draft": false,
+      "host": "github.com",
+      "left": [
+        {
+          "branch": "orchard/t1-alarms-old",
+          "host": "github.com",
+          "repository": "tide/timer"
+        }
+      ],
+      "letBe": true,
+      "notLinked": false,
+      "onto": false,
+      "problem": "Nobody knows.",
+      "repository": "tide/timer",
+      "resultId": "r1",
+      "sentAt": "2026-12-21T22:20:00Z",
+      "shown": {
+        "id": "s1",
+        "tries": 1
+      },
+      "state": "half",
+      "title": "Alarms",
+      "work": "c1"
+    },
+    "rest": {
+      "last": "l-1",
+      "phaseIds": [
+        "p-2"
+      ],
+      "publication": 1,
+      "resultId": "r-1"
+    },
+    "saidNo": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "id": "w0",
+      "rule": 1,
+      "says": "Orchard opens a pull request by itself."
+    },
+    "says": "Its result waits for you",
+    "standsOn": "t-1-1",
+    "state": "waits",
+    "title": "Quiet hours on the phone",
+    "wish": {
+      "allowed": true,
+      "at": "2026-12-21T22:20:00Z",
+      "by": "lead",
+      "id": "w1",
+      "problem": "No check ran on it.",
+      "state": "asks",
+      "why": "The team reads it there."
+    }
+  },
+  {
+    "id": "t-1-2",
+    "leftOut": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "id": "l-1",
+      "phaseIds": [
+        "p-2"
+      ],
+      "sent": true
+    },
+    "phaseIds": [
+      "p-4",
+      "p-5"
+    ],
+    "pullRequest": {
+      "base": "next",
+      "becomes": {
+        "byItself": [
+          {
+            "action": "merge",
+            "asks": true,
+            "shown": "c04d",
+            "title": "Merge"
+          }
+        ],
+        "kindId": "orchard/pull-request",
+        "opens": false,
+        "title": "Pull request"
+      },
+      "beforeYes": false,
+      "branch": "orchard/t1-alarms",
+      "changed": false,
+      "commit": "c2",
+      "draft": false,
+      "host": "github.com",
+      "left": [
+        {
+          "branch": "orchard/t1-alarms-old",
+          "host": "github.com",
+          "repository": "tide/timer"
+        }
+      ],
+      "letBe": true,
+      "notLinked": false,
+      "onto": false,
+      "problem": "Nobody knows.",
+      "repository": "tide/timer",
+      "resultId": "r1",
+      "sentAt": "2026-12-21T22:20:00Z",
+      "shown": {
+        "id": "s1",
+        "tries": 1
+      },
+      "state": "half",
+      "title": "Alarms",
+      "work": "c1"
+    },
+    "rest": {
+      "last": "l-1",
+      "phaseIds": [
+        "p-2"
+      ],
+      "publication": 1,
+      "resultId": "r-1"
+    },
+    "saidNo": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "id": "w0",
+      "rule": 1,
+      "says": "Orchard opens a pull request by itself."
+    },
+    "says": "Its result waits for you",
+    "standsOn": "t-1-1",
+    "state": "working",
+    "title": "Quiet hours on the phone",
+    "wish": {
+      "allowed": true,
+      "at": "2026-12-21T22:20:00Z",
+      "by": "lead",
+      "id": "w1",
+      "problem": "No check ran on it.",
+      "state": "asks",
+      "why": "The team reads it there."
+    }
+  },
+  {
+    "id": "t-1-2",
+    "leftOut": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "id": "l-1",
+      "phaseIds": [
+        "p-2"
+      ],
+      "sent": true
+    },
+    "phaseIds": [
+      "p-4",
+      "p-5"
+    ],
+    "pullRequest": {
+      "base": "next",
+      "becomes": {
+        "byItself": [
+          {
+            "action": "merge",
+            "asks": true,
+            "shown": "c04d",
+            "title": "Merge"
+          }
+        ],
+        "kindId": "orchard/pull-request",
+        "opens": false,
+        "title": "Pull request"
+      },
+      "beforeYes": false,
+      "branch": "orchard/t1-alarms",
+      "changed": false,
+      "commit": "c2",
+      "draft": false,
+      "host": "github.com",
+      "left": [
+        {
+          "branch": "orchard/t1-alarms-old",
+          "host": "github.com",
+          "repository": "tide/timer"
+        }
+      ],
+      "letBe": true,
+      "notLinked": false,
+      "onto": false,
+      "problem": "Nobody knows.",
+      "repository": "tide/timer",
+      "resultId": "r1",
+      "sentAt": "2026-12-21T22:20:00Z",
+      "shown": {
+        "id": "s1",
+        "tries": 1
+      },
+      "state": "half",
+      "title": "Alarms",
+      "work": "c1"
+    },
+    "rest": {
+      "last": "l-1",
+      "phaseIds": [
+        "p-2"
+      ],
+      "publication": 1,
+      "resultId": "r-1"
+    },
+    "saidNo": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "id": "w0",
+      "rule": 1,
+      "says": "Orchard opens a pull request by itself."
+    },
+    "says": "Its result waits for you",
+    "standsOn": "t-1-1",
+    "state": "yours",
+    "title": "Quiet hours on the phone",
+    "wish": {
+      "allowed": true,
+      "at": "2026-12-21T22:20:00Z",
+      "by": "lead",
+      "id": "w1",
+      "problem": "No check ran on it.",
+      "state": "asks",
+      "why": "The team reads it there."
+    }
+  },
+  {
+    "id": "t-1-2",
+    "leftOut": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "id": "l-1",
+      "phaseIds": [
+        "p-2"
+      ],
+      "sent": true
+    },
+    "phaseIds": [
+      "p-4",
+      "p-5"
+    ],
+    "pullRequest": {
+      "base": "next",
+      "becomes": {
+        "byItself": [
+          {
+            "action": "merge",
+            "asks": true,
+            "shown": "c04d",
+            "title": "Merge"
+          }
+        ],
+        "kindId": "orchard/pull-request",
+        "opens": false,
+        "title": "Pull request"
+      },
+      "beforeYes": false,
+      "branch": "orchard/t1-alarms",
+      "changed": false,
+      "commit": "c2",
+      "draft": false,
+      "host": "github.com",
+      "left": [
+        {
+          "branch": "orchard/t1-alarms-old",
+          "host": "github.com",
+          "repository": "tide/timer"
+        }
+      ],
+      "letBe": true,
+      "notLinked": false,
+      "onto": false,
+      "problem": "Nobody knows.",
+      "repository": "tide/timer",
+      "resultId": "r1",
+      "sentAt": "2026-12-21T22:20:00Z",
+      "shown": {
+        "id": "s1",
+        "tries": 1
+      },
+      "state": "half",
+      "title": "Alarms",
+      "work": "c1"
+    },
+    "rest": {
+      "last": "l-1",
+      "phaseIds": [
+        "p-2"
+      ],
+      "publication": 1,
+      "resultId": "r-1"
+    },
+    "saidNo": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "id": "w0",
+      "rule": 1,
+      "says": "Orchard opens a pull request by itself."
+    },
+    "says": "Its result waits for you",
+    "standsOn": "t-1-1",
+    "state": "accepted",
+    "title": "Quiet hours on the phone",
+    "wish": {
+      "allowed": true,
+      "at": "2026-12-21T22:20:00Z",
+      "by": "lead",
+      "id": "w1",
+      "problem": "No check ran on it.",
+      "state": "asks",
+      "why": "The team reads it there."
+    }
+  },
+  {
+    "id": "t-1-2",
+    "leftOut": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "id": "l-1",
+      "phaseIds": [
+        "p-2"
+      ],
+      "sent": true
+    },
+    "phaseIds": [
+      "p-4",
+      "p-5"
+    ],
+    "pullRequest": {
+      "base": "next",
+      "becomes": {
+        "byItself": [
+          {
+            "action": "merge",
+            "asks": true,
+            "shown": "c04d",
+            "title": "Merge"
+          }
+        ],
+        "kindId": "orchard/pull-request",
+        "opens": false,
+        "title": "Pull request"
+      },
+      "beforeYes": false,
+      "branch": "orchard/t1-alarms",
+      "changed": false,
+      "commit": "c2",
+      "draft": false,
+      "host": "github.com",
+      "left": [
+        {
+          "branch": "orchard/t1-alarms-old",
+          "host": "github.com",
+          "repository": "tide/timer"
+        }
+      ],
+      "letBe": true,
+      "notLinked": false,
+      "onto": false,
+      "problem": "Nobody knows.",
+      "repository": "tide/timer",
+      "resultId": "r1",
+      "sentAt": "2026-12-21T22:20:00Z",
+      "shown": {
+        "id": "s1",
+        "tries": 1
+      },
+      "state": "half",
+      "title": "Alarms",
+      "work": "c1"
+    },
+    "rest": {
+      "last": "l-1",
+      "phaseIds": [
+        "p-2"
+      ],
+      "publication": 1,
+      "resultId": "r-1"
+    },
+    "saidNo": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "id": "w0",
+      "rule": 1,
+      "says": "Orchard opens a pull request by itself."
+    },
+    "says": "Its result waits for you",
+    "standsOn": "t-1-1",
+    "state": "merged",
+    "title": "Quiet hours on the phone",
+    "wish": {
+      "allowed": true,
+      "at": "2026-12-21T22:20:00Z",
+      "by": "lead",
+      "id": "w1",
+      "problem": "No check ran on it.",
+      "state": "asks",
+      "why": "The team reads it there."
+    }
+  },
+  {
+    "id": "t-1-2",
+    "leftOut": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "id": "l-1",
+      "phaseIds": [
+        "p-2"
+      ],
+      "sent": true
+    },
+    "phaseIds": [
+      "p-4",
+      "p-5"
+    ],
+    "pullRequest": {
+      "base": "next",
+      "becomes": {
+        "byItself": [
+          {
+            "action": "merge",
+            "asks": true,
+            "shown": "c04d",
+            "title": "Merge"
+          }
+        ],
+        "kindId": "orchard/pull-request",
+        "opens": false,
+        "title": "Pull request"
+      },
+      "beforeYes": false,
+      "branch": "orchard/t1-alarms",
+      "changed": false,
+      "commit": "c2",
+      "draft": false,
+      "host": "github.com",
+      "left": [
+        {
+          "branch": "orchard/t1-alarms-old",
+          "host": "github.com",
+          "repository": "tide/timer"
+        }
+      ],
+      "letBe": true,
+      "notLinked": false,
+      "onto": false,
+      "problem": "Nobody knows.",
+      "repository": "tide/timer",
+      "resultId": "r1",
+      "sentAt": "2026-12-21T22:20:00Z",
+      "shown": {
+        "id": "s1",
+        "tries": 1
+      },
+      "state": "half",
+      "title": "Alarms",
+      "work": "c1"
+    },
+    "rest": {
+      "last": "l-1",
+      "phaseIds": [
+        "p-2"
+      ],
+      "publication": 1,
+      "resultId": "r-1"
+    },
+    "saidNo": {
+      "at": "2026-12-21T22:20:00Z",
+      "by": "Drew",
+      "id": "w0",
+      "rule": 1,
+      "says": "Orchard opens a pull request by itself."
+    },
+    "says": "Its result waits for you",
+    "standsOn": "t-1-1",
+    "state": "out",
+    "title": "Quiet hours on the phone",
+    "wish": {
+      "allowed": true,
+      "at": "2026-12-21T22:20:00Z",
+      "by": "lead",
+      "id": "w1",
+      "problem": "No check ran on it.",
+      "state": "asks",
+      "why": "The team reads it there."
+    }
+  }
+]

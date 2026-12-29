@@ -15,8 +15,8 @@ use orchard_core::{
     wait::Step,
 };
 use orchard_store::{
-    Approve, Asked, Asking, Began, ByItself, Decide, DraftRight, Dropping, Finished, Handed,
-    Impossible, NewPhase, NewProject, NewTask, NewWait, Order, PauseShown, Plan, PlanView,
+    Approve, Asked, Asking, Began, ByItself, ChangesShown, Decide, DraftRight, Dropping, Finished,
+    Handed, Impossible, NewPhase, NewProject, NewTask, NewWait, Order, PauseShown, Plan, PlanView,
     ProjectView, Reach, Report, Saving, Says, SeenArchiving, Shown, StartsByItself, StartsShown,
     Store, Taken, TakingUp, Tap, Tapped, Undoes, Verdict, Wording, Worker,
 };
@@ -192,6 +192,7 @@ impl Desk {
             drafts,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(self.store.approve(tap(), task, shown).await?);
         Ok(())

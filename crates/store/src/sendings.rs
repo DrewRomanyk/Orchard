@@ -475,13 +475,14 @@ async fn still_accepted(
     task: &str,
     what: &NewSending,
 ) -> Result<bool> {
-    let accepted: Option<String> =
-        sqlx::query_scalar("SELECT files FROM task_results WHERE space=? AND task=? AND result=?")
-            .bind(space)
-            .bind(task)
-            .bind(&what.result)
-            .fetch_optional(tx)
-            .await?;
+    let accepted: Option<String> = sqlx::query_scalar(
+        "SELECT files FROM task_results WHERE space=? AND task=? AND result=? AND is_out=0",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(&what.result)
+    .fetch_optional(tx)
+    .await?;
     Ok(accepted.as_ref() == Some(&what.files))
 }
 
@@ -1328,32 +1329,33 @@ impl Store {
         Ok(all)
     }
 
-    /// What was sent last for each of these tasks, if anything was.
+    /// What was sent last for each change of these tasks, in the order in which they are built. A task for
+    /// which nothing was is not in it.
     pub async fn sendings_of(
         &self,
         space: &str,
         tasks: &[&str],
-    ) -> Result<BTreeMap<String, SendingView>> {
+    ) -> Result<BTreeMap<String, Vec<SendingView>>> {
         let mut tx = self.0.begin().await?;
-        let mut all = BTreeMap::new();
+        let mut all: BTreeMap<String, Vec<_>> = BTreeMap::new();
         for task in tasks {
-            let Some(line) = lines::first(&mut tx, space, task).await? else {
-                continue;
-            };
-            let one = sending(&mut tx, space, &line).await?;
-            all.extend(one.map(|one| ((*task).to_owned(), one)));
+            for line in lines::of_task(&mut tx, space, task).await? {
+                if let Some(one) = sending(&mut tx, space, &line).await? {
+                    all.entry((*task).to_owned()).or_default().push(one);
+                }
+            }
         }
         Ok(all)
     }
 
-    /// All that was opened for a task or went onto one that was open, the newest first.
-    pub async fn opened_so_far(&self, space: &str, task: &str) -> Result<Vec<Arrived>> {
+    /// All that was opened for one change or went onto one that was open, the newest first.
+    pub async fn opened_so_far(&self, space: &str, line: &str) -> Result<Vec<Arrived>> {
         let all = sqlx::query(
-            "SELECT * FROM sendings WHERE space=? AND task=? AND state='opened'
+            "SELECT * FROM sendings WHERE space=? AND line=? AND state='opened'
             ORDER BY rowid DESC",
         )
         .bind(space)
-        .bind(task)
+        .bind(line)
         .fetch_all(&self.0)
         .await?;
         let arrived = |row: &SqliteRow| {

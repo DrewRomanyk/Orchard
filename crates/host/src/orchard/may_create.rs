@@ -14,8 +14,8 @@ use orchard_core::{
 };
 use orchard_runner::{Account, Held, SignIn};
 use orchard_store::{
-    self as store, CreateRule, GH, NewWish, Old, ProjectView, RulesFor, SendingState, SendingView,
-    Stops, TaskView, ToCreate, WishState, WishView, Wished,
+    self as store, CreateRule, GH, NewWish, Old, OneChange, ProjectView, RulesFor, SendingState,
+    SendingView, Stops, TaskView, ToCreate, WishState, WishView, Wished,
 };
 
 use super::{
@@ -66,6 +66,7 @@ fn how(to: &store::UpstreamView, new: Option<&New>) -> String {
 fn because(old: Old) -> &'static str {
     match old {
         Old::Dropped => "The task was dropped since.",
+        Old::LeftOut => "The design does not have this change any more.",
         Old::NotAccepted => "The result that it was for was sent back or taken back.",
         Old::OtherRun => "Somebody worked on it since.",
         Old::OtherCommit => "What was accepted in the end has another commit.",
@@ -263,6 +264,29 @@ impl Opens {
     }
 }
 
+/// For an agent that asks for what was sent already. What GitHub said about a failure is for the
+/// owner, because those are words of others.
+fn how_it_went(task: String, change: Option<&OneChange>) -> CreateAnswer {
+    let sending = change.and_then(|change| change.line.sending.as_ref());
+    let what = sending.map(|one| &one.what);
+    let number = match sending.map(|one| &one.state) {
+        Some(SendingState::Opened { number, .. }) => Some(*number),
+        _ => None,
+    };
+    let half = matches!(
+        sending.map(|one| &one.state),
+        Some(SendingState::Half { .. })
+    );
+    let link = number.zip(what);
+    CreateAnswer {
+        task,
+        state: number.map_or("sending", |_| "opened").into(),
+        why: half.then(|| "It stopped halfway. Orchard or the owner goes on with it.".into()),
+        artifact: sending.and_then(|one| one.artifact.clone()),
+        link: link.map(|(number, what)| address(&what.host, &what.repository, number)),
+    }
+}
+
 impl Orchard {
     /// Who opens one in this project now, and what stands for that in a wish.
     async fn how_now(&self, project: &ProjectView) -> Reply<(String, Option<New>)> {
@@ -287,6 +311,21 @@ impl Orchard {
                 "This task only reads what somebody else wrote, so nothing of it can be opened.",
             ));
         }
+        // A worker asks for the change that it builds.
+        let own = view
+            .phases
+            .iter()
+            .position(|phase| phase.id == worker.phase);
+        let own = own.and_then(|own| view.summary.phases[own].line.as_deref());
+        let change = match (own, wanted.change.as_deref().map(str::trim)) {
+            (None, Some(name)) => {
+                let mut named = view.named();
+                let one = named.find(|one| one.name.as_deref() == Some(name));
+                view.change(one.map(|one| &*one.id))
+                    .filter(|_| one.is_some())
+            }
+            (own, _) => view.change(own),
+        };
         let project = self.project_view(&view.summary.project).await?;
         let (how, new) = self.how_now(&project).await?;
         let creates = new.as_ref().and_then(|new| new.creates.as_ref());
@@ -295,6 +334,7 @@ impl Orchard {
         let new = NewWish {
             call,
             task: &task,
+            change: wanted.change.as_deref().map(str::trim),
             input: &input,
             why: &why,
             how: &how,
@@ -308,7 +348,21 @@ impl Orchard {
                     "Nobody handed in anything for this task yet, so there is nothing to open.",
                 ));
             }
-            Wished::IsSent => return self.how_it_went(task).await,
+            Wished::WhichChange(names) => {
+                return Err(Refusal::new(
+                    Problem::Invalid,
+                    match names.is_empty() {
+                        true => "The design of this task names no changes, so leave `change` out."
+                            .into(),
+                        false => format!(
+                            "This task has several changes, each with a pull request of its own. Say \
+                             in `change` which one: {}.",
+                            names.join(", ")
+                        ),
+                    },
+                ));
+            }
+            Wished::IsSent => return Ok(how_it_went(task, change.as_ref())),
             Wished::Refused(_) => {
                 return Err(blocked(
                     "This task takes nothing any more, so nobody was asked.",
@@ -319,7 +373,7 @@ impl Orchard {
         self.changed();
         self.create_soon();
         let (state, why) = match wish.state {
-            WishState::Sent => return self.how_it_went(task).await,
+            WishState::Sent => return Ok(how_it_went(task, change.as_ref())),
             WishState::Declined => ("declined", Some("The owner does not want it.")),
             WishState::Old(old) => ("old", Some(because(old))),
             WishState::PutAway => ("old", Some("The owner put it away.")),
@@ -332,29 +386,6 @@ impl Orchard {
             why: why.map(str::to_owned),
             artifact: None,
             link: None,
-        })
-    }
-
-    /// For an agent that asks for what was sent already. What GitHub said about a failure is for the
-    /// owner, because those are words of others.
-    async fn how_it_went(&self, task: String) -> Reply<CreateAnswer> {
-        let sending = self.task_view(&task).await?.sending;
-        let what = sending.as_ref().map(|one| &one.what);
-        let number = match sending.as_ref().map(|one| &one.state) {
-            Some(SendingState::Opened { number, .. }) => Some(*number),
-            _ => None,
-        };
-        let half = matches!(
-            sending.as_ref().map(|one| &one.state),
-            Some(SendingState::Half { .. })
-        );
-        let link = number.zip(what);
-        Ok(CreateAnswer {
-            task,
-            state: number.map_or("sending", |_| "opened").into(),
-            why: half.then(|| "It stopped halfway. Orchard or the owner goes on with it.".into()),
-            artifact: sending.as_ref().and_then(|one| one.artifact.clone()),
-            link: link.map(|(number, what)| address(&what.host, &what.repository, number)),
         })
     }
 
@@ -373,11 +404,11 @@ impl Orchard {
     /// waits until these files are accepted.
     pub(super) async fn wish_to_send(
         &self,
-        view: &TaskView,
+        view: &OneChange,
         project: &ProjectView,
         accepting: Option<&str>,
     ) -> Reply<Option<WishView>> {
-        let wish = self.store.wish(SPACE, &view.summary.id).await?;
+        let wish = self.store.wish(SPACE, &view.line.id).await?;
         let Some(wish) = wish.filter(|wish| match wish.state {
             WishState::Asks => true,
             WishState::Waits => accepting.is_some() && accepting == wish.files.as_deref(),
@@ -392,10 +423,10 @@ impl Orchard {
     /// The same for the page of the task, also if it only waits or is out of date.
     pub(super) async fn wish_on_page(
         &self,
-        view: &TaskView,
+        view: &OneChange,
         project: &ProjectView,
     ) -> Reply<Option<Wish>> {
-        let Some(wish) = self.store.wish(SPACE, &view.summary.id).await? else {
+        let Some(wish) = self.store.wish(SPACE, &view.line.id).await? else {
             return Ok(None);
         };
         if let WishState::Sent | WishState::Declined | WishState::PutAway = wish.state {
@@ -409,10 +440,10 @@ impl Orchard {
         };
         let allowed = match state {
             WishIs::Old => false,
-            WishIs::Asks => self.is_covered(&view.summary.id).await?,
+            WishIs::Asks => self.is_covered(&view.line.id).await?,
             WishIs::Waits => {
                 let rule = self.store.create_rule(SPACE, &project.id).await?;
-                let no = self.store.no_to_wish(SPACE, &view.summary.id).await?;
+                let no = self.store.no_to_wish(SPACE, &view.line.id).await?;
                 let kept = self.store.kept_at_task(SPACE, &view.summary.id).await?;
                 let mut kept = kept.iter();
                 let is_kept = kept.any(|one| matches!(one.action, Action::Push | Action::Open));
@@ -433,9 +464,9 @@ impl Orchard {
         }))
     }
 
-    async fn is_covered(&self, task: &str) -> Reply<bool> {
+    async fn is_covered(&self, change: &str) -> Reply<bool> {
         let due = self.store.to_create(SPACE).await?;
-        Ok((due.iter()).any(|one| one.task == task && one.needs.is_none()))
+        Ok((due.iter()).any(|one| one.line == change && one.needs.is_none()))
     }
 
     /// Those that wait for a decision of the owner. One that a right covers does not, and one that is out
@@ -448,7 +479,7 @@ impl Orchard {
         let due = self.store.to_create(SPACE).await?;
         let goes = |wish: &WishView| {
             let mut due = due.iter();
-            due.any(|one| one.task == wish.task && one.needs.is_none())
+            due.any(|one| one.line == wish.line && one.needs.is_none())
         };
         all.retain(|wish| !goes(wish));
         let mut fresh = Vec::new();
@@ -511,9 +542,9 @@ impl Orchard {
         Ok(())
     }
 
-    /// The no of the owner that holds for the task, with the right that it holds against.
-    pub(super) async fn no_on_page(&self, task: &str, project: &str) -> Reply<Option<SaidNo>> {
-        let Some(no) = self.store.no_to_wish(SPACE, task).await? else {
+    /// The no of the owner that holds for this change, with the right that it holds against.
+    pub(super) async fn no_on_page(&self, change: &str, project: &str) -> Reply<Option<SaidNo>> {
+        let Some(no) = self.store.no_to_wish(SPACE, change).await? else {
             return Ok(None);
         };
         let rule = self.store.create_rule(SPACE, project).await?;
@@ -767,17 +798,22 @@ impl Orchard {
         task: Option<&TaskView>,
     ) -> Reply<(Drafts, tokio::sync::OwnedMutexGuard<()>)> {
         if let Some(view) = task {
-            if (self.store.no_to_wish(SPACE, &view.summary.id).await?).is_some() {
-                return Err(blocked(
-                    "You said no to a pull request of this task, so each one of it waits for you.",
-                ));
+            // A no ends the right of the whole task, whichever change it was about.
+            for change in view.named() {
+                if (self.store.no_to_wish(SPACE, &change.id).await?).is_some() {
+                    return Err(blocked(
+                        "You said no to a pull request of this task, so each one of it waits for you.",
+                    ));
+                }
             }
             let is_open = |one: &SendingView| {
                 let stood = store::Stood::Open;
                 one.of_design
                     && matches!(one.state, SendingState::Opened { stood: is, .. } if is == stood)
             };
-            if view.sending.as_ref().is_some_and(|one| !is_open(one)) {
+            let is_sent =
+                |change: &store::LineView| change.sending.as_ref().is_some_and(|one| !is_open(one));
+            if view.named().count() > 0 && view.named().all(is_sent) {
                 return Err(blocked(
                     "Something was sent for this task already, so what comes after it waits for you.",
                 ));
@@ -907,7 +943,7 @@ impl Orchard {
                 return;
             }
             // The owner sends this one with the tap that accepted it.
-            if lock(&self.accepting).contains(&one.task) {
+            if lock(&self.accepting).contains(&one.line) {
                 continue;
             }
             fault::point("create chosen");
@@ -934,7 +970,7 @@ impl Orchard {
         let Ok((how, _)) = self.how_now(&project).await else {
             return Ok(());
         };
-        let wish = self.store.wish(SPACE, &one.task).await?;
+        let wish = self.store.wish(SPACE, &one.line).await?;
         let wish = wish.filter(|wish| wish.state == WishState::Asks && wish.how == how);
         let id = wish.as_ref().map(|wish| &*wish.id);
         let asked = self
@@ -961,7 +997,10 @@ impl Orchard {
             return self.draft_one(one, &rule).await;
         }
         let view = self.task_view(&one.task).await?;
-        if view.summary.plan.stage != Stage::OnItsWay {
+        let Some(view) = view.change(Some(&one.line)) else {
+            return Ok(());
+        };
+        if !show::may_go_on(&view.summary, &one.line) {
             return Ok(());
         }
         let project = self.project_view(&one.project).await?;
@@ -969,7 +1008,7 @@ impl Orchard {
         let Ok((how, _)) = self.how_now(&project).await else {
             return Ok(());
         };
-        let wish = self.store.wish(SPACE, &one.task).await?;
+        let wish = self.store.wish(SPACE, &one.line).await?;
         let wish = wish.filter(|wish| wish.state == WishState::Asks && wish.how == how);
         if wish.is_none() && (rule.right.who != Who::ByItself || !one.is_new) {
             return Ok(());
@@ -977,7 +1016,8 @@ impl Orchard {
         if let Some(needs) = &one.needs {
             return self.ask_owner(one, needs).await;
         }
-        let ready = self.ready_to_send(&one.task, Of::Accepted).await?;
+        let of = Of::Accepted(Some(&one.line));
+        let ready = self.ready_to_send(&one.task, of).await?;
         let becomes = ready.shown.sends.becomes.as_ref();
         let becomes = becomes.map(|one| (&one.kind_id, one.shown.as_ref()));
         if becomes != Some((&rule.kind, Some(&rule.digest))) {
@@ -1033,7 +1073,8 @@ impl Orchard {
         let work = Work {
             programs: &ready.programs,
             programs_unsure: ready.shown.programs_unsure == Some(true),
-            other_branch: new.onto.is_none() && *branch != show::task_branch(&view.summary),
+            other_branch: new.onto.is_none()
+                && *branch != show::change_branch(&view.summary, &one.line),
             title_problem: problem.as_deref(),
             ..nothing_against(&opens.bound)
         };
@@ -1218,7 +1259,7 @@ fn to_send(right: &Right, wish: Option<&WishView>, ready: &Ready) -> store::NewS
 
 fn speaks_against(
     right: &Right,
-    (view, ready): (&TaskView, &Ready),
+    (view, ready): (&OneChange, &Ready),
     title_problem: Option<&str>,
     now: &Bound,
 ) -> Option<String> {
@@ -1236,7 +1277,7 @@ fn speaks_against(
             && !results.iter().any(|(said, _)| said.despite_checks),
         programs: &ready.programs,
         programs_unsure: shown.programs_unsure == Some(true),
-        other_branch: shown.sends.branch != show::task_branch(&view.summary),
+        other_branch: shown.sends.branch != show::change_branch(&view.summary, &view.line.id),
         title_problem,
         now,
     })

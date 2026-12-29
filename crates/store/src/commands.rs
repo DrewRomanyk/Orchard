@@ -98,6 +98,8 @@ pub enum Refusal {
     WaitedFor(String),
     /// The design names a flag, and this is what is wrong with its schedule.
     Schedule(String),
+    /// The design names several changes, and this is what is wrong with their list.
+    Changes(String),
     /// Some people get this flag, and nobody would watch it any more. This is its title.
     FlagIsOpen(String),
     /// Another project has this key or had it.

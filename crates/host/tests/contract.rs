@@ -133,7 +133,28 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         "Task",
         vec![json(&task(design(), vec![], vec![])), json(&full)],
     );
-    add("LeftOut", vec![json(&full.left_out)]);
+    add("LeftOut", vec![json(&full.change.left_out)]);
+    let first = TaskChange {
+        facts: ChangeFacts::default(),
+        stands_on: None,
+        ..task_change(ChangeState::Waits)
+    };
+    let others = all(ChangeState::ALL, |state| json(&task_change(state)));
+    add("TaskChange", [vec![json(&first)], others].concat());
+    let readable = NamedChanges {
+        wrong: None,
+        ..named_changes()
+    };
+    add(
+        "NamedChanges",
+        vec![json(&named_changes()), json(&readable)],
+    );
+    let new = NamedChange {
+        id: None,
+        stands_on: None,
+        ..named_change()
+    };
+    add("NamedChange", vec![json(&named_change()), json(&new)]);
     let parts = all(OptionalPart::ALL, |part| {
         json(&Optional {
             part,
@@ -162,6 +183,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("FindingAnswer", answers.map(json).collect());
     let alone = OffStep {
         part_of: None,
+        change_id: None,
         ..off_step()
     };
     add("OffStep", vec![json(&off_step()), json(&alone)]);
@@ -894,7 +916,10 @@ const PARTS: &[&str] = &[
     "AskedNews",
     "AskedOnce",
     "AskedOutside",
+    "ChangeFacts",
+    "ChangeOut",
     "ChangeThere",
+    "ChangesMerged",
     "ChosenPerson",
     "Condition",
     "ConditionHere",
@@ -964,6 +989,8 @@ const PARTS: &[&str] = &[
     "Original",
     "OneFolder",
     "PhaseLine",
+    "ReadChange",
+    "ReadChanges",
     "RevisionLine",
     "RunningWorker",
     "TestIt",

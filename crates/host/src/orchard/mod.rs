@@ -37,6 +37,7 @@ mod kinds_copied;
 mod kinds_different;
 mod lead;
 mod limits;
+mod lines;
 mod lists;
 mod may_create;
 mod merges;
@@ -191,7 +192,7 @@ pub struct Parts {
     /// The tries that ended half, and of which nobody could find out more after waiting long enough.
     unsure: Mutex<HashMap<String, i64>>,
     creating: may_create::Tries,
-    /// The tasks that the owner accepts and sends with one tap, until the sending is on record.
+    /// The changes that the owner accepts and sends with one tap, until the sending is on record.
     accepting: Mutex<HashSet<String>>,
     /// How often a kind did not find an opened one, and when it was asked last.
     linking: Mutex<HashMap<String, (u32, tokio::time::Instant)>>,

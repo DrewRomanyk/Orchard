@@ -169,6 +169,10 @@ name = "held-checks"
 path = "../../journeys/held-checks.rs"
 
 [[test]]
+name = "one-agent-several-changes"
+path = "../../journeys/one-agent-several-changes.rs"
+
+[[test]]
 name = "build-on-others"
 path = "../../journeys/build-on-others.rs"
 

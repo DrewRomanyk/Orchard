@@ -199,22 +199,25 @@ fn compare<'a>(
         Err(why) => (vec![None; accepted.len()], Some(why)),
     };
     // What was accepted and what was sent of it are two commits, and one of them is enough.
-    let mut by_task: Vec<(&String, Vec<_>)> = Vec::new();
+    let mut by_result: Vec<(&AcceptedCommit, Vec<_>)> = Vec::new();
     for (one, has) in accepted.iter().zip(has) {
-        match by_task.iter_mut().find(|(task, _)| **task == one.task) {
+        match (by_result.iter_mut()).find(|(other, _)| other.result == one.result) {
             Some((_, all)) => all.push(has),
-            None => by_task.push((&one.task, vec![has])),
+            None => by_result.push((one, vec![has])),
         }
     }
+    // A task with several changes needs each of them, so the worst of them counts.
     let (mut missing, mut unknown) = (Vec::new(), Vec::new());
-    for (task, has) in by_task {
-        if has.contains(&Some(true)) {
+    for (AcceptedCommit { task, .. }, has) in by_result {
+        if has.contains(&Some(true)) || missing.contains(&task) {
             continue;
         }
         // A squash makes another commit, so its absence proves nothing.
-        match needed[&**task].seen && !has.contains(&None) {
-            true => missing.push(task),
-            false => unknown.push(task),
+        if needed[&**task].seen && !has.contains(&None) {
+            unknown.retain(|other| *other != task);
+            missing.push(task);
+        } else if !unknown.contains(&task) {
+            unknown.push(task);
         }
     }
     Compared {
@@ -396,7 +399,7 @@ impl Orchard {
             return Ok(None);
         }
         let mut accepted = self.store.accepted_commits(SPACE, &project.id).await?;
-        accepted.retain(|one| needed.contains_key(&*one.task));
+        accepted.retain(|one| !one.is_out && needed.contains_key(&*one.task));
         if accepted.is_empty() {
             return Ok(None);
         }
@@ -426,12 +429,12 @@ impl Orchard {
                 .map(|(at, one)| (step_at(view, at), &*one.id, one.base.as_deref()))
                 .collect();
             let plan = view.summary.plan.version;
-            // A task has one accepted result, also if there are more commits of it.
-            let results: BTreeMap<_, _> = (accepted.iter())
-                .map(|one| (&one.task, &one.result))
-                .collect();
             for task in &compared.unknown {
-                let since = self.store.merge_known_since(SPACE, results[task]).await?;
+                // An answer from before one of its changes became as it is now is about something else.
+                let mut since = None;
+                for one in accepted.iter().filter(|one| one.task == **task) {
+                    since = since.max(self.store.merge_known_since(SPACE, &one.result).await?);
+                }
                 if is_answered(&taps, &before, plan, needed[task.as_str()].by, since) {
                     answered.insert(*task);
                 }
@@ -745,13 +748,15 @@ mod tests {
 
     #[test]
     fn what_git_does_not_say_is_never_taken_as_there_or_as_missing() {
-        let commit = |task: &str| AcceptedCommit {
+        let commit = |(task, result): (&str, &str)| AcceptedCommit {
             task: task.into(),
-            result: String::new(),
+            result: result.into(),
             commit: String::new(),
+            is_out: false,
             merged_by: None,
         };
-        let accepted = ["alarms", "alarms", "bells"].map(commit);
+        let one_each = [("alarms", "a"), ("alarms", "a"), ("bells", "b")].map(commit);
+        let two_changes = [("alarms", "a"), ("alarms", "c"), ("bells", "b")].map(commit);
         let of = |seen| {
             let by = Step::Phase(1);
             BTreeMap::from([
@@ -759,8 +764,8 @@ mod tests {
                 ("bells", Needed { seen, by }),
             ])
         };
-        let names = |has, seen| {
-            let found = compare(&accepted, has, &of(seen));
+        let names_of = |accepted: &[AcceptedCommit], has, seen| {
+            let found = compare(accepted, has, &of(seen));
             let named = |all: Vec<&String>| all.into_iter().cloned().collect::<Vec<_>>().join(", ");
             (
                 named(found.missing),
@@ -768,7 +773,18 @@ mod tests {
                 found.failed.is_some(),
             )
         };
+        let names = |has, seen| names_of(&one_each, has, seen);
         let (yes, no) = (Some(true), Some(false));
+        let both = |first, second| names_of(&two_changes, Ok(vec![first, second, yes]), true);
+        let (nothing, alarms) = (String::new, || String::from("alarms"));
+        assert_eq!(both(yes, yes), (nothing(), nothing(), false));
+        for (first, second) in [(yes, no), (no, yes), (None, no), (no, None)] {
+            let why = "every change of the task has to be there";
+            assert_eq!(both(first, second), (alarms(), nothing(), false), "{why}");
+        }
+        for (first, second) in [(yes, None), (None, yes), (None, None)] {
+            assert_eq!(both(first, second), (nothing(), alarms(), false));
+        }
         assert_eq!(
             names(Ok(vec![no, yes, yes]), true),
             (String::new(), String::new(), false)

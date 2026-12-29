@@ -89,6 +89,15 @@ pub(super) fn can_get(view: &TaskView, position: usize) -> bool {
         && matches!(line.status, Status::Stopped | Status::Continue)
 }
 
+/// Where the work on the change of this phase begins. For a phase that designs, that on the last change.
+fn begins(view: &TaskView, position: usize) -> Option<&str> {
+    let phases = &view.summary.phases;
+    let line = phases[position].line.as_ref();
+    let line = line.or_else(|| phases.last()?.line.as_ref());
+    let mut its = phases.iter().filter(|phase| phase.line.as_ref() == line);
+    its.next().map(|phase| &*phase.name)
+}
+
 /// A second one would hide what the first one left to do.
 fn is_open(full: &PhaseView) -> bool {
     full.joined.as_ref().is_some_and(|joined| !joined.settled)
@@ -119,10 +128,7 @@ impl Sides {
             return Err(blocked(format!(
                 "The newest base branch can only come into the work where that begins, and only if \
                  the phase may change files and nobody works on it. Reopen {} and continue there.",
-                (0..view.phases.len())
-                    .rfind(|position| view.begins(*position))
-                    .map_or("the first phase", |position| &view.summary.phases[position]
-                        .name)
+                begins(view, position).unwrap_or("the first phase")
             )));
         }
         let full = &view.phases[position];
@@ -222,8 +228,12 @@ impl Orchard {
         }
     }
 
-    async fn sent_so_far(&self, task: &str) -> Reply<Vec<Sent>> {
-        sent_before(&self.store.opened_so_far(super::SPACE, task).await?)
+    /// Of the change that this phase builds.
+    async fn sent_so_far(&self, view: &TaskView, position: usize) -> Reply<Vec<Sent>> {
+        let Some(line) = &view.summary.phases[position].line else {
+            return Ok(vec![]);
+        };
+        sent_before(&self.store.opened_so_far(super::SPACE, line).await?)
     }
 
     /// What a tap on Continue would bring in, for the owner to see before it. On a busy computer git
@@ -300,7 +310,7 @@ impl Orchard {
             head = self.read_heads(&project).await;
         }
         let sides = Sides::of(&view, position, &project, head, (of, save))?;
-        let sent = self.sent_so_far(&view.summary.id).await?;
+        let sent = self.sent_so_far(&view, position).await?;
         let copy = self.copy_of(&project.id).await?;
         let Sides {
             branch,
@@ -346,7 +356,7 @@ impl Orchard {
         let said = format!("Brought in the newest {branch}.");
         let (copy, note) = (self.copy_of(&project.id).await?, said.clone());
         let limit = fault::patience().unwrap_or(COMPARING);
-        let sent = self.sent_so_far(&view.summary.id).await?;
+        let sent = self.sent_so_far(view, position).await?;
         let joined =
             runner(move || copy.join(limit, (&start, &work), &newer, &sent, &note)).await?;
         let Some(joined) = joined else {

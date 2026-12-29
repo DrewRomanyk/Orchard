@@ -14,7 +14,7 @@ use sqlx::{Error, Result, Row, SqliteConnection};
 
 use crate::{
     Store,
-    beforehand::{self, Beforehand, GoesOnView, StartsShown, StartsView, note_rests},
+    beforehand::{self, Beforehand, GoesOnView, Named, StartsShown, StartsView, note_rests},
     leads::may_act,
     values::{json, point_name, point_named, step_name, step_named},
     workers::Worker,
@@ -34,6 +34,8 @@ pub struct PlanView {
     pub words: Vec<WordView>,
     /// The results that stand as merged, also an earlier one, see [`point::Task::is_merged`].
     pub merged: Vec<String>,
+    /// The changes that the design has now, in order.
+    pub changes: Vec<ChangeLine>,
     pub stage: Stage,
     /// Since when it is done, in Unix milliseconds.
     pub done: Option<i64>,
@@ -55,6 +57,16 @@ pub struct PlanView {
     /// Goes up whenever the owner lets the task go on in a paused project or holds it again, and
     /// whenever such an approval is saved or ends. A tap that lets it go on names it.
     pub pace: i64,
+}
+
+/// One change of a task, as a list shows it. See [`crate::LineView`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangeLine {
+    pub id: String,
+    /// `None` if no design names changes.
+    pub name: Option<String>,
+    pub title: Option<String>,
+    pub is_merged: bool,
 }
 
 /// The owner dropped the task and did not take it up again.
@@ -226,8 +238,10 @@ impl Store {
 }
 
 pub(crate) struct Phase {
-    /// Its place among all steps of the workflow, from 1.
+    /// Its place among all steps of the workflow, from 1. The same step of each change has the same one.
     number: u32,
+    /// The change that it builds. `None` if an agent designs in it.
+    line: Option<String>,
     name: String,
     accepted: Option<String>,
     left_out: bool,
@@ -299,24 +313,52 @@ pub(crate) struct Known {
     pace: i64,
     /// It reviews a commit of somebody else.
     pub only_reads: bool,
-    /// How the newest pull request that Orchard sent stood at the last look, if it has exactly a
-    /// result of this task, and that result.
-    sent: Option<(String, Sent)>,
+    /// How the newest pull request of each change that Orchard sent stood at the last look, if it has
+    /// exactly a result of that change, and that result.
+    sent: BTreeMap<String, Sent>,
+    /// The changes of the design, in order.
+    lines: Vec<String>,
+    /// What the design calls each of them.
+    names: Vec<(Option<String>, Option<String>)>,
+    /// Of each of them, the result of its last phase that was not left out.
+    results: Vec<Option<String>>,
+    /// The other changes, on which nobody works, with the same.
+    left_out: Vec<(String, Option<String>)>,
 }
 
 impl Known {
+    /// The result of the last change, if every change has one.
     pub fn result(&self) -> Option<&str> {
-        let builds = self.phases.iter().filter(|phase| !phase.designs);
-        let done = builds.take_while(|phase| !phase.left_out);
-        let results: Option<Vec<_>> = done.map(|phase| phase.accepted.as_deref()).collect();
+        let results: Option<Vec<_>> = self.results.iter().map(Option::as_deref).collect();
         results?.pop()
     }
 
-    /// `words` are its own, in the form that the rules take.
-    pub fn task<'a>(&'a self, words: &'a [Word<'a>]) -> point::Task<'a> {
+    /// The accepted result of this change, also if the design left it out.
+    pub fn result_of(&self, line: &str) -> Option<&str> {
+        let named = self.lines.iter().zip(&self.results);
+        let out = self.left_out.iter().map(|(line, result)| (line, result));
+        let its = named.chain(out).find(|(one, _)| *one == line);
+        its.and_then(|(_, result)| result.as_deref())
+    }
+
+    /// The results that the task has now, one for each change that has one, in order.
+    pub fn results(&self) -> impl Iterator<Item = &str> {
+        self.results.iter().flatten().map(String::as_str)
+    }
+
+    /// The results of every change but the last, for [`Known::task`].
+    fn also(&self) -> Vec<&str> {
+        let mut all: Vec<_> = self.results().collect();
+        all.pop();
+        all
+    }
+
+    /// `words` are its own, in the form that the rules take, and `also` is what [`Known::also`] gives.
+    fn task<'a>(&'a self, (words, also): &'a (Vec<Word<'a>>, Vec<&'a str>)) -> point::Task<'a> {
         point::Task {
             approved: self.approved(),
             result: self.result(),
+            also,
             flag: self.flag.as_deref(),
             new_flag: false,
             dropped: self.dropped.is_some(),
@@ -353,21 +395,29 @@ impl Known {
         words.collect()
     }
 
-    /// The base branch of its project has the accepted commit, as far as the repository said.
+    /// The base branch of its project has the accepted commit of each change, as far as the repository
+    /// said.
     fn in_base(&self) -> bool {
-        let words = self.heard.iter().map(|heard| &heard.view);
-        let merged = words
-            .filter(|word| word.by == Speaker::Repository && Some(&*word.result) == self.result());
-        merged
-            .max_by_key(|word| word.at)
-            .is_some_and(|word| word.reached)
+        let has = |result: &str| {
+            let words = self.heard.iter().map(|heard| &heard.view);
+            let merged =
+                words.filter(|word| word.by == Speaker::Repository && word.result == result);
+            merged
+                .max_by_key(|word| word.at)
+                .is_some_and(|word| word.reached)
+        };
+        self.result().is_some() && self.results().all(has)
     }
 
-    /// What GitHub said last about the accepted result, for a wait that only a merge ends.
+    /// What GitHub said last about the accepted result of each change, for a wait that only a merge ends.
+    /// One that is open is what is missing, whatever is merged beside it.
     fn sent(&self, until: Point) -> Option<Sent> {
         let is_merge = until == Point::Merged || until == Point::Done && self.flag.is_none();
-        let (result, sent) = self.sent.as_ref().filter(|_| is_merge)?;
-        (Some(&**result) == self.result()).then_some(*sent)
+        self.result().filter(|_| is_merge)?;
+        let sent: Option<Vec<_>> = self.results().map(|one| self.sent.get(one)).collect();
+        let sent = sent?;
+        let open = sent.iter().find(|one| ***one == Sent::Open);
+        open.or(sent.first()).map(|one| **one)
     }
 
     pub fn list(&self) -> Vec<Wait<String>> {
@@ -390,9 +440,25 @@ impl Known {
     }
 }
 
-/// The task, the number, the name, the accepted result, whether it was left out and whether a worker
-/// was there.
-pub(crate) type PhaseRow = (String, u32, String, Option<String>, bool, bool);
+/// The task, the place in the workflow, the name, the accepted result, whether it was left out, whether a
+/// worker was there and the change that it builds.
+pub(crate) type PhaseRow = (
+    String,
+    u32,
+    String,
+    Option<String>,
+    bool,
+    bool,
+    Option<String>,
+);
+
+/// The result of the last phase of one change that was not left out, if everything before it is accepted.
+/// `phases` are its own, in order, each with its result and whether it was left out.
+fn result_of<'a>(phases: impl Iterator<Item = (Option<&'a String>, bool)>) -> Option<String> {
+    let done = phases.take_while(|(_, left_out)| !left_out);
+    let results: Option<Vec<_>> = done.map(|(accepted, _)| accepted).collect();
+    results?.pop().cloned()
+}
 
 /// Every task of a space from one moment, oldest first.
 pub(crate) struct Board {
@@ -406,10 +472,10 @@ pub(crate) struct Board {
 impl Board {
     pub async fn read(tx: &mut SqliteConnection, space: &str) -> Result<Self> {
         let phases: Vec<PhaseRow> = sqlx::query_as(
-            "SELECT p.task, p.position, p.name, r.id, EXISTS (SELECT 1 FROM left_out_now o
+            "SELECT p.task, coalesce(p.place,p.position), p.name, r.id, EXISTS (SELECT 1 FROM left_out_now o
                 WHERE o.space=p.space AND o.task=p.task AND o.line=p.line AND o.position<p.position),
             EXISTS (SELECT 1 FROM workers w
-                WHERE w.space=p.space AND w.phase=p.id)
+                WHERE w.space=p.space AND w.phase=p.id), p.line
             FROM phases p LEFT JOIN results r ON r.space=p.space AND r.phase=p.id
                 AND r.decision='accepted' AND r.superseded=0
             WHERE p.space=? AND p.task IS NOT NULL AND NOT EXISTS (SELECT 1 FROM steps_off x
@@ -479,7 +545,11 @@ impl Board {
                 held: row.try_get("held")?,
                 pace: row.try_get("pace")?,
                 only_reads: row.try_get("only_reads")?,
-                sent: None,
+                sent: BTreeMap::new(),
+                lines: Vec::new(),
+                names: Vec::new(),
+                results: Vec::new(),
+                left_out: Vec::new(),
             })
         });
         let tasks = tasks.collect::<Result<Vec<_>>>()?;
@@ -488,9 +558,10 @@ impl Board {
         let place = |id: &str| places.get(id).copied().ok_or(Error::RowNotFound);
         let mut tasks = tasks;
 
-        for (task, number, name, accepted, left_out, begun) in phases {
+        for (task, number, name, accepted, left_out, begun, line) in phases {
             tasks[place(&task)?].phases.push(Phase {
                 number,
+                line,
                 name,
                 accepted,
                 left_out,
@@ -540,6 +611,41 @@ impl Board {
             tasks[place(&task)?].waits.push((listed, why));
         }
 
+        type Line = (String, String, bool, Option<String>, Option<String>);
+        let lines: Vec<Line> = sqlx::query_as(
+            "SELECT task, id, out_by IS NOT NULL, name, title FROM lines WHERE space=? ORDER BY number",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        let out: Vec<(String, Option<String>, bool)> = sqlx::query_as(
+            "SELECT p.line, (SELECT r.id FROM results r WHERE r.space=p.space AND r.phase=p.id
+                AND r.decision='accepted' AND r.superseded=0),
+            EXISTS (SELECT 1 FROM left_out_now o WHERE o.space=p.space AND o.line=p.line
+                AND o.position<p.position)
+            FROM lines l JOIN phases p ON p.space=l.space AND p.task=l.task AND p.line=l.id
+            WHERE l.space=? AND l.out_by IS NOT NULL AND NOT EXISTS (SELECT 1 FROM parts_off x
+                WHERE x.space=p.space AND x.phase=p.id) ORDER BY p.position",
+        )
+        .bind(space)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (task, line, is_out, name, title) in lines {
+            let known = &mut tasks[place(&task)?];
+            if is_out {
+                let its = out.iter().filter(|(of, ..)| *of == line);
+                let result = result_of(its.map(|(_, one, left_out)| (one.as_ref(), *left_out)));
+                known.left_out.push((line, result));
+            } else {
+                let its = known.phases.iter();
+                let its = its.filter(|phase| phase.line.as_deref() == Some(&line));
+                let result = result_of(its.map(|phase| (phase.accepted.as_ref(), phase.left_out)));
+                known.results.push(result);
+                known.lines.push(line);
+                known.names.push((name, title));
+            }
+        }
+
         let sent: Vec<(String, String, bool)> = sqlx::query_as(
             "SELECT task, result, stood='merged' FROM sendings
             WHERE space=? AND state='opened' AND later IS NULL AND as_sent=1 AND stood<>'closed'",
@@ -549,7 +655,7 @@ impl Board {
         .await?;
         for (task, result, merged) in sent {
             let sent = if merged { Sent::Merged } else { Sent::Open };
-            tasks[place(&task)?].sent = Some((result, sent));
+            tasks[place(&task)?].sent.insert(result, sent);
         }
 
         for (task, one) in beforehand::read(tx, space, None).await? {
@@ -603,6 +709,27 @@ impl Board {
         })
     }
 
+    /// `None` if nothing about this task needs it: it waits for no other one, and none of its changes stands
+    /// on another. So it is for most.
+    pub async fn if_asked(
+        tx: &mut SqliteConnection,
+        space: &str,
+        task: &str,
+    ) -> Result<Option<Self>> {
+        let stands: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM lines
+            WHERE space=? AND task=? AND stands_on IS NOT NULL AND out_by IS NULL)",
+        )
+        .bind(space)
+        .bind(task)
+        .fetch_one(&mut *tx)
+        .await?;
+        match stands {
+            true => Ok(Some(Self::read(tx, space).await?)),
+            false => Self::if_waiting(tx, space, Some(task)).await,
+        }
+    }
+
     /// `None` if no task, or not this one, waits for anything. Most do not.
     pub async fn if_waiting(
         tx: &mut SqliteConnection,
@@ -633,13 +760,30 @@ impl Board {
         places.map(|at| &self.tasks[*at])
     }
 
-    /// The words of each task, for [`Board::look`].
-    pub fn words(&self) -> BTreeMap<&str, Vec<Word<'_>>> {
+    /// The words of each task and the results of its other changes, for [`Board::look`].
+    pub fn words(&self) -> Words<'_> {
         let tasks = self.tasks.iter();
-        tasks.map(|known| (&*known.id, known.words())).collect()
+        let words = tasks.map(|known| (&*known.id, (known.words(), known.also())));
+        words.collect()
     }
 
-    pub fn look<'a>(&'a self, words: &'a BTreeMap<&'a str, Vec<Word<'a>>>) -> Look<'a> {
+    /// The changes of this task that are merged, by their lines. Also if the design left one out.
+    pub fn merged_lines(&self, task: &str) -> BTreeSet<String> {
+        let words = self.words();
+        let look = self.look(&words);
+        let Some(known) = self.find(task) else {
+            return BTreeSet::new();
+        };
+        let all = known
+            .lines
+            .iter()
+            .chain(known.left_out.iter().map(|(line, _)| line));
+        all.filter(|line| look.is_merged(task, line))
+            .cloned()
+            .collect()
+    }
+
+    pub fn look<'a>(&'a self, words: &'a Words<'a>) -> Look<'a> {
         Look {
             board: self,
             words,
@@ -648,10 +792,12 @@ impl Board {
     }
 }
 
+pub(crate) type Words<'a> = BTreeMap<&'a str, (Vec<Word<'a>>, Vec<&'a str>)>;
+
 /// The board as the rules see it.
 pub(crate) struct Look<'a> {
     board: &'a Board,
-    words: &'a BTreeMap<&'a str, Vec<Word<'a>>>,
+    words: &'a Words<'a>,
     /// The task whose flag this change added, renamed or removed.
     new_flag: Option<&'a str>,
 }
@@ -662,6 +808,17 @@ impl<'a> Look<'a> {
         Some(point::Task {
             new_flag: self.new_flag == Some(id),
             ..known.task(&self.words[&*known.id])
+        })
+    }
+
+    /// Whether this change of the task is merged, as far as the repository or GitHub said last.
+    pub fn is_merged(&self, task: &str, line: &str) -> bool {
+        let (Some(known), Some(now)) = (self.board.find(task), self.find(task)) else {
+            return false;
+        };
+        let result = known.result_of(line);
+        result.is_some_and(|result| {
+            now.is_merged(result) || known.sent.get(result) == Some(&Sent::Merged)
         })
     }
 
@@ -680,17 +837,17 @@ impl<'a> Look<'a> {
         }
     }
 
-    /// Whether another task holds this phase back now.
-    pub fn holds(&self, task: &str, position: i64) -> bool {
+    /// Whether another task holds back the phase that has this place in the workflow.
+    pub fn holds(&self, task: &str, place: i64) -> bool {
         let known = self
             .board
             .find(task)
             .filter(|known| !known.waits.is_empty());
-        let (Some(known), Ok(position)) = (known, u32::try_from(position)) else {
+        let (Some(known), Ok(place)) = (known, u32::try_from(place)) else {
             return false;
         };
         let reads = |on: &String, point| self.reads(on, point);
-        !holding(&known.list(), Step::Phase(position), reads).is_empty()
+        !holding(&known.list(), Step::Phase(place), reads).is_empty()
     }
 
     /// The tasks that wait for this one and are not finished, without those of an archived project.
@@ -779,7 +936,13 @@ impl<'a> Look<'a> {
     fn starts(&self, known: &Known) -> Option<StartsView> {
         let one = known.beforehand.as_ref()?;
         let next = one.phases.first();
-        let position = next.or(one.may_try())?.position;
+        let Named {
+            place: position,
+            line: next_line,
+            used,
+            ..
+        } = next.or(one.may_try())?;
+        let (position, used) = (*position, *used);
         let says = match one.ended {
             Some(why) => {
                 let what = match next {
@@ -796,19 +959,31 @@ impl<'a> Look<'a> {
                 let list = known.list();
                 let reads = |on: &String, point| self.reads(on, point);
                 let holding = holding(&list, Step::Phase(position), reads);
+                // Only what the same change does before it.
                 let mut before = known.phases.iter().rev();
-                let before = before.find(|phase| phase.number < position);
+                let before =
+                    before.find(|phase| phase.number < position && phase.line == *next_line);
                 let before = before.filter(|phase| !known.is_over(phase));
                 let before = before.map(|phase| &*phase.name);
                 let phases = one.phases.iter();
-                let mut steps = phases.map(|at| known.name_of(Step::Phase(at.position)));
+                let mut steps = phases.map(|at| known.name_of(Step::Phase(at.place)));
                 let title = |id: &String| self.title(id);
                 let starts = steps.next().map(|step| {
-                    let later: Vec<_> = steps.collect();
+                    // The changes have the same steps, and each name is said once.
+                    let mut later: Vec<_> = Vec::new();
+                    for one in steps.filter(|one| *one != step) {
+                        if !later.contains(&one) {
+                            later.push(one);
+                        }
+                    }
                     wait::starts(step, &one.name, before, &holding, &later, title)
                 });
                 let parts: Vec<_> = starts.into_iter().chain(one.says_tries()).collect();
                 let mut says = parts.join(" ");
+                let its: BTreeSet<_> = one.phases.iter().map(|at| &at.line).collect();
+                if its.len() > 1 {
+                    says += &format!(" So it is for {} changes, one after the other.", its.len());
+                }
                 if one.signed_in.is_none() {
                     says += &format!(" {}", runs_as(&one.name));
                 }
@@ -833,7 +1008,7 @@ impl<'a> Look<'a> {
             asks: one.asks.clone(),
             ended: one.ended,
             tries: one.tries,
-            used: one.used,
+            used,
             says,
         })
     }
@@ -841,6 +1016,17 @@ impl<'a> Look<'a> {
     /// The newest yes to its design, also if it has ended.
     pub fn beforehand(&self, task: &str) -> Option<&Beforehand> {
         self.board.find(task)?.beforehand.as_ref()
+    }
+
+    pub fn changes(&self, known: &Known) -> Vec<ChangeLine> {
+        let named = known.lines.iter().zip(&known.names);
+        let changes = named.map(|(id, (name, title))| ChangeLine {
+            id: id.clone(),
+            name: name.clone(),
+            title: title.clone(),
+            is_merged: self.is_merged(&known.id, id),
+        });
+        changes.collect()
     }
 
     pub fn view(&self, known: &Known) -> PlanView {
@@ -872,6 +1058,7 @@ impl<'a> Look<'a> {
         let merged: BTreeSet<_> = results.filter(|result| task.is_merged(result)).collect();
         PlanView {
             merged: merged.into_iter().map(Into::into).collect(),
+            changes: self.changes(known),
             version: known.version,
             flag: known.flag.clone(),
             flag_by_owner: known.flag_by_owner,

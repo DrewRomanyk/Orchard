@@ -2547,7 +2547,7 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
         let store = Store::open(&data).await.unwrap();
         let state = async || {
             let view = store.task("home", &task).await.unwrap().unwrap();
-            view.sending.unwrap().state
+            view.lines[0].sending.clone().unwrap().state
         };
         let half = SendingState::Half {
             why: "Late".into(),
@@ -2585,6 +2585,8 @@ fn another_pull_request_takes_the_place_of_a_half_one_once_that_cannot_arrive() 
                 .await
                 .unwrap()
                 .unwrap()
+                .lines
+                .remove(0)
                 .sending
                 .unwrap()
         };

@@ -5,15 +5,16 @@ use std::path::Path;
 
 use orchard_packs::{Pack, Skill, Snapshot, Workflow, load_packs};
 use orchard_store::{
-    AccountView, Designing, FolderRead, Known, MessageView, Named, PhaseSummary, PhaseView,
-    ResultView, Returned, RunView, TaskView, TryView, Worker,
+    AccountView, Designing, FolderRead, Known, MessageView, Named, OneChange, PhaseSummary,
+    PhaseView, ResultView, Returned, RunView, TaskView, TryView, Worker,
 };
 
 use super::{Orchard, Reply, SPACE, blocking, newer, nothing_here, optional, show};
 use crate::{
     desk::{
         AcceptedBrief, ApprovedDesign, Brief, BriefTask, Checked, Claim, DesignSoFar,
-        EarlierResult, FindingToAnswer, MadeBy, ReviewToAnswer, SkillToRead, ToDesign, ToldBefore,
+        EarlierResult, FindingToAnswer, MadeBy, OtherChange, ReviewToAnswer, SkillToRead, ToDesign,
+        ToldBefore, YourChange,
     },
     secret::hash,
     types::{Problem, Refusal, Save},
@@ -62,6 +63,7 @@ fn in_a_thread(reads: Option<(&FolderRead, String)>) -> Brief {
         goes_on: None,
         project: None,
         task: None,
+        change: None,
         phase: "Thread".into(),
         purpose: format!("{THREAD_PURPOSE} {sees} {THREAD_ENDS}"),
         proof: THREAD_PROOF.into(),
@@ -353,8 +355,44 @@ fn model_of(named: Option<&[Named]>, chosen: Option<&str>) -> Option<String> {
 
 const UNKNOWN_MODEL: &str = "Unknown. The tool did not say.";
 
+/// Which of several changes this step builds. `None` if the design has only one.
+fn your_change(view: &TaskView, position: usize) -> Option<YourChange> {
+    let line = view.summary.phases[position].line.as_deref()?;
+    let change = view.change(Some(line)).filter(|change| change.of > 1)?;
+    let others = view.named().filter(|other| other.id != line);
+    let others = others.map(|other| OtherChange {
+        name: other.name.clone().unwrap_or_default(),
+        title: other.title.clone().unwrap_or_default(),
+        merged: other.is_merged,
+        below: change.line.stands_on.as_ref() == Some(&other.id),
+    });
+    Some(YourChange {
+        name: change.line.name.clone().unwrap_or_default(),
+        title: change.line.title.clone().unwrap_or_default(),
+        says: says_which(&change),
+        others: others.collect(),
+    })
+}
+
+fn says_which(change: &OneChange) -> String {
+    let below = match change.line.stands_on {
+        Some(_) => {
+            " It stands on the change that `others` marks with `below`, whose work is in your files."
+        }
+        None => "",
+    };
+    format!(
+        "The approved design names {} changes, and each gets a pull request of its own. This step is \
+         about this one only.{below} What the others are for stays out of your files, also where the \
+         design describes it. If the work cannot be cut like this, ask with request_help and propose \
+         how to split it. Only another version of the design changes the list.",
+        change.of
+    )
+}
+
 /// The earlier phases whose accepted results a phase is told about, by the names in its workflow
-/// or all. The owner's tap names these results, so nothing else may decide what is told.
+/// or all. Those of another change are not among them: what that one did is in the files or nothing to
+/// this one. The owner's tap names these results, so nothing else may decide what is told.
 pub fn told_about<'a>(
     view: &'a TaskView,
     position: usize,
@@ -364,10 +402,12 @@ pub fn told_about<'a>(
     let named = &snapshot.workflow.steps[number - 1].earlier_results;
     // What came before the approval of the design counts only as far as it stands in the design.
     let designs = view.phases[position].designs;
+    let change = &view.summary.phases[position].line;
     let before = view.summary.phases.iter().zip(&view.phases).take(position);
     let before =
         before.filter(move |(line, _)| named.as_ref().is_none_or(|n| n.contains(&line.name)));
     let before = before.filter(move |(_, full)| full.designs == designs);
+    let before = before.filter(move |(line, _)| line.line == *change);
     before.filter_map(|(line, full)| {
         let result = line.result.as_ref();
         let accepted = |r: &&ResultView| r.decision.as_ref().is_some_and(|d| d.accepted);
@@ -637,6 +677,7 @@ impl Orchard {
                 goes_on: None,
                 project: Some(project.name),
                 task: None,
+                change: None,
                 phase: "Lead".into(),
                 purpose: LEAD_PURPOSE.into(),
                 proof: LEAD_PROOF.into(),
@@ -705,6 +746,7 @@ impl Orchard {
                 outcome: view.outcome.clone(),
                 origin: view.drafted_by.as_deref().map(origin),
             }),
+            change: your_change(&view, position),
             phase: view.summary.phases[position].name.clone(),
             purpose: phase.purpose.clone(),
             proof: phase.proof.clone(),

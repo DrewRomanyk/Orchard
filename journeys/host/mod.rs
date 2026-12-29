@@ -611,6 +611,7 @@ impl WorkerDesk for Desk {
             goes_on: None,
             project: Some("Orchard".into()),
             task: None,
+            change: None,
             phase: "Build".into(),
             purpose: "Make it work".into(),
             proof: "The parser's cases".into(),

@@ -23,10 +23,10 @@ use orchard_core::{
     rollout::{Ask, Crossed, Hold, Next, Why},
 };
 use orchard_store::{
-    About, ActionEnd, ActionState, ActionWords, Aim, Allowed, Approve, AtPlace, ByRule, Dropping,
-    FlagMove, Kept, Looked, MayMove, NeedsAt, NewLink, NewPhase, NewTask, NotNow, OfKind, Refusal,
-    RolloutEnd, RolloutTap, RolloutView, Running, Seen, SeenArchiving, TakingUp, Tapped, ToActFor,
-    Way,
+    About, ActionEnd, ActionState, ActionWords, Aim, Allowed, Approve, AtPlace, ByRule,
+    ChangesShown, Dropping, FlagMove, Kept, Looked, MayMove, NeedsAt, NewLink, NewPhase, NewTask,
+    NotNow, OfKind, Refusal, RolloutEnd, RolloutTap, RolloutView, Running, Seen, SeenArchiving,
+    TakingUp, Tapped, ToActFor, Way,
 };
 use outside::link;
 use sqlx::Result;
@@ -223,6 +223,7 @@ impl Menu {
             drafts: None,
             optional: &[],
             rollouts: if moves { &rights } else { &[] },
+            changes: ChangesShown::default(),
         };
         let approved = self.desk.store.approve(tap(), &self.task, shown).await?;
         Ok(match approved {
@@ -843,6 +844,7 @@ async fn a_first_step_that_nobody_saw_yet_counts_as_open() -> Result<()> {
         drafts: None,
         optional: &[],
         rollouts: &[],
+        changes: ChangesShown::default(),
     };
     let approved = store.approve(tap(), &menu.task, shown).await?;
     assert!(matches!(approved, Tapped::Refused(why) if why == open));
@@ -978,6 +980,7 @@ async fn a_yes_counts_only_for_the_question_that_was_shown() -> Result<()> {
         drafts: None,
         optional: &[],
         rollouts: &[right],
+        changes: ChangesShown::default(),
     };
     done(menu.desk.store.approve(tap(), &menu.task, shown).await?);
     menu.merge_of("r1", "c1").await?;
@@ -1867,6 +1870,7 @@ async fn a_design_that_leaves_something_out_is_not_approved() -> Result<()> {
         drafts: None,
         optional: &[],
         rollouts: &rights,
+        changes: ChangesShown::default(),
     };
     let no = menu.desk.store.approve(tap(), &menu.task, shown).await?;
     assert_eq!(no, Tapped::Refused(Refusal::Outdated));
@@ -1913,6 +1917,7 @@ async fn a_design_that_leaves_something_out_is_not_approved() -> Result<()> {
         drafts: None,
         optional: &[],
         rollouts: &rights,
+        changes: ChangesShown::default(),
     };
     let no = store.approve(tap(), &other, shown).await?;
     let Tapped::Refused(Refusal::Schedule(why)) = no else {

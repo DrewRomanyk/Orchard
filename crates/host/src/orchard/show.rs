@@ -220,8 +220,10 @@ pub fn status(status: Status) -> PhaseStatus {
 }
 
 pub fn summary(task: &store::TaskLine) -> TaskSummary {
+    let several = task.changes.len() > 1;
     let phases = task.phases.iter().map(|phase| PhaseLine {
         id: phase.id.clone(),
+        change_id: phase.line.clone().filter(|_| several),
         name: phase.name.clone(),
         status: status(phase.status),
         unseen: None,
@@ -252,6 +254,10 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
         waited_for_by: task.waited_for_by.clone(),
         only_reads: task.only_reads,
         priority: ranked(task.ranked),
+        changes_merged: several.then(|| ChangesMerged {
+            merged: task.changes.iter().filter(|one| one.is_merged).count(),
+            of: task.changes.len(),
+        }),
         initiative_id: task.initiative.clone(),
         agent: task.agent.clone(),
     }
@@ -618,7 +624,19 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         at: revision.at.clone(),
     });
     let snapshot = brief::snapshot(view);
+    let (change, changes) = match &view.lines[..] {
+        [] => (ChangeFacts::default(), None),
+        [only] => (change_facts(only, around), None),
+        several => {
+            let changes = several.iter().map(|one| task_change(view, one, around));
+            (ChangeFacts::default(), Some(changes.collect()))
+        }
+    };
     Task {
+        change,
+        changes,
+        // Only who asks the store what the newest design names can tell.
+        names_changes: None,
         summary: with_sight(summary(&design.line()), &around.unseen, &around.no_room),
         outcome: view.outcome.clone(),
         design: Design {
@@ -692,27 +710,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
                 number: shown.number,
                 holds: shown.holds,
             }),
-        // Only who knows the kinds can tell whether it is out of date.
-        wish: None,
-        said_no: None,
         drafts: None,
-        pull_request: view
-            .sending
-            .as_ref()
-            .map(|one| sent(one, around.unasked.get(&one.id))),
-        left_out: view.left_out.as_ref().map(|one| LeftOut {
-            id: one.id.clone(),
-            phase_ids: one.rest.phases.clone(),
-            by: one.by.clone(),
-            at: moment(one.at),
-            sent: one.sent,
-        }),
-        rest: view.rest.as_ref().map(|rest| Rest {
-            publication: rest.publication,
-            result_id: rest.result.clone(),
-            phase_ids: rest.phases.clone(),
-            last: rest.last.clone(),
-        }),
         review: view.review.as_ref().map(super::reviews::shown),
         designing: design.designing.as_ref().map(|now| {
             let template = snapshot.as_ref().ok();
@@ -721,6 +719,108 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         }),
         optional: optional::of_task(view, snapshot.as_ref().ok()),
         off_steps: optional::off(design),
+    }
+}
+
+fn change_facts(line: &store::LineView, around: &Around) -> ChangeFacts {
+    let sent = line.sending.as_ref();
+    ChangeFacts {
+        pull_request: sent.map(|one| self::sent(one, around.unasked.get(&one.id))),
+        left_out: line.left_out.as_ref().map(|one| LeftOut {
+            id: one.id.clone(),
+            phase_ids: one.rest.phases.clone(),
+            by: one.by.clone(),
+            at: moment(one.at),
+            sent: one.sent,
+        }),
+        rest: line.rest.as_ref().map(|rest| Rest {
+            publication: rest.publication,
+            result_id: rest.result.clone(),
+            phase_ids: rest.phases.clone(),
+            last: rest.last.clone(),
+        }),
+        // Only who knows the kinds can tell whether it is out of date.
+        wish: None,
+        said_no: None,
+    }
+}
+
+fn task_change(view: &store::TaskView, line: &store::LineView, around: &Around) -> TaskChange {
+    let titled = |line: &store::LineView| line.title.clone().unwrap_or_else(|| "Change".into());
+    let below = line.stands_on.as_deref().and_then(|on| view.line(on));
+    let (state, says) = how_it_stands(
+        &view.summary,
+        line,
+        below.map(|below| (below, titled(below))),
+    );
+    TaskChange {
+        id: line.id.clone(),
+        title: titled(line),
+        state,
+        says,
+        phase_ids: (view.summary.steps_of(&line.id))
+            .map(|phase| phase.id.clone())
+            .collect(),
+        facts: change_facts(line, around),
+        stands_on: line.stands_on.clone(),
+    }
+}
+
+/// Where one of several changes stands, and what it waits for.
+fn how_it_stands(
+    task: &store::TaskSummary,
+    line: &store::LineView,
+    below: Option<(&store::LineView, String)>,
+) -> (ChangeState, String) {
+    let open = super::lines::open_number(line);
+    if line.is_merged {
+        return (ChangeState::Merged, "Merged.".into());
+    }
+    if line.is_out {
+        let says = match open {
+            Some(number) => format!(
+                "Not in the design any more. Pull request #{number} stays open, and nobody works on it."
+            ),
+            None => "Not in the design any more. Nobody works on it.".into(),
+        };
+        return (ChangeState::Out, says);
+    }
+    let mut steps = task.steps_of(&line.id);
+    let next = steps.find(|phase| !matches!(phase.status, Status::Done | Status::LeftOut));
+    let Some(next) = next else {
+        let says = match open {
+            Some(number) => format!("Accepted. Pull request #{number} is open."),
+            None => "Accepted, and not merged.".into(),
+        };
+        return (ChangeState::Accepted, says);
+    };
+    let name = &next.name;
+    match next.status {
+        Status::Working | Status::Waits => {
+            (ChangeState::Working, format!("{name} is being worked on."))
+        }
+        Status::Blocked(Blocker::NotApproved) => {
+            (ChangeState::Waits, "The design is not approved.".into())
+        }
+        Status::Blocked(why) => {
+            let says = match (why, below) {
+                (Blocker::ChangeBelow, Some((_, title))) => {
+                    format!("Waits until “{title}” is merged.")
+                }
+                (Blocker::OtherChange, _) => {
+                    "Next, once its agent is done with the other one.".into()
+                }
+                _ => (task.plan.says.clone()).unwrap_or_else(|| "Waits for its turn.".into()),
+            };
+            (ChangeState::Waits, says)
+        }
+        Status::Ready => (ChangeState::Yours, format!("{name} can start.")),
+        Status::Result => (ChangeState::Yours, format!("{name} has a result.")),
+        Status::Asks => (ChangeState::Yours, format!("{name} has a question.")),
+        Status::Stopped | Status::Continue => {
+            (ChangeState::Yours, format!("{name} is not finished."))
+        }
+        Status::Done | Status::LeftOut => unreachable!("those are passed over above"),
     }
 }
 
@@ -777,7 +877,15 @@ pub fn untouched(workflow: &packs::Workflow, text: &str, is_design: bool) -> Opt
 
 /// The names of the phases that the owner went on without.
 pub fn without(task: &store::TaskSummary) -> Vec<&str> {
-    let left = task.phases.iter();
+    left_out_names(task.phases.iter())
+}
+
+/// The same for one change.
+fn without_of<'a>(task: &'a store::TaskSummary, change: &str) -> Vec<&'a str> {
+    left_out_names(task.steps_of(change))
+}
+
+fn left_out_names<'a>(left: impl Iterator<Item = &'a store::PhaseSummary>) -> Vec<&'a str> {
     let left = left.filter(|phase| phase.status == Status::LeftOut);
     left.map(|phase| &*phase.name).collect()
 }
@@ -808,7 +916,7 @@ fn ended(why: &str) -> String {
     format!("{why}{end}")
 }
 
-/// Whether this is the accepted result of the whole task.
+/// Whether this is the accepted result of the whole change.
 pub(super) fn is_whole(view: &store::TaskView, result: &str) -> bool {
     let phases = view.summary.phases.iter();
     let mut counts = phases.filter(|phase| phase.status != orchard_core::phase::Status::LeftOut);
@@ -1010,6 +1118,23 @@ fn phase(
                     .unwrap_or_else(|| "It still waits for another task.".into()),
                 Blocker::ReadAgain => {
                     "Another brief that this one builds on has changed. Read this one again.".into()
+                }
+                Blocker::ChangeBelow => {
+                    let below = line.line.as_deref().and_then(|own| view.line(own));
+                    let below = below.and_then(|own| view.line(own.stands_on.as_deref()?));
+                    match below.and_then(|below| below.title.as_ref()) {
+                        Some(title) => format!("“{title}” has to be merged first."),
+                        None => "The change that it stands on has to be merged first.".into(),
+                    }
+                }
+                Blocker::OtherChange => {
+                    let mut works = view.summary.phases.iter();
+                    let other = works.find(|phase| phase.status == Status::Working);
+                    match other.and_then(|phase| view.summary.one_of_several(phase)?.title.as_ref())
+                    {
+                        Some(title) => format!("The agent works on “{title}” now."),
+                        None => "The agent works on another change of this task now.".into(),
+                    }
                 }
             }),
             _ => None,
@@ -2123,6 +2248,13 @@ pub fn branch_parts(task: &store::TaskSummary, position: usize) -> (String, Stri
     // Also those that are off, or a branch would have another name once the owner switches one on.
     let number = task.phases[position].number as usize;
     let phase = phase_parts(task.steps().into_iter()).swap_remove(number - 1);
+    let phase = match task.phases[position].line.as_ref() {
+        Some(line) => match own_name(task, line) {
+            Some(name) => format!("{name}-{phase}"),
+            None => phase,
+        },
+        None => phase,
+    };
     (task_part(&task.id, &task.title), phase)
 }
 
@@ -2156,9 +2288,28 @@ pub fn branch_name(task: &store::TaskSummary, position: usize) -> String {
     format!("orchard/{task}-{phase}")
 }
 
-/// The branch of the whole task, for its pull request.
-pub fn task_branch(task: &store::TaskSummary) -> String {
-    format!("orchard/{}", task_part(&task.id, &task.title))
+/// What tells the branches of this change from those of the others. The first one needs no word, because a
+/// task has it before any design names its changes, and by then it can have branches.
+fn own_name<'a>(task: &'a store::TaskSummary, line: &str) -> Option<&'a str> {
+    let mut all = task.plan.changes.iter();
+    let one = all.find(|one| one.id == line && line != format!("{}-1", task.id))?;
+    one.name.as_deref()
+}
+
+/// The branch of a whole change, for its pull request.
+pub fn change_branch(task: &store::TaskSummary, line: &str) -> String {
+    let task_part = task_part(&task.id, &task.title);
+    match own_name(task, line) {
+        Some(name) => format!("orchard/{task_part}-{name}"),
+        None => format!("orchard/{task_part}"),
+    }
+}
+
+/// The title of a change, or that of the task if it has only this one.
+pub fn change_title<'a>(task: &'a store::TaskSummary, line: &str) -> &'a str {
+    let one = task.change_of_several(line);
+    one.and_then(|one| one.title.as_deref())
+        .unwrap_or(&task.title)
 }
 
 /// The name that the runner's `Branch::beside` makes.
@@ -2198,23 +2349,23 @@ pub fn inbox(
         let Some(task) = tasks.clone().find(|task| task.id == given.task) else {
             continue;
         };
+        let phase = task.phases.iter().find(|phase| phase.id == given.phase);
         items.push(InboxItem {
             id: format!("{}:branch", given.result),
             section: Section::NeedsYou,
             kind: InboxKind::Branch,
             detail: given.problem.clone(),
             phase_id: Some(given.phase.clone()),
-            at: (task.phases.iter())
-                .find(|phase| phase.id == given.phase)
+            at: phase
                 .and_then(accepted_at)
                 .unwrap_or(&task.updated_at)
                 .into(),
-            ..item(task)
+            ..item_of(task, phase.and_then(|phase| phase.line.as_ref()))
         });
     }
     for (id, one) in half_sent {
         let task = tasks.clone().find(|task| task.id == *id);
-        let Some(task) = task.filter(|task| may_go_on(task)) else {
+        let Some(task) = task.filter(|task| may_go_on(task, &one.line)) else {
             continue;
         };
         items.push(InboxItem {
@@ -2224,12 +2375,12 @@ pub fn inbox(
             kind: InboxKind::PullRequest,
             detail: sent(one, None).problem.unwrap_or_default(),
             at: moment(one.what.at * 1000),
-            ..item(task)
+            ..item_of(task, Some(&one.line))
         });
     }
     for wish in wishes {
         let task = tasks.clone().find(|task| task.id == wish.task);
-        let Some(task) = task.filter(|task| may_go_on(task)) else {
+        let Some(task) = task.filter(|task| may_go_on(task, &wish.line)) else {
             continue;
         };
         items.push(InboxItem {
@@ -2239,29 +2390,33 @@ pub fn inbox(
             detail: wish.problem.clone(),
             why: some(&wish.why),
             at: moment(wish.at),
-            ..item(task)
+            ..item_of(task, Some(&wish.line))
         });
     }
-    for task in tasks {
-        let Some(after) = after.get(&task.id).filter(|_| may_go_on(task)) else {
+    let changes = tasks.flat_map(|task| task.plan.changes.iter().map(move |one| (task, &one.id)));
+    for (task, change) in changes {
+        let Some(after) = (after.get(change)).filter(|_| may_go_on(task, change)) else {
             continue;
         };
+        let base = item_of(task, Some(change));
         // One line for each decision. What stopped halfway or was asked for says more.
         let asks = |item: &InboxItem| {
             use InboxKind::{Branch, PullRequest, Wish};
-            item.task_id == task.id && matches!(item.kind, Branch | PullRequest | Wish)
+            (&item.task_id, &item.change_id) == (&task.id, &base.change_id)
+                && matches!(item.kind, Branch | PullRequest | Wish)
         };
         if items.iter().any(asks) {
             continue;
         }
-        let at = task.phases.iter().rev().find_map(accepted_at);
+        let at = task.steps_of(change).rev().find_map(accepted_at);
+        let of = base.change_id.as_ref().unwrap_or(&task.id);
         let new = |id: &str, section, kind, detail: &str| InboxItem {
-            id: format!("{}:{id}", task.id),
+            id: format!("{of}:{id}"),
             section,
             kind,
             detail: detail.into(),
             at: at.unwrap_or(&task.updated_at).into(),
-            ..item(task)
+            ..base.clone()
         };
         items.push(match after {
             AfterYes::Opens => new(
@@ -2270,7 +2425,7 @@ pub fn inbox(
                 InboxKind::ToOpen,
                 &format!(
                     "It is {}. Its pull request waits for you to open it.",
-                    accepted(&without(task))
+                    accepted(&without_of(task, change))
                 ),
             ),
             AfterYes::Adds => new(
@@ -2398,9 +2553,10 @@ pub fn after_yes(sent: Option<LastSent<'_>>, way: Way) -> AfterYes {
     }
 }
 
-/// The last result of a task that was not left out.
-pub fn last_result(task: &store::TaskSummary) -> Option<&str> {
+/// The last result of a change that was not left out.
+pub fn last_result<'a>(task: &'a store::TaskSummary, change: &str) -> Option<&'a str> {
     let done = task.phases.iter().rev();
+    let done = done.filter(|phase| phase.line.as_deref() == Some(change));
     let last = done.skip_while(|phase| phase.status == Status::LeftOut);
     let last = last.map(|phase| phase.result.as_ref()).next().flatten();
     last.map(|last| &*last.id)
@@ -2623,11 +2779,19 @@ fn lines(
     lines
 }
 
-/// All of it is accepted, and nobody saw it merged. Otherwise there is nothing to send any more.
-pub fn may_go_on(task: &store::TaskSummary) -> bool {
-    let last = last_result(task);
+/// All of this change is accepted, and nobody saw it merged. Otherwise there is nothing to send any more.
+pub fn may_go_on(task: &store::TaskSummary, change: &str) -> bool {
+    let last = last_result(task, change);
     let merged = last.is_some_and(|last| task.plan.merged.iter().any(|one| one == last));
-    task.plan.stage == Stage::OnItsWay && !merged
+    // While another change is still built, the task is open.
+    let several = task.change_of_several(change).is_some();
+    let over = |phase: &store::PhaseSummary| matches!(phase.status, Status::Done | Status::LeftOut);
+    let accepted = match task.plan.stage {
+        Stage::OnItsWay => true,
+        Stage::Open => several && last.is_some() && task.steps_of(change).all(over),
+        Stage::Done | Stage::Dropped => false,
+    };
+    accepted && !merged
 }
 
 /// How much of it waits for the owner, and since when. Once the task is over, nothing is left to
@@ -2636,6 +2800,29 @@ fn asks_for(news: &store::ForOwner, stage: Stage) -> Option<(i64, i64)> {
     match stage {
         Stage::Done | Stage::Dropped => news.failed,
         Stage::Open | Stage::OnItsWay => Some((news.many, news.since)),
+    }
+}
+
+/// The name of a step. Each change of a task has the same ones, so with several it says whose it is.
+pub fn step_name(task: &store::TaskSummary, phase: &store::PhaseSummary) -> String {
+    let one = task.one_of_several(phase);
+    match one.and_then(|one| one.title.as_ref()) {
+        Some(title) => format!("{} of “{title}”", phase.name),
+        None => phase.name.clone(),
+    }
+}
+
+/// About one change of a task. It names that one only if there are more.
+fn item_of(task: &store::TaskSummary, change: Option<&String>) -> InboxItem {
+    let one = change.and_then(|change| task.change_of_several(change));
+    let title = one.and_then(|one| one.title.as_ref());
+    InboxItem {
+        change_id: one.map(|one| one.id.clone()),
+        title: match title {
+            Some(title) => format!("{title}: {}", task.title),
+            None => task.title.clone(),
+        },
+        ..item(task)
     }
 }
 
@@ -2653,6 +2840,7 @@ fn item(task: &store::TaskSummary) -> InboxItem {
         request_id: None,
         artifact_id: None,
         action_id: None,
+        change_id: None,
         questions: None,
         why: None,
         step: None,
@@ -3037,9 +3225,9 @@ fn phase_item(
     let base = InboxItem {
         id: phase.id.clone(),
         section: Section::NeedsYou,
-        title: format!("{}: {}", phase.name, task.title),
+        title: format!("{}: {}", step_name(task, phase), task.title),
         phase_id: Some(phase.id.clone()),
-        ..item(task)
+        ..item_of(task, phase.line.as_ref())
     };
     let ended = run.map(|run| run.detail.clone()).filter(|d| !d.is_empty());
     let left = ended.unwrap_or_else(|| "It ended without a result.".into());

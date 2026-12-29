@@ -1,5 +1,31 @@
 -- What the data 74 had in place of what knows a change of a task, copied from schema.sql at 0ff9646ee.
--- The columns and the table go in several-changes.rs.
+-- The columns, the table and what is new go in several-changes.rs.
+DROP VIEW one_agent;
+CREATE VIEW one_agent AS
+SELECT space, id AS phase, id AS step FROM phases
+UNION ALL
+SELECT a.space, a.id, b.id FROM phases a
+JOIN phases b ON b.space = a.space AND b.task = a.task AND b.part_of = a.part_of AND b.id <> a.id
+WHERE a.shares_agent = 1 AND b.shares_agent = 1;
+
+DROP VIEW steps_off;
+CREATE VIEW steps_off AS
+SELECT p.space, p.task, p.id AS phase
+FROM phases p
+WHERE EXISTS (SELECT 1 FROM optional_parts o WHERE o.space = p.space AND o.task = p.task
+    AND iif(o.part = 'step', p.name, p.part_of) = o.name
+    AND NOT EXISTS (SELECT 1 FROM optional_choices c
+        WHERE c.space = o.space AND c.task = o.task AND c.part = o.part AND c.name = o.name
+        AND c.is_on = 1 AND c.publication = (SELECT max(b.number) FROM publications b
+            WHERE b.space = o.space AND b.task = o.task)));
+
+DROP TRIGGER nobody_works_on_what_is_off;
+CREATE TRIGGER nobody_works_on_what_is_off BEFORE INSERT ON workers
+WHEN EXISTS (SELECT 1 FROM steps_off o WHERE o.space = new.space AND o.phase = new.phase)
+BEGIN
+    SELECT RAISE(ABORT, 'the owner did not switch on this optional step');
+END;
+
 DROP VIEW left_out_now;
 CREATE VIEW left_out_now AS
 SELECT o.*, p.position FROM left_out o
@@ -76,6 +102,15 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.position, p.redo_after,
             WHERE w.space = p.space AND w.phase = p.id)) AS news_wait
 FROM phases p
 WHERE NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = p.space AND x.phase = p.id);
+
+DROP VIEW link_phases;
+CREATE VIEW link_phases AS
+SELECT l.space, l.id AS link, l.task, l.artifact, coalesce(
+    (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.phase = l.phase
+        AND f.accepted = 0 AND f.left_out = 0),
+    (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.task = l.task
+        AND f.accepted = 0 AND f.left_out = 0 ORDER BY f.position LIMIT 1)) AS phase
+FROM artifact_links l WHERE l.ended IS NULL;
 
 DROP INDEX sent_once;
 CREATE UNIQUE INDEX sent_once ON sendings (space, task)

@@ -1,0 +1,161 @@
+// Guards data, rights: one agent builds the changes of a task after each other, each from what is merged
+//! One task with two changes, the second on top of the first, from the design to both merges. The real
+//! program, git and the owner's repository. The agents follow scripts, and the owner merges by hand.
+
+mod program;
+
+use std::{
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use program::*;
+use serde_json::{Value, json};
+
+const TWO: &str = "## Outcome\n\nAt night nothing rings.\n\n## Changes\n\n\
+```change\nname: data\ntitle: Quiet hours in the data\nstands on: nothing\n```\n\n\
+```change\nname: page\ntitle: Quiet hours on the page\nstands on: data\n```\n";
+
+const BUILDS: &str = "call get_brief {}\ncall take_messages {}\nappend notes.md One more line.\n\
+call finish_phase {\"summary\": \"Added a line\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n";
+const READS: &str = "call take_messages {}\n\
+call finish_phase {\"summary\": \"Read it\", \"gaps\": [], \"handled\": \"$ids\"}\nfinish\n";
+
+fn until(what: &str, is: impl Fn() -> bool) {
+    let began = Instant::now();
+    while !is() {
+        assert!(began.elapsed() < Duration::from_secs(60), "never: {what}");
+        sleep(Duration::from_millis(50));
+    }
+}
+
+/// The task as if it had only this change, counted from 0. So every tap is made as for any other task.
+fn of(task: &Value, change: usize) -> Value {
+    let mine = task["changes"][change]["phaseIds"].as_array().unwrap();
+    let mut one = task.clone();
+    let phases = one["phaseDetails"].as_array_mut().unwrap();
+    phases.retain(|phase| mine.contains(&phase["id"]));
+    one
+}
+
+fn states(task: &Value) -> Vec<&str> {
+    let changes = task["changes"].as_array().unwrap().iter();
+    changes.map(|change| text(&change["state"])).collect()
+}
+
+/// What the page sends back about the changes that it showed.
+fn read(task: &Value) -> Value {
+    let names = &task["namesChanges"];
+    let named = names["changes"].as_array().unwrap().iter();
+    let named = named.map(|one| json!({ "name": one["name"], "id": one["id"] }));
+    let out = names["out"].as_array().unwrap().iter();
+    let out = out.map(|one| one["id"].clone());
+    json!({ "named": named.collect::<Vec<_>>(), "out": out.collect::<Vec<_>>(), "leftOut": [] })
+}
+
+/// Its agents do every step of this change, and the owner accepts each. Gives the branch of the work.
+fn builds(orchard: &Orchard, id: &str, change: usize) -> String {
+    for name in ["Implement", "Verify", "Review"] {
+        let (path, body) = start(&of(&orchard.task(id), change), name);
+        orchard.tap(&path, &body);
+        until("it has a result", || {
+            phase(&of(&orchard.task(id), change), name)["status"] == "result"
+        });
+        let (path, mut body) = decide(&of(&orchard.task(id), change), name, "accept");
+        body["despiteChecks"] = true.into();
+        orchard.tap(&path, &body);
+    }
+    until("its branch is there", || {
+        let task = of(&orchard.task(id), change);
+        phase(&task, "Implement")["delivery"]["state"] == "delivered"
+    });
+    let task = of(&orchard.task(id), change);
+    text(&phase(&task, "Implement")["branch"]).to_owned()
+}
+
+#[test]
+fn one_agent_builds_the_second_change_on_the_first_once_that_is_merged() {
+    let place = Place::new();
+    // The owner merges in their own folder, so nothing else may be under way there.
+    place.git(&["reset", "--quiet", "--hard"]);
+    place.git(&["checkout", "--quiet", "main"]);
+    place.script("implement", BUILDS);
+    place.script("verify", READS);
+    place.script("review", CLEAR);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let id = orchard.draft_task(&project, "Quiet hours", SMALL_CHANGE, TWO);
+
+    // The tap says what the page showed about the changes, and without that nothing is approved.
+    let task = orchard.task(&id);
+    assert!(task.get("changes").is_none(), "one until it is approved");
+    let names = &task["namesChanges"]["changes"];
+    assert_eq!(names[0]["says"], "Goes on with the work so far");
+    assert_eq!(names[1]["says"], "New");
+    assert_eq!(names[1]["standsOn"], "Quiet hours in the data");
+    let path = format!("/api/tasks/{id}/approve");
+    let blind = approval(&task);
+    assert_eq!(orchard.refused(&path, &blind).0, 409);
+    let mut seen = blind;
+    seen["changes"] = read(&task);
+    let task = orchard.tap(&path, &seen);
+    assert_eq!(states(&task), ["yours", "waits"]);
+    assert_eq!(task["phaseDetails"].as_array().unwrap().len(), 6);
+    assert_eq!(task["changesMerged"], json!({ "merged": 0, "of": 2 }));
+    for name in ["pullRequest", "rest", "leftOut"] {
+        assert!(task.get(name).is_none(), "{name} is of one change");
+    }
+
+    let first = builds(&orchard, &id, 0);
+    let task = orchard.task(&id);
+    assert_eq!(
+        (states(&task), &task["stage"]),
+        (vec!["accepted", "waits"], &json!("open"))
+    );
+    let page = of(&task, 1);
+    let says = text(&task["changes"][1]["says"]);
+    assert_eq!(says, "Waits until “Quiet hours in the data” is merged.");
+    let (path, body) = start(&page, "Implement");
+    assert_eq!(orchard.refused(&path, &body).0, 422);
+    assert_eq!(states(&orchard.task(&id)), ["accepted", "waits"]);
+
+    // The Host dies, and the owner merges meanwhile.
+    orchard.signal("-9");
+    orchard.died();
+    place.git(&["merge", "--quiet", "--no-ff", "-m", "The data", &first]);
+    let orchard = Orchard::start(&place);
+    until("the merge is seen", || {
+        states(&orchard.task(&id)) == ["merged", "yours"]
+    });
+    let task = orchard.task(&id);
+    assert_eq!(
+        (&task["stage"], &task["changesMerged"]["merged"]),
+        (&json!("open"), &json!(1))
+    );
+
+    // The same agent goes on, from the branch that has the first change now.
+    let page = of(&task, 1);
+    let went_on = &phase(&page, "Implement")["sameAgent"];
+    assert_eq!(went_on["phaseId"], phase(&of(&task, 0), "Implement")["id"]);
+    let main = place.git(&["rev-parse", "main"]);
+    let second = builds(&orchard, &id, 1);
+    assert_ne!(first, second);
+    let task = orchard.task(&id);
+    let built = phase(&of(&task, 1), "Implement").clone();
+    assert_eq!(built["baseCommit"], *main);
+    let log = orchard.log_text(&built);
+    assert!(log.contains("Quiet hours on the page"), "{log}");
+    assert_eq!(
+        (states(&task), &task["stage"]),
+        (vec!["merged", "accepted"], &json!("on_its_way"))
+    );
+    let notes = place.git(&["show", &format!("{second}:notes.md")]);
+    assert_eq!(notes.matches("One more line.").count(), 2, "{notes}");
+
+    place.git(&["merge", "--quiet", "--no-ff", "-m", "The page", &second]);
+    until("all of it is merged", || {
+        orchard.task(&id)["stage"] == "done"
+    });
+    let task = orchard.task(&id);
+    assert_eq!(task["changesMerged"], json!({ "merged": 2, "of": 2 }));
+}

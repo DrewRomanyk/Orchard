@@ -16,11 +16,11 @@ use orchard_core::{
     touched::Touched,
 };
 use orchard_store::{
-    Accepts, Approve, Asked, Asking, ByItself, CheckOn, CheckState, Choice, Decide, Finished,
-    LeadAnswer, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, OfferView, Offered, Order,
-    ProjectCheck, Receiver, Refusal, Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts,
-    Settings, Shown, StartsByItself, StartsShown, Store, Tapped, ToOffer, Verdict, Wording, Worker,
-    Yes,
+    Accepts, Approve, Asked, Asking, ByItself, ChangesShown, CheckOn, CheckState, Choice, Decide,
+    Finished, LeadAnswer, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, OfferView, Offered,
+    Order, ProjectCheck, Receiver, Refusal, Running, Saving, SeenSetting, SetNow, SetPhase,
+    SetWhoAccepts, Settings, Shown, StartsByItself, StartsShown, Store, Tapped, ToOffer, Verdict,
+    Wording, Worker, Yes,
 };
 use sqlx::{ConnectOptions, Result, sqlite::SqliteConnectOptions};
 
@@ -154,6 +154,7 @@ impl Trial {
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(self.desk.store.approve(tap(), &task, shown).await?);
         Ok(task)
@@ -174,6 +175,7 @@ impl Trial {
             drafts: None,
             optional: &[],
             rollouts: &[],
+            changes: ChangesShown::default(),
         };
         done(self.desk.store.approve(tap(), task, shown).await?);
         Ok(())

@@ -468,7 +468,7 @@ mod tests {
         fits::<CreateArtifact>(
             Tool::CreateArtifact,
             json!({
-                "task": "t-1", "why": "The team reads it there.",
+                "task": "t-1", "change": "alarms", "why": "The team reads it there.",
                 "input": [{"name": "title", "value": "Ring at eight"}, {"name": "draft", "value": "true"}],
             }),
         );

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use orchard_core::{
     artifact::{ByShare, Contains, Drafted, Measured, Value, Values},
     needs_person::Action,
-    point::{Point, Reading, Source},
+    point::{Point, Source},
     rollout::{
         Ask, At, Crossed, Ended, Hold, Live, Next, Now, Off, Schedule, Tried, Why, is, may_be_open,
         named, next, open_at_most, percent,
@@ -25,6 +25,7 @@ use crate::{
     contained,
     drafted::drafted,
     holds::merges,
+    lines,
     needs_person::{self, About, NeedsPerson},
     tasks::project_of,
     values::{from_json, json, new_id},
@@ -868,35 +869,47 @@ pub(crate) async fn is_moved(tx: &mut SqliteConnection, space: &str, flag: &str)
     .await
 }
 
-/// How the change of a task got into its repository.
+/// How the changes of a task got into its repository.
 enum Merged {
-    /// As this commit.
+    /// As this commit, which is the newest one of them.
     As(String),
     /// On a way that Orchard did not see, so nobody can ask a place about its commit. This is its result.
     Elsewhere(String),
 }
 
 /// Only a merge of work that is still accepted counts. If the owner reopened it, such as for a design that
-/// brings the flag, the change is still to be made.
+/// brings the flag, the change is still to be made. With several changes each has to be merged, because
+/// the design says about none of them that the flag needs only that one.
 async fn merged(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Option<Merged>> {
-    let commit: Option<String> = sqlx::query_scalar(
-        "SELECT merged_as FROM sendings s WHERE space=? AND task=? AND merged_as IS NOT NULL
+    let commits: Vec<(String, String)> = sqlx::query_as(
+        "SELECT line, merged_as FROM sendings s WHERE space=? AND task=? AND merged_as IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM results r WHERE r.space=s.space AND r.id=s.result
             AND (r.decision IS NOT 'accepted' OR r.superseded=1))
-        ORDER BY merge DESC, rowid DESC LIMIT 1",
+        ORDER BY merge DESC, rowid DESC",
     )
     .bind(space)
     .bind(task)
-    .fetch_optional(&mut *tx)
+    .fetch_all(&mut *tx)
     .await?;
-    if let Some(commit) = commit {
-        return Ok(Some(Merged::As(commit)));
+    let mut missing = lines::of_task(tx, space, task).await?;
+    missing.retain(|line| !commits.iter().any(|(of, _)| of == line));
+    if missing.is_empty() {
+        let newest = commits.into_iter().next();
+        return Ok(newest.map(|(_, commit)| Merged::As(commit)));
     }
     let board = Board::read(tx, space).await?;
     let words = board.words();
-    let task = board.look(&words).find(task);
-    let task = task.filter(|task| task.reads(Point::Merged) == Reading::Reached);
-    Ok(task.map(|task| Merged::Elsewhere(task.result.unwrap_or_default().to_owned())))
+    let look = board.look(&words);
+    let (Some(known), Some(now)) = (board.find(task), look.find(task)) else {
+        return Ok(None);
+    };
+    // Only by what somebody said about the repository. GitHub tells the commit of its merge soon.
+    let results = missing.iter().map(|line| known.result_of(line));
+    let results: Option<Vec<_>> = results
+        .map(|result| result.filter(|result| now.approved && now.is_merged(result)))
+        .collect();
+    let last = results.and_then(|mut all| all.pop());
+    Ok(last.map(|result| Merged::Elsewhere(result.to_owned())))
 }
 
 /// The change of the task that has to run, and whether it does.

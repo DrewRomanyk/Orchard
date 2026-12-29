@@ -65,6 +65,8 @@ impl WishBy {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Old {
     Dropped,
+    /// The design does not have the change any more.
+    LeftOut,
     /// Its result was sent back, taken back or left out.
     NotAccepted,
     /// Another run works on it or did since.
@@ -124,6 +126,8 @@ pub struct NewWish<'a> {
     /// The same call again is the same wish, whatever is there by then.
     pub call: &'a str,
     pub task: &'a str,
+    /// The name of the change that a Lead asks for. A worker asks for the one that it builds.
+    pub change: Option<&'a str>,
     pub input: &'a Values,
     pub why: &'a str,
     pub how: &'a str,
@@ -139,6 +143,8 @@ pub enum Wished {
     NotTheirs,
     /// Nobody handed in any work for it yet.
     NoResult,
+    /// The task has several changes, with these names, and the Lead did not say which.
+    WhichChange(Vec<String>),
     /// This work was sent already.
     IsSent,
     Refused(Refusal),
@@ -348,8 +354,8 @@ async fn stands(
     (task, line): (&str, &str),
     (phase, generation): (&str, i64),
 ) -> Result<WishState> {
-    type Facts = (bool, bool, bool, bool, Option<String>, Option<String>);
-    let (dropped, newer, undone, declined, own, whole): Facts = sqlx::query_as(
+    type Facts = (bool, bool, bool, bool, Option<String>, Option<String>, bool);
+    let (dropped, newer, undone, declined, own, whole, is_out): Facts = sqlx::query_as(
         "SELECT EXISTS (SELECT 1 FROM drops WHERE space=?1 AND task=?2 AND taken_up IS NULL),
             EXISTS (SELECT 1 FROM workers WHERE space=?1 AND phase=?3 AND generation>?4),
             EXISTS (SELECT 1 FROM results WHERE space=?1 AND phase=?3 AND generation=?4
@@ -361,7 +367,8 @@ async fn stands(
                 AND o.superseded=0 AND o.files=r.files),
             (SELECT files FROM results WHERE space=?1 AND phase=?3 AND generation=?4
                 AND superseded=0 AND decision='accepted'),
-            (SELECT files FROM task_results WHERE space=?1 AND task=?2 AND line=?5)",
+            (SELECT files FROM task_results WHERE space=?1 AND task=?2 AND line=?5 AND is_out=0),
+            EXISTS (SELECT 1 FROM lines WHERE space=?1 AND id=?5 AND out_by IS NOT NULL)",
     )
     .bind(space)
     .bind(task)
@@ -372,6 +379,7 @@ async fn stands(
     .await?;
     Ok(match (own, whole) {
         _ if dropped => WishState::Old(Old::Dropped),
+        _ if is_out => WishState::Old(Old::LeftOut),
         _ if undone => WishState::Old(Old::NotAccepted),
         _ if newer => WishState::Old(Old::OtherRun),
         // The owner's no came first, and this run asked before it handed in the same files.
@@ -525,7 +533,8 @@ const RIGHTS: &str = "SELECT * FROM (
     JOIN action_rules a ON a.space=t.space AND a.project=t.project AND a.binds IS NOT NULL
         AND a.ended_at IS NULL
     LEFT JOIN result_decisions d ON d.space=t.space AND d.result=t.result
-    WHERE NOT EXISTS (SELECT 1 FROM create_wishes n WHERE n.space=t.space AND n.line=t.line
+    WHERE t.is_out=0
+    AND NOT EXISTS (SELECT 1 FROM create_wishes n WHERE n.space=t.space AND n.line=t.line
         AND n.state='declined' AND n.back IS NULL)
     AND NOT EXISTS (SELECT 1 FROM pauses p WHERE p.space=t.space AND p.project=t.project
         AND p.ended_at IS NULL)
@@ -787,15 +796,30 @@ impl Store {
                 if !own {
                     return Ok(Wished::NotTheirs);
                 }
+                let names: Vec<String> = sqlx::query_scalar(
+                    "SELECT name FROM lines WHERE space=? AND task=? AND out_by IS NULL
+                    AND name IS NOT NULL ORDER BY number",
+                )
+                .bind(space)
+                .bind(new.task)
+                .fetch_all(&mut *tx)
+                .await?;
+                let is_named = |name: &str| names.iter().any(|one| one == name);
+                if new.change.map_or(names.len() > 1, |name| !is_named(name)) {
+                    return Ok(Wished::WhichChange(names));
+                }
                 // A Lead asks for the work that is there, and not for what somebody may do later.
                 let about = sqlx::query_as(
                     "SELECT r.phase, r.generation FROM results r
                     JOIN phases p ON p.space=r.space AND p.id=r.phase
-                    WHERE r.space=? AND p.task=? AND p.designs=0 AND r.superseded=0
-                    AND r.decision IS NOT 'sent_back' ORDER BY p.position DESC, r.rowid DESC LIMIT 1",
+                    JOIN lines l ON l.space=p.space AND l.id=p.line AND l.out_by IS NULL
+                    WHERE r.space=?1 AND p.task=?2 AND (?3 IS NULL OR l.name=?3) AND r.superseded=0
+                    AND r.decision IS NOT 'sent_back'
+                    ORDER BY l.number DESC, p.position DESC, r.rowid DESC LIMIT 1",
                 )
                 .bind(space)
                 .bind(new.task)
+                .bind(new.change)
                 .fetch_optional(&mut *tx)
                 .await?;
                 (WishBy::Lead, about)
@@ -871,12 +895,9 @@ impl Store {
         Ok(Wished::There(Box::new(there)))
     }
 
-    pub async fn wish(&self, space: &str, task: &str) -> Result<Option<WishView>> {
-        let mut tx = self.0.begin().await?;
-        match lines::first(&mut tx, space, task).await? {
-            Some(line) => wish(&mut tx, space, &line).await,
-            None => Ok(None),
-        }
+    /// The newest one of this change.
+    pub async fn wish(&self, space: &str, line: &str) -> Result<Option<WishView>> {
+        wish(&mut *self.0.begin().await?, space, line).await
     }
 
     /// Those that the owner has to decide on, the oldest first. A right that covers one comes first, as
@@ -899,7 +920,7 @@ impl Store {
         Ok(all)
     }
 
-    /// The owner says no. The same work is not asked for again, and no right opens anything for the task
+    /// The owner says no. The same work is not asked for again, and no right opens anything for the change
     /// until they let it. That also stops one that a right is just sending, before Orchard asks for the
     /// pull request.
     pub async fn decline_wish(&self, tap: Tap<'_>, task: &str, id: &str) -> Result<Tapped<()>> {
@@ -928,7 +949,10 @@ impl Store {
         if done.rows_affected() != 1 {
             return Ok(Refusal::Outdated.into());
         }
-        draft_rights::end(&mut tx, (tap.space, task), tap.owner).await?;
+        // Of several changes only this one opens nothing more, because the wish says no for it alone.
+        if lines::of_task(&mut tx, tap.space, task).await?.len() < 2 {
+            draft_rights::end(&mut tx, (tap.space, task), tap.owner).await?;
+        }
         tap.record(&mut tx, &what, id, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -969,19 +993,15 @@ impl Store {
         Ok(Tapped::Done(()))
     }
 
-    /// The no of the owner that holds for this task.
-    pub async fn no_to_wish(&self, space: &str, task: &str) -> Result<Option<NoView>> {
-        let mut tx = self.0.begin().await?;
-        match lines::first(&mut tx, space, task).await? {
-            Some(line) => no(&mut tx, space, &line).await,
-            None => Ok(None),
-        }
+    /// The no of the owner that holds for this change.
+    pub async fn no_to_wish(&self, space: &str, line: &str) -> Result<Option<NoView>> {
+        no(&mut *self.0.begin().await?, space, line).await
     }
 
-    /// The tasks of all such noes, in one question.
+    /// The changes of all such noes, in one question.
     pub async fn noes_to_wishes(&self, space: &str) -> Result<BTreeSet<String>> {
         let all: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT task FROM create_wishes
+            "SELECT DISTINCT line FROM create_wishes
             WHERE space=? AND state='declined' AND back IS NULL",
         )
         .bind(space)

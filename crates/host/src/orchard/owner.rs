@@ -27,7 +27,7 @@ use super::{
     drafts::with_draft,
     fault,
     first::{StartedBy, told},
-    found, lists, lock,
+    found, lines, lists, lock,
     may_create::Drafts,
     merges::Attempt,
     newer::Together,
@@ -200,6 +200,14 @@ pub(super) fn refused(why: No) -> Refusal {
             Problem::Blocked,
             "Another brief that this one builds on has changed. Read this one again first.",
         ),
+        No::PhaseBlocked(Blocker::ChangeBelow) => (
+            Problem::Blocked,
+            "The change that this one stands on has to be merged first.",
+        ),
+        No::PhaseBlocked(Blocker::OtherChange) => (
+            Problem::Blocked,
+            "The agent of this task works on another change now. One comes after the other.",
+        ),
         No::Answer(why) => return not_answered(why),
         No::Handoff(why) => (Problem::Blocked, show::blocked(why)),
         No::ChecksNotPassed => (
@@ -280,7 +288,7 @@ pub(super) fn refused(why: No) -> Refusal {
             "This tool does not say who is signed in at the moment. So nothing can start by itself \
              on it, only with a tap on Start.",
         ),
-        No::Schedule(why) => return Refusal::new(Problem::Invalid, why),
+        No::Schedule(why) | No::Changes(why) => return Refusal::new(Problem::Invalid, why),
         No::FlagIsOpen(title) => {
             let words = format!(
                 "Orchard still watches the flag “{title}”, and somebody has it. Turn it off or leave it \
@@ -557,18 +565,14 @@ impl Orchard {
         around.by_lead = self.store.lead_may_accept(SPACE, task).await?;
         around.without = self.all_without(&view, &project, &around).await?;
         let mut shown = show::task(&view, &around);
-        if let (Some(sent), Some(one)) = (&mut shown.pull_request, &view.sending)
-            && sent.state == SendingState::Half
-        {
-            let becomes =
-                self.counts_for(&view, &one.what, one.named.as_ref(), one.artifact.as_ref());
-            sent.becomes = becomes.await?.map(|becomes| crate::types::Becomes {
-                opens: one.what.opens.is_some(),
-                ..becomes
-            });
-        }
-        if let (Some(sent), Some(one)) = (&mut shown.pull_request, &view.sending) {
-            sent.before_yes = one.of_design && !show::is_whole(&view, &one.what.result);
+        let mut facts: Vec<_> = match &mut shown.changes {
+            Some(changes) => changes.iter_mut().map(|one| &mut one.facts).collect(),
+            None => vec![&mut shown.change],
+        };
+        for (line, facts) in view.lines.iter().zip(&mut facts) {
+            if let Some(one) = view.change(Some(&line.id)) {
+                self.finish_facts(&one, &project, facts).await?;
+            }
         }
         let drafts = self.store.draft_right(SPACE, &view.summary.id).await?;
         shown.drafts = drafts.map(|one| AllowsDrafts {
@@ -577,12 +581,34 @@ impl Orchard {
             by: one.by,
             at: show::moment(one.at),
         });
-        shown.wish = self.wish_on_page(&view, &project).await?;
         let kept = self.store.kept_at_task(SPACE, task).await?;
         shown.kept = kept.iter().map(super::needs_person::kept).collect();
-        shown.said_no = self.no_on_page(&view.summary.id, &project.id).await?;
+        let shown = self.with_named_changes(shown, &view).await?;
         let shown = self.with_rollouts(shown).await?;
         self.with_artifacts(shown).await
+    }
+
+    /// What only the Host can say about one change, because the store knows no kinds.
+    async fn finish_facts(
+        &self,
+        view: &store::OneChange,
+        project: &ProjectView,
+        facts: &mut ChangeFacts,
+    ) -> Reply<()> {
+        if let (Some(sent), Some(one)) = (&mut facts.pull_request, &view.line.sending) {
+            if sent.state == SendingState::Half {
+                let (named, artifact) = (one.named.as_ref(), one.artifact.as_ref());
+                let becomes = self.counts_for(view, &one.what, named, artifact).await?;
+                sent.becomes = becomes.map(|becomes| crate::types::Becomes {
+                    opens: one.what.opens.is_some(),
+                    ..becomes
+                });
+            }
+            sent.before_yes = one.of_design && !show::is_whole(view, &one.what.result);
+        }
+        facts.wish = self.wish_on_page(view, project).await?;
+        facts.said_no = self.no_on_page(&view.line.id, &project.id).await?;
+        Ok(())
     }
 
     fn show_project(&self, view: &ProjectView) -> Project {
@@ -1300,8 +1326,13 @@ impl OwnerDesk for Orchard {
         self.text_of_review(task).await
     }
 
-    async fn pull_request(&self, task: &str, accepting: Option<&str>) -> Reply<PullRequest> {
-        self.would_send(task, accepting).await
+    async fn pull_request(
+        &self,
+        task: &str,
+        accepting: Option<&str>,
+        change: Option<&str>,
+    ) -> Reply<PullRequest> {
+        self.would_send(task, accepting, change).await
     }
 
     async fn lead_log(&self, project: &str, part: LogPart) -> Reply<Vec<LogLine>> {
@@ -2388,6 +2419,7 @@ impl OwnerDesk for Orchard {
         let chosen = optional::chosen(approval.optional.unwrap_or_default());
         let stops = workers(&approval.stops);
         let phases = starts.map_or_else(Vec::new, |starts| workers(&starts.phases));
+        let changes = lines::Read::of(approval.changes);
         let read = approval.rollouts.as_deref().unwrap_or_default();
         let rights = self.rights(tap, task, approval.revision, read).await?;
         let shown = Approve {
@@ -2403,6 +2435,7 @@ impl OwnerDesk for Orchard {
             drafts: drafts.as_ref().map(Drafts::right),
             optional: &chosen,
             rollouts: &rights.given(),
+            changes: changes.shown(),
         };
         let done = did(self.store.approve(tap, task, shown).await?)?;
         let done = done.map(|published| published.fenced);

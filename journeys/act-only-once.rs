@@ -1923,11 +1923,11 @@ async fn news_of_a_phase_that_was_left_out_is_named() -> Result<()> {
         let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
         reads.bind(&rests.task).execute(&desk.raw).await?;
         let task = store.task("home", &rests.task).await?.unwrap();
-        let rest = task.rest.expect("the rest only reads");
+        let rest = task.lines[0].rest.clone().expect("the rest only reads");
         done(store.leave_out(tap(), &rests.task, &rest).await?);
         assert_eq!(rests.setting_ends(desk, false).await?.len(), 1);
         let task = store.task("home", &rests.task).await?.unwrap();
-        let left_out = task.left_out.unwrap().id;
+        let left_out = task.lines[0].left_out.clone().unwrap().id;
         done(store.bring_back(tap(), &rests.task, &left_out).await?);
         assert_eq!(store.to_continue("home").await?, []);
     }

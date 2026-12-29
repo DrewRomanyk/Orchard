@@ -15,16 +15,26 @@ use orchard_core::{
     needs_person::Action,
 };
 use orchard_store::{
-    ActionEnd, ActionState, ActionWords, Allowed, Approve, ByRule, ComesLater, Decide, DraftRight,
-    DraftYes, FoundSending, LeadStarted, LinkView, LinkedSending, NeedsAt, NewAction, NewRule,
-    NewSending, NewWish, NotNow, OfKind, Old, Refusal, RulePlace, RulesFor, Running, SeenArchiving,
-    SendingState, Stood, Stops, Store, Tapped, There, ToActFor, ToCreate, Undoes, UpstreamView,
-    Verdict, WishState, WishView, Wished, Worker,
+    ActionEnd, ActionState, ActionWords, Allowed, Approve, ByRule, ChangesShown, ComesLater,
+    Decide, DraftRight, DraftYes, FoundSending, LeadStarted, LineView, LinkView, LinkedSending,
+    NeedsAt, NewAction, NewRule, NewSending, NewWish, NotNow, OfKind, Old, Refusal, RulePlace,
+    RulesFor, Running, SeenArchiving, SendingState, Stood, Stops, Store, Tapped, There, ToActFor,
+    ToCreate, Undoes, UpstreamView, Verdict, WishState, WishView, Wished, Worker,
 };
 use sqlx::Result;
 
 const HOW: &str = "gh";
 const KIND: &str = "letter";
+
+/// How the only change of this task stands.
+async fn only(store: &Store, task: &str) -> Result<LineView> {
+    Ok(store.task("home", task).await?.unwrap().lines.remove(0))
+}
+
+/// The ID of that change.
+fn line(task: &str) -> String {
+    format!("{task}-1")
+}
 
 /// A project with a place, a Lead that runs, and this right.
 struct Office {
@@ -92,6 +102,7 @@ impl Office {
             input: &Values::new(),
             why,
             how: HOW,
+            change: None,
         };
         match self.desk.store.wish_to_create(who, new, 4).await? {
             Wished::There(wish) => Ok(*wish),
@@ -111,7 +122,7 @@ impl Office {
     }
 
     async fn wish(&self, task: &str) -> Result<Option<WishView>> {
-        self.desk.store.wish("home", task).await
+        self.desk.store.wish("home", &line(task)).await
     }
 
     async fn declines(&self, task: &str, wish: &str) -> Result<()> {
@@ -292,12 +303,16 @@ async fn what_waits_for_the_owner_still_does_whatever_an_agent_says_next() -> Re
     let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
     reads.bind(&task).execute(&office.desk.raw).await?;
     office.desk.accept(&task, 0).await?;
-    let rest = office.desk.store.task("home", &task).await?.unwrap().rest;
-    done(store.leave_out(tap(), &task, &rest.unwrap()).await?);
+    let rest = async || only(store, &task).await;
+    done(
+        store
+            .leave_out(tap(), &task, &rest().await?.rest.unwrap())
+            .await?,
+    );
     let of = office.due(&task).await?.expect("covered");
     let waits = store.wait_for_owner("home", &of, None, why, 5);
     assert!(waits.await?);
-    let left = store.task("home", &task).await?.unwrap().left_out;
+    let left = rest().await?.left_out;
     done(store.bring_back(tap(), &task, &left.unwrap().id).await?);
     let handed = done(office.desk.start(&task, 1).await?);
     store.lease(&handed.worker, order().policy).await?;
@@ -340,7 +355,7 @@ async fn putting_one_away_is_no_no_and_only_for_what_is_out_of_date() -> Result<
     assert_eq!(now, Tapped::Refused(Refusal::Outdated), "it is not old");
     done(store.put_wish_away(tap(), &task, &wish.id, None).await?);
     assert_eq!(office.wish(&task).await?.unwrap().state, WishState::PutAway);
-    assert_eq!(store.no_to_wish("home", &task).await?, None);
+    assert_eq!(store.no_to_wish("home", &line(&task)).await?, None);
     // The same words about the same work, because the way is there again.
     let again = office.asks(&office.lead, &task, "It is done.").await?;
     assert_ne!(again.id, wish.id);
@@ -378,9 +393,12 @@ async fn a_no_is_over_only_with_the_owners_word_and_for_what_comes_after_it() ->
         let said = store.let_rule_count(tap(), &task, (no, number)).await?;
         assert_eq!(said, Tapped::Refused(Refusal::Outdated));
     }
-    assert_eq!(store.no_to_wish("home", &task).await?.unwrap().id, wish);
+    assert_eq!(
+        store.no_to_wish("home", &line(&task)).await?.unwrap().id,
+        wish
+    );
     done(store.let_rule_count(tap(), &task, (&wish, rule)).await?);
-    assert_eq!(store.no_to_wish("home", &task).await?, None);
+    assert_eq!(store.no_to_wish("home", &line(&task)).await?, None);
     assert_eq!(office.due(&task).await?, None, "it was accepted before");
 
     // What the owner sends themselves ends it as well.
@@ -389,7 +407,7 @@ async fn a_no_is_over_only_with_the_owners_word_and_for_what_comes_after_it() ->
     office.declines(&task, &wish).await?;
     let new = sending(&office.desk.result(&task).await?.unwrap());
     done(store.send(tap(), &task, &new, (None, None)).await?);
-    assert_eq!(store.no_to_wish("home", &task).await?, None);
+    assert_eq!(store.no_to_wish("home", &line(&task)).await?, None);
     Ok(())
 }
 
@@ -405,7 +423,7 @@ async fn a_no_counts_in_the_second_try_too() -> Result<()> {
     let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
     let id = sent.await?.expect("it goes").id;
     assert_eq!(store.may_push("home", (&id, 1)).await?, Ok(()));
-    let now = store.task("home", &task).await?.unwrap().sending.unwrap();
+    let now = only(store, &task).await?.sending.unwrap();
     assert!(now.allowed.unwrap().wish.is_some(), "a no is not too late");
     assert_eq!(store.may_ask("home", (&id, 1)).await?, Ok(()));
     let half = SendingState::Half {
@@ -419,7 +437,7 @@ async fn a_no_counts_in_the_second_try_too() -> Result<()> {
     store.sent("home", (&id, 1), &half, there).await?;
     let on = store.send_on_by_rule("home", &task, (&id, 1)).await?;
     assert_eq!(on.expect("once more").tries, 2);
-    let now = store.task("home", &task).await?.unwrap().sending.unwrap();
+    let now = only(store, &task).await?.sending.unwrap();
     let wish = now
         .allowed
         .unwrap()
@@ -627,7 +645,7 @@ impl Office {
     /// The first phase is done again, after the owner went on without the others.
     async fn takes_back(&self, task: &str, result: &str) -> Result<()> {
         let store = &self.desk.store;
-        let left_out = store.task("home", task).await?.unwrap().left_out;
+        let left_out = only(store, task).await?.left_out;
         let undoes = Undoes {
             publication: 1,
             left_out: left_out.as_ref().map(|one| &*one.id),
@@ -639,14 +657,14 @@ impl Office {
 
     async fn leaves_out_the_rest(&self, task: &str) -> Result<()> {
         let store = &self.desk.store;
-        let rest = store.task("home", task).await?.unwrap().rest;
+        let rest = only(store, task).await?.rest;
         done(store.leave_out(tap(), task, &rest.unwrap()).await?);
         Ok(())
     }
 
     /// The result that what was sent for this task counts as.
     async fn stands_for(&self, task: &str) -> Result<String> {
-        let one = self.desk.store.task("home", task).await?.unwrap().sending;
+        let one = only(&self.desk.store, task).await?.sending;
         Ok(one.unwrap().what.result)
     }
 
@@ -1001,7 +1019,7 @@ impl Office {
     /// The draft of what is due now, as open at its place under number 7.
     async fn is_open(&self, of: &ToCreate, files: &str) -> Result<String> {
         let store = &self.desk.store;
-        let onto = store.task("home", &of.task).await?.unwrap().sending;
+        let onto = only(store, &of.task).await?.sending;
         let new = a_draft(&of.result, files, onto.map(|_| 7));
         let sent = store.send_by_rule("home", of, &new, (None, HOW), 5).await?;
         let sent = sent.expect("it goes");
@@ -1149,8 +1167,24 @@ async fn each_change_of_a_task_is_opened_once_for_itself() -> Result<()> {
     let due: Vec<_> = due.iter().map(|one| one.line.clone()).collect();
     assert_eq!(due, [format!("{task}-1")]);
 
+    // Nor does a no to the first one end what the design allows for the second.
+    let task = office.drafts("C").await?;
+    desk.another_change(&task).await?;
+    let handed = done(desk.start(&task, 0).await?);
+    store.lease(&handed.worker, order().policy).await?;
+    desk.propose_with(&handed, "one").await?;
+    let wish = office.asks(&office.lead, &task, "It is done.").await?;
+    assert_eq!(wish.line, format!("{task}-1"));
+    office.declines(&task, &wish.id).await?;
+    assert_eq!(office.due(&task).await?, None);
+    let handed = done(desk.start(&task, 3).await?);
+    store.lease(&handed.worker, order().policy).await?;
+    let result = desk.propose_with(&handed, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    assert_eq!((of.line, of.result), (format!("{task}-2"), result));
+
     // What the Lead accepted of one of them keeps no other from going out.
-    let task = desk.task("C").await?;
+    let task = desk.task("D").await?;
     desk.approve(&task).await?;
     desk.another_change(&task).await?;
     for position in 0..6 {
@@ -1291,7 +1325,7 @@ async fn a_repair_goes_onto_the_draft_and_nothing_takes_its_place() -> Result<()
     }
     office.stands(&id, Stood::Open, (true, true)).await?;
     office.is_open(&of, "two").await?;
-    let now = store.task("home", &task).await?.unwrap().sending.unwrap();
+    let now = only(store, &task).await?.sending.unwrap();
     assert_eq!((now.what.onto, &*now.what.files), (Some(7), "two"));
     Ok(())
 }
@@ -1432,7 +1466,7 @@ async fn data_from_before_keeps_what_was_sent_and_gives_no_right() -> Result<()>
     assert_eq!(store.draft_right("home", &task).await?, None);
     office.hands_in(&task, "one").await?;
     assert_eq!(office.due(&task).await?, None);
-    let now = store.task("home", &sent).await?.unwrap().sending.unwrap();
+    let now = only(store, &sent).await?.sending.unwrap();
     assert_eq!((&now.id, now.of_design), (&going.id, false));
     assert_eq!(now.allowed.map(|by| by.goes_on), Some(true));
     assert_eq!(store.may_push("home", (&now.id, 1)).await?, Ok(()));
@@ -1507,7 +1541,7 @@ async fn an_open_draft_is_linked_also_while_its_repair_did_not_arrive() -> Resul
     assert_eq!(unlinked().await?, [&*id]);
     office.is_linked(&id).await?;
     assert!(unlinked().await?.is_empty());
-    let now = store.task("home", &task).await?.unwrap().sending.unwrap();
+    let now = only(store, &task).await?.sending.unwrap();
     assert_eq!(now.id, sent.id);
     assert!(now.artifact.is_some(), "the page finds it");
     Ok(())
@@ -1596,13 +1630,7 @@ async fn a_design_lets_only_its_own_work_out() -> Result<()> {
         ..a_draft(&first, "one", None)
     };
     done(store.send(tap(), &task, &new, (None, None)).await?);
-    let id = store
-        .task("home", &task)
-        .await?
-        .unwrap()
-        .sending
-        .unwrap()
-        .id;
+    let id = only(store, &task).await?.sending.unwrap().id;
     office.stands(&id, Stood::Open, (true, false)).await?;
     office.takes_back(&task, &first).await?;
     assert!(store.draft_right("home", &task).await?.is_some());
@@ -1797,7 +1825,7 @@ async fn opening_the_work_again_ends_the_yes_after_a_draft() -> Result<()> {
                 if how == "taken back" {
                     office.takes_back(&task, &first).await?;
                 } else {
-                    let left_out = store.task("home", &task).await?.unwrap().left_out;
+                    let left_out = only(store, &task).await?.left_out;
                     let shown = Approve {
                         revision: 1,
                         newest: 1,
@@ -1811,6 +1839,7 @@ async fn opening_the_work_again_ends_the_yes_after_a_draft() -> Result<()> {
                         drafts: None,
                         optional: &[],
                         rollouts: &[],
+                        changes: ChangesShown::default(),
                     };
                     done(store.approve(tap(), &task, shown).await?);
                 }
@@ -1844,7 +1873,8 @@ async fn opening_one_change_again_leaves_the_yes_to_another() -> Result<()> {
         if how == "brought back" {
             // Only what never left this computer can be.
             office.accepts(&task, &first).await?;
-            let left = store.task("home", &task).await?.unwrap().left_out.unwrap();
+            let view = store.task("home", &task).await?.unwrap();
+            let left = view.lines[0].left_out.as_ref().unwrap();
             done(store.bring_back(tap(), &task, &left.id).await?);
         } else {
             let of = office.due(&task).await?.expect("it is due");
@@ -1888,7 +1918,7 @@ async fn a_draft_of_somebody_else_is_one_too() -> Result<()> {
     let first = office.hands_in(&task, "one").await?;
     office.accepts(&task, &first).await?;
     done(office.says_yes(&id, "theirs").await?);
-    let left = store.task("home", &task).await?.unwrap().left_out.unwrap();
+    let left = only(store, &task).await?.left_out.unwrap();
     done(store.bring_back(tap(), &task, &left.id).await?);
     office.nothing_acts("brought back").await?;
     Ok(())
@@ -1991,7 +2021,7 @@ async fn a_draft_whose_answer_got_lost_is_one() -> Result<()> {
         // The clock went back since.
         office.loses_the_answer(&task, 600).await?;
         if target {
-            let was = store.task("home", &task).await?.unwrap().sending.unwrap();
+            let was = only(store, &task).await?.sending.unwrap();
             store.found_elsewhere("home", &was.id, 7).await?;
             assert!(store.looked("home", &was, elsewhere, "For next.").await?);
         }
@@ -2238,7 +2268,7 @@ async fn what_orchard_missed_is_in_the_history_of_the_place() -> Result<()> {
     let (office, task, other) = with_a_rule().await?;
     let store = &office.desk.store;
     office.loses_the_answer(&task, 5).await?;
-    let was = store.task("home", &task).await?.unwrap().sending.unwrap();
+    let was = only(store, &task).await?.sending.unwrap();
     let there = There {
         branch: Some(true),
         request: Some(false),
@@ -2257,7 +2287,7 @@ async fn what_orchard_missed_is_in_the_history_of_the_place() -> Result<()> {
     let other = another_project(&mut office).await?;
     let store = &office.desk.store;
     office.loses_the_answer(&task, 5).await?;
-    let was = store.task("home", &task).await?.unwrap().sending.unwrap();
+    let was = only(store, &task).await?.sending.unwrap();
     let left = store.leave_sending(tap(), &task, (&was.id, was.tries), Some(&was));
     done(left.await?);
     office.deletes(&office.desk.project).await?;

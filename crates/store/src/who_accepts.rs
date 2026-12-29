@@ -356,7 +356,7 @@ pub(crate) async fn in_force(
     phase: &str,
 ) -> Result<Option<InForce>> {
     let found: Option<(i64, String, Option<String>, i64)> = sqlx::query_as(
-        "SELECT w.number, w.phases, w.lead_account, p.position FROM phases p
+        "SELECT w.number, w.phases, w.lead_account, coalesce(p.place,p.position) FROM phases p
         JOIN counting_settings c ON c.space=p.space AND c.task=p.task
         JOIN who_accepts w ON w.space=p.space AND w.project=p.project AND w.number=c.number
         WHERE p.space=? AND p.id=?",
@@ -365,10 +365,10 @@ pub(crate) async fn in_force(
     .bind(phase)
     .fetch_optional(tx)
     .await?;
-    let Some((number, phases, lead, position)) = found else {
+    let Some((number, phases, lead, place)) = found else {
         return Ok(None);
     };
-    let at = usize::try_from(position - 1).map_err(|error| Error::Decode(error.into()))?;
+    let at = usize::try_from(place - 1).map_err(|error| Error::Decode(error.into()))?;
     let accepts = read(&phases)?.into_iter().nth(at);
     Ok(accepts.map(|accepts| InForce {
         number,

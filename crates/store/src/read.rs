@@ -18,7 +18,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 
 use crate::{
     Named, PluginRun, Steered, Store, archives,
-    board::{Board, Look, PlanView},
+    board::{Board, ChangeLine, Look, PlanView},
     briefs::{self, FindingAnswer},
     checks::{CheckState, ProjectCheck},
     conversations::{self, SameAgent, could_go_on},
@@ -342,6 +342,8 @@ pub struct TaskLine {
     /// The steps that are on, and those that are off.
     pub phases: Vec<PhaseLine>,
     pub off: Vec<OffStep>,
+    /// See [`crate::PlanView::changes`].
+    pub changes: Vec<ChangeLine>,
     pub stage: Stage,
     /// The other task and a sentence for each point that is not reached.
     pub waits: Vec<(String, Point, String)>,
@@ -365,6 +367,8 @@ pub struct PhaseLine {
     pub id: String,
     /// See [`PhaseSummary::number`].
     pub number: u32,
+    /// See [`PhaseSummary::line`].
+    pub line: Option<String>,
     pub name: String,
     pub status: Status,
 }
@@ -431,6 +435,8 @@ pub struct PhaseSummary {
     pub name: String,
     /// It comes before the approval, see [`crate::NewPhase`].
     pub designs: bool,
+    /// The change that it builds, see [`LineView::id`]. `None` if an agent designs in it.
+    pub line: Option<String>,
     pub status: Status,
     /// When the oldest message came that waits for its next worker.
     pub told_at: Option<String>,
@@ -467,15 +473,50 @@ pub struct TaskView {
     pub closes: Vec<String>,
     /// In the order of the summary's phases.
     pub phases: Vec<PhaseView>,
-    /// What was sent to the place of the project.
-    pub sending: Option<SendingView>,
+    /// Its changes, in the order in which they are built. Those that the design left out come last.
+    pub lines: Vec<LineView>,
     /// The pull request of somebody else that it reviews.
     pub review: Option<ReviewView>,
+    /// What its workflow leaves to the owner.
+    pub optional: Vec<OptionalView>,
+}
+
+/// One change of a task, with a pull request of its own. See decision 024.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineView {
+    pub id: String,
+    /// As the design calls it. `None` if no design names changes.
+    pub name: Option<String>,
+    pub title: Option<String>,
+    /// The change that has to be merged before it, by its ID.
+    pub stands_on: Option<String>,
+    /// The design left it out, so nobody works on it.
+    pub is_out: bool,
+    pub is_merged: bool,
+    /// Its accepted result. `None` if the design left it out.
+    pub result: Option<String>,
+    /// What was sent to the place of the project.
+    pub sending: Option<SendingView>,
     /// What the owner went on without, and what they could go on without now.
     pub left_out: Option<LeftOut>,
     pub rest: Option<Rest>,
-    /// What its workflow leaves to the owner.
-    pub optional: Vec<OptionalView>,
+}
+
+/// A task as far as it is about one of its changes: only its steps are there, beside those that design.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OneChange {
+    pub line: LineView,
+    /// How many changes the design has.
+    pub of: usize,
+    view: TaskView,
+}
+
+impl std::ops::Deref for OneChange {
+    type Target = TaskView;
+
+    fn deref(&self) -> &TaskView {
+        &self.view
+    }
 }
 
 /// How far a task is with its design. See decision 022.
@@ -1161,9 +1202,7 @@ impl Store {
         let open = summary.requests.iter().filter(|r| r.state == State::Open);
         let closes = open.map(|request| request.id.clone()).collect();
         let phases = phases(&mut tx, space, task).await?;
-        let line = crate::lines::first(&mut tx, space, task).await?;
-        let line = line.as_deref().unwrap_or_default();
-        let sending = sending(&mut tx, space, line).await?;
+        let lines = line_views(&mut tx, space, task).await?;
         let drafted_by = sqlx::query_scalar(
             "SELECT r.name FROM drafts d JOIN readers r ON r.space=d.space AND r.id=d.reader
             WHERE d.space=?1 AND (d.task=?2 OR d.number=
@@ -1177,11 +1216,8 @@ impl Store {
             drafted_by,
             came_from: came_from(&mut tx, space, task).await?,
             review: review(&mut tx, space, task).await?,
-            left_out: left_out(&mut tx, space, line).await?,
-            rest: rest(&mut tx, space, (task, line)).await?,
             optional: optional::read(&mut tx, space, task).await?,
-
-            sending,
+            lines,
             summary,
             outcome,
             snapshot,
@@ -1522,11 +1558,12 @@ pub(crate) async fn lines(
         let ran: Option<i64> = row.try_get("generation")?;
         Ok((
             row.try_get("task")?,
-            row.try_get("position")?,
+            row.try_get("place")?,
             row.try_get("name")?,
             row.try_get("result")?,
             row.try_get("left_out")?,
             ran.is_some(),
+            row.try_get("line")?,
         ))
     });
     let board = Board::with(tx, space, known.collect::<Result<_>>()?).await?;
@@ -1544,7 +1581,8 @@ pub(crate) async fn lines(
         }
         let line = PhaseLine {
             id: row.try_get("id")?,
-            number: row.try_get("position")?,
+            number: row.try_get("place")?,
+            line: row.try_get("line")?,
             name: row.try_get("name")?,
             status: status(PhaseFacts::rules(row, Some(&look))?),
         };
@@ -1578,6 +1616,7 @@ pub(crate) async fn lines(
             updated_at: row.try_get("updated_at")?,
             phases: phases.remove(&id).unwrap_or_default(),
             off: off.remove(&id).unwrap_or_default(),
+            changes: look.changes(known),
             stage: look.stage(known),
             waits: look.missing(known),
             followed: look.followed(known),
@@ -1689,8 +1728,69 @@ impl TaskView {
 
     /// Whether nothing comes before it on its side of the approval. Then it starts at the base branch.
     pub fn begins(&self, position: usize) -> bool {
-        let before = position.checked_sub(1).map(|before| &self.phases[before]);
-        before.is_none_or(|before| before.designs != self.phases[position].designs)
+        // Two steps of one change have the same line, and those that design have none.
+        let line = |position: usize| &self.summary.phases[position].line;
+        position
+            .checked_sub(1)
+            .is_none_or(|before| line(before) != line(position))
+    }
+
+    /// The change with this ID.
+    pub fn line(&self, id: &str) -> Option<&LineView> {
+        self.lines.iter().find(|line| line.id == id)
+    }
+
+    /// The changes that the design has now.
+    pub fn named(&self) -> impl Iterator<Item = &LineView> {
+        self.lines.iter().filter(|line| !line.is_out)
+    }
+
+    /// The change that this result is of. If the task has only one, that one, whatever the result is.
+    pub fn change_of_result(&self, result: &str) -> Option<OneChange> {
+        self.change_with(|line| {
+            let mut its = self.summary.steps_of(&line.id);
+            its.any(|phase| phase.result.as_ref().is_some_and(|own| own.id == result))
+        })
+    }
+
+    /// The same for a pull request that Orchard sent, by its ID there.
+    pub fn change_of_sending(&self, id: &str) -> Option<OneChange> {
+        self.change_with(|line| line.sending.as_ref().is_some_and(|one| one.id == id))
+    }
+
+    /// The change with this ID, or the only one if there is no ID.
+    pub fn change(&self, id: Option<&str>) -> Option<OneChange> {
+        self.change_with(|line| id == Some(&line.id))
+            .filter(|one| id.is_none_or(|id| one.line.id == id))
+    }
+
+    fn change_with(&self, is_it: impl Fn(&LineView) -> bool) -> Option<OneChange> {
+        let line = match &self.lines[..] {
+            [only] => only,
+            all => all.iter().find(|line| is_it(line))?,
+        };
+        Some(OneChange {
+            line: line.clone(),
+            of: self.named().count(),
+            view: self.clone().only(&line.id),
+        })
+    }
+
+    /// The task as if this were its only change.
+    fn only(mut self, line: &str) -> Self {
+        let its: Vec<_> = (self.summary.phases.iter())
+            .map(|phase| phase.line.as_deref().is_none_or(|of| of == line))
+            .collect();
+        let mut keeps = its.iter();
+        self.phases.retain(|_| *keeps.next().unwrap_or(&false));
+        let mut keeps = its.iter();
+        self.summary
+            .phases
+            .retain(|_| *keeps.next().unwrap_or(&false));
+        let off = &mut self.summary.off;
+        off.retain(|step| step.line.as_deref().is_none_or(|of| of == line));
+        self.lines.retain(|one| one.id == line);
+        self
     }
 }
 
@@ -1740,11 +1840,30 @@ impl TaskSummary {
         optional::steps(on, &self.off)
     }
 
+    /// The steps that build this change, in order.
+    pub fn steps_of(&self, change: &str) -> impl DoubleEndedIterator<Item = &PhaseSummary> {
+        let steps = self.phases.iter();
+        steps.filter(move |phase| phase.line.as_deref() == Some(change))
+    }
+
+    /// The change that this phase builds, if the task has more than that one. With only one, nothing has
+    /// to say which.
+    pub fn one_of_several(&self, phase: &PhaseSummary) -> Option<&ChangeLine> {
+        self.change_of_several(phase.line.as_deref()?)
+    }
+
+    pub fn change_of_several(&self, change: &str) -> Option<&ChangeLine> {
+        let mut all = self.plan.changes.iter();
+        let several = self.plan.changes.len() > 1;
+        all.find(|one| several && one.id == change)
+    }
+
     /// The part of it that a list shows, the same as [`Store::task_lines`] gives.
     pub fn line(&self) -> TaskLine {
         let phases = self.phases.iter().map(|phase| PhaseLine {
             id: phase.id.clone(),
             number: phase.number,
+            line: phase.line.clone(),
             name: phase.name.clone(),
             status: phase.status,
         });
@@ -1764,6 +1883,7 @@ impl TaskSummary {
             updated_at: self.updated_at.clone(),
             phases: phases.collect(),
             off: self.off.clone(),
+            changes: self.plan.changes.clone(),
             stage: self.plan.stage,
             waits,
             followed: followed.into_iter().collect(),
@@ -1882,6 +2002,43 @@ impl ResultView {
             decision,
         })
     }
+}
+
+/// The changes of a task, each with what became of it.
+async fn line_views(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<LineView>> {
+    let rows = sqlx::query(
+        "SELECT l.id, l.name, l.title, l.stands_on, l.out_by IS NOT NULL AS is_out,
+        (SELECT r.result FROM task_results r WHERE r.space=l.space AND r.line=l.id) AS result
+        FROM lines l WHERE l.space=? AND l.task=? ORDER BY l.number",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    let merged = Board::read(tx, space).await?.merged_lines(task);
+    let mut all = Vec::new();
+    for row in &rows {
+        let id: String = row.try_get("id")?;
+        let is_out = row.try_get("is_out")?;
+        all.push(LineView {
+            name: row.try_get("name")?,
+            title: row.try_get("title")?,
+            stands_on: row.try_get("stands_on")?,
+            is_out,
+            is_merged: merged.contains(&id),
+            result: row
+                .try_get::<Option<String>, _>("result")?
+                .filter(|_| !is_out),
+            sending: sending(tx, space, &id).await?,
+            left_out: left_out(tx, space, &id).await?,
+            rest: match is_out {
+                true => None,
+                false => rest(tx, space, (task, &id)).await?,
+            },
+            id,
+        });
+    }
+    Ok(all)
 }
 
 /// All tasks of a space, or one, with what a list shows of them.
@@ -2030,7 +2187,8 @@ async fn phase_summaries(
         let had = tried.remove(&id).unwrap_or_default();
         let phase = PhaseSummary {
             tries: tries::view(&mut *tx, space, yes, &id, status, had).await?,
-            number: row.try_get("position")?,
+            number: row.try_get("place")?,
+            line: row.try_get("line")?,
             name: row.try_get("name")?,
             designs: row.try_get("designs")?,
             status,
@@ -2311,7 +2469,7 @@ const TOLD_BEFORE: &str = concat!(
     "SELECT * FROM (",
     said!(),
     "AND (d.state='done' OR d.state='leased' AND d.phase<>?2)
-    AND p.shares_agent=1 AND p.id IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
+    AND (p.shares_agent=1 OR p.id<>?2) AND p.id IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
     ORDER BY ",
     place!(),
     ") WHERE outdated=0"
