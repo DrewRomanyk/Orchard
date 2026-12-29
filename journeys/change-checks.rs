@@ -8,10 +8,7 @@ use orchard_core::{
     review::{Misfit, Word},
 };
 use orchard_store::*;
-use sqlx::{
-    ConnectOptions, Connection, Result,
-    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
-};
+use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
 const OPEN: RoutePolicy = RoutePolicy {
     route: ExecutionRoute::Managed {
