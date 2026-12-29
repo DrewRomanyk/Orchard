@@ -1,3 +1,4 @@
+// Guards rights, tap, data: only what the owner allowed happens while they are away, and nothing is opened twice
 //! One change as a person would tell it: it is built, reviewed, repaired, asked about and merged while the
 //! owner is away, and the Host dies in the middle. Each rule in it has its cases in a journey of its own.
 //! This one shows that they hold together. The review service is made up, a folder stands in for GitHub, and
@@ -197,6 +198,14 @@ fn sent(orchard: &Orchard, service: &Service, task: &str) -> Value {
     sent
 }
 
+/// The owner lets this happen by itself once the checks passed.
+fn by_itself(orchard: &Orchard, project: &str, action: &str) {
+    let rule = json!({ "kindId": KIND, "action": action, "who": "by_itself", "input": [],
+        "conditions": [{ "field": "checks", "is": "passed" }],
+        "shown": named(&kind(orchard)["actions"], action)["shown"], "number": 0 });
+    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+}
+
 /// The owner opens the page, and Orchard looks for what the last Host was sending.
 fn finds_it(orchard: &Orchard, page: &str) {
     let (_, answer) = orchard.try_get(page).unwrap();
@@ -222,11 +231,7 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     orchard.tap(&format!("/api/projects/{project}/upstream"), &upstream);
     orchard.add_lead(&project);
     // The owner's rule is looser than the repository. It does not ask for an approval.
-    let kind = kind(&orchard);
-    let rule = json!({ "kindId": KIND, "action": "merge", "who": "by_itself", "input": [],
-        "conditions": [{ "field": "checks", "is": "passed" }],
-        "shown": named(&kind["actions"], "merge")["shown"], "number": 0 });
-    orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
+    by_itself(&orchard, &project, "merge");
 
     // 1. The owner approves a design, and a worker builds.
     let task = &*orchard.add_task_with(&project, "Quiet at night", workflow);
@@ -272,7 +277,8 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     let held = &now["artifacts"][0]["held"];
     assert_eq!(held[0]["event"], "comment_written", "{held:#}");
     // TODAY: the comment is there for the owner, and only their taps let the task take it up and update the
-    // change. Part 2 after pull request 105 changes that, "nobody taps between the steps".
+    // change. Pull request 105 sends later work by itself, and row 5 in docs/proposals/many-changes.md,
+    // "Comments", lets a task take one up.
     assert_eq!(phase(&now, STEP)["status"], "done");
     assert_eq!(*generation(&now), 1);
     better(&orchard, task, "Sam asks whether an alarm still rings.");
@@ -303,7 +309,8 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
 
     // 4. A success for the commit before shows up late, and then once more.
     // TODAY: each of them is news for the task and lets its wait end, although the checks of its repair still
-    // run. Only a later look tells the owner the truth. Issue 236 changes that, and then neither moves it.
+    // run. Only a later look tells the owner the truth. Issue 236 changes that. Its service then has to say
+    // whatever 236 needs to know an older state, and neither moves the task.
     let passed = "SELECT version FROM artifact_news WHERE event='checks_passed' ORDER BY seq";
     let mut told = vec![];
     service.passes(&first["commit"]);
@@ -335,7 +342,7 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     let now = orchard.until_status(task, STEP, "asks");
     assert_eq!(*generation(&now), 4);
     // TODAY: the run started by itself, so its questions start no Lead (decision 003). Only the owner's tap
-    // gives them to it. Part 2 after pull request 105 changes that, "nobody taps between the steps".
+    // gives them to it. Issue 299 asks whether the owner can choose otherwise.
     let mut ask = json!({ "generation": 0, "working": false, "waiting": [] });
     orchard.choose(&mut ask, STAND_IN);
     for question in now["requests"].as_array().unwrap() {
@@ -394,20 +401,31 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
     assert_ne!(third["commit"], second["commit"]);
     assert_eq!(third["artifactId"], first["artifactId"]);
 
-    // 7. An approval of the commit before does not count, although the owner's rule asks for none.
+    // 7. The repository wants an approval of exactly this commit. The owner's rule does not ask for one, and
+    // still Orchard asks for no merge before the repository allows it. The second rule shows that: Orchard
+    // tries both in the order of their names, so once it asked for a review it had left the merge alone.
+    by_itself(&orchard, &project, "request_review");
     service.approves(&second["commit"]);
     service.passes(&third["commit"]);
     let there = look(&orchard, change);
     assert_eq!(*field(&there, "checks"), "passed");
-    assert_eq!(*field(&there, "merge"), "not_allowed_yet");
-    service.approves(&third["commit"]);
+    let [first, third] = [&first, &third].map(|one| text(&one["commit"]).to_owned());
+    until("a review is asked for", || {
+        let acts = service.acts();
+        acts.iter().any(|(action, _)| action == "request_review")
+    });
+    let mut all = vec![
+        ("make_ready".into(), first),
+        ("request_review".into(), third.clone()),
+    ];
+    assert_eq!(service.acts(), all, "no merge before the approval");
+    service.approves(&third.clone().into());
     look(&orchard, change);
     until("it is merged", || {
         orchard.task(task)["pullRequest"]["stands"] == "merged"
     });
-    assert_eq!(service.head(&json!("main")), third["commit"]);
-    let [first, third] = [&first, &third].map(|one| text(&one["commit"]).to_owned());
-    let all = [("make_ready".into(), first), ("merge".into(), third)];
+    assert_eq!(service.head(&json!("main")), third);
+    all.push(("merge".into(), third));
     assert_eq!(service.acts(), all, "nothing else, and nothing is deployed");
     assert_eq!(service.questions("create").len(), 1, "and no second change");
     assert!(orchard.stop().success());

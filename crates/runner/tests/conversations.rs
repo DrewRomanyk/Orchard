@@ -1,3 +1,4 @@
+// Guards room, rights, data: a later run keeps every limit, and what nobody keeps is gone
 //! How each tool begins a conversation, goes on with it and removes it. What Orchard relies on in the
 //! real Codex is tried against a server in the place of its model. Without Codex that test says so.
 #![cfg_attr(on_a_mac_too, doc = "Codex may be missing on the other computer")]

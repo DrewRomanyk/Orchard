@@ -119,13 +119,17 @@ impl Shop {
 
     /// The task with everything that its design names, not approved yet.
     pub fn task(&self, host: &Orchard) -> String {
+        self.task_of(host, BUILD_A_CHANGE)
+    }
+
+    pub fn task_of(&self, host: &Orchard, workflow: &str) -> String {
         for kind in [FLAG, NUMBER, PLACE] {
             agree(host, kind);
         }
         let project = host.add_project(&self.place);
         let task = json!({
-            "title": "A new menu", "outcome": "People see the new menu.", "workflow": BUILD_A_CHANGE,
-            "fingerprint": host.fingerprint(BUILD_A_CHANGE), "design": self.design(),
+            "title": "A new menu", "outcome": "People see the new menu.", "workflow": workflow,
+            "fingerprint": host.fingerprint(workflow), "design": self.design(),
         });
         let task = host.tap(&format!("/api/projects/{project}/tasks"), &task);
         text(&task["id"]).into()

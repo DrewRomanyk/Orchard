@@ -47,6 +47,17 @@
       "canBeUndone": false
     },
     {
+      "name": "request_review",
+      "title": "Ask for a review",
+      "says": "Asks people to look at it.",
+      "input": [],
+      "changes": "Somebody is asked to look at it.",
+      "protects": "Its commit is the one that you saw.",
+      "possibleIf": [{ "field": "state", "is": "open" }],
+      "seenByOthers": true,
+      "canBeUndone": false
+    },
+    {
       "name": "deploy",
       "title": "Deploy",
       "says": "Brings the target branch to everybody.",

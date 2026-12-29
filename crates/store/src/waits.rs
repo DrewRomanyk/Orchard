@@ -52,6 +52,16 @@ fn usual_end(only_reads: bool) -> Point {
     }
 }
 
+/// The number of steps that a wait of this task can be from. Also those that are off, because the owner can
+/// switch them on. Until then such a wait holds back what follows.
+async fn steps_of(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<u32> {
+    sqlx::query_scalar("SELECT max(position) FROM phases WHERE space=? AND task=?")
+        .bind(space)
+        .bind(task)
+        .fetch_one(tx)
+        .await
+}
+
 /// Why nobody can set this plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Impossible {
@@ -127,13 +137,13 @@ impl Store {
             .iter()
             .map(|known| (known.id.clone(), known.list()));
         let all: BTreeMap<_, _> = all.collect();
-        let phases = u32::try_from(known.phases.len()).expect("a workflow is short");
+        let steps = steps_of(&mut tx, space, task).await?;
         let others = board
             .tasks
             .iter()
             .filter(|other| other.id != known.id && other.dropped.is_none() && !other.archived);
         let others = others.map(|other| (other.id.clone(), usual_end(other.only_reads)));
-        let not = cannot_wait(&known.id, phases, step, &all, others);
+        let not = cannot_wait(&known.id, steps, step, &all, others);
         Ok(Some(CouldWait { step, not }))
     }
 
@@ -201,7 +211,8 @@ pub(crate) async fn set(
         until: wait.until,
     });
     let next: Vec<_> = next.collect();
-    if let Err(why) = possible(&board, known, plan.flag, &next) {
+    let steps = steps_of(tx, space, task).await?;
+    if let Err(why) = possible(&board, known, steps, plan.flag, &next) {
         return Ok(Planned::Impossible(why));
     }
     let now = known.waits.iter().map(|(listed, _)| listed.clone());
@@ -272,6 +283,7 @@ pub(crate) async fn set(
 fn possible(
     board: &Board,
     known: &Known,
+    steps: u32,
     flag: Option<&str>,
     next: &[Wait<String>],
 ) -> std::result::Result<(), Impossible> {
@@ -280,13 +292,12 @@ fn possible(
         .iter()
         .map(|known| (known.id.clone(), known.list()));
     let all: BTreeMap<_, _> = all.collect();
-    let phases = u32::try_from(known.phases.len()).expect("a workflow is short");
     let other = |id: &String| {
         board.find(id).map(|other| Other {
             has_flag: other.flag.is_some(),
         })
     };
-    check(&known.id, phases, next, &all, other).map_err(Impossible::Wait)?;
+    check(&known.id, steps, next, &all, other).map_err(Impossible::Wait)?;
     let need: Vec<_> = need_flag(&all, &known.id).into_iter().cloned().collect();
     if flag.is_none() && !need.is_empty() {
         return Err(Impossible::FlagNeeded(need));
