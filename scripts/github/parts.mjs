@@ -257,7 +257,7 @@ function chance() {
   const again = byChance(readdirSync(TOLD).filter(one => one !== "plan.json").map(name => JSON.parse(readFileSync(path(TOLD, name), "utf8"))));
   if (again.length === 0) return;
   execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${CHANCE}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
-    "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/merge.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again, "again")}`], { stdio: "inherit", timeout: 60_000 });
+    "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/merge.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again.map(one => ({ ...one, by: AT_GITHUB })), "again")}`], { stdio: "inherit", timeout: 60_000 });
 }
 
 /** Minutes that all of `main` lets pull requests go first. After that it begins anyway, or with many of them it never would. */
