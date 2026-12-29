@@ -742,6 +742,13 @@ fn an_interrupt_lets_the_agent_that_the_owner_named_go_on_once() {
                 world.host().until(&task, BUILD, same);
                 // The page that lost the answer sends the same tap again.
                 world.host().tap(&path, &words);
+                // It cannot end before it has read what the owner wrote.
+                let told = world.asks(&task, BUILD, "take_messages", &json!({}));
+                let told = told["messages"].as_array().unwrap();
+                assert!(text(&told[0]["text"]).contains("Leave the alarm alone."));
+                let read: Vec<_> = told.iter().map(|one| &one["id"]).collect();
+                let kept = json!({ "note": "Read it", "handled": read });
+                world.asks(&task, BUILD, "save_progress", &kept);
                 world.is_done(&task, BUILD);
             }
             "somebody else signed in" => {
