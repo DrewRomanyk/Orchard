@@ -212,7 +212,10 @@ function gitHub(file) {
   const fs = process.getBuiltinModule("node:fs"), hub = JSON.parse(fs.readFileSync(file, "utf8")), args = process.argv.slice(2), path = args.find(one => one.startsWith("repos/")), said = [];
   // At once, because a test reads it at any moment.
   const put = () => { fs.writeFileSync(`${file}.new`, JSON.stringify(hub)); fs.renameSync(`${file}.new`, file); };
-  hub.asked.push(args.join(" "));
+  const known = /^If-None-Match: (.*)$/.exec(args.find(one => one.startsWith("If-None-Match: ")))?.[1], isWhole = args.includes("-i"), left = hub.left?.length > 1 ? hub.left.shift() : hub.left?.[0];
+  // The new hour is counted from the first look with few questions, however slow this computer is.
+  if (left <= 500) hub.reset ??= Math.ceil(Date.now() / 1000) + hub.seconds;
+  hub.asked.push(args.filter(one => one !== "-i" && one !== "-H" && !one.startsWith("If-None-Match: ")).join(" "));
   // So many answers of this kind are bad ones.
   const bad = Object.keys(hub.breaks ?? {}).find(one => path.includes(one) && hub.breaks[one]-- > 0);
   if (bad) { put(); console.error(`gh: ${{ "/logs": "Not Found (HTTP 404)", "/runs/100/jobs": "API rate limit exceeded (HTTP 403)" }[bad] ?? "Bad Gateway (HTTP 502)"}`); process.exit(1); }
@@ -235,7 +238,13 @@ function gitHub(file) {
     if (no) { console.error(no); process.exitCode = 1; } else process.stdout.write(hub.log);
   }
   else said.push(run(id));
-  if (said.length > 0) console.log(JSON.stringify(said[0]));
+  const text = said.length > 0 ? JSON.stringify(said[0]) : "", tag = `"${process.getBuiltinModule("node:crypto").createHash("sha256").update(text).digest("hex")}"`, isSame = known === tag;
+  if (isWhole && !process.exitCode) {
+    // As gh 2.108.0 writes it, which ends with 1 if nothing changed.
+    console.log(`HTTP/2.0 ${isSame ? "304 Not Modified" : "200 OK"}\r\nEtag: ${tag}\r\n${left === undefined ? "" : `X-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: ${left}\r\nX-Ratelimit-Reset: ${hub.reset ?? Math.ceil(Date.now() / 1000) + 3600}\r\nX-Ratelimit-Resource: core\r\n`}\r`);
+    if (isSame) { (hub.free ??= []).push(path); console.error("gh: HTTP 304"); process.exitCode = 1; }
+  }
+  if (text && !isSame) console.log(text);
   put();
 }
 /** Half a minute takes a few milliseconds here. `then` has what changes at GitHub after each look at its runs. */
@@ -249,6 +258,7 @@ function tries({ runs = [], next = [], then = [], log = "", ...more }, ...args) 
   const over = new Promise(done => child.on("close", code => done({ code, said: Buffer.concat(said).toString(), asked: JSON.parse(readFileSync(file, "utf8")).asked })));
   return Object.assign(over, { child, hub: () => JSON.parse(readFileSync(file, "utf8")) });
 }
+const finished = async one => ({ ...await one, hub: one.hub() });
 const DONE = { status: "completed", conclusion: "success" }, logOf = end => `2026-12-29T00:00:00Z x\n2026-12-29T00:00:00Z TRIED ${JSON.stringify(end)}\n`;
 
 test("a try is started for exactly this commit and says in a few lines what failed", async () => {
@@ -383,6 +393,39 @@ test("a few bad answers of GitHub lose no try, and if it stays silent there is n
   assert.match(silent.said, /\nNO RESULT, because this script could not go on: gh: Not Found/);
   assert(silent.asked.some(one => one.includes("runs/100/cancel")), "nobody would read it any more");
   assert(!silent.asked.some(one => one.includes("--allow-escape-sequences")), "a missing log is no refusal");
+});
+
+/** So many questions are left at each answer, and a new hour begins so many seconds after there are few. */
+const few = (seconds, ...left) => ({ left, seconds });
+const UNTIL = /^Only 400 questions to GitHub are left for everybody in this hour, and those are for whoever merges\. This asks again at \d\d:\d\d\.$/m;
+
+test("a look at what did not change costs no question", async () => {
+  const { code, said, hub } = await finished(tries({ then: [{}, {}, {}, {}, {}, { 100: DONE }], log: logOf(END) }, "journeys/a.rs"));
+  assert.equal(code, 0, said);
+  const looks = hub.asked.filter(one => one.includes("/actions/runs?")).length;
+  assert(looks >= 6 && hub.free.filter(one => one.includes("/actions/runs?")).length >= looks - 3, `${looks}: ${hub.free.join("\n")}`);
+});
+
+test("with few questions left no try begins before there are new ones, and it keeps its place at the door", async () => {
+  const door = join(root, "home/.cache/orchard/tries/door"), one = tries({ ...few(2, 400, 400, 5000), then: [{}, {}, { 100: DONE }], log: logOf(END) }, "journeys/a.rs");
+  // It opens the door first and then writes its number.
+  while (!existsSync(door) || readFileSync(door, "utf8") === "") await new Promise(done => setTimeout(done, 5));
+  const old = new Date(Date.now() - 6 * 60_000);
+  utimesSync(door, old, old);
+  while (statSync(door).mtimeMs < old.getTime() + 60_000) await new Promise(done => setTimeout(done, 5));
+  assert(Date.now() < one.hub().reset * 1000, "it still waits, and says that it lives");
+  assert.deepEqual(one.hub().asked.length, 1, "only whether GitHub has the commit");
+  const { code, said } = await one;
+  assert.equal(code, 0, said);
+  assert(Date.now() >= one.hub().reset * 1000);
+  assert.match(said, UNTIL);
+});
+
+test("with few questions left a try that plays is not looked at before there are new ones", async () => {
+  const one = tries({ ...few(2, 5000, 5000, 5000, 5000, 5000, 400), log: logOf(END), then: [{}, {}, {}, { 100: DONE }] }, "journeys/a.rs"), { code, said } = await one;
+  assert.equal(code, 0, said);
+  assert(Date.now() >= one.hub().reset * 1000, said);
+  assert.match(said, UNTIL);
 });
 
 test("a log with colours is read with every gh, one that refuses them and one that knows no switch for them", async () => {

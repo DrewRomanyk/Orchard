@@ -16,12 +16,13 @@
 //
 //   node scripts/try.mjs --waits    how many tries of this computer had to wait for checks, and how long
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { askerOf, patientOf } from "./github/asks.mjs";
 import { logOf, plain } from "./github/logs.mjs";
 import { outside } from "./lane.mjs";
 import { TRUNK } from "./trunk.mjs";
@@ -192,41 +193,26 @@ export function makesRoom(runs, checks, ofMain = 0, now = Date.now()) {
 
 const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard/tries");
 const ask = (command, args) => execFileSync(command, args, { cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
-/** GitHub does not always answer, and one bad answer in 20 minutes must not lose a try. */
-async function answered(question, isLog = false) {
-  for (let left = 4, minutes = LIMIT; ;) {
-    try {
-      return question();
-    } catch (error) {
-      const said = error.stderr ?? "";
-      // All agents share one number of questions in an hour.
-      if (/rate limit/i.test(said) && minutes-- > 0) {
-        await pause(60_000);
-        continue;
-      }
-      // A log comes a moment after its job has ended.
-      if (left-- === 0 || /HTTP 4(0[014]|22)/.test(said) && !isLog) throw error;
-      await pause(10_000);
-    }
-  }
-}
-async function api(...args) {
-  const text = await answered(() => ask("gh", ["api", ...args]));
-  return text.trim() === "" ? undefined : JSON.parse(text);
-}
-const A = "repos/{owner}/{repo}/actions";
+/** How often a try looks, while there are enough questions. */
 const EVERY = 30_000;
+let asker;
+/** Whoever holds the door says in each pause that they still live. */
+const hub = () => asker ??= patientOf(askerOf(words => ask("gh", words), join(cache, "asked")), { every: EVERY, meanwhile: () => leaves?.stays() });
+const get = (path, how) => hub().answered(its => its.get(path, how));
+const A = "repos/{owner}/{repo}/actions", RUNS = `${A}/runs?per_page=100&exclude_pull_requests=true`;
 /**
  * Who runs now, and with `isWhole` the jobs of the checks too, which costs one more question for each.
  * `isTight` says whether somebody may have stopped a try to make room. A branch that is older than the rule about
  * `main` here does that for a second run of it that only waits, and stops the tries of everybody.
  */
 async function look(isRunning, isWhole = true) {
+  // Whoever wants a place asks GitHub. For those that only wait for their end it is enough what one of them heard.
+  const how = { isShared: isRunning };
   // The whole of `main` holds its own jobs back, so one that is "queued" lacks no computer. One that is "pending" waits for the run before it.
   const isMain = run => run.event === "push", isHeld = run => run.status === "pending";
-  const { workflow_runs: runs } = await api(`${A}/runs?per_page=100&exclude_pull_requests=true`), open = runs.filter(isOf("github")), its = open.filter(run => !(isMain(run) && isHeld(run)));
+  const { workflow_runs: runs } = await get(RUNS, how), open = runs.filter(isOf("github")), its = open.filter(run => !(isMain(run) && isHeld(run)));
   // One check alone leaves room for all tries, so only a second one needs a look at its jobs.
-  const all = !isWhole || isRunning && its.length < 2 ? [] : await Promise.all(its.map(async run => ({ run, jobs: isHeld(run) ? [] : (await api(`${A}/runs/${run.id}/jobs?per_page=100`)).jobs })));
+  const all = !isWhole || isRunning && its.length < 2 ? [] : await Promise.all(its.map(async run => ({ run, jobs: isHeld(run) ? [] : (await get(`${A}/runs/${run.id}/jobs?per_page=100`, how)).jobs })));
   return { runs, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: open.length > 1 };
 }
 
@@ -270,7 +256,8 @@ async function door() {
       const at = openSync(DOOR, "wx");
       writeFileSync(at, String(process.pid));
       closeSync(at);
-      return () => { if (readOr(DOOR).split(" ")[0] === String(process.pid)) rmSync(DOOR, { force: true }); };
+      const isOurs = () => readOr(DOOR).split(" ")[0] === String(process.pid);
+      return Object.assign(() => { if (isOurs()) rmSync(DOOR, { force: true }); }, { stays: () => { if (isOurs()) utimesSync(DOOR, new Date(), new Date()); } });
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
     }
@@ -314,20 +301,21 @@ async function start(commit, what) {
   leaves = await door();
   try {
     for (let told; ;) {
+      await hub().questions();
       const { runs, checks, ofMain } = await look(false), { place, why, by, isFull } = freePlace(runs, checks, ofMain), inTheWay = makesRoom(runs, checks, ofMain);
       if (inTheWay) await stop(inTheWay);
       if (place) {
-        const { workflow_run_id: id } = await api("--method", "POST", `${A}/workflows/try.yml/dispatches`, "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`, "-f", `inputs[what]=${JSON.stringify(what)}`, "-f", `inputs[place]=${place}`);
+        const { workflow_run_id: id } = await hub().answered(its => its.send("--method", "POST", `${A}/workflows/try.yml/dispatches`, "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`, "-f", `inputs[what]=${JSON.stringify(what)}`, "-f", `inputs[place]=${place}`));
         started = id;
         note("began", { seconds: Math.round((Date.now() - from) / 1000) });
         // Whoever looks next has to see it.
-        while (!(await api(`${A}/runs?per_page=100&exclude_pull_requests=true`)).workflow_runs.some(run => run.id === id)) await pause(2000);
+        while (!(await get(RUNS)).workflow_runs.some(run => run.id === id)) await pause(2000);
         return id;
       }
       if (by === "checks") putOff(isFull);
       writeFileSync(DOOR, `${process.pid} ${isFull ? "full" : by}`);
       if (why !== told) console.log(`Waits: ${told = why}.`);
-      await pause(EVERY);
+      await hub().untilNext();
     }
   } finally {
     leaves();
@@ -341,12 +329,12 @@ async function start(commit, what) {
 async function wait(id) {
   let wasTight = false;
   for (let at = 0; ; at++) {
-    await pause(EVERY);
-    const { runs, checks, ofMain, isTight } = await look(true, at % 2 === 0), mine = runs.find(run => run.id === id) ?? await api(`${A}/runs/${id}`);
+    await hub().untilNext();
+    const { runs, checks, ofMain, isTight } = await look(true, at % 2 === 0), mine = runs.find(run => run.id === id) ?? await get(`${A}/runs/${id}`);
     wasTight ||= isTight;
     if (mine.status === "completed") {
       if (mine.conclusion !== "cancelled") return mine;
-      const { jobs: [job] } = await api(`${A}/runs/${id}/jobs`), hasBegun = job?.steps?.length > 0;
+      const { jobs: [job] } = await get(`${A}/runs/${id}/jobs`), hasBegun = job?.steps?.length > 0;
       // GitHub calls it cancelled too if it cut one at its limit, or somebody did by hand.
       if (hasBegun && (!wasTight || Date.parse(job.completed_at) - Date.parse(job.started_at) > (LIMIT - 1) * 60_000)) return mine;
       if (hasBegun) note("made room");
@@ -370,7 +358,7 @@ async function main() {
       refuse(`${file} is not in ${commit.slice(0, 7)}.`);
     }
   }
-  await api(`repos/{owner}/{repo}/git/commits/${commit}`, "--silent").catch((error) => {
+  await get(`repos/{owner}/{repo}/git/commits/${commit}`).catch((error) => {
     if (!/HTTP 4(04|22)/.test(error.stderr ?? "")) throw error;
     refuse(`GitHub does not have ${commit.slice(0, 7)}. Push it first. A branch without a pull request gets no check by that.`);
   });
@@ -388,11 +376,11 @@ async function main() {
   for (let left = 3; !run; left--) {
     if (left === 0) return end(3, "NO RESULT: three times something else needed the computer.");
     const id = await start(commit, what);
-    console.log(`Tries ${commit.slice(0, 7)}: https://github.com/${(await api(`${A}/runs/${id}`)).repository.full_name}/actions/runs/${id}`);
+    console.log(`Tries ${commit.slice(0, 7)}: https://github.com/${(await get(`${A}/runs/${id}`)).repository.full_name}/actions/runs/${id}`);
     run = await wait(id);
     if (!run) console.log("It lost its place, most likely to a check, and waits for one again.");
   }
-  const { jobs: [job] } = await api(`${A}/runs/${run.id}/jobs`), log = await answered(() => logOf(words => ask("gh", words), job.id), true), file = join(cache, `${run.id}.log`);
+  const { jobs: [job] } = await get(`${A}/runs/${run.id}/jobs`), log = await hub().answered(() => logOf(words => ask("gh", words), job.id), true), file = join(cache, `${run.id}.log`);
   writeFileSync(file, log);
   // The last line of one that was cut can be the words of a test.
   const ended = job.conclusion === "success" ? endOf(log) : undefined, { code, text } = sayEnd(ended, commit), seconds = (one, other) => (Date.parse(other) - Date.parse(one)) / 1000;
