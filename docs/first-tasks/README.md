@@ -148,7 +148,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 | It is | Then it also needs |
 |---|---|
 | strict, by its files or because somebody said so | `Strict review at …` in the first line and `Strict: data, rights, start` in the second, with those that it alters. Its quick check runs every test that guards these, without a limit of time. Of the scripts that decide what merges their own tests run anyway. |
-| strict for `start` | The Mac's part of the same commit |
+| strict for `start` | The Mac's part |
 | a repair, after `main` was red for more than an hour | `--repairs "<how>"`, and the commit where the fault began. Nothing else merges then. |
 
 - [`strict.mjs`](../../scripts/strict.mjs) says which files make a change strict. Who sees that one is and the files do not say so puts the line `Strict: rights` into the text of the pull request, then takes the label `check` off and puts it on again.
@@ -156,7 +156,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 - A new file in `crates/` counts as all three, and afterwards by its place in that table.
 - **If your change made `main` red,** you repair it. If that takes long, take the change out of `main` first and bring it again later, with a new review and quick check.
 - **A failed quick check stops the merge,** whoever made the fault. Nothing passes yet because `main` has it too, and a failed test of the areas above never will.
-- A review also counts after `main` was merged in without a conflict. After anything else somebody reads the pull request again.
+- A review and the Mac's part also count after `main` was merged in without a conflict. After anything else somebody reads the pull request again, and the Mac's part runs again. It also does once somebody pushed over the branch, so merge `main` and do not force. The quick check always has to be of the last commit.
 - **Data:** raise `VERSION` in `crates/store/src/lib.rs` with every change of the schema, with the name of the change behind it in the same line. If Git reports a conflict there, take in `main` and the next free number.
 - [The decision](../decisions/005-join.md#one-change-at-a-time) has the reasons and the price.
 

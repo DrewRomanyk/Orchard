@@ -21,7 +21,7 @@ As of December 28, 2026, in the middle of version 6. For whoever goes on here ne
 | [Artifacts](decisions/018-artifacts.md): pull requests, deployments, flags, tickets, Slack threads | Built. Jira and Slack were only tried against stand-ins. |
 | Paid by use | The real tools worked against a stand-in gateway. Only Linux holds a run to its gateway. |
 | Closed rooms and [Omnigent](../runners/omnigent/README.md) | Linux only, and a trial. Attach only an Omnigent that nobody else can write to. |
-| Updates | The data has number 68. There is a copy before each upgrade, and `orchard go-back`. |
+| Updates | There is a copy before each upgrade, and `orchard go-back`. |
 
 ## New in version 6, and not walked through by a person
 
