@@ -1,5 +1,6 @@
-import { Activity, useEffect, useRef, type ReactNode } from "react";
+import { Activity, useEffect, useRef, useState, type ReactNode } from "react";
 import { Shell } from "./app.tsx";
+import { panelBox } from "./frame/PanelBody.tsx";
 import { Walk } from "./frame/Walk.tsx";
 import { PanelPage, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { leadPanel, readLeadPanel } from "./screens/about.ts";
@@ -109,7 +110,7 @@ const partsOf = (at: string) => { const [, kind = "", of = ""] = /^([a-z-]+)\.(.
 /** Whether this names a panel. One that was kept can be from another version of the page. */
 const isPanel = (at: string): boolean => Object.hasOwn(PANELS, partsOf(at).kind);
 
-function panelIn(place: Place): Omit<Panel, "tabs"> | undefined {
+function panelIn(place: Place): Omit<Panel, "tabs" | "box"> | undefined {
   const { hash, query } = place;
   const at = query.get("panel");
   if (at === null || hash.length > LONGEST || !isPanel(at)) return undefined;
@@ -136,7 +137,8 @@ export function Pages() {
   const place = usePlace();
   const [beside, room] = [panelIn(place), useRoomForPanel()];
   const tabs = useOpenTabs(place, beside?.link, isPanel);
-  const panel = beside && tabs && { ...beside, tabs };
+  const [box] = useState(panelBox);
+  const panel = beside && tabs && { ...beside, tabs, box };
   const [last, seen] = [useRef<string>(undefined), useRef<string>(undefined)];
   const instead = panel !== undefined && !room;
   // Runs after the new page took the focus, so a row the owner comes back to gets it.

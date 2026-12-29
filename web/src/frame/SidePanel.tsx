@@ -7,6 +7,7 @@ import { Title } from "../ui/parts.tsx";
 import { cameBack, closePanel, fillWithPanel, openerOf, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { useWide } from "../ui/use.ts";
+import { PanelBody, PanelPlace, type PanelBox } from "./PanelBody.tsx";
 import { TabStrip, type OpenTabs } from "./Tabs.tsx";
 
 // What stands at the right beside any page, each in a tab of its own. The address has the one that is seen as `panel=lead.prj-1`,
@@ -21,6 +22,8 @@ export interface Panel {
   /** What it is called, also while its title still loads. */
   name: string;
   body: ReactNode;
+  /** Where `body` is. It goes with the panel when the room beside the page comes or goes. */
+  box: PanelBox;
   /** Whether it has the place of the page too. Absent if it never can. */
   full?: boolean;
   tabs: OpenTabs;
@@ -39,14 +42,21 @@ const Full = createContext(false);
 export function PanelTitle({ name, end, children }: { name: string; end?: ReactNode; children: ReactNode }) {
   // The page has one title, and its own cannot be seen then.
   const Heading = useContext(Full) ? "h1" : "h2";
-  const [comes] = useState(() => !onTab());
+  const stays = useRef(false);
+  useEffect(() => { stays.current = true; }, []);
   const looks = "min-w-0 font-sans text-base font-semibold tracking-normal";
   return (
-    <div className="sticky top-(--panel-top) z-1 flex min-h-11 items-center justify-between gap-2 border-b border-border bg-background px-4 py-1.5">
-      {useContext(Whole) ? <Title name={name} focus={comes} className={looks}>{children}</Title> : <Heading className={looks}>{children}</Heading>}
+    <div data-slot="panel-title" className="sticky top-(--panel-top) z-1 flex min-h-11 items-center justify-between gap-2 border-b border-border bg-background px-4 py-1.5">
+      {useContext(Whole) ? <OwnTitle stays={stays} name={name} className={looks}>{children}</OwnTitle> : <Heading className={looks}>{children}</Heading>}
       {end}
     </div>
   );
+}
+
+/** It takes the focus as it comes, but not from a tab. If the panel was there already and only the room beside the page went, what it shows keeps the focus. A tab cannot, because the strip is a new one then. */
+function OwnTitle({ stays, ...props }: Omit<ComponentProps<typeof Title>, "focus"> & { stays: RefObject<boolean> }) {
+  const [takes] = useState(() => stays.current ? !document.activeElement?.closest("[data-slot=tabs-content]") : !onTab());
+  return <Title focus={takes} {...props} />;
 }
 
 /** Opens a panel beside the page that one is on, and leaves the page as it is. `open` is whether it is there, if its address alone does not say so. */
@@ -92,6 +102,11 @@ function FillIt({ full }: { full: boolean }) {
   return <Button variant="ghost" size="icon" aria-label={says} title={full ? `${says} (Esc)` : says} onClick={() => fillWithPanel(!full)}>{full ? <Narrow /> : <Widen />}</Button>;
 }
 
+/** What the panel shows, wherever it stands. The Shell draws it once. */
+export const Body = ({ panel: { body, box, full }, room }: { panel: Panel; room: boolean }) => (
+  <PanelBody of={box}><Whole value={!room}><Full value={room && full === true}>{body}</Full></Whole></PanelBody>
+);
+
 /** All tabs scroll with the window there, so each begins at its top. It stands before what it is for, because a thread then goes to its end. */
 function FromTop() {
   useLayoutEffect(() => { if (!cameBack()) scrollTo(0, 0); }, []);
@@ -99,21 +114,19 @@ function FromTop() {
 }
 
 /** In place of the page, where there is no room beside it. */
-export function PanelPage({ panel: { at, body, tabs }, walk }: { panel: Panel; walk?: ReactNode }) {
+export function PanelPage({ panel: { at, box, tabs }, walk }: { panel: Panel; walk?: ReactNode }) {
   useEscape();
   return (
-    <Whole value={true}>
-      <Tabs value={tabs.at} onValueChange={tabs.show} className="flex grow flex-col font-sans text-base [--panel-top:calc(var(--bar)+3rem)]">
-        <FromTop key={at} />
-        <Head tabs={tabs} walk={walk} className="sticky top-(--bar) z-2 h-12" />
-        <TabsContent key={at} value={tabs.at} className="flex grow flex-col *:shrink-0">{body}</TabsContent>
-      </Tabs>
-    </Whole>
+    <Tabs value={tabs.at} onValueChange={tabs.show} className="flex grow flex-col font-sans text-base [--panel-top:calc(var(--bar)+3rem)]">
+      <FromTop key={at} />
+      <Head tabs={tabs} walk={walk} className="sticky top-(--bar) z-2 h-12" />
+      <TabsContent key={at} value={tabs.at} className="flex grow flex-col"><PanelPlace of={box} /></TabsContent>
+    </Tabs>
   );
 }
 
 /** `above` is what a page says on top, for one that has the page's place. */
-export function SidePanel({ panel: { at, name, body, full, tabs }, walk, above }: { panel: Panel; walk?: ReactNode; above?: ReactNode }) {
+export function SidePanel({ panel: { at, name, box: stands, full, tabs }, walk, above }: { panel: Panel; walk?: ReactNode; above?: ReactNode }) {
   const box = useRef<HTMLElement>(null);
   useEscape(box, full);
   // The title of the page would take the focus of an address that begins like this, and it cannot be seen.
@@ -124,7 +137,7 @@ export function SidePanel({ panel: { at, name, body, full, tabs }, walk, above }
       {above}
       <Tabs value={tabs.at} onValueChange={tabs.show} className="flex min-h-0 flex-1 flex-col">
         <Head tabs={tabs} walk={walk} full={full} className="h-(--bar)" />
-        <TabsContent key={at} value={tabs.at} className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain *:shrink-0"><Full value={full === true}>{body}</Full></TabsContent>
+        <TabsContent key={at} value={tabs.at} className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain"><PanelPlace of={stands} /></TabsContent>
       </Tabs>
     </aside>
   );

@@ -15,6 +15,16 @@ function firstIn(around: Element, upper: number, lower: number): Held | undefine
   return undefined;
 }
 
+/** What covers the upper edge when nothing begins in sight, such as one long paragraph. */
+function covers(around: Element, upper: number): Element | undefined {
+  for (const el of around.children) {
+    const { top, bottom } = el.getBoundingClientRect();
+    if (top >= upper || bottom <= upper || /absolute|fixed|sticky/.test(getComputedStyle(el).position)) continue;
+    return covers(el, upper) ?? el;
+  }
+  return undefined;
+}
+
 /** What the owner reads first. At the very beginning of the page they see what comes there. */
 function readsNow(box: HTMLElement): Held | undefined {
   const scrolls = whatScrolls(box);
@@ -39,4 +49,23 @@ export class Holds extends Component<{ box: RefObject<HTMLElement | null> }> {
     if (Math.abs(moved) >= 1) whatScrolls(was.el).scrollBy(0, moved);
   }
   override render() { return null; }
+}
+
+/**
+ * Notes what the owner reads in `box`, and gives what brings them back there once the box scrolls with something else and has
+ * another width. `scrolls` is what it scrolls with, and `edge` where one begins to see it. Nothing at the very beginning.
+ */
+export function readsOn(box: Element, scrolls: () => Element, edge: () => number): (() => void) | undefined {
+  if (scrolls().scrollTop <= 0) return undefined;
+  const upper = edge();
+  const first = firstIn(box, upper - 1, innerHeight);
+  const el = first?.el ?? covers(box, upper);
+  if (!el) return undefined;
+  const { top, height } = el.getBoundingClientRect();
+  return () => {
+    // Another panel begins where it wants to.
+    if (!box.contains(el)) return;
+    const is = el.getBoundingClientRect();
+    scrolls().scrollTop += is.top - edge() + (first ? upper - top : is.height * (upper - top) / height);
+  };
 }

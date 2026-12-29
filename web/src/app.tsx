@@ -6,7 +6,7 @@ import { Ended, Notices } from "./frame/Notices.tsx";
 import { Search, useCommandKey } from "./frame/Search.tsx";
 import { useWalk } from "./frame/lines.ts";
 import { newTaskIn, Rail, Sidebar, useFolds, useWork, type Here } from "./frame/Sidebar.tsx";
-import { SidePanel, usePanelFocus, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
+import { Body, SidePanel, usePanelFocus, useRoomForPanel, type Panel } from "./frame/SidePanel.tsx";
 import { TopBar, Where } from "./frame/TopBar.tsx";
 import { Walk } from "./frame/Walk.tsx";
 import { wayComes, whereIs } from "./frame/where.ts";
@@ -99,6 +99,7 @@ export function Shell({ panel, children }: { panel: Panel | undefined; children:
           <main id="main" tabIndex={-1} className="flex grow flex-col *:shrink-0">{children}</main>
         </div>
         {panel && room && <SidePanel panel={panel} walk={walk} above={full && <><Offline /><Old /></>} />}
+        {panel && <Body panel={panel} room={room} />}
       </div></MenuArea>
       <Search open={searching} setOpen={setSearching} work={work} target={target} />
       <JustArchived />
