@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
-import { wrongGuards } from "./guards.mjs";
+import { filesOf, wrongGuards } from "./guards.mjs";
 import { markedPrograms, needsAMac, taggedRuns, wrongMarks } from "./on-a-mac.mjs";
 import { testsWith } from "./rust-files.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
@@ -188,7 +188,7 @@ function checkChoice() {
   assert.deepEqual(journeys("journeys/older_store.rs").rust, some("host", "store"));
   assert.deepEqual(journeys("journeys/from-41.sql").rust, some("host", "store"));
   // Rust code that takes in a file from elsewhere has to be tested when that file changes.
-  for (const file of execFileSync("git", ["ls-files", "crates", "journeys"], { encoding: "utf8" }).split("\n")) {
+  for (const file of execFileSync("git", ["ls-files", "-z", "crates", "journeys"], { encoding: "utf8" }).split("\0")) {
     if (!file.endsWith(".rs") || !existsSync(file)) continue;
     const target = (p) => p.targets.find(t => resolve(t.src_path) === resolve(file));
     const owner = packages.find(target);
@@ -205,7 +205,7 @@ function checkChoice() {
   }
   // A page that code reads in another way has tests too. Without them its change would be green without a single one.
   const pages = [];
-  for (const file of execFileSync("git", ["ls-files", "*.rs", "*.ts", "*.tsx", "*.mjs", "*.py"], { encoding: "utf8" }).split("\n").filter(file => file && existsSync(file))) {
+  for (const file of execFileSync("git", ["ls-files", "-z", "*.rs", "*.ts", "*.tsx", "*.mjs", "*.py"], { encoding: "utf8" }).split("\0").filter(file => file && existsSync(file))) {
     for (const [, page] of read(file).matchAll(/\.\.\/(docs\/[\w./-]+)["'`]/g)) {
       if (!existsSync(page)) continue;
       pages.push(page);
@@ -218,8 +218,8 @@ function checkChoice() {
 // A test without the mark runs only on Linux, so a wrong mark must not be ignored in silence.
 function checkMarks() {
   const root = process.cwd();
-  const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "crates", "journeys"], { encoding: "utf8" })
-    .split("\n").filter(file => file.endsWith(".rs") && existsSync(file));
+  const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "crates", "journeys"], { encoding: "utf8" })
+    .split("\0").filter(file => file.endsWith(".rs") && existsSync(file));
   assert.deepEqual(wrongMarks(root, packages, files), [], "scripts/on-a-mac.mjs says how a test is marked for a Mac");
   assert(markedPrograms(root, packages).length > 0 && taggedRuns(root).length > 0, "Nothing is marked for a Mac");
   // Whoever changes these has to try it on a Mac.
@@ -231,8 +231,7 @@ function checkMarks() {
 }
 
 function checkGuards() {
-  const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").filter(file => file && existsSync(file));
-  assert.deepEqual(wrongGuards(process.cwd(), files), [], "scripts/guards.mjs says how a file of tests names what it guards");
+  assert.deepEqual(wrongGuards(process.cwd(), filesOf(process.cwd())), [], "scripts/guards.mjs says how a file of tests names what it guards");
 }
 
 // Whatever changed has to be seen, or the choice above is about too little.

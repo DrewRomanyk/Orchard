@@ -15,7 +15,8 @@
 // strict.mjs, and no mark changes that. A mark above one test can only add to what its file guards.
 // A file that says nothing counts as all of it, and the repository check refuses it. Tests inside
 // of crates/*/src need no mark: strict.mjs says by their files what they decide.
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const WORDS = ["room", "leaves", "rights", "tap", "data"];
@@ -70,12 +71,16 @@ export function whatGuards(file, text, name) {
 }
 
 /** What looks like a file of the page's tests, and the only names under which the checks look for one. */
-const OF_PAGE = /^web\/tests\/.*[.](spec|test)[.][cm]?[jt]sx?$/, FOUND = /^web\/tests\/((browser|host|panel)\/[^/]+\.spec|unit\/[^/]+\.test)\.ts$/;
+const OF_PAGE = /^web\/tests\/.*[.](spec|test)[.][cm]?[jt]sx?$/, FOUND = /^web\/tests\/((browser|host|panel)\/[^/.][^/]*\.spec|unit\/[^/.][^/]*\.test)\.ts$/;
+
+/** Every file here that Git has or would take. Without -z it writes a name like café.test.ts in quotes, and whoever looks for that finds no file. */
+export const filesOf = root => execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\0").filter(file => file && existsSync(join(root, file)));
 
 /** Every mark that nobody would heed, and every file of tests without one or at a place where nobody looks. */
 export function wrongGuards(root, files) {
   return files.flatMap((file) => {
-    if (OF_PAGE.test(file) && !FOUND.test(file)) return [`${file} would be left out without a word. Tests of the page are web/tests/unit/<name>.test.ts, or <name>.spec.ts in web/tests/browser, host or panel, and in no folder below`];
+    if (/\p{Cc}/u.test(file)) return [`${JSON.stringify(file)} has a line break or another such sign in its name, which the scripts here do not expect`];
+    if (OF_PAGE.test(file) && !FOUND.test(file)) return [`${file} would be left out without a word. Tests of the page are web/tests/unit/<name>.test.ts, or <name>.spec.ts in web/tests/browser, host or panel, in no folder below and without a dot at the beginning`];
     const text = readFileSync(join(root, file), "utf8");
     if (!hasTests(file, text)) {
       if (FILES.test(file) || !CODE.test(file)) return [];

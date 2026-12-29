@@ -3,13 +3,13 @@
 // Which marks count, and what is said about one that nobody would heed.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { MAY_BE_CHANCE } from "./chance.mjs";
-import { AREA_OF, guardsIn, hasTests, whatGuards, WORDS, wrongGuards } from "./guards.mjs";
+import { AREA_OF, filesOf, guardsIn, hasTests, whatGuards, WORDS, wrongGuards } from "./guards.mjs";
 import { AREAS } from "./strict.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url)), rust = "journeys/a.rs", page = "web/tests/browser/a.spec.ts", python = "runners/t3-code/trial/a.py";
@@ -84,21 +84,45 @@ test("a file of page tests that no check would find is refused, whatever it says
       return wrongGuards(folder, [file]);
     };
     for (const at of ["browser", "host", "panel"]) {
-      for (const name of ["below/a.spec.ts", "below/again/a.spec.ts", "a.test.ts", "a.spec.tsx", "below/a.test.mjs"]) {
+      for (const name of ["below/a.spec.ts", "below/again/a.spec.ts", "a.test.ts", "a.spec.tsx", ".a.spec.ts", "below/a.test.mjs"]) {
         for (const says of [text, "all();\n"]) assert.match(wrongOf(`web/tests/${at}/${name}`, says).join("\n"), /^web\/tests\/\S+ would be left out without a word\./, name);
       }
       for (const name of ["a.spec.ts", "a-b.spec.ts"]) assert.deepEqual(wrongOf(`web/tests/${at}/${name}`), [], name);
       assert.deepEqual(wrongOf(`web/tests/${at}/below/helper.ts`, "export const a = 1;\n"), []);
     }
-    for (const file of ["unit/below/a.test.ts", "unit/a.test.tsx", "unit/a.spec.ts", "a.spec.ts", "another/a.spec.ts"]) assert.match(wrongOf(`web/tests/${file}`).join("\n"), /would be left out/, file);
+    for (const file of ["unit/below/a.test.ts", "unit/a.test.tsx", "unit/a.spec.ts", "unit/.a.test.ts", "a.spec.ts", "another/a.spec.ts"]) assert.match(wrongOf(`web/tests/${file}`).join("\n"), /would be left out/, file);
     assert.deepEqual(wrongOf("web/tests/unit/a.test.ts"), []);
   } finally {
     rmSync(folder, { recursive: true });
   }
 });
 
+test("a file is seen whatever its name, and one with a line break in it is refused", () => {
+  const folder = mkdtempSync(join(tmpdir(), "guards-")), names = ["web/tests/unit/below/café.test.ts", "web/tests/unit/below/a \"b\".test.ts", "web/tests/unit/two\nlines.test.ts", "not yet added.txt", "web/tests/unit/a.test.ts"];
+  try {
+    execFileSync("git", ["init", "--quiet"], { cwd: folder });
+    for (const name of names) {
+      mkdirSync(dirname(join(folder, name)), { recursive: true });
+      writeFileSync(join(folder, name), `// ${mark} nothing\n${TESTS[page]}`);
+      if (name !== "not yet added.txt") execFileSync("git", ["add", "--", name], { cwd: folder });
+    }
+    assert.deepEqual(filesOf(folder).sort(), names.toSorted());
+    const wrong = wrongGuards(folder, filesOf(folder)).sort();
+    assert.equal(wrong.length, 3, wrong.join("\n"));
+    for (const why of [/^"web\/tests\/unit\/two\\nlines\.test\.ts" has a line break/, /^web\/tests\/unit\/below\/café\.test\.ts would be left out/, /^web\/tests\/unit\/below\/a "b"\.test\.ts would be left out/]) assert(wrong.some(one => why.test(one)), `${why}\n${wrong.join("\n")}`);
+    rmSync(join(folder, names[0]));
+    assert(!filesOf(folder).includes(names[0]), "one that is gone has nothing to read");
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+  // The other scripts ask Git themselves, each for its own files.
+  for (const name of readdirSync(join(root, "scripts"), { recursive: true }).filter(name => name.endsWith(".mjs") && !name.endsWith(".test.mjs"))) {
+    assert.doesNotMatch(readFileSync(join(root, "scripts", name), "utf8"), /"ls-files",(?![^\]]*"-z")/, name);
+  }
+});
+
 test("every file of tests here has its mark, and what may fail by chance guards nothing", () => {
-  const files = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").filter(file => file && existsSync(join(root, file)));
+  const files = filesOf(root);
   assert.deepEqual(wrongGuards(root, files), []);
   const read = file => readFileSync(join(root, file), "utf8");
   assert(files.filter(file => /\.(rs|ts|mjs|py)$/.test(file) && hasTests(file, read(file))).length > 230);

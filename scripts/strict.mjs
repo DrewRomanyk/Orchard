@@ -99,7 +99,7 @@ function guardedBy(file) {
   return AREAS.filter(one => hostTestsOfAreas([one]).includes(file) || program && guardsOfAreas([one]).includes(program));
 }
 /** The files of crates/ that hold rules of these areas and have tests inside. */
-export const insideOf = (folder, areas) => execFileSync("git", ["ls-files", "crates/*/src/*.rs"], { cwd: folder, encoding: "utf8" }).split("\n")
+export const insideOf = (folder, areas) => execFileSync("git", ["ls-files", "-z", "crates/*/src/*.rs"], { cwd: folder, encoding: "utf8" }).split("\0")
   .filter(file => file && guardedBy(file).some(one => areas.includes(one)) && existsSync(join(folder, file)) && HAS_TEST.test(readFileSync(join(folder, file), "utf8")));
 
 /** The lines that begin a test, and those that keep one from running. */
