@@ -34,12 +34,13 @@ The initiative goes along as a fact beside the wish, by its ID. The Host refuses
 
 Drew chose on 2026-12-27 that all threads stand in the sidebar, above the projects (round two of `docs/proposals/rethink/agreed.md`, points 1 and 4, on the branch `design/rethink` of the old repository). The Host says which of these holds, so it is the same on every device:
 
-- **The owner's turn:** the agent answered, asked or failed. These come first, without a heading.
+- **The owner's turn:** the agent answered, asked or failed, or a message needs a tap. These come first, without a heading, and never land in a folded group.
 - **Working:** an agent runs.
+- **Waiting:** the thread waits for something other than the owner (for example while Orchard cleans up after an ended run).
 - **Snoozed:** out of sight until a time that the owner chose, at most a year on.
 - **Settled:** out of sight without a time. It was called "Put away" before.
 
-Working, Snoozed and Settled are folded at first, and are there only if something is in them. **There is no "Waiting",** because nothing in a thread goes on by itself later.
+Working, Waiting, Snoozed and Settled are folded at first, with their count, and are there only if something is in them.
 
 - **Only the owner snoozes or settles,** never an agent, and not while one is at work. It deletes nothing, and starts nothing when it ends.
 - **A newer message ends it at once.** So does a new run without one: if that run fails, the owner has to see it.
