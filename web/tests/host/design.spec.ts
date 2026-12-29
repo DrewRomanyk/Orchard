@@ -138,6 +138,9 @@ test("another brief stops the agent and takes the first one's place, and saving 
   await page.getByRole("textbox", { name: "Brief" }).fill("## Outcome\n\nFrom nine on nothing rings.\n");
   await button(page, "Save as a new revision").click();
   await expect(part(page, "Brief")).toContainText("r2 waits for your yes, r1 counts");
+  await part(page, "Brief").getByRole("button", { name: "Revision: r2 (newest)" }).click();
+  await expect(page.getByRole("menuitemradio")).toHaveText(["r2 (newest)", "r1 (accepted)"]);
+  await page.keyboard.press("Escape");
   await expect(page.getByRole("region", { name: "Accept brief r2" })).toContainText("Accepting stops work that is running now");
   await expect(dock(page)).toContainText("Then Draft the design");
   await accept(page);
