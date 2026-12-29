@@ -98,7 +98,7 @@ test("one that hangs is stopped after its time and has failed, and the others go
   assert(!existsSync(join(root, "over")), "it was stopped, and did not end by itself");
   assert.deepEqual(clock.limits(), [1000, 1000, 1000, 1000]);
   const { isWhole, files } = JSON.parse(readFileSync(join(root, "written.json"), "utf8"));
-  assert.deepEqual([isWhole, Object.values(files)], [true, [{ ran: 4, wrong: 2, failed: ["hangs"] }]]);
+  assert.deepEqual([isWhole, Object.values(files)], [true, [{ ran: 4, untried: 0, wrong: 2, failed: ["hangs"] }]]);
 });
 
 test("one that passes says why it was not tried, and all it said if somebody wants that", () => {

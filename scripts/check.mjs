@@ -777,11 +777,12 @@ function leftBy(one, report, said) {
     ...isOfRust(one) ? [] : [...said.matchAll(/^Not tried: (.+)$/gm)].map(([, why]) => ({ name: "A part of it", kind: "untried", why }))];
   return withTouched(its.map(({ why, ...test }) => ({ one, ...test, why: why && clean(why, 200) })));
 }
-const withTouched = some => [...new Map(some.map(({ one, ...test }) => ({ ...test, ...(!test.file && { name: `${one.name} › ${test.name}` }), touched: touchedBy(one, test) })).map(test => [JSON.stringify(test), test])).values()];
+const eachOnce = some => [...new Map(some.map(test => [JSON.stringify(test), test])).values()];
+const withTouched = some => eachOnce(some.map(({ one, ...test }) => ({ ...test, ...(!test.file && { name: `${one.name} › ${test.name}` }), touched: touchedBy(one, test) })));
 /** What found no time to run even once. Of the repeats a red check has none anyway. */
 const lateOnce = () => late.filter(one => !one.step.last);
-/** All that this check left out by name. */
-const leftHere = () => [...steps.flatMap(one => one.left ?? []), ...withTouched(lateOnce().filter(one => one.test || one.name).map(({ step: one, test, file, name }) => ({ one, file: test?.file ?? file, name: test ? test.titles.join(" › ") : name, project: test?.project, kind: "time" })))];
+/** All that this check left out by name. Two steps can have the same test. */
+const leftHere = () => eachOnce([...steps.flatMap(one => one.left ?? []), ...withTouched(lateOnce().filter(one => one.test || one.name).map(({ step: one, test, file, name }) => ({ one, file: test?.file ?? file, name: test ? test.titles.join(" › ") : name, project: test?.project, kind: "time" })))]);
 
 /** What somebody has to read. The rest is in a file, because an agent pays for each line that it sees. */
 function short(one, said) {
