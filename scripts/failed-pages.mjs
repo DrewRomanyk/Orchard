@@ -3,7 +3,7 @@
 //
 // On a computer of the owner it stays for a week beside the log of the last check, and at GitHub it becomes a file of the run. Everybody
 // can read that one, so nothing of a test against a real Host goes there: its trace has a key and the paths of the computer.
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const DAY = 86_400_000, MB = 1 << 20;
@@ -12,7 +12,8 @@ export const DAYS = 7;
 export const MOST = { one: 300 * MB, all: 2048 * MB };
 
 /** The folders of steps whose tests see only played data: the page with a stand-in for the Host, and the closed frame. What nobody named here is refused. */
-const PLAYED = /^Browser-test-(browser|panel)(-|$)/;
+const PLAYED = /^Browser-test-(browser(-the-guards(-on-a-phone)?)?|panel|(browser|panel)-\d+-times)$/;
+export const isPlayed = step => PLAYED.test(step);
 /** What Playwright writes itself. A test can attach any other file, and web/playwright.config.ts keeps those out of the trace. */
 const KINDS = [/^error-context\.md$/, /^test-failed-\d+\.png$/, /^trace\.zip$/];
 
@@ -23,32 +24,38 @@ function filesIn(folder, below = "") {
     return one.isDirectory() ? filesIn(folder, name) : one.isFile() ? [name] : [];
   });
 }
-const steps = folder => readdirSync(folder, { withFileTypes: true }).filter(one => one.isDirectory()).map(one => one.name).sort();
+const foldersIn = folder => readdirSync(folder, { withFileTypes: true }).filter(one => one.isDirectory()).map(one => one.name).sort();
+/** What Playwright wrote for one step: a folder for each test, and in it the files themselves. What lies anywhere else a test put there. */
+const ofPlaywright = folder => foldersIn(folder).flatMap(test => readdirSync(join(folder, test), { withFileTypes: true }).filter(one => one.isFile() && KINDS.some(kind => kind.test(one.name))).map(one => join(test, one.name)));
 
 /**
- * Copies what failed tests left from `web/test-results` to a folder. `isPublic` refuses what is not certain to be played data. The small files
+ * Copies what failed tests left from `web/test-results` to a new folder. `isPublic` refuses what is not certain to be played data. The small files
  * go first, so that a large trace leaves out no picture. Says how many files it took, how many found no room or could not be read, and which steps it refused.
  */
 export function take(from, to, { isPublic = false, most = MOST.one } = {}) {
-  const all = lstatSync(from, { throwIfNoEntry: false })?.isDirectory() ? steps(from) : [], refused = isPublic ? all.filter(one => !PLAYED.test(one)) : [];
+  const all = lstatSync(from, { throwIfNoEntry: false })?.isDirectory() ? foldersIn(from) : [], refused = isPublic ? all.filter(one => !isPlayed(one)) : [];
   // What the tries after a failure leave is overwritten by the next one, so it is of no use.
-  const files = all.filter(one => !refused.includes(one) && one !== "again").flatMap(step => filesIn(join(from, step)).filter(file => KINDS.some(kind => kind.test(file.split("/").at(-1)))).map(file => join(step, file)))
-    .map(file => ({ file, size: lstatSync(join(from, file)).size })).sort((a, b) => a.size - b.size);
+  const files = all.filter(one => !refused.includes(one) && one !== "again").flatMap(step => ofPlaywright(join(from, step)).map(file => join(step, file)))
+    .map((file) => {
+      const { size, nlink } = lstatSync(join(from, file));
+      return { file, size, isElsewhere: nlink > 1 };
+    }).sort((a, b) => a.size - b.size);
   let taken = 0, size = 0;
   for (const one of files) {
     if (size + one.size > most) break;
+    if (one.isElsewhere) continue;
     const copy = join(to, one.file);
     try {
       mkdirSync(dirname(copy), { recursive: true });
-      copyFileSync(join(from, one.file), copy);
-    } catch {
-      rmSync(copy, { force: true });
+      copyFileSync(join(from, one.file), copy, constants.COPYFILE_EXCL);
+    } catch (error) {
+      if (error.code !== "EEXIST") rmSync(copy, { force: true });
       continue;
     }
     size += one.size;
     taken++;
   }
-  return { taken, without: files.length - taken, refused: refused.filter(step => filesIn(join(from, step)).length > 0) };
+  return { taken, without: files.length - taken, refused: refused.filter(step => readdirSync(join(from, step)).length > 0) };
 }
 
 const NAME = /^(\d{4}-\d\d-\d\d)-[0-9a-f]{7}-\d+(-\d+)?$/, MARK = "kept-by-orchard";
@@ -71,13 +78,13 @@ function isOurs(folder) {
   }
 }
 /** The folders that `keep` made here, the newest first, and those with such a name of which nobody can say it. Everything else beside them is somebody else's. The place itself can be a link to a larger disk. */
-const ownIn = home => (statSync(home, { throwIfNoEntry: false })?.isDirectory() ? steps(home) : []).filter(name => NAME.test(name)).map(name => ({ name, folder: join(home, name), isOurs: isOurs(join(home, name)) }))
+const ownIn = home => (statSync(home, { throwIfNoEntry: false })?.isDirectory() ? foldersIn(home) : []).filter(name => NAME.test(name)).map(name => ({ name, folder: join(home, name), isOurs: isOurs(join(home, name)) }))
   .filter(one => one.isOurs !== false).map(one => ({ ...one, at: timeOf(join(one.folder, MARK)) })).sort((a, b) => b.at - a.at);
 
 /** Lets us into every folder below one of ours, whatever a test made of it. */
 function open(folder) {
   chmodSync(folder, 0o700);
-  for (const name of steps(folder)) open(join(folder, name));
+  for (const name of foldersIn(folder)) open(join(folder, name));
 }
 /** The mark goes last, so that what stays after a failure is still ours. */
 function remove(folder, rm) {
@@ -113,7 +120,9 @@ export function clear(home, { now = Date.now(), most = MOST.all, rm = rmSync } =
     }
     size += its.size;
     total += its.size;
-    if (!its.isOurs || !(now - its.at < DAYS * DAY) || size > most) goes(its);
+    // It can be somebody else's, so it only takes the room.
+    if (!its.isOurs) stuck.push(its.name);
+    else if (!(now - its.at < DAYS * DAY) || size > most) goes(its);
     else stay.push(its);
   }
   while (total > most && stay.length > 0) goes(stay.pop());
@@ -126,6 +135,8 @@ export function keep(from, home, { commit, run, now = Date.now(), one = MOST.one
   if (!NAME.test(name)) throw new Error(`${name} is no name for a kept folder.`);
   let its, stuck;
   mkdirSync(home, { recursive: true });
+  // Also before anything is copied. Where nobody can say what stands there, this fails, and nothing more may come.
+  clear(home, { now, most: all, rm });
   try {
     // Only a new one, because what already stands there is not ours to mark and to clear.
     mkdirSync(folder);

@@ -319,7 +319,7 @@ test("a job in which tests run can write nothing and has no token beside them", 
 test("a stranger reaches none of the owner's computers, no secret and no command", () => {
   for (const [, on] of flow.matchAll(/runs-on: (.+)/g)) assert(on === "ubuntu-24.04", on);
   assert.equal(flow.match(/runs-on:/g).length, Object.keys(jobs).length);
-  assert.equal(flow.match(/timeout-minutes:/g).length, Object.keys(jobs).length);
+  assert.equal(flow.match(/^ {4}timeout-minutes:/gm).length, Object.keys(jobs).length);
   assert.doesNotMatch(flow, /pull_request_target|workflow_run|issue_comment|workflow_dispatch|secrets|self-hosted|orchard-/);
   assert.deepEqual([...flow.slice(0, flow.indexOf("\njobs:")).matchAll(/^ {2}(\w+):$/gm)].map(([, name]) => name).filter(name => name !== "run"), ["pull_request", "push"]);
   for (const [, on] of flow.matchAll(/^ {4}branches: \[(.+)\]$/gm)) assert.equal(on, TRUNK);
@@ -448,49 +448,64 @@ test("the runner takes no order from what a test said", () => {
   assert.match(readFileSync(new URL("parts.mjs", import.meta.url), "utf8"), /^const check = \(\.\.\.more\) => quietly\(/m);
 });
 
-test("a part keeps what failed page tests left for a file of the run, and that never changes its result", () => {
+test("behind its result a part keeps what failed page tests left for a file of the run", () => {
   const folder = realpathSync(mkdtempSync(path(tmpdir(), "parts-copy-")));
-  /** Runs a part where a program stands for check.mjs, whose steps leave a picture each. */
-  const play = (code, steps, mode = 0o755) => {
+  /** Runs one step of a part, after steps of check.mjs that left a picture each. */
+  const play = (command, steps, mode = 0o755) => {
     rmSync(path(folder, "web"), { recursive: true, force: true });
-    writeFileSync(path(folder, "scripts/check.mjs"), `import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
-for (const step of ${JSON.stringify(steps)}) {
-  mkdirSync("web/test-results/" + step + "/a", { recursive: true });
-  writeFileSync("web/test-results/" + step + "/a/test-failed-1.png", "x");
-  chmodSync("web/test-results/" + step + "/a", ${mode});
-}
-process.exit(${code});`);
-    let kept = [];
-    const its = asJob("run", { event: pullOf(OWN), here: pathToFileURL(path(folder, "scripts/github/")), args: ["pages:1/5"], sees: at => kept = existsSync(at("failed")) ? readdirSync(at("failed")) : [] });
+    for (const step of steps) {
+      mkdirSync(path(folder, "web/test-results", step, "a"), { recursive: true });
+      writeFileSync(path(folder, "web/test-results", step, "a/test-failed-1.png"), "x");
+      chmodSync(path(folder, "web/test-results", step, "a"), mode);
+    }
+    let kept = [], given;
+    const its = asJob(command, { event: pullOf(OWN), here: pathToFileURL(path(folder, "scripts/github/")), args: command === "run" ? ["pages:1/5"] : [], sees: (at) => {
+      given = existsSync(at("output")) ? /^folder=(.+)\n$/.exec(readFileSync(at("output"), "utf8"))?.[1] : undefined;
+      assert(!given || given.startsWith(at("failed-")) && /^\/[\w./-]+$/.test(given), given);
+      kept = given ? readdirSync(given) : [];
+    } });
     for (const step of steps) chmodSync(path(folder, "web/test-results", step, "a"), 0o755);
-    return { ...its, kept };
+    return { ...its, kept, given };
   };
   try {
     cpSync(new URL("../", import.meta.url), path(folder, "scripts"), { recursive: true });
-    // With 0 all that failed has passed in the tries.
-    for (const code of [1, 0]) {
-      const its = play(code, ["Browser-test-browser", "Browser-test-host"]);
-      assert.deepEqual([its.status, its.kept], [code, ["Browser-test-browser"]], its.said);
-      assert.match(its.said, /for 7 days: the files of this run whose names begin with "failed-"\..* Not kept, because everybody could read it: Browser-test-host\.$/m);
-      assert.match(its.said, /^::stop-commands::(\S+)\nPictures and traces .*\n\n::\1::$/m, "a name in it gives the runner no order");
-    }
-    const none = play(0, []);
-    assert.deepEqual([none.status, none.kept], [0, []], none.said);
+    const its = play("kept", ["Browser-test-browser", "Browser-test-host"]);
+    assert.deepEqual([its.status, its.kept], [0, ["Browser-test-browser"]], its.said);
+    assert.match(its.said, /for 7 days: the files of this run whose names begin with "failed-"\..* Not kept, because everybody could read it: Browser-test-host\.$/m);
+    assert.match(its.said, /^::stop-commands::(\S+)\nPictures and traces .*\n\n::\1::$/m, "a name in it gives the runner no order");
+    // Without anything to keep nothing is uploaded, also if something else lies there.
+    const none = play("kept", []), host = play("kept", ["Browser-test-host"]), closed = play("kept", ["Browser-test-browser"], 0);
+    assert.deepEqual([none, host, closed].map(one => [one.status, one.given]), [[0, undefined], [0, undefined], [1, undefined]]);
     assert.doesNotMatch(none.said, /failed page tests/);
-    for (const code of [0, 7]) {
-      const its = play(code, ["Browser-test-browser"], 0);
-      assert.equal(its.status, code, its.said);
-      assert.match(its.said, /^What failed page tests left could not be kept: EACCES/m);
+    assert.match(closed.said, /^::stop-commands::(\S+)\nWhat failed page tests left could not be kept: EACCES.*\n\n::\1::$/m);
+    // The part itself copies nothing, so nothing of it can delay or lose what the part says.
+    for (const code of [1, 0]) {
+      writeFileSync(path(folder, "scripts/check.mjs"), `process.exit(${code});`);
+      const run = play("run", ["Browser-test-browser"]);
+      assert.deepEqual([run.status, run.given], [code, undefined], run.said);
+      assert.doesNotMatch(run.said, /failed page tests/);
     }
   } finally {
     rmSync(folder, { recursive: true });
   }
+});
+
+test("in both workflows the pictures come behind the result, take little time and change nothing", () => {
+  const lines = (step, ...more) => { for (const one of ["continue-on-error: true", "timeout-minutes: 5", ...more]) assert(step.includes(`        ${one}\n`), `${one}\n${step}`); };
   for (const job of ["behind", "alone"]) {
-    const names = stepsOf(job).map(step => /^ *name: (.+)$/m.exec(step)?.[1]);
-    assert.deepEqual(names.slice(names.indexOf("Run")), ["Run", "Keep what it says", "Keep pictures and traces of failed page tests"], job);
+    const steps = stepsOf(job), names = steps.map(step => /^ *name: (.+)$/m.exec(step)?.[1]), at = names.indexOf("Run");
+    assert.deepEqual(names.slice(at), ["Run", "Keep what it says", "Pictures and traces of failed page tests", "Keep pictures and traces of failed page tests"], job);
+    lines(steps[at + 2], "id: kept", "if: ${{ !cancelled() }}", "run: exec mise exec -- node scripts/github/parts.mjs kept");
+    lines(steps[at + 3], "if: ${{ !cancelled() && steps.kept.outputs.folder != '' }}", "  path: ${{ steps.kept.outputs.folder }}", "  if-no-files-found: ignore", "  retention-days: 7");
+    assert.match(steps[at + 1], /^ {8}if: always\(\)$/m);
   }
-  const step = stepsOf("behind").find(one => one.includes("name: failed-"));
-  for (const line of ["if: always()", "continue-on-error: true", "path: ${{ runner.temp }}/failed", "if-no-files-found: ignore", "retention-days: 7"]) assert(step.includes(`${line}\n`), line);
+  // Only these two may fail without a word, or a part that broke would look fine.
+  assert.equal(flow.match(/continue-on-error/g).length, 2);
+  const own = readFileSync(new URL("../../.github/workflows/check.yml", import.meta.url), "utf8"), steps = own.slice(own.indexOf("    steps:\n")).split(/^ {6}- /m).slice(1);
+  assert.deepEqual(steps.slice(-3).map(step => /^name: (.+)$/m.exec(step)[1]), ["Check", "Result", "Pictures and traces of failed page tests"]);
+  lines(steps.at(-1), "if: ${{ !cancelled() && env.KIND == 'check' }}", "run: exec mise exec -- node scripts/github/checks.mjs kept");
+  assert.doesNotMatch(steps.at(-1), /GH_TOKEN/);
+  assert.equal(own.match(/continue-on-error/g).length, 1);
 });
 
 test("no part runs what was built from another commit", () => {
