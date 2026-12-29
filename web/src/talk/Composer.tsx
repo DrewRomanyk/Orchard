@@ -13,7 +13,9 @@ import { Limit } from "../screens/Limit.tsx";
 import { Through } from "../screens/Plugins.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, When } from "../ui/parts.tsx";
+import { usePlace } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
+import { useGoesOnTyping } from "../ui/focus.ts";
 import { focusOn, useChange, useDraft, useHost, useSending, useUnsure, VoiceContext, type Change } from "../ui/use.ts";
 import { tooLong } from "../ui/words.ts";
 import { isWaiting } from "./steps.ts";
@@ -120,6 +122,8 @@ export const notesOf = (id: string, account: Account | undefined, paused?: Pause
 export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, above, undo, ways, waits = false, draft = false, children }: {
   above?: ReactNode; ways?: ReactNode; undo?: () => void; waits?: boolean; draft?: boolean; id: string; label: string; placeholder: string; written: Pick<Written, "text"> & { told: unknown; set: (text: string | undefined) => void }; busy: boolean; tap: RefObject<HTMLButtonElement | null>; tools: ReactNode; children: ReactNode;
 }) {
+  const { hash } = usePlace();
+  useGoesOnTyping(id, hash);
   // The key does not send later by itself: who answers and what that costs may not have been on the page yet. So the page says that it did nothing.
   const [lost, lose] = useState<string>();
   const isLost = lost === text;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 // What the owner taps may move the focus. What comes by itself, such as a page or an answer, asks here first.
 
@@ -74,6 +74,26 @@ export function arrive(el: HTMLElement | null | undefined, options: FocusOptions
   const top = onTop();
   missed = top && !top.contains(el) ? el : undefined;
   if (!missed) el.focus(options);
+}
+
+/**
+ * News can draw a field anew while somebody types into it, as when a project gets its first Lead. The new one goes on at the
+ * same place in the text before the next key comes: until it has the focus, every letter is lost. Only the same words at the
+ * same address are the same field.
+ */
+export function useGoesOnTyping(id: string, hash: string): void {
+  useLayoutEffect(() => () => {
+    const was = document.activeElement;
+    if (!(was instanceof HTMLTextAreaElement) || was.id !== id) return;
+    const { value, selectionStart, selectionEnd, selectionDirection } = was;
+    // The new one is there once all of this is drawn. A key is a task of its own, so none comes before that.
+    queueMicrotask(() => {
+      const now = document.getElementById(id);
+      if (was.isConnected || !(now instanceof HTMLTextAreaElement) || now.value !== value || location.hash !== hash || document.activeElement !== document.body) return;
+      arrive(now);
+      if (document.activeElement === now) now.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+    });
+  }, [id, hash]);
 }
 
 /**

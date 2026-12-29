@@ -447,6 +447,63 @@ test("the card of a pause gets the focus as soon as it is there, also after a sl
   await expect(page.locator("#paused")).toBeFocused();
 });
 
+/** Types this into whatever has the focus, as soon as the page draws the field anew and before it does anything else. */
+const typeAsItIsExchanged = (page: Page, letter: string) => page.evaluate((letter) => {
+  const was = document.getElementById("wish")!;
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => { document.execCommand("insertText", false, letter); document.body.dataset.exchanged = "yes"; };
+  const look = new MutationObserver(() => {
+    if (was.isConnected || !document.getElementById("wish")) return;
+    look.disconnect();
+    port2.postMessage("");
+  });
+  look.observe(document, { subtree: true, childList: true });
+}, letter);
+const exchanged = (page: Page) => expect(page.locator("body")).toHaveAttribute("data-exchanged", "yes");
+
+/** Takes the Lead of this project away, and gives back what it was. */
+function withoutLead(mock: Orchard["mock"], id = "prj-pack") {
+  const lead = mock.project(id).lead!;
+  mock.world.leadTalk.delete(id);
+  delete mock.project(id).lead;
+  return lead;
+}
+
+for (const [what, change] of [
+  ["the project gets its first Lead", (mock: Orchard["mock"], lead: ReturnType<typeof withoutLead>) => { mock.project("prj-pack").lead = lead; }],
+  ["the project loses its Lead", (mock: Orchard["mock"]) => { withoutLead(mock); }],
+] as const) test(`no letter is lost while ${what} in another window`, async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const wish = page.locator("#wish");
+  const without = page.getByText("has no Lead yet");
+  const gets = what.includes("first");
+  const lead = gets ? withoutLead(mock) : mock.project("prj-pack").lead!;
+  await orchard.open("projects/prj-pack/new");
+  await expect(without).toHaveCount(gets ? 1 : 0);
+  await expect(wish).toBeFocused();
+  // In the middle of the text, where one that only gets the focus back would write at its start or end.
+  await page.keyboard.type("Rin by day");
+  for (let i = 0; i < 7; i++) await page.keyboard.press("ArrowLeft");
+  await typeAsItIsExchanged(page, "g");
+  change(mock, lead);
+  mock.changed([], ["prj-pack"]);
+  await exchanged(page);
+  await page.keyboard.type(" only");
+  await expect(wish).toHaveValue("Ring only by day");
+  await expect(without).toHaveCount(gets ? 0 : 1);
+});
+
+test("a letter for one project is not written to another one that the owner went to", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  withoutLead(mock);
+  await orchard.open("projects/prj-pack/new");
+  await expect(page.locator("#wish")).toBeFocused();
+  await typeAsItIsExchanged(page, "g");
+  await page.evaluate(() => { location.hash = "#/projects/prj-orchard/new"; });
+  await exchanged(page);
+  await expect(page.locator("#wish")).toHaveValue("");
+});
+
 for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the field"} while another window gives the project its first Lead ${stays ? "goes on in the same place" : "does not get it back"}`, async ({ page, orchard }) => {
   const { mock } = orchard;
   const wish = page.locator("#wish");
