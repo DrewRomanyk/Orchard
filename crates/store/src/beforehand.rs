@@ -914,7 +914,10 @@ async fn write(
     let number: i64 = sqlx::query_scalar(
         "INSERT INTO beforehand(space,task,at,by,account,signed_in,asked_model,asked_effort,
             answers,without,tries,checks_accept,designs,publication,revision,plan)
-        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?13, p.designs,
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+            -- Where the owner set who accepts, no yes has this, also not once they take that back.
+            ?13 AND NOT EXISTS (SELECT 1 FROM counting_settings c WHERE c.space=?1 AND c.task=?2),
+            p.designs,
             (SELECT max(number) FROM step_yeses WHERE space=?1 AND phase=p.id),
             (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
             (SELECT version FROM plans WHERE space=?1 AND task=?2)

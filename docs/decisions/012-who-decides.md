@@ -45,12 +45,13 @@ Verify and Review are one more agent each. For one changed sentence that can be 
 
 - **It belongs to the yes to one task,** and ends with whatever [ends that yes](003-dispatch.md#what-the-owner-approved-beforehand). A yes from before says nothing about it, and neither does an older page. Then the owner accepts each step.
 - **Never a review, a design, or the last step.** The last one is also each after which nothing starts by the same yes.
-- **What the project says comes first.** Where the owner set who accepts a step, “You” as well as the Lead, that counts and not this.
+- **What the project says comes first.** Where the owner set who accepts a workflow, “You” as well as the Lead, no yes has this line, whichever came first. If that setting ends later, however it does, the results of those tasks are the owner's. Only a yes from after that can have the line again.
+- **Where the owner stepped in, the step is theirs:** once they opened it or one before it again, or asked for changes, no check knows what they wanted.
 - **“Always needs a person” wins over all of it.** The same step that stores the acceptance asks for that.
 - **Never without a check,** or if one failed, was skipped, or nobody saw how it ended. What failed goes back first as long as [a try is left](003-dispatch.md#a-failed-check-goes-back).
 - **Every sign of [“unsure”](#what-unsure-is) asks the owner,** except that a Lead could not read a file, because the checks do not go by reading. Nobody looks at the change before it is accepted, so a named gap asks in every step, also in Verify.
 - **A changed `Makefile`, script or setting of a tool asks too,** by its [name](../../crates/core/src/touched.rs), because it can say what a check runs and nobody reads it first. A Lead reads it, so there it is only named. A changed test does not ask, because most good changes touch one, but it stays named.
-- **Orchard looks once at each result,** as soon as every check has ended. What it left to the owner stays theirs, also if a check passes later. A pause holds the look until the project goes on.
+- **Orchard looks once at each result,** as soon as every check has ended, or nothing will run it any more. What it left to the owner stays theirs, also if a check passes later. A pause holds the look until the project goes on.
 - **A repair is another commit,** so it needs its own checks. An acceptance never moves to it.
 
 It is no word about the work. The page says “by Orchard, because every check passed” and names what the same change touched of the tests, the news say it too, and the owner can reopen the step. A right of the project to [open a pull request by itself](014-publishing.md) still needs that the owner accepted every step.
@@ -146,7 +147,7 @@ The owner chooses the command of a check, but what it runs lies in the repositor
 - **The owner decides** if the change touches a file whose name stands in the command, such as `check.mjs`, or one that agents follow.
 - **The Lead and the page name** every changed test, script and setting. That sends nothing to the owner, because most good changes touch a test.
 
-**This stays open:** for the Lead a script that the named one calls and a `Makefile` behind `make check`, and also for the checks a file with a name that says nothing, one that a tool finds by itself, a changed test, a test with an unusual name, and code that behaves differently while it is tried. The independent review reads the change and can see that. Whoever cannot live with it picks "You".
+**This stays open:** for the Lead a script that the named one calls and a `Makefile` behind `make check`, and also for the checks a file with a name that says nothing, one that a tool finds by itself, a changed test, a test with an unusual name, and code that behaves differently while it is tried. The independent review reads the change and can see that. Whoever cannot live with it picks "You" for the Lead, and for the checks says that accepting [always needs a person](021-needs-a-person.md).
 
 ### The "no" of the Lead
 

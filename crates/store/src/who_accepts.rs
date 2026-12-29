@@ -214,6 +214,15 @@ impl Store {
         .bind(tap.owner)
         .execute(&mut *tx)
         .await?;
+        // Whatever ends this one, the results come to the owner then and to no check.
+        sqlx::query(
+            "UPDATE beforehand SET checks_accept=0 WHERE space=? AND checks_accept=1 AND EXISTS
+                (SELECT 1 FROM counting_settings c WHERE c.space=beforehand.space
+                    AND c.task=beforehand.task)",
+        )
+        .bind(tap.space)
+        .execute(&mut *tx)
+        .await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(SetNow::Set(number)))

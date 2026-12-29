@@ -83,3 +83,12 @@ test("while Orchard looks nobody is asked, and what it leaves to the owner says 
   await expect(page.getByRole("main")).toContainText("Why Orchard did not accept this by itself: The result names a gap.");
   await audit(page);
 });
+
+test("the page of who accepts says that a yes can let the checks do it, and how to rule that out", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/accepts");
+  const main = page.getByRole("main");
+  await expect(main).toContainText("When you approve a task you can also let the checks accept a step. That does not count for a workflow that you choose for here.");
+  await main.getByRole("link", { name: "always needs a person" }).click();
+  await expect(page.getByRole("heading", { name: "Always needs a person" }).first()).toBeVisible();
+  await expect(page.getByRole("main")).toContainText("Accept a result");
+});
