@@ -2018,10 +2018,14 @@ impl OwnerDesk for Orchard {
         }
         let aim = plans::new_aim(&write.new_initiative, &write.initiative)?;
         let tap = tap(owner, &write.request_id);
-        let interrupted = match write.interrupt {
-            Some(true) if says.is_none() => return Err(interrupts::without_words()),
-            Some(true) => Some(self.lead_phase(project).await?),
-            _ => None,
+        let interrupts = write.interrupt == Some(true);
+        if interrupts && says.is_none() {
+            return Err(interrupts::without_words());
+        }
+        // One that was made gets its answer, also if the project has no Lead since.
+        let interrupted = match interrupts && !self.store.was_made(tap).await? {
+            true => Some(self.lead_phase(project).await?),
+            false => None,
         };
         if let Some(phase) = &interrupted {
             self.can_interrupt(tap, phase).await?;
@@ -2070,8 +2074,11 @@ impl OwnerDesk for Orchard {
             pause: pause_shown(write.pause, None),
             ..self.order(&account, 0, 0, &store::Asks::NOTHING)
         };
-        if let (Some(phase), Some(word)) = (&interrupted, word) {
-            let now = self.pays_now(phase).await?;
+        if let (true, Some(word)) = (interrupts, word) {
+            let now = match &interrupted {
+                Some(phase) => self.pays_now(phase).await?,
+                None => interrupts::Pays::nobody(),
+            };
             let done = (self.store).interrupt_lead(tap, project, word, shown, order, now.now());
             self.end_interrupted(did(done.await?)?).await?;
         } else {
