@@ -21,7 +21,7 @@ use orchard_core::{
 use orchard_runner::{
     Adapter, Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand,
     Kind, LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded,
-    Reset, Run, RunFolder, Seen, Step, StepState, Stopped, TokenCommand, Traces, Waiting, park,
+    Reset, Run, RunFolder, Seen, Step, StepState, Stopped, Talks, TokenCommand, Traces, Waiting, park,
     stop_guarded, stop_hidden,
 };
 use orchard_store::{
@@ -45,6 +45,7 @@ use super::{
     lock, places,
     reading::{PART, Reading},
     runner, sentence,
+    steering::{Ear, Told},
 };
 use crate::{
     RunFile, Tool,
@@ -240,9 +241,9 @@ pub enum Remains {
 
 /// The runs this process looks after.
 #[derive(Default)]
-pub struct Live(Mutex<HashMap<Key, Watched>>);
+pub struct Live(pub(super) Mutex<HashMap<Key, Watched>>);
 
-struct Watched {
+pub(super) struct Watched {
     /// The way to end it.
     tell: watch::Sender<Option<Why>>,
     calls: watch::Sender<Calls>,
@@ -274,6 +275,8 @@ struct Watched {
     is_shortened: bool,
     /// Its agent ended, and this held then.
     ended: Option<AtEnd>,
+    /// That words of the owner wait for it.
+    pub(super) told: Told,
 }
 
 /// Its agent may still be working, but nobody can tell.
@@ -347,6 +350,7 @@ impl Live {
             only_news: false,
             is_shortened: false,
             ended: None,
+            told: Told::default(),
         };
         lock(&self.0).insert(key(worker), run);
         told
@@ -1084,6 +1088,8 @@ impl Orchard {
             self.live.gets_whole(worker, LONGEST_ANSWER);
         }
         self.live.goes_on(worker, talk.has_brief);
+        // Another agent can take over in the same run.
+        self.live.ear(worker, Ear::Before);
         let record = assignment.run.guard_record();
         let held = self.tools.held(account)?;
         let tools = orchard_runner::Tools {
@@ -1097,15 +1103,30 @@ impl Orchard {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
                 _ => {}
             }
-            let launch = prepares.prepare(&assignment)?;
             let Some(held) = held else {
-                return Ok((launch, reader, Waiting::start(&guard, &record)?));
+                let (launch, reader, deaf) = match prepares.talks(&assignment) {
+                    Ok(Talks::Yes(launch, reader)) => (launch, reader, None),
+                    // Whatever is wrong, the usual way says it or works.
+                    Ok(Talks::No(why)) => (prepares.prepare(&assignment)?, reader, Some(why)),
+                    Err(why) => (
+                        prepares.prepare(&assignment)?,
+                        reader,
+                        Some(why.to_string()),
+                    ),
+                };
+                return Ok((launch, reader, Waiting::start(&guard, &record)?, deaf));
             };
+            let launch = prepares.prepare(&assignment)?;
             let (launch, reader) = held.around(launch, reader, tools, &assignment.run)?;
             let guard = OnlyGateway::guard(guard);
-            Ok((launch, reader, Waiting::start(&guard, &record)?))
+            let deaf = "Nothing gets into its closed room while it works";
+            let waiting = Waiting::start(&guard, &record)?;
+            Ok((launch, reader, waiting, Some(deaf.into())))
         };
-        let (launch, reader, waiting) = runner(start).await?;
+        let (launch, reader, waiting, deaf) = runner(start).await?;
+        if let Some(why) = &deaf {
+            self.live.ear(worker, Ear::Closed(sentence(why)));
+        }
         fault::point("guard waits");
         let recorded = waiting.recorded().clone();
         let process = Process {
@@ -1275,6 +1296,7 @@ impl Orchard {
         // The runner's channel blocks, so a thread of its own passes the events on.
         std::thread::spawn(move || events.into_iter().try_for_each(|event| send.send(event)));
         let run = Arc::new(run);
+        self.live.opens(worker, &run);
         let mut patience: Option<Instant> = None;
         let mut asked = false;
         let mut batch = Vec::new();
@@ -1364,6 +1386,11 @@ impl Orchard {
                     }
                 }
                 Event::Heard(heard) => self.live.answer_arrives(worker, &heard.tool, &heard.text),
+                Event::Steered(steered) => {
+                    if self.live.heard(worker, steered) {
+                        self.everything_changed();
+                    }
+                }
                 Event::Shortened => {
                     self.live.is_shortened(worker);
                     self.brief_may_be_gone(worker).await;

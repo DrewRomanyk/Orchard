@@ -37,6 +37,7 @@ use super::{
     runner,
     runs::Why,
     show::{self, Around, Copied},
+    steering::steers,
 };
 use crate::{
     desk::{LogPart, OwnerDesk, ShownFile},
@@ -446,6 +447,7 @@ impl Orchard {
                 .collect(),
             kept: self.kept_folders().await?,
             last_signs: self.live.last_signs(),
+            hears: self.live.all_hear(),
             products: self.products(),
             unseen: self.live.out_of_sight(),
             no_room: self.live.waiting(),
@@ -574,7 +576,14 @@ impl Orchard {
         let prepared = self.places.prepared(&view.id);
         let (unseen, running) = (self.never_seen(view), self.running_check(&view.id));
         let asked = self.asked(view);
-        show::project(view, &asked, &prepared, unseen, running)
+        let mut shown = show::project(view, &asked, &prepared, unseen, running);
+        if let (Some(lead), Some(shown)) = (&view.lead, &mut shown.lead)
+            && let Some(run) = &mut shown.run
+            && run.ending.is_none()
+        {
+            run.hears = self.live.hears(&lead.phase, run.generation);
+        }
+        shown
     }
 
     async fn rank(&self, owner: &str, of: Ranks<'_>, set: SetPriority) -> Reply<()> {
@@ -1960,6 +1969,13 @@ impl OwnerDesk for Orchard {
         if let Some(phase) = &interrupted {
             self.can_interrupt(tap, phase).await?;
         }
+        let steered = match steers(write.steer, write.interrupt, write.working, says.is_some())? {
+            true => Some(self.lead_phase(project).await?),
+            false => None,
+        };
+        if let Some(phase) = &steered {
+            self.can_steer(tap, phase, write.generation).await?;
+        }
         // A Lead at work gets the message whatever its tool says now. Nothing starts.
         if !write.working && !self.store.was_made(tap).await? {
             self.ask_before_start(&write.account_id).await?;
@@ -2010,7 +2026,11 @@ impl OwnerDesk for Orchard {
             self.end_interrupted(did(done.await?)?).await?;
         } else {
             let wrote = (self.store).write_to_lead(tap, project, word, shown, &base, order);
-            if let Did::Now(Some(handed)) = did(wrote.await?)? {
+            let wrote = did(wrote.await?)?;
+            if let (Some(phase), Did::Now(None)) = (&steered, &wrote) {
+                self.tell_agent(tap, phase, write.generation);
+            }
+            if let Did::Now(Some(handed)) = wrote {
                 fault::point("lead started");
                 self.launch(handed.worker, account.id, write.signed_in);
             }
@@ -2483,6 +2503,10 @@ impl OwnerDesk for Orchard {
         if interrupts {
             self.can_interrupt(tap, phase).await?;
         }
+        let steered = steers(note.steer, note.interrupt, note.working, true)?;
+        if steered {
+            self.can_steer(tap, phase, note.generation).await?;
+        }
         let _turn = self.owner_turn.lock().await;
         let task = self.task_of(phase).await?;
         let receiver = Receiver {
@@ -2504,7 +2528,9 @@ impl OwnerDesk for Orchard {
             self.end_interrupted(did(done.await?)?).await?;
         } else {
             let done = self.store.note(tap, phase, text, publication, receiver);
-            did(done.await?)?;
+            if let (true, Did::Now(_)) = (steered, did(done.await?)?) {
+                self.tell_agent(tap, phase, note.generation);
+            }
         }
         self.changed();
         self.full_task(&task).await

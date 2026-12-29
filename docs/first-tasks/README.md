@@ -64,6 +64,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `after-a-limit` | The same |
 | `same-agent` | The same |
 | `interrupt-and-go-on` | The same |
+| `steer-an-agent` | The same |
 | `one-agent-per-phase` | The same |
 | `open-as-an-artifact` | The same, and Node |
 | `merged-is-live` | The same, and Node |

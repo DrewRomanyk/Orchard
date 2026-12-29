@@ -15,6 +15,7 @@ use super::{
     runner,
     runs::{Why, now},
     show,
+    steering::steers,
 };
 use crate::{
     desk::{Digest, LogPart, ThreadLine, ThreadToRead},
@@ -52,7 +53,9 @@ impl Orchard {
     pub(super) async fn all_threads(&self) -> Reply<Vec<Thread>> {
         let threads = self.store.threads(SPACE).await?;
         let now = now();
-        Ok(threads.iter().map(|view| shown(view, now)).collect())
+        Ok((threads.iter())
+            .map(|view| self.shown(view, now))
+            .collect())
     }
 
     pub(super) async fn thread_view(&self, thread: &str) -> Reply<ThreadView> {
@@ -61,7 +64,15 @@ impl Orchard {
     }
 
     pub(super) async fn show_thread(&self, thread: &str) -> Reply<Thread> {
-        Ok(shown(&self.thread_view(thread).await?, now()))
+        Ok(self.shown(&self.thread_view(thread).await?, now()))
+    }
+
+    fn shown(&self, view: &ThreadView, now: i64) -> Thread {
+        let mut shown = shown(view, now);
+        if shown.run.ending.is_none() {
+            shown.run.hears = self.live.hears(&view.phase, shown.run.generation);
+        }
+        shown
     }
 
     pub(super) async fn talk_in(&self, thread: &str, part: LogPart) -> Reply<Vec<ThreadMessage>> {
@@ -145,6 +156,11 @@ impl Orchard {
             return self.interrupt_there(owner, &view, write).await;
         }
         let tap = tap(owner, &write.request_id);
+        let has_words = write.text.is_some();
+        let steered = steers(write.steer, write.interrupt, write.working, has_words)?;
+        if steered {
+            self.can_steer(tap, &view.phase, write.generation).await?;
+        }
         let asks = asks::asked(write.asks.as_ref());
         let mut reads = None;
         // An agent at work gets the message whatever its tool says now. Nothing starts.
@@ -186,7 +202,11 @@ impl Orchard {
             reads: reads.as_ref(),
         };
         let wrote = (self.store).write_in_thread(tap, thread, text, shown, finds, order);
-        if let Did::Now(Some(handed)) = did(wrote.await?).map_err(about_a_thread)? {
+        let wrote = did(wrote.await?).map_err(about_a_thread)?;
+        if let (true, Did::Now(None)) = (steered, &wrote) {
+            self.tell_agent(tap, &view.phase, write.generation);
+        }
+        if let Did::Now(Some(handed)) = wrote {
             fault::point("thread started");
             self.launch(handed.worker, account.id, write.signed_in);
         }
@@ -599,6 +619,7 @@ fn a_tap_is_asked_for_only_when_it_can_start_something() {
             models: None,
             agent: None,
             interrupt: None,
+            steer: None,
             edits_to: None,
         },
         reads: None,

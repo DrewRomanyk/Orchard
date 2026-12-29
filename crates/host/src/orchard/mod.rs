@@ -61,6 +61,7 @@ mod rooms;
 mod runs;
 mod sending;
 mod show;
+mod steering;
 mod threads;
 mod through;
 mod tool_logs;
