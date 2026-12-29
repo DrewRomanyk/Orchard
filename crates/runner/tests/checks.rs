@@ -1,3 +1,4 @@
+// Guards room, data: a check gets away from nothing and leaves nothing, also after a crash
 //! One check as the Host runs it: in folders of its own, on a leash, in the sandbox, through
 //! run-checks. Real processes that try to get away.
 #![cfg_attr(on_a_mac_too, doc = "Its sandbox and its leash are others")]
@@ -219,6 +220,32 @@ fn a_command_that_ignores_being_asked_is_ended_from_inside() {
         .status()
         .unwrap();
     assert_eq!(child.wait().unwrap().code(), Some(143));
+}
+
+/// Whoever finds one removes it, so what only looks like one is no try.
+#[test]
+fn only_what_was_made_for_a_check_is_left_of_one() {
+    let bench = Bench::new();
+    let attempt = Attempt::make(&bench.root).unwrap();
+    let is = attempt.copy().parent().unwrap().to_owned();
+    let name = is.file_name().unwrap().to_str().unwrap();
+    let (time, rest) = name.split_once('-').unwrap();
+    for other in [
+        "by-hand",
+        "2024-05-01",
+        &format!("{time}-notes"),
+        &format!("{time}-1"),
+        &format!("{time}-1-"),
+        &format!("{time}-1-2-3"),
+        &format!("0{time}-1-2"),
+        &format!("{}-{rest}", time.replace(|c: char| c.is_ascii_digit(), "x")),
+        &format!(".{name}.12-0.new"),
+    ] {
+        fs::create_dir(bench.root.join(other)).unwrap();
+    }
+    fs::write(bench.root.join(format!("{time}-1-2")), "A file").unwrap();
+    symlink(&is, bench.root.join(format!("{time}-1-3"))).unwrap();
+    assert_eq!(Attempt::left(&bench.root).unwrap(), [attempt]);
 }
 
 #[test]

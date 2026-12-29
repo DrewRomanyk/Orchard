@@ -1,3 +1,4 @@
+// Guards rights, tap, data: who answers which question, what one tap answers, and that each counts once
 //! A run asks several questions at once and ends. Each is answered for itself, by the owner or by the
 //! Lead, and the phase goes on once, when none of them is open. Each case runs over real connections to
 //! one SQLite file. The Host, the workers and the Lead are stand-ins.
@@ -495,6 +496,7 @@ async fn a_new_design_closes_what_is_open_and_keeps_what_was_answered() -> Resul
         outdates: &[],
         left_out: None,
         starts: None,
+        optional: &[],
         rollouts: &[],
     };
     // Every question that this closes was on screen.

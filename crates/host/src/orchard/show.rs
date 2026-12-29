@@ -15,6 +15,7 @@ use orchard_core::{
     handoff::Blocked,
     identity::ICONS,
     initiative::Standing,
+    limit::Step as After,
     pace,
     phase::{Blocker, Status},
     point::{Point as Reached, Reading, Stage},
@@ -25,11 +26,11 @@ use orchard_core::{
     wait::{Step, accepted},
 };
 use orchard_packs as packs;
-use orchard_store as store;
+use orchard_store::{self as store, NextAfterLimit};
 
 use super::{
-    Reply, asks, attached::quoted, brief, checks::Now, merges::StartsWithout, newer, rollouts,
-    runs::OutOfSight, upstream::Asked,
+    Reply, asks, attached::quoted, brief, checks::Now, limits, merges::StartsWithout, newer,
+    optional, rollouts, runs::OutOfSight, upstream::Asked,
 };
 use crate::{
     desk::{HandedThread, TalkLine},
@@ -41,6 +42,8 @@ use crate::{
 pub struct Around {
     /// The name of each account, by ID.
     pub accounts: BTreeMap<String, String>,
+    /// The accounts that are at a limit now, by ID, with when it is over in Unix seconds, if a tool said that.
+    pub limited: BTreeMap<String, Option<i64>>,
     /// The commit that new work in the project starts from, or why there is none. Empty if nobody
     /// asked, or it takes long.
     pub head: Option<Reply<String>>,
@@ -301,12 +304,14 @@ fn out_of_sight<'a>(
 
 fn task_plan(task: &store::TaskSummary) -> TaskPlan {
     let plan = &task.plan;
+    let steps = task.steps();
     let waits = plan.waits.iter().map(|one| {
         let (step, phase) = match one.wait.step {
             Step::Designing => (StepKind::Designing, None),
-            Step::Phase(position) => {
-                let phase = &task.phases[position as usize - 1];
-                (StepKind::Phase, Some(phase.name.clone()))
+            // Also one that is off, or the next change of the waits would lose it.
+            Step::Phase(number) => {
+                let name = steps[number as usize - 1];
+                (StepKind::Phase, Some(name.into()))
             }
             Step::Merging => (StepKind::Merging, None),
         };
@@ -700,6 +705,8 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             last: rest.last.clone(),
         }),
         review: view.review.as_ref().map(super::reviews::shown),
+        optional: optional::of_task(view, snapshot.as_ref().ok()),
+        off_steps: optional::off(design),
     }
 }
 
@@ -952,6 +959,10 @@ fn phase(
             },
             stuck: around.stuck(&line.id).filter(|_| one.ended.is_none()),
         }),
+        after_limit: (line.after_limit.as_ref())
+            .map(|one| limits::after(one, around.stuck(&line.id))),
+        asks_at: waits_to_ask(&view.summary, line, around).map(|at| moment(at * 1000)),
+        limit_is_over: limit_is_over(&view.summary, line, around).then_some(true),
         tries: tries(line),
         run: runs.next(),
         history: runs.collect(),
@@ -1125,6 +1136,8 @@ pub fn run(run: &store::RunView) -> Run {
             store::Ending::Failed => Ending::Failed,
             store::Ending::Lost => Ending::Lost,
         }),
+        at_limit: (run.ending == Some(store::Ending::Failed) && run.limited_until.is_some())
+            .then_some(true),
         detail: some(&run.detail),
         publication: run.publication,
         revision: run.revision,
@@ -1782,13 +1795,13 @@ pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
     }
 }
 
-/// `starts` and `goes_on` have the reason of each one that cannot start at once. `tasks` are all of the
-/// project.
+/// `starts` and `goes_on` have the reason of each one that cannot start at once, and `goes_on` says of
+/// each whether it ended at a limit. `tasks` are all of the project.
 pub fn pausing(
     pause: &store::PauseView,
     running: Vec<store::AtWork>,
     starts: Vec<(store::ToStart, Option<String>)>,
-    goes_on: Vec<(store::ToContinue, Option<String>)>,
+    goes_on: Vec<(store::ToContinue, bool, Option<String>)>,
     tasks: &[store::TaskLine],
 ) -> Pausing {
     let title = |id: &str| title_of(tasks, id);
@@ -1807,14 +1820,17 @@ pub fn pausing(
         at: moment(one.at),
         detail,
     });
-    let goes_on = goes_on.into_iter().map(|(one, detail)| GoesOnThen {
-        title: title(&one.task),
-        task_id: one.task,
-        name: name(&one.phase),
-        phase_id: one.phase,
-        account_id: one.account,
-        detail,
-    });
+    let goes_on = goes_on
+        .into_iter()
+        .map(|(one, after_limit, detail)| GoesOnThen {
+            title: title(&one.task),
+            task_id: one.task,
+            name: name(&one.phase),
+            phase_id: one.phase,
+            account_id: one.account,
+            after_limit: after_limit.then_some(true),
+            detail,
+        });
     Pausing {
         newest: pause.number,
         running: at_work(running, tasks, &[]),
@@ -1902,33 +1918,40 @@ fn suggested(accept: &packs::Accept) -> Option<SuggestedAccept> {
     })
 }
 
+pub fn workflow_step(step: &packs::Step) -> WorkflowPhase {
+    WorkflowPhase {
+        name: step.name.clone(),
+        purpose: step.purpose.clone(),
+        proof: step.proof.clone(),
+        read_only: step.read_only,
+        skills: step.skills.clone(),
+        part_of: step.phase.clone(),
+        shares_agent: step.shares_agent().then_some(true),
+        review: step.review,
+        optional: (step.optional.is_some() || step.phase_optional.is_some()).then_some(true),
+        accept: step.accept.as_ref().and_then(suggested),
+    }
+}
+
 pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
     let skills = pack.skills.iter().map(|skill| Skill {
         name: skill.name.clone(),
         description: skill.description.clone(),
     });
-    let workflows = pack.workflows.iter().map(|workflow| Workflow {
-        id: workflow.id.clone(),
-        name: workflow.name.clone(),
-        version: workflow.version.clone(),
-        description: workflow.description.clone(),
-        fingerprint: brief::kept(pack, &workflow.id, own)
-            .expect("the pack has its own workflows")
-            .fingerprint,
-        design_template: workflow.design_template.clone(),
-        phases: (workflow.steps.iter())
-            .map(|phase| WorkflowPhase {
-                name: phase.name.clone(),
-                purpose: phase.purpose.clone(),
-                proof: phase.proof.clone(),
-                read_only: phase.read_only,
-                skills: phase.skills.clone(),
-                part_of: phase.phase.clone(),
-                shares_agent: phase.shares_agent().then_some(true),
-                review: phase.review,
-                accept: phase.accept.as_ref().and_then(suggested),
-            })
-            .collect(),
+    let workflows = pack.workflows.iter().map(|workflow| {
+        let phases: Vec<_> = workflow.steps.iter().map(workflow_step).collect();
+        Workflow {
+            id: workflow.id.clone(),
+            name: workflow.name.clone(),
+            version: workflow.version.clone(),
+            description: workflow.description.clone(),
+            fingerprint: brief::kept(pack, &workflow.id, own)
+                .expect("the pack has its own workflows")
+                .fingerprint,
+            design_template: workflow.design_template.clone(),
+            optional: optional::of(&optional::parts(workflow), &phases, &[], &[]),
+            phases,
+        }
     });
     Pack {
         from,
@@ -1952,9 +1975,10 @@ pub fn blocked(why: Blocked) -> &'static str {
         Blocked::EditsNotKept => "Orchard is still keeping the last worker's unfinished edits.",
         Blocked::OtherPhaseRuns => {
             "The agent of another phase of this task may still be working, so nothing starts here \
-             before that is settled. The log of that phase says why. If nobody can prove that it \
-             has ended, you can accept that once for its account, on the Agents and plans page. \
-             If its start broke off, look there for what to do about that one run."
+             before that is settled. The log of that phase says why, unless you left the phase out \
+             since. If nobody can prove that it has ended, you can accept that once for its account, \
+             on the Agents and plans page. If its start broke off, look there for what to do about \
+             that one run."
         }
         Blocked::AskOwner => "This needs your tap.",
         Blocked::Paused => "The project is paused.",
@@ -1979,8 +2003,9 @@ pub fn slug(text: &str, most: usize) -> String {
 
 /// The two parts of a phase's branch. The task's ID comes first, because titles repeat.
 pub fn branch_parts(task: &store::TaskSummary, position: usize) -> (String, String) {
-    let names = task.phases.iter().map(|phase| &*phase.name);
-    let phase = phase_parts(names).swap_remove(position);
+    // Also those that are off, or a branch would have another name once the owner switches one on.
+    let number = task.phases[position].number as usize;
+    let phase = phase_parts(task.steps().into_iter()).swap_remove(number - 1);
     (task_part(&task.id, &task.title), phase)
 }
 
@@ -2716,17 +2741,91 @@ fn goes_no_more(why: Ended) -> String {
     )
 }
 
+fn goes_on_after_limit(task: &store::TaskSummary, phase: &str) -> bool {
+    let after = task.phases.iter().find(|one| one.id == phase);
+    let after = after.and_then(|one| one.after_limit.as_ref());
+    after.is_some_and(|one| matches!(one.next, NextAfterLimit::GoesOn(_)))
+}
+
+/// When the limit resets that this run ended at, in Unix seconds. `None` if no calendar has it.
+fn resets(run: &store::RunView) -> Option<i64> {
+    let at = (run.limited_until).filter(|_| run.ending == Some(store::Ending::Failed));
+    at.filter(|at| (1..=253_402_300_799).contains(at))
+}
+
+/// By default nothing asks the owner before the reset, because nothing can go on there until then. If
+/// they chose something else that cannot happen, they are asked at once. In Unix seconds.
+///
+/// Another run on the account can have reached a limit since then that takes longer.
+fn waits_to_ask(
+    task: &store::TaskSummary,
+    phase: &store::PhaseSummary,
+    around: &Around,
+) -> Option<i64> {
+    let is_default = |after: &store::AfterLimitView| {
+        matches!(after.next, NextAfterLimit::Asks(store::WhyAsks::Over(_)))
+    };
+    let rests = match phase.status {
+        Status::Stopped => true,
+        // Something came for the next worker, and that changes nothing about the limit.
+        Status::Continue => !is_about_to(task, &phase.id),
+        _ => false,
+    };
+    let asks = rests && phase.after_limit.as_ref().is_none_or(is_default);
+    let resets = phase.run.as_ref().and_then(|run| {
+        let longer = around.limited.get(&run.account).copied().flatten();
+        Some(resets(run)?.max(longer.unwrap_or(0)))
+    });
+    resets.filter(|at| asks && at * 1000 > super::runs::now())
+}
+
+/// What a phase waits for that goes on after a limit, or what the owner does there.
+fn after_limit(one: &store::AfterLimitView, held: bool, around: &Around) -> String {
+    let name = around.account(&one.account);
+    match (one.next, one.step) {
+        (NextAfterLimit::Asks(why), _) => limits::why_asks(why),
+        (NextAfterLimit::Taps, _) => {
+            format!("{name}, your backup, waits for your tap.")
+        }
+        (NextAfterLimit::GoesOn(_), _) if held => {
+            format!("It goes on by itself with {name}, once the project goes on.")
+        }
+        (NextAfterLimit::GoesOn(_), After::Reset) => {
+            format!("It goes on by itself when the limit of {name} resets.")
+        }
+        (NextAfterLimit::GoesOn(_), After::Lighter | After::Backup) => {
+            format!("It goes on by itself with {name}.")
+        }
+    }
+}
+
 /// Whether the owner said already that this phase starts or goes on by itself.
 fn is_about_to(task: &store::TaskSummary, phase: &Id) -> bool {
     let holds = |ended: Option<Ended>| ended.is_none();
     let mut phases = task.phases.iter();
     let goes_back = phases.any(|one| one.id == *phase && one.tries.is_due());
-    if goes_back {
+    if goes_back || goes_on_after_limit(task, phase) {
         return true;
     }
     goes_on(task, phase).is_some_and(|one| holds(one.ended))
         || (task.plan.starts.as_ref())
             .is_some_and(|one| holds(one.ended) && one.phases.contains(phase))
+}
+
+/// Whether the limit has reset that the last run ended at, and the owner is asked. A time that had passed
+/// when the run ended says nothing.
+fn limit_is_over(task: &store::TaskSummary, phase: &store::PhaseSummary, around: &Around) -> bool {
+    let rests = matches!(phase.status, Status::Stopped | Status::Continue);
+    let reset = phase.run.as_ref().and_then(|run| {
+        let ended = run.ended_at.as_ref()?;
+        if around.limited.contains_key(&run.account) {
+            return None;
+        }
+        resets(run).filter(|at| *ended < moment(at * 1000))
+    });
+    rests
+        && !is_about_to(task, &phase.id)
+        && reset.is_some_and(|at| at * 1000 <= super::runs::now())
 }
 
 fn phase_item(
@@ -2773,6 +2872,45 @@ fn phase_item(
             ..base
         });
     }
+    let after = phase.after_limit.as_ref();
+    if let Some(after) = after.filter(|_| goes_on_after_limit(task, &phase.id))
+        && around.stuck(&phase.id).is_none()
+    {
+        return Some(InboxItem {
+            section: Section::Waiting,
+            kind: InboxKind::Waiting,
+            detail: after_limit(after, task.plan.held, around),
+            at: run.and_then(|run| run.ended_at.clone()).unwrap_or(base.at),
+            ..base
+        });
+    }
+    if waits_to_ask(task, phase, around).is_some()
+        && let Some(run) = run
+    {
+        let name = around.account(&run.account);
+        return Some(InboxItem {
+            section: Section::Waiting,
+            kind: InboxKind::Waiting,
+            detail: format!("{name} is at its limit. Orchard asks you after the reset."),
+            at: run.ended_at.clone().unwrap_or(base.at),
+            ..base
+        });
+    }
+    let what = |after| after_limit(after, task.plan.held, around);
+    // What to do about a limit stands in what follows, and not in what the tool said about it.
+    let left = match run {
+        Some(run) if limit_is_over(task, phase, around) => format!(
+            "The limit of {} has reset. {}",
+            around.account(&run.account),
+            after.map_or("Continue when you want.".into(), what)
+        ),
+        Some(run) if after.is_some() => format!(
+            "{} is at its limit. {}",
+            around.account(&run.account),
+            after.map(what).unwrap_or_default()
+        ),
+        _ => left,
+    };
     let asks = next_try(phase).filter(|(is, _)| *is == TryStep::Owner);
     let asks = asks.map(|(_, says)| says);
     let can = matches!(

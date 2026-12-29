@@ -1,3 +1,4 @@
+// Guards tap, data: a row of a menu takes no tap that was meant for another one, and no answer reads as not sent
 import { audit, choices, dock, doing, expect, more, test } from "./orchard.ts";
 import type { Locator, Page } from "@playwright/test";
 
@@ -69,6 +70,7 @@ test("a tap beside a menu only closes it, also where the page has a button right
 test("the keys alone find and take a row, and Enter takes none before that", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   const menu = await choices(page, WAIT);
+  await expect(menu.getByRole("option").first()).toBeVisible();
   await menu.getByRole("combobox").focus();
   // It can still be held down from the menu that led here.
   await page.keyboard.press("Enter");
@@ -93,16 +95,59 @@ test("the keys alone find and take a row, and Enter takes none before that", asy
 test("a key that is held down, and the second tap of a double tap, choose nothing", async ({ page, orchard }) => {
   await orchard.open("tasks/t-logs");
   const menu = await choices(page, WAIT);
+  // What an arrow key does before the list is there has a test of its own.
+  await expect(menu.getByRole("option").first()).toBeVisible();
   await menu.getByRole("combobox").focus();
   await page.keyboard.press("ArrowDown");
   await expect(menu.locator("[data-highlighted]")).toHaveCount(1);
-  // Only the repeats of a key that went down before this opened.
-  await menu.getByRole("combobox").evaluate((field) => { for (let i = 0; i < 3; i++) field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", repeat: true, bubbles: true, cancelable: true })); });
+  // Only the repeats of a key that went down before this opened. In an empty field a space takes the row as Enter does.
+  await menu.getByRole("combobox").evaluate((field) => { for (const key of ["Enter", " ", "Enter", " "]) field.dispatchEvent(new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true })); });
   await row(menu, new RegExp(LATE)).evaluate((one) => { one.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 })); });
   await page.waitForTimeout(100);
   await expect(menu).toBeVisible();
   expect(orchard.sent()).toEqual([]);
 });
+
+for (const [what, press] of [["an arrow key", (page: Page) => page.keyboard.press("ArrowDown")], ["words", (page: Page) => page.keyboard.type("late saves")]] as const) {
+  test(`${what} from before the list came: its first row is marked, and Enter takes that only once one could read it`, async ({ page, orchard }) => {
+    await orchard.open("tasks/t-logs");
+    let come = () => {};
+    const held = new Promise<void>((done) => (come = done));
+    const { mock } = orchard;
+    const { handle } = mock;
+    mock.handle = async (req, res) => {
+      if (req.url === "/api/tasks/t-logs/waits") await held;
+      return handle.call(mock, req, res);
+    };
+    const menu = await choices(page, WAIT);
+    await expect(menu).toContainText("Loading the other tasks…");
+    await menu.getByRole("combobox").focus();
+    await press(page);
+    // Enter in the very moment in which a row is marked, however fast the computer is.
+    const early = await menu.evaluateHandle((box) => ({
+      marked: new Promise<string>((done) => {
+        const look = new MutationObserver(() => {
+          const row = box.querySelector("[data-highlighted]");
+          if (!row) return;
+          look.disconnect();
+          box.querySelector("[role=combobox]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+          done(row.textContent!);
+        });
+        look.observe(box, { subtree: true, childList: true, attributes: true });
+      }),
+    }));
+    come();
+    expect(await early.evaluate(({ marked }) => marked)).toBe(await menu.getByRole("option").first().textContent());
+    await expect(menu).toContainText("The list had just moved, so nothing was sent.");
+    await expect(menu.locator("[data-highlighted]")).toHaveCount(1);
+    expect(orchard.sent()).toEqual([]);
+    // Only the time itself lets Enter through.
+    await page.waitForTimeout(600);
+    await page.keyboard.press("Enter");
+    await expect(menu).toHaveCount(0);
+    expect(orchard.sent()).toHaveLength(1);
+  });
+}
 
 test("what would close a circle says why it cannot be chosen", async ({ page, orchard }) => {
   const { mock } = orchard;
@@ -228,13 +273,24 @@ test("a new initiative is made beside the task and takes it at once", async ({ p
   await form.getByLabel("What is it about?").fill("Logs that people read, so that nobody scrolls for an error.");
   await expect(name).toHaveValue("Logs");
   for (const label of ["Reached when", "Wanted by"]) await expect(form.getByLabel(label)).toHaveCount(0);
+  await form.getByText("More, if you like").click();
+  await form.getByLabel("Reached when").fill("A month without a question.");
+  await form.getByRole("button", { name: "Wanted by: No day" }).click();
+  const calendar = page.getByRole("dialog", { name: "Wanted by" });
+  await calendar.getByRole("button", { name: "The next month" }).click();
+  await calendar.locator("[data-day]", { hasText: /^15$/ }).click();
+  await expect(calendar).toHaveCount(0);
   await audit(page);
+  orchard.mock.slow = 500;
   await form.getByRole("button", { name: "Create initiative" }).click();
+  for (const one of [name, form.getByLabel("What is it about?"), form.getByLabel("Reached when")]) await expect(one).toBeDisabled();
   await expect(form).toHaveCount(0);
+  orchard.mock.slow = 0;
   if (phone()) await page.getByRole("link", { name: "About this task" }).click();
   await expect((phone() ? page : page.getByRole("navigation", { name: "Where you are" })).getByRole("link", { name: "Logs", exact: true })).toBeVisible();
   const { initiativeId } = orchard.mock.task("t-logs");
   expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-orchard/initiatives", "/api/tasks/t-logs/initiative"]);
+  expect(orchard.sent()[0]!.body).toMatchObject({ name: "Logs", reachedWhen: "A month without a question.", wantedBy: expect.stringMatching(/^\d{4}-\d\d-15$/) });
   expect(orchard.sent()[1]!.body).toMatchObject({ initiativeId });
 });
 
@@ -341,7 +397,11 @@ for (const [open, name, path] of [[WAIT, new RegExp(LATE), "waits"], ["Put it in
     await orchard.open("tasks/t-logs");
     const menu = await choices(page, open);
     await row(menu, name).click();
-    await expect(page.getByText(/it is not known whether this happened/)).toBeVisible();
+    // It failed once and nobody knows why. So a failure says whether the tap or the words were lost, and what stood on the page instead.
+    const said = async () => (await page.locator("[role=status], [role=alert]").allInnerTexts()).filter(Boolean).join(" | ");
+    await expect.poll(async () => (orchard.sent().length === 1 ? "sent once" : `sent ${orchard.sent().length} times. The page says: ${await said()}`)).toBe("sent once");
+    await expect.poll(async () => (await page.getByText(/it is not known whether this happened/).isVisible() ? "not known" : `The page says: ${await said()}`)).toBe("not known");
+    expect(orchard.sent()).toHaveLength(1);
     // What the owner chose is there, so there is nothing left to choose.
     await expect(menu).toHaveCount(0);
     await expect(page.getByText("Nothing was sent.")).toHaveCount(0);

@@ -784,8 +784,7 @@ mod tests {
             let gh = "#!/bin/sh\ncd \"${0%/*}\"\necho \"$*\" >> asked\n\
                       n=$(wc -l < asked | tr -d ' ')\n[ -e \"answer-$n\" ] || n=last\n\
                       cat \"answer-$n\"\n";
-            fs::write(at("gh"), gh).unwrap();
-            fs::set_permissions(at("gh"), fs::Permissions::from_mode(0o755)).unwrap();
+            crate::written_program::write_program(&at("gh"), gh);
             let mut there = Self {
                 copy: Project::open(&at("copy")).unwrap(),
                 gh: SignIn {

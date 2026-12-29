@@ -1,3 +1,4 @@
+// Guards rights, tap, data: who may start in a thread, a thread that becomes a task, and that a late word takes no newer reminder away
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -83,6 +84,49 @@ test("a snoozed thread is snoozed on every device, and an answer brings it back 
   await expect(talk.getByText("One line is enough.")).toBeVisible();
   await expect(nav.getByRole("list", { name: "Your turn" }).getByRole("link", { name: /^Why is the export slow\?/ })).toBeVisible();
   await expect(snoozed).toHaveCount(0);
+});
+
+test("what a page says late takes away no reminder of a snooze that came after it", async ({ page, orchard, context }) => {
+  // The first page has shown the answer, and its word about that takes long to arrive.
+  let arrives = () => {};
+  const held = new Promise<void>((go) => { arrives = go; });
+  // It can say before that the question is on screen, and says nothing else until that one has ended.
+  await page.route("**/api/threads/*/seen", async (route) => { if (route.request().postDataJSON().newest === 2) await held; await route.continue(); });
+  await orchard.open("threads/new");
+  await page.getByLabel("What do you want to think over?").fill("Why is the export slow?");
+  await withStandIn(page);
+  const says = page.waitForRequest((one) => one.url().endsWith("/seen") && one.postDataJSON().newest === 2);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("log").getByText("The cache is missing.")).toBeVisible();
+  await expect(page.getByRole("log").getByText(/^Working/)).toHaveCount(0);
+  const late = (await says).response();
+  const thread = page.url().split("#")[1]!;
+  await page.goto(`${orchard.url}#/settings`);
+
+  // Meanwhile the owner snoozes it on another one. The shortest time is hours, so this one is played.
+  const other = await context.newPage();
+  await other.route("**/api/threads/*/away", (route) => route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), until: Date.now() + 1500 }) }));
+  await other.goto(await orchard.link());
+  await other.goto(`${orchard.url}#${thread}`);
+  await expect(other.getByRole("log").getByText("The cache is missing.")).toBeVisible();
+  await other.waitForTimeout(1100);
+  await other.getByRole("button", { name: "Snooze", exact: true }).click();
+  await other.getByRole("dialog", { name: "Snooze" }).getByRole("button", { name: /^Tomorrow morning/ }).click();
+  await expect(other.getByRole("status").getByText(/^Snoozed\. It comes back at/)).toBeVisible();
+  await other.goto(`${orchard.url}#/settings`);
+  const row = (await sidebar(other)).getByRole("link", { name: /^Why is the export slow\?/ });
+  await expect(row).toHaveAccessibleName(/back from a snooze/, { timeout: 15_000 });
+
+  arrives();
+  expect((await late)?.status()).toBe(200);
+  await other.reload();
+  await sidebar(other);
+  await expect(row).toHaveAccessibleName(/back from a snooze/);
+  // Whoever looks at it now has seen that too.
+  await row.click();
+  await expect(other.getByRole("log").getByText("The cache is missing.")).toBeVisible();
+  await sidebar(other);
+  await expect(row).not.toHaveAccessibleName(/back from a snooze/);
 });
 
 test("a thread reads the last commit of a folder, and each answer says which one", async ({ page, orchard }) => {

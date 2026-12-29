@@ -6,6 +6,8 @@ import { readFileSync } from "node:fs";
 const KINDS = [
   ["build", /^(Rust: build .+|Web: build the page)$/],
   ["rust", /^Rust: (the tests|the Mac's part|the nearest tests and the guards|new and changed tests, \d+ times)$/],
+  // On a computer of its own, because only this one gets a systemd that runs for the tests.
+  ["service", /^Rust: Orchard as a service$/],
   ["host", /^Browser: test:host\b/],
   ["pages", /^Browser: test:(browser|panel)\b/],
   ["lint", /^(Format|Rust: lint\b.*|Rust: in the documentation|Rust: what reads the page)$/],
@@ -51,3 +53,5 @@ export const WEIGHTS = JSON.parse(readFileSync(new URL("weights.json", import.me
 /** What a test of Rust takes that is not among the long ones. */
 export const SHORT = 2;
 export const secondsOfRust = name => WEIGHTS.tests[name] ?? SHORT;
+/** What a step that is not Rust takes. The repeats of new tests are weighed like the tests themselves, because nobody knows more of them. */
+export const secondsOfStep = name => WEIGHTS.steps[name.replace(/, \d+ times$/, "")] ?? 0;
