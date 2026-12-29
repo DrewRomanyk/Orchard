@@ -14,6 +14,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::Path,
+    process::Stdio,
     sync::{Arc, Mutex},
     thread,
 };
@@ -730,10 +731,20 @@ struct Guard(String);
 
 impl Guard {
     fn signal(&self, signal: &str) {
-        let sent = std::process::Command::new("/bin/kill")
-            .args([signal, &self.0])
-            .status();
-        assert!(sent.unwrap().success());
+        assert!(self.told(signal));
+    }
+
+    fn told(&self, signal: &str) -> bool {
+        let mut kill = std::process::Command::new("/bin/kill");
+        let sent = kill.args([signal, &self.0]).stderr(Stdio::null()).status();
+        sent.unwrap().success()
+    }
+}
+
+/// A test that fails would leave it held for ever, and its command with it.
+impl Drop for Guard {
+    fn drop(&mut self) {
+        self.told("-CONT");
     }
 }
 

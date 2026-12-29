@@ -573,10 +573,17 @@ impl Orchard {
     /// What it says when it does not start.
     pub fn refuses(place: &Place, variables: &[(&str, &str)]) -> String {
         let program = own(env!("CARGO_BIN_EXE_orchard"));
-        let ended = Self::command(&program, place, variables)
-            .stderr(Stdio::piped())
-            .output()
-            .unwrap();
+        let mut command = Self::command(&program, place, variables);
+        let mut started = command.stderr(Stdio::piped()).spawn().unwrap();
+        let deadline = Instant::now() + PATIENCE;
+        while started.try_wait().unwrap().is_none() {
+            if Instant::now() >= deadline {
+                let _ = started.kill();
+                panic!("it goes on: {:?}", started.wait_with_output().unwrap());
+            }
+            sleep(Duration::from_millis(20));
+        }
+        let ended = started.wait_with_output().unwrap();
         assert_eq!(ended.status.code(), Some(1), "{ended:?}");
         String::from_utf8(ended.stderr).unwrap()
     }
