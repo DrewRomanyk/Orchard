@@ -1,14 +1,14 @@
 [
  {
-  "file": "crates/store/src/holds.rs",
-  "line": 385,
-  "old": " AND NOT EXISTS (SELECT 1 FROM foreign_one)",
-  "new": ""
+  "file": "crates/store/src/schema.sql",
+  "line": 3356,
+  "old": "lower('https://' || s.host || '/' || s.repository || '/pull/' || coalesce(s.number, s.onto))));",
+  "new": "NULL));"
  },
  {
-  "file": "crates/store/src/holds.rs",
-  "line": 386,
-  "old": " AND NOT EXISTS (SELECT 1 FROM foreign_one)",
-  "new": ""
+  "file": "crates/store/src/drafted.rs",
+  "line": 25,
+  "old": "EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space=a.space AND c.artifact=a.id)",
+  "new": "1"
  }
 ]
