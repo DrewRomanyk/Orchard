@@ -214,6 +214,23 @@ mise exec -- node scripts/lane.mjs --branch <name> --commit "$(git rev-parse HEA
 - **What the check leaves running** is named in its output and stopped. That changes no result.
 - **Not enforced, because it would need rights:** who starts something in another way can still use the lane's processors. T3 Code's agents then get what the lane leaves there, but a program from outside of your systemd shares them evenly. Nobody divides memory or the disk.
 
+### Try single tests at GitHub
+
+If the places of your own computer are taken, [`try.mjs`](../../scripts/try.mjs) plays single tests on one of GitHub's. Push the commit first, to a branch without a pull request or to a draft, which starts no check. Then start one of these in the background, go on with something else and read its few lines once it ended:
+
+```sh
+mise exec -- node scripts/try.mjs journeys/answer-once.rs
+mise exec -- node scripts/try.mjs "journeys/one-tap.rs it_works" --times 5
+mise exec -- node scripts/try.mjs web/tests/browser/ask.spec.ts --project phone --times 5
+mise exec -- node scripts/try.mjs "scripts/merge.test.mjs nothing merges that is a draft"
+```
+
+- **It is no check.** It writes nothing at the commit, and no merge counts it. Whatever it says, the change still needs its quick check.
+- Nobody has to ask GitHub how far it is. The script waits, and ends with 0 if nothing failed, 1 if something did, 2 if the order was wrong and 3 without a result. It names the failed tests and keeps the whole log in `~/.cache/orchard/tries`.
+- A test in Rust has to build first, each time from nothing. On 2026-12-28 a program of ten journeys took 4.1 minutes, of which 2 for the tools, 1.8 to build and 20 seconds to play. A file of the page five times took 1.2 minutes, and all tests of `merge.mjs` 1.8. None waited for a computer.
+- At most four run at once for everybody. None begins while the running checks may want all of GitHub's computers, and the youngest one ends if a job of a check has to wait. It then starts again by itself.
+- What differs on a Mac, and what needs more than 4 processors, still needs your own computers.
+
 ### GitHub starts the checks
 
 Do not start a check to hand off, and do not wait for one in a shell. Push, then watch the pull request, in T3 Code with `watch_pull_request`, and end your turn.

@@ -1,0 +1,298 @@
+// Tries single tests of a commit on one of GitHub's own computers, where it needs no place on yours. IT IS NO CHECK, whatever it says:
+// it writes nothing at the commit, and only the label `check` can let a change merge.
+//
+//   node scripts/try.mjs journeys/answer-once.rs                          a program of tests in Rust, by its first file
+//   node scripts/try.mjs "journeys/one-tap.rs it_works" --times 5         one test in it, or with module::* all of a module
+//   node scripts/try.mjs web/tests/browser/ask.spec.ts --project phone    a file of the page's tests, or in web/tests/host against a real Host
+//   node scripts/try.mjs "scripts/merge.test.mjs nothing merges that"     the tests of a script, here those with these words in their name
+//
+// Several of one kind stand one after the other. --times plays each up to 20 times. --commit takes another commit than the last one here.
+// The commit has to be at GitHub, and what nobody committed is not in it. A push to a branch without a pull request starts no check.
+//
+// Start it in the background and go on. It waits for a place, starts the try, waits for its end and then says in a few lines what failed.
+// It ends with 0 if nothing failed, 1 if something did, 2 if it was asked for something wrong and 3 without a result. At most four run at
+// once for everybody, and none begins or goes on where a check needs the computer. docs/decisions/005-join.md has the reasons.
+import { execFileSync, spawn } from "node:child_process";
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { outside } from "./lane.mjs";
+import { TRUNK } from "./trunk.mjs";
+import { count, failedTests, last, whyFailed } from "./what-ran.mjs";
+
+const NO_CHECK = "This is no check and counts for no merge.";
+class Refused extends Error {}
+const refuse = (why) => { throw new Refused(why); };
+
+/** What may be tried: the kinds, with how a file of each looks, and the names of the tests in it. */
+const KINDS = {
+  rust: [/^(journeys\/[\w-]+|crates\/[\w-]+\/(src|tests)(\/[\w-]+)+)\.rs$/, /^\w+(::\w+)*(::\*)?$/],
+  page: [/^web\/tests\/browser\/[\w-]+\.spec\.ts$/],
+  host: [/^web\/tests\/host\/[\w-]+\.spec\.ts$/],
+  script: [/^scripts\/(github\/)?[\w-]+\.test\.mjs$/],
+};
+/** The words of a name in a page's or a script's test. Nothing that a shell or a log could take for an order. */
+const WORDS = /^[\p{L}\p{N}][\p{L}\p{N} _,.:;'’()›#=/+%?!-]{0,199}$/u;
+const PROJECTS = ["desktop", "phone"], MOST_FILES = 20, MOST_TIMES = 20;
+
+/** Reads what somebody asks for, on their own computer and once more where it runs, because anybody who may write can send anything there. */
+export function readWhat({ tests, times = 1, project, ...others }) {
+  if (Object.keys(others).length > 0 || !Array.isArray(tests) || tests.length < 1 || tests.length > MOST_FILES) refuse(`Name 1 to ${MOST_FILES} files or tests.`);
+  if (!Number.isInteger(times) || times < 1 || times > MOST_TIMES) refuse(`--times is a number from 1 to ${MOST_TIMES}.`);
+  const all = tests.map((one) => {
+    if (typeof one !== "string") refuse("A test is a text.");
+    const [, file, name] = /^(\S+)(?: (.+))?$/.exec(one) ?? [], kind = Object.keys(KINDS).find(kind => KINDS[kind][0].test(file ?? ""));
+    if (!kind) refuse(`${JSON.stringify(one)} is no file of tests that can be tried. The top of scripts/try.mjs shows which can.`);
+    if (name !== undefined && !(KINDS[kind][1] ?? WORDS).test(name)) refuse(`${JSON.stringify(name)} is no name of a test that can be sent. For a page or a script a few plain words of it are enough.`);
+    return { kind, file, name };
+  });
+  const [{ kind }] = all;
+  if (all.some(one => one.kind !== kind)) refuse("One try has only tests of one kind: Rust, pages, pages against a real Host, or scripts.");
+  if (project !== undefined && (!PROJECTS.includes(project) || !["page", "host"].includes(kind))) refuse(`--project is ${PROJECTS.join(" or ")}, and only for tests of a page.`);
+  return { kind, tests: all, times, project };
+}
+
+const inPattern = (text) => text.replaceAll(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+/** The commands of a try, each as a list, because no shell may read any of it. `packages` is what Cargo says of the workspace. */
+export function commandsOf({ kind, tests, times, project }, packages = []) {
+  const files = [...new Set(tests.map(one => one.file))], names = tests.map(one => one.name).filter(Boolean), node = process.execPath;
+  // A file that stands there without a name is meant whole.
+  const isPart = tests.every(one => one.name);
+  if (kind === "script") return { install: [], build: [], play: Array(times).fill([node, "--test", ...(isPart ? names.map(name => `--test-name-pattern=${inPattern(name)}`) : []), ...files]) };
+  if (kind === "rust") {
+    const which = files.map((file) => {
+      const found = packages.flatMap(({ name, targets }) => targets.map(target => ({ crate: name, ...target }))).find(one => one.src_path.endsWith(`/${file}`) && ["lib", "bin", "test"].includes(one.kind[0]));
+      return found ?? refuse(`Cargo has no program of tests that begins with ${file}. For a module name the first file and the module, such as "crates/core/src/lib.rs wait::*".`);
+    });
+    const chosen = [...new Set(which.flatMap(one => ["-p " + one.crate, { lib: "--lib", bin: "--bin " + one.name, test: "--test " + one.name }[one.kind[0]]]))].flatMap(one => one.split(" "));
+    return { install: [], build: [["cargo", "test", "--no-run", "--locked", ...chosen, "--all-features"]],
+      play: [[node, "scripts/rust-tests.mjs", "--limit", "600", "--times", String(times), ...tests.flatMap(one => ["--only", one.name ? `${one.file} ${one.name}` : one.file]), "--", ...chosen, "--all-features"]] };
+  }
+  return { install: [["pnpm", "--dir", "web", "install", "--frozen-lockfile"]], build: kind === "host" ? [["cargo", "build", "--locked", "-p", "orchard-host", "--bins", "--examples"]] : [],
+    play: [["pnpm", "--dir", "web", kind === "host" ? "test:host" : "test:browser", ...files.map(file => file.slice("web/".length)), ...(isPart ? [`--grep=${names.map(inPattern).join("|")}`] : []), ...(project ? [`--project=${project}`] : []), `--repeat-each=${times}`, "--reporter=list"]] };
+}
+
+const TRIED = "TRIED ";
+/** On GitHub's computer: plays it and says in its last line how that ended. */
+async function play() {
+  const what = readWhat(JSON.parse(process.env.WHAT)), env = { ...outside(process.env), ORCHARD_HOST_IS_BUILT: "1" };
+  // No test may have the job's token, nor words such as CI, which change what tools do.
+  delete env.WHAT; delete env.COMMIT;
+  const packages = what.kind === "rust" ? JSON.parse(execFileSync("cargo", ["metadata", "--format-version=1", "--locked", "--no-deps"], { encoding: "utf8", env, maxBuffer: 1 << 28 })).packages : [];
+  const stages = Object.entries(commandsOf(what, packages)), took = {};
+  // What a test says could look like an order to the runner. Until it hears this word, it takes none.
+  const word = crypto.randomUUID();
+  console.log(`::stop-commands::${word}`);
+  let ended = { is: "tried" };
+  for (const [stage, commands] of stages) {
+    const from = performance.now(), said = [];
+    let code = 0;
+    for (const [command, ...args] of commands) {
+      console.log(`\n== ${[command, ...args].join(" ")}`);
+      code = await new Promise((done) => {
+        const child = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+        for (const [out, to] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) out.on("data", (part) => { said.push(part); to.write(part); });
+        child.on("error", error => done(error.message));
+        child.on("close", (code, signal) => done(code ?? signal));
+      }) || code;
+      if (stage !== "play" && code !== 0) break;
+    }
+    took[stage] = Math.round((performance.now() - from) / 1000);
+    const text = Buffer.concat(said).toString();
+    if (stage === "play") {
+      const { passed, failed, skipped } = count(text), names = [...new Set(failedTests(text))], notTried = [...new Set(text.match(/^Not tried: .+$/gm))];
+      ended = { is: "tried", passed, failed, skipped, code, tests: names.slice(0, 20), more: Math.max(0, names.length - 20), notTried: notTried.slice(0, 5), why: code === 0 ? "" : whyFailed(text).text.slice(0, 2500) };
+    } else if (code !== 0) {
+      ended = { is: stage, why: whyFailed(text).text.slice(0, 2500) };
+      break;
+    }
+  }
+  console.log(`\n::${word}::\n${TRIED}${JSON.stringify({ ...ended, took })}`);
+}
+
+/** What a log of GitHub says of how a try ended, by its last such line. */
+export const endOf = (log) => {
+  const line = [...log.matchAll(/^(?:\S+Z )?TRIED (\{.*\})\r?$/gm)].at(-1);
+  return line && JSON.parse(line[1]);
+};
+const sayTime = seconds => seconds < 100 ? `${Math.round(seconds)} s` : `${(seconds / 60).toFixed(1)} min`;
+/** The few lines that somebody reads, and what the script ends with. None of them may sound like a check that passed. */
+export function sayEnd(end, commit) {
+  const at = `at ${commit.slice(0, 7)} on a computer of GitHub`;
+  if (!end) return { code: 3, text: `NO RESULT ${at}.` };
+  if (end.is === "install") return { code: 3, text: `NO RESULT ${at}: the packages of the page did not arrive.\n${end.why}` };
+  if (end.is === "build") return { code: 1, text: `DOES NOT BUILD ${at}.\n${end.why}` };
+  const { passed, failed, skipped, code, tests, more, notTried, why } = end, all = passed + failed;
+  const left = notTried.length > 0 ? `\n${notTried.join("\n")}` : "";
+  if (failed > 0 || code !== 0) return { code: 1, text: `FAILED ${at}: ${failed} of ${all}${tests.length > 0 ? `\n${tests.map(one => `  ${one}`).join("\n")}${more > 0 ? `\n  and ${more} more` : ""}` : `, and it ended with ${code}`}${left}\n\n${why}` };
+  if (all === 0) return { code: 3, text: `NO RESULT ${at}: no test ran${skipped > 0 ? `, and ${skipped} were skipped` : ". Is the name right?"}${left}` };
+  return { code: 0, text: `Nothing failed ${at}: ${all} tried${skipped > 0 ? `, ${skipped} skipped` : ""}. ${NO_CHECK}${left}` };
+}
+
+// The first is GitHub's number for everybody, the second how many a check had at once at most on 2026-12-28.
+export const PLACES = 20, OF_A_CHECK = 11, MOST = 4;
+const isOf = name => run => run.path === `.github/workflows/${name}.yml` && run.status !== "completed";
+/** How many computers a check may still want. Which parts come after its build shows only once they are there. */
+export function wants(jobs) {
+  const parts = jobs.filter(one => !["Plan", "Build", "Result"].includes(one.name)), build = jobs.find(one => one.name === "Build");
+  const isKnown = parts.some(one => /^(rust|host)/.test(one.name)) || !build && parts.length > 0;
+  return isKnown ? jobs.filter(one => one.status !== "completed").length : OF_A_CHECK;
+}
+const placeOf = run => /in place ([1-4])$/.exec(run.display_title)?.[1];
+/** Which place a new try may take, or why there is none. `checks` has the jobs of each check that runs. */
+export function freePlace(runs, checks) {
+  const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), place = ["1", "2", "3", "4"].find(one => !taken.includes(one));
+  if (tries.length >= MOST || !place) return { why: `all ${MOST} places for tries are taken` };
+  const need = checks.reduce((sum, jobs) => sum + wants(jobs), 0);
+  return need + tries.length < PLACES ? { place } : { why: `${checks.length} checks may want ${need} of GitHub's ${PLACES} computers` };
+}
+/** Whether this try has to make room: a job of a check waits, and no younger try is there to go first. */
+export function makesRoom(id, runs, checks, now = Date.now()) {
+  const youngest = runs.filter(isOf("try")).toSorted((a, b) => b.id - a.id)[0];
+  return youngest?.id === id && checks.flat().some(job => job.status === "queued" && now - Date.parse(job.created_at) > 20_000);
+}
+
+const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard/tries");
+const ask = (command, args) => execFileSync(command, args, { cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
+/** GitHub does not always answer, and one bad answer in 20 minutes must not lose a try. */
+async function api(...args) {
+  for (let left = 4; ; left--) {
+    try {
+      const text = ask("gh", ["api", ...args]);
+      return text.trim() === "" ? undefined : JSON.parse(text);
+    } catch (error) {
+      if (left === 0 || /HTTP 4(0[0134]|22)/.test(error.stderr ?? "")) throw error;
+      await pause(10_000);
+    }
+  }
+}
+const A = "repos/{owner}/{repo}/actions";
+const EVERY = 30_000;
+async function look(isRunning) {
+  const { workflow_runs: runs } = await api(`${A}/runs?per_page=100&exclude_pull_requests=true`), its = runs.filter(isOf("github"));
+  // One check alone leaves room for all tries, so only a second one needs a look at its jobs.
+  const checks = isRunning && its.length < 2 ? [] : await Promise.all(its.map(async run => (await api(`${A}/runs/${run.id}/jobs?per_page=100`)).jobs));
+  return { runs, checks };
+}
+
+/** Only one of a computer asks GitHub for a place, because all of them share the same number of questions in an hour. */
+async function door() {
+  const file = join(cache, "door");
+  for (;;) {
+    try {
+      const at = openSync(file, "wx");
+      writeFileSync(at, String(process.pid));
+      closeSync(at);
+      return () => { if (readOr(file) === String(process.pid)) rmSync(file, { force: true }); };
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+    const pid = Number(readOr(file));
+    if (pid > 0 && !isAlive(pid)) rmSync(file, { force: true });
+    await pause(3000);
+  }
+}
+const readOr = (file) => {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+};
+function isAlive(pid) {
+  try {
+    return process.kill(pid, 0);
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+let started, leaves;
+const stop = id => api("--method", "POST", `${A}/runs/${id}/cancel`).catch(() => {});
+async function start(commit, what) {
+  leaves = await door();
+  try {
+    for (let told; ;) {
+      const { runs, checks } = await look(false), { place, why } = freePlace(runs, checks);
+      if (place) {
+        const { workflow_run_id: id } = await api("--method", "POST", `${A}/workflows/try.yml/dispatches`, "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`, "-f", `inputs[what]=${JSON.stringify(what)}`, "-f", `inputs[place]=${place}`);
+        started = id;
+        // Whoever looks next has to see it.
+        while (!(await api(`${A}/runs?per_page=100&exclude_pull_requests=true`)).workflow_runs.some(run => run.id === id)) await pause(2000);
+        return id;
+      }
+      if (why !== told) console.log(`Waits: ${told = why}.`);
+      await pause(EVERY);
+    }
+  } finally {
+    leaves();
+  }
+}
+
+/** Waits for its end. `undefined` if it made room for a check, or another one took its place before it began, which GitHub calls cancelled. */
+async function wait(id) {
+  for (;;) {
+    await pause(EVERY);
+    const { runs, checks } = await look(true), mine = runs.find(run => run.id === id) ?? await api(`${A}/runs/${id}`);
+    if (mine.status === "completed" && mine.conclusion === "cancelled" && !(await api(`${A}/runs/${id}/jobs`)).jobs.some(job => job.steps?.length > 0)) return started = undefined;
+    if (mine.status === "completed") return mine;
+    if (!makesRoom(id, runs, checks)) continue;
+    await stop(id);
+    started = undefined;
+    return undefined;
+  }
+}
+
+async function main() {
+  const { values: flags, positionals: tests } = parseArgs({ allowPositionals: true, options: { play: { type: "boolean" }, times: { type: "string" }, project: { type: "string" }, commit: { type: "string" } } });
+  if (flags.play) return play();
+  const what = { tests, ...(flags.times !== undefined && { times: Number(flags.times) }), ...(flags.project !== undefined && { project: flags.project }) }, { tests: its } = readWhat(what);
+  const commit = ask("git", ["rev-parse", "--verify", `${flags.commit ?? "HEAD"}^{commit}`]).trim(), began = Date.now();
+  for (const { file } of its) {
+    try {
+      ask("git", ["cat-file", "-e", `${commit}:${file}`]);
+    } catch {
+      refuse(`${file} is not in ${commit.slice(0, 7)}.`);
+    }
+  }
+  await api(`repos/{owner}/{repo}/git/commits/${commit}`, "--silent").catch(() => refuse(`GitHub does not have ${commit.slice(0, 7)}. Push it first. A branch without a pull request gets no check by that.`));
+  const open = ask("git", ["status", "--porcelain"]).trim();
+  if (open && !flags.commit) console.log("What nobody committed here is not in it.");
+  mkdirSync(cache, { recursive: true });
+  for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, async () => {
+    leaves?.();
+    if (started) await stop(started);
+    process.exit(3);
+  });
+
+  let run;
+  for (let left = 3; !run; left--) {
+    if (left === 0) return end(3, "NO RESULT: three times something else needed the computer.");
+    const id = await start(commit, what);
+    console.log(`Tries ${commit.slice(0, 7)}: https://github.com/${(await api(`${A}/runs/${id}`)).repository.full_name}/actions/runs/${id}`);
+    run = await wait(id);
+    if (!run) console.log("It lost its place, most likely to a check, and waits for one again.");
+  }
+  const { jobs: [job] } = await api(`${A}/runs/${run.id}/jobs`), log = ask("gh", ["api", `${A}/jobs/${job.id}/logs`]), file = join(cache, `${run.id}.log`);
+  writeFileSync(file, log);
+  const { code, text } = sayEnd(endOf(log), commit), seconds = (one, other) => (Date.parse(other) - Date.parse(one)) / 1000;
+  const wrong = code === 3 && job.conclusion !== "success" ? `\n${job.steps.find(step => !["success", "skipped"].includes(step.conclusion))?.name ?? "It"} ended with "${job.conclusion}".\n${last(log.replaceAll(/^\S+Z /gm, ""), 10)}` : "";
+  const took = Object.entries(endOf(log)?.took ?? {}).filter(([, one]) => one > 0).map(([name, one]) => `${name} ${sayTime(one)}`);
+  end(code, `${text}${wrong}\n\nIn ${sayTime((Date.now() - began) / 1000)}, of which waiting ${sayTime(seconds(new Date(began), job.started_at))}, tools ${sayTime(job.steps.filter(step => step.name !== "Try").reduce((sum, step) => sum + (seconds(step.started_at, step.completed_at) || 0), 0))}${took.map(one => `, ${one}`).join("")}. All of it: ${file}`);
+}
+function end(code, text) {
+  console.log(text);
+  process.exitCode = code;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  try {
+    await main();
+  } catch (error) {
+    if (!(error instanceof Refused) && !error.code?.startsWith?.("ERR_PARSE_ARGS")) throw error;
+    end(2, error.message);
+  }
+}

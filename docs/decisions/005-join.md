@@ -279,6 +279,18 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 - **Whoever may write here can still write any status,** with a changed workflow or without one. That was so before, and a strict review reads each change of a workflow.
 - **The price:** the same tests on smaller computers, and 20 jobs at once for all pull requests together. The first three public checks had up to 11 at once and waited for each other, the last job up to 158 s (2026-12-28). So the parts of Rust, of the pages and of the tests with a real Host are at most 10 for one check. The short jobs beside them, such as the lint, can still make two checks wait a little, and more than two wait again.
 
+## A try at GitHub is no check
+
+**A builder can play single tests on a computer of GitHub, and nothing that decides a merge knows of it.** The lead asked for this on 2026-12-28, when about 25 jobs of builders waited for six places while GitHub had free ones between two checks. [`try.mjs`](../../scripts/try.mjs) starts it and [`try.yml`](../../.github/workflows/try.yml) runs it.
+
+- **No word of it sounds like a pass.** It writes no status and no comment. GitHub gives its job a mark at the commit of `main` that the workflow came from, and nobody can prevent that. So the job is called "Try, which is no check", and its mark is green whenever the try came to an end, also if a test failed. Otherwise a builder's red test would stand at `main`.
+- **Only the scripts of `main` read what somebody asks for.** The branch gives the tests and nothing else. The order may name files of tests, plain names, how often and which project. The script looks at it before it sends it, and once more where it runs, because whoever may write here can send something else. No shell reads any of it.
+- **It has the least rights:** it may read what is public, and GitHub lets only somebody start it who may write. No test gets its token.
+- **A check goes first.** All jobs share GitHub's 20 computers. A check took up to 11 at once, and two together 22, so they already made each other wait (measured on 2026-12-28). A try begins only if every running check can still have all that it may want. If a second check comes later and one of its jobs waits, the youngest try stops itself and starts again afterwards. The four places are groups of GitHub, so there are never more, whatever a script believes.
+- **One script of each computer asks for a place, and the others wait behind it,** because all agents share one number of questions to GitHub in an hour.
+- **Nothing is kept from one try for the next.** With the crates of others at hand a build took 80 seconds and not 129 (2026-12-28), so of a try of four minutes that saves less than one. A try runs beside `main` at GitHub, and whatever it keeps there `main` can read. So a branch's code could put something into a store of `main`.
+- **The price:** each try gets its tools and builds from nothing, and it says nothing about a Mac or a computer with many processors.
+
 ## Left open
 
 - Checks have no network. On a Mac a test that opens a port needs [the owner's choice for that check](011-changing-checks.md#this-computers-own-network). A project's checks should be separate commands, so that one that cannot run here hides no other.
