@@ -20,8 +20,19 @@ use crate::{folder, request, said, soon};
 
 /// Far less than any program here sleeps, and far more than a call needs.
 const SOON: Duration = Duration::from_secs(20);
-/// What the fake runner says while another call owns the run.
-const BUSY: &str = "Another call for this run is still at work.";
+/// The fake runner, which pauses between two looks until the file `goes-on` is beside its product.
+const PAUSES: &str = r#"
+import os, runner, time
+from pathlib import Path
+
+class Pauses(runner.Runner):
+    def pause(self):
+        while not (product / "goes-on").exists():
+            time.sleep(0.02)
+
+product = Path(os.environ["FAKE_PRODUCT"])
+runner.serve(Pauses(runner.Product(product, mortal=True)))
+"#;
 
 fn private(folder: &Path) -> PathBuf {
     let made = fs::DirBuilder::new().mode(0o700).create(folder);
@@ -53,16 +64,27 @@ impl Fake {
     }
 
     fn connect(place: &Path) -> Strict<Bridge> {
+        Strict::new(Self::bridge(place))
+    }
+
+    fn bridge(place: &Path) -> Bridge {
         let fake = folder().join("fake").canonicalize().unwrap();
         let script = fake.join("runner.py");
         let product = place.join("product").to_str().unwrap().to_owned();
-        Strict::new(Bridge {
+        Bridge {
             command: vec!["python3".into(), "-B".into(), script.into()],
             folder: fake,
             env: vec![("PATH".into(), path()), ("FAKE_PRODUCT".into(), product)],
             data: place.join("data").canonicalize().unwrap(),
             mark: None,
-        })
+        }
+    }
+
+    /// The same runner, as [`PAUSES`] says.
+    fn pausing(&self) -> Strict<Bridge> {
+        let mut bridge = Self::bridge(self.place.path());
+        bridge.command = vec!["python3".into(), "-B".into(), "-c".into(), PAUSES.into()];
+        Strict::new(bridge)
     }
 
     fn ready(&self, agent: &str) -> Prepare {
@@ -141,26 +163,36 @@ fn a_stop_does_not_wait_behind_a_look() {
     let Ok(Looked::Seen(seen)) = runner.look(&look(&run, None, 0), &soon()) else {
         panic!("Nothing was seen");
     };
-    // Without news a look waits. Many of them, so that the stop surely meets one.
-    let looks = Limit::new(Duration::from_secs(60));
-    thread::scope(|scope| {
+    // One look that waits as long as the stop is asked. If it held the run meanwhile, the stop would
+    // meet it for sure, and else nobody holds it, however busy this computer is.
+    let (product, pausing) = (fake.place.path().join("product"), fake.pausing());
+    assert!(!product.join("waits").exists(), "A look waited already");
+    let (left, last) = thread::scope(|scope| {
         let waits = scope.spawn(|| {
             let ask = look(&run, Some(seen.next.clone()), 1000);
             loop {
-                match runner.look(&ask, &looks) {
-                    Ok(Looked::Seen(seen)) if !matches!(seen.state, State::Over { .. }) => {}
-                    // The stop owns the run while it works, and its disk can be slow. That says
-                    // nothing about the agent, so this asks again, as the Host does.
-                    Ok(Looked::Unseen { why }) if &*why == BUSY => {}
-                    other => return other,
+                let told = pausing.look(&ask, &soon());
+                // One whose second was over before it could wait says nothing here.
+                if product.join("waits").exists() || told.is_err() {
+                    return told;
                 }
             }
         });
-        thread::sleep(Duration::from_millis(300));
-        assert_eq!(runner.stop(&run, &soon()), Ok(Left::Nothing));
-        let last = waits.join().unwrap();
-        assert!(matches!(last, Ok(Looked::Seen(_))), "{last:?}");
+        while !product.join("waits").exists() && !waits.is_finished() {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let left = runner.stop(&run, &soon());
+        let is_waiting = !waits.is_finished();
+        fs::write(product.join("goes-on"), "").unwrap();
+        assert!(is_waiting, "The look was over before the stop");
+        (left, waits.join().unwrap())
     });
+    assert_eq!(left, Ok(Left::Nothing));
+    // And it hears that the run is over.
+    assert!(
+        matches!(&last, Ok(Looked::Seen(seen)) if matches!(seen.state, State::Over { .. })),
+        "{last:?}"
+    );
 }
 
 /// A runner that is a few lines of shell, in a folder of its own.

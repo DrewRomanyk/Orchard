@@ -75,7 +75,11 @@ class Runner:
             if now != first or now["is"] != "seen" or now["lines"] or time.monotonic() >= end:
                 return now
             self.product.waits.touch()
-            time.sleep(0.02)
+            self.pause()
+
+    def pause(self):
+        """Between two looks. A test can make it longer."""
+        time.sleep(0.02)
 
     @contextmanager
     def alone(self, ask):
