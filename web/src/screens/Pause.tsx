@@ -152,7 +152,7 @@ function IsPaused({ project, paused, tasks }: { project: Project; paused: Paused
 }
 
 /** What the owner approved says when. What goes on because of its news needed no approval. */
-type Then = Pausing["goesOn"][number] & { at?: string };
+type Then = Omit<Pausing["goesOn"][number], "generation"> & { at?: string };
 
 /** An account in a sentence. A tap that lets something start there says that it uses the owner's Claude plan. */
 function On({ accounts, id }: { accounts: Account[] | undefined; id: string }) {
@@ -210,7 +210,7 @@ export const newStarts = {
   // One that cannot start any more, or not yet, takes nothing from what the owner read. The other way round it does.
   starts: (was: Waits["starts"], now: Waits["starts"]) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.approval === next.approval && (seen.detail === undefined || next.detail !== undefined)))
     ? "what starts then" : undefined),
-  goesOn: (was: Waits["goesOn"], now: Waits["goesOn"]) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.accountId === next.accountId && (seen.detail === undefined || next.detail !== undefined))) ? "what goes on then" : undefined),
+  goesOn: (was: Waits["goesOn"], now: Waits["goesOn"]) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.generation === next.generation && seen.accountId === next.accountId && (seen.detail === undefined || next.detail !== undefined))) ? "what goes on then" : undefined),
 };
 
 /** What a tap lets start, above its button. */

@@ -319,7 +319,11 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     let on = json!({ "pause": paused["paused"]["number"], "starts": [] });
     host.tap(&format!("{project}/go-on"), &on);
     let mut read = unread;
-    read["goesOn"] = json!([allows["goesOn"][0]["phaseId"]]);
+    let agent = &allows["goesOn"][0];
+    // Another agent of the same phase than the one that waits.
+    read["goesOn"] = json!([{ "phaseId": agent["phaseId"], "generation": 2 }]);
+    assert_eq!(host.refused(spends, &read).0, 409);
+    read["goesOn"][0]["generation"] = agent["generation"].clone();
     host.tap(spends, &read);
     let paused = host.tap(&format!("{project}/pause"), &json!({ "newest": 1 }));
     assert_eq!(then()["goesOn"][0]["name"], "Implement", "{}", then());

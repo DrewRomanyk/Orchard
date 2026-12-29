@@ -707,10 +707,10 @@ pub(crate) async fn others_ask(
     tx: &mut SqliteConnection,
     space: &str,
     account: &str,
-    named: &BTreeSet<&str>,
+    named: &BTreeSet<(&str, i64)>,
 ) -> Result<()> {
-    let came: Vec<(String, String)> = sqlx::query_as(
-        "SELECT p.task, w.phase
+    let came: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT p.task, w.phase, w.generation
         FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
         JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
         WHERE w.space=? AND w.by_news=1 AND r.account=? AND p.task IS NOT NULL
@@ -721,8 +721,8 @@ pub(crate) async fn others_ask(
     .bind(account)
     .fetch_all(&mut *tx)
     .await?;
-    for (task, phase) in &came {
-        if !named.contains(&**phase) {
+    for (task, phase, generation) in &came {
+        if !named.contains(&(&**phase, *generation)) {
             ends_waits(tx, space, task, Some(phase), ALLOWED).await?;
         }
     }

@@ -49,7 +49,7 @@ function AllowIt({ account }: { account: Account }) {
       {(allowing) => (
         <div className="grid gap-2">
           <ThatStarts {...allowing} />
-          {allowing.later && <p>From then on, agents on this account that wait for something go on by themselves when it comes.</p>}
+          {allowing.later && <p>From then on, agents on this account that wait for something go on by themselves once it has come.</p>}
           <Budget account={account} budget="no_limit" allowing={allowing}>Allow without a limit{atOnce(allowing) > 0 && ` and start ${count(atOnce(allowing), "agent")}`}</Budget>
         </div>
       )}
@@ -74,7 +74,7 @@ function Budget({ account, budget, allowing = NOTHING, children }: { account: Ac
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", {
       budget, was: was.budget, ...(was.now.length > 0 && { starts: was.now.map(({ phaseId, approval }) => ({ phaseId, approval })) }),
-      ...(was.goesOn.length > 0 && { goesOn: was.goesOn.map(({ phaseId }) => phaseId) }),
+      ...(was.goesOn.length > 0 && { goesOn: was.goesOn.map(({ phaseId, generation }) => ({ phaseId, generation })) }),
     }, {
       say: budget === "no_limit" ? "No limit chosen" : "Automatic starts turned off", focus: `account-${was.id}`,
     })}>{children}</Act>

@@ -1773,6 +1773,8 @@ export type GoesOnThen = {
   title: string,
   phaseId: string,
   name: string,
+  /** The run whose agent goes on. A newer one of the same phase is another agent. */
+  generation: number,
   accountId: string,
   /** True for one that ended at a limit. The others waited for news of something outside. */
   afterLimit?: boolean,
@@ -4675,8 +4677,8 @@ export type SetBudget = {
   was: Budget,
   /** `Allowing.starts` on screen. Absent, nothing may start with it. */
   starts?: Array<SeenStart>,
-  /** `phaseId` of each of `Allowing.goesOn` on screen. Absent, nothing may go on with it. */
-  goesOn?: Array<string>,
+  /** `Allowing.goesOn` on screen. Absent, nothing may go on with it. */
+  goesOn?: Array<SeenWorker>,
 };
 
 export type SetFavorite = {
@@ -6158,7 +6160,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SetAccepts: { phases: "AcceptBy", was: "SeenSetting" },
   SetAgent: { agent: "Agent", was: "Agent" },
   SetAtLimit: { then: "ThenAtLimit" },
-  SetBudget: { budget: "BudgetChoice", was: "Budget", starts: "SeenStart" },
+  SetBudget: { budget: "BudgetChoice", was: "Budget", starts: "SeenStart", goesOn: "SeenWorker" },
   SetHowToTry: { howToTry: "HowToTry", was: "HowToTry" },
   SetIdentity: { identity: "ProjectIdentity", was: "ProjectIdentity" },
   SetLead: { was: "LeadShown", asks: "Asks" },

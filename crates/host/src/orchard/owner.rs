@@ -2790,7 +2790,8 @@ impl OwnerDesk for Orchard {
         let starts: Vec<_> = starts.map(|one| (one.phase_id, one.approval)).collect();
         let done = match budget {
             Spending::NoLimit => {
-                let goes_on = set.goes_on.unwrap_or_default();
+                let goes_on = set.goes_on.unwrap_or_default().into_iter();
+                let goes_on: Vec<_> = goes_on.map(|one| (one.phase_id, one.generation)).collect();
                 let allows = Allows {
                     starts: &starts,
                     goes_on: &goes_on,

@@ -49,8 +49,19 @@ impl Waits {
         position: usize,
         event: &'static str,
     ) -> Result<Self> {
-        let store = &desk.store;
         let run = done(desk.start(&task, position).await?).worker;
+        Self::with(desk, task, run, 0, event).await
+    }
+
+    /// `after` is the newest save of its phase.
+    async fn with(
+        desk: &Desk,
+        task: String,
+        run: Worker,
+        after: i64,
+        event: &'static str,
+    ) -> Result<Self> {
+        let store = &desk.store;
         let letter = outside::followed(store, "home", &run.phase, &Letter::default()).await?;
         let on = [WaitsFor {
             artifact: letter.artifact.clone(),
@@ -58,7 +69,7 @@ impl Waits {
             events: vec![event.into()],
         }];
         let saving = Saving {
-            after: 0,
+            after,
             files: "base",
             note: "",
             handled: &[],
@@ -752,10 +763,11 @@ async fn allowing_an_account_lets_only_the_named_agents_go_on() -> Result<()> {
     host_looks(store).await?;
     let there = async || store.news_waits("home", Some(&elsewhere.task)).await;
     let before = there().await?;
-    let old = [one.phase.clone()];
-    let both = [one.phase.clone(), two.phase.clone()];
-    let made_up = [&both[..], std::slice::from_ref(&later.phase)].concat();
-    let allow = async |request, goes_on: &[String]| {
+    let agent = |waits: &Waits| (waits.phase.clone(), waits.run.generation);
+    let old = [agent(&one)];
+    let both = [agent(&one), agent(&two)];
+    let made_up = [&both[..], &[agent(&later)]].concat();
+    let allow = async |request, goes_on: &[(String, i64)]| {
         let allows = Allows {
             starts: &[],
             goes_on,
@@ -777,7 +789,7 @@ async fn allowing_an_account_lets_only_the_named_agents_go_on() -> Result<()> {
     let goes_on = async || -> Result<BTreeSet<_>> {
         let all = store.to_continue("home").await?.into_iter();
         let here = all.filter(|one| one.account == "codex");
-        Ok(here.map(|one| one.phase).collect())
+        Ok(here.map(|one| (one.phase, one.generation)).collect())
     };
     assert_eq!(goes_on().await?, BTreeSet::from(both));
     // The news of this one comes after the tap. The page says of an account whether that starts an agent.
@@ -786,5 +798,79 @@ async fn allowing_an_account_lets_only_the_named_agents_go_on() -> Result<()> {
     assert_eq!(goes_on().await?.len(), 3);
     let on_a_claude_plan = store.continues_when_allowed("home", "claude").await?;
     assert_eq!(on_a_claude_plan, None, "no news starts an agent there");
+    Ok(())
+}
+
+/// The page names an agent, and not a phase. Since it was read, the owner approved another brief and started a new
+/// agent, whose news came as well.
+#[tokio::test]
+async fn allowing_an_account_lets_no_newer_agent_of_a_named_phase_go_on() -> Result<()> {
+    let desk = free().await?;
+    let store = &desk.store;
+    done(
+        store
+            .set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit)
+            .await?,
+    );
+    let first = Waits::begin(&desk, desk.ready("A").await?, 0).await?;
+    first.news_comes(store).await?;
+    host_looks(store).await?;
+    let read = store.continues_when_allowed("home", "codex").await?;
+    let read = read.unwrap().into_iter();
+    let read: Vec<_> = read.map(|one| (one.phase, one.generation)).collect();
+
+    done(store.revise(tap(), &first.task, "Another", 1).await?);
+    let another = Approve {
+        revision: 2,
+        newest: 2,
+        publication: 1,
+        plan: desk.plan(&first.task).await?.version,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        starts: None,
+        optional: &[],
+        rollouts: &[],
+    };
+    done(store.approve(tap(), &first.task, another).await?);
+    let run = done(desk.start_with(&first.task, 0, 2).await?).worker;
+    let newer = Waits::with(&desk, first.task.clone(), run, 1, "signed").await?;
+    assert_eq!(newer.phase, first.phase);
+    newer.news_comes(store).await?;
+    host_looks(store).await?;
+
+    let allows = Allows {
+        starts: &[],
+        goes_on: &read,
+    };
+    let tapped = store.allow(tap(), "codex", Budget::NotSet, allows).await?;
+    assert_eq!(tapped, Tapped::Refused(Refusal::Outdated));
+    assert_eq!(
+        store.to_continue("home").await?.len(),
+        1,
+        "it still waits for that tap"
+    );
+    Ok(())
+}
+
+/// Its news is there, but its wait is not over, so it still waits. The page says of all such agents that they go on.
+#[tokio::test]
+async fn allowing_an_account_lets_an_agent_go_on_whose_wait_is_nearly_over() -> Result<()> {
+    let desk = free().await?;
+    let store = &desk.store;
+    done(
+        store
+            .set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit)
+            .await?,
+    );
+    let waits = Waits::begin(&desk, desk.ready("A").await?, 0).await?;
+    waits.news_comes(store).await?;
+    let read = store.continues_when_allowed("home", "codex").await?;
+    assert_eq!(read, Some(vec![]), "the account says it, and no list");
+    let allows = Allows::default();
+    done(store.allow(tap(), "codex", Budget::NotSet, allows).await?);
+    host_looks(store).await?;
+    assert_eq!(store.to_continue("home").await?.len(), 1);
     Ok(())
 }
