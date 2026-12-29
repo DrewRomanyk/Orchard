@@ -11,7 +11,7 @@ import { arrive, isUnheard, staysThere } from "./focus.ts";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock, useSettings } from "./settings.ts";
 import { useNothingShown, type Shown } from "./shown.ts";
-import { beganOn, UNCLEAR, useMoved, type Miss } from "./moved.ts";
+import { beganOn, refused, UNCLEAR, useMoved, type Miss } from "./moved.ts";
 import { FRAME } from "./trouble.ts";
 import { VoiceContext, useHost, useSent, useStatus, type Change, type Words } from "./use.ts";
 import { nameWindow } from "./window.ts";
@@ -89,7 +89,8 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
         if (disabled || !facts || event.detail > 1) return;
         const why = misses(event.currentTarget, event.detail === 0 ? "key" : "finger", means());
         miss(why);
-        if (!why) onAct(facts);
+        if (why) refused();
+        else onAct(facts);
       }}
     >
       {name}

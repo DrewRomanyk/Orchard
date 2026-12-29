@@ -29,12 +29,15 @@ const button = { y: 100, scrolled: 0, says: "Accept", inBar: false, dataset: {} 
 let replace = () => {};
 /** One is drawn where nothing went. */
 let alone = () => {};
+/** The place of something that is 80 by 30. */
+const at = (x: number, y: number, width = 80) => ({ x, y, width, height: 30, left: x, right: x + width, top: y, bottom: y + 30 });
 const element = {
+  isConnected: true,
   dataset: button.dataset,
   get textContent() { return button.says; },
   closest: () => (button.inBar ? {} : null),
-  contains: (on: unknown) => on === under,
-  getBoundingClientRect: () => ({ x: 0, y: button.y, width: 80, left: 0, right: 80, top: button.y, bottom: button.y + 30 }),
+  contains(this: object, on: unknown) { return on === this || on === under && under !== box; },
+  getBoundingClientRect: () => at(0, button.y),
   parentElement: { scrollLeft: 0, get scrollTop() { return button.scrolled; }, parentElement: null },
 };
 
@@ -46,17 +49,33 @@ class Box {
   takes: boolean;
   constructor(takes = false) { this.takes = takes; }
   closest() { return this.takes ? this : null; }
+  contains() { return false; }
 }
 const box = new Box();
 /** A row beside it, which is no answer by itself. */
-const other = { ...element, contains: () => false, textContent: "More", getBoundingClientRect: () => ({ x: 0, y: 130, width: 80, left: 0, right: 80, top: 130, bottom: 160 }) };
+const other = { ...element, contains(this: object, on: unknown) { return on === this; }, textContent: "More", getBoundingClientRect: () => at(0, 130) };
 /** What is there by the end, where the finger went down. */
 let under: object | null = null;
+const finger = { x: 0, y: 0 };
+/** What takes a tap on this page, and what lies over one of them. */
+let taking: object[] = [element, other];
+const covers = new Map<object, object>();
+const topAt = (x: number, y: number) => {
+  if (x === finger.x && y === finger.y) return under;
+  const it = (taking as (typeof element)[]).find((one) => {
+    const { left, right, top, bottom } = one.getBoundingClientRect();
+    // Its corners are round.
+    if ((x - left < 3 || right - x < 3) && (y - top < 3 || bottom - y < 3)) return false;
+    return x >= left && x <= right && y >= top && y <= bottom;
+  });
+  return it ? covers.get(it) ?? it : box;
+};
 
 let vite: ViteDevServer;
 /** For a button that is no answer by itself. */
 let isOn: () => boolean;
 let missOf: typeof import("../../src/ui/moved.ts")["missOf"];
+let refused: typeof import("../../src/ui/moved.ts")["refused"];
 type Moved = ReturnType<typeof import("../../src/ui/moved.ts")["useMoved"]>;
 let meant: Moved & { isMeant: (...it: Parameters<Moved["misses"]>) => boolean };
 /** Something goes down on the button, or on something else, and what it does then. */
@@ -95,9 +114,9 @@ before(async () => {
     addEventListener: (kind: string, hears: () => void) => (listeners[kind] ??= []).push(hears),
     requestAnimationFrame: (draws: () => void) => ((page.drawn = draws), 1),
     cancelAnimationFrame: () => {},
-    Node: class {},
+    Node: Box,
     Element: Box,
-    document: { elementFromPoint: () => under, querySelectorAll: () => [element, other] },
+    document: { elementFromPoint: topAt, querySelectorAll: () => taking },
   });
   vite = await pageLoader({
     name: "stand-ins",
@@ -107,7 +126,7 @@ before(async () => {
   });
   const { useMoved, followPresses, beganOn, ...rest } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
   followPresses(host);
-  ({ missOf } = rest);
+  ({ missOf, refused } = rest);
   isOn = () => beganOn(element as unknown as HTMLElement);
   const one = useMoved({ current: element as unknown as HTMLElement });
   meant = { ...one, isMeant: (...it) => !one.misses(...it) };
@@ -489,49 +508,126 @@ test("a button that is no answer by itself takes a tap that began on it, a key a
   assert.equal(isOn(), false, "it began on something else");
 });
 
+/** A finger goes down beside the button, something happens, and the browser gives the tap to the button. It answers why that did not count. */
+let means = "accept";
+const tapsBeside = (meanwhile = () => {}, on: object = box, y = 95, x = 40) => {
+  [under, means] = [on, "accept"];
+  Object.assign(finger, { x, y });
+  fires("pointerdown", { target: on, pointerId: 90, clientX: x, clientY: y });
+  meanwhile();
+  fires("pointerup", { pointerId: 90 });
+  fires("click", { detail: 1, pointerId: 90 });
+  const why = meant.misses(element as unknown as HTMLElement, "finger", means);
+  button.y = 100;
+  button.says = "Accept";
+  delete button.dataset.moved;
+  taking = [element, other];
+  covers.clear();
+  return why;
+};
+/** Something else that takes a tap. */
+const another = (x: number, y: number, width = 80) => ({ ...other, contains(this: object, on: unknown) { return on === this; }, textContent: "No", getBoundingClientRect: () => at(x, y, width) });
+
 test("a tap right beside the button counts, if nothing there takes a tap itself and nothing changed", (t) => {
   still(t);
-  let means = "accept";
   meant.stands(element as unknown as HTMLElement, () => means);
-  /** A finger goes down there, something happens, and the browser gives the tap to the button. */
-  const tap = (meanwhile = () => {}, on: object = box, y = 95) => {
-    [under, means] = [on, "accept"];
-    fires("pointerdown", { target: on, pointerId: 90, clientX: 40, clientY: y });
-    meanwhile();
-    fires("pointerup", { pointerId: 90 });
-    fires("click", { detail: 1, pointerId: 90 });
-    const why = meant.misses(element as unknown as HTMLElement, "finger", means);
-    button.y = 100;
-    button.says = "Accept";
-    delete button.dataset.moved;
-    return why;
-  };
-  assert.equal(tap(), undefined);
-  assert.equal(tap(undefined, box, 84), undefined, "as far as a browser looks");
-  assert.equal(tap(undefined, box, 83), "changed", "whatever is farther came here only later");
-  assert.equal(tap(() => { button.y = 120; }), "changed", "it stood elsewhere");
-  assert.equal(tap(() => { button.says = "Merge"; }), "changed", "it said something else");
-  assert.equal(tap(() => { means = "another version"; }), "changed", "it did something else");
-  assert.equal(tap(() => { under = element; }), "changed", "something lay over it and went");
-  assert.equal(tap(undefined, new Box(true)), "unclear", "what takes a tap itself was meant itself");
-  assert.equal(tap(() => { under = null; }, new Box(true)), "changed", "also if that is gone");
+  assert.equal(tapsBeside(), undefined);
+  for (const [x, y, where] of [[40, 84, "above"], [96, 115, "to the right"], [-16, 115, "to the left"]] as const) assert.equal(tapsBeside(undefined, box, y, x), undefined, `as far as a browser looks, ${where}`);
+  for (const [x, y, where] of [[40, 83, "above"], [97, 115, "to the right"], [-17, 115, "to the left"]] as const) assert.equal(tapsBeside(undefined, box, y, x), "unclear", `farther than any browser looks, ${where}`);
+  const below = (y: number) => tapsBeside(() => {}, box, y);
+  other.getBoundingClientRect = () => at(0, 300);
+  assert.deepEqual([below(146), below(147)], [undefined, "unclear"], "below");
+  other.getBoundingClientRect = () => at(0, 130);
+  assert.equal(tapsBeside(() => { button.y = 120; }), "changed", "it stood elsewhere");
+  assert.equal(tapsBeside(() => { button.says = "Merge"; }), "changed", "it said something else");
+  assert.equal(tapsBeside(() => { means = "another version"; }), "changed", "it did something else");
+  assert.equal(tapsBeside(() => { under = element; }), "changed", "something lay over it and went");
+  assert.equal(tapsBeside(undefined, new Box(true)), "unclear", "what takes a tap itself was meant itself");
+  assert.equal(tapsBeside(() => { under = null; }, new Box(true)), "changed", "also if that is gone");
   button.dataset.moved = "";
-  assert.equal(tap(() => { delete button.dataset.moved; }), "changed", "the page had just moved it as the finger went down");
+  assert.equal(tapsBeside(() => { delete button.dataset.moved; }), "changed", "the page had just moved it as the finger went down");
   meant.stands(element as unknown as HTMLElement, () => undefined);
-  assert.equal(tap(() => { meant.stands(element as unknown as HTMLElement, () => means); }), "changed", "it did nothing then");
+  assert.equal(tapsBeside(() => { meant.stands(element as unknown as HTMLElement, () => means); }), "changed", "it did nothing then");
   fires("pointerup", { pointerId: 91 });
   fires("click", { detail: 1, pointerId: 91 });
   assert.equal(meant.misses(element as unknown as HTMLElement, "finger", means), "unclear", "nobody saw where that one went down");
-  under = new Node();
-  fires("pointerdown", { target: under, pointerId: 91 });
+  under = new Box(true);
+  Object.assign(finger, { x: 40, y: 115 });
+  fires("pointerdown", { target: under, pointerId: 91, clientX: 40, clientY: 115 });
   fires("pointerup", { pointerId: 91 });
   fires("click", { detail: 1, pointerId: 91 });
   assert.equal(meant.misses(element as unknown as HTMLElement, "finger", means), "unclear", "it went down on the button, but the button heard nothing of it");
 });
 
+test("a button that the reason for a refusal moved rests, and one that stayed does not", (t) => {
+  still(t);
+  meant.stands(element as unknown as HTMLElement, () => means);
+  refused();
+  button.y = 95;
+  page.drawn();
+  assert.equal(isMoved(), false);
+  refused();
+  button.y = 74;
+  page.drawn();
+  assert.equal(isMoved(), true);
+  t.mock.timers.tick(400);
+  // It moves once more, so it begins again.
+  refused();
+  button.y = 100;
+  page.drawn();
+  t.mock.timers.tick(499);
+  assert.equal(isMoved(), true);
+  t.mock.timers.tick(1);
+  assert.equal(isMoved(), false);
+});
+
+test("a tap between two that are about as near counts for none", (t) => {
+  still(t);
+  meant.stands(element as unknown as HTMLElement, () => means);
+  /** The button ends at 80, and this one begins there. */
+  const beside = (from: number, x: number, ready = (_one: object) => {}, y = 115) => {
+    const one = another(from, 100);
+    taking = [element, one];
+    ready(one);
+    return tapsBeside(undefined, box, y, x);
+  };
+  for (const x of [81, 83, 85]) assert.equal(beside(86, x), "unclear", `${x - 80} from the button and ${86 - x} from the other`);
+  assert.deepEqual([beside(89, 81), beside(90, 81)], ["unclear", undefined], "the other has to be so much farther");
+  assert.equal(beside(86, 83, undefined, 98), "unclear", "also between two round corners");
+  assert.equal(beside(86, 83, (one) => covers.set(one, new Box())), undefined, "nobody aims at one that is covered");
+  assert.equal(beside(86, 83, (one) => covers.set(one, { contains: () => true })), "unclear", "one that is off lets the finger through to what is around it");
+  assert.equal(beside(86, 83, (one) => Object.assign(one, { contains: () => true })), undefined, "what the button is in is no other one");
+});
+
+test("a tap beside the button does not count if anything around the finger came, went or moved", (t) => {
+  still(t);
+  meant.stands(element as unknown as HTMLElement, () => means);
+  const place = { x: 40, y: 60 };
+  const one = { ...another(0, 0), getBoundingClientRect: () => at(place.x, place.y) };
+  const lies = (before: object[], after: object[]) => {
+    taking = before;
+    return tapsBeside(() => { taking = after; });
+  };
+  assert.equal(lies([element, one], [element]), "changed", "it went");
+  assert.equal(lies([element], [element, one]), "changed", "it came");
+  assert.equal(lies([one], [one, element]), "changed", "the button itself came");
+  place.y = 50;
+  taking = [element, one];
+  assert.equal(tapsBeside(() => { place.y = 59; }), "changed", "it moved");
+  place.y = 50;
+  taking = [element, one];
+  assert.equal(tapsBeside(() => { place.y = 51; }), undefined, "not so far that anybody would notice");
+  taking = [element, { ...one, getBoundingClientRect: () => ({ ...at(0, 0, 0), height: 0, bottom: 0 }) }];
+  button.y = 20;
+  assert.equal(tapsBeside(undefined, box, 10, 5), undefined, "one that is not drawn has no place");
+  covers.set(element, box);
+  assert.equal(tapsBeside(() => { covers.clear(); }), "changed", "it lay over the button");
+});
+
 test("beside something that is no answer by itself it is the same", (t) => {
   still(t);
   const tap = (on: object, came = false) => {
+    Object.assign(finger, { x: 40, y: 165 });
     under = came ? element : on;
     fires("pointerdown", { target: on, pointerId: 92, clientX: 40, clientY: 165 });
     fires("pointerup", { pointerId: 92 });
@@ -541,4 +637,17 @@ test("beside something that is no answer by itself it is the same", (t) => {
   assert.deepEqual([tap(box), tap(box, true), tap(new Box(true))], [undefined, "changed", "unclear"]);
   fires("click", { detail: 1, pointerId: 93 });
   assert.equal(missOf(other as unknown as HTMLElement), undefined, "a screen reader");
+});
+
+test("a key that went down on another button says whether that one went", () => {
+  const why = () => {
+    down("key", "accept", beside);
+    up("key");
+    fires("click", { detail: 0 });
+    return meant.misses(element as unknown as HTMLElement, "key", "accept");
+  };
+  assert.equal(why(), "unclear");
+  beside.isConnected = false;
+  assert.equal(why(), "changed");
+  beside.isConnected = true;
 });

@@ -206,10 +206,10 @@ test("a finger that went down on the button of another row opens no menu", async
   await expect.poll(() => page.evaluate(() => document.activeElement?.closest("[role=menu]") !== null)).toBe(true);
   await page.keyboard.press("Escape");
   await expect(menu(page)).toHaveCount(0);
-  // Right beside it is near enough, but not on something else that takes a tap.
+  // Right beside it is near enough, but not on something else that takes a tap. At its left the row itself is as near.
   const near = (takes: boolean) => more.first().evaluate((el, takes) => {
     const { left, right, top, bottom } = el.getBoundingClientRect();
-    for (let x = left - 6; x <= right + 6; x++) for (let y = top - 6; y <= bottom + 6; y++) {
+    for (let x = right + 6; x >= left - 6; x--) for (let y = (top + bottom) / 2; y <= bottom + 6; y++) {
       const there = document.elementFromPoint(x, y);
       if (there && !el.contains(there) && (there.closest("a, button, input, summary") !== null) === takes) return { x, y };
     }

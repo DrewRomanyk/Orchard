@@ -42,22 +42,28 @@ interface Was { stand?: Stand | undefined; means?: string | undefined; early?: b
  * What a finger, the mouse or a key went down on. `button` is there only if that was one that sends, and `beside` only if
  * it was nothing that takes a tap itself: then a browser can give the tap to one of these.
  */
-interface Press extends Was { on: EventTarget | null; nth?: number; x?: number; y?: number; button?: HTMLElement; beside?: Map<Element, Was> | undefined }
+interface Press extends Was { on: EventTarget | null; nth?: number; x?: number; y?: number; button?: HTMLElement; beside?: Map<HTMLElement, Near> | undefined }
+/** How far something is from the finger, and what lies on top there. */
+interface Near extends Was { far: number; top: Element | null }
 /** Farther from a finger than this, in pixels, no browser looks for something that takes its tap. Safari on a phone looks 7, and not 12. */
 const REACH = 16;
 /** What every button that sends does now, and whether the page has just moved it. */
 const guards = new WeakMap<Element, { means: () => string | undefined; moved: () => boolean }>();
 
-function besideOf(target: EventTarget | null, x: number, y: number): Press["beside"] {
-  if (!(target instanceof Element) || target.closest(TAKES)) return undefined;
-  const near = [...document.querySelectorAll<HTMLElement>(TAKES)].filter((el) => {
-    const { left, right, top, bottom } = el.getBoundingClientRect();
-    return Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom)) <= REACH;
-  });
-  return new Map(near.map((el) => {
+/** Everything that takes a tap itself and that a browser could give one to that went down there. */
+function around(x: number, y: number): Map<HTMLElement, Near> {
+  const near = new Map<HTMLElement, Near>();
+  for (const el of document.querySelectorAll<HTMLElement>(TAKES)) {
+    const { left, right, top, bottom, width, height } = el.getBoundingClientRect();
+    const far = Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom));
+    if (!width || far > REACH) continue;
+    // Its place that is nearest to the finger, but not the very edge, because corners are round.
+    const [aside, down] = [Math.min(NEAR, width / 2), Math.min(NEAR, height / 2)];
+    const there = document.elementFromPoint(Math.min(Math.max(x, left + aside), right - aside), Math.min(Math.max(y, top + down), bottom - down));
     const guard = guards.get(el);
-    return [el, { stand: standOf(el), means: guard?.means(), early: guard?.moved() }];
-  }));
+    near.set(el, { stand: standOf(el), means: guard?.means(), early: guard?.moved(), far, top: el.contains(there) ? el : there });
+  }
+  return near;
 }
 /** What is down now, a finger or the mouse. Each by itself, because one can rest somewhere while another one taps. */
 const fingers = new Map<number, Press>();
@@ -97,7 +103,7 @@ const clicks = (name: string, within?: number) => {
 export function followPresses(host: Pick<Host, "subscribe">): void {
   for (const kind of ["click", "keydown", "input"]) addEventListener(kind, own, true);
   addEventListener("pointerdown", ({ target, pointerId, clientX: x, clientY: y }) => {
-    fingers.set(pointerId, last = { on: target, nth: ++count, x, y, beside: besideOf(target, x, y) });
+    fingers.set(pointerId, last = { on: target, nth: ++count, x, y, beside: target instanceof Element && target.closest(TAKES) ? undefined : around(x, y) });
   }, true);
   addEventListener("pointercancel", ({ pointerId }) => { fingers.delete(pointerId); }, true);
   addEventListener("pointerup", ({ pointerId, timeStamp }) => {
@@ -146,11 +152,25 @@ let went = -Infinity;
 /** For whatever holds buttons and goes as one, such as the bar at the bottom. Call it while the page draws that. */
 export const goes = () => { if (!owns) went = performance.now(); };
 
+const resting = new WeakMap<Element, ReturnType<typeof setTimeout>>();
 /** It stands at the button itself, so that nothing is drawn again for it, and the tests can wait as a person does. */
 const rests = (el: HTMLElement) => {
   el.dataset.moved = "";
-  return setTimeout(() => delete el.dataset.moved, SETTLES);
+  clearTimeout(resting.get(el));
+  resting.set(el, setTimeout(() => delete el.dataset.moved, SETTLES));
 };
+
+/**
+ * What the page says about a tap that did not count can move the buttons, and then the same tap once more would meet another one.
+ * So those rest as if news had moved them. Call it before that is drawn.
+ */
+export function refused(): void {
+  const before = [...document.querySelectorAll<HTMLElement>(TAKES)].filter((el) => guards.has(el)).map((el) => [el, standOf(el)] as const);
+  requestAnimationFrame(() => before.forEach(([el, was]) => {
+    const now = standOf(el);
+    if (was && now && hasMoved(was, now)) rests(el);
+  }));
+}
 
 /**
  * Says whether the page moved this button by itself a moment ago, put it in the place of another one or let
@@ -161,17 +181,15 @@ const rests = (el: HTMLElement) => {
 export function useMoved(button: RefObject<HTMLElement | null>): Meant {
   const host = useHost();
   const before = useRef<Stand>(undefined);
-  const rest = useRef<ReturnType<typeof setTimeout>>(undefined);
   const look = useRef(() => {
     const [was, el] = [before.current, button.current];
     before.current = undefined;
     const now = was && el && standOf(el);
     if (!now || !hasMoved(was, now)) return;
-    clearTimeout(rest.current);
-    rest.current = rests(el);
+    rests(el);
   });
   useLayoutEffect(() => {
-    if (!owns && button.current && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words]"))) rest.current = rests(button.current);
+    if (!owns && button.current && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words]"))) rests(button.current);
     return goes;
   }, [button]);
   useEffect(() => {
@@ -228,8 +246,8 @@ const isAsItWas = (el: HTMLElement, was: Was, means?: string) => {
 
 /**
  * Why the click that is handled now was not meant for this, if it was not. On a touch screen a browser gives a tap also to what is right
- * beside the finger. That counts if the finger went down on nothing that takes a tap itself, if this stood there then as it does
- * now, and if nothing came or went under the finger. Without any press it is a screen reader.
+ * beside the finger. That counts if the finger went down on nothing that takes a tap itself, if everything around it is there
+ * as it was then, and if nothing else is about as near: Safari does not always give the tap to the nearest one. Without any press it is a screen reader.
  */
 export function missOf(el: HTMLElement, means?: string): Miss | undefined {
   if (!began || beganOn(el) && !guards.has(el)) return undefined;
@@ -238,8 +256,19 @@ export function missOf(el: HTMLElement, means?: string): Miss | undefined {
   if (document.elementFromPoint(x!, y!) !== on) return "changed";
   // What takes a tap itself was meant itself.
   if (!beside) return "unclear";
-  const was = beside.get(el);
-  return was?.stand && isAsItWas(el, was, means) ? undefined : "changed";
+  const now = around(x!, y!);
+  const [was, its] = [beside.get(el), now.get(el)];
+  for (const one of new Set([...beside.keys(), ...now.keys()])) {
+    const [then, today] = [beside.get(one), now.get(one)];
+    // It came, it went, or something that lay over it did.
+    if (!then || !today || then.top !== today.top || hasMoved(then.stand!, today.stand!)) return "changed";
+  }
+  // No browser gives a tap to something that is so far away.
+  if (!was || !its) return "unclear";
+  if (!isAsItWas(el, was, means)) return "changed";
+  const isElse = ([one, { far, top }]: [HTMLElement, Near]) =>
+    !one.contains(el) && (top === one || Boolean(top?.contains(one))) && far < its.far + NEAR;
+  return [...now].some(isElse) ? "unclear" : undefined;
 }
 
 /** For a button that is no answer by itself: whether the click began on it, or without any press. */

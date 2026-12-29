@@ -2030,11 +2030,11 @@ test("a tap right beside Accept counts, unless it began on something else that t
   });
   await expect(page.getByText(NOTHING_SENT)).toBeVisible();
 
-  const over = (kind: string) => page.evaluate(({ x, y, kind }) => {
+  const over = (kind: string, below = -20) => page.evaluate(({ x, y, kind, below }) => {
     const over = document.body.appendChild(document.createElement(kind));
-    Object.assign(over.style, { position: "fixed", zIndex: "99", left: `${x - 60}px`, top: `${y - 20}px`, width: "120px", height: "30px" });
+    Object.assign(over.style, { position: "fixed", zIndex: "99", left: `${x - 60}px`, top: `${y + below}px`, width: "120px", height: "30px" });
     over.id = "over";
-  }, { ...at, kind });
+  }, { ...at, kind, below });
   const goes = () => page.evaluate(() => document.getElementById("over")!.remove());
   await over("button");
   await tapsBeside(page, at, now);
@@ -2044,6 +2044,16 @@ test("a tap right beside Accept counts, unless it began on something else that t
   await over("div");
   await tapsBeside(page, at, now, goes);
   await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  // It lies over Accept and goes, and the finger went down right beside it.
+  for (const kind of ["button", "div"]) {
+    await over("button");
+    await tapsBeside(page, at, now);
+    await expect(page.getByText(UNCLEAR)).toBeVisible();
+    await goes();
+    await over(kind, 3);
+    await tapsBeside(page, at, now, goes);
+    await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  }
   expect(accepted(orchard)).toEqual([]);
 
   await tapsBeside(page, at, now);
