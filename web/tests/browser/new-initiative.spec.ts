@@ -224,7 +224,7 @@ test("a message in the Lead's thread does not end a lost tap for an initiative",
   const thread = page.getByRole("complementary", { name: "The Lead" });
   await thread.getByRole("textbox", { name: "Write to the Lead" }).fill("Something else");
   await send(thread).click();
-  await expect(thread.getByRole("log").getByText("Something else")).toBeVisible();
+  await expect(thread.getByRole("region", { name: "Not read yet" }).getByText("Something else")).toBeVisible();
   await expect(unknown).toBeVisible();
   await send(prompt).click();
   await expect(page).toHaveURL(new RegExp(`#/initiatives/${own.initiative!.initiativeId}\\?panel=lead\\.`));
