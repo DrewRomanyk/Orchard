@@ -1,3 +1,4 @@
+# Guards rights, room, leaves: what every contract refuses
 # /// script
 # requires-python = ">=3.11"
 # dependencies = ["jsonschema==4.25.1"]
@@ -799,4 +800,7 @@ class ContractTests(unittest.TestCase):
 if __name__ == "__main__":
     if sys.argv[1:] == ["RunnerCases"] and (at_once := runner_cases.load(RunnerCases.bench).at_once) > 1:
         sys.exit(side_by_side(unittest.defaultTestLoader.loadTestsFromTestCase(RunnerCases), at_once))
-    unittest.main()
+    # With names of tests, or -v, unittest itself plays them.
+    if len(sys.argv) > 1:
+        unittest.main()
+    sys.exit(side_by_side(unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__]), 1))

@@ -173,11 +173,11 @@ fn says_next(one: &RolloutView, end: &EndView, next: Next) -> String {
                     1 => "1 day".into(),
                     days => format!("{days} days"),
                 };
-                format!("Everyone has it. The design leaves it there for {days}.")
+                format!("Everyone has it. The schedule leaves it there for {days}.")
             }
             Why::Busy => "Other work of this task comes first.".into(),
             Why::NewerDesign => {
-                "There is a newer version of the design, and you have not approved it yet.".into()
+                "There is a newer version of the brief, and you have not approved it yet.".into()
             }
             Why::Leaves => "The change that takes it out of the code is on its way.".into(),
             Why::NotLive(at) => {
@@ -235,7 +235,7 @@ fn says_next(one: &RolloutView, end: &EndView, next: Next) -> String {
                 let who = match share {
                     None => "Nobody can say who gets the flag any more.".into(),
                     Some(share) if orchard_core::rollout::is(share, 100.0) => {
-                        "People do not get what the design says any more.".into()
+                        "People do not get what the schedule says any more.".into()
                     }
                     Some(share) => format!(
                         "Not everyone has the flag any more, only {}.",
@@ -261,7 +261,7 @@ fn says_next(one: &RolloutView, end: &EndView, next: Next) -> String {
                 other_task(end, at)
             ),
             Ask::LinkedTask(at) => format!(
-                "{} is linked to this flag as well, and no approved design says that its code does not \
+                "{} is linked to this flag as well, and no approved brief says that its code does not \
                  ask for it. Take the flag from that task if it does not need it, or keep the flag.",
                 other_task(end, at)
             ),
@@ -349,7 +349,7 @@ fn shown(one: &RolloutView, says: &Says, end: EndView) -> FlagEnd {
             by.as_deref().unwrap_or("The owner"),
             quoted(end.why.as_deref().unwrap_or_default())
         ),
-        (Some((FlagOver::Replaced, ..)), _) => "You approved another design.".into(),
+        (Some((FlagOver::Replaced, ..)), _) => "You approved another brief.".into(),
         (None, None) => "It begins once everyone has the flag.".into(),
         (None, Some(next)) => now_says(one, &end, next),
     };

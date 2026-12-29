@@ -19,7 +19,7 @@ test("one card has the whole life of a flag on one bar, and needs nobody while i
   await orchard.open(`tasks/${TASK}`);
   const flag = card(page, "who-pays");
   await expect(flag.getByRole("list", { name: "Steps of who-pays" }).getByRole("listitem")).toContainText(["10%", "50%", "100%", "Out of the code", "Delete the flag"]);
-  await expect(flag).toContainText("The design leaves it there for 14 days.");
+  await expect(flag).toContainText("The schedule leaves it there for 14 days.");
   await expect(flag.getByRole("button", { name: "Delete" })).toHaveCount(0);
   await expect(page.getByRole("group", { name: "Flag who-pays" })).toHaveCount(0);
   await audit(page);
@@ -32,7 +32,7 @@ test("of several flags only the one that needs somebody is open, and what the ow
   await orchard.open(`tasks/${TASK}`);
   const [calm, asks, wrong] = [card(page, "who-pays"), card(page, "held-places"), card(page, "new-menu")];
   await expect(calm.getByRole("button", { name: "Open who-pays" })).toHaveAttribute("aria-expanded", "false");
-  await expect(calm).toContainText("The design leaves it there for 14 days.");
+  await expect(calm).toContainText("The schedule leaves it there for 14 days.");
   await expect(calm.getByRole("list")).toHaveCount(0);
   await expect(asks.getByRole("button", { name: "Take it out of the code" })).toBeVisible();
   await expect(wrong.getByRole("list", { name: "Where the change without the flag runs" })).toContainText("Taken back");

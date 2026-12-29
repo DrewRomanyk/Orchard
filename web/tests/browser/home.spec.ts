@@ -1,3 +1,4 @@
+// Guards tap: a yes in a row is for what the row said
 import type { Locator, Page } from "@playwright/test";
 import { newTasks } from "../../mock/story.ts";
 import type { Account, Proposal } from "../../src/api/types.ts";
@@ -179,21 +180,40 @@ for (const [where, address, of, says] of [["a row of Home", "home", "#main td:nt
     mock.world.tasks.find(({ id }) => id === "t-replay")!.agent = "acc-claude";
     mock.world.accounts.find(({ id }) => id === "acc-claude")!.signedIn = "somebody-1";
     mock.offers.set("acc-claude", [{ name: "opus", standsFor: "claude-opus-5-6" }]);
-    let [arrived, again] = [false, 0];
-    await page.route("**/api/accounts/acc-claude/models", async (route) => { await new Promise((late) => setTimeout(late, 500)); arrived = true; await route.continue(); });
-    page.on("request", (one) => void (again += Number(arrived && one.url().endsWith("/api/tasks/t-replay"))));
+    let free = () => undefined as void;
+    const late = new Promise<void>((resolve) => { free = resolve; });
+    // When its line to the Host opens, the page reads everything, and once more for the first event on it. Only then does it rest.
+    let [open, rounds] = [false, 0];
+    page.on("response", (one) => void (open ||= one.url().endsWith("/api/events")));
+    page.on("request", (one) => void (rounds += Number(open && one.url().endsWith("/api/inbox"))));
+    await page.route("**/api/accounts/acc-claude/models", async (route) => { await late; await route.continue(); });
     await page.addInitScript(({ of, says }) => {
       const shown: string[] = [];
-      Object.assign(window, { shown });
+      const again: string[] = [];
+      Object.assign(window, { shown, again });
+      const stands = () => [...document.querySelectorAll(of)].map((one) => one.textContent).find((text) => text.includes(says));
+      const ask = window.fetch;
+      window.fetch = (what, how) => {
+        if (stands() !== undefined && String(what).endsWith("/api/tasks/t-replay")) again.push(String(what));
+        return ask(what, how);
+      };
       new MutationObserver(() => {
-        const now = [...document.querySelectorAll(of)].map((one) => one.textContent).find((text) => text.includes(says));
+        const now = stands();
         if (now !== undefined && shown.at(-1) !== now) shown.push(now);
       }).observe(document, { subtree: true, childList: true, characterData: true });
     }, { of, says });
+    // The page gives up waiting by its own clock, which only goes on here. So a busy computer cannot use that time up.
+    const now = Date.now();
+    await page.clock.install({ time: now - 60_000 });
+    await page.clock.pauseAt(now);
     await orchard.open(address);
+    await expect.poll(() => rounds).toBe(2);
+    await page.clock.runFor(900);
+    expect(await page.evaluate(() => (window as unknown as { shown: string[] }).shown)).toEqual([]);
+    free();
     await expect(page.locator("#main").getByText("Build goes on with Claude Code, Opus 5.6, on your Claude plan")).toBeVisible();
     expect(await page.evaluate(() => (window as unknown as { shown: string[] }).shown)).toHaveLength(1);
-    expect(again, "what the page waited for is not read again when it is shown").toBe(0);
+    expect(await page.evaluate(() => (window as unknown as { again: string[] }).again), "what the page waited for is not read again when it is shown").toEqual([]);
   });
 }
 
@@ -270,15 +290,15 @@ test("a question with more to read than fits is only opened, and a suggestion th
   await expect(page).toHaveURL(/panel=phase\.t-replay\.t-replay-build\.req-point$/);
 });
 
-test("an answer that lets the worker go on says once that a newer design waits", async ({ page, orchard }) => {
+test("an answer that lets the worker go on says once that a newer brief waits", async ({ page, orchard }) => {
   const { mock } = orchard;
-  const waits = "r4 of the design waits for you. The work goes on with r3 until then.";
+  const waits = "r4 of the brief waits for you. The work goes on with r3 until then.";
   const panel = phone() ? page.locator("#main") : page.getByRole("complementary", { name: "Your decision" });
   const places = async (times: number) => {
     await page.goto(`${orchard.url}#/home`);
     const question = row(page, REPLAY);
     await expect(question).toContainText(GOES_ON);
-    await expect(question.getByText("r4 of the design waits for you. This goes on with r3.")).toHaveCount(times);
+    await expect(question.getByText("r4 of the brief waits for you. This goes on with r3.")).toHaveCount(times);
     await expect(question.getByRole("button")).toHaveCount(2);
     await question.getByRole("link").click();
     await expect(panel.getByText(ON_PAGE)).toBeVisible();
@@ -295,9 +315,9 @@ test("an answer that lets the worker go on says once that a newer design waits",
   await places(0);
 });
 
-test("a phase that stopped says once beside Continue that a newer design waits", async ({ page, orchard }) => {
+test("a phase that stopped says once beside Continue that a newer brief waits", async ({ page, orchard }) => {
   const { mock } = orchard;
-  const waits = "r4 of the design waits for you. The work goes on with r3 until then.";
+  const waits = "r4 of the brief waits for you. The work goes on with r3 until then.";
   const [request, task] = mock.request("req-point");
   task.requests.splice(task.requests.indexOf(request), 1);
   mock.phase("t-replay-build")[0].status = "stopped";
@@ -631,16 +651,25 @@ function ticket(mock: Mock, taskId: string, key: string, confirmed = true): void
 test("the ticket that a task follows stands before its title, once the owner knows of it", async ({ page, orchard }) => {
   ticket(orchard.mock, "t-late", "WEB-142");
   await orchard.open();
-  await expect(row(page, "Refuse late saves").getByRole("link")).toHaveText("Result: WEB-142 Refuse late saves from a stopped worker");
-  await expect(row(page, "Write the first-run guide").getByRole("link")).toHaveText("Design: Write the first-run guide");
+  const late = row(page, "Refuse late saves");
+  await expect(late.getByRole("link").and(page.locator(":not([data-chip] *)"))).toHaveText("Result: Refuse late saves from a stopped worker");
+  const chip = late.getByRole("link", { name: "Ticket WEB-142: Members call" });
+  await expect(chip).toContainText("WEB-142");
+  await expect(row(page, "Write the first-run guide").getByRole("link")).toHaveText("Brief: Write the first-run guide");
   ticket(orchard.mock, "t-pays", "WEB-7");
   await page.reload();
   const work = page.getByRole("table", { name: "Working" });
-  await expect(work.getByRole("link", { name: "WEB-7 Show who pays before every start", exact: true })).toBeVisible();
+  await expect(work.getByRole("link", { name: "Show who pays before every start", exact: true })).toBeVisible();
+  await expect(work.getByRole("link", { name: /WEB-7/ })).toBeVisible();
   await audit(page);
   ticket(orchard.mock, "t-pays", "WEB-7", false);
   await page.reload();
   await expect(work.getByRole("link", { name: "Show who pays before every start", exact: true })).toBeVisible();
+  await expect(work.getByRole("link", { name: /WEB-7/ })).toHaveCount(0);
+  ticket(orchard.mock, "t-late", "WEB-142");
+  await page.reload();
+  await chip.click();
+  await expect(page).toHaveURL(/#\/\?panel=artifact\.t-late\.art-WEB-142$/);
 });
 
 test("Home begins with what needs the owner, and without a project it says how to begin", async ({ page, orchard }) => {

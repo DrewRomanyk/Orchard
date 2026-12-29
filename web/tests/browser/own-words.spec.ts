@@ -1,3 +1,4 @@
+// Guards tap, data: a tap at the place of Send never lands on Stop, and what was sent is never asked for again
 import type { Page } from "@playwright/test";
 import { audit, expect, more, NOTHING_SENT, test, type Orchard } from "./orchard.ts";
 
@@ -336,7 +337,7 @@ for (const elsewhere of [false, true]) test(`other words for a note count under 
   task.design.publication = { ...task.design.publication!, number };
   orchard.mock.changed([task.id]);
   if (elsewhere) await page.goto(`${orchard.url}#/tasks/t-pays`);
-  await expect(page.getByRole("group", { name: "What changed" })).toContainText("the design, approved again at");
+  await expect(page.getByRole("group", { name: "What changed" })).toContainText("the brief, approved again at");
   await expect(page.getByRole("button", { name: "Change it" })).toHaveAttribute("aria-disabled", "true");
   await page.getByRole("button", { name: "I read what changed" }).click();
   await page.getByRole("button", { name: "Change it" }).click();
@@ -391,7 +392,14 @@ test("rows that go while the page waits for them to come near leave no error", a
     const looking = new Map<IntersectionObserver, { at: Element; tell: () => void }>();
     window.IntersectionObserver = class extends Real {
       readonly #tell: IntersectionObserverCallback;
-      constructor(tell: IntersectionObserverCallback, options?: IntersectionObserverInit) { super(tell, options); this.#tell = tell; }
+      constructor(tell: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        // Rows that are not drawn yet stay so here, however near they come. Else each step up draws some for good, and in the end all.
+        super((seen) => {
+          const drawn = seen.filter(({ target }) => target.hasChildNodes());
+          if (drawn.length) tell(drawn, this);
+        }, options);
+        this.#tell = tell;
+      }
       override observe(at: Element) {
         super.observe(at);
         looking.set(this, { at, tell: () => this.#tell([{ isIntersecting: true, target: at } as unknown as IntersectionObserverEntry], this) });

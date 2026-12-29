@@ -1,3 +1,4 @@
+// Guards rights, data: a check that was cut off is no pass, and a killed one leaves nothing that runs
 // node --test scripts/lane.test.mjs
 // What lane.mjs and light do with short jobs, in a home of their own, so never in the lane or the places that others use.
 import assert from "node:assert/strict";
@@ -79,8 +80,9 @@ test("without a systemd that runs for somebody nothing runs, and that is no resu
 test("a check has its processors, says which are for the pages, and weighs more than others", async () => {
   const one = lane("x", "a", 'taskset -cp $$ | sed "s/.* //"; echo "$ORCHARD_PAGES_ON $ORCHARD_OTHERS_ON"; cat /sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)/cpu.weight; echo "in the lane: $ORCHARD_IN_LANE"');
   assert.equal(await one.ends, 0, one.said);
-  const parts = split();
-  assert.deepEqual(one.said.split("\n").slice(1, 5), [parts?.lane ?? `0-${cpus().length - 1}`, `${parts?.pages ?? ""} ${parts?.others ?? ""}`, "10000", "in the lane: 1"]);
+  // taskset writes two of them with a comma.
+  const parts = split(), all = cpus().length === 2 ? "0,1" : `0-${cpus().length - 1}`;
+  assert.deepEqual(one.said.split("\n").slice(1, 5), [parts?.lane ?? all, `${parts?.pages ?? ""} ${parts?.others ?? ""}`, "10000", "in the lane: 1"]);
   assert.deepEqual([split(8), split(16)], [undefined, { pages: "0-5", others: "6-13", lane: "0-13", free: "14,15" }]);
 });
 

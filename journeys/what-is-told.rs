@@ -1,3 +1,4 @@
+// Guards rights, tap, data: what the owner decides on is what happened
 //! What a worker and the owner are told is what happened, also when it went wrong. Every case
 //! here was once a wrong word on the page or a missing one in a worker's messages.
 
@@ -15,7 +16,6 @@ mod taps;
 
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     process::Command,
     thread::sleep,
     time::{Duration, Instant},
@@ -1587,6 +1587,36 @@ fn a_tap_from_an_old_screen_changes_nothing() {
     assert!(!heard.contains("Discard your changes.") && !heard.contains("Start over."));
 }
 
+/// The page of a workflow that can leave something out. An old one, or one that shows other parts, approves
+/// nothing.
+#[test]
+fn an_approval_has_one_choice_for_each_part() {
+    let place = Place::new();
+    with_a_rollout(&place);
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.tap(
+        &format!("/api/projects/{project}/tasks"),
+        &may_leave_out(&orchard, DESIGN),
+    );
+    let id = text(&task["id"]);
+    let path = format!("/api/tasks/{id}/approve");
+    let mut approve = approval(&task);
+    let right = switched(true, false);
+    for other in other_choices(&right) {
+        approve["optional"] = other.clone();
+        if other.is_null() {
+            approve.as_object_mut().unwrap().remove("optional");
+        }
+        let (status, why) = orchard.refused(&path, &approve);
+        assert_eq!(status, 409, "{other}: {why}");
+    }
+    assert!(orchard.task(id)["design"].get("publication").is_none());
+    approve["optional"] = right;
+    let done = orchard.tap(&path, &approve);
+    assert_eq!(done["optional"][0]["on"], true);
+}
+
 /// The tap was on its way while another tab saved a newer revision.
 #[test]
 fn an_approval_names_the_newest_revision_that_was_on_screen() {
@@ -1608,6 +1638,24 @@ fn an_approval_names_the_newest_revision_that_was_on_screen() {
     chosen["revision"] = 2.into();
     let approved = orchard.tap(&approve, &chosen);
     assert_eq!(approved["design"]["publication"]["revision"], 2);
+}
+
+/// Each choice that is there left out, turned into another one or said twice, and also none at all.
+fn other_choices(right: &Value) -> Vec<Value> {
+    let right = right.as_array().unwrap();
+    let mut all = vec![Value::Null, json!([])];
+    for at in 0..right.len() {
+        let mut fewer = right.clone();
+        let gone = fewer.remove(at);
+        all.push(fewer.into());
+        let mut other = right.clone();
+        other[at]["name"] = "Another".into();
+        all.push(other.into());
+        let mut twice = right.clone();
+        twice.push(gone);
+        all.push(twice.into());
+    }
+    all
 }
 
 /// A tap that says something else than what is there now, in one field at a time.
@@ -1686,6 +1734,18 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
             vec![json!(format!("{text}0"))]
         }
         Value::String(text) => vec![json!(format!("{text}0")), Value::Null],
+        // What the owner chose for a limit stands beside who is signed in to the account and to the backup.
+        Value::Object(then) if then.contains_key("theirs") => {
+            let mut wrong = vec![];
+            for name in ["signedIn", "theirs"] {
+                let mut other = then.clone();
+                other[name] = json!("somebody else");
+                wrong.push(json!(other));
+                other.remove(name);
+                wrong.push(json!(other));
+            }
+            wrong
+        }
         // The settings of a project are one field with several in it.
         Value::Object(settings) if settings.contains_key("base") => {
             let mut wrong = vec![Value::Null];
@@ -1915,7 +1975,14 @@ impl Taps<'_> {
         let place = self.left.iter().position(|tap| tap.route == route);
         let compared = place.map_or(vec![], |place| self.left.remove(place).compared);
         for field in compared {
-            for wrong in wrong(&field, body.get(&field)) {
+            let another = json!([{ "part": "phase", "name": "Another", "on": true }]);
+            let all = match (&*field, route.ends_with("/proposals/accept")) {
+                // These have nothing to leave out, see `an_approval_has_one_choice_for_each_part`.
+                ("optional", false) => vec![another],
+                ("optional", true) => vec![json!([{ "key": "t99", "chosen": another }])],
+                _ => wrong(&field, body.get(&field)),
+            };
+            for wrong in all {
                 let mut old = body.clone();
                 match &wrong {
                     Value::Null => _ = old.as_object_mut().unwrap().remove(&field),
@@ -2931,6 +2998,12 @@ finish
     let budget = json!({ "budget": "no_limit", "was": "not_set" });
     let path = "/api/accounts/stand-in/budget";
     taps.tap("POST /api/accounts/:id/budget", path, &budget);
+    let path = "/api/accounts/stand-in/at-limit";
+    let who = taps.orchard.signed_in(STAND_IN);
+    let then = json!({ "step": "reset", "accountId": STAND_IN, "signedIn": who, "theirs": who });
+    let choice = json!({ "number": 0, "holds": false, "then": then });
+    let chose = taps.tap("POST /api/accounts/:id/at-limit", path, &choice);
+    assert_eq!(chose["atLimit"]["holds"], true);
     let path = "/api/accounts/stand-in/ask";
     taps.tap("POST /api/accounts/:id/ask", path, &json!({}));
     let mark = json!({ "model": "opus", "isFavorite": true });
@@ -3079,6 +3152,20 @@ finish
         &json!({ "generation": 2 }),
     );
     let task = orchard.until_status(&id, BUILD, "stopped");
+    // As if it had ended at a limit. How it does that is in `after-a-limit`.
+    place.rows(
+        "INSERT INTO after_limits(space,phase,generation,choice,at,plan)
+        SELECT r.space,r.phase,r.generation,(SELECT max(number) FROM limit_choices),1,
+            coalesce((SELECT version FROM plans WHERE task=p.task),0) FROM runs r
+        JOIN phases p ON p.id=r.phase WHERE r.generation=2 AND p.name='Implement' RETURNING phase",
+    );
+    let path = at(implement, "ask-at-limit");
+    let asks = taps.tap(
+        "POST /api/phases/:id/ask-at-limit",
+        &path,
+        &json!({ "generation": 2 }),
+    );
+    assert_eq!(phase(&asks, BUILD)["afterLimit"]["next"], "asks");
     let (path, body) = note(&task, BUILD, "And softer.");
     let task = orchard.tap(&path, &body);
     let waits = phase(&task, BUILD)["waiting"].as_array().unwrap();
@@ -3364,7 +3451,7 @@ fn the_lead_proposes_new_tasks_and_one_tap_makes_them_all() {
         (
             "waits",
             json!([{ "on": alarms, "step": "designing", "why": "w" }]),
-            "waits for “Alarms”. It has to stay a draft.",
+            "writing it still waits for “Alarms”. It has to stay a draft.",
         ),
         (
             "waits",
@@ -3644,11 +3731,11 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
         .collect();
     let expected = [
         (
-            "Implement waits until the design of “Alarms” is approved. That is so already.",
+            "Implement waits until the brief of “Alarms” is approved. That is so already.",
             true,
         ),
         (
-            "Implement waits until the design of “one” is approved. The same tap approves it.",
+            "Implement waits until the brief of “one” is approved. The same tap approves it.",
             true,
         ),
         ("Merging waits until “one” is merged.", false),
@@ -4572,7 +4659,7 @@ fn a_plan_that_cannot_work_says_why() {
     no(
         set(&bells, 1, None, &twice),
         "Another wait in the list holds this back for as long already: Merging of “Bells” waits \
-         until the design of “Alarms” is approved.",
+         until the brief of “Alarms” is approved.",
     );
     let cannot = "A task cannot wait for itself.";
     no(
@@ -4751,8 +4838,7 @@ models) echo "Gemini" ;;
     cat "$HOME/answer" ;;
 esac
 "#;
-    fs::write(tools.join("agy"), script).unwrap();
-    fs::set_permissions(tools.join("agy"), fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&tools.join("agy"), script);
     let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
     let events = orchard.events();
     // Only an event makes a page look again.
@@ -4820,8 +4906,7 @@ models) echo "Gemini" ;;
 *) exec sleep 600 ;;
 esac
 "#;
-    fs::write(tools.join("agy"), script).unwrap();
-    fs::set_permissions(tools.join("agy"), fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&tools.join("agy"), script);
     let orchard = Orchard::start_as(&place, Some(("HOME", home.to_str().unwrap())));
     let began = Instant::now();
     loop {

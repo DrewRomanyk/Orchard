@@ -224,6 +224,7 @@ impl Shop {
             outdates: &[],
             left_out: None,
             starts: None,
+            optional: &[],
             rollouts: &rights,
         };
         assert!(matches!(
@@ -726,6 +727,8 @@ async fn new_task(desk: &Desk, design: &str) -> Result<String> {
         snapshot: "{}",
         phases: &PHASES.map(phase),
         initiative: None,
+        optional: &[],
+        advice: &[],
     };
     Ok(done(desk.store.create_task(tap(), task, None).await?))
 }
@@ -844,6 +847,29 @@ async fn whoever_waited_for_the_change_does_not_wait_again() -> Result<()> {
     shop.ticks().await?;
     assert_eq!(met(&shop).await?, reached, "after the flag is gone");
     assert!(shop.is_done().await?);
+    Ok(())
+}
+
+/// The step that built it is optional and off since. Nobody can work there, so the next one takes it out.
+#[tokio::test]
+async fn a_step_that_is_off_takes_nothing_out() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    sqlx::query("INSERT INTO optional_parts(space,task,part,name) VALUES ('home',?,'step',?)")
+        .bind(&shop.task)
+        .bind(PHASES[0])
+        .execute(&shop.desk.raw)
+        .await?;
+    shop.later(14 * DAY).await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::TakeOut));
+    done(shop.tapped("menu", "take out").await?);
+    let told: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT p.name FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
+        WHERE p.task=? AND r.superseded=0",
+    )
+    .bind(&shop.task)
+    .fetch_all(&shop.desk.raw)
+    .await?;
+    assert_eq!(told, [PHASES[0]], "only what is off keeps its result");
     Ok(())
 }
 

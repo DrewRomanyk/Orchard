@@ -36,12 +36,14 @@ mod kinds;
 mod kinds_copied;
 mod kinds_different;
 mod lead;
+mod limits;
 mod lists;
 mod may_create;
 mod merges;
 mod moments;
 mod named_entries;
 mod newer;
+mod optional;
 mod owner;
 mod places;
 mod plans;
@@ -224,6 +226,8 @@ pub struct Parts {
     stuck: Mutex<BTreeMap<String, (String, String)>>,
     /// Since when a phase waits for the end of a worker that nobody has confirmed.
     unconfirmed: Mutex<BTreeMap<String, tokio::time::Instant>>,
+    /// Phases that were to go on after a limit, and what the tools said against it, see [`limits`].
+    asked_in_vain: Mutex<BTreeMap<String, limits::InVain>>,
     /// Something changed, so a phase may start by itself now.
     maybe_free: Notify,
     /// Set once the Host listens.
@@ -435,6 +439,7 @@ impl Orchard {
             giving: Mutex::default(),
             stuck: Mutex::default(),
             unconfirmed: Mutex::default(),
+            asked_in_vain: Mutex::default(),
             maybe_free: Notify::new(),
             outside: OnceLock::new(),
             news: Notify::new(),

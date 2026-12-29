@@ -2,7 +2,6 @@
 //! GitHub, so nothing leaves this computer.
 
 use std::{
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     thread::sleep,
     time::{Duration, Instant},
@@ -193,6 +192,5 @@ pub fn follows_its_branch(there: &Path, github: &Path) {
 
 pub fn hook(there: &Path, name: &str, script: &str) {
     let hook = there.join("hooks").join(name);
-    std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&hook, &format!("#!/bin/sh\n{script}\n"));
 }

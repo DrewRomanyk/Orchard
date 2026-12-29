@@ -3,10 +3,11 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
+import { wrongGuards } from "./guards.mjs";
 import { markedPrograms, needsAMac, taggedRuns, wrongMarks } from "./on-a-mac.mjs";
 import { testsWith } from "./rust-files.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
-import { changedFiles, EVERY_KIND, EVERY_SPEC, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
+import { changedFiles, EVERY_KIND, EVERY_SPEC, needsNoTest, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 
@@ -219,6 +220,16 @@ function checkChoice() {
       assert(reads || need.rust.includes(crate), `scripts/what-to-check.mjs leaves out ${crate}, but ${file} takes in ${taken}`);
     }
   }
+  // A page that code reads in another way has tests too. Without them its change would be green without a single one.
+  const pages = [];
+  for (const file of execFileSync("git", ["ls-files", "*.rs", "*.ts", "*.tsx", "*.mjs", "*.py"], { encoding: "utf8" }).split("\n").filter(file => file && existsSync(file))) {
+    for (const [, page] of read(file).matchAll(/\.\.\/(docs\/[\w./-]+)["'`]/g)) {
+      if (!existsSync(page)) continue;
+      pages.push(page);
+      assert(!needsNoTest(whatToCheck([page], uses)), `scripts/what-to-check.mjs says that ${page} needs no test, but ${file} reads it`);
+    }
+  }
+  assert(["docs/orchard.service", "docs/first-tasks/README.md"].every(page => pages.includes(page)), "Nobody reads a page any more, or this does not see it");
 }
 
 // A test without the mark runs only on Linux, so a wrong mark must not be ignored in silence.
@@ -234,6 +245,11 @@ function checkMarks() {
     "runners/t3-code/leftovers.mjs", "extensions/run-checks/main.mjs", "web/playwright.panel.config.ts"];
   assert.deepEqual(why(...mac, "crates/runner/src/sandbox/linux.rs", "crates/runner/tests/way_in.rs", "crates/core/src/lib.rs", "README.md"), mac);
   assert.deepEqual(why("Cargo.lock"), ["Cargo.lock"]);
+}
+
+function checkGuards() {
+  const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { encoding: "utf8", maxBuffer: 1 << 28 }).split("\n").filter(file => file && existsSync(file));
+  assert.deepEqual(wrongGuards(process.cwd(), files), [], "scripts/guards.mjs says how a file of tests names what it guards");
 }
 
 // Whatever changed has to be seen, or the choice above is about too little.
@@ -288,6 +304,7 @@ checkNumber();
 checkChoice();
 checkChanged();
 checkMarks();
+checkGuards();
 checkCommands();
 checkBoundaries();
 checkDocs();

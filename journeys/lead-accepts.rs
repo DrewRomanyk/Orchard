@@ -1,3 +1,4 @@
+// Guards rights, tap, data: the Lead accepts only what the owner lets it, also in data of an older version
 //! The owner lets the project's Lead accept results. It gets one tool: yes, or leave it to the owner.
 //! Each way around the owner that decision 012 names is tried here in the store.
 
@@ -134,6 +135,8 @@ impl Trial {
             snapshot: "{}",
             phases: &[phase("Build", false), phase("Review", true)],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         let task = done(self.desk.store.create_task(tap(), task, None).await?);
         let shown = Approve {
@@ -146,6 +149,7 @@ impl Trial {
             outdates: &[],
             left_out: None,
             starts: None,
+            optional: &[],
             rollouts: &[],
         };
         done(self.desk.store.approve(tap(), &task, shown).await?);
@@ -164,6 +168,7 @@ impl Trial {
             outdates: &[waits.into()],
             left_out: None,
             starts: None,
+            optional: &[],
             rollouts: &[],
         };
         done(self.desk.store.approve(tap(), task, shown).await?);
@@ -661,13 +666,13 @@ async fn a_doubt_gives_the_result_to_the_owner() -> Result<()> {
             PAID,
             &[],
             CheckState::Pass,
-            "The design says something under Money.",
+            "The brief says something under Money.",
         ),
         (
             DISGUISED,
             &[],
             CheckState::Pass,
-            "A heading of the design cannot be read for certain. It holds a hidden character, a \
+            "A heading of the brief cannot be read for certain. It holds a hidden character, a \
              letter that is not a plain one, such as an umlaut, or marks that hide a word.",
         ),
     ] {
@@ -1193,6 +1198,41 @@ async fn a_lead_that_does_not_decide_leaves_it_to_the_owner() -> Result<()> {
         "The Lead did not handle it within 15 minutes."
     );
     assert_eq!(trial.decided(&next).await?, None);
+    Ok(())
+}
+
+/// Taking a dropped task up again starts nothing. Its checks can go on then, and what they say starts no Lead.
+#[tokio::test]
+async fn a_result_of_a_task_that_was_dropped_meanwhile_is_for_the_owner() -> Result<()> {
+    let trial = Trial::open().await?;
+    let store = &trial.desk.store;
+    let task = trial.task(DESIGN).await?;
+    let worker = trial.start(&task, 0).await?;
+    let result = trial.end(&worker, &task, &[], Word::Clear).await?;
+    trial.desk.drop(&task).await?;
+    trial.desk.take_up(&task).await?;
+    trial.check(CheckState::Pass).await?;
+    let new = store.results_to_offer("home", &trial.project).await?;
+    assert_eq!(new, []);
+    let view = trial.view(&result).await?;
+    assert!(!view.with_lead);
+    assert_eq!(view.because, "You dropped the task meanwhile.");
+    assert_eq!(trial.start_lead().await?, LeadStarted::NothingWaits);
+
+    // One from before the setting was the owner's all along.
+    let (old, from_before) = trial.built().await?;
+    assert_eq!(trial.allow(seen(1, false)).await?, 2);
+    trial.desk.drop(&old).await?;
+    trial.desk.take_up(&old).await?;
+    assert_eq!(store.result_offer("home", &from_before).await?, None);
+
+    // The next one is a new result.
+    let decided = trial.decide(&result, &task, Verdict::SendBack);
+    done(decided.await?);
+    let worker = trial.again(&task, 0).await?;
+    let result = trial.end(&worker, &task, &[], Word::Clear).await?;
+    trial.check(CheckState::Pass).await?;
+    trial.lead_with(&result).await?;
     Ok(())
 }
 

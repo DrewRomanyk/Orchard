@@ -564,7 +564,9 @@ async fn work(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Opti
     let result: Option<String> = sqlx::query_scalar(
         "SELECT r.id FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
             AND r.decision='accepted' AND r.superseded=0
-        WHERE p.space=? AND p.task=? AND p.read_only=0 AND p.review=0 ORDER BY p.position LIMIT 1",
+        WHERE p.space=? AND p.task=? AND p.read_only=0 AND p.review=0
+            AND NOT EXISTS (SELECT 1 FROM steps_off o WHERE o.space=p.space AND o.phase=p.id)
+        ORDER BY p.position LIMIT 1",
     )
     .bind(space)
     .bind(task)

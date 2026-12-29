@@ -1,9 +1,9 @@
-import type { ArtifactSummary, InboxItem, Phase, Project, Task, TaskArtifact, Workflow } from "../api/types.ts";
+import type { ArtifactSummary, InboxItem, Optional, Phase, Project, Task, TaskArtifact, Workflow } from "../api/types.ts";
 import type { LastRun } from "../talk/models.ts";
 import { counts, outside } from "./points.ts";
 import { tabOf } from "./tabs.ts";
 import { isLast, wayOf, type WayStep } from "./way.ts";
-import { currentTry, isRunning } from "./words.ts";
+import { currentTry, isRunning, UNNAMED } from "./words.ts";
 
 /** One step in a phase of the timeline. What a workflow calls a phase, one run of an agent with its result, is a step here. */
 export interface PhaseStep {
@@ -64,8 +64,6 @@ function byPhase<Step extends { partOf?: string }>(steps: Step[]): Step[][] {
   return groups;
 }
 
-/** What a phase of a flat list is called. */
-const UNNAMED = "Build";
 const nameOf = (task: Task, group: Phase[]): string => group[0]!.partOf ?? (task.review ? "Review" : UNNAMED);
 
 /** The steps of its phase that this step shares an agent with, and so a thread. Alone, if it has an agent of its own. */
@@ -91,27 +89,36 @@ export function threadName(task: Task, phase: Phase): string {
 
 type FlowStep = Workflow["phases"][number];
 
-/** The phases that a task of this workflow will have, each with its steps, and whether a new agent begins there. */
-export const phasesOfFlow = ({ phases }: Workflow): { word: string; steps: { step: FlowStep; begins: boolean }[] }[] =>
+/**
+ * The phases that a task of this workflow will have, each with its steps, and whether a new agent begins there. What is `off`
+ * until the owner switches it on says so itself, a phase for all of its steps.
+ */
+export const phasesOfFlow = ({ phases, optional = [] }: Workflow): { word: string; off?: Optional | undefined; steps: { step: FlowStep; begins: boolean; off?: Optional | undefined }[] }[] =>
   byPhase(phases).map((steps) => {
     const first = steps.find(({ sharesAgent }) => sharesAgent);
-    return { word: steps[0]!.partOf ?? UNNAMED, steps: steps.map((step) => ({ step, begins: !step.sharesAgent || step === first })) };
+    const off = (part: Optional["part"], name: string | undefined) => optional.find((one) => one.part === part && one.name === name);
+    return {
+      word: steps[0]!.partOf ?? UNNAMED, off: off("phase", steps[0]!.partOf),
+      steps: steps.map((step) => ({ step, begins: !step.sharesAgent || step === first, off: off("step", step.name) })),
+    };
   });
 
 /** The same in one line, to compare workflows by. */
-export const phasesInShort = (flow: Workflow): string =>
-  phasesOfFlow(flow).map(({ word, steps }) => `${word} (${steps.map(({ step }) => step.name).join(", ")})`).join(", then ");
+export const phasesInShort = (flow: Workflow): string => {
+  const named = (name: string, off: Optional | undefined) => (off ? `optional ${name}` : name);
+  return phasesOfFlow(flow).map(({ word, off, steps }) => `${named(word, off)} (${steps.map((one) => named(one.step.name, one.off)).join(", ")})`).join(", then ");
+};
 
 /**
  * The phases that this task has, each with its steps. The workflow says which of them belong together, and a flat list is one
- * phase without a name. Working out a design comes before them, and a flag of the task after them.
+ * phase without a name. Its brief comes before them, and a flag of the task after them.
  */
 export function phasesOf(task: Task, project: Project | undefined): TaskPhase[] {
   const groups = byPhase(task.phaseDetails);
   const steps = buildSteps(task, project);
   return [
-    // Nobody works out a design to review a change of somebody else.
-    ...(task.review ? [] : [{ key: "design", part: "design", word: "Design", steps: designSteps(task) } as const]),
+    // Nobody writes a brief to review a change of somebody else.
+    ...(task.review ? [] : [{ key: "design", part: "design", word: "Brief", steps: designSteps(task) } as const]),
     ...groups.map((group, i): TaskPhase => {
       const talk = talkOf(task, group);
       return {

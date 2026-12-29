@@ -106,7 +106,9 @@ pub(super) fn way(known: &Known, there: &ArtifactView, schedule: &Schedule) -> R
     for (name, value) in &schedule.with {
         let asks = |one: &&Input| one.name == *name && one.name != share.input;
         let input = set.inputs.iter().find(asks).ok_or_else(|| {
-            format!("The design says “with: {name}”, and the kind {title} asks for no such thing.")
+            format!(
+                "The schedule says “with: {name}”, and the kind {title} asks for no such thing."
+            )
         })?;
         let read = value_of(input, value);
         let read =
@@ -186,7 +188,7 @@ fn plan(
             let link = there.and_then(|one| one.links.iter().find(|link| link.task == task));
             let (Some(there), Some(link)) = (there, link) else {
                 missing.push(format!(
-                    "Link {what} to this task. The design calls it {}.",
+                    "Link {what} to this task. The schedule calls it {}.",
                     quoted(text)
                 ));
                 return None;
@@ -351,7 +353,7 @@ fn says(
     }
     if let Some(why) = &schedule.not_enough {
         says.push(format!(
-            "Turning it off is not enough. The design says: {}.",
+            "Turning it off is not enough. The schedule says: {}.",
             quoted(why)
         ));
     }
@@ -393,7 +395,7 @@ fn what_stays(
         ),
         _ if at.off => Some("This flag is off and stays off until you let it begin again.".into()),
         Next::Asks(Ask::ChangedByHand) => Some(
-            "People do not get what this design says. The flag stays as it is until you change that \
+            "People do not get what this schedule says. The flag stays as it is until you change that \
              there."
                 .into(),
         ),
@@ -440,7 +442,7 @@ fn clean_up(schedule: &Schedule) -> String {
     match &schedule.clean_up {
         CleanUp::After(1) => "1 day after everyone has it".into(),
         CleanUp::After(days) => format!("{days} days after everyone has it"),
-        CleanUp::Stays(why) => format!("The flag stays. The design says: {}", quoted(why)),
+        CleanUp::Stays(why) => format!("The flag stays. The schedule says: {}", quoted(why)),
     }
 }
 
@@ -475,12 +477,12 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                 "Its project is paused. A crossed limit still turns it off.".into()
             }
             Why::Hold(Hold::NewerDesign) => {
-                "There is a newer version of the design, and you have not approved it yet.".into()
+                "There is a newer version of the brief, and you have not approved it yet.".into()
             }
             Why::Hold(Hold::TaskIsOver) => "Its task is over.".into(),
             Why::Hold(Hold::KindChanged) => {
                 "Its kind does something else for this flag than you agreed to, or cannot be used any \
-                 more. Agree to the kind or approve the design again, or move the flag yourself."
+                 more. Agree to the kind or approve the brief again, or move the flag yourself."
                     .into()
             }
             Why::Hold(Hold::LinkEnded) => {
@@ -555,7 +557,7 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                 percent(*share)
             ),
             Ask::ChangedByHand => {
-                "Somebody changed the flag, and people do not get what the design says any more. \
+                "Somebody changed the flag, and people do not get what the schedule says any more. \
                  Bring it back there, or move it yourself from now on."
                     .into()
             }
@@ -704,7 +706,7 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
         (Some((said, _)), _) => now_says(one, &numbers, said),
         (None, RolloutState::Done) => "All of its steps are over.".into(),
         (None, RolloutState::Left) => "You move this flag yourself now.".into(),
-        (None, RolloutState::Replaced) => "You approved another design.".into(),
+        (None, RolloutState::Replaced) => "You approved another brief.".into(),
         (None, RolloutState::Over) => "Orchard does not move it any more.".into(),
         (None, _) => "Orchard has not looked at it yet.".into(),
     };
@@ -1544,7 +1546,7 @@ mod tests {
         }
         assert!(says(&off(0.0), 25.0, true).contains("moved this flag to 25%"));
         assert!(says(&good, 25.0, true).contains("moved this flag to 25%"));
-        assert!(says(&good, 10.0, false).contains("do not get what this design says"));
+        assert!(says(&good, 10.0, false).contains("do not get what this schedule says"));
 
         let after = |ended, tries| FlagBefore {
             tried: Some(Tried {

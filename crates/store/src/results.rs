@@ -16,7 +16,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     initiatives::open_for,
-    left_out::{ends, is_left_out},
+    left_out::{comes_back, ends},
     own_words::DECIDED,
     read::HowToTry,
     requests::GoesOn,
@@ -297,7 +297,7 @@ impl Store {
         .bind(&how_to_try)
         .execute(&mut *tx)
         .await?;
-        close_run(&mut tx, worker, Ending::Finished, "", None).await?;
+        close_run(&mut tx, worker, Ending::Finished).await?;
         tx.commit().await?;
         Ok(Finished::Proposed(id))
     }
@@ -507,7 +507,7 @@ impl Store {
             return Ok(Refusal::Missing.into());
         };
         if !open_for(&mut tx, space, found.task(), undoes.opens).await?
-            || !is_left_out(&mut tx, space, found.task(), undoes.left_out).await?
+            || !comes_back(&mut tx, space, found.task(), undoes.left_out).await?
         {
             return Ok(Refusal::Outdated.into());
         }
@@ -780,30 +780,20 @@ impl Proposal {
         note: &str,
     ) -> Result<()> {
         let space = tap.space;
-        let phases = later.iter().map(|(phase, ..)| phase);
-        for phase in phases.clone().chain([&self.phase]) {
-            sqlx::query("UPDATE results SET superseded=1 WHERE space=? AND phase=?")
-                .bind(space)
-                .bind(phase)
-                .execute(&mut *tx)
-                .await?;
-        }
+        // One that is off counts for nothing now. What it had is as old, should it be on again.
+        let off: Vec<String> = sqlx::query_scalar(
+            "SELECT l.id FROM phases p JOIN steps_off o ON o.space=p.space AND o.task=p.task
+            JOIN phases l ON l.space=o.space AND l.id=o.phase AND l.position>p.position
+            WHERE p.space=? AND p.id=?",
+        )
+        .bind(space)
+        .bind(&self.phase)
+        .fetch_all(&mut *tx)
+        .await?;
+        let phases = later.iter().map(|(phase, ..)| phase).chain(&off);
+        supersede(tx, space, &self.phase).await?;
         for phase in phases {
-            sqlx::query(
-                "UPDATE requests SET state='closed' WHERE space=? AND phase=? AND state='open'",
-            )
-            .bind(space)
-            .bind(phase)
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query(
-                "UPDATE phases SET redo_after=(SELECT coalesce(max(generation),0) FROM workers
-                    WHERE space=?1 AND phase=?2) WHERE space=?1 AND id=?2",
-            )
-            .bind(space)
-            .bind(phase)
-            .execute(&mut *tx)
-            .await?;
+            starts_anew(tx, space, phase).await?;
         }
         let facts = &self.facts;
         tell_note(tx, tap, &self.phase, facts.publication, (note, DECIDED)).await?;
@@ -897,7 +887,10 @@ impl Proposal {
         .await?;
         let Some(row) = row else { return Ok(None) };
         let phase: String = row.try_get("phase")?;
-        let facts = PhaseFacts::read(tx, space, &phase).await?;
+        // A step that is off has none, and nobody decides about its result.
+        let Some(facts) = PhaseFacts::read(tx, space, &phase).await? else {
+            return Ok(None);
+        };
         Ok(Some(Self {
             phase,
             generation: row.try_get("generation")?,
@@ -905,7 +898,7 @@ impl Proposal {
             publication: row.try_get("publication")?,
             is_open: row.try_get("open")?,
             is_accepted: row.try_get("accepted")?,
-            facts: facts.expect("a result belongs to a phase"),
+            facts,
         }))
     }
 }
@@ -973,4 +966,32 @@ async fn has_unread(tx: &mut SqliteConnection, space: &str, phase: &str) -> Resu
     .bind(INTERPRETATION)
     .fetch_one(tx)
     .await
+}
+
+async fn supersede(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<()> {
+    sqlx::query("UPDATE results SET superseded=1 WHERE space=? AND phase=?")
+        .bind(space)
+        .bind(phase)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Nothing that a phase made so far counts any more, because what comes before it is another work now.
+pub(crate) async fn starts_anew(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<()> {
+    supersede(tx, space, phase).await?;
+    sqlx::query("UPDATE requests SET state='closed' WHERE space=? AND phase=? AND state='open'")
+        .bind(space)
+        .bind(phase)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE phases SET redo_after=(SELECT coalesce(max(generation),0) FROM workers
+            WHERE space=?1 AND phase=?2) WHERE space=?1 AND id=?2",
+    )
+    .bind(space)
+    .bind(phase)
+    .execute(tx)
+    .await?;
+    Ok(())
 }

@@ -227,6 +227,8 @@ impl Store {
 }
 
 pub(crate) struct Phase {
+    /// Its place among all steps of the workflow, from 1.
+    number: u32,
     name: String,
     accepted: Option<String>,
     left_out: bool,
@@ -278,7 +280,8 @@ pub(crate) struct Known {
     /// The newest approval, or 0.
     pub publication: i64,
     pub dropped: Option<Dropped>,
-    pub phases: Vec<Phase>,
+    /// Those that are on, in order.
+    phases: Vec<Phase>,
     pub version: i64,
     pub flag: Option<String>,
     pub flag_by_owner: bool,
@@ -396,10 +399,16 @@ impl Known {
         waits.map(|(listed, _)| listed.wait.clone()).collect()
     }
 
+    /// The phase with this number, or the next one if that is off. `None` after the last one.
+    fn phase(&self, number: u32) -> Option<&Phase> {
+        self.phases.iter().find(|phase| phase.number >= number)
+    }
+
+    /// A wait for a step that is off holds back whatever comes next, and that is what it says.
     fn name_of(&self, step: Step) -> &str {
         match step {
-            Step::Designing => "Designing",
-            Step::Phase(position) => &self.phases[position as usize - 1].name,
+            Step::Designing => "Writing the brief",
+            Step::Phase(number) => self.phase(number).map_or("Merging", |phase| &phase.name),
             Step::Merging => "Merging",
         }
     }
@@ -416,8 +425,9 @@ pub(crate) struct Ends {
     pub was: Option<(String, Option<String>)>,
 }
 
-/// The task, the name, the accepted result, whether it was left out and whether a worker was there.
-pub(crate) type PhaseRow = (String, String, Option<String>, bool, bool);
+/// The task, the number, the name, the accepted result, whether it was left out and whether a worker
+/// was there.
+pub(crate) type PhaseRow = (String, u32, String, Option<String>, bool, bool);
 
 /// Every task of a space from one moment, oldest first.
 pub(crate) struct Board {
@@ -431,13 +441,14 @@ pub(crate) struct Board {
 impl Board {
     pub async fn read(tx: &mut SqliteConnection, space: &str) -> Result<Self> {
         let phases: Vec<PhaseRow> = sqlx::query_as(
-            "SELECT p.task, p.name, r.id, EXISTS (SELECT 1 FROM left_out_now o
+            "SELECT p.task, p.position, p.name, r.id, EXISTS (SELECT 1 FROM left_out_now o
                 WHERE o.space=p.space AND o.task=p.task AND o.position<p.position),
             EXISTS (SELECT 1 FROM workers w
                 WHERE w.space=p.space AND w.phase=p.id)
             FROM phases p LEFT JOIN results r ON r.space=p.space AND r.phase=p.id
                 AND r.decision='accepted' AND r.superseded=0
-            WHERE p.space=? AND p.task IS NOT NULL ORDER BY p.position",
+            WHERE p.space=? AND p.task IS NOT NULL AND NOT EXISTS (SELECT 1 FROM steps_off x
+                WHERE x.space=p.space AND x.phase=p.id) ORDER BY p.position",
         )
         .bind(space)
         .fetch_all(&mut *tx)
@@ -445,7 +456,7 @@ impl Board {
         Self::with(tx, space, phases).await
     }
 
-    /// The same, if somebody has read the phases of every task already, in order.
+    /// The same, if somebody has read the phases of every task that are on already, in order.
     pub async fn with(
         tx: &mut SqliteConnection,
         space: &str,
@@ -512,8 +523,9 @@ impl Board {
         let place = |id: &str| places.get(id).copied().ok_or(Error::RowNotFound);
         let mut tasks = tasks;
 
-        for (task, name, accepted, left_out, begun) in phases {
+        for (task, number, name, accepted, left_out, begun) in phases {
             tasks[place(&task)?].phases.push(Phase {
+                number,
                 name,
                 accepted,
                 left_out,
@@ -685,9 +697,9 @@ impl<'a> Look<'a> {
     }
 
     pub fn step(&self, known: &Known) -> Option<Step> {
-        let accepted = known.phases.iter().take_while(|p| p.accepted.is_some());
-        let accepted = u32::try_from(accepted.count()).expect("a workflow is short");
-        Step::of(&self.find(&known.id)?, accepted)
+        let next = known.phases.iter().find(|phase| phase.accepted.is_none());
+        let next = next.map_or(1, |phase| phase.number);
+        Step::of(&self.find(&known.id)?, next)
     }
 
     /// Whether another task holds this phase back now.
@@ -795,7 +807,6 @@ impl<'a> Look<'a> {
         let one = known.beforehand.as_ref()?;
         let next = one.phases.first();
         let position = next.or(one.may_try())?.position;
-        let place = position as usize - 1;
         let says = match one.ended {
             Some(why) => {
                 let what = match next {
@@ -812,11 +823,12 @@ impl<'a> Look<'a> {
                 let list = known.list();
                 let reads = |on: &String, point| self.reads(on, point);
                 let holding = holding(&list, Step::Phase(position), reads);
-                let before = place.checked_sub(1).map(|before| &known.phases[before]);
+                let mut before = known.phases.iter().rev();
+                let before = before.find(|phase| phase.number < position);
                 let before = before.filter(|phase| phase.accepted.is_none());
                 let before = before.map(|phase| &*phase.name);
                 let phases = one.phases.iter();
-                let mut steps = phases.map(|at| &*known.phases[at.position as usize - 1].name);
+                let mut steps = phases.map(|at| known.name_of(Step::Phase(at.position)));
                 let title = |id: &String| self.title(id);
                 let starts = steps.next().map(|step| {
                     let later: Vec<_> = steps.collect();
@@ -963,7 +975,7 @@ impl<'a> Look<'a> {
             title: &waiter.title,
             free: *free,
             begun: match step {
-                Step::Phase(position) => waiter.phases[*position as usize - 1].begun,
+                Step::Phase(number) => waiter.phase(*number).is_some_and(|phase| phase.begun),
                 Step::Designing | Step::Merging => false,
             },
         });

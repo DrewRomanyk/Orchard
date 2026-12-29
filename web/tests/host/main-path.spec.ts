@@ -1,3 +1,4 @@
+// Guards tap: from an empty Orchard to an accepted branch
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -74,8 +75,8 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   // What the task is for is part of what the owner agreed to.
   await page.goto(`${orchard.url}#${task}?show=design`);
   const design = page.getByRole("main");
-  await design.getByRole("button", { name: "Edit the design" }).click();
-  const words = design.getByRole("textbox", { name: "Design" });
+  await design.getByRole("button", { name: "Edit the brief" }).click();
+  const words = design.getByRole("textbox", { name: "Brief" });
   await words.fill((await words.inputValue()).replace("## Outcome\n", "## Outcome\n\nIn the morning it rings again.\n"));
   await design.getByRole("button", { name: "Save as a new revision" }).click();
   await expect(design).toContainText("A protected section changed: Outcome.");

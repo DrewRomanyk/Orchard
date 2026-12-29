@@ -7,14 +7,14 @@ What Orchard keeps in its data folder:
 | What | How large | When it goes | What is lost with it |
 |---|---|---|---|
 | Work folder, scratch, readable copy and notes of a run | A checkout with its history, and all that was built in it | Once the run ended and its edits are saved. If that fails, Orchard tries again every minute | What the project ignores. Also what an agent put aside in that folder's own Git, by a stash or on another branch, and what lies in another folder named `.git` that Git does not take for a repository (old-648) |
-| Folders of checks and tries | The same, and on Linux the downloads once more | When they end, or when the next Orchard starts | Nothing of Orchard's. What the owner puts into such a folder of Orchard's goes too (old-649) |
+| Folders of checks and tries | The same, and on Linux the downloads once more | When they end, or when the next Orchard starts | Nothing |
 | Looks at pull requests | 200 MB each | After an hour, or if all of them take more than 1 GB | One has to look again |
 | What tools wrote about bad ends | 512 KB each | After 7 days, or over 50 MB | Clues |
 | Copies of folders that threads read | The history of a repository | After 30 days, or over a fiftieth of the disk (1 to 10 GB) | A minute, when a thread reads that folder again |
 | Downloads that the owner prepared | Any | After 60 days, or over a twentieth of the disk (3 to 30 GB) | The owner runs the command again |
 | Halves of what a crash interrupted | Any | When the next Orchard starts, and each hour | Nothing |
 | A project's private copy, the Lead's notes, the edits of threads | Commits, saves and unsaved edits | Only with the project | It can be the only copy |
-| Kept folders | Any | Never. Going back to older data [leaves those that it means in their place](#going-back) | The only copy |
+| Kept folders | Any, mostly without what the project ignores | Never. Going back to older data [leaves those that it means in their place](#going-back) | The only copy |
 | What an agent's tool keeps, so that [the same agent goes on](003-dispatch.md#the-same-agent-goes-on) | A long conversation, a few MB | When its task is finished or dropped, a new agent takes over, or its project is deleted | Nobody goes on with it any more |
 | Conversation, logs and evidence | 4 MB of output and 200 MB of evidence for a run | Never | The record |
 | The copies from before an update | Up to three | As before, by the update itself | The way back |
@@ -24,9 +24,11 @@ What Orchard keeps in its data folder:
 
 - **It stays if anything is uncertain.** A copy that threads read goes only if branches or tags of the owner's repository hold every one of its commits. One that merely lies there can go with the next `git gc`, and one that only a branch of a server holds with the next `git fetch --prune`. Downloads go only if nothing is there but what a noted command of Orchard's put there, because only then the settings say how to have them again. A whole file of evidence that no row names stays too.
 - **A short answer is no answer.** Git leaves out a pack or a folder that it cannot read, and still says that all went well. So before a copy goes, Orchard lets Git read all of it, and an empty list counts as uncertain. In the same way a folder that Git could not open keeps the work folder, and on a Mac a list of processes in which Orchard itself is missing counts as none.
+- **Only what Orchard made goes by its name.** The folder of a run goes if the database knows that run, and everything else only by the exact name that Orchard gives: a check has its time in 16 digits, so `2024-05-01` is no check. The owner can put a folder there by hand, and `photos-2026` looks like a run. What Orchard does not know stays. It names that where it says everything about itself, in the terminal or the log of the service: at each start for `work`, `scratch`, `readable`, `checks` and in `private` for `runs`, `plugin-notes`, `projects`, `tool-logs` and `readers`, and beside the copies of a kind when it deletes one of these. In its other folders nothing of the owner's goes either, and nobody names it. If Orchard cannot read which deleted projects still have folders, it calls no run unknown.
 - **Age and size, the longest unused first.** What was used within a day (copies) or two weeks (downloads) stays also over the size.
 - **Nothing behind a link is removed.** If one of Orchard's own folders was replaced by a link, it says so and removes nothing there.
 - **Everything is moved to a name of its own first and removed then.** So a crash leaves the whole or a half with that name, and no name of a half fits anything else. Two Orchards on one computer have two data folders, and none looks outside of its own.
+- **What the project ignores goes first,** once nothing of a run is left and before its edits are saved. It would go with the folder in any case. But a build can fill the disk to the last byte, and then the edits would wait for room and the build for the edits. This needs no room itself. So a folder that is kept can miss an `.env` that an agent made there, and a build. Nobody may rely on that: one from before this has them, and so has one where this failed. Another repository in the folder stays whole, whatever Git thinks of it. Every `.gitignore` stays too, also one that ignores itself, or Git would take the rest of its folder for edits.
 - **When the disk is full, Orchard does not clear more than usual.** It would take away what the owner needs next, for a problem that is seldom Orchard's.
 
 **What waits**

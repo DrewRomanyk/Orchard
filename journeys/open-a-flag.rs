@@ -1,3 +1,4 @@
+// Guards rights, tap, data: a flag opens only by its approved schedule, each step once
 //! A flag in a file opens by the schedule of its design, through the whole program. A file is the flag,
 //! another one has its number, and a small kind says what runs. The test turns the clock.
 
@@ -65,6 +66,62 @@ fn a_flag_opens_by_its_schedule_and_goes_off_when_a_number_turns_bad() {
         shop.moves(),
         ["10.0 did", "100.0 did", "0.0 did", "10.0 did", "0.0 did"]
     );
+    host.stop();
+}
+
+/// The owner switches on another phase of a design that they approved before. The yes to its flag is for that
+/// version of the design, so neither the flag nor what the owner said about it since changes.
+#[test]
+fn another_choice_of_phases_leaves_the_flag_alone() {
+    let shop = Shop::new();
+    with_a_rollout(&shop.place);
+    let host = shop.host();
+    let task = shop.task_of(&host, "own/ship");
+    shop.link_all(&host, &task);
+    let path = format!("/api/tasks/{task}/approve");
+    let chooses = |rollout: bool| {
+        let mut body = approval(&host.task(&task));
+        body["optional"] = switched(rollout, false);
+        body
+    };
+    let read = read_plans(&host.task(&task));
+    let mut first = chooses(false);
+    first["rollouts"] = read.clone();
+    let first = host.tap(&path, &first)["rollouts"][0].clone();
+    let paused = taps(&host, &first, "pause")["rollouts"][0].clone();
+    let again = host.tap(&path, &chooses(true));
+    assert_eq!(again["rolloutPlans"], Value::Null, "it asks for nothing");
+    let still = &again["rollouts"][0];
+    assert_eq!(
+        [&still["id"], &still["paused"], &still["shown"]],
+        [&first["id"], &json!(true), &paused["shown"]],
+        "the pause stays, and what was read of it still counts: {still:#}"
+    );
+    taps(&host, still, "go_on");
+
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    host.tap(&path, &chooses(false));
+    let open = until_share(&shop, &host, &task, 10);
+    assert_eq!(open["id"], first["id"], "it goes on where it was");
+    assert_eq!(shop.moves(), ["10.0 did"]);
+
+    // The owner takes the yes back. A page from before cannot bring it again with another choice.
+    let left = taps(&host, &open, "leave");
+    assert_eq!(left["rollouts"][0]["state"], "left");
+    let mut late = chooses(true);
+    late["rollouts"] = read_plans(&host.task(&task));
+    let (status, why) = host.refused(&path, &late);
+    assert_eq!(status, 409, "{why}");
+    let after = host.tap(&path, &chooses(true));
+    assert_eq!(after["rollouts"][0]["state"], "left");
+    let mut yes = json!({ "publication": after["design"]["publication"]["number"], "revision": 1 });
+    yes["rollouts"] = read_plans(&after);
+    let task = host.tap(&format!("/api/tasks/{task}/rollouts"), &yes);
+    let [old, new] = [&task["rollouts"][0], &task["rollouts"][1]];
+    assert_eq!([&old["id"], &old["state"]], [&first["id"], &json!("left")]);
+    assert_eq!(new["can"][0], "pause", "a right of its own: {new:#}");
     host.stop();
 }
 
@@ -719,7 +776,7 @@ fn is_out_of_the_code(shop: &Shop, host: &Orchard, task: &str) -> String {
     shop.passes(DAY, 0.01);
     seen("100%");
     shop.passes(DAY, 0.01);
-    let waits = until_end(host, task, "The design leaves it there for 14 days.");
+    let waits = until_end(host, task, "The schedule leaves it there for 14 days.");
     assert_eq!(waits["state"], "done", "{waits}");
     assert_ne!(host.task(task)["stage"], "done", "its flag is still there");
     assert_eq!(waits_for_owner(host), [""; 0]);

@@ -11,7 +11,9 @@ import { onlyByTap, setAccepts } from "./accepts.ts";
 import { cannotWait, holding, impossible, invalid, MERGING, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
 import { Artifacts } from "./artifacts.ts";
 import { Home } from "./home.ts";
+import { Parts } from "./optional.ts";
 import { evidenceFile } from "./proof.ts";
+import { Limits } from "./limits.ts";
 import { Names } from "./names.ts";
 import { Threads, type KeptThread } from "./threads.ts";
 import * as fates from "./fates.ts";
@@ -70,6 +72,8 @@ export class Mock {
   readonly noRoom = new Map<string, string>();
   /** What it knows of phases where somebody wrote to an agent. It stays with the phase, whatever becomes of its result. */
   readonly #wrote = new Map<string, T.Steered>();
+  /** What the owner can leave out. */
+  readonly parts = new Parts();
   /** How far its clock is ahead, in milliseconds, for a test that lets time pass. */
   ahead = 0;
   /** True takes every connection and never answers, like a forwarded port whose other end is asleep. */
@@ -107,6 +111,8 @@ export class Mock {
   readonly left = new Map<string, Partial<T.WhatIsLeft>>([
     ["acc-codex", { limits: [{ name: "Five hours", left: 73 }, { name: "Weekly", left: 42 }] }],
   ]);
+  /** What the owner chose for the limits of the accounts. */
+  readonly limits = new Limits();
   /** Drops every connection after its change was made, so the answer never arrives. */
   loseAnswers = false;
   /**
@@ -348,7 +354,7 @@ export class Mock {
   proposes(more: Partial<T.Proposal> = {}): T.Proposal {
     const list = { ...newTasks(this.project("prj-orchard"), this.world.packs[0]!), ...more };
     // The Lead can name an agent and phases. Without them all phases can start, and with the design still open none.
-    list.tasks = list.tasks.map(({ starts, ...line }) => ({ ...line, ...(line.approves && { starts: starts ?? { phases: line.workflow.phases.map(({ name }) => name) } }), ...untouchedOf(this.#template(({ id }) => id === line.workflow.id), line.design) }));
+    list.tasks = list.tasks.map(({ starts, ...line }) => ({ ...line, ...(this.parts.of.has(line.workflow.id) && { optional: structuredClone(this.parts.of.get(line.workflow.id)!) }), ...(line.approves && { starts: starts ?? { phases: line.workflow.phases.map(({ name }) => name) } }), ...untouchedOf(this.#template(({ id }) => id === line.workflow.id), line.design) }));
     const { proposals } = this.world;
     list.number = Math.max(list.number, ...proposals.map(({ number }) => number + 1));
     proposals.unshift(list);
@@ -419,6 +425,7 @@ export class Mock {
 
   /** All of it or nothing, so everything that can be refused comes first. */
   #beginWithLead(body: T.BeginWithLead): string {
+    if (body.initiative !== undefined && body.newInitiative) throw new Refused("invalid", "Name an initiative, or a new one. Not both.");
     const { project: fresh, newInitiative: aim } = body;
     if ((body.projectId === undefined) === (fresh === undefined)) throw new Refused("invalid", "Name a project, or a new one. Not both.");
     if (!body.text?.trim() && body.draft === undefined) throw new Refused("invalid", "Say what you want.");
@@ -444,7 +451,7 @@ export class Mock {
       ...(body.text !== undefined && { text: body.text }), ...(body.thread && { thread: body.thread }), ...(body.draft !== undefined && { draft: body.draft }), ...(initiative !== undefined && { initiative }),
       ...(body.signedIn !== undefined && { signedIn: body.signedIn }), ...(body.pause !== undefined && { pause: body.pause }),
     });
-    return project.id;
+    return [project.id, ...(aim ? [initiative!] : [])].join(" ");
   }
 
   #writeToLead(projectId: string, body: T.WriteToLead): void {
@@ -453,7 +460,9 @@ export class Mock {
     if (text === "") throw new Refused("invalid", "The message is empty.");
     if (text !== undefined && text.length > LONGEST_MESSAGE) throw new Refused("invalid", `The message has ${text.length} characters. At most ${LONGEST_MESSAGE} are possible.`);
     if (text === undefined && body.thread) throw new Refused("invalid", "Say what the Lead should do with the thread.");
-    if (text === undefined && body.initiative) throw new Refused("invalid", "Say what the Lead should do in the initiative.");
+    if (body.initiative !== undefined && body.newInitiative) throw new Refused("invalid", "Name an initiative, or a new one. Not both.");
+    if (body.newInitiative) this.#aim(body.newInitiative);
+    if (text === undefined && (body.initiative || body.newInitiative)) throw new Refused("invalid", "Say what the Lead should do in the initiative.");
     const account = this.#account(body.accountId);
     if (!body.working && !account.available && !account.limit) throw new Refused("blocked", account.why ?? `${account.name} is not available.`);
     if (!body.working) {
@@ -475,10 +484,13 @@ export class Mock {
     if (!working && lead.isEnding)
       throw new Refused("blocked", "Orchard has not confirmed yet that the last worker stopped. If this takes longer than a minute, the end of its log says what may still run. End that, or restart your computer.");
     if (text !== undefined) {
-      const initiative = this.#openIn(projectId, body.initiative);
+      this.#openIn(projectId, body.initiative);
       const thread = body.thread && this.thread(body.thread.threadId);
       const no = thread && this.threads.handOver(thread, projectId, body.thread!.newest);
       if (no) throw new Refused(...no);
+      // All that can be refused came before.
+      const made = body.newInitiative && this.#newInitiative(projectId, { requestId: "", ...body.newInitiative });
+      const initiative = made ?? this.#openIn(projectId, body.initiative);
       this.leftForLead(projectId, text, thread && { threadId: thread.id, begins: this.threads.shown(thread.id).begins, newest: body.thread!.newest }, body.about, initiative && { initiativeId: initiative.id, name: initiative.name }, this.#give(projectId, body.draft));
       if (thread) this.changed([], [], [thread.id]);
     }
@@ -521,7 +533,7 @@ export class Mock {
   }
 
   #changeThread(one: KeptThread, part: string | undefined, body: T.WriteInThread & T.Stop & T.SeeThread & T.PutAway): string {
-    if (part === "seen") this.threads.see(one, body.newest);
+    if (part === "seen") this.threads.see(one, body.newest, body.back);
     else if (part === "away") {
       const no = this.threads.put(one, body);
       if (no) throw new Refused(...no);
@@ -622,14 +634,18 @@ export class Mock {
           add({ ...at, section: "working", kind: "waiting", title: name, detail: "Its checks run.", at: phase.result!.at });
         } else if (phase.status === "result") {
           add({ ...at, section: phase.result!.offer?.with === "lead" ? "waiting" : "needs_you", kind: "result", title: name, detail: phase.result!.summary, at: phase.result!.at });
+        } else if (phase.status === "stopped" && phase.afterLimit?.next === "goes_on" && !phase.afterLimit.stuck) {
+          add({ ...at, section: "waiting", kind: "waiting", title: name, detail: this.#goesOnAfterLimit(task, phase.afterLimit), at: phase.run?.endedAt ?? task.updatedAt });
+        } else if (phase.status === "stopped" && phase.asksAt !== undefined) {
+          add({ ...at, section: "waiting", kind: "waiting", title: name, detail: `${this.#account(phase.run!.accountId).name} is at its limit. Orchard asks you after the reset.`, at: phase.run!.endedAt! });
         } else if (phase.status === "stopped") {
-          add({ ...at, section: "needs_you", kind: "stopped", title: name, detail: phase.run?.detail ?? "It ended without a result.", at: phase.run?.endedAt ?? task.updatedAt });
+          add({ ...at, section: "needs_you", kind: "stopped", title: name, detail: this.#atTheLimit(phase) ?? phase.run?.detail ?? "It ended without a result.", at: phase.run?.endedAt ?? task.updatedAt });
         } else if (phase.status === "continue") {
           if (!phase.goesOn?.holds || phase.goesOn.stuck) add({ ...at, section: "needs_you", kind: "continue", title: name, detail: phase.goesOn?.stuck ?? phase.waiting.at(-1)?.text ?? "Something waits for the next worker.", at: task.updatedAt });
         } else if (phase.status === "ready" && !edit) {
           const starts = task.startsItself;
           const waits = starts?.holds && starts.phaseIds.includes(phase.id);
-          if (!waits || starts.stuck) add({ ...at, section: "needs_you", kind: "start", title: name, detail: (waits ? starts.stuck : starts && !starts.holds ? starts.says : undefined) ?? `Design r${publication?.revision} is approved.`, at: task.updatedAt });
+          if (!waits || starts.stuck) add({ ...at, section: "needs_you", kind: "start", title: name, detail: (waits ? starts.stuck : starts && !starts.holds ? starts.says : undefined) ?? `Brief r${publication?.revision} is approved.`, at: task.updatedAt });
         } else if (phase.delivery?.state === "failed") {
           add({ ...at, section: "needs_you", kind: "branch", title: name, detail: phase.delivery.why!, at: task.updatedAt });
         } else if (phase.status === "working" && this.unseen.get(phase.id)?.asks) {
@@ -776,6 +792,11 @@ export class Mock {
       const detail = this.#cannotStart(this.#account(accountId), asks);
       return { taskId: task.id, title: task.title, phaseId: phase.id, name: phase.name, accountId, ...(detail && { detail }) };
     }));
+    if (paused) for (const task of mine.filter((task) => this.#held(task))) for (const { id, name, status, afterLimit } of task.phaseDetails) {
+      if (status !== "stopped" || afterLimit?.next !== "goes_on") continue;
+      const detail = afterLimit.at === undefined ? undefined : "The limit has to reset first.";
+      goesOn.push({ taskId: task.id, title: task.title, phaseId: id, name, accountId: afterLimit.accountId, afterLimit: true, ...(detail && { detail }) });
+    }
     return { newest: this.#pauses.get(projectId) ?? 0, running, starts, goesOn };
   }
 
@@ -981,6 +1002,25 @@ export class Mock {
     task.pace++;
   }
 
+  /** One that is gone has nothing to choose. */
+  #shown = (one: T.Account): T.Account => (one.pays === "" ? one : { ...one, atLimit: this.limits.choice(one, this.world.accounts) });
+
+  #goesOnAfterLimit(task: T.Task, { accountId, step }: T.AfterLimit): string {
+    const { name } = this.#account(accountId);
+    if (this.#held(task)) return `It goes on by itself with ${name}, once the project goes on.`;
+    return step === "reset" ? `It goes on by itself when the limit of ${name} resets.` : `It goes on by itself with ${name}.`;
+  }
+
+  /** What the Host says there in place of the words of the tool. */
+  #atTheLimit({ afterLimit, limitIsOver, run }: T.Phase): string | undefined {
+    if (!run || afterLimit?.stuck) return afterLimit?.stuck;
+    const says = afterLimit?.next === "taps" ? `${this.#account(afterLimit.accountId).name}, your backup, waits for your tap.` : afterLimit?.says;
+    if (!says && !limitIsOver) return undefined;
+    const { name } = this.#account(run.accountId);
+    if (limitIsOver) return `The limit of ${name} has reset. ${says ?? "Continue when you want."}`;
+    return `${name} is at its limit. ${says}`;
+  }
+
   #account(id: string): T.Account {
     return found(this.world.accounts.find((a) => a.id === id));
   }
@@ -1105,7 +1145,7 @@ export class Mock {
     if (kind === "accounts" && part === "left") return this.#left(this.#account(id).id);
     if (kind === "accounts" && part === "at-work") return this.#atWork([this.#account(id).id]);
     if (kind === "plugins" && part === "at-work") return this.#atWork(w.accounts.filter((one) => one.plugin === id).map((one) => one.id));
-    if (kind === "accounts") return w.accounts;
+    if (kind === "accounts") return w.accounts.map((one) => this.#shown(one));
     if (kind === "favorites") return this.favorites;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies T.SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
@@ -1200,7 +1240,10 @@ export class Mock {
       if (!repeat) this.#setMayCreate(id, body);
       return this.#mayCreate(id);
     }
-    if (kind === "beginnings") return { projectId: repeat ?? this.#beginWithLead(body) } satisfies T.Begun;
+    if (kind === "beginnings") {
+      const [projectId, initiativeId] = (repeat ?? this.#beginWithLead(body)).split(" ");
+      return { projectId: projectId!, ...(initiativeId !== undefined && { initiativeId }) } satisfies T.Begun;
+    }
     if (kind === "projects" && !id) return repeat ? this.project(repeat) : this.#newProject(body);
     if (kind === "projects" && part === "tasks") return repeat ? this.#full(this.task(repeat)) : this.#newTask(id, body);
     if (kind === "projects" && part === "reviews") return repeat ? this.#full(this.task(repeat)) : this.#newReview(id, body);
@@ -1351,6 +1394,14 @@ export class Mock {
       this.changed();
       return plugin;
     }
+    if (kind === "accounts" && part === "at-limit") {
+      const account = this.#account(id);
+      const why = repeat ? undefined : this.limits.set(account, this.world.accounts, body as T.SetAtLimit, iso());
+      if (why === "outdated") throw outdated("This has changed since the page showed it.");
+      if (why) throw new Refused("blocked", "You cannot choose this for this account.");
+      this.changed();
+      return this.#shown(account);
+    }
     if (kind === "accounts" && part === "starts") {
       const account = this.#account(id);
       const { starts, byUse } = body as T.SetStarts;
@@ -1367,6 +1418,7 @@ export class Mock {
       const { budget, was } = body as T.SetBudget;
       if (!repeat && was !== account.budget) throw outdated("The budget was changed after this was shown.");
       if (!repeat) account.budget = budget;
+      if (!repeat && budget === "not_set") this.limits.ends(account.id, "What you chose for this limit ended, because you turned off automatic starts for an account in your choice.");
       this.changed();
       return account;
     }
@@ -1538,7 +1590,7 @@ export class Mock {
       const { asks: _, since: __, ...one } = this.rolls(task);
       return {
         ...one, id: `o-${flag}`, artifactId: `art-${flag}`, flag, state: "done", share: "100%", steps: one.steps.map((step) => ({ ...step, is: "over" })), now: "All of its steps are over.", can: [], numbers: this.#unmeasured(one),
-        end: { outOfCode: "next", deleted: "next", now: "Everyone has it. The design leaves it there for 14 days.", asks: false, wrong: false, kept: false, over: false, can: ["keep"], shown: "e1", places: [], names: ["src/pay.ts", "src/pay.test.ts"], ...end },
+        end: { outOfCode: "next", deleted: "next", now: "Everyone has it. The schedule leaves it there for 14 days.", asks: false, wrong: false, kept: false, over: false, can: ["keep"], shown: "e1", places: [], names: ["src/pay.ts", "src/pay.test.ts"], ...end },
       };
     });
     task.rollouts = flags;
@@ -1934,7 +1986,7 @@ export class Mock {
     const { plan } = task;
     const result = this.#delivered(task);
     if (result !== resultId || flag !== plan.flag || newest !== Math.max(0, ...plan.words.map((word) => word.number))) throw outdated("What is known about this task has changed.");
-    if (point === "design_approved" || point === "accepted") throw new Refused("blocked", "Orchard knows this itself. Approve the design or accept the result instead.");
+    if (point === "design_approved" || point === "accepted") throw new Refused("blocked", "Orchard knows this itself. Approve the brief or accept the result instead.");
     if (flag === undefined && (point === "flag_some" || point === "flag_everyone")) throw new Refused("blocked", "This task ships behind no flag.");
     const { sets } = ownerSays(plan.words, { resultId, flag }, point === "done" ? (flag === undefined ? "merged" : "flag_everyone") : point, reached);
     const number = this.#nextWord(task);
@@ -2127,7 +2179,7 @@ export class Mock {
   }
 
   /** Everything that the Host refuses, looked at before the first task is made. So a refused tap creates nothing. */
-  #fittingList(projectId: string, { proposal, leaves = [], base, startsFrom, flags, starts, usual, pause }: T.AcceptProposal): T.Proposal {
+  #fittingList(projectId: string, { proposal, leaves = [], base, startsFrom, flags, starts, usual, pause, optional = [] }: T.AcceptProposal): T.Proposal {
     const list = this.#openList(projectId, proposal);
     const no = (why: string) => new Refused("blocked", `Nothing was created. ${why}`);
     for (const { key, accountId, signedIn, asks } of starts) {
@@ -2156,6 +2208,7 @@ export class Mock {
     if (starts.length) this.#samePause(projectId, pause);
     if (leaves.some((key) => !list.tasks.some((one) => one.key === key))) throw no("This list has no such task, so it cannot be left out.");
     const kept = list.tasks.filter(({ key }) => !leaves.includes(key));
+    if (kept.some((line) => !this.parts.fits(line.approves ? line.optional : [], optional.find(({ key }) => key === line.key)?.chosen)) || optional.some(({ key }) => leaves.includes(key))) throw outdated("What a task of this list can leave out has changed.");
     if (!kept.length) throw no("Every task of the list is left out. Take one back, or decline the list.");
     for (const { title, waits } of kept) {
       const on = waits.find(({ onNew }) => onNew !== undefined && leaves.includes(onNew))?.onNew;
@@ -2174,7 +2227,7 @@ export class Mock {
       if (dropped) throw no(`“${title}” waits for “${dropped.title}”, which was dropped.`);
     }
     const draft = list.tasks.find((line) => starts.some(({ key }) => key === line.key) && !(line.approves && line.starts));
-    if (draft) throw no(`“${draft.title}” cannot start by itself, because the list does not have its design approved or names no phase.`);
+    if (draft) throw no(`“${draft.title}” cannot start by itself, because the list does not have its brief approved or names no phase.`);
     return list;
   }
 
@@ -2201,12 +2254,18 @@ export class Mock {
       const holding = line.waits.filter(({ reached }) => !reached);
       task.waits = holding.map(({ on, onNew, says }) => ({ on: on ?? found(list.tasks.find(({ key }) => key === onNew)?.taskId), until: says.includes("merged") ? "merged" as const : "accepted" as const, says }));
       const start = tap.starts.find(({ key }) => key === line.key);
-      const phaseIds = task.phaseDetails.filter(({ name }) => line.starts?.phases.includes(name)).map(({ id }) => id);
-      if (start && line.starts) line.starts.accountId = start.accountId;
+      const optional = tap.optional?.find(({ key }) => key === line.key)?.chosen;
+
+      if (optional) this.parts.choose(task, optional);
+      for (const one of line.optional ?? []) one.on = task.optional?.some(({ part, name, on }) => on && part === one.part && name === one.name) ?? false;
+      const named = line.starts?.accountId === undefined ? undefined : line.starts.phases;
+      const starts = task.phaseDetails.filter(({ name }) => named?.includes(name) ?? true);
+      const phaseIds = starts.map(({ id }) => id);
+      if (start && line.starts) line.starts = { accountId: start.accountId, phases: starts.map(({ name }) => name) };
       else delete line.starts;
       if (line.approves) {
         this.#approve(task, {
-          requestId: "", revision: 1, newest: 1, publication: 0, plan: 1, closes: [], stops: [], outdates: [],
+          requestId: "", revision: 1, newest: 1, publication: 0, plan: 1, closes: [], stops: [], outdates: [], ...(optional && { optional }),
           ...(start && { startsItself: { accountId: start.accountId, phases: phaseIds.map((phaseId) => ({ phaseId, generation: 0 })), ...(start.signedIn !== undefined && { signedIn: start.signedIn }), ...(start.asks && { asks: start.asks }), before: { number: 0, holds: false }, startsFrom: tap.startsFrom, ...(tap.tries !== undefined && { tries: tap.tries }) } }),
         });
       }
@@ -2263,10 +2322,12 @@ export class Mock {
       design: { id: `${id}-design`, title: body.title, revisions: [{ number: 1, author: this.world.owner, at: iso() }], latest: { number: 1, text: body.design } },
       phaseDetails: flow.phases.map((p, i) => ({
         id: `${id}-${i}`, taskId: id, name: p.name, purpose: p.purpose, proof: p.proof, readOnly: p.readOnly, ...(p.partOf !== undefined && { partOf: p.partOf }), ...(p.sharesAgent && { sharesAgent: true }), ...(p.review && { review: true }), status: "blocked", baseMoved: false, wentAhead: false,
-        blockedBy: i === 0 ? "The design is not approved yet." : `${flow.phases[i - 1]!.name} has to be accepted first.`,
+        blockedBy: i === 0 ? "The brief is not approved yet." : `${flow.phases[i - 1]!.name} has to be accepted first.`,
         history: [], checks: [], evidence: [], earlier: [], waiting: [], takenUp: [],
       })),
     };
+    const optional = this.parts.of.get(flow.id);
+    if (optional) this.parts.give(task, optional);
     this.world.texts.set(id, new Map([[1, body.design]]));
     this.world.tasks.push(task);
     initiative?.tasks.push(id);
@@ -2343,7 +2404,7 @@ export class Mock {
     design.latest = { number, text };
     design.revisions.push({ number, author, at: iso() });
     if (design.publication) {
-      this.#endStarts(task, "its design changed");
+      this.#endStarts(task, "its brief changed");
       const approved = this.world.texts.get(task.id)!.get(design.publication.revision)!;
       design.edit = editOf(approved, text, task.requests.filter((r) => r.state === "open").map((r) => r.id));
     }
@@ -2352,9 +2413,10 @@ export class Mock {
   #approve(task: T.Task, body: T.Approval): void {
     const { design } = task;
     const before = design.publication;
-    if ((before?.number ?? 0) !== body.publication) throw outdated("The design was approved again after this was shown.");
+    if ((before?.number ?? 0) !== body.publication) throw outdated("The brief was approved again after this was shown.");
     if (body.plan !== task.plan.version) throw outdated("What this task waits for has changed.");
     if (body.newest !== design.latest.number) throw outdated(`r${design.latest.number} is newer than what was on your screen.`);
+    if (body.rollouts && before?.revision === body.revision) throw outdated("The yes to its flag is given at the flag.");
     if (body.rollouts) this.#letMove(task, { rollouts: body.rollouts });
     const open = task.requests.filter((r) => r.state === "open");
     const seen = (all: T.Approval["closes"]) => all.map((r) => `${r.id} ${r.version}`).join();
@@ -2366,16 +2428,18 @@ export class Mock {
       if (!all(task.phaseDetails.filter((p) => p.status === "result").map((p) => p.result!.id), body.outdates)) throw outdated("Another result waits for you than the page showed.");
     }
     if (body.leftOut !== task.leftOut?.id) throw outdated("Which phases you went on without has changed.");
+    if (!this.parts.fits(task.optional, body.optional)) throw outdated("What this task can leave out has changed.");
     this.#backAgain(task);
+    this.parts.choose(task, body.optional ?? []);
     if (body.startsItself) this.#startsItself(task, body.startsItself);
-    else this.#endStarts(task, "its design changed");
+    else this.#endStarts(task, "its brief changed");
     design.publication = { number: body.publication + 1, revision: body.revision, by: this.world.owner, at: iso() };
     delete design.edit;
     for (const r of open) Object.assign(r, { state: "closed", closedBecause: `You approved r${body.revision}. If it still matters, the next worker asks again.` });
     for (const phase of task.phaseDetails) {
-      if (phase.status === "working" && phase.run) Object.assign(phase.run, { endedAt: iso(), ending: "stopped", detail: "Stopped because a new design was approved." });
+      if (phase.status === "working" && phase.run) Object.assign(phase.run, { endedAt: iso(), ending: "stopped", detail: "Stopped because a new brief was approved." });
       if (["working", "asks", "result", "stopped", "continue"].includes(phase.status)) {
-        this.#deliver(task, phase.id, "design", `Design r${body.revision} is approved.`);
+        this.#deliver(task, phase.id, "design", `Brief r${body.revision} is approved.`);
         phase.status = "continue";
       }
     }
@@ -2387,7 +2451,7 @@ export class Mock {
 
   #startLater(task: T.Task, body: T.StartByItself): void {
     const { publication, latest } = task.design;
-    if (body.publication !== publication?.number || body.newest !== latest.number || body.plan !== task.plan.version) throw outdated("The design or what this task waits for changed after this was shown.");
+    if (body.publication !== publication?.number || body.newest !== latest.number || body.plan !== task.plan.version) throw outdated("The brief or what this task waits for changed after this was shown.");
     this.#startsItself(task, body);
   }
 
@@ -2404,7 +2468,7 @@ export class Mock {
     phase.status = "working";
     delete phase.goesOn;
     if (!phase.readOnly) phase.branch ??= `orchard/${task.id}-${phase.name.toLowerCase()}`;
-    this.#log(phase.id, "orchard", `Worker ${phase.run.generation} started on ${name} with design r${revision}.`);
+    this.#log(phase.id, "orchard", `Worker ${phase.run.generation} started on ${name} with brief r${revision}.`);
     this.#play(phase, task);
     const starts = task.startsItself;
     if (!starts) return;
@@ -2521,6 +2585,8 @@ export class Mock {
   #says(task: T.Task): Pick<T.Task, "startsItself"> {
     const starts = task.startsItself;
     if (!starts?.holds) return {};
+    // Every phase has begun, and it still holds for their tries.
+    if (!starts.phaseIds.length) return { startsItself: starts };
     const [first, ...later] = task.phaseDetails.filter((p) => starts.phaseIds.includes(p.id));
     const place = task.phaseDetails.indexOf(first!);
     const before = task.phaseDetails[place - 1];
@@ -2561,7 +2627,7 @@ export class Mock {
     const corrects = r.state === "answered" && r.answer?.kind === "interpretation";
     if (r.state !== "open" && !corrects) throw outdated("This question already has an answer.");
     if (body.version !== r.version) throw outdated("Your answer was not recorded. The question changed after this was shown. Read it again.");
-    if (body.publication !== task.design.publication?.number) throw outdated("Your answer was not recorded. The design changed after this was shown.");
+    if (body.publication !== task.design.publication?.number) throw outdated("Your answer was not recorded. The brief changed after this was shown.");
     const phase = found(task.phaseDetails.find((p) => p.id === r.phaseId));
     if (phase.status === "done") throw new Refused("blocked", "This phase is accepted. Reopen it first if something has to change.");
     sameReceiver(phase, body);
@@ -2852,10 +2918,17 @@ export class Mock {
 
   #work(what: string, phase: T.Phase, task: T.Task, body: never): void {
     const publication = task.design.publication?.number ?? 0;
+    if (what === "ask-at-limit") {
+      const after = phase.afterLimit;
+      if (!after || after.next === "asks" || after.generation !== (body as T.AskAtLimit).generation) throw outdated("This has changed since the page showed it.");
+      const { at: _, stuck: __, ...rests } = after;
+      phase.afterLimit = { ...rests, next: "asks", says: "Orchard asks you, because you wanted that." };
+      return;
+    }
     if (what === "start" || what === "continue") {
       const b = body as T.Continue | T.Start;
       if (phase.status === "blocked") throw new Refused("blocked", phase.blockedBy ?? "Something before it is not finished.");
-      if (b.publication !== publication) throw outdated("The design was approved again after this was shown.");
+      if (b.publication !== publication) throw outdated("The brief was approved again after this was shown.");
       if (b.plan !== task.plan.version) throw outdated("What this task waits for has changed.");
       if (b.generation !== (phase.run?.generation ?? 0)) throw outdated("Another worker already took this over.");
       if (b.baseCommit !== phase.baseCommit) throw outdated("It would start from another commit now.");
@@ -2910,7 +2983,7 @@ export class Mock {
     }
     if (what === "notes") {
       const b = body as T.Note;
-      if (b.publication !== publication) throw outdated("The design was approved again after this was shown.");
+      if (b.publication !== publication) throw outdated("The brief was approved again after this was shown.");
       sameReceiver(phase, b);
       if (phase.status === "result") withdraw(phase);
       return this.#deliver(task, phase.id, "note", b.text);
@@ -2938,7 +3011,7 @@ export class Mock {
     if (what === "reopen") {
       const b = body as T.Reopen;
       if (phase.status !== "done" || phase.result?.id !== b.resultId) throw outdated("This phase is already open.");
-      if (b.publication !== publication) throw outdated("The design was approved again after this was shown.");
+      if (b.publication !== publication) throw outdated("The brief was approved again after this was shown.");
       const later = task.phaseDetails.slice(task.phaseDetails.indexOf(phase) + 1);
       const running = later.find((p) => p.status === "working");
       if (running) throw new Refused("blocked", `Stop ${running.name} first. It works from the commit you are reopening.`);
@@ -2963,7 +3036,7 @@ export class Mock {
       const b = body as T.ResultDecision;
       const result = phase.result;
       if (!result || result.decision || phase.status !== "result" || result.id !== b.resultId || result.commit !== b.commit) throw outdated("This is not the newest result any more.");
-      if (b.publication !== publication) throw outdated("The design was approved again after this result was made.");
+      if (b.publication !== publication) throw outdated("The brief was approved again after this result was made.");
       const now = this.#required(phase, task, b.commit);
       if (seenAs(b.checks) !== seenAs(now)) throw outdated("The checks changed after this was shown.");
       const passed = now.every((c) => c.state === "pass");

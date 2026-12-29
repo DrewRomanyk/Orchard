@@ -12,8 +12,9 @@ use crate::{
     events::HostEvent,
     identities,
     initiatives::takes_no_more,
-    left_out::{ends, is_left_out},
-    rollouts::{MayMove, begin, moves},
+    left_out::{comes_back, ends},
+    optional::{self, Advice, Choice, Optional},
+    rollouts::{MayMove, begin, goes_on, moves},
     threads::became,
     values::{json, new_id},
 };
@@ -32,6 +33,10 @@ pub struct NewTask<'a> {
     pub phases: &'a [NewPhase<'a>],
     /// An open one of its project.
     pub initiative: Option<&'a str>,
+    /// What of that workflow is off until the owner switches it on.
+    pub optional: &'a [Optional],
+    /// What the design recommends for those.
+    pub advice: &'a [Advice],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -81,6 +86,8 @@ pub struct Approve<'a> {
     pub left_out: Option<&'a str>,
     /// The phases that start by themselves from now on, if the owner says so with the same tap.
     pub starts: Option<ByItself<'a>>,
+    /// One for each optional part of the workflow, in any order. This approval holds for exactly these.
+    pub optional: &'a [Choice],
     /// The flags that Orchard moves from now on, if the owner says so with the same tap. One for each
     /// schedule of the design in its order, or none.
     pub rollouts: &'a [MayMove<'a>],
@@ -233,6 +240,7 @@ impl Store {
             (&closes, &stops, &outdates),
         )) + &told(shown.starts)
             + &ends(shown.left_out)
+            + &optional::chosen(shown.optional)
             + &moves(shown.rollouts);
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Task(task)).await? {
@@ -295,15 +303,30 @@ impl Store {
                 None => true,
             };
         if !same
-            || !is_left_out(&mut tx, space, task, shown.left_out).await?
+            || !comes_back(&mut tx, space, task, shown.left_out).await?
+            || !optional::fits(&mut tx, space, task, shown.optional).await?
             || (open, working, undecided) != (closes, stops, outdates)
         {
             return Ok(Refusal::Outdated.into());
         }
         let number = shown.publication + 1;
-        publish(&mut tx, tap, task, number, shown.revision).await?;
-        let rights = begin(&mut tx, tap, task, (number, shown.revision), shown.rollouts);
-        if let Err(refusal) = rights.await? {
+        let counted: Option<i64> = sqlx::query_scalar(
+            "SELECT revision FROM publications WHERE space=? AND task=? AND number=?",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(shown.publication)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let was_off = optional::off_in(&mut tx, space, task).await?;
+        publish(&mut tx, tap, task, number, shown.revision, shown.optional).await?;
+        optional::came_in(&mut tx, space, task, &was_off).await?;
+        let approved = (number, shown.revision);
+        let flags = match counted == Some(shown.revision) {
+            true => goes_on(&mut tx, space, task, approved, shown.rollouts).await?,
+            false => begin(&mut tx, tap, task, approved, shown.rollouts).await?,
+        };
+        if let Err(refusal) = flags {
             return Ok(refusal.into());
         }
         sqlx::query(
@@ -442,6 +465,7 @@ pub(crate) async fn insert(
         .await?;
         phases.push(phase_id);
     }
+    optional::insert(tx, space, &id, new.optional, new.advice).await?;
     add_revision(tx, space, author, &id, 1, new.design).await?;
     Ok((id, phases))
 }
@@ -491,13 +515,15 @@ async fn add_revision(
     Ok(())
 }
 
-/// Save the approval of one revision. What it means for the rest of the task is up to the caller.
+/// Save the approval of one revision, with what of its workflow is on. What it means for the rest of
+/// the task is up to the caller.
 pub(crate) async fn publish(
     tx: &mut SqliteConnection,
     tap: Tap<'_>,
     task: &str,
     number: i64,
     revision: i64,
+    chosen: &[Choice],
 ) -> Result<()> {
     sqlx::query("INSERT INTO publications(space,task,number,revision,by) VALUES (?,?,?,?,?)")
         .bind(tap.space)
@@ -505,9 +531,9 @@ pub(crate) async fn publish(
         .bind(number)
         .bind(revision)
         .bind(tap.owner)
-        .execute(tx)
+        .execute(&mut *tx)
         .await?;
-    Ok(())
+    optional::choose(tx, tap.space, task, number, chosen).await
 }
 
 /// The project of a task, or `None` if there is no such task.

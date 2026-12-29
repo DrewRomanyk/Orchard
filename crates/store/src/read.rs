@@ -26,6 +26,8 @@ use crate::{
     initiatives::{asking, members},
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
+    limits::{AfterLimitView, LimitChoiceView, choices, view, views},
+    optional::{self, OffStep, OptionalView},
     own_words::{Fate, note_fate, place},
     pauses::{self, For, PauseView},
     plugins::steered,
@@ -77,6 +79,8 @@ pub struct AccountView {
     /// not which tool works.
     pub plugin: Option<String>,
     pub limit: Option<AtLimit>,
+    /// What the owner chose for its limit last. `None` if they never did.
+    pub at_limit: Option<LimitChoiceView>,
 }
 
 /// What a tap on such an account rests on.
@@ -96,6 +100,8 @@ pub struct AtLimit {
     pub said: String,
     /// When the limit resets.
     pub until: String,
+    /// The same in Unix seconds.
+    pub until_at: i64,
     /// Nobody said when, so it counts for an hour after that run.
     pub guessed: bool,
 }
@@ -332,7 +338,9 @@ pub struct TaskLine {
     pub title: String,
     pub workflow: String,
     pub updated_at: String,
+    /// The steps that are on, and those that are off.
     pub phases: Vec<PhaseLine>,
+    pub off: Vec<OffStep>,
     pub stage: Stage,
     /// The other task and a sentence for each point that is not reached.
     pub waits: Vec<(String, Point, String)>,
@@ -354,6 +362,8 @@ pub struct TaskLine {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PhaseLine {
     pub id: String,
+    /// See [`PhaseSummary::number`].
+    pub number: u32,
     pub name: String,
     pub status: Status,
 }
@@ -373,7 +383,9 @@ pub struct TaskSummary {
     pub revision: i64,
     pub revised_at: String,
     pub publication: Option<Publication>,
+    /// The steps that are on, and those that are off.
     pub phases: Vec<PhaseSummary>,
+    pub off: Vec<OffStep>,
     /// Every question of the task, oldest first.
     pub requests: Vec<RequestView>,
     pub plan: PlanView,
@@ -413,6 +425,8 @@ pub struct AskingInitiative {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PhaseSummary {
     pub id: String,
+    /// Its place among all steps of the workflow, from 1, also among those that are off.
+    pub number: u32,
     pub name: String,
     pub status: Status,
     /// When the oldest message came that waits for its next worker.
@@ -422,6 +436,8 @@ pub struct PhaseSummary {
     /// The newest one that a reopened phase did not undo.
     pub result: Option<ResultView>,
     pub tries: TriesView,
+    /// What follows after its newest run, if that ended at a limit for which the owner chose something.
+    pub after_limit: Option<AfterLimitView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -450,6 +466,8 @@ pub struct TaskView {
     /// What the owner went on without, and what they could go on without now.
     pub left_out: Option<LeftOut>,
     pub rest: Option<Rest>,
+    /// What its workflow leaves to the owner.
+    pub optional: Vec<OptionalView>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -728,33 +746,44 @@ pub struct Changes {
 }
 
 /// The accounts that are at their usage limit now. A time after the year 9999 has no name in
-/// SQLite, so it counts like none.
+/// SQLite, so it counts like none. One counts for `more` seconds after its end.
 pub(crate) async fn limits(
     from: impl sqlx::SqliteExecutor<'_>,
     space: &str,
+    more: i64,
 ) -> Result<HashMap<String, AtLimit>> {
-    let rows: Vec<(String, String, String, bool)> = sqlx::query_as(
+    let rows: Vec<(String, String, String, i64, bool)> = sqlx::query_as(
         "WITH named AS (SELECT *, limited_until<=?2 OR datetime(limited_until,'unixepoch') IS NULL
             AS guessed FROM runs WHERE space=?1 AND limited_until IS NOT NULL),
         hits AS (SELECT account, detail, ended_at, guessed,
-            iif(guessed, unixepoch(ended_at)+3600, limited_until) AS until FROM named)
-        SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until,'unixepoch'), guessed
-        FROM hits h WHERE unixepoch()<until
-        AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=h.account
-            AND n.started_at>h.ended_at AND n.ending IN ('asked','finished'))
-        ORDER BY ended_at",
+            iif(guessed, unixepoch(ended_at)+3600, limited_until) AS until FROM named h
+            WHERE NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=h.account
+                AND n.started_at>h.ended_at AND n.ending IN ('asked','finished')
+                -- A lighter model that works says nothing about the one that reached the limit.
+                AND NOT EXISTS (SELECT 1 FROM after_limits a JOIN limit_choices c ON c.number=a.choice
+                    WHERE a.space=n.space AND a.phase=n.phase AND a.next=n.generation
+                    AND c.step='lighter')))
+        SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until,'unixepoch'), until, guessed
+        FROM hits h WHERE unixepoch()-?3<until
+        -- A guess says nothing if a tool named the time of a limit that held at that moment. Otherwise it
+        -- would come back once that time is over.
+        AND NOT (guessed AND EXISTS (SELECT 1 FROM hits k WHERE k.account=h.account AND NOT k.guessed
+            AND k.until>unixepoch(h.ended_at)))
+        -- The last row counts: what a tool said before a guess, and of those the one that takes longest.
+        ORDER BY guessed DESC, until, ended_at",
     )
     .bind(space)
     .bind(NO_RESET)
+    .bind(more)
     .fetch_all(from)
     .await?;
-    // The newest one counts.
     Ok(rows
         .into_iter()
-        .map(|(account, said, until, guessed)| {
+        .map(|(account, said, until, until_at, guessed)| {
             let limit = AtLimit {
                 said,
                 until,
+                until_at,
                 guessed,
             };
             (account, limit)
@@ -894,20 +923,23 @@ impl Store {
             i64,
             Option<String>,
         );
-        let mut limits = limits(&self.0, space).await?;
+        let mut tx = self.0.begin().await?;
+        let mut limits = limits(&mut *tx, space, 0).await?;
+        let mut chosen = choices(&mut tx, space).await?;
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT id,name,kind,budget,balanced,by_use,choice,plugin FROM accounts a
             LEFT JOIN plugin_accounts p ON p.space=a.space AND p.account=a.id
             WHERE a.space=? ORDER BY id",
         )
         .bind(space)
-        .fetch_all(&self.0)
+        .fetch_all(&mut *tx)
         .await?;
         let rows = rows.into_iter();
         Ok(rows
             .map(
                 |(id, name, kind, budget, balanced, by_use, number, plugin)| AccountView {
                     limit: limits.remove(&id),
+                    at_limit: chosen.remove(&id),
                     id,
                     name,
                     kind: kind_named(&kind),
@@ -1068,6 +1100,8 @@ impl Store {
             review: review(&mut tx, space, task).await?,
             left_out: left_out(&mut tx, space, task).await?,
             rest: rest(&mut tx, space, task).await?,
+            optional: optional::read(&mut tx, space, task).await?,
+
             sending,
             summary,
             outcome,
@@ -1406,6 +1440,7 @@ pub(crate) async fn lines(
         let ran: Option<i64> = row.try_get("generation")?;
         Ok((
             row.try_get("task")?,
+            row.try_get("position")?,
             row.try_get("name")?,
             row.try_get("result")?,
             row.try_get("left_out")?,
@@ -1416,6 +1451,7 @@ pub(crate) async fn lines(
     let words = board.words();
     let look = board.look(&words);
     let mut members = members(tx, space).await?;
+    let mut off = optional::off(tx, space, None).await?;
     let priorities = Priorities::read(tx, space).await?;
     let mut phases: BTreeMap<String, Vec<PhaseLine>> = BTreeMap::new();
     let mut agents: BTreeMap<String, String> = BTreeMap::new();
@@ -1426,6 +1462,7 @@ pub(crate) async fn lines(
         }
         let line = PhaseLine {
             id: row.try_get("id")?,
+            number: row.try_get("position")?,
             name: row.try_get("name")?,
             status: status(PhaseFacts::rules(row, Some(&look))?),
         };
@@ -1458,6 +1495,7 @@ pub(crate) async fn lines(
             workflow: row.try_get("workflow")?,
             updated_at: row.try_get("updated_at")?,
             phases: phases.remove(&id).unwrap_or_default(),
+            off: off.remove(&id).unwrap_or_default(),
             stage: look.stage(known),
             waits: look.missing(known),
             followed: look.followed(known),
@@ -1552,11 +1590,26 @@ impl Store {
     }
 }
 
+impl TaskLine {
+    /// The names of all steps of its workflow, in order.
+    pub fn steps(&self) -> Vec<&str> {
+        let on = self.phases.iter().map(|phase| (phase.number, &*phase.name));
+        optional::steps(on, &self.off)
+    }
+}
+
 impl TaskSummary {
+    /// The names of all steps of its workflow, in order.
+    pub fn steps(&self) -> Vec<&str> {
+        let on = self.phases.iter().map(|phase| (phase.number, &*phase.name));
+        optional::steps(on, &self.off)
+    }
+
     /// The part of it that a list shows, the same as [`Store::task_lines`] gives.
     pub fn line(&self) -> TaskLine {
         let phases = self.phases.iter().map(|phase| PhaseLine {
             id: phase.id.clone(),
+            number: phase.number,
             name: phase.name.clone(),
             status: phase.status,
         });
@@ -1575,6 +1628,7 @@ impl TaskSummary {
             workflow: self.workflow.clone(),
             updated_at: self.updated_at.clone(),
             phases: phases.collect(),
+            off: self.off.clone(),
             stage: self.plan.stage,
             waits,
             followed: followed.into_iter().collect(),
@@ -1725,6 +1779,7 @@ async fn summaries(
     let mut members = members(tx, space).await?;
     let priorities = Priorities::read(tx, space).await?;
     let mut phases = phase_summaries(tx, space, task, &look).await?;
+    let mut off = optional::off(tx, space, task).await?;
     let mut asked: BTreeMap<String, Vec<RequestView>> = BTreeMap::new();
     for request in requests(tx, space, task, None).await? {
         asked.entry(request.task.clone()).or_default().push(request);
@@ -1754,6 +1809,7 @@ async fn summaries(
             revised_at: row.try_get("revised_at")?,
             publication,
             phases: phases.remove(&id).unwrap_or_default(),
+            off: off.remove(&id).unwrap_or_default(),
             requests: asked.remove(&id).unwrap_or_default(),
             plan: look.view(board.find(&id).ok_or(sqlx::Error::RowNotFound)?),
             initiative,
@@ -1829,6 +1885,7 @@ async fn phase_summaries(
     .fetch_all(&mut *tx)
     .await?;
     let mut tried = tries::all(&mut *tx, space, task).await?;
+    let mut after = views(&mut *tx, space, task).await?;
     let mut tasks: BTreeMap<String, Vec<PhaseSummary>> = BTreeMap::new();
     for row in &rows {
         let id: String = row.try_get("phase")?;
@@ -1837,10 +1894,12 @@ async fn phase_summaries(
         let had = tried.remove(&id).unwrap_or_default();
         let phase = PhaseSummary {
             tries: tries::view(&mut *tx, space, yes, &id, status, had).await?,
+            number: row.try_get("position")?,
             name: row.try_get("name")?,
             status,
             told_at: row.try_get("told_at")?,
             run: runs.remove(&id),
+            after_limit: view(status, after.remove(&id)),
             result: results.remove(&id),
             id,
         };

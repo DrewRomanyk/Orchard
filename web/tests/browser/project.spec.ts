@@ -1,3 +1,4 @@
+// Guards tap, rights, data: a check or a right changes only as it was on screen, and nothing written is lost
 import { noProgram, STOPPED } from "../../mock/server.ts";
 import { audit, dock, expect, startLater, test, toSettings, type Orchard, takes, beside, projectChoice } from "./orchard.ts";
 import type { Page } from "@playwright/test";
@@ -55,6 +56,7 @@ test("a project says which checks nobody has seen run, until they were tried", a
   await audit(page);
   await unfold(page);
   await page.getByRole("button", { name: "Try Lint <all>" }).click();
+  await expect(page.getByText("Being tried on")).toBeVisible();
   orchard.mock.endTrial("prj-orchard", { state: "fail", output: "No." });
   await expect(page.getByText("it failed")).toBeVisible();
   await expect(line).toHaveCount(0);
@@ -1039,7 +1041,7 @@ test("older messages with the Lead come in by themselves, in place, and a page t
   await expect(page.getByText(/older/)).toHaveCount(0);
 });
 
-test("a task of this project that the Lead names is a card below its words, and its words make no other link", async ({ page, orchard }) => {
+test("a task of this project that the Lead names is a chip below its words that opens it beside the page, and its words make no other link", async ({ page, orchard }) => {
   const { mock } = orchard;
   const elsewhere = mock.world.tasks.find((one) => one.projectId !== "prj-orchard" && one.projectId !== undefined)!;
   mock.world.leadTalk.set("prj-orchard", [
@@ -1048,9 +1050,9 @@ test("a task of this project that the Lead names is a card below its words, and 
   ]);
   mock.world.logs.delete("lead prj-orchard");
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
-  const cards = page.getByRole("log").getByRole("link");
-  await expect(cards).toHaveCount(2);
-  for (const id of ["t-logs", "t-index"]) await expect(cards.filter({ hasText: mock.task(id).title })).toHaveAttribute("href", `#/tasks/${id}`);
+  const chips = page.getByRole("log").getByRole("link");
+  await expect(chips).toHaveCount(2);
+  for (const id of ["t-logs", "t-index"]) await expect(chips.filter({ hasText: mock.task(id).title })).toHaveAttribute("href", `#/projects/prj-orchard?panel=task.${id}`);
 });
 
 test("an older message to the Lead never shows a state that may be over", async ({ page, orchard }) => {
@@ -1247,5 +1249,5 @@ test("somebody new signs in with a command that is there, and is led to a first 
 test("each task of a project says what it needs, also when no phase is concerned", async ({ page, orchard }) => {
   await orchard.open("projects/prj-orchard");
   const row = page.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Write the first-run guide" });
-  await expect(row).toContainText("Design to approve");
+  await expect(row).toContainText("Brief to approve");
 });

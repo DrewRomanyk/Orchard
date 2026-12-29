@@ -1,3 +1,4 @@
+// Guards rights, tap, data: who may trigger an action that the owner changed, and what was sent stays what it was
 //! What is different for one owner at a kind that somebody else wrote: other names, fixed words, an action
 //! that takes the place of another one, and who may trigger it, everywhere or at one place. Through the
 //! real Host, with the tickets of a made-up company.
@@ -155,13 +156,20 @@ impl Desk {
         folder.join(format!("{name}.ticket.json"))
     }
 
+    /// At once and never in place, because the board and this test read the file while the other writes it.
+    fn put(&self, name: &str, ticket: &[u8]) {
+        let (file, new) = (self.file(name), self.file(&format!("{name}.new")));
+        fs::write(&new, ticket).unwrap();
+        fs::rename(new, file).unwrap();
+    }
+
     fn write(&self, name: &str, more: Value) {
         let mut ticket = json!({"title": name, "board": "acme/shop", "column": "Open", "version": 1,
             "comments": []});
         for (key, value) in more.as_object().unwrap() {
             ticket[key] = value.clone();
         }
-        fs::write(self.file(name), ticket.to_string()).unwrap();
+        self.put(name, ticket.to_string().as_bytes());
     }
 
     fn change(&self, name: &str, more: Value) {
@@ -169,7 +177,7 @@ impl Desk {
         for (key, value) in more.as_object().unwrap() {
             ticket[key] = value.clone();
         }
-        fs::write(self.file(name), ticket.to_string()).unwrap();
+        self.put(name, ticket.to_string().as_bytes());
     }
 
     fn says(&self, name: &str) -> Value {
@@ -331,10 +339,10 @@ fn the_page_names_what_counts_where_the_link_says_and_nothing_else_happens() {
     desk.write("lost", json!({"board": "acme/shop", "agreed": false}));
     let new = to_link("lost");
     let there = fs::read(desk.file("lost")).unwrap();
-    fs::write(desk.file("lost"), "{").unwrap();
+    desk.put("lost", b"{");
     let lost = desk.host.tap("/api/artifacts", &new);
     assert_eq!(lost["reading"], 0, "{lost}");
-    fs::write(desk.file("lost"), there).unwrap();
+    desk.put("lost", &there);
     assert_eq!(titles(&desk.to_link("lost", false)), ["Tell the shop"]);
 
     // The same for a link of an agent, before the owner confirms it.

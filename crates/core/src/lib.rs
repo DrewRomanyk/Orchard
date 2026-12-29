@@ -12,6 +12,7 @@ pub mod handoff;
 pub mod identity;
 pub mod initiative;
 pub mod lead;
+pub mod limit;
 pub mod loose_words;
 pub mod may_create;
 pub mod moment;
@@ -117,6 +118,9 @@ pub enum Trigger {
     LeadQuestion,
     /// The news came that an agent ended its run to wait for. See [`artifact`].
     Awaited,
+    /// The last run ended at a usage limit, and the owner chose for its account what follows. See
+    /// [`limit`].
+    AfterLimit,
     /// See [`beforehand`].
     ApprovedStart,
     /// The owner answered the question that the last run ended with, and let the phase go on with
@@ -222,7 +226,8 @@ impl RoutePolicy {
                 Trigger::Replacement
                 | Trigger::ChosenComment
                 | Trigger::LeadQuestion
-                | Trigger::Awaited,
+                | Trigger::Awaited
+                | Trigger::AfterLimit,
             ) if !(self.balanced && may_start_itself) => Disposition::Inbox,
             // The first three are the owner's own request, only the last two are from before. So Ask
             // me does not count for them, and a Claude plan takes them as well.
@@ -234,7 +239,8 @@ impl RoutePolicy {
                 | Trigger::Replacement
                 | Trigger::ChosenComment
                 | Trigger::LeadQuestion
-                | Trigger::Awaited,
+                | Trigger::Awaited
+                | Trigger::AfterLimit,
             )
             | (
                 ExecutionRoute::Managed {
@@ -280,9 +286,10 @@ mod tests {
                 Trigger::Replacement,
                 Trigger::ChosenComment,
                 Trigger::LeadQuestion,
+                Trigger::AfterLimit,
             ]
             .map(|t| policy.evaluate(t, Pace::Runs));
-            assert_eq!(answers, [answers[0]; 3], "one setting covers them all");
+            assert_eq!(answers, [answers[0]; 4], "one setting covers them all");
             let on_a_plan = matches!(route, ExecutionRoute::PersonalSubscription(_));
             if on_a_plan {
                 assert_eq!(policy.evaluate(Trigger::Awaited, Pace::Runs), answers[0]);
@@ -337,6 +344,7 @@ mod tests {
             Trigger::ChosenComment,
             Trigger::LeadQuestion,
             Trigger::Awaited,
+            Trigger::AfterLimit,
             Trigger::ApprovedStart,
             Trigger::Answered,
         ];
@@ -377,6 +385,7 @@ mod tests {
             Trigger::LeadQuestion,
             Trigger::Replacement,
             Trigger::Awaited,
+            Trigger::AfterLimit,
             Trigger::ChosenComment,
             Trigger::ExternalMessage,
             Trigger::FollowUp,
@@ -398,7 +407,7 @@ mod tests {
                 };
                 policy.evaluate(trigger, Pace::Runs)
             };
-            for trigger in [Replacement, ChosenComment, LeadQuestion] {
+            for trigger in [Replacement, ChosenComment, LeadQuestion, AfterLimit] {
                 let starts = |budget, balanced| on(budget, balanced, trigger);
                 let yes = Disposition::EligibleForDispatch;
                 assert_eq!(starts(Budget::NoLimit, true), yes, "{trigger:?}");

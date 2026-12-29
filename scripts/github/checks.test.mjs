@@ -1,14 +1,15 @@
+// Guards rights: which result a commit gets at GitHub
 // node --test scripts/github/checks.test.mjs
 // What GitHub starts on the owner's computer, with stand-ins for GitHub, mise and systemctl. The lane is the real one, in a home of its own.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { coveredBy, hasRepeated } from "../what-ran.mjs";
+import { coveredBy, hasRepeated, read, testsIn } from "../what-ran.mjs";
 import { ORIGINS, TRUNK } from "../trunk.mjs";
 import { choose, judge, soFar } from "./checks.mjs";
 
@@ -60,6 +61,28 @@ test("a quick check says whether the Mac's part matters, and its words fit into 
   assert(!hasRepeated({ state: "failure", description: title }) && !hasRepeated(undefined));
 });
 
+test("a quick check without a single test passed only if it says itself that the change needs none", () => {
+  const SAYS = "No test is needed for this change, and each of its 2 steps passed.", steps = [["pass", "Repository", "checked"], ["pass", "Format", ""]];
+  const of = ({ code = 0, says = SAYS, rows = steps, runs = "the quick check", asked = "the quick check", left } = {}) => judge({ code, runs: asked, log: report(rows, { runs, left }).replace("\n\nLeft out", `\n\n${says}\n\nLeft out`) });
+  const { state, title, text } = of();
+  assert.deepEqual([state, title], ["success", "Passed the quick check: 0 tests, because this change needs none. Without the Mac's part"]);
+  assert(hasRepeated({ state, description: title }) && text.includes(SAYS), text);
+  for (const [name, one] of Object.entries({
+    "nobody says so": { says: "" },
+    "a step is missing": { rows: steps.slice(1) },
+    "there is a step more": { rows: [...steps, ["pass", "Web", ""]] },
+    "no step ran": { rows: [], says: SAYS.replace("2", "0") },
+    "a step did not run": { rows: [steps[0], ["not run", "Format", ""]] },
+    "it ended badly all the same": { code: 1 },
+    "a test failed": { rows: [["pass", "Repository", "pass 0\nfail 1"], steps[1]] },
+    "a test was skipped": { rows: [["pass", "Repository", "pass 0\nfail 0\nskipped 1"], steps[1]] },
+    "it was the whole": { runs: "the whole", asked: "the whole" },
+    "a step said it and not the check": { says: "", rows: [["pass", "Repository", SAYS], steps[1]] },
+  })) assert.equal(of(one).state, "failure", name);
+  for (const code of [75, 76, 137, null]) assert.equal(of({ code }).state, "error", "cut or replaced");
+  assert.equal(judge({ code: 0, runs: "the quick check", log: "" }).state, "failure", "an empty log");
+});
+
 test("a quick check that repeated only some of its new tests does not say that it did, and one of a strict change names what it ran all of", () => {
   const more = { runs: "the quick check", left: "The Mac's part, which this change needs. Because of a.mjs. On a Mac: x" }, many = ["pass", "Web", "pass 12345\nfail 0\nskipped 123"];
   const of = (code, line, ...rows) => judge({ code, runs: "the quick check", log: report(rows, more).replace("\n\nLeft out", `\n\n${line}\n\nLeft out`) });
@@ -90,7 +113,7 @@ test("while a check runs, the status says what it said last on its way", () => i
   assert.equal(soFar(`So far: ${"x".repeat(500)}`).length, 140);
   assert.equal(soFar("a\n"), "");
   const repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: repo, encoding: "utf8" }).trim();
-  for (const name of ["first-wrong.mjs", "what-ran.mjs", "strict.mjs", "quick.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "trunk.mjs", "github/checks.mjs"]) write(`repo/scripts/${name}`, readFileSync(join(ROOT, "scripts", name), "utf8"));
+  scriptsTo(join(root, "repo"));
   // Without the real lane, so that this also runs on a Mac.
   write("repo/scripts/lane.mjs", `import { writeFileSync } from "node:fs";
 export const [NO_RESULT, REPLACED] = [76, 75];
@@ -101,7 +124,7 @@ if (process.argv.includes("--with-input")) {
   git("init", "--quiet");
   git("add", ".");
   git("commit", "--quiet", "-m", "Begin");
-  git("update-ref", `refs/remotes/${ORIGINS}`, "HEAD");
+  git("update-ref", ORIGINS, "HEAD");
   write("event.json", JSON.stringify(ofPull("x")));
   write("bin/gh", `#!/bin/sh\nprintf '%s\\n' "$@" >> "${root}/said"\n`);
   mkdirSync(join(root, "temp"));
@@ -188,7 +211,8 @@ test("the job leaves what failed by chance on next for merge.mjs, and lists what
   };
   const late = [{ number: 5, state: "open", html_url: "x", body: `x\n\n<!-- chance ${JSON.stringify({ key: "a › b", commits: ["1"], until: "2026-01-01T00:00:00Z" })} -->` }, { number: 6, state: "closed", html_url: "y", body: null }];
   write("issues.json", late.map(one => JSON.stringify(one)).join("\n"));
-  const one = say({ again }, `cat "${root}/issues.json"`);
+  const one = say({ again, tests: ["passed  Web  it is"] }, `cat "${root}/issues.json"`);
+  assert.match(one.stdout, /^Test: passed {2}Web {2}it is\n::[\w-]+::$/m, "for names.mjs, and before the runner listens again");
   assert.equal(one.status, 1);
   assert.match(one.asked, /repos\/a\/b\/check-runs\n[^]*name=Failed by chance\n-f\nhead_sha=\w{40}\n-f\nconclusion=neutral\n[^]*<!-- again \[.*it --\\u003e breaks.*\] -->\n/);
   assert.doesNotMatch(one.asked, /PATCH|labels\[\]/, "it only reads the issues");
@@ -207,14 +231,14 @@ test("next gets the whole and a pull request the quick check, with all of an are
   for (const name of ["web/new", "train/$(id)", "train/one --whole", "train/--whole", "a\ntrain/one"]) {
     assert.deepEqual(choose(ofPull(name)), { branch: name, runs: "the quick check", flags: ["--quick", ORIGINS, "--browser"] });
   }
-  for (const [ref, is] of [["next", "origin/next"], ["main", "origin/main"], ["--whole", ORIGINS], [undefined, ORIGINS]]) assert.equal(choose({ ...PRIVATE, pull_request: { ...ofPull("x").pull_request, base: { ref } } }).flags[1], is);
+  for (const [ref, is] of [["next", "refs/remotes/origin/next"], ["main", "refs/remotes/origin/main"], ["--whole", ORIGINS], [undefined, ORIGINS]]) assert.equal(choose({ ...PRIVATE, pull_request: { ...ofPull("x").pull_request, base: { ref } } }).flags[1], is);
 });
 
 test("only trunk.mjs says what every change merges into, and the workflow begins for that one", () => {
   const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8"), named = event => new RegExp(`^ {2}${event}:\\n {4}branches: \\[(.+)\\]$`, "m").exec(text)[1].split(", ");
   // `next` was the one of the repository before this.
   for (const event of ["pull_request", "push"]) assert.deepEqual(named(event), ["next", TRUNK], event);
-  assert(text.includes(` +refs/heads/${TRUNK}:refs/remotes/${ORIGINS} `));
+  assert(text.includes(` +refs/heads/${TRUNK}:${ORIGINS} `));
   const others = execFileSync("git", ["ls-files", "scripts/*.mjs"], { cwd: ROOT, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(ROOT, file)) && !/\.test\.mjs$|\/trunk\.mjs$/.test(file));
   assert(others.length > 20);
   assert.deepEqual(others.filter(file => /origin\/(next|main)\b|heads\/(next|main)\b/.test(readFileSync(join(ROOT, file), "utf8").replaceAll(/^\s*\/\/.*$/gm, ""))), []);
@@ -250,8 +274,8 @@ test("the workflow has the least rights and puts nothing from outside into a com
   const given = [...text.matchAll(/^ +([A-Z_]+): (.+)$/gm)].map(([, name, value]) => `${name} ${value}`);
   assert.deepEqual([...new Set(given)], ["SHA ${{ github.event.pull_request.head.sha || github.sha }}",
     "KIND ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'fork' || github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}", "GH_TOKEN ${{ github.token }}"]);
-  // GitHub and gh count a job that was skipped as good.
-  assert.doesNotMatch(text, /^ {4}if:/m);
+  // GitHub and gh count a job that was skipped as good, so it may happen for one reason only. parts.test.mjs has both sides of it.
+  assert.deepEqual([...text.matchAll(/^ {4}if: (.+)$/gm)].map(([, one]) => one), ["github.event_name == 'push' || github.event.repository.private"]);
 });
 
 test("each push and the label get one check, and nothing else gets or stops one", () => {
@@ -299,6 +323,9 @@ test("a job that has nothing to check says so, and fails if it cannot tell", { s
   }
 }));
 
+/** All of them, because a list lacks what one of them imports later. */
+const scriptsTo = repo => cpSync(join(ROOT, "scripts"), join(repo, "scripts"), { recursive: true, filter: from => statSync(from).isDirectory() || from.endsWith(".mjs") });
+
 /** A folder with programs of its own, which goes at the end. */
 async function inside(what) {
   const root = mkdtempSync(join(tmpdir(), "checks-"));
@@ -316,6 +343,57 @@ async function inside(what) {
 }
 
 const quick = rows => report(rows, { runs: "the quick check" });
+
+/** What each kind of step says of a test that passed, one that was skipped and one that failed. */
+const SAY = {
+  "Rust: the tests, 1 of 2": "---- one a::good stdout ----\ntest a::good ... ok\n---- its::own stdout ----\ntest a::bad ... FAILED\n---- one a::bad stdout ----\nleft\n\nThe longest: one a::good 1.0 s\n---- one slow ignored ----\n\ntest result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured",
+  "Rust: the tests, 2 of 2": "---- two b stdout ----\nok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured",
+  "Script: merge": "ok 1 - it (goes) # 5\n  ---\n  duration_ms: 1\n  type: 'test'\n  ...\n    ok 1 - inner\n      ---\n      duration_ms: 1\n      type: 'test'\n      ...\nok 2 - a group\n  ---\n  duration_ms: 1\n  type: 'suite'\n  ...\nnot ok 3 - it breaks\nok 4 - light # SKIP Too few processors\n# pass 2\n# fail 1\n# skipped 1",
+  "Browser: test:browser": "  ✓    1 [desktop] › tests/a.spec.ts:1:1 › it is (whole) (1.2s)\n  -    2 [phone] › tests/a.spec.ts:1:1 › it is (whole)\n  ✘    3 [phone] › tests/a.spec.ts:9:1 › it breaks (20ms)\n\n  1 failed\n  1 skipped\n  1 passed (3.0s)",
+  "Contracts": "FAIL: test_c (a.B.test_c)\nwhy: so\nskipped test_b (a.B.test_b): no: such thing\npassed test_a (a.B.test_a)\nRan 3 tests in 1.000s\n\nFAILED (failures=1, errors=0, skipped=1)",
+  "Web": ".\npassed it says: yes\n.\nskipped it waits\npass 1\nfail 0\nskipped 1",
+};
+
+test("a whole run names each test once with how it ended, and a step that names fewer than it counts says so", () => {
+  // The page is built first, and "Web" ends last, so all the others stand between them.
+  const log = its => report([["pass", "Web: build the page", ""], ...Object.entries({ ...SAY, ...its }).map(([name, said]) => [/failed;|# fail 1|1 failed|FAILED/.test(said) ? "FAIL" : "pass", name, said])], { runs: "the whole" });
+  const { passed, failed, skipped } = read(log());
+  assert.deepEqual([passed, failed, skipped], [7, 4, 5]);
+  assert.deepEqual(testsIn(log()), [
+    "failed  Browser: test:browser  [phone] › tests/a.spec.ts:9:1 › it breaks", "failed  Contracts  test_c (a.B.test_c)", "failed  Rust: the tests  one a::bad", "failed  Script: merge  it breaks",
+    "pass  Web: build the page",
+    "passed  Browser: test:browser  [desktop] › tests/a.spec.ts:1:1 › it is (whole)", "passed  Contracts  test_a (a.B.test_a)", "passed  Rust: the tests  one a::good", "passed  Rust: the tests  two b", "passed  Script: merge  inner", "passed  Script: merge  it (goes) # 5", "passed  Web  it says: yes",
+    "skipped  Browser: test:browser  [phone] › tests/a.spec.ts:1:1 › it is (whole)", "skipped  Contracts  test_b (a.B.test_b)", "skipped  Rust: the tests  one slow", "skipped  Script: merge  light", "skipped  Web  it waits",
+  ]);
+  const lacks = "---- one a::good stdout ----\nNot tried: no systemd here\n---- one a::next stdout ----\nfine\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured";
+  assert.deepEqual(testsIn(log({ "Rust: the tests, 1 of 2": lacks })).filter(one => one.includes("  Rust: ")), ["not tried  Rust: the tests  one a::good", "passed  Rust: the tests  one a::next", "passed  Rust: the tests  two b"]);
+  assert.deepEqual(testsIn(log({ Contracts: "...\nRan 3 tests in 1.000s\n\nOK", Web: SAY.Web.replace("passed it says: yes\n", "") })).filter(one => / of /.test(one)), ["0 of 3 named  Contracts", "1 of 2 named  Web"]);
+});
+
+test("two whole runs of a commit are compared by name, and one that names nothing is no equal", () => inside(({ root, write, read, env }) => {
+  scriptsTo(join(root, "repo"));
+  const sha = "a".repeat(40), log = tests => ["##[group]Run", "\x1b[36;1mnode\x1b[0m", ...tests, "::x::"].map(line => `2026-12-29T00:00:00.0000000Z ${line}\r`).join("\n");
+  const compare = (...logs) => {
+    write("statuses", JSON.stringify(["Linux", "Linux at GitHub"].slice(0, logs.length).flatMap((context, at) => [{ context, state: "pending", target_url: null }, { context, state: "success", description: "Passed the whole", target_url: `https://github.com/a/b/actions/runs/${at + 1}` }])));
+    logs.forEach((tests, at) => write(`log${at + 1}`, log(tests)));
+    write("bin/gh", `#!/bin/sh\ncase "$2" in *statuses*) cat "${root}/statuses" ;; */runs/1/jobs*) echo '{"jobs":[{"id":1,"name":"Check"}]}' ;; */runs/2/jobs*) echo '{"jobs":[{"id":7,"name":"Plan"},{"id":2,"name":"Result"}]}' ;; */jobs/*/logs) if [ "$3" != --allow-escape-sequences ]; then echo "it has colours; pass --allow-escape-sequences" >&2; exit 1; fi; id=\${2%/logs}; cat "${root}/log\${id##*/}" ;; esac\n`);
+    return spawnSync(process.execPath, [join(root, "repo/scripts/github/names.mjs"), sha], { env, encoding: "utf8" });
+  };
+  const same = compare(["Test: passed  Web  one", "Test: pass  Format"], ["Test: passed  Web  one", "Test: pass  Format"]);
+  assert.deepEqual([same.status, same.stdout.match(/^Only in .+$/gm)], [0, ['Only in "Linux": 0', 'Only in "Linux at GitHub": 0']], same.stderr);
+  assert.equal(read("repo/target/names/aaaaaaaaa-Linux-at-GitHub.txt"), "passed  Web  one\npass  Format\n");
+  const other = compare(["Test: passed  Web  one"], ["Test: skipped  Web  one"]);
+  assert.equal(other.status, 1);
+  assert.match(other.stdout, /^Only in "Linux": 1\n {2}passed {2}Web {2}one\n\nOnly in "Linux at GitHub": 1\n {2}skipped {2}Web {2}one$/m);
+  assert.equal(compare(["Test: 1 of 2 named  Web"], ["Test: 1 of 2 named  Web"]).status, 1);
+  const service = "Rust: Orchard as a service  as-a-service a_stop", its = compare(["Test: pass  Format"], ["Test: pass  Format", `Test: passed  ${service}`]);
+  assert.deepEqual([its.status, its.stdout.match(/^(Only in|\d+ of) .+$/gm)], [0, ['Only in "Linux": 0', '1 of "Rust: Orchard as a service", which no other computer plays, do not count here.', 'Only in "Linux at GitHub": 0']]);
+  assert.equal(compare(["Test: pass  Format", `Test: passed  ${service}`], ["Test: pass  Format"]).status, 1, "the owner's computer does not play them");
+  const twice = compare(["Test: passed  Web  one"], ["Test: passed  Web  one", "Test: passed  Web  one"]);
+  assert.deepEqual([twice.status, twice.stdout.match(/^Only in .+$/gm)], [1, ['Only in "Linux": 0', 'Only in "Linux at GitHub": 1']], "a name that ran twice in one of them");
+  assert.match(compare(["Test: passed  Web  one"], ["ok"]).stderr, /names no test/);
+  assert.match(compare(["Test: passed  Web  one"]).stderr, /"Linux at GitHub" has no result/);
+}));
 
 test("a runner is installed with a token from the input, where nobody is signed in to GitHub", () => inside(({ root, write, read, env }) => {
   for (const name of ["gh", "systemctl", "loginctl"]) write(`bin/${name}`, `#!/bin/sh\necho "$*" >> "${root}/${name}"\necho yes\n`);
@@ -410,7 +488,6 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "a branch of the owner", code: 0, ...pull, event: asked() },
     { name: "a branch of somebody else on the list, written in other letters", code: 0, ...pull, event: asked({ sender: { id: 8, login: "Second-One" } }), more: by({ id: 8, login: "SECOND-one" }) },
     { name: "a rerun by somebody else on the list", code: 0, ...pull, event: asked(), more: by(OWNER, "second-one") },
-    { name: "a repository that is still private", code: 0, ...pull, event: asked({ repository: { ...OPEN, private: true } }) },
     { name: "a fork", ...pull, event: asked({ sender: STRANGER }, FORK), more: by(STRANGER) },
     { name: "a fork that the owner gave a label", ...pull, event: asked({}, FORK) },
     { name: "a fork that calls itself as this repository", ...pull, event: asked({}, { ...FORK, full_name: OPEN.full_name }) },
@@ -439,13 +516,20 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "a list with a name alone", event: pushed, list: `${LIST}Owner\n` },
     { name: "a list that nobody can read", event: pushed, list: null },
   ]) {
-    const { code = 1, list = LIST, more } = one, given = { ...one, code, list, more: { ...by(OWNER), ...more } };
-    // Nobody asks whether it is public, so that answer is never needed.
+    const { list = LIST, more } = one, isPull = one.kind === "pull_request";
+    // While the repository is private a pull request is allowed or refused for what it is. That is no reason to stop, and nothing is counted.
+    if (isPull) cases.push({ ...one, code: one.code ?? 1, list, more: { ...by(OWNER), ...more }, http: "404", name: `${one.name}, in a private repository with a list,`, event: { ...one.event, repository: { ...one.event.repository, private: true } } });
+    // Once it is public none is allowed, whoever it is of.
+    const code = isPull ? 1 : one.code ?? 1, given = { ...one, code, list, more: { ...by(OWNER), ...more } };
+    // What the event says is enough here, so an answer of GitHub is never needed.
     cases.push({ ...given, http: "000", name: `${one.name}, with a list,`, counts: code !== 0 });
     if (code !== 0) cases.push({ ...given, http: "000", name: `${one.name}, with a list, and it is the second time,`, before: true, counts: true, stops: true });
   }
   cases.push(
-    { name: "a stranger in a private repository, with a list,", code: 1, http: "404", ...pull, list: LIST, event: asked({ repository: { ...OPEN, private: true }, sender: STRANGER }), more: by(STRANGER) },
+    // It waited while the repository was opened, or somebody starts it again.
+    ...[["200", "is public by now"], ["429", "is private or not, which nobody can tell"], ["000", "does not answer"]].map(([http, what]) => (
+      { name: `a pull request of the owner from before the opening, where the repository ${what}, with a list,`, code: 1, http, ...pull, list: LIST, event: asked({ repository: { ...OPEN, private: true } }), more: by(OWNER) })),
+    { name: "a pull request where nobody knows whether the repository is public, with a list,", code: 1, http: "404", ...pull, list: LIST, event: asked({ repository: { ...OPEN, private: undefined } }), more: by(OWNER), counts: true },
     { name: "the owner after one refusal, with a list,", code: 0, http: "000", list: LIST, event: pushed, more: by(OWNER), before: true, counts: true },
     { name: "a full disk, with a list,", code: 1, http: "000", list: LIST, event: pushed, more: { ...by(OWNER), LIGHT_LEAST_FREE: "1000000" } },
     { name: "a fork where nobody can count it, with a list,", code: 1, http: "000", ...pull, list: LIST, event: asked({}, FORK), more: by(OWNER), isClosed: true, stops: true },
@@ -493,12 +577,11 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
   const job = (check, { branch = BRANCH, cutAfter } = {}) => inside(async ({ root, write, read, env }) => {
     const repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: repo, encoding: "utf8", env }).trim();
     mkdirSync(join(root, "home/.cache/orchard"), { recursive: true });
-    mkdirSync(join(repo, "scripts/github"), { recursive: true });
-    for (const name of ["first-wrong.mjs", "lane.mjs", "what-ran.mjs", "strict.mjs", "quick.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "trunk.mjs", "github/checks.mjs"]) copyFileSync(join(ROOT, "scripts", name), join(repo, "scripts", name));
+    scriptsTo(repo);
     git("init", "--quiet");
     git("add", ".");
     git("commit", "--quiet", "-m", "Begin");
-    git("update-ref", `refs/remotes/${ORIGINS}`, "HEAD");
+    git("update-ref", ORIGINS, "HEAD");
     write("event.json", JSON.stringify(ofPull(branch)));
     write("bin/gh", `#!/bin/sh\n{ printf '%s\\n' "$@"; echo "== the end"; } >> "${root}/said"\n`);
     write("bin/mise", `#!/bin/bash\ncase "$*" in *check.mjs*) shift 4; printf '%s\\n' "$*" "$GH_TOKEN$GITHUB_SHA$CI$RUNNER_TEMP" "$TMPDIR" > "${root}/asked"; . "${root}/check" ;; esac\n`);

@@ -21,13 +21,13 @@ One worker plays the tests of `tests/browser` in one page after the other, becau
 - Only another account, or a newer message in a thread that is handed over, stops a tap that sends words to an agent. How its last run ended stands in the conversation ([017](../docs/decisions/017-threads.md#the-conversation)).
 - `Act` takes no tap for half a second after the page moved it. In browser tests `click` taps again, as a person would, and `page.mouse` does not.
 - Text that the owner types belongs in `useDraft` or `useWords`, never in `useState`: each update of Orchard ends the sessions and loads the page again. Answers to a worker outlive that, in the storage of their tab ([`kept.ts`](src/api/kept.ts)).
-- A new task is a prompt to the Lead, and [`ToLead.tsx`](src/screens/ToLead.tsx) is its only field. A test that only needs a task asks the Host with `newTask`.
+- A new task and a new initiative are a prompt to the Lead, and [`ToLead.tsx`](src/screens/ToLead.tsx) is its only field. A test that only needs a task asks the Host with `newTask`.
 - Put a `Place` beside anything that can be refused.
 - What takes the focus by itself, such as a page or an answer, goes through [`focus.ts`](src/ui/focus.ts). Else the owner types into nothing. Only a tap moves it directly.
 
 ## The page of a task
 
-- It keeps one shape from the first question to the end: the timeline, what is asked, the design, the changes, the rollout. Nothing has to be opened to understand where the task stands. Only what has a bar of its own opens in the panel beside it.
+- It keeps one shape from the first question to the end: the timeline, what is asked, the brief, the changes, the rollout. Nothing has to be opened to understand where the task stands. Only what has a bar of its own opens in the panel beside it.
 - What is open in that panel are tabs. The address has the one that is seen, and the settings of this browser keep the others for each task or project ([`tabs.ts`](src/ui/tabs.ts)). A tab has one or two words, and all of its name in the title ([`OpenTabs.tsx`](src/screens/OpenTabs.tsx)). Escape and Back close the panel or go back a tab, and never lose one. The browser keeps the steps to a tab that was closed, so `passBy` in [`route.ts`](src/ui/route.ts) goes past them.
 - Nothing that the owner chooses there opens a window in the middle. A choice from a list is a `SearchMenu` on its button. What needs words is a `Thing` in [`OnTask.tsx`](src/screens/OnTask.tsx), beside the task. A yes that belongs to a button elsewhere is a `Question` on it.
 - Which steps make up a phase is said once, in `phasesOf` ([`phases.ts`](src/ui/phases.ts)). The workflow says it (`partOf`), and a flat list is one phase. Whose agent goes on with a step only the Host knows (`sameAgent`). Never work that out from `sharesAgent` or the last run.
@@ -45,9 +45,17 @@ One worker plays the tests of `tests/browser` in one page after the other, becau
 - What a message to the Lead is about stands in the panel's address. [`about.ts`](src/screens/about.ts) and the Host's `says_about` make the same words, so change both.
 - Only rows near the screen are drawn, and `overflow-anchor` is off there, because the page itself holds what one looks at in its place.
 
+## Chips and the menu of a thing
+
+- A thing that Orchard knows (a ticket, a pull request, a deployment, a flag, a task, a thread) is a [`Chip`](src/screens/Chip.tsx) wherever it is named in a text, on Home and in a conversation. What it says comes only from the Host's reads ([`chips.ts`](src/ui/chips.ts)). A text gives the address and nothing else, and only the very same address counts. Any other address stays text. What leads outside goes through [`OpenLink.tsx`](src/screens/OpenLink.tsx), where the owner first reads the whole address. Put `WithChips` around a conversation or a design, and never around what the owner has to see exactly as it is, such as a comparison.
+- The state stands before the title, because a title comes from outside and could look like a state.
+- Nothing in a chip is a box of its own (`flex`, `block`), or a copied sentence breaks into lines. Its address is in it, one pixel wide: Chrome copies nothing out of a box without any width.
+- What has `menuOf` gets the shared menu ([`ThingMenu.tsx`](src/screens/ThingMenu.tsx)) by right click and by key, and needs `MoreAbout` beside it for a phone. An entry there calls the function that the page has for it. The menu decides nothing. A drawer needs its own `MenuArea` with a `near`, or it hides what was refused. What a tap in the menu is about is how it stood when the menu opened.
+- Not there yet: people, dates and documents would each be one more case of `Known` in `Chip.tsx`, and typing @ would put the address of a thing into the text.
+
 ## Text and looks
 
-- Draw every text that Orchard did not write with `Inert`, or `Doc` for a design. Never set HTML, never make a link of it, and never use it as a card's title.
+- Draw every text that Orchard did not write with `Inert`, or `Doc` for a design. Never set HTML, never make a link of it, and never use it as a card's title. The one exception is an address that Orchard knows, as a chip.
 - The Host serves a strict content policy: no inline styles or scripts, no `style` props, nothing from another address.
 - Colors, type and shadows come from [`theme.css`](src/theme.css). Green is Orchard and what one can do, amber only means that something needs the owner and comes with `Sign` or `Glyph` from [`Glyph.tsx`](src/frame/Glyph.tsx), except in `PaceSign` for "Over pace", as the owner chose, blue is being worked on. A theme changes no color with a meaning. Only `data-states` does, for owners who see red and green alike: there done is blue and working violet. So every state takes its color from `theme.css` and has a sign or a word too. [`styles.css`](src/styles.css) is the old look. Delete its rules with the screens that use them.
 - Write a time with `When` or `useClock`, and words for states in [`words.ts`](src/ui/words.ts). People do not know "generation" or "publication".
@@ -62,7 +70,7 @@ A stranger's page in a closed frame ([`Panel.tsx`](src/screens/Panel.tsx), [the 
 
 - Nobody can see from outside whether a tap was in the frame. So `useTap` takes only one that cannot have been elsewhere, and everything else becomes a line that the owner may look at.
 - The frame's policy is [the Host's](../crates/host/src/panel/policy.txt), and the mock and the trial read the same file. Whoever changes it runs `test:panel`: Safari has no `connection-allowlist`, so holes that Chrome closes twice are open there.
-- In Safari a panel that never ends takes the page with it. So [`stuck.ts`](src/ui/stuck.ts) remembers which one was open. Besides that and the settings, only what the owner typed for a new task or began to answer is kept in the browser ([`kept.ts`](src/api/kept.ts)), until they send it, clear it or sign out.
+- In Safari a panel that never ends takes the page with it. So [`stuck.ts`](src/ui/stuck.ts) remembers which one was open. Besides that and the settings, only what the owner typed for a new task or initiative or began to answer is kept in the browser ([`kept.ts`](src/api/kept.ts)), until they send it, clear it or sign out.
 
 ## Tests against the real Host
 

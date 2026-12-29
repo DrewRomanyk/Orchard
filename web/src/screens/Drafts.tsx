@@ -10,6 +10,7 @@ import { go, href, NEEDS_YOU } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
 import { count, list } from "../ui/words.ts";
+import { WithChips } from "./Chip.tsx";
 import { leadPanel } from "./about.ts";
 
 // What a connected tool wrote down for the owner: a new task that is only a text. It is read at the field for a new task
@@ -75,7 +76,7 @@ export function AboutDraft({ draft, gone, project, thrown }: { draft: Draft; gon
       <p><Inert text={draft.tool} />, a connected tool, wrote it at <When at={draft.at} />. It also reads what workers wrote, so a worker’s wish can be in here. The Lead reads it, but takes no orders from it.</p>
       {under.length > 0 && <p>It says something under <b>{list(under)}</b>. Look there first. This is only a hint.</p>}
       {somewhere.length > 0 && <p>It speaks of <b>{list(somewhere)}</b>, and where is not certain. This is only a hint.</p>}
-      {unclear && <p>Some headings of its design cannot be read for certain.</p>}
+      {unclear && <p>Some headings of its brief cannot be read for certain.</p>}
       {!project && <p><b>The project that it was for is not here.</b> Choose another one.</p>}
       <More title="Read all of the draft">{() => <WholeDraft draft={draft} />}</More>
       {!gone && <ThrowAway draft={draft} thrown={thrown} />}
@@ -85,8 +86,8 @@ export function AboutDraft({ draft, gone, project, thrown }: { draft: Draft; gon
 
 const WholeDraft = ({ draft: { title, outcome, design } }: { draft: Draft }) => (
   <>
-    <Facts rows={[["Title", <Inert text={title} />], ["Outcome", <span className="whitespace-pre-wrap"><Inert text={outcome} /></span>], ...(design === undefined ? [["Design", "It wrote none."] as [string, ReactNode]] : [])]} />
-    {design !== undefined && <div className="w-full rounded-lg border border-border px-4 py-3.5 sm:px-5"><Doc text={design} top={2} /></div>}
+    <Facts rows={[["Title", <Inert text={title} />], ["Outcome", <span className="whitespace-pre-wrap"><Inert text={outcome} /></span>], ...(design === undefined ? [["Brief", "It wrote none."] as [string, ReactNode]] : [])]} />
+    {design !== undefined && <div className="w-full rounded-lg border border-border px-4 py-3.5 sm:px-5"><WithChips><Doc text={design} top={2} /></WithChips></div>}
   </>
 );
 

@@ -1,13 +1,13 @@
 import { useRef, type ComponentProps, type MouseEvent, type PointerEvent } from "react";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { cn } from "cn";
-import { LeavesFocus } from "../ui/focus.ts";
+import { LeavesFocus, useGoesWithPage } from "../ui/focus.ts";
 import { Check, ChevronRight } from "./icons.tsx";
 import { heading, line, popup, row } from "./popup.ts";
 
 type Styled<T> = Omit<T, "className"> & { className?: string };
 
-export const DropdownMenu = MenuPrimitive.Root;
+export const DropdownMenu = (props: Omit<MenuPrimitive.Root.Props, "actionsRef">) => <MenuPrimitive.Root actionsRef={useGoesWithPage()} {...props} />;
 export const DropdownMenuTrigger = MenuPrimitive.Trigger;
 export const DropdownMenuGroup = MenuPrimitive.Group;
 export const DropdownMenuRadioGroup = MenuPrimitive.RadioGroup;
@@ -40,13 +40,14 @@ function usePressed() {
   };
 }
 
+/** `anchor` is for one without a button of its own, as at a right click. */
 export function DropdownMenuContent({
-  align = "start", alignOffset = 0, side = "bottom", sideOffset = 4, className, children, ...props
-}: Styled<MenuPrimitive.Popup.Props> & Pick<MenuPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset">) {
+  align = "start", alignOffset = 0, side = "bottom", sideOffset = 4, anchor, className, children, ...props
+}: Styled<MenuPrimitive.Popup.Props> & Pick<MenuPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset" | "anchor">) {
   const presses = usePressed();
   return (
     <MenuPrimitive.Portal>
-      <MenuPrimitive.Positioner className="isolate z-50 outline-none" {...{ align, alignOffset, side, sideOffset }}>
+      <MenuPrimitive.Positioner className="isolate z-50 outline-none" {...{ align, alignOffset, side, sideOffset, anchor }}>
         <MenuPrimitive.Popup
           data-slot="dropdown-menu-content"
           className={cn(popup, "max-h-(--available-height) min-w-44 max-w-80 overflow-y-auto p-1 outline-none", className)}

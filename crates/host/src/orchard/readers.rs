@@ -6,8 +6,9 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::OsStr,
     fs, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -17,6 +18,7 @@ use orchard_store as store;
 use super::{
     Orchard, SPACE, blocking, lock, nothing_here,
     owner::{Did, did, tap},
+    places,
     runs::now,
     show, threads,
     worker::{PLAN_FINISHED, PLAN_OPEN},
@@ -134,10 +136,15 @@ impl Orchard {
         }
         for entry in fs::read_dir(self.places.readers())? {
             let path = entry?.path();
+            if own.contains(&path) {
+                continue;
+            }
+            if !is_reader(&path) {
+                places::say_that_it_stays(&path);
+                continue;
+            }
             // It opens nothing, so Orchard starts also if it stays.
-            if !own.contains(&path)
-                && let Err(error) = fs::remove_file(&path)
-            {
+            if let Err(error) = fs::remove_file(&path) {
                 eprintln!(
                     "{} is of no connected tool and stays: {error}",
                     path.display()
@@ -162,6 +169,14 @@ impl Orchard {
         let port = self.outside.get().map_or(0, |outside| outside.port);
         format!("http://{}/#/{place}", own_name(port))
     }
+}
+
+/// Whether Orchard wrote it, or was still writing it when it died.
+fn is_reader(file: &Path) -> bool {
+    let name = file.file_name().and_then(OsStr::to_str).unwrap_or_default();
+    let number = name.strip_suffix(".new").unwrap_or(name).strip_prefix('e');
+    number
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|one| one.is_ascii_digit()))
 }
 
 /// Characters that nobody sees, and that can hide words or turn a line around.
@@ -250,7 +265,7 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             "Read what somebody wrote outside of Orchard, and decide whether a worker gets it.",
             None,
         ),
-        InboxKind::ApproveDesign => ("Read and approve the design.", None),
+        InboxKind::ApproveDesign => ("Read and approve the brief.", None),
         InboxKind::Start => (
             "Start this phase. The page says if something is in its way.",
             None,

@@ -207,7 +207,10 @@ impl OwnerDesk for Desk {
             new.request_id.as_str()
         ));
         let project_id = "p-1".into();
-        Ok(Begun { project_id })
+        Ok(Begun {
+            project_id,
+            initiative_id: None,
+        })
     }
 
     async fn link_artifact(&self, owner: &str, new: LinkArtifact) -> Reply<Artifact> {
@@ -321,6 +324,7 @@ impl OwnerDesk for Desk {
         tap unlink(Unlink) -> Artifact = samples::artifact();
         tap handle_news(HandleNews) -> Artifact = samples::artifact();
         tap set_starts(SetStarts) -> Account = samples::an_account();
+        tap set_at_limit(SetAtLimit) -> Account = samples::an_account();
         tap set_favorite(SetFavorite) -> Vec<Favorite> = vec![samples::favorite()];
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
         tap accept_lost(AcceptLost) -> Account = samples::an_account();
@@ -377,6 +381,7 @@ impl OwnerDesk for Desk {
         tap resume(Continue) -> Task = samples::full_task();
         tap start_by_itself(StartByItself) -> Task = samples::full_task();
         tap ask_first(AskFirst) -> Task = samples::full_task();
+        tap ask_at_limit(AskAtLimit) -> Task = samples::full_task();
         tap stop(Stop) -> Task = samples::full_task();
         tap add_note(Note) -> Task = samples::full_task();
         tap change_note(ChangeNote) -> Task = samples::full_task();

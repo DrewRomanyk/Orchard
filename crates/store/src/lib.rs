@@ -26,6 +26,8 @@ mod lead_accepts;
 mod lead_marks;
 mod leads;
 mod left_out;
+mod limits;
+mod optional;
 mod overrides;
 mod own_words;
 mod pauses;
@@ -103,6 +105,11 @@ pub use lead_accepts::{LeadAnswer, OfferView, Ran, ToOffer};
 pub use lead_marks::{Mark, MarkKind, MarkedLead};
 pub use leads::{LeadShown, LeadStarted, Moved, Rewording};
 pub use left_out::{LeftOut, Rest};
+pub use limits::{
+    AfterLimitView, AgreedAtLimit, AtEnd, KnownAs, LimitChoiceView, NewLimitChoice, NextAfterLimit,
+    ReachedLimit, ToGoOn, WhyAsks,
+};
+pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords};
 pub use pauses::{PauseShown, PauseView, Paused, Running};
@@ -808,6 +815,19 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         AND sql NOT LIKE '%given_drafts%')";
     if sqlx::query_scalar(old).fetch_one(&mut *tx).await? {
         tx.execute("DROP VIEW open_drafts").await?;
+    }
+    // Whatever build made these. One that is as the schema has it stays. An older one can be the beginning
+    // of the one of now, so its end has to be the same too.
+    let made: Vec<(String, String)> = sqlx::query_as(
+        "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
+        AND name IN ('steps_off','phase_facts','task_results')",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for (view, made) in made {
+        if !include_str!("schema.sql").contains(&made) {
+            tx.execute(&*format!("DROP VIEW {view}")).await?;
+        }
     }
     // Asked by the table and not by the version, so the number of this change can be any.
     let knows_ends =

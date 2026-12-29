@@ -1,3 +1,4 @@
+// Guards rights: a flag goes up with its schedule, and off when it has to
 import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -60,7 +61,7 @@ test("a flag that everyone in the demo has waits its days, and the owner keeps i
   passes(2 * DAY + 10 * 60_000);
   await expect(flag).toContainText("100% have it", { timeout: 60_000 });
   passes(DAY + 10 * 60_000);
-  await expect(flag).toContainText("The design leaves it there for 14 days.", { timeout: 60_000 });
+  await expect(flag).toContainText("The schedule leaves it there for 14 days.", { timeout: 60_000 });
   const out = flag.getByRole("button", { name: "Take it out of the code" });
   await expect(out).toHaveCount(0);
 

@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Phase, Project, Run, Task } from "../api/types.ts";
+import { Outside } from "../components/icons.tsx";
 import { PanelTitle } from "../frame/SidePanel.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Facts, More, Quote, WaitPage, When } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
-import { href } from "../ui/route.ts";
+import { href, usePlace } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { placeIn } from "../ui/way.ts";
 import { accountName, count, list, modelWord, runWord, short, steeredSays } from "../ui/words.ts";
@@ -25,9 +26,13 @@ export function TaskPanel({ id }: { id: string }) {
   const loaded = useRead(paths.read.task(id));
   const projects = useRead(paths.read.projects).value;
   const accounts = useAccounts().value;
+  // From a chip it opens beside any page, and then it says which one it is.
+  const { path } = usePlace();
+  const here = path[0] === "tasks" ? path[1] : undefined, title = loaded.value?.title;
   return (
     <>
-      <PanelTitle name="This task">This task</PanelTitle>
+      {here === id ? <PanelTitle name="This task">This task</PanelTitle>
+        : <PanelTitle name={title ?? "Task"} end={<a href={href(["tasks", id])} aria-label="Open the task" title="Open the task" className="-my-2 grid size-8 shrink-0 place-items-center rounded-md text-foreground hover:bg-hover touch:size-touch"><Outside className="size-4" /></a>}>{title === undefined ? "Task" : <Inert text={title} />}</PanelTitle>}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 px-5 pt-5 pb-10">
         <WaitPage of={loaded} name="task">{(task) => <About task={task} project={projects?.find((one) => one.id === task.projectId)} accounts={accounts} />}</WaitPage>
       </div>
@@ -79,7 +84,7 @@ export function Details({ phase, view: { task, project, accounts }, open = false
         ...row(baseCommit, "Started from", () => <><code>{short(baseCommit!)}</code>{phase.baseMoved ? <>. {project ? <code><Inert text={project.base} /></code> : "The base branch"} has newer commits since. This work does not include them.</> : ", still the newest"}</>),
         ...row(save, "Last save", () => <><Quote text={save!.note} />, <code>{short(save!.commit)}</code>, <When at={save!.at} /></>),
         ...row(result, "Made", () => <When at={result!.at} />),
-        ["Design", publication ? <>r{result?.revision ?? run?.revision ?? publication.revision}{(result?.publication ?? run?.publication ?? publication.number) !== publication.number && ", an earlier approval"}, approved by you, <When at={publication.at} /></> : "Nothing approved yet"],
+        ["Brief", publication ? <>r{result?.revision ?? run?.revision ?? publication.revision}{(result?.publication ?? run?.publication ?? publication.number) !== publication.number && ", an earlier approval"}, approved by you, <When at={publication.at} /></> : "Nothing approved yet"],
         ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),
         ...row(run?.asks, "Asked for", () => <InWords asks={run!.asks!} name={accountName(accounts, run!.accountId)} />),
         ...row(account, "Who pays", () => <Inert text={account!.pays} />),
@@ -105,7 +110,7 @@ function Runs({ phase, accounts }: { phase: Phase; accounts: Account[] | undefin
       <ol className="grid list-none gap-2">
         {runs.map((run) => (
           <li key={run.generation}>
-            <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from design r{run.revision}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
+            <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from brief r{run.revision}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
             {modelWord(run) && <> <Inert text={modelWord(run)!} />.</>}
             {run.detail && <> <Inert text={run.detail} /></>}
             {run.ownLogins && ` ${OWN_LOGINS}`}
