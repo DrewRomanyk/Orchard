@@ -4407,6 +4407,11 @@ export type RunsNow = {
   threadId?: string,
   /** Of the task, or the first line of the thread. */
   title?: string,
+  /**
+   * Only in `Pausing`, and true: it waits for room on the disk and did not begin, so the pause
+   * ends it.
+   */
+  waits?: boolean,
 };
 
 export type SaidBy = "repository" | "connector" | "owner";

@@ -1996,6 +1996,17 @@ impl Taps<'_> {
                 assert!(refused, "{route}, {field} is {wrong}: {status} {said}");
             }
         }
+        // The agent at work gets a message, so it has to be for the account of that one. An unknown
+        // account is refused before anything is compared, so this names one that is there too.
+        if route.ends_with("/messages") && body["working"] == true {
+            let known = self.orchard.get("/api/accounts");
+            let mut known = known.as_array().unwrap().iter();
+            let other = known.find(|one| one["id"] != body["accountId"]);
+            let mut old = body.clone();
+            old["accountId"] = other.expect("only one account")["id"].clone();
+            let (status, said) = self.orchard.try_tap(path, &old).unwrap();
+            assert_eq!(status, 409, "{route}, another account: {said}");
+        }
     }
 
     fn tap(&mut self, route: &str, path: &str, body: &Value) -> Value {
@@ -2933,6 +2944,7 @@ fn an_interrupt_is_for_the_screen_it_was_made_on() {
     for role in ["implement", "lead", "thread"] {
         place.script(role, WORKS);
     }
+    keep_account(&place, "claude", "https://gateway.example", "true");
     let orchard = Orchard::start(&place);
     let project = orchard.add_project_with(&place, &json!([]));
     let task = orchard.add_task(&project, "Quiet hours");

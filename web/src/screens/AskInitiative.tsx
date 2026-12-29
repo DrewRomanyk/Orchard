@@ -11,15 +11,13 @@ import { leadPanel } from "./about.ts";
 import { PromptPage } from "./Ask.tsx";
 import { ProjectChoice } from "./Choices.tsx";
 import { BesideIt, kept, meant, sentAim, tooLong, trimmed, wrongAim, type Intent } from "./InitiativeForm.tsx";
+import { UNNAMED_INITIATIVE } from "./named.ts";
 import { ToTheLead, useBegunIn, WISH, type Where } from "./ToLead.tsx";
 
 // A new initiative is one wish too. The same tap makes it and gives the owner's words to the Lead, which proposes its tasks.
 // See docs/decisions/003-dispatch.md.
 
 const PROJECT = "initiative-project";
-/** Words that are all "yes, do it" name nothing. The owner sees it and can change it. */
-const UNNAMED = "New initiative";
-
 /** Without a `projectId` it is for a new project. */
 export function NewInitiativePage({ projectId }: { projectId?: string }) {
   return (
@@ -49,7 +47,7 @@ function Ask({ where, projects }: { where: Exclude<Where, undefined>; projects: 
   useEffect(() => { if (!staysThere()) arrive(document.getElementById(WISH)); }, [here === NEW]);
   const pick = (to: string) => { goTo(to); focusOn(to === NEW ? WISH : PROJECT); };
   const guessed = meant(intent);
-  const aim = { ...guessed, name: guessed.name || (intent.name === undefined && wish.text.trim() ? UNNAMED : guessed.name) };
+  const aim = { ...guessed, name: guessed.name || (intent.name === undefined && wish.text.trim() ? UNNAMED_INITIATIVE : guessed.name) };
   const wanted = trimmed(aim);
   return (
     <>

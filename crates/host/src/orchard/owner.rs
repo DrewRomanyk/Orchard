@@ -1123,7 +1123,15 @@ impl OwnerDesk for Orchard {
             }
         }
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;
-        Ok(show::pausing(&view.pause, running, starts, goes_on, &tasks))
+        let mut now = show::pausing(&view.pause, running, starts, goes_on, &tasks);
+        let waits = self.live.did_not_begin();
+        for one in &mut now.running {
+            let is_it = |(phase, generation): &(String, i64)| {
+                (phase, *generation) == (&one.phase_id, one.generation)
+            };
+            one.waits = waits.iter().any(is_it).then_some(true);
+        }
+        Ok(now)
     }
 
     async fn allowing(&self, account: &str) -> Reply<Allowing> {
@@ -1685,9 +1693,10 @@ impl OwnerDesk for Orchard {
                 .map(|w| (w.phase_id, w.generation))
                 .collect::<Vec<_>>()
         });
+        let waits = self.live.did_not_begin();
         let running = match &stops {
             Some(stops) => Running::Stop(stops),
-            None => Running::MayFinish,
+            None => Running::MayFinishBut(&waits),
         };
         let done = self.store.pause(tap, project, pause.newest, running);
         let done = match done.await? {
@@ -1847,7 +1856,10 @@ impl OwnerDesk for Orchard {
             number: hold.pause,
             pace: hold.pace,
         };
-        did(self.store.hold_task(tap, task, shown).await?)?;
+        let waits = self.live.did_not_begin();
+        let done = self.store.hold_task(tap, task, shown, &waits).await?;
+        self.end_cut_off(did(done)?, "hold recorded", Why::Paused)
+            .await?;
         self.changed();
         self.full_task(task).await
     }

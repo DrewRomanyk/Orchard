@@ -1,7 +1,7 @@
 // Guards tap, leaves, data: what is sent stands there before the tap, and there is no second one
 import type { Locator, Page } from "@playwright/test";
 import type { ActsThen, PullRequest } from "../../src/api/types.ts";
-import { asItFades, audit, dock, doing, expect, more, type Orchard, reads, sidebar, standing, step, tapRow, test } from "./orchard.ts";
+import { asItFades, audit, dock, doing, expect, more, NOTHING_SENT, type Orchard, presses, reads, rested, sidebar, standing, step, tapRow, test } from "./orchard.ts";
 
 const PATH = "/api/tasks/t-index/pull-request";
 
@@ -776,6 +776,38 @@ test("a rule that begins after the page showed what can happen holds the send ba
   await expect(part).toContainText("Opening on tide/timer…");
 });
 
+test("a tap during which the button begins to send something else does not count, also if it says the same", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard);
+  byItself(mock, "merge");
+  byItself(mock, "close");
+  mock.github = "lost";
+  const part = await look(page, orchard);
+  await part.getByRole("button", { name: "Open pull request" }).click();
+  await expect(part).toContainText("Opening on tide/timer…");
+  mock.sent(task);
+  await expect(part).toContainText("Close without a merge and Merge can then happen");
+  const finish = part.getByRole("button", { name: "Finish" });
+  await expect(finish).toBeEnabled();
+  await rested(finish);
+  const before = orchard.sent().length;
+  const { x, y } = (await finish.boundingBox())!;
+  const lift = await presses(page, { x: x + 20, y: y + 20 });
+  // A rule that ended takes nothing from what the owner read, so the button stays on.
+  task.pullRequest!.becomes!.byItself.shift();
+  mock.changed([task.id], [task.projectId]);
+  await expect(part).not.toContainText("Close without a merge");
+  await expect(finish).toBeEnabled();
+  await rested(finish);
+  await lift();
+  await expect(part.getByText(NOTHING_SENT)).toBeVisible();
+  expect(orchard.sent()).toHaveLength(before);
+  mock.github = "takes";
+  await rested(finish);
+  await finish.click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: expect.stringMatching(/\/pull-request\/finish$/), body: { byItself: [{ action: "merge" }] } });
+});
+
 test("who opens it can change while the owner reads, and then nothing is sent", async ({ page, orchard }) => {
   const { mock } = orchard;
   accepted(orchard);
@@ -841,6 +873,24 @@ test("how the owner wants it opened at this repository stands before the tap, an
   await part.getByRole("button", { name: "Open draft" }).click();
   await expect(part).toContainText("Opening on tide/timer…");
   expect(orchard.sent().at(-1)!.body).toMatchObject({ draft: true, text: "Ask @kim. Fixes #12", sends: { becomes: { opens: true, shown: expect.stringContaining("for the shop") } } });
+});
+
+test("a proposal that becomes a draft has to be read first, also if a key was down already", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const task = accepted(orchard);
+  const part = await look(page, orchard);
+  await part.getByRole("button", { name: "Open pull request" }).focus();
+  await page.keyboard.down("Space");
+  mock.wouldSend = { draft: true };
+  // The page asks for the proposal again, because an agent will want one later. That is nothing to read yet.
+  mock.asks(task, {}, { state: "waits" });
+  await expect(part.getByRole("button", { name: "Open draft" })).toBeFocused();
+  await page.keyboard.up("Space");
+  await expect(part).toContainText("Changed while you were here: whether it opens as a draft. Nothing was sent.");
+  expect(orchard.sent()).toEqual([]);
+  await part.getByRole("button", { name: "I read what changed" }).click();
+  await part.getByRole("button", { name: "Open draft" }).click();
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ draft: true });
 });
 
 test("one that begins as a draft can be sent as none, and a fixed text stays", async ({ page, orchard }) => {
