@@ -3,7 +3,11 @@
 
 use sqlx::{Executor, Result, SqliteConnection};
 
-use crate::who_accepts::end_with_account;
+use crate::{
+    runs::{Ending, LogKind, Reason, add_lines, close_run_for},
+    who_accepts::end_with_account,
+    workers::Worker,
+};
 
 /// Whose accounts they were.
 const THEIRS: &str = "(space,id) IN (SELECT space,account FROM plugin_accounts)";
@@ -16,6 +20,9 @@ const THEIRS: &str = "(space,id) IN (SELECT space,account FROM plugin_accounts)"
 /// more. Nobody looks now, so it is not asked for any more. Where that was not over yet, the word from
 /// then would give the place away while the agent may work on, so the owner is asked about that run
 /// again. See [`crate::Store::accept_end`].
+///
+/// Its runs end here too. Such an agent can work on and still has its token, so there may be no moment, and
+/// no failure of a later step, in which it still saves for a run that the owner is asked to look for.
 pub(crate) async fn end_every_yes(tx: &mut SqliteConnection) -> Result<()> {
     let accounts: Vec<(String, String)> =
         sqlx::query_as("SELECT space,account FROM plugin_accounts ORDER BY space,account")
@@ -53,6 +60,23 @@ pub(crate) async fn end_every_yes(tx: &mut SqliteConnection) -> Result<()> {
         WHERE {THEIRS} AND (balanced OR budget<>'not_set')"
     );
     tx.execute(&*accounts).await?;
+    let at_work: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT space,phase,generation FROM workers JOIN plugin_runs USING(space,phase,generation)
+        WHERE state='active' ORDER BY space,phase",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    for (space, phase, generation) in at_work {
+        let worker = Worker {
+            space,
+            phase,
+            generation,
+        };
+        let why = "Orchard stopped while this was running.";
+        if close_run_for(tx, &worker, Ending::Lost, Some(Reason::Lost), why, None).await? {
+            add_lines(tx, &worker, &[(LogKind::Problem, why).into()]).await?;
+        }
+    }
     Ok(())
 }
 
@@ -86,13 +110,17 @@ mod tests {
             VALUES ('s','p',1,'k','a','lead','theirs','{}','','','',1),
                 ('s','q',1,'k','a','lead','own','{}','','','',1);
         INSERT INTO workers(space,phase,generation,state,automatic,own_logins,stopped)
-            VALUES ('s','open',1,'fenced',0,0,0), ('s','over',1,'fenced',0,0,1);
+            VALUES ('s','open',1,'fenced',0,0,0), ('s','over',1,'fenced',0,0,1),
+                ('s','left',1,'active',0,0,0), ('s','mine',1,'active',0,0,0);
+        INSERT INTO runs(space,phase,generation,account,publication,base)
+            VALUES ('s','left',1,'theirs',1,''), ('s','mine',1,'own',1,'');
+        INSERT INTO plugin_runs(space,phase,generation,plugin,run,go_at) VALUES ('s','left',1,'g','r','then');
         INSERT INTO unproven_ends(space,phase,generation,accepted_at,why)
             VALUES ('s','open',1,'then',''), ('s','over',1,'then','');
         PRAGMA user_version = 73";
 
     /// What still counts, and for whom.
-    const COUNTS: [(&str, &str); 10] = [
+    const COUNTS: [(&str, &str); 13] = [
         (
             "SELECT id FROM accounts WHERE balanced OR budget<>'not_set'",
             "own",
@@ -121,6 +149,15 @@ mod tests {
             "own",
         ),
         ("SELECT phase FROM unproven_ends", "over"),
+        ("SELECT phase FROM workers WHERE state='active'", "mine"),
+        (
+            "SELECT phase||' '||ending||' '||reason||' '||detail FROM runs WHERE ending IS NOT NULL",
+            "left lost lost Orchard stopped while this was running.",
+        ),
+        (
+            "SELECT phase||' '||text FROM log_lines",
+            "left Orchard stopped while this was running.",
+        ),
     ];
 
     async fn all(data: &mut SqliteConnection, question: &str) -> String {

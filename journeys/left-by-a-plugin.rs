@@ -9,6 +9,7 @@ mod program;
 
 use std::{
     fs,
+    os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::Command,
     thread::sleep,
@@ -80,22 +81,11 @@ fn at_work(place: &Place) -> (Orchard, String) {
     (orchard, task)
 }
 
-/// `of-t3`. No Host may be there.
-fn has_an_account_of_a_plugin(place: &Place) {
-    for add in [
-        "INSERT INTO plugins (space, id, folder, name) VALUES ('home', 't3-code', '/gone', 't3-code')",
-        "INSERT INTO accounts (space, id, name, kind) VALUES ('home', 'of-t3', 'Codex there', 'codex')",
-        "INSERT INTO plugin_accounts (space, account, plugin, theirs, pays, reach, shown)
-        VALUES ('home', 'of-t3', 't3-code', 'x', '', '', '')",
-    ] {
-        place.sql(add);
-    }
-}
-
-fn went_back(place: &Place) -> (bool, String) {
+fn went_back(place: &Place, more: &[&str]) -> (bool, String) {
     let asked = Command::new(env!("CARGO_BIN_EXE_orchard"))
         .args(["go-back", "--data"])
         .arg(place.data())
+        .args(more)
         .output()
         .unwrap();
     let said = String::from_utf8(asked.stderr).unwrap();
@@ -113,6 +103,14 @@ fn a_worker_that_a_plugin_left_blocks_its_task_until_the_owner_looked() {
     };
     let id = text(&phase(&orchard.task(&task), BUILD)["id"]).to_owned();
     let secret = fs::read(token(&id)).unwrap();
+    let folders = ["work", "scratch", "private/runs"]
+        .map(|folder| place.data().join(folder).join(format!("{id}-1")));
+    let all_there = || {
+        for folder in &folders {
+            assert!(folder.is_dir(), "{} is gone", folder.display());
+        }
+    };
+    all_there();
     let orchard = again_as_of_a_plugin(&place, orchard);
 
     let run = the_left_run(&orchard);
@@ -125,9 +123,15 @@ fn a_worker_that_a_plugin_left_blocks_its_task_until_the_owner_looked() {
         "Implement of \"Quiet hours\"",
         "through T3 Code",
         "cannot ask",
+        "does not know which conversation",
+        "the title \"Quiet hours: Implement\"",
     ] {
         assert!(says.contains(part), "{says}");
     }
+    assert_eq!(
+        (&run["account"], &run["plugin"], &run["notes"]),
+        (&json!("Codex there"), &json!("/gone/mine"), &Value::Null)
+    );
     let folder = PathBuf::from(text(&run["folder"]));
     assert!(folder.join("half.txt").is_file(), "it may still work there");
     assert_eq!(orchard.get("/api/inbox")["leftRuns"], 1);
@@ -137,6 +141,8 @@ fn a_worker_that_a_plugin_left_blocks_its_task_until_the_owner_looked() {
             .then_some(log)
     });
     assert_eq!(log.matches("through T3 Code").count(), 1, "{log}");
+    // What was to settle this run waits for the owner by now, so it removes nothing before.
+    all_there();
 
     let (path, tap) = resume(&orchard.task(&task), BUILD);
     let (_, why) = orchard.refused(&path, &tap);
@@ -166,6 +172,7 @@ fn a_worker_that_a_plugin_left_blocks_its_task_until_the_owner_looked() {
     let orchard = Orchard::start(&place);
     assert_eq!(the_left_run(&orchard), run);
     assert!(folder.join("half.txt").is_file());
+    all_there();
     let other = json!({ "phaseId": id, "generation": 2 });
     let path = format!("/api/left-runs/{id}/looked");
     let (status, _) = orchard.refused(&path, &json!({ "generation": other["generation"] }));
@@ -192,6 +199,105 @@ fn a_worker_that_a_plugin_left_blocks_its_task_until_the_owner_looked() {
     orchard.stop();
 }
 
+/// Whatever fails after the step to the newer data, no agent saves for a run that the owner is asked about.
+#[test]
+fn a_run_that_a_plugin_left_is_over_before_anything_else_can_fail() {
+    let place = Place::new();
+    let (orchard, task) = at_work(&place);
+    let id = text(&phase(&orchard.task(&task), BUILD)["id"]).to_owned();
+    orchard.signal("-KILL");
+    orchard.died();
+    give_to_a_plugin(&place);
+    fs::write(place.path("fail"), "").unwrap();
+    let (orchard, fails) = Orchard::start_and_fail_at(&place, "end recorded");
+    soon("failed", || (!fails.exists()).then_some(()));
+    let run = the_left_run(&orchard);
+    assert_eq!(run["phaseId"], json!(id));
+
+    let token = place
+        .data()
+        .join(format!("private/runs/{id}-1/secret/token"));
+    let mut its_file: Value = serde_json::from_slice(&fs::read(&token).unwrap()).unwrap();
+    its_file["host"] = format!("127.0.0.1:{}", orchard.port()).into();
+    fs::write(&token, its_file.to_string()).unwrap();
+    let theirs = json!({ "id": id, "run": { "generation": 1 } });
+    let note = json!({ "note": "Still here" });
+    let why = call(&place, &theirs, "save_progress", &note).unwrap_err();
+    assert!(why.contains("This run has ended"), "{why}");
+    orchard.stop();
+}
+
+/// A plugin can have any name, so only what the owner confirmed for this account says which product it used.
+#[test]
+fn the_product_is_the_one_that_the_owner_confirmed_and_never_a_guess() {
+    let place = Place::new();
+    let (orchard, _) = at_work(&place);
+    orchard.signal("-KILL");
+    orchard.died();
+    give_to_a_plugin(&place);
+    place.sql("UPDATE plugins SET name = 't3-code'");
+    place.sql("UPDATE plugin_accounts SET shown = json_set(shown, '$.product', 'Another one')");
+    let orchard = Orchard::start(&place);
+    let says = |orchard: &Orchard| text(&the_left_run(orchard)["says"]).to_owned();
+    let said = says(&orchard);
+    assert!(
+        said.contains("through Another one.") && said.contains("First look in Another one"),
+        "{said}"
+    );
+    orchard.stop();
+
+    for unknown in ["", "[1]", r#"{"name": "Codex"}"#, r#"{"product": 7}"#] {
+        place.sql(&format!("UPDATE plugin_accounts SET shown = '{unknown}'"));
+        let orchard = Orchard::start(&place);
+        let said = says(&orchard);
+        assert!(
+            said.contains("through the plugin mine-1. Orchard does not know which product"),
+            "{unknown}: {said}"
+        );
+        assert!(!said.contains("T3 Code"), "{unknown}: {said}");
+        orchard.stop();
+    }
+}
+
+/// The older Orchard has its plugins, and they need what they wrote down to end what they started.
+#[test]
+fn what_a_plugin_wrote_down_about_its_run_is_there_after_going_back() {
+    let place = Place::new();
+    let (orchard, task) = at_work(&place);
+    let id = text(&phase(&orchard.task(&task), BUILD)["id"]).to_owned();
+    orchard.signal("-KILL");
+    orchard.died();
+    give_to_a_plugin(&place);
+    let notes = place.data().join(format!("private/plugin-notes/{id}-1"));
+    for folder in [notes.parent().unwrap(), &notes] {
+        fs::create_dir(folder).unwrap();
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let file = notes.join("notes.json");
+    fs::write(&file, "Which thread").unwrap();
+    let is_there = || assert_eq!(fs::read_to_string(&file).unwrap(), "Which thread");
+
+    let orchard = Orchard::start(&place);
+    let run = the_left_run(&orchard);
+    assert_eq!(run["notes"], json!(notes.display().to_string()));
+    looked(&orchard, &run);
+    // Its other folders go once it is over.
+    let work = place.data().join(format!("work/{id}-1"));
+    orchard.until(&task, BUILD, |phase| phase["handoffBlocked"].is_null());
+    soon("tidy", || (!work.exists()).then_some(()));
+    is_there();
+    orchard.stop();
+    Orchard::start(&place).stop();
+    is_there();
+
+    // From before the step, this data still has the run at work, so its owner has to say that they looked.
+    let (is_back, why) = went_back(&place, &["--runs-may-go-on"]);
+    assert!(is_back, "{why}");
+    is_there();
+    let version = place.rows("SELECT CAST(user_version AS TEXT) FROM pragma_user_version");
+    assert_eq!(version, ["73"]);
+}
+
 /// It counted only once the plugin itself saw nothing of the agent any more, and nobody looks for the owner now.
 #[test]
 fn what_the_owner_accepted_for_a_whole_account_ends_none_of_its_runs() {
@@ -201,12 +307,8 @@ fn what_the_owner_accepted_for_a_whole_account_ends_none_of_its_runs() {
     orchard.died();
     give_to_a_plugin(&place);
     place.sql(
-        "INSERT INTO plugin_accounts (space, account, plugin, theirs, pays, reach, shown)
-        VALUES ('home', 'stand-in', 't3-code', 'x', '', '', '')",
-    );
-    place.sql(
         "INSERT INTO accepted_risks (space, account, number, accepts, at)
-        VALUES ('home', 'stand-in', 1, 1, '2026-12-20T09:00:00.000Z')",
+        VALUES ('home', 'of-t3', 1, 1, '2026-12-20T09:00:00.000Z')",
     );
     let orchard = Orchard::start(&place);
     let run = the_left_run(&orchard);
@@ -285,7 +387,7 @@ fn that_somebody_wrote_to_the_agent_of_a_plugin_stays_with_the_work() {
         phase["result"]["offer"]["with"] == "lead"
     });
     let result = &phase(&view, BUILD)["result"];
-    let expected = json!({ "word": "yes", "products": ["T3 Code"], "plugins": ["t3-code"] });
+    let expected = json!({ "word": "yes", "products": ["T3 Code"], "plugins": ["mine-1"] });
     assert_eq!(result["steered"], expected);
 
     let lead = "SELECT phase FROM runs JOIN phases ON id = phase WHERE task IS NULL";
@@ -452,6 +554,51 @@ fn nothing_starts_on_an_account_of_a_plugin_and_no_lead_is_told_of_it() {
     orchard.stop();
 }
 
+/// Such an answer would wait for good, and the owner would think that somebody goes on with it.
+#[test]
+fn no_words_of_the_owner_wait_for_an_account_of_a_plugin() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let asks = orchard.add_task(&project, "Alarms");
+    place.script("implement", ASKS);
+    orchard.start_phase(&asks, BUILD);
+    orchard.until_status(&asks, BUILD, "asks");
+    let result = orchard.add_task(&project, "Bells");
+    place.script("implement", HANDS_IN);
+    orchard.start_phase(&result, BUILD);
+    orchard.until_status(&result, BUILD, "result");
+    orchard.stop();
+    has_an_account_of_a_plugin(&place);
+    place.sql("UPDATE runs SET account = 'of-t3'");
+
+    let orchard = Orchard::start(&place);
+    let approvals = || place.rows("SELECT task FROM beforehand");
+    let (path, mut body) = answer_and_go_on(&orchard, &orchard.task(&asks));
+    body["continues"]["signedIn"] = Value::Null;
+    let (_, why) = orchard.refused(&path, &body);
+    assert!(why.contains("nothing starts on this account"), "{why}");
+    let shown = orchard.task(&result);
+    let (back, mut no) = decide(&shown, BUILD, "send_back");
+    no["note"] = "Shorter.".into();
+    no["continues"] = goes_on(&orchard, &shown, BUILD);
+    no["continues"]["signedIn"] = Value::Null;
+    let (_, why) = orchard.refused(&back, &no);
+    assert!(why.contains("nothing starts on this account"), "{why}");
+    assert_eq!(approvals(), Vec::<String>::new());
+    assert_eq!(phase(&orchard.task(&result), BUILD)["status"], "result");
+
+    // The same words count without that, and the owner chooses who goes on.
+    for (path, mut body) in [(path, body), (back, no)] {
+        body.as_object_mut().unwrap().remove("continues");
+        body["requestId"] = new_id().into();
+        orchard.tap(&path, &body);
+    }
+    assert_eq!(approvals(), Vec::<String>::new());
+    orchard.resume(&asks, BUILD);
+    orchard.stop();
+}
+
 /// The older Orchard would start another agent beside it.
 #[test]
 fn going_back_names_the_agent_that_a_plugin_left() {
@@ -460,10 +607,10 @@ fn going_back_names_the_agent_that_a_plugin_left() {
     let orchard = again_as_of_a_plugin(&place, orchard);
     the_left_run(&orchard);
     orchard.stop();
-    let (is_back, why) = went_back(&place);
+    let (is_back, why) = went_back(&place, &[]);
     assert!(!is_back);
     assert!(
-        why.contains("Implement of \"Quiet hours\"") && why.contains("through t3-code"),
+        why.contains("Implement of \"Quiet hours\"") && why.contains("through mine-1"),
         "{why}"
     );
 }

@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { LeftRun, Looked } from "../api/types.ts";
 import { cardVariants } from "../components/card.tsx";
@@ -30,16 +30,24 @@ export function LeftRuns() {
   );
 }
 
-function One({ run: { phaseId, generation, says, since, folder } }: { run: LeftRun }) {
+const lines = (name: string, path: string | undefined): [string, ReactNode][] => (path === undefined ? [] : [[name, <Path>{path}</Path>]]);
+const Path = ({ children }: { children: string }) => <span className="font-mono text-sm wrap-anywhere"><Inert text={children} /></span>;
+
+function One({ run: { phaseId, generation, says, since, folder, account, plugin, notes } }: { run: LeftRun }) {
   const change = useChange();
   const box = useRef<HTMLElement>(null);
   const after = useMemo(() => [HEADING, "accounts"], []);
   useHandsOver(box, after);
-  const shown = useShown({ phaseId, generation, says, folder }, { phaseId: "the run", generation: "the run", says: "where to look", folder: "its folder" });
+  const shown = useShown({ phaseId, generation, says, folder, account, plugin, notes }, {
+    phaseId: "the run", generation: "the run", says: "where to look", folder: "its folder", account: "its account", plugin: "its plugin", notes: "where its notes are",
+  });
   return (
     <article ref={box} className={cardVariants({ tone: "needs" })}>
       <p><Inert text={says} /></p>
-      <Facts rows={[["Started", <When at={since} />], ["Its folder", <span className="font-mono text-sm wrap-anywhere"><Inert text={folder} /></span>]]} />
+      <Facts rows={[
+        ["Started", <When at={since} />], ["Account", <Inert text={account} />], ["Its folder", <Path>{folder}</Path>],
+        ...lines("The plugin", plugin), ...lines("The plugin’s notes", notes),
+      ]} />
       <Act look="go" change={change} shown={shown} onAct={(was) => void change.send<LeftRun[], Looked>(`${paths.leftRun(was.phaseId)}/looked`, { generation: was.generation }, {
         say: "That run is over. The next agent may start", focus: after,
       })}>I looked, and it does not work any more</Act>

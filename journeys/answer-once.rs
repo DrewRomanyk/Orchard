@@ -3254,6 +3254,9 @@ async fn a_run_that_a_plugin_left_keeps_its_place_until_the_owner_looked() -> Re
         worker: worker.clone(),
         plugin: "t3".into(),
         go_at: WENT.into(),
+        account: "codex".into(),
+        product: None,
+        folder: None,
     };
     assert_eq!(two.left_by_plugins("home").await?, [left]);
     assert_eq!(two.accepted_end(&worker).await?, None);

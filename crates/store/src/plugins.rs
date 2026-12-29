@@ -30,15 +30,27 @@ pub struct LeftRun {
     pub worker: Worker,
     pub plugin: String,
     pub go_at: String,
+    /// The name of its account.
+    pub account: String,
+    /// See [`OfPlugin::product`].
+    pub product: Option<String>,
+    /// Where the plugin was attached from, if that is known.
+    pub folder: Option<String>,
 }
 
-/// A plugin that was attached once.
+/// An account whose agents a plugin started.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KnownPlugin {
-    pub id: String,
-    /// The one that it gave itself. Two of the same name in two folders have two IDs.
-    pub name: String,
+pub struct OfPlugin {
+    pub account: String,
+    pub plugin: String,
+    /// The product that the owner read when they confirmed this account. The name of the plugin says nothing
+    /// about that, because anyone can give a plugin any name.
+    pub product: Option<String>,
 }
+
+/// The product in `shown` of `plugin_accounts p`. That text is a plugin's own, so it can be anything.
+const PRODUCT: &str = "CASE WHEN json_valid(p.shown) AND json_type(p.shown,'$.product')='text'
+    THEN nullif(trim(json_extract(p.shown,'$.product')),'') END";
 
 /// A model that a tool or a plugin named for a run.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
@@ -110,33 +122,47 @@ pub(crate) async fn steered(
 }
 
 impl Store {
-    /// Every plugin that was ever attached.
-    pub async fn plugins(&self, space: &str) -> Result<Vec<KnownPlugin>> {
-        let all: Vec<(String, String)> =
-            sqlx::query_as("SELECT id,name FROM plugins WHERE space=? ORDER BY id")
-                .bind(space)
-                .fetch_all(&self.0)
-                .await?;
-        let known = |(id, name)| KnownPlugin { id, name };
+    /// Every account that the owner ever confirmed for a plugin.
+    pub async fn of_plugins(&self, space: &str) -> Result<Vec<OfPlugin>> {
+        let sql = format!(
+            "SELECT account,plugin,{PRODUCT} FROM plugin_accounts p WHERE space=? ORDER BY account"
+        );
+        let all: Vec<(String, String, Option<String>)> =
+            sqlx::query_as(&sql).bind(space).fetch_all(&self.0).await?;
+        let known = |(account, plugin, product)| OfPlugin {
+            account,
+            plugin,
+            product,
+        };
         Ok(all.into_iter().map(known).collect())
     }
 
     /// Every run that has ended for Orchard, and whose agent a plugin started, so that it may work on. The
     /// one that waits longest comes first.
     pub async fn left_by_plugins(&self, space: &str) -> Result<Vec<LeftRun>> {
-        let rows: Vec<(String, i64, String, String)> = sqlx::query_as(
-            "SELECT phase,generation,plugin,go_at
-            FROM workers JOIN plugin_runs USING(space,phase,generation)
+        type Row = (
+            String,
+            i64,
+            String,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+        );
+        let sql = format!(
+            "SELECT phase,generation,o.plugin,o.go_at,a.name,{PRODUCT},g.folder
+            FROM workers w JOIN plugin_runs o USING(space,phase,generation)
+            JOIN runs r USING(space,phase,generation)
+            JOIN accounts a ON a.space=r.space AND a.id=r.account
+            LEFT JOIN plugin_accounts p ON p.space=r.space AND p.account=r.account AND p.plugin=o.plugin
+            LEFT JOIN plugins g ON g.space=o.space AND g.id=o.plugin
             LEFT JOIN unproven_ends u USING(space,phase,generation)
-            WHERE space=? AND state<>'active' AND stopped=0 AND go_at IS NOT NULL
-                AND u.accepted_at IS NULL ORDER BY go_at, phase",
-        )
-        .bind(space)
-        .fetch_all(&self.0)
-        .await?;
-        let left = rows
-            .into_iter()
-            .map(|(phase, generation, plugin, go_at)| LeftRun {
+            WHERE space=? AND state<>'active' AND stopped=0 AND o.go_at IS NOT NULL
+                AND u.accepted_at IS NULL ORDER BY o.go_at, phase"
+        );
+        let rows: Vec<Row> = sqlx::query_as(&sql).bind(space).fetch_all(&self.0).await?;
+        let left = rows.into_iter().map(
+            |(phase, generation, plugin, go_at, account, product, folder)| LeftRun {
                 worker: Worker {
                     space: space.into(),
                     phase,
@@ -144,7 +170,11 @@ impl Store {
                 },
                 plugin,
                 go_at,
-            });
+                account,
+                product,
+                folder,
+            },
+        );
         Ok(left.collect())
     }
 

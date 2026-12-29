@@ -389,7 +389,9 @@ function ToLead({ request: r, nth, view, done }: { request: HelpRequest; nth: nu
 
 /** Why the next start is the owner's own. */
 export const ContinueYourself = ({ phase, account, when, last = false }: { phase: Phase; account: Account | undefined; when: string; last?: boolean }) => (
-  <p className="text-muted-foreground">{last ? "After the last answer" : "Then"} you continue <Inert text={phase.name} /> yourself, because {account ? <><Inert text={account.name} /> may work for somebody else now than {when}</> : "its account is not here any more"}.</p>
+  <p className="text-muted-foreground">{last ? "After the last answer" : "Then"} you continue <Inert text={phase.name} /> yourself, because {!account ? "its account is not here any more"
+    : account.plugin !== undefined ? <>nothing starts on <Inert text={account.name} /> any more. Choose another account there</>
+    : <><Inert text={account.name} /> may work for somebody else now than {when}</>}.</p>
 );
 
 /** Who goes on after the tap, and what is in the way. */

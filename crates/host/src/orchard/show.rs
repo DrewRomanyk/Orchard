@@ -29,8 +29,8 @@ use orchard_packs as packs;
 use orchard_store::{self as store, NextAfterLimit};
 
 use super::{
-    Reply, asks, brief, checks::Now, limits, merges::StartsWithout, newer, optional, quoted,
-    rollouts, upstream::Asked,
+    Reply, asks, brief, checks::Now, left_by_plugins::of_plugin, limits, merges::StartsWithout,
+    newer, optional, quoted, rollouts, upstream::Asked,
 };
 use crate::{
     desk::{HandedThread, TalkLine},
@@ -61,7 +61,7 @@ pub struct Around {
     pub kept: BTreeMap<(String, i64), String>,
     /// When the tool of each worker last wrote anything, by phase and generation.
     pub last_signs: BTreeMap<(String, i64), i64>,
-    /// What the agents of each plugin ran in, by its ID.
+    /// See [`super::left_by_plugins::products`].
     pub products: BTreeMap<String, String>,
     /// Why a worker waits for room on the disk, by its phase.
     pub no_room: BTreeMap<String, String>,
@@ -1244,13 +1244,14 @@ fn steered(one: &store::Steered, products: &BTreeMap<String, String>) -> Steered
     }
 }
 
-/// The names of these plugins' products, each once. One that is not attached has only its ID.
+/// The names of these plugins' products, each once.
 pub fn named(plugins: &[String], products: &BTreeMap<String, String>) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for plugin in plugins {
-        let name = products.get(plugin).unwrap_or(plugin);
-        if !names.contains(name) {
-            names.push(name.clone());
+        let known = products.get(plugin).cloned();
+        let name = known.unwrap_or_else(|| of_plugin(plugin));
+        if !names.contains(&name) {
+            names.push(name);
         }
     }
     names

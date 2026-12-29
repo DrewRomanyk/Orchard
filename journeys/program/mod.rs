@@ -500,15 +500,26 @@ pub fn keep_account(place: &Place, program: &str, address: &str, script: &str) {
     fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
 }
 
-/// Turns every run at work into one whose agent the plugin of T3 Code started, as the last Orchard that had
-/// plugins left it. No Host may be there.
+/// `of-t3`, of a plugin whose name says nothing about its product. No Host may be there.
+pub fn has_an_account_of_a_plugin(place: &Place) {
+    let add = r#"INSERT INTO plugins (space, id, folder, name, agreed, agreed_at)
+            VALUES ('home', 'mine-1', '/gone/mine', 'mine', '{}', '2026-12-20T09:00:00.000Z');
+        INSERT INTO accounts (space, id, name, kind) VALUES ('home', 'of-t3', 'Codex there', 'codex');
+        INSERT INTO plugin_accounts (space, account, plugin, theirs, pays, reach, shown)
+            VALUES ('home', 'of-t3', 'mine-1', 'x', '', '', '{"name": "Codex", "product": "T3 Code"}')"#;
+    place.in_database(async |database| {
+        sqlx::raw_sql(add).execute(database).await.unwrap();
+    });
+}
+
+/// Turns every run at work into one whose agent that plugin started, as the last Orchard that had plugins left
+/// it. No Host may be there.
 pub fn give_to_a_plugin(place: &Place) {
-    let give = "INSERT INTO plugins (space, id, folder, name, agreed, agreed_at)
-            VALUES ('home', 't3-code', '/gone/t3-code', 't3-code', '{}', '2026-12-20T09:00:00.000Z');
-        INSERT INTO plugin_runs (space, phase, generation, plugin, run, go_at)
-            SELECT space, phase, generation, 't3-code', phase || '-' || generation, started_at
+    has_an_account_of_a_plugin(place);
+    let give = "INSERT INTO plugin_runs (space, phase, generation, plugin, run, go_at)
+            SELECT space, phase, generation, 'mine-1', phase || '-' || generation, started_at
             FROM runs JOIN workers USING (space, phase, generation) WHERE state = 'active';
-        UPDATE runs SET process_group = NULL, process_started = NULL
+        UPDATE runs SET process_group = NULL, process_started = NULL, account = 'of-t3'
             WHERE EXISTS (SELECT 1 FROM plugin_runs p WHERE p.phase = runs.phase
                 AND p.generation = runs.generation);
         PRAGMA user_version = 73";

@@ -333,7 +333,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           ...(brings && was.newer ? { newerBase: was.newer } : {}),
         }, then);
       }}>
-        {/* The way will stand behind it: "Start with Claude Code, through T3 Code". */}
+        {/* The way will stand behind it: "Start with Claude Code of the whole team". */}
         <span>{account?.limit ? "Try anyway" : verb}{account && <> with <Inert text={account.name} /></>}</span>
       </Act></Decide>
     </section>

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Account, HelpRequest, Phase, Task } from "../../src/api/types.ts";
+import { goesOn } from "../../src/screens/answer.ts";
 import { accountsChanged, steeredChanged, terms, whyFinal } from "../../src/screens/facts.ts";
 import { CANNOT } from "../../mock/fates.ts";
 
@@ -51,4 +52,13 @@ test("the first answer of a tool is no change, but everything the owner could re
   // What an account that is not chosen costs is read when it is chosen.
   const chosen = (id: string) => accountsChanged([ready, { ...ready, id: "b", name: "Other" }].map(terms), [ready, { ...missing, id: "b", name: "Other" }].map(terms), id);
   assert.deepEqual([chosen("a"), chosen("b"), chosen("")], [undefined, "what Other costs or may do", undefined]);
+});
+
+test("nothing goes on by itself on an account of a plugin, whoever is signed in there", () => {
+  const phase = { status: "asks", run: { generation: 2, signedIn: "m1" } } as Phase;
+  const account = { id: "a", signedIn: "m1" } as Account;
+  assert.equal(goesOn(2, phase, account, true), "continues");
+  assert.equal(goesOn(2, phase, { ...account, plugin: "t3-code" }, true), "asks");
+  const nobody = { status: "asks", run: { generation: 2 } } as Phase;
+  assert.equal(goesOn(2, nobody, { id: "a", plugin: "t3-code", runsAs: "Whoever is signed in." } as Account, true), "asks");
 });

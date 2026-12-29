@@ -96,9 +96,10 @@ impl Places {
         self.private().join("tool-logs")
     }
 
-    /// What a plugin writes down about its run. A plugin can take a missing folder as the sign to
-    /// remove what it made in its product, but only while the folder around it stays the same one.
-    /// So that one is for these notes alone, and is never removed.
+    /// What a plugin wrote down about its run, before Orchard started agents only by itself. An older Orchard
+    /// needs it after `orchard go-back`: a plugin can take a missing folder as the sign to remove what it
+    /// made in its product, but only while the folder around it stays the same one. And it can name the
+    /// agent that the owner has to look for. So none of it goes before its project is deleted.
     pub fn plugin_notes(&self) -> PathBuf {
         self.private().join("plugin-notes")
     }
@@ -223,11 +224,11 @@ impl Places {
         trials.chain(evidence).chain(halves).collect()
     }
 
-    /// The folders that hold one of each run.
-    fn of_runs(&self) -> [PathBuf; 5] {
+    /// The folders that hold one of each run, until that run is over.
+    fn of_runs(&self) -> [PathBuf; 4] {
         let [work, scratch, readable] =
             ["work", "scratch", "readable"].map(|name| self.root.join(name));
-        [work, scratch, readable, self.runs(), self.plugin_notes()]
+        [work, scratch, readable, self.runs()]
     }
 
     /// Every run that left a folder of any kind, by the name of that folder. Only the store knows

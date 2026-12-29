@@ -1872,11 +1872,10 @@ impl Orchard {
         self.standing(worker).await?;
         self.put_away(worker).await?;
         self.keep_tool_log(worker).await?;
-        let used: [PathBuf; 4] = [
+        let used: [PathBuf; 3] = [
             self.places.scratch(worker),
             self.places.readable(worker),
             self.places.runs().join(places::run_name(worker)),
-            self.places.plugin_notes().join(places::run_name(worker)),
         ];
         for folder in &used {
             self.places.only_inside(folder)?;

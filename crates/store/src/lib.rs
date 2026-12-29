@@ -112,7 +112,7 @@ pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalV
 pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords};
 pub use pauses::{PauseShown, PauseView, Paused, Running};
-pub use plugins::{KnownPlugin, LeftRun, Named, PluginRun, Steered, Wrote};
+pub use plugins::{LeftRun, Named, OfPlugin, PluginRun, Steered, Wrote};
 pub use projects::{Agent, LeadSetting, NewProject, Settings};
 pub use proposals::{
     Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, ProposalView,

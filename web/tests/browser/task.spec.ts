@@ -766,12 +766,12 @@ test("a task opens at a design that waits, and one tap below the text decides ab
 test("the button says who starts, with room for the way, on a small phone with large text", async ({ page, orchard }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await (await page.context().newCDPSession(page)).send("Page.setFontSizes", { fontSizes: { standard: 32, fixed: 26 } });
-  orchard.mock.world.accounts[1]!.name = "Claude Code, through T3 Code";
+  orchard.mock.world.accounts[1]!.name = "Claude Code of the whole team";
   await orchard.open("tasks/t-logs");
   const start = page.getByRole("region", { name: "Start Build" });
   await takes(start, /Claude Code/);
-  await expect(start).toContainText(/Claude Code, through T3 Code chooses the model.*On your Claude plan/);
-  const go = dock(page).getByRole("button", { name: "Start with Claude Code, through T3 Code" });
+  await expect(start).toContainText(/Claude Code of the whole team chooses the model.*On your Claude plan/);
+  const go = dock(page).getByRole("button", { name: "Start with Claude Code of the whole team" });
   await expect(go).toHaveAttribute("aria-disabled", "false");
   const [inside, around] = [(await go.boundingBox())!, (await dock(page).boundingBox())!];
   expect(inside.x + inside.width).toBeLessThanOrEqual(around.x + around.width);

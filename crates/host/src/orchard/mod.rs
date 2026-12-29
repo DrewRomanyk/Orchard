@@ -76,7 +76,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use orchard_store::{AccountView, ProjectView, Store, Worker};
+use orchard_store::{AccountView, OfPlugin, ProjectView, Store, Worker};
 use tokio::{
     sync::{Notify, watch},
     task::JoinHandle,
@@ -143,7 +143,7 @@ pub struct Parts {
     options: Options,
     tools: Tools,
     programs: programs::Programs,
-    /// What the agents of each plugin ran in, by its ID.
+    /// See [`left_by_plugins::products`].
     products: BTreeMap<String, String>,
     /// The owner looked for an agent that a plugin started.
     looked_after: watch::Sender<()>,
@@ -371,14 +371,17 @@ impl Orchard {
             let by_use: Vec<_> = by_use.filter(|id| id.starts_with(BY_USE)).collect();
             store.forget_by_use(SPACE, BY_USE, &by_use).await?;
         }
-        let products = left_by_plugins::products(store.plugins(SPACE).await?);
+        let of_plugins = store.of_plugins(SPACE).await?;
+        let products = left_by_plugins::products(&of_plugins);
         let there = store.accounts(SPACE).await?;
-        for (id, plugin) in there
-            .iter()
-            .filter_map(|one| Some((&one.id, one.plugin.as_ref()?)))
+        for OfPlugin {
+            account,
+            plugin,
+            product,
+        } in of_plugins
         {
-            let product = products.get(plugin).unwrap_or(plugin);
-            tools.through.insert(id.clone(), product.clone());
+            let product = product.unwrap_or_else(|| left_by_plugins::of_plugin(&plugin));
+            tools.through.insert(account, product);
         }
         for mut one in tools.all() {
             if one.is_unread {

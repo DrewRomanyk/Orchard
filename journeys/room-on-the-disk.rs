@@ -1147,6 +1147,7 @@ fn nothing_goes_that_could_be_the_only_copy() {
         world.data("private/before/55/projects/p1.git/HEAD"),
         world.data("private/notes/p1.git/notes.md"),
         world.data("private/plugins/t3-code/sign-in"),
+        world.data("private/plugin-notes/p99-1/notes.json"),
         world.data("private/evidence").join("a".repeat(64)),
         world.data("kept/p99-1/only-here.txt"),
         world.data("kept/.p99-2.12-0.old/only-here.txt"),
@@ -1471,7 +1472,6 @@ fn what_the_owner_puts_into_orchards_own_folders_stays_and_is_named() {
         "readable/papers-2025",
         "readable/p9999-1",
         "private/runs/tax-2023",
-        "private/plugin-notes/tax-2023",
         "checks/by-hand",
         // All of these are numbers with a dash too, like the name of a check.
         "checks/2024-05-01",
@@ -1491,7 +1491,6 @@ fn what_the_owner_puts_into_orchards_own_folders_stays_and_is_named() {
         format!("scratch/{run}"),
         format!("readable/{run}"),
         format!("private/runs/{run}"),
-        format!("private/plugin-notes/{run}"),
         "scratch/.p7-1.12-0.old".into(),
         "checks/18a5b6c7d8e9f012-345-0".into(),
         "private/projects/trial-0123456789abcdef.git".into(),

@@ -2217,6 +2217,14 @@ sent! {
         since: String,
         /// Where it works, if it still does. An absolute path.
         folder: String,
+        /// The name of the account that it ran on.
+        account: String,
+        ;
+        /// The folder that the plugin was attached from. It can be gone.
+        plugin: String,
+        /// The folder with what the plugin wrote down about this run, if it is still there. It can name the
+        /// conversation. No Orchard deletes it before the project.
+        notes: String,
     }
 
     /// What came of asking a tool now.

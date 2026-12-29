@@ -615,7 +615,7 @@ impl Orchard {
             None => self.store.decide(tap, decide).await?,
             Some(on) => {
                 if !self.store.was_made(tap).await? {
-                    self.same_person(&on.account_id, &on.signed_in)?;
+                    self.can_go_on(on).await?;
                 }
                 let asks = asks::asked(on.asks.as_ref());
                 (self.store)
@@ -632,6 +632,15 @@ impl Orchard {
         }
         self.changed();
         Ok(())
+    }
+
+    /// Whatever is only in the way for now lets the words wait. On an account of a plugin nothing starts ever
+    /// again, so there it would be for good.
+    async fn can_go_on(&self, on: &Continues) -> Reply<()> {
+        if self.account(&on.account_id).await?.plugin.is_some() {
+            self.usable(&on.account_id).await?;
+        }
+        self.same_person(&on.account_id, &on.signed_in)
     }
 
     async fn request_view(&self, request: &str) -> Reply<store::RequestView> {
@@ -2664,7 +2673,7 @@ impl OwnerDesk for Orchard {
             None => self.store.answer(tap, &choices, receiver).await?,
             Some(on) => {
                 if !self.store.was_made(tap).await? {
-                    self.same_person(&on.account_id, &on.signed_in)?;
+                    self.can_go_on(on).await?;
                 }
                 let asks = asks::asked(on.asks.as_ref());
                 (self.store)

@@ -359,6 +359,7 @@ test("a run that a plugin left behind says where to look, and is over only once 
   const { mock } = orchard;
   const left = (phaseId: string, what: string) => ({
     phaseId, generation: 2, since: "2026-12-23T09:00:00Z", folder: `/Users/drew/.orchard/work/${phaseId}`,
+    account: "Codex <i>there</i>", ...(phaseId === "t-late-build" && { plugin: "/Users/drew/plugins/mine", notes: `/Users/drew/.orchard/private/plugin-notes/${phaseId}-2` }),
     says: `Orchard started the agent of ${what} through T3 Code. It cannot ask any more whether that agent still works. First look in T3 Code.`,
   });
   mock.world.leftRuns.push(left("t-late-build", 'Build of "<b>Late</b>"'), left("lead-prj-orchard", "a Lead"));
@@ -372,6 +373,10 @@ test("a run that a plugin left behind says where to look, and is over only once 
   const first = all.getByRole("article").filter({ hasText: "<b>Late</b>" });
   await expect(first).toContainText("First look in T3 Code.");
   await expect(first).toContainText("/Users/drew/.orchard/work/t-late-build");
+  await expect(first).toContainText("Codex <i>there</i>");
+  await expect(first).toContainText("/Users/drew/plugins/mine");
+  await expect(first).toContainText("/Users/drew/.orchard/private/plugin-notes/t-late-build-2");
+  await expect(all.getByRole("article").filter({ hasText: "a Lead" })).not.toContainText("notes");
   await audit(page);
   // Another run of the same phase is another agent, so the yes to the one before does not count for it.
   mock.world.leftRuns[0]!.generation = 3;

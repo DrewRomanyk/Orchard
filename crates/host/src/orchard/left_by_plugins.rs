@@ -2,31 +2,38 @@
 //! plugin any more whether such an agent still works, so only the owner can say it, for each run.
 //! Until then the run keeps its place and nothing else starts beside it.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fs};
 
 use orchard_core::RunFor;
-use orchard_store::{KnownPlugin, LeftRun as Left, LogKind, PluginRun, Worker};
+use orchard_store::{LeftRun as Left, LogKind, OfPlugin, PluginRun, Worker};
 
 use super::{
     Orchard, Reply, SPACE,
     owner::{did, tap},
+    places,
 };
 use crate::types::{LeftRun, Looked, Problem, Refusal};
 
-/// The products behind the plugins that came with Orchard. Any other plugin has only its ID.
-const PRODUCTS: [(&str, &str); 2] = [("t3-code", "T3 Code"), ("omnigent", "Omnigent")];
-
-/// What the agents of each plugin ran in, by its ID.
-pub(super) fn products(plugins: Vec<KnownPlugin>) -> BTreeMap<String, String> {
-    let named = plugins.into_iter().map(|KnownPlugin { id, name }| {
-        let known = PRODUCTS.iter().find(|(plugin, _)| *plugin == name);
-        let product = match known {
-            Some((_, product)) => (*product).into(),
-            None => format!("the plugin {id}"),
-        };
-        (id, product)
+/// What the agents of each plugin ran in, by its ID, as the owner confirmed it with each account. A plugin
+/// is left out if nobody knows that, or if its accounts do not agree.
+pub(super) fn products(accounts: &[OfPlugin]) -> BTreeMap<String, String> {
+    let mut all: BTreeMap<&str, Vec<Option<&str>>> = BTreeMap::new();
+    for one in accounts {
+        let products = all.entry(&one.plugin).or_default();
+        products.push(one.product.as_deref());
+    }
+    let one_each = all.into_iter().filter_map(|(plugin, mut products)| {
+        products.dedup();
+        match products[..] {
+            [Some(product)] => Some((plugin.into(), product.into())),
+            _ => None,
+        }
     });
-    named.collect()
+    one_each.collect()
+}
+
+pub(super) fn of_plugin(plugin: &str) -> String {
+    format!("the plugin {plugin}")
 }
 
 impl Orchard {
@@ -80,7 +87,7 @@ impl Orchard {
 
     pub(super) fn product_of(&self, plugin: &str) -> String {
         let known = self.products.get(plugin).cloned();
-        known.unwrap_or_else(|| format!("the plugin {plugin}"))
+        known.unwrap_or_else(|| of_plugin(plugin))
     }
 
     pub(super) async fn show_left_runs(&self) -> Reply<Vec<LeftRun>> {
@@ -96,29 +103,53 @@ impl Orchard {
             worker,
             plugin,
             go_at,
+            account,
+            product,
+            folder: came_from,
         } = left;
         let standing = self.standing(&worker).await?;
-        let what = match standing.is_for {
+        let (what, title) = match &standing.is_for {
             RunFor::Task { .. } => {
                 let (task, phase, _) = self.names(&standing, &worker).await?;
-                format!("{phase} of \"{task}\"")
+                let title = format!("{task}: {phase}");
+                (format!("{phase} of \"{task}\""), Some(title))
             }
-            RunFor::Lead { .. } => "a Lead".into(),
-            RunFor::Thread => "a thread".into(),
+            RunFor::Lead { project } => {
+                // The owner can have archived it, and has to look for its Lead all the same.
+                let project = self.project_view(project).await.ok();
+                let title = project.map(|project| format!("Lead of {}", project.name));
+                ("a Lead".into(), title)
+            }
+            RunFor::Thread => ("a thread".into(), Some("Thread".into())),
         };
-        let product = self.product_of(&plugin);
-        let folder = self.places.work(&worker).display().to_string();
+        let through = product.clone().unwrap_or_else(|| of_plugin(&plugin));
+        let nobody_knows = match product {
+            Some(_) => "",
+            None => " Orchard does not know which product that plugin used.",
+        };
+        let title = title.map_or_else(String::new, |title: String| {
+            format!(" It had asked for the title \"{title}\".")
+        });
+        let there = product.as_deref().unwrap_or("that product");
+        let notes = self.places.plugin_notes().join(places::run_name(&worker));
+        let notes = fs::symlink_metadata(&notes)
+            .is_ok_and(|one| one.is_dir())
+            .then_some(notes);
         Ok(LeftRun {
             says: format!(
-                "Orchard started the agent of {what} through {product}. It cannot ask any more whether \
-                 that agent still works. First look in {product} and in the list of programs of this \
-                 computer, which is Activity Monitor on a Mac, and end the agent there. If you go on while \
-                 it works, two agents can change the same files."
+                "Orchard started the agent of {what} through {through}.{nobody_knows} It cannot ask any \
+                 more whether that agent still works, and it does not know which conversation is that \
+                 agent's.{title} First look in {there} and in the list of \
+                 programs of this computer, which is Activity Monitor on a Mac, and end the agent there. If \
+                 you go on while it works, two agents can change the same files."
             ),
-            phase_id: worker.phase,
+            phase_id: worker.phase.clone(),
             generation: worker.generation,
             since: go_at,
-            folder,
+            folder: self.places.work(&worker).display().to_string(),
+            account,
+            plugin: came_from,
+            notes: notes.map(|notes| notes.display().to_string()),
         })
     }
 

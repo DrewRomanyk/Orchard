@@ -416,7 +416,8 @@ pub(crate) async fn close_run(
     close_run_for(tx, worker, ending, None, "", None).await
 }
 
-async fn close_run_for(
+/// See [`Store::end_run_for`].
+pub(crate) async fn close_run_for(
     tx: &mut SqliteConnection,
     worker: &Worker,
     ending: Ending,

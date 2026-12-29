@@ -35,12 +35,12 @@ function questionsChanged(was: Asks[], now: Asks[]): string {
 /**
  * What follows an answer, or a result that is sent back. It `continues` only the run that this is from, for whomever that
  * worked. `older` is for another one, `asks` leaves the next start to the owner, and until everything `loads`, nobody knows
- * who would pay.
+ * who would pay. Nothing starts on the account of a plugin any more, so there the owner chooses another one.
  */
 export function goesOn(from: number, { run, status }: Phase, account: Account | undefined, loaded: boolean): "continues" | "loads" | "older" | "asks" {
   if (!run || status === "working" || run.generation !== from) return "older";
   if (!loaded) return "loads";
-  if (!account) return "asks";
+  if (!account || account.plugin !== undefined) return "asks";
   // A tool that names nobody at the moment is asked again before the start. One that never does says so.
   const same = account.signedIn === undefined ? run.signedIn !== undefined || account.runsAs !== undefined : run.signedIn === account.signedIn;
   return same ? "continues" : "asks";

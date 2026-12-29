@@ -1416,6 +1416,9 @@ pub fn left_run() -> LeftRun {
         says: s("Orchard started the agent of Build of \"Quiet hours\" through T3 Code."),
         since: s(AT),
         folder: s("/Users/drew/.orchard/work/p1-2"),
+        account: s("Codex in T3 Code"),
+        plugin: Some(s("/Users/drew/orchard/runners/t3-code")),
+        notes: Some(s("/Users/drew/.orchard/private/plugin-notes/p1-2")),
     }
 }
 
