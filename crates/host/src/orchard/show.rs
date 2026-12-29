@@ -1145,6 +1145,7 @@ pub fn run(run: &store::RunView) -> Run {
         set_aside: run.set_aside.as_ref().map(|aside| SetAside {
             reference: aside.reference.clone(),
             files: aside.files,
+            taken_by: run.went_on,
         }),
         kept: None,
         interrupted: run.interrupt.as_ref().map(interrupted),

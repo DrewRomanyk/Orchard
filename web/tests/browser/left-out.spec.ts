@@ -205,6 +205,12 @@ test("a step with nothing but edits set aside never says that it saved nothing, 
   delete task.leftOut;
   orchard.mock.changed([task.id]);
   await expect(step).toContainText("ReviewSet aside");
-  await expect(step).toContainText("These edits are set aside as unfinished");
+  await expect(step).toContainText("These edits are set aside as unfinished, and no other worker gets them.");
   await expect(step).not.toContainText(/saved/i);
+
+  // The owner interrupted that worker, and its agent went on with them.
+  review.history[0]!.setAside!.takenBy = 2;
+  orchard.mock.changed([task.id]);
+  await expect(step).toContainText("These edits are set aside as unfinished. Worker 2 went on with the edits of worker 1.");
+  await expect(step).not.toContainText("no other worker");
 });

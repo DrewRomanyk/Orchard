@@ -868,6 +868,13 @@ async fn what_the_agent_had_not_saved_goes_on_with_it() -> Result<()> {
         assert_eq!(waits.edits, 2, "{kind:?}");
         let handed = scene.goes_on(edits).await?.unwrap();
         assert_eq!(handed.files, "edits");
+        if kind == Kind::Task {
+            let task = store.task("home", &scene.of).await?.unwrap();
+            let before = &task.phases[0].history[0];
+            let went_on = (before.set_aside.as_ref(), before.went_on);
+            assert_eq!(went_on, (Some(&aside), Some(handed.worker.generation)));
+            assert_eq!(before.interrupt, None);
+        }
         let standing = store.standing(&handed.worker).await?.unwrap();
         assert_eq!((&*standing.files, standing.after), ("edits", handed.after));
         let next = store.save(&handed.worker, save(handed.after)).await?;

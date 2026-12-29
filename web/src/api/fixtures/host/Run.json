@@ -38,7 +38,8 @@
     "revision": 1,
     "setAside": {
       "files": 2,
-      "ref": "refs/orchard/aside/p/1"
+      "ref": "refs/orchard/aside/p/1",
+      "takenBy": 2
     },
     "startedAt": "2026-12-21T22:20:00Z"
   },
@@ -66,7 +67,8 @@
     "revision": 1,
     "setAside": {
       "files": 2,
-      "ref": "refs/orchard/aside/p/1"
+      "ref": "refs/orchard/aside/p/1",
+      "takenBy": 2
     },
     "startedAt": "2026-12-21T22:20:00Z"
   },
@@ -94,7 +96,8 @@
     "revision": 1,
     "setAside": {
       "files": 2,
-      "ref": "refs/orchard/aside/p/1"
+      "ref": "refs/orchard/aside/p/1",
+      "takenBy": 2
     },
     "startedAt": "2026-12-21T22:20:00Z"
   },
@@ -122,7 +125,8 @@
     "revision": 1,
     "setAside": {
       "files": 2,
-      "ref": "refs/orchard/aside/p/1"
+      "ref": "refs/orchard/aside/p/1",
+      "takenBy": 2
     },
     "startedAt": "2026-12-21T22:20:00Z"
   },
@@ -150,7 +154,8 @@
     "revision": 1,
     "setAside": {
       "files": 2,
-      "ref": "refs/orchard/aside/p/1"
+      "ref": "refs/orchard/aside/p/1",
+      "takenBy": 2
     },
     "startedAt": "2026-12-21T22:20:00Z"
   }

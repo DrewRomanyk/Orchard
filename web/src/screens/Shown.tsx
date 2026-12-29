@@ -12,7 +12,7 @@ import { Act, Output, Quote, Wait, When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
-import { checkWord, isRunning, list, short } from "../ui/words.ts";
+import { checkWord, isGoingOn, isRunning, list, short } from "../ui/words.ts";
 import { OlderChecks } from "./OlderChecks.tsx";
 import { Files } from "./Files.tsx";
 import { Conversation, type Line } from "../talk/Conversation.tsx";
@@ -69,7 +69,13 @@ const Which = ({ on, children, ...to }: { on: boolean; phase: Phase; of?: string
 );
 
 /** The runs that left edits after their last save, newest first. */
-export const asidesOf = (phase: Phase) => [phase.run, ...phase.history].flatMap((run) => (run?.setAside ? [{ generation: run.generation, ...run.setAside }] : []));
+export const asidesOf = (phase: Phase) => [phase.run, ...phase.history].flatMap((run) => (run?.setAside ? [{ generation: run.generation, ...run.setAside, waits: isGoingOn(run) }] : []));
+
+/** Only an agent that goes on after an interrupt gets the edits that it had not saved. */
+export const whoTakes = ({ generation, takenBy, waits }: ReturnType<typeof asidesOf>[number]) =>
+  takenBy !== undefined ? `Worker ${takenBy} went on with the edits of worker ${generation}.`
+  : waits ? `The same agent goes on with the edits of worker ${generation} as soon as its end is confirmed.`
+  : undefined;
 
 /** Files of one exact commit or set-aside ref. The answer says itself what it compares, and that is what is shown. */
 function ChangesPage({ phase, of, since, task }: { phase: Phase; of: string | undefined; since: string | undefined; task: Task }) {
@@ -89,7 +95,7 @@ function ChangesPage({ phase, of, since, task }: { phase: Phase; of: string | un
           {asides.map((one) => <Which key={one.generation} on={one === aside} phase={phase} of={one.ref}>Set aside from worker {one.generation}</Which>)}
         </div>
       )}
-      {aside && <p className="note">Unfinished edits from after the last save. They may be half done. They are not part of any save, result or check, and the next worker does not get them.</p>}
+      {aside && <p className="note">Unfinished edits from after the last save. They may be half done. {whoTakes(aside) ?? "They are not part of any save, result or check, and the next worker does not get them."}</p>}
       {since !== undefined && <p className="note" role="status">This is only what {tried ? `try ${tried.n} of ${tried.of}` : "one try"} changed. <ToMade what="changes" phase={phase} of={of} className="text-primary">See all changes up to there</ToMade></p>}
       {since === undefined && saved && newest && wanted !== newest.commit && (
         <p className="note" role="status">

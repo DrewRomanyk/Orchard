@@ -74,6 +74,7 @@ pub fn ended(ending: Ending) -> Run {
         set_aside: Some(SetAside {
             reference: s("refs/orchard/aside/p/1"),
             files: 2,
+            taken_by: Some(2),
         }),
         ..run()
     }

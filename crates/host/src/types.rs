@@ -1473,7 +1473,16 @@ sent! {
 
     struct ChosenBefore { account_id: Id, asks: Asks, }
 
-    struct SetAside { #[serde(rename = "ref")] reference: String, files: i64, }
+    struct SetAside {
+        #[serde(rename = "ref")]
+        reference: String,
+        files: i64,
+        ;
+        /// The worker that began with these edits, because its agent went on after the owner interrupted
+        /// this one. Without it no other worker gets them, unless this one is still `interrupted` and
+        /// goes on.
+        taken_by: i64,
+    }
 
     struct WithoutMerge {
         says: String,

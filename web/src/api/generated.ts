@@ -4618,6 +4618,12 @@ export type SetAgent = {
 export type SetAside = {
   ref: string,
   files: number,
+  /**
+   * The worker that began with these edits, because its agent went on after the owner interrupted
+   * this one. Without it no other worker gets them, unless this one is still `interrupted` and
+   * goes on.
+   */
+  takenBy?: number,
 };
 
 /** What follows at the limit of an account. It counts for runs that end after this tap. */

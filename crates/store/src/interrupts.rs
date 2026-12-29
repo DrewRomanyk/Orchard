@@ -131,25 +131,29 @@ pub enum InterruptView {
 }
 
 impl InterruptView {
-    /// From the column that [`interrupt`] makes.
-    pub(crate) fn from(row: &SqliteRow) -> Result<Option<Self>> {
+    /// From the column that [`interrupt`] makes: what still stands of it, or the run that began with it.
+    pub(crate) fn from(row: &SqliteRow) -> Result<(Option<Self>, Option<i64>)> {
         use sqlx::Row;
         let Some(written) = row.try_get::<Option<&str>, _>("interrupt")? else {
-            return Ok(None);
+            return Ok((None, None));
         };
-        let (ended, says): (Option<String>, String) = from_json(written)?;
-        Ok(Some(match ended {
+        let (started, ended, says): (Option<i64>, Option<String>, String) = from_json(written)?;
+        if started.is_some() {
+            return Ok((None, started));
+        }
+        let stands = match ended {
             None => Self::GoesOn,
             Some(ended) => Self::Over(Over::named(&ended).unwrap_or(Over::Changed), says),
-        }))
+        };
+        Ok((Some(stands), None))
     }
 }
 
-/// The interrupt of the run `r` that no other run began with, as JSON.
+/// The interrupt of the run `r` and the run that began with it, as JSON.
 macro_rules! interrupt {
     () => {
-        "(SELECT json_array(i.ended,i.says) FROM interrupts i WHERE i.space=r.space
-            AND i.phase=r.phase AND i.generation=r.generation AND i.started IS NULL) AS interrupt"
+        "(SELECT json_array(i.started,i.ended,i.says) FROM interrupts i WHERE i.space=r.space
+            AND i.phase=r.phase AND i.generation=r.generation) AS interrupt"
     };
 }
 pub(crate) use interrupt;

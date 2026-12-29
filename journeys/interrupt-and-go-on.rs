@@ -137,6 +137,11 @@ impl Story {
         let log = orchard.log_text(part);
         assert_eq!(part["run"]["generation"], 2, "{part:#}");
         assert_eq!(part["run"]["agent"], SAME);
+        let aside = &part["history"][0]["setAside"];
+        assert_eq!(
+            aside["takenBy"], 2,
+            "nobody is told that they are lost: {part:#}"
+        );
         let second = log.split_once("I remember").expect(&log).1;
         for has in [
             "the bells",
