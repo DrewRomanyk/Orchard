@@ -84,13 +84,13 @@ test("a file of page tests that no check would find is refused, whatever it says
       return wrongGuards(folder, [file]);
     };
     for (const at of ["browser", "host", "panel"]) {
-      for (const name of ["below/a.spec.ts", "below/again/a.spec.ts", "a.test.ts", "a.spec.tsx", ".a.spec.ts", "a(2).spec.ts", "a b.spec.ts", "a:3.spec.ts", "a.b.spec.ts", "A.spec.ts", "a.Spec.ts", "a_b.spec.ts", "é.spec.ts", "below/a.test.mjs"]) {
+      for (const name of ["below/a.spec.ts", "below/again/a.spec.ts", "a.test.ts", "a.spec.tsx", ".a.spec.ts", "a(2).spec.ts", "--list.spec.ts", "-a.spec.ts", "a b.spec.ts", "a:3.spec.ts", "a.b.spec.ts", "A.spec.ts", "a.Spec.ts", "a_b.spec.ts", "é.spec.ts", "below/a.test.mjs"]) {
         for (const says of [text, "all();\n"]) assert.match(wrongOf(`web/tests/${at}/${name}`, says).join("\n"), /^web\/tests\/.+ would be left out without a word\./, name);
       }
-      for (const name of ["a.spec.ts", "a-2.spec.ts"]) assert.deepEqual(wrongOf(`web/tests/${at}/${name}`), [], name);
+      for (const name of ["a.spec.ts", "a-2.spec.ts", "2.spec.ts"]) assert.deepEqual(wrongOf(`web/tests/${at}/${name}`), [], name);
       assert.deepEqual(wrongOf(`web/tests/${at}/below/helper.ts`, "export const a = 1;\n"), []);
     }
-    for (const file of ["unit/below/a.test.ts", "unit/a.test.tsx", "unit/a.spec.ts", "unit/.a.test.ts", "unit/a(2).test.ts", "a.spec.ts", "another/a.spec.ts"]) assert.match(wrongOf(`web/tests/${file}`).join("\n"), /would be left out/, file);
+    for (const file of ["unit/below/a.test.ts", "unit/a.test.tsx", "unit/a.spec.ts", "unit/.a.test.ts", "unit/a(2).test.ts", "unit/-a.test.ts", "unit/a.b.test.ts", "a.spec.ts", "another/a.spec.ts"]) assert.match(wrongOf(`web/tests/${file}`).join("\n"), /would be left out/, file);
     assert.deepEqual(wrongOf("web/tests/unit/a.test.ts"), []);
   } finally {
     rmSync(folder, { recursive: true });
