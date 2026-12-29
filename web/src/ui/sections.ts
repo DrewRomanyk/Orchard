@@ -1,7 +1,16 @@
 /** Whoever slides further than this, in pixels, changed their mind. */
 const SLIPS = 8;
+/** What opens and closes a section. */
+const HEADING = "summary, [data-slot=collapsible-trigger]";
 /** What takes a tap itself. */
 const TAKES = "a[href], button, summary, input, select, textarea, label, iframe, [role^=menuitem], [role=option], [role=tab]";
+
+const at = (x: number, y: number, what: string) => document.elementFromPoint(x, y)?.closest(what);
+/** Neither hidden nor behind something that came over the page. */
+const isSeen = (el: Element) => {
+  const { x, y, width, height } = el.getBoundingClientRect();
+  return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+};
 
 /**
  * The page can move the heading of a section between the moment the owner presses it and the one they let go, for example
@@ -11,17 +20,16 @@ const TAKES = "a[href], button, summary, input, select, textarea, label, iframe,
  */
 export function followSections(): void {
   let pressed: { heading: HTMLElement; x: number; y: number } | undefined;
-  addEventListener("pointerdown", ({ target, button, clientX: x, clientY: y }) => {
+  addEventListener("pointerdown", ({ target, clientX: x, clientY: y }) => {
     const heading = target instanceof Element ? target.closest<HTMLElement>(TAKES) : null;
-    pressed = button === 0 && heading?.localName === "summary" ? { heading, x, y } : undefined;
+    pressed = heading?.matches(HEADING) ? { heading, x, y } : undefined;
   }, true);
-  addEventListener("click", ({ detail, isTrusted, clientX: x, clientY: y }) => {
-    // A key gives a click without a place.
-    if (!detail || !isTrusted) return;
+  addEventListener("click", ({ target, clientX: x, clientY: y }) => {
     const was = pressed;
     pressed = undefined;
-    if (!was?.heading.isConnected || Math.hypot(x - was.x, y - was.y) > SLIPS) return;
+    // One that the browser gives to the heading opens the section by itself, wherever the heading is by now.
+    if (!was || was.heading.contains(target as Node) || Math.hypot(x - was.x, y - was.y) > SLIPS) return;
     // Of a mouse the click only names the box around both places.
-    if (!document.elementFromPoint(x, y)?.closest(TAKES)) was.heading.click();
+    if (!at(x, y, TAKES) && isSeen(was.heading)) was.heading.click();
   });
 }
