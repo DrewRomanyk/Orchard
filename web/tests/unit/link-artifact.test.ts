@@ -1,8 +1,8 @@
-// Guards leaves, rights: local address recognition matches only installed kinds without spoofing, and linking text states only what is allowed
+// Guards leaves, rights: local address recognition matches only installed kinds without spoofing, and linking text states only what the Host allows
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ArtifactSummary, Kind, Project, Rules } from "../../src/api/types.ts";
-import { activeAgentRules, asFound, knownForProject, linkMeaning, matchKinds, mayKnow, shortKindName } from "../../src/ui/linkArtifact.ts";
+import type { ActsThen, ArtifactSummary, Kind, Project } from "../../src/api/types.ts";
+import { asFound, classifyAddress, knownForProject, linkMeaning, matchKinds, mayKnow, shortKindName } from "../../src/ui/linkArtifact.ts";
 
 const makeKind = (id: string, title: string, icon: string | undefined, finds: Kind["finds"], agreed = true): Kind => ({
   id, title, version: "1.0.0", description: "", folder: "/kinds", own: true, command: "node ./main.mjs", reaches: [], shown: "s1",
@@ -70,8 +70,6 @@ test("addresses match only the kinds that this Orchard actually has", () => {
 });
 
 test("unrecognized, malformed, and spoofed addresses match no kind", () => {
-  const ids = (address: string) => matchKinds(address, ALL).map((k) => k.id);
-
   for (const bad of [
     "",
     "   ",
@@ -100,26 +98,38 @@ test("unrecognized, malformed, and spoofed addresses match no kind", () => {
     "javascript:alert(1)",
     "https://github.com/cafe/shop/pull/12\nsecond-line",
   ]) {
-    assert.deepEqual(ids(bad), [], bad);
+    const res = classifyAddress(bad, ALL);
+    assert.equal(res.state, bad.trim() ? "none" : "empty", bad);
+    assert.deepEqual(matchKinds(bad, ALL), [], bad);
   }
 });
 
-test("custom kinds with generic starts match by their example host or extension without false positives", () => {
+test("custom kinds with generic starts treat another host or extension as uncertain instead of saying nothing fits", () => {
   const genericUrl = makeKind("team/doc", "Team doc", "page", [
     { says: "A doc on docs.cafe.example", example: "https://docs.cafe.example/spec/1", starts: ["https://"] },
   ]);
   const genericFile = makeKind("example/switch-file", "Switch in a file", "switch", [
     { says: "Full path of switch file", example: "/home/kim/shop/new-menu.switch.json", starts: ["/"] },
   ]);
-  assert.deepEqual(matchKinds("https://docs.cafe.example/spec/9", [genericUrl]).map((k) => k.id), ["team/doc"]);
-  assert.deepEqual(matchKinds("https://other.example/spec/9", [genericUrl]), []);
-  assert.deepEqual(matchKinds("/home/kim/other.switch.json", [genericFile]).map((k) => k.id), ["example/switch-file"]);
-  assert.deepEqual(matchKinds("/home/kim/other.txt", [genericFile]), []);
+
+  assert.deepEqual(classifyAddress("https://docs.cafe.example/spec/9", [genericUrl]), { state: "matched", kinds: [genericUrl] });
+  // Another host still matches `starts: ["https://"]`, so the Host will ask `team/doc` — never claim nothing fits.
+  assert.deepEqual(classifyAddress("https://other.example/spec/9", [genericUrl]), { state: "uncertain", kinds: [genericUrl] });
+  // Credentials are still rejected, and non-URLs still fit nothing.
+  assert.deepEqual(classifyAddress("https://user:pass@other.example/spec/9", [genericUrl]), { state: "none", kinds: [] });
+  assert.deepEqual(classifyAddress("not a url", [genericUrl]), { state: "none", kinds: [] });
+  // Definite built-in match wins ahead of a generic-start custom kind.
+  assert.deepEqual(classifyAddress("https://github.com/cafe/shop/pull/12", [PULL, genericUrl]), { state: "matched", kinds: [PULL] });
+
+  assert.deepEqual(classifyAddress("/home/kim/other.switch.json", [genericFile]), { state: "matched", kinds: [genericFile] });
+  assert.deepEqual(classifyAddress("/home/kim/other.txt", [genericFile]), { state: "uncertain", kinds: [genericFile] });
+  assert.deepEqual(classifyAddress("/home/../other.txt", [genericFile]), { state: "none", kinds: [] });
+
   const noSlashPrefix = makeKind("team/noslash", "No slash", "ticket", [
     { says: "Ticket link", example: "https://tracker.example.com/T-1", starts: ["https://tracker.example.com"] },
   ]);
   assert.deepEqual(matchKinds("https://tracker.example.com/T-9", [noSlashPrefix]).map((k) => k.id), ["team/noslash"]);
-  assert.deepEqual(matchKinds("https://tracker.example.com.evil.example/T-9", [noSlashPrefix]), []);
+  assert.deepEqual(classifyAddress("https://tracker.example.com.evil.example/T-9", [noSlashPrefix]), { state: "none", kinds: [] });
   assert.equal(mayKnow(genericFile, "relative/other.switch.json"), false);
 });
 
@@ -168,35 +178,46 @@ test("guided choice lists only artifacts Orchard read before for this project, e
   });
 });
 
-test("link meaning reflects what the code actually allows today, including existing rules", () => {
+test("link meaning faithfully reflects the Host's WouldAct answer and never misstates rights", () => {
+  const act = (action: string, title: string, shown = "s1"): ActsThen => ({ action, title, shown });
   const writableKind = { ...PULL, actions: [{ name: "comment", title: "Write a comment" } as Kind["actions"][number]] };
   const readOnlyKind = { ...DEPLOY, actions: [] };
+  const overriddenEmptyKind = { ...DEPLOY, actions: [], override: { number: 1, text: "{}", changes: [], rests: [], unusedPlaces: [], by: "owner", at: "2026-12-20T00:00:00Z" } };
 
-  const defaultWritable = linkMeaning({ kind: writableKind, byItself: [], agentRules: [] });
-  assert.match(defaultWritable.summary, /Orchard may read it/);
-  assert.match(defaultWritable.summary, /Nothing more is allowed/);
+  const defaultWritable = linkMeaning({ kind: writableKind, would: { byItself: [], lead: [], worker: [] } });
+  assert.equal(defaultWritable.summary, "Orchard may read it and show updates here. Nothing more is allowed by linking — any change outside waits for your tap.");
   assert.doesNotMatch(defaultWritable.summary, /by itself/);
-  assert.equal(defaultWritable.agentNote, undefined);
+  assert.deepEqual(defaultWritable.agentNotes, []);
 
-  const defaultReadOnly = linkMeaning({ kind: readOnlyKind, byItself: [], agentRules: [] });
-  assert.match(defaultReadOnly.summary, /Orchard may read it/);
-  assert.match(defaultReadOnly.summary, /changes nothing outside/);
+  const defaultReadOnly = linkMeaning({ kind: readOnlyKind, would: { byItself: [], lead: [], worker: [] } });
+  assert.equal(defaultReadOnly.summary, "Orchard may read it and show updates here. Nothing more is allowed: this type changes nothing outside.");
 
-  const rules: Rules = {
-    rules: [{ kindId: "orchard/pull-request", action: "comment", title: "Write a comment", who: "worker", conditions: [], input: [], says: "", by: "owner", at: "2026-12-20T00:00:00Z", number: 1 }],
-    everywhere: [],
-  };
-  const foundAgentRules = activeAgentRules(rules, writableKind, "t-1", undefined, "github.com/cafe/shop");
-  assert.deepEqual(foundAgentRules, [{ action: "comment", title: "Write a comment", who: "worker" }]);
+  // A kind with an override may have place-only actions, so never claim it changes nothing outside.
+  const withOverride = linkMeaning({ kind: overriddenEmptyKind, would: { byItself: [], lead: [], worker: [] } });
+  assert.match(withOverride.summary, /any change outside waits for your tap/);
 
-  const withRules = linkMeaning({ kind: writableKind, byItself: [], agentRules: foundAgentRules });
-  assert.match(withRules.summary, /Orchard may read it/);
-  assert.match(withRules.summary, /Linking adds no new rights/);
-  assert.match(withRules.agentNote ?? "", /Write a comment/);
+  // When only `byItself` rules count, never say "Nothing more is allowed" or "Linking adds no new rights".
+  const onlyAuto = linkMeaning({ kind: writableKind, would: { byItself: [act("merge", "Merge")], lead: [], worker: [] } });
+  assert.equal(onlyAuto.summary, "Orchard may read it and show updates here.");
+  assert.doesNotMatch(onlyAuto.summary, /Nothing more|adds no new rights/);
+  assert.deepEqual(onlyAuto.agentNotes, []);
 
-  const restingRules: Rules = {
-    rules: [{ ...rules.rules[0]!, rests: "Kind files changed" }],
-    everywhere: [],
-  };
-  assert.deepEqual(activeAgentRules(restingRules, writableKind, "t-1"), []);
+  // When worker rules count, say what the link allows for the worker (deduplicated across places).
+  const withWorker = linkMeaning({
+    kind: writableKind,
+    would: { byItself: [], lead: [], worker: [act("run_ci", "Run CI", "a"), act("run_ci", "Run CI", "b"), act("comment", "Write a comment")] },
+  });
+  assert.equal(withWorker.summary, "Orchard may read it and show updates here.");
+  assert.doesNotMatch(withWorker.summary, /Nothing more|adds no new rights/);
+  assert.deepEqual(withWorker.agentNotes, ["By your rules, the worker may then do “Run CI” and “Write a comment” without asking you."]);
+
+  // When both Lead and worker rules count, name each separately.
+  const withBoth = linkMeaning({
+    kind: writableKind,
+    would: { byItself: [], lead: [act("merge", "Merge")], worker: [act("comment", "Write a comment")] },
+  });
+  assert.deepEqual(withBoth.agentNotes, [
+    "By your rule, the Lead may then do “Merge” without asking you.",
+    "By your rule, the worker may then do “Write a comment” without asking you.",
+  ]);
 });

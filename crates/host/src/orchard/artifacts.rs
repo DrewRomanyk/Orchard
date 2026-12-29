@@ -38,7 +38,7 @@ use super::{
     owner::{Did, did, fits, needs_words, tap},
     runs::now,
     show::moment,
-    who_may::read_all,
+    who_may::{read_all, read_all_agents},
 };
 use crate::{by_use::Token, types::*};
 
@@ -639,9 +639,14 @@ impl Orchard {
         let tap = tap(owner, &new.request_id);
         let mut named = None;
         if !self.store.was_made(tap).await? {
-            let then = self.acts_once_linked(known, (&new.theirs, place), &new.task_id);
-            let (then, at) = then.await?;
-            read_all(new.by_itself.as_deref(), &then)?;
+            let (then, at) = self
+                .rules_once_linked(known, (&new.theirs, place), &new.task_id)
+                .await?;
+            read_all(new.by_itself.as_deref(), &then.by_itself)?;
+            read_all_agents(
+                (new.lead.as_deref(), &then.lead),
+                (new.worker.as_deref(), &then.worker),
+            )?;
             named = at;
         }
         let link = NewLink {

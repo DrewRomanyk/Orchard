@@ -362,11 +362,16 @@ export class Artifacts {
   #known = ({ kindId, theirs }: Pick<T.LinkArtifact, "kindId" | "theirs">): Kept | undefined =>
     [...this.all.values()].find((one) => one.kindId === kindId && (one.theirs === theirs || one.id === `art ${theirs}` || one.link?.replace("/pull/", "#").endsWith(`/${theirs}`)));
 
-  /** What could happen by itself at it as soon as it is linked to this task. */
+  /** What the owner's rules allow at it as soon as it is linked to this task. */
   would(taskId: string, kindId: string, theirs: string, place?: string): T.WouldAct {
     const kind = this.kind(kindId);
     const there = this.#known({ kindId, theirs });
-    return { byItself: this.#then(taskId, kind, this.#places(kind, there, place), there) };
+    const places = this.#places(kind, there, place);
+    return {
+      byItself: this.#then(taskId, kind, places, there, undefined, "by_itself"),
+      lead: this.#then(taskId, kind, places, there, undefined, "lead"),
+      worker: this.#then(taskId, kind, places, there, undefined, "worker"),
+    };
   }
 
   /** Where rules can count for one without another word of the owner: where it counts now, or anywhere if nobody knows that. */
@@ -384,11 +389,12 @@ export class Artifacts {
     return all.filter(({ action, shown }, at) => all.findIndex((each) => each.action === action && each.shown === shown) === at);
   }
 
-  #then(taskId: string, { id: kindId }: T.Kind, all: Pick<ReturnType<typeof differentAt>, "actions" | "who">[], there?: Kept, project = this.#projectOf(taskId)): T.ActsThen[] {
+  #then(taskId: string, { id: kindId }: T.Kind, all: Pick<ReturnType<typeof differentAt>, "actions" | "who">[], there?: Kept, project = this.#projectOf(taskId), wanted: "by_itself" | "lead" | "worker" = "by_itself"): T.ActsThen[] {
     const { rules } = this.rules(project);
     const acts = all.flatMap(({ actions, who }) => actions.filter(({ name }) => {
       const rule = counting(rules, { action: name, kindId, artifactId: there?.id ?? "", taskId })?.rule ?? who.get(name);
-      return rule?.who === "by_itself";
+      if (!rule || rule.who !== wanted) return false;
+      return !("rests" in rule) || rule.rests === undefined || rule.rests === "The project is paused.";
     }));
     const found = new Map(acts.map(({ name, title, shown }) => [`${name} ${shown}`, { action: name, title, shown }]));
     return [...found.values()].sort((a, b) => a.title.localeCompare(b.title));
@@ -400,7 +406,11 @@ export class Artifacts {
   }
 
   link(body: T.LinkArtifact): string {
-    this.read(body.byItself, this.would(body.taskId, body.kindId, body.theirs, body.place).byItself);
+    const now = this.would(body.taskId, body.kindId, body.theirs, body.place);
+    this.read(body.byItself, now.byItself);
+    if (actsMore(body.lead ?? [], now.lead) || actsMore(body.worker ?? [], now.worker)) {
+      throw this.#refuse("outdated", "Your rules let an agent do something else now. Look at it again.");
+    }
     return this.#link(body);
   }
 

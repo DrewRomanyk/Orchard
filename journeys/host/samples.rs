@@ -1732,7 +1732,9 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "LinkArtifact",
             json!({"requestId": "1", "kindId": "example/switch-file", "theirs": "/home/kim/shop/new-menu.switch.json", "place": "shop/menu",
             "taskId": "t-1", "role": "The switch of the new menu", "wants": [{"event": "test_failed", "how": "wake"}], "phaseId": "p-1",
-            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
+            "byItself": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}],
+            "lead": [{"action": "merge", "title": "Merge", "shown": "c04d"}],
+            "worker": [{"action": "set_percent", "title": "Change the switch", "shown": "3f9a"}]}),
         ),
         (
             "ChangeLink",
@@ -2966,6 +2968,8 @@ pub fn made_by() -> MadeBy {
 pub fn would_act() -> WouldAct {
     WouldAct {
         by_itself: vec![acts_then()],
+        lead: vec![merges()],
+        worker: vec![acts_then()],
     }
 }
 

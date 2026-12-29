@@ -1,23 +1,23 @@
-import { useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
-import type { Artifact, ArtifactSummary, FoundArtifact, Kind, LinkArtifact as LinkBody, Task } from "../api/types.ts";
+import type { ActsThen as WillAct, Artifact, ArtifactSummary, FoundArtifact, Kind, LinkArtifact as LinkBody, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { ArrowLeft, ChevronRight } from "../components/icons.tsx";
 import { Input } from "../components/input.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, Where } from "../text/Text.tsx";
 import { ofArtifact } from "../ui/chips.ts";
-import { activeAgentRules, asFound, knownForProject, linkMeaning, matchKinds, shortKindName } from "../ui/linkArtifact.ts";
+import { asFound, classifyAddress, knownForProject, linkMeaning, shortKindName } from "../ui/linkArtifact.ts";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead } from "../ui/use.ts";
-import { count, list } from "../ui/words.ts";
+import { actsMore, count, list } from "../ui/words.ts";
 import { actsChanged, ActsThen, KindIcon } from "./Artifact.tsx";
 
 // One shared panel for linking an artifact: live local kind recognition while typing, a guided choice without
-// an address, and a plain statement of what linking actually allows before the tap.
+// an address, and a plain statement of what linking actually allows before the tap (answered by the Host).
 
 interface Draft {
   text: string;
@@ -29,14 +29,18 @@ interface Draft {
   guidedKind?: string;
   /** Guided choice step 2: an artifact Orchard already read, chosen by ID. */
   pickedId?: string;
-  /** In guided choice, show the address field even when known artifacts exist. */
+  /** In guided choice, keep the address field open even when known artifacts exist or arrive later. */
   typing?: boolean;
   /** What the artifact is for on this task. */
   role?: string;
 }
 
+type FocusTarget = "list" | "address" | "card" | "back" | { kind: string } | { picked: string };
+
 const STATE_TONES = { good: "bg-done-soft text-done", bad: "bg-destructive-soft text-destructive", working: "bg-working-soft text-working" };
 const nameOf = ({ kindId, theirs }: FoundArtifact) => `${kindId} ${theirs}`;
+const leadChanged = (was: WillAct[], now: WillAct[]) => (actsMore(was, now) ? "what the Lead may do" : undefined);
+const workerChanged = (was: WillAct[], now: WillAct[]) => (actsMore(was, now) ? "what a worker may do" : undefined);
 
 export function LinkArtifact({ task, open }: { task: Task; open: (id: string) => void }) {
   const [kept, keep] = useDraft<Draft>(`add-artifact ${task.id}`);
@@ -47,34 +51,92 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
   const projects = useRead(paths.read.projects).value;
   const projectTasks = useRead(paths.read.tasks(task.projectId)).value;
   const addressRef = useRef<HTMLInputElement>(null);
+  const allTypesRef = useRef<HTMLButtonElement>(null);
+  const knownListRef = useRef<HTMLUListElement>(null);
+  const kindsListRef = useRef<HTMLUListElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const moveFocus = useRef<FocusTarget | undefined>(undefined);
 
   const attached = kinds?.attached ?? [];
   const enabled = attached.filter(({ agreedAt }) => agreedAt !== undefined);
   const project = projects?.find((one) => one.id === task.projectId);
   const projectTaskIds = projectTasks ? new Set(projectTasks.map((one) => one.id)) : undefined;
   const wanted = text.trim();
-  const matched = wanted ? matchKinds(wanted, attached) : [];
+  const classified = classifyAddress(wanted, attached);
+  const matched = classified.state === "matched" ? classified.kinds : [];
+  const uncertain = classified.state === "uncertain" ? classified.kinds : [];
   const selectedKind = guidedKind === undefined ? undefined : attached.find((one) => one.id === guidedKind);
   const picked = pickedId === undefined ? undefined : artifacts?.find((one) => one.id === pickedId);
 
   const save = (next: Draft | undefined) => keep(next && (next.text || next.guidedKind !== undefined || next.pickedId !== undefined || next.asked !== undefined) ? next : undefined);
-  const focusAddress = () => { setTimeout(() => addressRef.current?.focus()); };
 
   const knownOf = (kindId: string) => (artifacts && projectTaskIds ? knownForProject(artifacts, kindId, task, project, projectTaskIds) : undefined);
   const guidedKnown = selectedKind ? knownOf(selectedKind.id) : undefined;
-  const showAddressField = picked === undefined && (!selectedKind || selectedKind.agreedAt !== undefined && (typing === true || wanted.length > 0 || (guidedKnown !== undefined && guidedKnown.available.length === 0)));
+  const showAddressField = picked === undefined && (!selectedKind || text.length > 0 || typing === true || (selectedKind.agreedAt !== undefined && guidedKnown !== undefined && guidedKnown.available.length === 0));
+
+  // Once a chosen type opens into the address field because nothing was known yet, keep the field open
+  // so newly arriving artifacts never replace an empty focused input mid-keystroke.
+  useEffect(() => {
+    if (selectedKind && selectedKind.agreedAt !== undefined && !picked && !typing && text.length === 0 && guidedKnown !== undefined && guidedKnown.available.length === 0) {
+      if (moveFocus.current === "list") moveFocus.current = "address";
+      save({ text: "", guidedKind: selectedKind.id, typing: true });
+    }
+  }, [selectedKind?.id, selectedKind?.agreedAt, picked?.id, typing, text.length, guidedKnown?.available.length]);
+
+  // Restore keyboard focus cleanly after every step transition instead of letting unmounted controls drop focus to BODY.
+  useEffect(() => {
+    const target = moveFocus.current;
+    if (!target) return;
+    if (target === "address") {
+      if (!addressRef.current) return;
+      moveFocus.current = undefined;
+      addressRef.current.focus();
+    } else if (target === "list") {
+      const button = knownListRef.current?.querySelector<HTMLButtonElement>("button");
+      if (!button) return;
+      moveFocus.current = undefined;
+      button.focus();
+    } else if (target === "card") {
+      const el = cardRef.current?.querySelector<HTMLElement>("input, [data-open]") ?? cardRef.current?.querySelector<HTMLElement>("button");
+      if (!el) return;
+      moveFocus.current = undefined;
+      el.focus();
+    } else if (target === "back") {
+      if (!allTypesRef.current) return;
+      moveFocus.current = undefined;
+      allTypesRef.current.focus();
+    } else if ("picked" in target) {
+      const button = knownListRef.current?.querySelector<HTMLButtonElement>(`[data-artifact="${CSS.escape(target.picked)}"]`)
+        ?? knownListRef.current?.querySelector<HTMLButtonElement>("button")
+        ?? addressRef.current;
+      if (!button) return;
+      moveFocus.current = undefined;
+      button.focus();
+    } else if ("kind" in target) {
+      const button = kindsListRef.current?.querySelector<HTMLButtonElement>(`[data-kind="${CSS.escape(target.kind)}"]`)
+        ?? addressRef.current;
+      if (!button) return;
+      moveFocus.current = undefined;
+      button.focus();
+    }
+  });
 
   const hintExample = (selectedKind ?? enabled[0])?.finds[0]?.example;
   const detectedBadge = wanted ? (
-    matched.length === 1 ? (
+    classified.state === "matched" && matched.length === 1 ? (
       <span data-detected={matched[0]!.id} className={cn("inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2 py-0.5 text-xs font-semibold", matched[0]!.agreedAt !== undefined ? "bg-accent text-foreground" : "bg-muted text-muted-foreground")}>
         <KindIcon icon={matched[0]!.icon} />
         <Inert text={shortKindName(matched[0]!)} />
       </span>
-    ) : matched.length > 1 ? (
+    ) : classified.state === "matched" && matched.length > 1 ? (
       <span data-detected="multiple" className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-accent px-2 py-0.5 text-xs font-semibold text-foreground">
         <KindIcon icon={matched[0]!.icon} />
         <span>{matched.length} types</span>
+      </span>
+    ) : classified.state === "uncertain" ? (
+      <span data-detected="uncertain" className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-muted px-2 py-0.5 text-xs font-semibold text-muted-foreground">
+        <span aria-hidden="true">?</span>{" "}
+        <span>Not recognized</span>
       </span>
     ) : (
       <span data-detected="none" className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-muted px-2 py-0.5 text-xs font-semibold text-muted-foreground">
@@ -88,6 +150,22 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
     </span>
   ) : null;
 
+  const selectedUnagreedShownInline = selectedKind !== undefined
+    && matched.length === 1
+    && matched[0]!.id === selectedKind.id
+    && selectedKind.agreedAt === undefined
+    && asked !== wanted;
+  const showEmptyGuidedNote = selectedKind !== undefined
+    && selectedKind.agreedAt !== undefined
+    && !picked
+    && !wanted
+    && guidedKnown !== undefined
+    && guidedKnown.available.length === 0;
+  const showSupportedKinds = wanted.length > 0
+    && kinds !== undefined
+    && attached.length > 0
+    && (classified.state === "none" || (classified.state === "uncertain" && asked !== wanted));
+
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-4">
       {selectedKind && (
@@ -97,7 +175,16 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
             <span className="font-semibold"><Inert text={shortKindName(selectedKind)} /></span>
             {selectedKind.title !== shortKindName(selectedKind) && <span className="truncate text-sm text-muted-foreground"><Inert text={selectedKind.title} /></span>}
           </div>
-          <Button variant="ghost" size="sm" className="touch:min-h-touch" onClick={() => save(undefined)}>
+          <Button
+            ref={allTypesRef}
+            variant="ghost"
+            size="sm"
+            className="touch:min-h-touch"
+            onClick={() => {
+              moveFocus.current = text.length > 0 ? "address" : { kind: selectedKind.id };
+              save(text.length > 0 ? { text } : undefined);
+            }}
+          >
             <ArrowLeft className="size-4" />All types
           </Button>
         </div>
@@ -107,12 +194,12 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
         <p className="text-sm text-muted-foreground">Something outside that this task tracks. Paste an address, or choose a type below.</p>
       )}
 
-      {selectedKind && selectedKind.agreedAt === undefined && !wanted && (
+      {selectedKind && selectedKind.agreedAt === undefined && !selectedUnagreedShownInline && (
         <p className="note">“<Inert text={selectedKind.title} />” waits for your yes before Orchard can read it. <a className="text-primary" href={href(["kinds", selectedKind.id])}>Open artifact types</a></p>
       )}
 
       {picked && (
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
+        <div ref={cardRef} className="grid grid-cols-[minmax(0,1fr)] gap-3">
           <LinkCard
             one={asFound(picked)}
             kind={attached.find((one) => one.id === picked.kindId)}
@@ -120,18 +207,32 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
             draft={draft}
             keep={save}
             open={open}
-            back={() => save({ text: "", guidedKind: picked.kindId })}
+            back={() => {
+              moveFocus.current = { picked: picked.id };
+              save({ text: "", guidedKind: picked.kindId });
+            }}
           />
         </div>
       )}
 
-      {selectedKind && selectedKind.agreedAt !== undefined && !picked && !typing && !wanted && (
+      {selectedKind && selectedKind.agreedAt !== undefined && !picked && !typing && text.length === 0 && (
         <GuidedKnown
           kind={selectedKind}
           known={guidedKnown}
-          onPick={(one) => save({ text: "", guidedKind: selectedKind.id, pickedId: one.id })}
-          onPaste={() => { save({ text: "", guidedKind: selectedKind.id, typing: true }); focusAddress(); }}
+          listRef={knownListRef}
+          onPick={(one) => {
+            moveFocus.current = "card";
+            save({ text: "", guidedKind: selectedKind.id, pickedId: one.id });
+          }}
+          onPaste={() => {
+            moveFocus.current = "address";
+            save({ text: "", guidedKind: selectedKind.id, typing: true });
+          }}
         />
+      )}
+
+      {showEmptyGuidedNote && (
+        <EmptyKnownNote kind={selectedKind} alreadyCount={guidedKnown.alreadyOnTask.length} />
       )}
 
       {showAddressField && (
@@ -151,8 +252,7 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
                   onChange={(e) => {
                     const next = e.target.value;
                     if (next) {
-                      const { pickedId: _, ...rest } = draft;
-                      save({ ...rest, text: next });
+                      save({ text: next, ...(selectedKind && { guidedKind: selectedKind.id }), ...(typing && { typing: true }) });
                     } else {
                       save(selectedKind ? { text: "", guidedKind: selectedKind.id, ...(typing && { typing: true }) } : undefined);
                     }
@@ -163,38 +263,56 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
           </Field>
 
           {wanted && (
-            <div role="status" className="grid grid-cols-[minmax(0,1fr)] gap-2.5 text-sm">
-              {matched.length === 1 && matched[0]!.agreedAt !== undefined && (
+            <div role="status" className="grid grid-cols-[minmax(0,1fr)] gap-2 text-sm">
+              {classified.state === "matched" && matched.length === 1 && matched[0]!.agreedAt !== undefined && (
                 <p className="text-muted-foreground">
                   Recognized as <span className="font-medium text-foreground"><Inert text={shortKindName(matched[0]!)} /></span>
                   {matched[0]!.title !== shortKindName(matched[0]!) && <> (<Inert text={matched[0]!.title} />)</>}.
                 </p>
               )}
-              {matched.length === 1 && matched[0]!.agreedAt === undefined && asked !== wanted && (
+              {classified.state === "matched" && matched.length === 1 && matched[0]!.agreedAt === undefined && asked !== wanted && (
                 <p className="note">“<Inert text={matched[0]!.title} />” waits for your yes before Orchard can read it. <a className="text-primary" href={href(["kinds", matched[0]!.id])}>Open artifact types</a></p>
               )}
-              {matched.length > 1 && (
+              {classified.state === "matched" && matched.length > 1 && (
                 <p className="text-muted-foreground">Could fit <Inert text={list(matched.map((one) => shortKindName(one)))} />.</p>
               )}
-              {matched.length === 0 && kinds && attached.length > 0 && (
-                <NoMatch kinds={attached} />
+              {classified.state === "uncertain" && asked !== wanted && (
+                <p className="text-muted-foreground">Orchard does not recognize this address yet — use “Look what it is” to ask <Inert text={list(uncertain.map((one) => shortKindName(one)))} />.</p>
+              )}
+              {classified.state === "none" && kinds && attached.length > 0 && (
+                <p className="text-muted-foreground">This address fits no artifact type here.</p>
               )}
             </div>
-          )}
-
-          {selectedKind && !wanted && selectedKind.finds.length > 0 && (
-            <KindExamples kind={selectedKind} />
           )}
 
           <div className="flex flex-wrap items-center gap-2">
             <Button type="submit" variant="outline" className="justify-self-start" disabled={!wanted} focusableWhenDisabled>Look what it is</Button>
             {selectedKind && typing && guidedKnown && guidedKnown.available.length > 0 && (
-              <Button type="button" variant="ghost" size="sm" className="touch:min-h-touch" onClick={() => save({ text: "", guidedKind: selectedKind.id })}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="touch:min-h-touch"
+                onClick={() => {
+                  moveFocus.current = "list";
+                  save({ text: "", guidedKind: selectedKind.id });
+                }}
+              >
                 Choose from already read
               </Button>
             )}
           </div>
         </form>
+      )}
+
+      {asked !== undefined && asked === wanted && !picked && (
+        <FoundList key={asked} asked={asked} task={task} kinds={attached} draft={draft} keep={save} open={open} />
+      )}
+
+      {showSupportedKinds && <SupportedKinds kinds={attached} />}
+
+      {showAddressField && selectedKind && !wanted && selectedKind.finds.length > 0 && (
+        <KindExamples kind={selectedKind} />
       )}
 
       {kinds && enabled.length === 0 && !selectedKind && (
@@ -204,7 +322,7 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
       {!wanted && !selectedKind && !picked && kinds && attached.length > 0 && (
         <section aria-label="Choose by type" className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border pt-3">
           <p className="text-sm font-semibold">Or choose a type</p>
-          <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2 @sm:grid-cols-2">
+          <ul ref={kindsListRef} className="grid list-none grid-cols-[minmax(0,1fr)] gap-2 @sm:grid-cols-2">
             {attached.map((kind) => {
               const short = shortKindName(kind);
               const known = kind.agreedAt !== undefined ? knownOf(kind.id) : undefined;
@@ -219,11 +337,13 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
                 <li key={kind.id}>
                   <button
                     type="button"
+                    data-kind={kind.id}
                     className="flex min-h-touch w-full cursor-pointer items-center gap-2.5 rounded-lg border border-border bg-background px-3 py-2.5 text-left hover:bg-hover"
                     onClick={() => {
                       const nextKnown = kind.agreedAt !== undefined ? knownOf(kind.id) : undefined;
-                      save({ text: "", guidedKind: kind.id });
-                      if (kind.agreedAt !== undefined && nextKnown && nextKnown.available.length === 0) focusAddress();
+                      const empty = kind.agreedAt !== undefined && nextKnown !== undefined && nextKnown.available.length === 0;
+                      moveFocus.current = kind.agreedAt === undefined ? "back" : empty ? "address" : "list";
+                      save({ text: "", guidedKind: kind.id, ...(empty && { typing: true }) });
                     }}
                   >
                     <KindIcon icon={kind.icon} />
@@ -239,42 +359,35 @@ export function LinkArtifact({ task, open }: { task: Task; open: (id: string) =>
           </ul>
         </section>
       )}
-
-      {asked !== undefined && asked === wanted && !picked && (
-        <FoundList key={asked} asked={asked} task={task} kinds={attached} draft={draft} keep={save} open={open} />
-      )}
     </div>
   );
 }
 
-function NoMatch({ kinds }: { kinds: Kind[] }) {
+function SupportedKinds({ kinds }: { kinds: Kind[] }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
-      <p>This address fits no artifact type here.</p>
-      <ul aria-label="Supported artifact types" className="grid list-none divide-y divide-border rounded-lg border border-border bg-background">
-        {kinds.map((kind) => {
-          const short = shortKindName(kind);
-          return (
-            <li key={kind.id} className="grid gap-1 px-3 py-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <KindIcon icon={kind.icon} />
-                <span className="font-semibold text-foreground"><Inert text={short} /></span>
-                {kind.title !== short && <span className="text-xs text-muted-foreground"><Inert text={kind.title} /></span>}
-                {kind.agreedAt === undefined && <span className="rounded-sm bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">Not enabled</span>}
-              </div>
-              <ul className="grid list-none gap-1 pl-6">
-                {kind.finds.map((find, i) => (
-                  <li key={i} className="grid gap-0.5">
-                    <code className="text-xs wrap-anywhere text-foreground"><Inert text={find.example} /></code>
-                    <span className="text-xs text-muted-foreground"><Inert text={find.says} /></span>
-                  </li>
-                ))}
-              </ul>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+    <ul aria-label="Supported artifact types" className="grid list-none divide-y divide-border rounded-lg border border-border bg-background text-sm">
+      {kinds.map((kind) => {
+        const short = shortKindName(kind);
+        return (
+          <li key={kind.id} className="grid gap-1 px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <KindIcon icon={kind.icon} />
+              <span className="font-semibold text-foreground"><Inert text={short} /></span>
+              {kind.title !== short && <span className="text-xs text-muted-foreground"><Inert text={kind.title} /></span>}
+              {kind.agreedAt === undefined && <span className="rounded-sm bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">Not enabled</span>}
+            </div>
+            <ul className="grid list-none gap-1 pl-6">
+              {kind.finds.map((find, i) => (
+                <li key={i} className="grid gap-0.5">
+                  <code className="text-xs wrap-anywhere text-foreground"><Inert text={find.example} /></code>
+                  <span className="text-xs text-muted-foreground"><Inert text={find.says} /></span>
+                </li>
+              ))}
+            </ul>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -294,28 +407,31 @@ function KindExamples({ kind }: { kind: Kind }) {
   );
 }
 
-function GuidedKnown({ kind, known, onPick, onPaste }: {
+function EmptyKnownNote({ kind, alreadyCount }: { kind: Kind; alreadyCount: number }) {
+  const short = shortKindName(kind).toLowerCase();
+  return (
+    <p className="text-sm text-muted-foreground" role="status">
+      {alreadyCount > 0
+        ? <>Every <Inert text={short} /> Orchard read for this project is already on this task. Paste another address below.</>
+        : <>Orchard has not read any <Inert text={short} /> for this project yet. Paste its address below.</>}
+    </p>
+  );
+}
+
+function GuidedKnown({ kind, known, listRef, onPick, onPaste }: {
   kind: Kind;
   known: { available: ArtifactSummary[]; alreadyOnTask: ArtifactSummary[] } | undefined;
+  listRef: RefObject<HTMLUListElement | null>;
   onPick: (one: ArtifactSummary) => void;
   onPaste: () => void;
 }) {
   if (!known) return <p className="text-sm text-muted-foreground" role="status" aria-busy="true">Loading what Orchard already read…</p>;
   const { available, alreadyOnTask } = known;
-  const short = shortKindName(kind).toLowerCase();
-  if (available.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground" role="status">
-        {alreadyOnTask.length > 0
-          ? `Every ${short} Orchard read for this project is already on this task. Paste another address below.`
-          : `Orchard has not read any ${short} for this project yet. Paste its address below.`}
-      </p>
-    );
-  }
+  if (available.length === 0) return null;
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
       <p className="text-sm font-semibold">Already read in this project</p>
-      <ul aria-label={`Known ${shortKindName(kind)} in this project`} className="grid list-none divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
+      <ul ref={listRef} aria-label={`Known ${plain(shortKindName(kind))} in this project`} className="grid list-none divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
         {available.map((one) => {
           const words = ofArtifact(one);
           const idPart = words.name !== words.thing ? words.name : undefined;
@@ -324,6 +440,7 @@ function GuidedKnown({ kind, known, onPick, onPaste }: {
             <li key={one.id}>
               <button
                 type="button"
+                data-artifact={one.id}
                 className="flex min-h-touch w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left hover:bg-hover"
                 onClick={() => onPick(one)}
               >
@@ -373,7 +490,7 @@ function FoundList({ asked, task, kinds, draft, keep, open }: {
                   <legend className="mb-1 font-semibold">More than one type knows it. Which one is it?</legend>
                   {all.map((each) => (
                     <label key={nameOf(each)} className="flex min-h-8 items-center gap-2 touch:min-h-touch">
-                      <input type="radio" name={`which ${task.id}`} checked={each === one} onChange={() => keep({ ...draft, chosen: nameOf(each) })} />
+                      <input type="radio" name={`which ${task.id}`} checked={each === one} onChange={() => { const { role: _, ...rest } = draft; keep({ ...rest, chosen: nameOf(each) }); }} />
                       <span><Inert text={each.title} /> <span className="text-muted-foreground"><Inert text={kinds.find(({ id }) => id === each.kindId)?.title ?? each.kindId} /></span></span>
                     </label>
                   ))}
@@ -405,7 +522,7 @@ function LinkCard({ one, kind, task, draft, keep, open, back }: {
         </div>
         {back && <Button type="button" variant="ghost" size="sm" className="shrink-0 touch:min-h-touch" onClick={back}>Change</Button>}
       </div>
-      {there ? <Button variant="outline" className="justify-self-start" onClick={() => open(one.artifactId!)}>It is on this task. Open it</Button> : (
+      {there ? <Button data-open="" variant="outline" className="justify-self-start" onClick={() => open(one.artifactId!)}>It is on this task. Open it</Button> : (
         <>
           <Field label="What it is here" hint="An agent reads this too.">{(ids) => <Input {...ids} value={role} onChange={(e) => keep({ ...draft, role: e.target.value })} />}</Field>
           <AddIt one={one} kind={kind} task={task} role={role} open={open} />
@@ -419,18 +536,40 @@ function LinkCard({ one, kind, task, draft, keep, open, back }: {
 function AddIt({ one, kind, task, role, open }: { one: FoundArtifact; kind: Kind | undefined; task: Task; role: string; open: (id: string) => void }) {
   const change = useChange();
   const { value, refusal } = useRead(paths.read.would(task.id, one));
-  const rules = useRead(paths.read.rules(task.projectId)).value;
-  const shown = useShown(value && { kindId: one.kindId, theirs: one.theirs, ...(one.place !== undefined && { place: one.place }), byItself: value.byItself }, { kindId: "its kind", theirs: "what was found", place: "where it is", byItself: actsChanged });
-  const agentRules = activeAgentRules(rules, kind, task.id, one.artifactId, one.place);
-  const meaning = linkMeaning({ kind, byItself: value?.byItself ?? [], agentRules });
+  const shown = useShown(
+    value && {
+      kindId: one.kindId,
+      theirs: one.theirs,
+      ...(one.place !== undefined && { place: one.place }),
+      byItself: value.byItself,
+      lead: value.lead,
+      worker: value.worker,
+    },
+    {
+      kindId: "its kind",
+      theirs: "what was found",
+      place: "where it is",
+      byItself: actsChanged,
+      lead: leadChanged,
+      worker: workerChanged,
+    },
+  );
+  const meaning = value ? linkMeaning({ kind, would: value }) : undefined;
   return (
     <>
       {!value && refusal && <p className="note"><Inert text={refusal.message} /></p>}
-      <section className="grid gap-1 rounded-md border border-border bg-hover px-3 py-2 text-sm" aria-label="What linking allows">
-        <p className="text-foreground"><Inert text={meaning.summary} /></p>
-        {meaning.agentNote && <p className="text-muted-foreground"><Inert text={meaning.agentNote} /></p>}
-        <ActsThen of={value?.byItself ?? []} />
-      </section>
+      {!value && !refusal && (
+        <section className="grid gap-1 rounded-md border border-border bg-hover px-3 py-2 text-sm" aria-label="What linking allows">
+          <p className="text-muted-foreground" role="status" aria-busy="true">Checking what your rules allow…</p>
+        </section>
+      )}
+      {value && meaning && (
+        <section className="grid gap-1 rounded-md border border-border bg-hover px-3 py-2 text-sm" aria-label="What linking allows">
+          <p className="text-foreground"><Inert text={meaning.summary} /></p>
+          {meaning.agentNotes.map((note) => <p key={note} className="font-medium text-foreground"><Inert text={note} /></p>)}
+          <ActsThen of={value.byItself} />
+        </section>
+      )}
       <Act change={change} shown={shown} look="go" off={!role.trim() && "Say what it is here."} late="Orchard reads it for the first time…" onAct={(was) => void change.send<Artifact, LinkBody>(paths.artifacts, { ...was, taskId: task.id, role: role.trim(), wants: [] }, {
         say: `“${plain(one.title)}” is on this task`, sent: `add-artifact ${task.id}`, next: ({ id }) => open(id),
       })}>Add it to this task</Act>

@@ -1,17 +1,31 @@
-import type { ActsThen, ArtifactSummary, FoundArtifact, Kind, Project, Rules, Task, Upstream } from "../api/types.ts";
-import { counting, thingWord } from "./kinds.ts";
+import type { ArtifactSummary, FoundArtifact, Kind, Project, Task, Upstream, WouldAct } from "../api/types.ts";
+import { thingWord } from "./kinds.ts";
 import { list } from "./words.ts";
 
 // Pure rules for linking an artifact: recognizing a kind locally from an address alone, choosing among what
-// Orchard already read for this project, and stating what linking actually allows today.
+// Orchard already read for this project, and turning the Host's `WouldAct` answer into plain words.
 
 const LONGEST_ADDRESS = 1000;
 const GENERIC_STARTS = new Set(["https://", "http://", "/", "~/"]);
+const BUILT_IN = new Set([
+  "orchard/pull-request",
+  "orchard/deployment",
+  "orchard/jira-ticket",
+  "orchard/slack-thread",
+  "orchard/flag-file",
+  "orchard/number-file",
+]);
 const JIRA_KEY = "[a-z][a-z0-9_]*-[0-9]+(?![a-z0-9_-])";
 const JIRA_PLACES = [`/browse/${JIRA_KEY}`, `[?&]selectedIssue=${JIRA_KEY}`, `/issues/${JIRA_KEY}`].map((one) => new RegExp(one, "i"));
 const SLACK_PATH = /^\/archives\/([A-Z][A-Z0-9]+)\/p(\d+)(\d{6})\/?$/;
 const PULL_ADDRESS = /^(?:https:\/\/)?([a-z0-9][a-z0-9.-]*)\/([^/\s]+)\/([^/\s]+)\/pull\/(\d{1,9})(?:[/?#]|$)/i;
 const DEPLOY_ADDRESS = /^(?:https:\/\/)?([a-z0-9][a-z0-9.-]*)\/([^/\s]+)\/([^/\s]+)\/deployments\/(\S+)$/i;
+
+export type AddressMatch =
+  | { state: "empty"; kinds: [] }
+  | { state: "matched"; kinds: Kind[] }
+  | { state: "uncertain"; kinds: Kind[] }
+  | { state: "none"; kinds: [] };
 
 /** The short name shared with chips (`ui/kinds.ts`), so one kind never gets two names. */
 export const shortKindName = (kind: Pick<Kind, "icon" | "title">): string => thingWord({ icon: kind.icon, kind: kind.title });
@@ -20,7 +34,7 @@ export const shortKindName = (kind: Pick<Kind, "icon" | "title">): string => thi
 export const mayKnow = (kind: Pick<Kind, "finds">, text: string): boolean =>
   kind.finds.some(({ starts }) => starts.some((start) => text.startsWith(start)));
 
-/** Only plain https URLs without embedded credentials count as a host match. */
+/** Only plain URLs without embedded credentials count as a host match. */
 function parsedUrl(text: string, schemes: readonly string[]): URL | undefined {
   if (!URL.canParse(text)) return undefined;
   const url = new URL(text);
@@ -101,37 +115,7 @@ function pathExtension(path: string): string | undefined {
   return dot > 0 && dot < file.length - 1 ? file.slice(dot) : undefined;
 }
 
-function matchesCustomKind(kind: Pick<Kind, "finds">, text: string): boolean {
-  for (const { starts, example } of kind.finds) {
-    const specific = starts.filter((prefix) => !GENERIC_STARTS.has(prefix));
-    for (const prefix of specific) {
-      if (!text.startsWith(prefix) || text.length <= prefix.length) continue;
-      if (prefix.startsWith("https://") || prefix.startsWith("http://")) {
-        const expected = parsedUrl(prefix, ["https:", "http:"]);
-        const actual = parsedUrl(text, [expected?.protocol ?? "https:"]);
-        if (expected && actual && actual.origin === expected.origin) return true;
-        continue;
-      }
-      return true;
-    }
-    if (specific.length > 0 || !starts.some((prefix) => text.startsWith(prefix))) continue;
-    if (example.startsWith("https://") || example.startsWith("http://")) {
-      const expected = parsedUrl(example, ["https:", "http:"]);
-      const actual = parsedUrl(text, [expected?.protocol ?? "https:"]);
-      if (expected && actual && actual.origin === expected.origin && actual.pathname.length > 1) return true;
-    } else if (/^~?\//.test(example)) {
-      if (example.includes("#")) {
-        if (isFlagFile(text)) return true;
-      } else {
-        const ext = pathExtension(example);
-        if (ext !== undefined && isCleanPath(text) && !text.includes("#") && text.endsWith(ext) && text.length > ext.length && !text.slice(0, -ext.length).endsWith("/")) return true;
-      }
-    }
-  }
-  return false;
-}
-
-function matchesOne(kind: Pick<Kind, "id" | "finds">, text: string): boolean {
+function matchesBuiltIn(kind: Pick<Kind, "id" | "finds">, text: string): boolean {
   if (!mayKnow(kind, text)) return false;
   switch (kind.id) {
     case "orchard/pull-request": return isPullRequest(text);
@@ -140,19 +124,86 @@ function matchesOne(kind: Pick<Kind, "id" | "finds">, text: string): boolean {
     case "orchard/slack-thread": return isSlackThread(text);
     case "orchard/flag-file": return isFlagFile(text);
     case "orchard/number-file": return isNumberFile(text);
-    default: return matchesCustomKind(kind, text);
+    default: return false;
   }
 }
 
+function classifyCustomKind(kind: Pick<Kind, "finds">, text: string): "matched" | "uncertain" | "none" {
+  if (!mayKnow(kind, text)) return "none";
+  let uncertain = false;
+  for (const { starts, example } of kind.finds) {
+    const specific = starts.filter((prefix) => !GENERIC_STARTS.has(prefix));
+    for (const prefix of specific) {
+      if (!text.startsWith(prefix) || text.length <= prefix.length) continue;
+      if (prefix.startsWith("https://") || prefix.startsWith("http://")) {
+        const expected = parsedUrl(prefix, ["https:", "http:"]);
+        const actual = parsedUrl(text, [expected?.protocol ?? "https:"]);
+        if (expected && actual && actual.origin === expected.origin) return "matched";
+        continue;
+      }
+      return "matched";
+    }
+    const generic = starts.filter((prefix) => GENERIC_STARTS.has(prefix) && text.startsWith(prefix));
+    if (generic.length === 0) continue;
+    if (specific.length === 0) {
+      if (example.startsWith("https://") || example.startsWith("http://")) {
+        const expected = parsedUrl(example, ["https:", "http:"]);
+        const actual = parsedUrl(text, [expected?.protocol ?? "https:"]);
+        if (expected && actual && actual.origin === expected.origin && actual.pathname.length > 1) return "matched";
+      } else if (/^~?\//.test(example)) {
+        if (example.includes("#")) {
+          if (isFlagFile(text)) return "matched";
+        } else {
+          const ext = pathExtension(example);
+          if (ext !== undefined && isCleanPath(text) && !text.includes("#") && text.endsWith(ext) && text.length > ext.length && !text.slice(0, -ext.length).endsWith("/")) return "matched";
+        }
+      }
+    }
+    for (const prefix of generic) {
+      if ((prefix === "https://" && parsedUrl(text, ["https:"]) !== undefined)
+        || (prefix === "http://" && parsedUrl(text, ["http:"]) !== undefined)
+        || ((prefix === "/" || prefix === "~/") && isCleanPath(text.split("#")[0]!))) {
+        uncertain = true;
+      }
+    }
+  }
+  return uncertain ? "uncertain" : "none";
+}
+
+const orderKinds = (all: Kind[]): Kind[] => [
+  ...all.filter((k) => k.agreedAt !== undefined),
+  ...all.filter((k) => k.agreedAt === undefined),
+];
+
 /**
- * Which kinds that this Orchard has fit `address`, decided purely locally with no outside calls.
- * Enabled kinds come before ones waiting for the owner's yes.
+ * Classifies `address` purely locally against the kinds this Orchard has, with no outside calls.
+ * When a custom kind uses a generic prefix (such as `https://`) and the host differs from its example,
+ * returns `"uncertain"` instead of claiming nothing fits, because the Host will still ask that kind.
  */
-export function matchKinds(address: string, kinds: Kind[]): Kind[] {
+export function classifyAddress(address: string, kinds: Kind[]): AddressMatch {
   const text = address.trim();
-  if (!text || text.length > LONGEST_ADDRESS || /[\r\n]/.test(text) || hasControl(text)) return [];
-  const matched = kinds.filter((kind) => matchesOne(kind, text));
-  return [...matched.filter((k) => k.agreedAt !== undefined), ...matched.filter((k) => k.agreedAt === undefined)];
+  if (!text) return { state: "empty", kinds: [] };
+  if (text.length > LONGEST_ADDRESS || /[\r\n]/.test(text) || hasControl(text)) return { state: "none", kinds: [] };
+  const matched: Kind[] = [];
+  const uncertain: Kind[] = [];
+  for (const kind of kinds) {
+    if (BUILT_IN.has(kind.id)) {
+      if (matchesBuiltIn(kind, text)) matched.push(kind);
+    } else {
+      const fit = classifyCustomKind(kind, text);
+      if (fit === "matched") matched.push(kind);
+      else if (fit === "uncertain") uncertain.push(kind);
+    }
+  }
+  if (matched.length > 0) return { state: "matched", kinds: orderKinds(matched) };
+  if (uncertain.length > 0) return { state: "uncertain", kinds: orderKinds(uncertain) };
+  return { state: "none", kinds: [] };
+}
+
+/** Definite local kind matches for `address`, enabled kinds first. */
+export function matchKinds(address: string, kinds: Kind[]): Kind[] {
+  const result = classifyAddress(address, kinds);
+  return result.state === "matched" ? result.kinds : [];
 }
 
 const inFolder = (path: string, folder: string): boolean => {
@@ -211,62 +262,31 @@ export const asFound = (one: ArtifactSummary): FoundArtifact => ({
   artifactId: one.id,
 });
 
-export interface ActiveAgentRule {
-  action: string;
-  title: string;
-  who: "lead" | "worker";
-}
-
-/** Existing project or override rules that already allow an agent to act on this artifact once linked. */
-export function activeAgentRules(
-  rules: Rules | undefined,
-  kind: Pick<Kind, "id" | "actions"> | undefined,
-  taskId: string,
-  artifactId?: string,
-  place?: string,
-): ActiveAgentRule[] {
-  if (!rules || !kind) return [];
-  const lowerPlace = place?.toLowerCase();
-  const active: ActiveAgentRule[] = [];
-  for (const action of kind.actions) {
-    const found = counting(rules.rules, { action: action.name, kindId: kind.id, artifactId: artifactId ?? "", taskId });
-    if (found) {
-      if (!found.rule.rests && (found.rule.who === "lead" || found.rule.who === "worker")) {
-        active.push({ action: action.name, title: found.rule.title, who: found.rule.who });
-      }
-      continue;
-    }
-    const wide = rules.everywhere.filter((one) => one.kindId === kind.id && one.action === action.name);
-    const chosen = (lowerPlace === undefined ? undefined : wide.find((one) => one.place?.toLowerCase() === lowerPlace))
-      ?? wide.find((one) => one.place === undefined);
-    if (chosen && (chosen.who === "lead" || chosen.who === "worker")) {
-      active.push({ action: action.name, title: chosen.title, who: chosen.who });
-    }
-  }
-  return active;
+function agentLine(who: "the Lead" | "the worker", actions: WouldAct["lead"]): string | undefined {
+  const titles = [...new Set(actions.map((one) => one.title))];
+  if (titles.length === 0) return undefined;
+  return `By your ${titles.length === 1 ? "rule" : "rules"}, ${who} may then do ${list(titles.map((title) => `“${title}”`))} without asking you.`;
 }
 
 /**
- * Plain statement of what linking allows today. Never mentions automatic rules unless `byItself` actually has them,
- * and truthfully names existing rules when they already apply.
+ * Plain statement of what linking allows, derived solely from the Host's `WouldAct` answer.
+ * Never claims nothing more is allowed when any automatic, Lead, or worker rule counts once linked.
  */
-export function linkMeaning({ kind, byItself, agentRules }: {
-  kind: Pick<Kind, "actions"> | undefined;
-  byItself: ActsThen[];
-  agentRules: ActiveAgentRule[];
-}): { summary: string; agentNote?: string } {
-  if (byItself.length === 0 && agentRules.length === 0) {
+export function linkMeaning({ kind, would }: {
+  kind: Pick<Kind, "actions" | "override"> | undefined;
+  would: WouldAct;
+}): { summary: string; agentNotes: string[] } {
+  if (would.byItself.length === 0 && would.lead.length === 0 && would.worker.length === 0) {
     return {
-      summary: kind && kind.actions.length === 0
+      summary: kind && kind.actions.length === 0 && kind.override === undefined
         ? "Orchard may read it and show updates here. Nothing more is allowed: this type changes nothing outside."
         : "Orchard may read it and show updates here. Nothing more is allowed by linking — any change outside waits for your tap.",
+      agentNotes: [],
     };
   }
-  const titles = [...new Set(agentRules.map((one) => one.title))];
+  const agentNotes = [agentLine("the Lead", would.lead), agentLine("the worker", would.worker)].filter((one): one is string => one !== undefined);
   return {
-    summary: "Orchard may read it and show updates here. Linking adds no new rights.",
-    ...(titles.length > 0 && {
-      agentNote: `Your existing ${titles.length === 1 ? "rule already allows" : "rules already allow"} an agent to trigger ${list(titles)}.`,
-    }),
+    summary: "Orchard may read it and show updates here.",
+    agentNotes,
   };
 }

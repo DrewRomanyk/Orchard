@@ -2576,6 +2576,10 @@ export type LinkArtifact = {
   phaseId?: string,
   /** `WouldAct.byItself` as on screen. The Host refuses if more can happen by itself now. */
   byItself?: Array<ActsThen>,
+  /** `WouldAct.lead` as on screen. The Host refuses if the Lead can trigger something else now. */
+  lead?: Array<ActsThen>,
+  /** `WouldAct.worker` as on screen. The Host refuses if a worker can trigger something else now. */
+  worker?: Array<ActsThen>,
 };
 
 export type ListFor = {
@@ -5704,9 +5708,13 @@ export type WorkflowPhase = {
   accept?: SuggestedAccept,
 };
 
-/** What rules of the owner let happen by itself at an artifact as soon as it is linked to a task. */
+/** What rules of the owner allow at an artifact as soon as it is linked to a task. */
 export type WouldAct = {
   byItself: Array<ActsThen>,
+  /** What the owner's rules let the Lead trigger without asking. */
+  lead: Array<ActsThen>,
+  /** What the owner's rules let a worker trigger without asking. */
+  worker: Array<ActsThen>,
 };
 
 /** What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell. */
@@ -5911,7 +5919,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LimitStep: ["reset", "lighter", "backup"],
   LineOf: ["item", "initiative", "list", "lead", "thread", "draft"],
   LineStart: { kind: "AccountKind", asks: "Asks" },
-  LinkArtifact: { wants: "Wanted", byItself: "ActsThen" },
+  LinkArtifact: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind", step: "AgentStep" },
   MarkKind: ["refreshed", "changed"],
@@ -6069,7 +6077,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Word: { by: "SaidBy", point: "Point" },
   Workflow: { phases: "WorkflowPhase" },
   WorkflowPhase: { accept: "SuggestedAccept" },
-  WouldAct: { byItself: "ActsThen" },
+  WouldAct: { byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   WriteInThread: { asks: "Asks" },
   WriteToLead: { thread: "UpTo", about: "About" },
 };

@@ -617,8 +617,14 @@ sent! {
         action: String,
     }
 
-    /// What rules of the owner let happen by itself at an artifact as soon as it is linked to a task.
-    struct WouldAct { by_itself: Vec<ActsThen>, }
+    /// What rules of the owner allow at an artifact as soon as it is linked to a task.
+    struct WouldAct {
+        by_itself: Vec<ActsThen>,
+        /// What the owner's rules let the Lead trigger without asking.
+        lead: Vec<ActsThen>,
+        /// What the owner's rules let a worker trigger without asking.
+        worker: Vec<ActsThen>,
+    }
 
     /// The same, for the page of the task.
     struct TaskArtifact {
@@ -899,6 +905,10 @@ received! {
         phase_id: Option<Id>,
         /// `WouldAct.byItself` as on screen. The Host refuses if more can happen by itself now.
         by_itself: Option<Vec<ActsThen>>,
+        /// `WouldAct.lead` as on screen. The Host refuses if the Lead can trigger something else now.
+        lead: Option<Vec<ActsThen>>,
+        /// `WouldAct.worker` as on screen. The Host refuses if a worker can trigger something else now.
+        worker: Option<Vec<ActsThen>>,
     }
 
     /// Also confirms a link that an agent made.

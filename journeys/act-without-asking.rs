@@ -874,3 +874,73 @@ fn a_pause_that_is_over_before_the_last_question_only_delays_the_rule() {
     assert_eq!(desk.acts(), 2);
     desk.host.stop();
 }
+
+/// Rules for the Lead and the worker are named by `would` too, survive a pause, obey exceptions,
+/// and travel with the tap that links the artifact.
+#[test]
+fn a_link_carries_the_rules_for_the_lead_and_the_worker_too() {
+    let desk = Desk::open(Outside::new(), Orchard::start);
+    let (host, task) = (&desk.host, &desk.task);
+    let other_task = host.add_task(&desk.project, "Old menu");
+    let would = |task: &str| {
+        let theirs = desk.outside.file("new-menu");
+        let of = format!(
+            "task={task}&kind=example%2Fswitch-file&theirs={}",
+            theirs.display()
+        );
+        host.get(&format!("/api/artifacts/would?{of}"))
+    };
+    let does = json!([{"action": "set_percent", "title": "Change how many people get it",
+        "shown": shown(host)["shown"]}]);
+    let none = json!([]);
+
+    // A worker rule counts for the task, is blocked by an "Only me" task exception, and still counts while paused.
+    desk.let_act("worker", json!({}));
+    let waits = json!({"taskId": other_task, "number": 0});
+    host.tap(&desk.at(""), &desk.rule("owner", waits));
+    assert_eq!(
+        would(task),
+        json!({"byItself": none, "lead": none, "worker": does})
+    );
+    assert_eq!(
+        would(&other_task),
+        json!({"byItself": none, "lead": none, "worker": none})
+    );
+
+    let project = format!("/api/projects/{}", desk.project);
+    host.tap(&format!("{project}/pause"), &json!({"newest": 0}));
+    assert_eq!(would(task)["worker"], does);
+    let on = json!({"pause": host.get("/api/projects")[0]["paused"]["number"], "starts": []});
+    host.tap(&format!("{project}/go-on"), &on);
+
+    // Without the worker rule on the tap, or with a stale one, the Host refuses with 409.
+    let mut new = to_link(&desk.outside, "new-menu", task);
+    let no = "Your rules let an agent do something else now. Look at it again.";
+    let mut stale = does.clone();
+    stale[0]["shown"] = "other".into();
+    for read in [Value::Null, json!([]), stale] {
+        new["worker"] = read;
+        let (code, why) = host.refused("/api/artifacts", &new);
+        assert_eq!((code, &*why), (409, no));
+    }
+    assert_eq!(host.get("/api/artifacts"), json!([]));
+
+    // Switching from worker to Lead is a different right: sending only `worker` is refused, sending `lead` succeeds.
+    host.add_lead(&desk.project);
+    desk.let_act("lead", json!({}));
+    assert_eq!(
+        would(task),
+        json!({"byItself": none, "lead": does, "worker": none})
+    );
+    new["worker"] = does.clone();
+    let (code, why) = host.refused("/api/artifacts", &new);
+    assert_eq!((code, &*why), (409, no));
+
+    // One fewer right than the page named holds no link back.
+    new["lead"] = does;
+    new["worker"] = none;
+    desk.let_act("owner", json!({}));
+    let linked = host.tap("/api/artifacts", &new);
+    assert!(linked["id"].is_string(), "{linked}");
+    desk.host.stop();
+}

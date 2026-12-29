@@ -992,6 +992,8 @@ impl Visitor {
         let then = then.await?;
         let link = LinkArtifact {
             by_itself: Some(then.by_itself),
+            lead: Some(then.lead),
+            worker: Some(then.worker),
             request_id: Self::tap(),
             kind_id: one.kind_id,
             theirs: one.theirs,
