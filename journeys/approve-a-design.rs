@@ -133,7 +133,7 @@ impl Work {
     async fn accepts(&self, tap: Tap<'_>, starts: &[(String, i64)]) -> Result<Tapped<Published>> {
         let view = self.view().await?;
         let now = view.summary.designing.as_ref().unwrap();
-        let closes: Vec<_> = (view.requests.iter())
+        let closes: Vec<_> = (view.summary.requests.iter())
             .filter(|one| one.state == orchard_core::question::State::Open)
             .map(|one| (one.id.clone(), one.version))
             .collect();
@@ -177,6 +177,7 @@ impl Work {
             left_out: None,
             starts: None,
             optional: &[],
+            rollouts: &[],
         };
         self.desk.store.approve(tap, &self.task, shown).await
     }
@@ -443,7 +444,7 @@ async fn another_brief_ends_what_was_done_for_the_one_before() -> Result<()> {
     assert_eq!(work.status(DESIGN).await?, Status::Working);
 
     // It asks while the owner reads, so the page of the owner is an old one.
-    let asking = Asking {
+    let asking = [Asking {
         kind: Kind::Clarification,
         blocking: true,
         requested_scope: None,
@@ -452,8 +453,8 @@ async fn another_brief_ends_what_was_done_for_the_one_before() -> Result<()> {
             ask: "How loud?".into(),
             ..Wording::default()
         },
-    };
-    let asked = store.ask(&designer.worker, saving(0), &[asking], order().policy);
+    }];
+    let asked = store.ask(&designer.worker, saving(0), &asking, order().policy);
     let Asked::New(question) = asked.await? else {
         panic!("not asked")
     };
