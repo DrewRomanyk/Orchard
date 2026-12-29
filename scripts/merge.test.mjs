@@ -823,6 +823,9 @@ test("one break counts once, and it is over once the test passed on the same com
   // Which of them left it nobody knows, so each log is read.
   course(/^trunk is closed, .*it_counts_once\. It has not passed on another computer/m, [[a, "by chance", [page("quiet")]], [a, "by chance", RED], [a, false, of("skipped"), HUB]], now => now.checks.splice(1));
   course(/^trunk is closed, .*nobody can read yet which tests that were/m, [[a, "by chance", [page("quiet")]], [a, "by chance", []]], now => now.checks.splice(1));
+  // Both failed for real by something else, and what else failed in them nobody can read.
+  for (const lines of [[], ["FAIL  Rust: the tests"]]) course(/^trunk is closed, .*It failed 2 times at this commit/m, [[a, true, lines], [a, true, lines], [a, false, GOOD, HUB]], again);
+  course(undefined, [[a, true, []], [a, false, GOOD, HUB]], again);
   // A try speaks for itself, and another one fills no gap of it.
   const two = now => (now.checks.splice(1), now.statuses.filter(one => one.sha === a && one.context === "Linux").at(-1).description = "Red by chance only: 2 tests passed in all tries");
   for (const lines of [[page("quiet")], [page("quiet"), "1 of 2 named  Browser: test:browser"]]) course(/^trunk is closed, .*nobody can read yet which tests that were/m, [[a, "by chance", RED], [a, "by chance", lines], [a, false, GOOD, HUB]], lines.length === 1 ? two : now => now.checks.splice(1));

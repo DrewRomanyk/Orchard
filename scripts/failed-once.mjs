@@ -304,10 +304,12 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
       // A repeat can fail where no whole run did.
       return (its.length > 0 ? its : WHOLES).every(context => commits.some(at => causes.some(cause => isBefore(cause, at)) && lastLinux(statusesOf(at), context)?.description.startsWith(PASSED_THE_WHOLE)));
     },
-    /** When the whole runs ended in which this test failed at this commit on this computer. Mostly there is only one. */
+    /** When the whole runs ended in which this test failed, or can have failed, at this commit on this computer. Mostly there is only one. */
     triesOf: (one) => {
       const its = records().is.said.find(({ oid }) => oid === one.commit).results.filter(status => status.context === one.by && status.state === "failure");
-      return its.filter(status => failuresIn(readTests(status, one.commit) ?? []).some(other => isSame(other, one))).map(status => status.created_at);
+      // One that does not name all that failed may hide it.
+      const mayHaveFailedIn = tests => !tests || hasNameless(tests) || failuresIn(tests).some(other => isSame(other, one));
+      return its.filter(status => mayHaveFailedIn(readTests(status, one.commit))).map(status => status.created_at);
     },
     testsOf: readTests,
     repeats: () => repeats().is,
