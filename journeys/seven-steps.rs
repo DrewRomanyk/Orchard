@@ -2316,13 +2316,12 @@ fn a_review_with_findings_or_of_an_older_commit_is_the_owners() {
 
     // What is small does not take the review from the Lead, who reads it before any yes. Then there is a
     // newer commit.
-    let small = r#""review": "clear", "findings": [{"weight": "small", "text": "Six is early.", "evidence": "Read it.", "place": {"file": "quiet.txt", "line": 1}}]"#;
+    let small = r#""review": "clear", "findings": [{"weight": "small", "text": "Six is early.", "evidence": "Read it.", "place": {"file": "quiet-test.txt", "line": 1}}]"#;
     assert!(CLEAR.contains("\"review\": \"clear\""));
     place.script("review", &CLEAR.replace("\"review\": \"clear\"", small));
     let clear = review();
     assert_eq!(shown("Review")["offer"], json!({ "with": "lead" }));
-    let read =
-        "Review: clear\nFinding 1, small, `quiet.txt`, line 1: Six is early.\nEvidence: Read it.";
+    let read = "Review: clear\nFinding 1, small, `quiet-test.txt`, line 1: Six is early.\nEvidence: Read it.";
     assert_eq!(reads_it(&place, &lead, &clear), read);
     let third = again("From 21 to 6 nothing rings.");
     assert_ne!(shown("Implement")["commit"], second["commit"]);
