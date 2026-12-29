@@ -1219,16 +1219,13 @@ fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
     behaves(&shop.place, &json!({ "proves": "no" }));
 
     // The yes counts for the one that waits, and at once.
-    let asks = |shop: &Workshop| {
-        shop.log(&task)
-            .matches("You can accept that once for its account")
-            .count()
-    };
+    let asks =
+        "SELECT text FROM log_lines WHERE text LIKE '%You can accept that once for its account%'";
     shop.host.stop();
-    let before = asks(&shop);
+    let before = shop.place.rows(asks).len();
     shop.host = Orchard::start_as(&shop.place, ONE_TRY);
     let began = Instant::now();
-    while asks(&shop) == before {
+    while shop.place.rows(asks).len() == before {
         assert!(began.elapsed().as_secs() < 40, "it never tried again");
         std::thread::sleep(Duration::from_millis(50));
     }
