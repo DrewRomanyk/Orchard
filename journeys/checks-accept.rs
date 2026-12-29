@@ -16,9 +16,9 @@ use orchard_core::{
     touched::Touched,
 };
 use orchard_store::{
-    Accepts, Asked, Asking, ByItself, CheckLook, CheckOn, CheckState, Choice, Decide, Finished,
-    Handed, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, Order, PhaseSummary, Receiver,
-    ResultView, Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, Settings,
+    Accepts, Asked, Asking, ByItself, CheckLook, CheckOn, CheckState, Choice, Decide, Ending,
+    Finished, Handed, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, Order, PhaseSummary,
+    Receiver, ResultView, Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, Settings,
     StartsByItself, Store, ToAccept, Undoes, Verdict, Wording,
 };
 use sqlx::{ConnectOptions, Result, sqlite::SqliteConnectOptions};
@@ -706,39 +706,51 @@ async fn once_the_owner_stepped_in_the_next_result_is_theirs() -> Result<()> {
     Ok(())
 }
 
-/// Opening an earlier step again undoes the ones after it, also one whose result nobody decided yet.
+/// Opening an earlier step again undoes the ones after it, also one whose result nobody decided yet
+/// or that had none.
 #[tokio::test]
 async fn once_the_owner_opened_an_earlier_step_again_the_later_one_is_theirs_too() -> Result<()> {
-    let trial = Trial::open().await?;
-    let (task, built) = trial.built(DESIGN, true).await?;
-    trial.check(CheckState::Pass).await?;
-    assert!(trial.look(&trial.one().await?, &nothing()).await?);
-    let (name, handed) = trial.starts().await?;
-    assert_eq!(name, "Verify");
-    trial.hands_in(&handed, &task, &[], None).await?;
-    let verify = &handed.worker.phase;
-    let (save, _) = (trial.store().latest_save("home", verify).await?).unwrap();
-    let undoes = Undoes {
-        publication: 1,
-        saves: &[(verify.clone(), save)],
-        ..Undoes::default()
-    };
-    let opened = (trial.store()).reopen(tap(), &built, undoes, "This is wrong");
-    done(opened.await?);
-
-    for (at, base) in [(BUILD, "base"), (VERIFY, "another")] {
-        let handed = done(trial.0.start_on(&task, at, base).await?);
-        trial.store().lease(&handed.worker, order().policy).await?;
-        let next = trial.hands_in(&handed, "another", &[], None).await?;
+    for has_result in [true, false] {
+        let trial = Trial::open().await?;
+        let (task, built) = trial.built(DESIGN, true).await?;
         trial.check(CheckState::Pass).await?;
-        if at == BUILD {
-            // Verify began already, so this yes starts nothing after it any more.
-            assert_eq!(trial.found().await?, []);
-            trial.stays_open(&next).await?;
+        assert!(trial.look(&trial.one().await?, &nothing()).await?);
+        let (name, handed) = trial.starts().await?;
+        assert_eq!(name, "Verify");
+        if has_result {
+            trial.hands_in(&handed, &task, &[], None).await?;
         } else {
-            trial.owner_has(&next, &nothing(), STEPPED_IN).await?;
+            let ended = (trial.store()).end_run(&handed.worker, Ending::Failed, "", None);
+            assert!(ended.await?);
+            trial.store().confirm_stopped(&handed.worker).await?;
         }
-        trial.decide(&next, ACCEPT).await?;
+        let verify = &handed.worker.phase;
+        let save = trial.store().latest_save("home", verify).await?;
+        let saves: Vec<_> = (save.into_iter())
+            .map(|(number, _)| (verify.clone(), number))
+            .collect();
+        let undoes = Undoes {
+            publication: 1,
+            saves: &saves,
+            ..Undoes::default()
+        };
+        let opened = (trial.store()).reopen(tap(), &built, undoes, "This is wrong");
+        done(opened.await?);
+
+        for (at, base) in [(BUILD, "base"), (VERIFY, "another")] {
+            let handed = done(trial.0.start_on(&task, at, base).await?);
+            trial.store().lease(&handed.worker, order().policy).await?;
+            let next = trial.hands_in(&handed, "another", &[], None).await?;
+            trial.check(CheckState::Pass).await?;
+            if at == BUILD {
+                // Verify began already, so this yes starts nothing after it any more.
+                assert_eq!(trial.found().await?, []);
+                trial.stays_open(&next).await?;
+            } else {
+                trial.owner_has(&next, &nothing(), STEPPED_IN).await?;
+            }
+            trial.decide(&next, ACCEPT).await?;
+        }
     }
     Ok(())
 }
@@ -856,7 +868,10 @@ async fn the_owner_ends_it_with_whatever_ends_the_yes() -> Result<()> {
             Ends::Accept => trial.decide(&result, ACCEPT).await?,
             Ends::NewDesign => {
                 let again = (1, 1);
-                (trial.0.approve_again(&task, again, &[result.clone()], None)).await?;
+                (trial
+                    .0
+                    .approve_again(&task, again, std::slice::from_ref(&result), None))
+                .await?;
             }
             // For the later steps only, and without the checks.
             Ends::AnotherYes => {
