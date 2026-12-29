@@ -1,22 +1,25 @@
 // Gives a plugin the clock of a test, see runner_clock.py. Loaded before the plugin with --import.
 //
 // Its file has a byte for each millisecond that passed, so several programs can move it on at once. A pause of the plugin
-// takes as long as ever, and moves it on if they count. A limit only waits for it, and has a file in `due` until it counted.
+// takes as long as ever, and moves it on if it is long enough to count. A limit only waits for it, and has a file in `due`
+// until it counted.
 import { appendFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { Socket } from "node:net";
 import { join } from "node:path";
 import pauses from "node:timers/promises";
 
-const { PLAYED_CLOCK: folder, PLAYED_FROM: from, PLAYED_PAUSES: counts } = process.env;
+const { PLAYED_CLOCK: folder, PLAYED_FROM: from, PLAYED_PAUSES: shortest } = process.env;
 const file = join(folder, "now"), passed = () => statSync(file).size, began = passed();
 Date.now = () => Number(from) + passed();
 performance.now = () => passed() - began;
 
+// As Node takes them: what is no time or too long is over at once.
+const inNode = (time) => (time >= 1 && time <= 2 ** 31 - 1 ? Math.ceil(time) : 1);
 const pause = pauses.setTimeout;
 pauses.setTimeout = async (time, ...more) => {
   const said = await pause(time, ...more);
-  if (counts) appendFileSync(file, Buffer.alloc(Math.ceil(time)));
+  if (inNode(time) >= Number(shortest)) appendFileSync(file, Buffer.alloc(inNode(time)));
   return said;
 };
 syncBuiltinESMExports();
@@ -32,7 +35,7 @@ Socket.prototype.destroy = function (...why) {
 let count = 0;
 const limits = new Map();
 function limit(act, time) {
-  const at = passed() + Math.ceil(time), due = join(folder, "due", `${at}-${process.pid}-${++count}`);
+  const at = passed() + time, due = join(folder, "due", `${at}-${process.pid}-${++count}`);
   writeFileSync(due, "");
   const timer = setInterval(() => {
     if (passed() < at) return;
@@ -52,18 +55,23 @@ function limit(act, time) {
   return timer;
 }
 function over(timer) {
+  if (!limits.has(timer)) return;
   rmSync(limits.get(timer), { force: true });
   limits.delete(timer);
 }
 const { setTimeout: usual, clearTimeout: clear } = globalThis;
 // Node's fetch looks after its connections with this too, which is no limit of the plugin.
 const isOfNode = () => new Error().stack.includes("node:internal/deps/");
-globalThis.setTimeout = (...asked) => (isOfNode() ? usual(...asked) : limit(...asked));
+globalThis.setTimeout = (act, time, ...more) => (
+  isOfNode() ? usual(act, time, ...more) : limit(() => act(...more), inNode(time)));
 globalThis.clearTimeout = (timer) => {
   clear(timer);
-  if (limits.has(timer)) over(timer);
+  over(timer);
 };
+const { timeout } = AbortSignal;
 AbortSignal.timeout = (time) => {
+  // Refuses the times that Node refuses.
+  timeout.call(AbortSignal, time);
   const late = new AbortController();
   limit(() => late.abort(new DOMException("It took too long.", "TimeoutError")), time).unref();
   return late.signal;

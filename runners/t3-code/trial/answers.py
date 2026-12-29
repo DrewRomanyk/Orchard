@@ -397,16 +397,24 @@ class Answers(unittest.TestCase):
     def test_threads_that_never_close_are_told(self):
         self.helpers(self.t3.begin()["projectId"], 2)
         self.t3.instead["t3_thread_organize"] = lambda *_: {}
-        self.t3.clock.without_pauses()
+        self.t3.clock.without_short_pauses()
         began, told = self.t3.clock.now(), self.t3.ask("stop")
         self.assertEqual((told["left"], told["because"]), ("unknown", "other"))
         self.assertIn("do not end", told["why"])
         self.assertLess(self.t3.clock.now() - began, 4)
 
+    def test_an_agent_that_t3_code_never_ends_is_told(self):
+        self.t3.begin()
+        self.t3.instead["t3_thread_organize"] = lambda wanted, _: self.t3.thread(wanted["threadId"]).update(archived=True) or {}
+        began, told = self.t3.clock.now(), self.t3.ask("stop")
+        self.assertEqual((told["left"], told["because"]), ("unknown", "other"), told["why"])
+        self.assertIn("still ending the agent", told["why"])
+        self.assertLess(self.t3.clock.now() - began, 4)
+
     def test_an_agent_that_starts_helpers_for_ever_is_told(self):
         project = self.t3.begin()["projectId"]
         self.t3.instead["t3_thread_list"] = lambda _, usual: (self.helpers(project, 1), self.t3.passes(0.5), usual())[2]
-        self.t3.clock.without_pauses()
+        self.t3.clock.without_short_pauses()
         began, told = self.t3.clock.now(), self.t3.ask("stop")
         self.assertEqual((told["left"], told["because"]), ("unknown", "other"), told["why"])
         self.assertIn("takes too long", told["why"])
@@ -415,7 +423,7 @@ class Answers(unittest.TestCase):
     def test_one_question_that_hangs_is_no_answer(self):
         self.t3.begin()
         self.t3.instead["t3_thread_list"] = lambda _, usual: (self.t3.passes(7), usual())[1]
-        self.t3.clock.without_pauses()
+        self.t3.clock.without_short_pauses()
         began, told = self.t3.clock.now(), self.t3.ask("stop")
         self.assertEqual((told["left"], told["because"]), ("unknown", "unreachable"), told["why"])
         self.assertLess(self.t3.clock.now() - began, 6)
@@ -596,7 +604,7 @@ class Answers(unittest.TestCase):
             began, told = self.t3.clock.now(), self.t3.look("449")
             return self.t3.clock.now() - began, told
 
-        self.t3.clock.without_pauses()
+        self.t3.clock.without_short_pauses()
         # Nothing goes wrong here, so no wait after a fault is a part of it.
         usual, _ = look(lambda _, usual: usual())
         for name, answer in {
