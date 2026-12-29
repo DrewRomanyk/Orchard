@@ -2084,6 +2084,8 @@ export type InboxItem = {
    * is the first of them. Those that the Lead has are not counted while others wait for the owner.
    */
   questions?: number,
+  /** Of `approve_design`: the design changed after its review, and nobody reviewed it since. */
+  unreviewed?: boolean,
   /** Why somebody proposed the action, in the words of an agent or a kind. Show it as a quote. */
   why?: string,
   /** What the worker said or did last, while it is at work. */

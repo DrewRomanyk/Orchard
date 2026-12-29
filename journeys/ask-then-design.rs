@@ -237,16 +237,62 @@ fn a_review_finds_and_the_same_agent_repairs_or_says_why_not() {
     assert_eq!(about[0]["kind"], "approve_design");
     let detail = text(&about[0]["detail"]);
     assert!(detail.contains("nobody reviewed it"), "{detail}");
+    assert_eq!(about[0]["unreviewed"], true);
 
     // The owner can ask for it all the same.
     place.script("review-the-design", CLEAR);
     orchard.until(&id, REVIEWS, |step| step.get("handoffBlocked").is_none());
     orchard.resume(&id, REVIEWS);
     let task = orchard.until_status(&id, REVIEWS, "done");
+    // Whoever reads it again looks for themselves, and gets no words of whoever wrote it.
+    let log = orchard.log_text(phase(&task, REVIEWS));
+    assert!(log.contains("a moon says so"), "{log}");
+    assert!(!log.contains("The brief asks for no sound."), "{log}");
     let second = &task["designing"]["versions"][1]["review"];
     assert_eq!(second["word"], "clear");
     assert!(task["designing"].get("reviewAgain").is_none());
+    let inbox = orchard.get("/api/inbox");
+    let mut items = inbox["items"].as_array().unwrap().iter();
+    let about = items.find(|one| one["taskId"] == *id).unwrap();
+    assert_eq!(about["kind"], "approve_design");
+    assert!(about.get("unreviewed").is_none(), "{about:#}");
     orchard.tap(&format!("/api/tasks/{id}/approve"), &approval(&task));
+    orchard.stop();
+}
+
+/// The review before was about a design for another brief, so its findings ask nothing of this one.
+#[test]
+fn a_new_brief_leaves_the_review_of_the_design_before_behind() {
+    let (place, orchard, id) = begin(DESIGNS_AT_ONCE);
+    place.script("review-the-design", FINDS);
+    let (path, mut body) = accept(&orchard, &orchard.task(&id), true);
+    body["startsItself"]["phases"] = json!(seen_phases(&orchard.task(&id), &[DESIGNS, REVIEWS]));
+    orchard.tap(&path, &body);
+    orchard.until_status(&id, REVIEWS, "done");
+    let brief = json!({ "after": 2, "text": "Only the church rings.", "isDesign": false });
+    let task = orchard.tap(&format!("/api/tasks/{id}/design"), &brief);
+    let (path, body) = accept(&orchard, &task, false);
+    orchard.tap(&path, &body);
+    orchard.until(&id, DESIGNS, |step| {
+        step["status"] == "continue" && step.get("handoffBlocked").is_none()
+    });
+    place.script(
+        "draft-the-design",
+        r#"
+call take_messages {}
+call save_progress {"note": "Read the note", "handled": "$ids"}
+call get_brief {}
+call write_design {"after": 3, "text": "All but the church is quiet."}
+call finish_phase {"summary": "The church", "gaps": []}
+finish
+"#,
+    );
+    orchard.resume(&id, DESIGNS);
+    let task = orchard.until_status(&id, DESIGNS, "done");
+    let log = orchard.log_text(phase(&task, DESIGNS));
+    assert!(log.contains("Only the church rings."), "{log}");
+    assert!(!log.contains("Nobody sees that it is quiet."), "{log}");
+    assert!(task["designing"].get("reviewAgain").is_none());
     orchard.stop();
 }
 
