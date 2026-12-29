@@ -11,7 +11,7 @@ import type { Takes } from "../screens/Asks.tsx";
 import { chosenAccount, notReady, onClaudePlan, type Terms } from "../screens/facts.ts";
 import { COPYING } from "../screens/Folder.tsx";
 import { Limit } from "../screens/Limit.tsx";
-import { guess, UNNAMED } from "../screens/named.ts";
+import { guess, UNNAMED_INITIATIVE } from "../screens/named.ts";
 import { Through } from "../screens/Plugins.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, When } from "../ui/parts.tsx";
@@ -98,7 +98,7 @@ export function giveBack(host: ReturnType<typeof useHost>, key: string, { text, 
   if (!key.startsWith(NEW_INITIATIVE)) return host.setDraft(key, words);
   const { name, reachedWhen, wantedBy } = aim ?? {};
   host.setDraft(key, {
-    ...(name && ![guess(text, true), UNNAMED].includes(name) && { name }), ...(reachedWhen && { reachedWhen }), ...(wantedBy && { wantedBy }),
+    ...(name && ![guess(text, true), UNNAMED_INITIATIVE].includes(name) && { name }), ...(reachedWhen && { reachedWhen }), ...(wantedBy && { wantedBy }),
     ...(kept as object | undefined), goal: words,
   });
 }

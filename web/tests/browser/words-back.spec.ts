@@ -138,8 +138,11 @@ for (const again of [false, true]) test(`the name and the rest of an initiative 
   await expect(page.getByLabel("Reached when")).toHaveValue("A month without a call.");
   await name.fill("");
   await name.blur();
-  await lost("Quiet mornings", async () => {});
-  await expect(name).toHaveValue("Fewer bells");
+  // The second one names nothing, so Orchard called it "New initiative".
+  for (const words of ["Quiet mornings", "Yes, do it"]) {
+    await lost(words, async () => {});
+    await expect(name).toHaveValue("Fewer bells");
+  }
 });
 
 test("a word that is only a piece of another one is no word that stands there already", async ({ page, orchard }) => {
