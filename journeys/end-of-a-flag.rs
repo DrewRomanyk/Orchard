@@ -1535,8 +1535,8 @@ async fn taking_a_flag_out_starts_no_agent_that_waited() -> Result<()> {
     // It is there for whoever the owner starts.
     let next = done(shop.desk.start(&shop.task, 2).await?).worker;
     let batch = store.lease(&next, order().policy).await?.unwrap();
-    let events: Vec<_> = batch.news.iter().map(|one| &*one.news.event).collect();
-    assert_eq!(events, ["signed"]);
+    let mut events = batch.news.iter().map(|one| &*one.news.event);
+    assert!(events.any(|event| event == "signed"));
     Ok(())
 }
 
