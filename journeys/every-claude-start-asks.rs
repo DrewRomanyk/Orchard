@@ -258,7 +258,7 @@ case "$*" in
   auth*) exec cat "$here/who";;
   *--input-format*) exit 1;; # It is asked for its models.
 esac
-echo '{{"type":"system","subtype":"init","mcp_servers":[{{"name":"orchard","status":"connected"}}]}}'
+echo '{{"type":"system","subtype":"init","model":"claude-opus-5-6","mcp_servers":[{{"name":"orchard","status":"connected"}}]}}'
 sh '{agent}' claude
 if [ -e "$here/limit" ]; then
   echo "{{\"type\":\"rate_limit_event\",\"rate_limit_info\":{{\"status\":\"rejected\",\"resetsAt\":$(($(date +%s) + 3600))}}}}"
