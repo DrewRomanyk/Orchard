@@ -195,8 +195,8 @@ pub struct ToCreate {
     /// nothing goes without that. A right for a draft is only for results that came after it.
     pub is_new: bool,
     /// The owner keeps pushing or opening for a person here, or did when a draft of it could have opened.
-    /// Then nothing leaves by the right.
-    pub needs: Option<NeedsPerson>,
+    /// Then nothing leaves by the right, and this says why.
+    pub needs: Option<String>,
 }
 
 /// Why a right does not go on with what it began.
@@ -587,7 +587,7 @@ async fn due(tx: &mut SqliteConnection, space: &str, task: Option<&str>) -> Resu
             let there = wish(tx, space, task).await?;
             let there = there.filter(|one| one.state == WishState::Asks);
             if let Some(mut one) = may(row, there.as_ref())? {
-                one.needs = needs(tx, space, task).await?;
+                one.needs = needs(tx, space, task).await?.map(|needs| needs.says());
                 all.push(one);
             }
         }

@@ -10,15 +10,16 @@ mod outside;
 use desk::*;
 use orchard_core::{
     artifact::{Asker, Choice, Condition, Drafted, No, Of, Test, Value, Values, Who},
+    effective::Later,
     may_create::{Bound, Right},
     needs_person::Action,
 };
 use orchard_store::{
-    ActionEnd, ActionState, ActionWords, Allowed, Approve, ByRule, Decide, DraftRight, DraftYes,
-    FoundSending, LeadStarted, LinkView, LinkedSending, NeedsAt, NewAction, NewRule, NewSending,
-    NewWish, NotNow, OfKind, Old, Refusal, RulePlace, Running, SeenArchiving, SendingState, Stood,
-    Stops, Store, Tapped, There, ToActFor, ToCreate, Undoes, UpstreamView, Verdict, WishState,
-    WishView, Wished, Worker,
+    ActionEnd, ActionState, ActionWords, Allowed, Approve, ByRule, ComesLater, Decide, DraftRight,
+    DraftYes, FoundSending, LeadStarted, LinkView, LinkedSending, NeedsAt, NewAction, NewRule,
+    NewSending, NewWish, NotNow, OfKind, Old, Refusal, RulePlace, RulesFor, Running, SeenArchiving,
+    SendingState, Stood, Stops, Store, Tapped, There, ToActFor, ToCreate, Undoes, UpstreamView,
+    Verdict, WishState, WishView, Wished, Worker,
 };
 use sqlx::Result;
 
@@ -548,6 +549,7 @@ async fn the_right_does_nothing_with_what_is_there_already() -> Result<()> {
         proposal: None,
         again_of: None,
         names: &[],
+        tasks: &[],
         retry_of: None,
     };
     done(store.begin_action(tap(), new, 1).await?);
@@ -676,12 +678,33 @@ impl Office {
         Ok(ids.artifact)
     }
 
-    /// A look finds this commit at this address, and says whether it is a draft if anybody can.
+    /// A look finds this commit at this address, and says whether it is a draft if anybody can. It
+    /// knows nothing of before, so what Orchard remembers has to be enough.
     async fn reads(&self, id: &str, at: &str, commit: &str, draft: Option<bool>) -> Result<()> {
+        let again = draft.map(|_| 0);
+        self.reads_all(id, at, commit, (draft, draft, again)).await
+    }
+
+    /// The same with what GitHub keeps: whether it is a draft, whether it ever was one, and how often it
+    /// was made one again.
+    async fn reads_all(
+        &self,
+        id: &str,
+        at: &str,
+        commit: &str,
+        (draft, ever, again): (Option<bool>, Option<bool>, Option<u32>),
+    ) -> Result<()> {
         let mut look = outside::Letter::default().look();
         (look.link, look.reading.version) = (Some(at.into()), commit.into());
-        let draft = draft.map(|is| ("unfinished".to_owned(), Value::YesNo(is)));
-        look.reading.fields.extend(draft);
+        let says = [
+            ("unfinished", draft.map(Value::YesNo)),
+            ("ever_unfinished", ever.map(Value::YesNo)),
+            ("unfinished_again", again.map(|n| Value::Number(n.into()))),
+        ];
+        let says = says
+            .into_iter()
+            .filter_map(|(name, one)| Some((name.to_owned(), one?)));
+        look.reading.fields.extend(says);
         outside::see_as(&self.desk.store, ("home", id), 6000, &kind(), &look).await?;
         Ok(())
     }
@@ -754,12 +777,53 @@ impl Office {
         self.desk.store.begin_by_rule("home", wanted, 9).await
     }
 
+    /// A look at this time finds the commit that was sent, which was a draft at least once.
+    async fn sees(&self, id: &str, kind: &OfKind, link: &str, at: i64, draft: bool) -> Result<()> {
+        let mut look = outside::Letter::default().look();
+        (look.link, look.reading.version) = (Some(link.into()), "sent".into());
+        look.reading.fields.extend([
+            ("unfinished".to_owned(), Value::YesNo(draft)),
+            ("ever_unfinished".to_owned(), Value::YesNo(true)),
+            ("unfinished_again".to_owned(), Value::Number(0.0)),
+        ]);
+        outside::see_as(&self.desk.store, ("home", id), at, kind, &look).await?;
+        Ok(())
+    }
+
     /// The owner says yes to this commit after it was a draft.
     async fn says_yes(&self, id: &str, commit: &str) -> Result<Tapped<()>> {
+        let there = self.desk.store.artifact("home", id).await?.unwrap();
+        self.says_yes_to(id, commit, there.artifact.draft.again)
+            .await
+    }
+
+    /// The same with how often it was a draft again on screen.
+    async fn says_yes_to(&self, id: &str, commit: &str, again: i64) -> Result<Tapped<()>> {
+        self.says_yes_for(id, commit, again, &self.tasks_at(id).await?)
+            .await
+    }
+
+    /// Those whose rules act there.
+    async fn tasks_at(&self, id: &str) -> Result<Vec<String>> {
+        let there = self.desk.store.artifact("home", id).await?.unwrap();
+        let links = there.artifact.links.into_iter().filter(|one| one.confirmed);
+        Ok(links.map(|one| one.task).collect())
+    }
+
+    /// They read only what the rules of these tasks do.
+    async fn says_yes_for(
+        &self,
+        id: &str,
+        commit: &str,
+        again: i64,
+        tasks: &[String],
+    ) -> Result<Tapped<()>> {
         let yes = DraftYes {
             artifact: id,
             version: commit,
+            again,
             names: &["Print it".into()],
+            tasks,
             kind: &kind(),
         };
         self.desk.store.say_yes_after_draft(tap(), yes, 9).await
@@ -767,6 +831,20 @@ impl Office {
 
     /// The owner makes it ready with the commit on screen.
     async fn finishes(&self, id: &str) -> Result<Tapped<String>> {
+        self.finishes_as(id, &kind()).await
+    }
+
+    async fn finishes_as(&self, id: &str, kind: &OfKind) -> Result<Tapped<String>> {
+        self.finishes_for(id, kind, &self.tasks_at(id).await?).await
+    }
+
+    /// They read only what the rules of these tasks do.
+    async fn finishes_for(
+        &self,
+        id: &str,
+        kind: &OfKind,
+        tasks: &[String],
+    ) -> Result<Tapped<String>> {
         let there = self.desk.store.artifact("home", id).await?.unwrap();
         let none = Values::new();
         let new = NewAction {
@@ -778,12 +856,13 @@ impl Office {
             version: &there.artifact.version,
             reading: there.artifact.reading,
             shown: "files",
-            kind: &kind(),
+            kind,
             words: &words(),
             operation: &outside::request(),
             proposal: None,
             again_of: None,
             names: &["Print it".into()],
+            tasks,
             retry_of: None,
         };
         self.desk.store.begin_action(tap(), new, 9).await
@@ -1191,8 +1270,10 @@ const WITHOUT_DRAFTS: &str = "DROP TRIGGER drafts_marked_insert; DROP TRIGGER dr
     DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_new_design;
     DROP TRIGGER draft_yes_brought_back; DROP TRIGGER draft_yes_dropped;
     DROP TRIGGER draft_yes_of_other_version; DROP TRIGGER draft_yes_not_done;
-    DROP VIEW artifacts_of_tasks; DROP VIEW artifacts_sent_as_drafts; DROP VIEW drafts_sent;
+    DROP TRIGGER draft_yes_not_happened; DROP VIEW artifacts_of_tasks; DROP VIEW linked_or_sent;
+    DROP VIEW artifacts_sent_as_drafts; DROP VIEW drafts_sent;
     DROP TABLE draft_yeses; DROP TABLE drafts_known; ALTER TABLE artifacts DROP COLUMN was_draft;
+    ALTER TABLE artifacts DROP COLUMN drafted_again;
     PRAGMA user_version = 65;";
 
 /// Number 64 knew only the right of a project. What that began goes on, and an approval from then opens
@@ -1558,6 +1639,9 @@ async fn the_tap_that_ends_the_draft_is_the_yes_if_it_happened() -> Result<()> {
     let other = "UPDATE draft_yeses SET by='workflow' WHERE ended IS NULL";
     sqlx::query(other).execute(raw).await?;
     office.nothing_acts("no owner said that").await?;
+    let other = "UPDATE draft_yeses SET by='owner', version='another' WHERE ended IS NULL";
+    sqlx::query(other).execute(raw).await?;
+    office.nothing_acts("that was to another commit").await?;
     Ok(())
 }
 
@@ -1748,6 +1832,37 @@ async fn a_draft_whose_answer_got_lost_is_one() -> Result<()> {
     Ok(())
 }
 
+/// While the answer of a draft is lost, each new pull request there can be it, but none that Orchard knows.
+#[tokio::test]
+async fn what_the_owner_opened_is_not_the_lost_draft() -> Result<()> {
+    let (office, task, other) = with_a_rule().await?;
+    let store = &office.desk.store;
+    office.loses_the_answer(&task, 5).await?;
+    let usual = office.accepted("Usual").await?;
+    let new = NewSending {
+        commit: "usual".into(),
+        ..sending(&office.desk.result(&usual).await?.unwrap())
+    };
+    let sent = done(store.send(tap(), &usual, &new, (None, None)).await?);
+    let state = SendingState::Opened {
+        number: 8,
+        as_sent: true,
+        draft: false,
+        stood: Stood::Open,
+        merged_as: None,
+        by_us: true,
+    };
+    let there = There {
+        branch: Some(true),
+        request: Some(true),
+    };
+    store.sent("home", (&sent.id, 1), &state, there).await?;
+    let id = office.adds(&other, KIND, "8", EIGHT).await?;
+    office.reads(&id, EIGHT, "usual", Some(false)).await?;
+    assert_eq!(office.acts().await?, [other]);
+    Ok(())
+}
+
 /// The copy is from while the draft was on its way, and a yes from then is none to what is there now.
 #[tokio::test]
 async fn an_older_copy_knows_the_draft_and_no_yes() -> Result<()> {
@@ -1882,7 +1997,7 @@ async fn a_right_rests_where_pushing_or_opening_needs_a_person() -> Result<()> {
             .due(&free.task)
             .await?
             .expect("the owner has to hear it");
-        let says = of.needs.as_ref().expect("it needs a person").says();
+        let says = of.needs.clone().expect("it needs a person");
         assert!(
             says.contains("always needs a person in “Orchard”"),
             "{says}"
@@ -1907,6 +2022,126 @@ async fn a_right_rests_where_pushing_or_opening_needs_a_person() -> Result<()> {
         }
         let next = office.accepted("Next").await?;
         assert_eq!(office.due(&next).await?.expect("covered").needs, None);
+    }
+    Ok(())
+}
+
+const EIGHT: &str = "https://github.com/tide/timer/pull/8";
+
+/// A rule really tries, which writes an action down if it may.
+async fn no_rule_begins(
+    office: &Office,
+    task: &str,
+    id: &str,
+    why: Drafted,
+    when: &str,
+) -> Result<()> {
+    let begun = office.begins(task, id).await?;
+    let no = Allowed::No(NotNow::Rule(No::Draft(why)));
+    assert_eq!(begun, no, "{when}");
+    Ok(())
+}
+
+/// Another project of this owner, with a task and the same rule.
+async fn another_project(office: &mut Office) -> Result<String> {
+    let elsewhere = new_project(&office.desk.store).await?;
+    let own = std::mem::replace(&mut office.desk.project, elsewhere.clone());
+    let other = office.desk.ready("There").await?;
+    office.desk.project = own;
+    office.lets_print(&elsewhere).await?;
+    Ok(other)
+}
+
+/// What GitHub says of one that was a draft, was made ready, and never became one again.
+const WAS_ONE: (Option<bool>, Option<bool>, Option<u32>) = (Some(false), Some(true), Some(0));
+
+/// GitHub knows by itself what something was. So nothing acts there whatever Orchard missed: an answer that
+/// got lost and a commit that somebody replaced, a project that is deleted, or a look that came too late.
+#[tokio::test]
+async fn what_orchard_missed_is_in_the_history_of_the_place() -> Result<()> {
+    let unapproved = Drafted::Unapproved;
+    // The answer got lost, and nobody finds our commit in what is there now.
+    let (office, task, other) = with_a_rule().await?;
+    let store = &office.desk.store;
+    office.loses_the_answer(&task, 5).await?;
+    let was = store.task("home", &task).await?.unwrap().sending.unwrap();
+    let there = There {
+        branch: Some(true),
+        request: Some(false),
+    };
+    let says = "Pull request #7 at tide/timer is from this branch, but without this commit.";
+    assert!(store.looked("home", &was, there, says).await?);
+    let id = office.adds(&other, KIND, "7", ADDRESS).await?;
+    office.reads_all(&id, ADDRESS, "theirs", WAS_ONE).await?;
+    no_rule_begins(&office, &other, &id, unapproved, "our commit was replaced").await?;
+    // It is no trap either: the owner can say yes to it.
+    done(office.says_yes(&id, "theirs").await?);
+    assert_eq!(office.acts().await?, [&*other]);
+
+    // The same, and its project is gone.
+    let (mut office, task, _) = with_a_rule().await?;
+    let other = another_project(&mut office).await?;
+    let store = &office.desk.store;
+    office.loses_the_answer(&task, 5).await?;
+    let was = store.task("home", &task).await?.unwrap().sending.unwrap();
+    let left = store.leave_sending(tap(), &task, (&was.id, was.tries), Some(&was));
+    done(left.await?);
+    office.deletes(&office.desk.project).await?;
+    let id = office.adds(&other, KIND, "7", ADDRESS).await?;
+    office.reads_all(&id, ADDRESS, "theirs", WAS_ONE).await?;
+    no_rule_begins(&office, &other, &id, unapproved, "its project is deleted").await?;
+
+    // Orchard opened a usual one, and its own look with `gh` saw a draft before any kind read it.
+    let office = Office::open(Who::ByItself).await?;
+    office.lets_print(&office.desk.project).await?;
+    let store = &office.desk.store;
+    let task = office.accepted("A").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    let new = sending(&of.result);
+    let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+    let sent = sent.await?.expect("it goes").id;
+    assert_eq!(store.may_push("home", (&sent, 1)).await?, Ok(()));
+    assert_eq!(store.may_ask("home", (&sent, 1)).await?, Ok(()));
+    for draft in [false, true, false] {
+        office.stands(&sent, Stood::Open, (true, draft)).await?;
+    }
+    let id = office.adds(&task, KIND, "7", ADDRESS).await?;
+    office
+        .reads_all(&id, ADDRESS, "sent", (Some(false), Some(true), Some(1)))
+        .await?;
+    no_rule_begins(
+        &office,
+        &task,
+        &id,
+        unapproved,
+        "gh said that it is a draft",
+    )
+    .await
+}
+
+/// Data from before says nothing of a draft that somebody else opened, not even once its project is deleted.
+#[tokio::test]
+async fn a_draft_that_was_read_before_the_upgrade_was_one() -> Result<()> {
+    for deleted in [false, true] {
+        let (mut office, task, other) = with_a_rule().await?;
+        let elsewhere = another_project(&mut office).await?;
+        let id = office.adds(&task, KIND, "8", EIGHT).await?;
+        office.reads(&id, EIGHT, "theirs", Some(true)).await?;
+        sqlx::raw_sql(WITHOUT_DRAFTS)
+            .execute(&office.desk.raw)
+            .await?;
+        office.desk.restart().await?;
+        let has_it = match deleted {
+            true => elsewhere,
+            false => other,
+        };
+        if deleted {
+            office.deletes(&office.desk.project).await?;
+        }
+        let id = office.adds(&has_it, KIND, "8", EIGHT).await?;
+        office.reads_all(&id, EIGHT, "theirs", WAS_ONE).await?;
+        let why = Drafted::Unapproved;
+        no_rule_begins(&office, &has_it, &id, why, "it was a draft before").await?;
     }
     Ok(())
 }
@@ -1985,6 +2220,118 @@ async fn moving_a_task_out_opens_nothing_that_waited() -> Result<()> {
     Ok(())
 }
 
+/// Between two looks somebody can make it a draft and end that again. The number says it.
+#[tokio::test]
+async fn a_draft_again_that_nobody_saw_ends_the_yes() -> Result<()> {
+    let (office, task, _) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    let times = |again| (Some(false), Some(true), Some(again));
+    // The tap that ended the draft was the yes.
+    office
+        .reads_all(&id, ADDRESS, "sent", (Some(true), Some(true), Some(0)))
+        .await?;
+    let ends = done(office.finishes(&id).await?);
+    office.ends(&ends, ActionState::Did).await?;
+    office.reads_all(&id, ADDRESS, "sent", times(0)).await?;
+    assert_eq!(office.acts().await?, [&*task]);
+    office.reads_all(&id, ADDRESS, "sent", times(1)).await?;
+    let why = Drafted::Unapproved;
+    no_rule_begins(&office, &task, &id, why, "a draft again after the tap").await?;
+
+    // The other yes counts for the number that was on screen.
+    let outdated = Tapped::Refused(Refusal::Outdated);
+    assert_eq!(office.says_yes_to(&id, "sent", 0).await?, outdated);
+    done(office.says_yes_to(&id, "sent", 1).await?);
+    assert_eq!(office.acts().await?, [&*task]);
+    office.reads_all(&id, ADDRESS, "sent", times(3)).await?;
+    no_rule_begins(&office, &task, &id, why, "twice more").await?;
+    done(office.says_yes(&id, "sent").await?);
+    let begun = office.begins(&task, &id).await?;
+    assert!(matches!(begun, Allowed::Now { .. }), "{begun:?}");
+
+    // Before the first look after the tap, too.
+    let (office, task, _) = with_a_rule().await?;
+    let (_, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(true)).await?;
+    let ends = done(office.finishes(&id).await?);
+    office.ends(&ends, ActionState::Did).await?;
+    office
+        .reads_all(&id, ADDRESS, "sent", (Some(true), Some(true), Some(1)))
+        .await?;
+    office.nothing_acts("it is a draft again").await?;
+    office.reads_all(&id, ADDRESS, "sent", times(1)).await?;
+    no_rule_begins(&office, &task, &id, why, "somebody else ended that draft").await
+}
+
+/// The program of a kind can be wrong, and GitHub can keep something back. A usual pull request goes on as
+/// always as long as all of it is said, and stops with whatever is missing or cannot be.
+#[tokio::test]
+async fn a_usual_pull_request_acts_only_while_its_history_is_whole() -> Result<()> {
+    let (office, _, other) = with_a_rule().await?;
+    let id = office.adds(&other, KIND, "8", EIGHT).await?;
+    let never = (Some(false), Some(false), Some(0));
+    for commit in ["theirs", "theirs", "theirs-2"] {
+        office.reads_all(&id, EIGHT, commit, never).await?;
+        assert_eq!(office.acts().await?, [&*other], "nobody has to say yes");
+    }
+    let (no, yes) = (Some(false), Some(true));
+    for (says, what) in [
+        ((None, no, Some(0)), "not whether it is one"),
+        ((no, None, Some(0)), "not whether it ever was one"),
+        ((no, no, None), "not how often again"),
+        ((no, no, Some(1)), "again without ever"),
+    ] {
+        office.reads_all(&id, EIGHT, "theirs-2", says).await?;
+        no_rule_begins(&office, &other, &id, Drafted::Unknown, what).await?;
+    }
+
+    // It was made a draft again twice, and the owner said yes after that. Then it is said to be fewer.
+    let id = office.adds(&other, KIND, "9", ADDRESS).await?;
+    office
+        .reads_all(&id, ADDRESS, "theirs", (no, yes, Some(2)))
+        .await?;
+    done(office.says_yes(&id, "theirs").await?);
+    assert_eq!(office.acts().await?, [&*other]);
+    for fewer in [1, 0] {
+        office
+            .reads_all(&id, ADDRESS, "theirs", (no, yes, Some(fewer)))
+            .await?;
+        no_rule_begins(&office, &other, &id, Drafted::Unknown, "fewer than before").await?;
+        assert_ne!(office.says_yes(&id, "theirs").await?, Tapped::Done(()));
+    }
+    office
+        .reads_all(&id, ADDRESS, "theirs", (no, yes, Some(2)))
+        .await?;
+    assert_eq!(office.acts().await?, [other]);
+    Ok(())
+}
+
+/// A kind that knows no drafts cannot say that a pull request is none. Elsewhere its rules act as always.
+#[tokio::test]
+async fn a_kind_without_drafts_acts_at_no_pull_request() -> Result<()> {
+    let (office, task, other) = with_a_rule().await?;
+    let store = &office.desk.store;
+    office.loses_the_answer(&task, 5).await?;
+    let id = office.adds(&other, OTHER_KIND, "seven", ADDRESS).await?;
+    let plain = outside::letters("files");
+    for (at, acts) in [
+        (ADDRESS, false),
+        ("https://git.cafe.example/tide/timer/pull/12", false),
+        ("https://mail.cafe.example/letters/7", true),
+    ] {
+        let mut look = outside::Letter::default().look();
+        (look.link, look.reading.version) = (Some(at.into()), "theirs".into());
+        outside::see_as(store, ("home", &id), 6000, &plain, &look).await?;
+        let here = store.rules_here("home", &id, &plain, 9).await?;
+        assert_eq!(here.len(), 1, "{at}");
+        let (choice, now) = (&here[0].rule.choice, here[0].standing);
+        let may = choice.allows(Asker::Orchard, &Values::new(), &here[0].fields, now, None);
+        let no = No::Draft(Drafted::Untold);
+        assert_eq!(may.err(), (!acts).then_some(no), "{at}");
+    }
+    Ok(())
+}
+
 /// The right that came with a design rests there too. Nothing opens, no repair goes onto the draft, and what
 /// was handed in meanwhile stays with the owner, whichever way that ends.
 #[tokio::test]
@@ -2041,7 +2388,7 @@ async fn a_draft_rests_where_pushing_or_opening_needs_a_person() -> Result<()> {
         office.hands_in(open, "two").await?;
         for (task, files, onto) in [(chosen, "one", None), (open, "two", Some(7))] {
             let of = office.due(task).await?.expect("the task has to say it");
-            let says = of.needs.as_ref().expect("it needs a person").says();
+            let says = of.needs.clone().expect("it needs a person");
             assert!(says.contains("“Careful”"), "{how}: {says}");
             let new = a_draft(&of.result, files, onto);
             let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
@@ -2069,7 +2416,10 @@ async fn a_draft_rests_where_pushing_or_opening_needs_a_person() -> Result<()> {
             assert_eq!(office.due(task).await?, None, "{how}");
         }
         let of = office.due(missed).await?.expect("the task has to say it");
-        assert!(of.needs.is_some(), "{how}: nobody let it go");
+        // That setting is over, so its name would lead nowhere.
+        let says = of.needs.as_ref().expect("nobody let it go");
+        assert!(!says.contains("“Careful”"), "{how}: {says}");
+        assert!(says.contains("stays with you"), "{how}: {says}");
         let new = a_draft(&of.result, "one", None);
         let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
         assert_eq!(sent.await?, None, "{how}");
@@ -2080,6 +2430,265 @@ async fn a_draft_rests_where_pushing_or_opening_needs_a_person() -> Result<()> {
         office.hands_in(missed, "two").await?;
         let of = office.due(missed).await?.expect("it is due");
         assert_eq!(of.needs, None, "{how}");
+    }
+    Ok(())
+}
+
+/// What the owner reads before their yes has the rights of the Lead and of the worker in it, because those
+/// begin with that yes as well. Those that ended are not there.
+#[tokio::test]
+async fn the_yes_names_what_agents_may_do_from_then_on() -> Result<()> {
+    for (who, asker) in [(Who::Lead, Asker::Lead), (Who::Worker, Asker::Worker)] {
+        let office = Office::open(Who::Owner).await?;
+        let store = &office.desk.store;
+        let choice = Choice {
+            who,
+            conditions: vec![],
+            input: Default::default(),
+            every_hours: None,
+            ready: None,
+            again: None,
+        };
+        for action in [PRINT, "finish"] {
+            let new = NewRule {
+                kind: KIND,
+                action,
+                place: RulePlace::Project,
+                choice: Some(&choice),
+                says: "Without asking",
+                digest: "files",
+                was: 0,
+            };
+            done(store.set_rule(tap(), &office.desk.project, new, 1).await?);
+        }
+        let task = office.drafts("A").await?;
+        let (first, id) = office.has_a_draft(&task).await?;
+        office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+
+        let at = RulesFor::Task(&task, Some(&id));
+        let kind = kind();
+        let named = async |whose: &[Who]| -> Result<Vec<_>> {
+            let all = store.without_asking("home", at, (KIND, &kind), whose);
+            let all = all.await?.into_iter();
+            Ok(all
+                .map(|(rule, _)| (rule.action, rule.choice.who))
+                .collect())
+        };
+        let everybody = [Who::ByItself, Who::Lead, Who::Worker];
+        let names = named(&everybody).await?;
+        assert_eq!(
+            names,
+            [(PRINT.to_owned(), who)],
+            "and not what ends a draft"
+        );
+        assert_eq!(named(&[Who::ByItself]).await?, []);
+        done(office.says_yes(&id, "sent").await?);
+        let mut counts = Vec::new();
+        for here in store.rules_here("home", &id, &kind, 9).await? {
+            let choice = &here.rule.choice;
+            let may = choice.allows(asker, &Values::new(), &here.fields, here.standing, None);
+            counts.extend(may.ok().map(|_| (here.rule.action, choice.who)));
+        }
+        assert_eq!(counts, names, "what counts now, and what the owner read");
+
+        // The task is done, and so are the rights of its agents.
+        office.accepts(&task, &first).await?;
+        assert_eq!(named(&everybody).await?, []);
+    }
+    Ok(())
+}
+
+/// An old rule for the action that ends a draft does nothing, also where none is and none was.
+#[tokio::test]
+async fn no_rule_does_what_ends_a_draft() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let store = &office.desk.store;
+    let choice = Choice {
+        who: Who::ByItself,
+        conditions: vec![],
+        input: Default::default(),
+        every_hours: None,
+        ready: None,
+        again: None,
+    };
+    let new = NewRule {
+        kind: KIND,
+        action: "finish",
+        place: RulePlace::Project,
+        choice: Some(&choice),
+        says: "By itself",
+        digest: "files",
+        was: 0,
+    };
+    done(store.set_rule(tap(), &office.desk.project, new, 1).await?);
+    let task = office.desk.ready("A").await?;
+    let id = office.adds(&task, KIND, "8", EIGHT).await?;
+    office.reads(&id, EIGHT, "theirs", Some(false)).await?;
+    let look = sqlx::query_scalar("SELECT kept FROM artifacts WHERE id=?").bind(&id);
+    let words = words();
+    let wanted = ByRule {
+        look: look.fetch_one(&office.desk.raw).await?,
+        what: ToActFor {
+            artifact: &id,
+            action: "finish",
+            task: &task,
+            draft: None,
+        },
+        kind: &kind(),
+        operation: "one",
+        words: &|given, _| Ok((given.clone(), words.clone())),
+    };
+    let begun = store.begin_by_rule("home", wanted, 9).await?;
+    assert_eq!(begun, Allowed::No(NotNow::Rule(No::OnlyOwner)));
+    Ok(())
+}
+
+/// The kind only asks for the end of a draft, and what came of it is known later.
+fn asks_to_finish() -> OfKind {
+    let mut kind = kind();
+    let finish = kind.acts.get_mut("finish").expect("it can end a draft");
+    finish.later = Some(ComesLater {
+        later: Later {
+            part: None,
+            also: vec![],
+            happened: vec![Condition {
+                of: Of::Field("unfinished".into()),
+                test: Test::Is(Value::YesNo(false)),
+            }],
+            instead: vec![],
+            failed: vec![],
+            minutes: 1,
+            flaky: vec![],
+            real: vec![],
+        },
+        holds: false,
+    });
+    kind
+}
+
+#[tokio::test]
+async fn a_request_to_end_the_draft_that_came_to_nothing_is_no_yes() -> Result<()> {
+    let (office, task, _) = with_a_rule().await?;
+    let store = &office.desk.store;
+    let (_, id) = office.has_a_draft(&task).await?;
+    let kind = asks_to_finish();
+    let looks = async |at, draft| office.sees(&id, &kind, ADDRESS, at, draft).await;
+    looks(6000, true).await?;
+    let ends = done(office.finishes_as(&id, &kind).await?);
+    office.ends(&ends, ActionState::Asked).await?;
+    // Its time is over, and it still is a draft.
+    looks(7000, true).await?;
+    looks(3_700_000, true).await?;
+    done(store.settle_action(tap(), &ends, false, 9_000_000).await?);
+    // Somebody else ends it now.
+    looks(9_100_000, false).await?;
+    office
+        .nothing_acts("what the owner asked for did not happen")
+        .await
+}
+
+/// Two kinds know the same pull request, each for a task of its own.
+#[tokio::test]
+async fn opening_the_work_again_ends_the_yes_under_every_kind() -> Result<()> {
+    let (office, task, other) = with_a_rule().await?;
+    let mine = office.adds(&task, KIND, "8", EIGHT).await?;
+    let twin = office.adds(&other, OTHER_KIND, "eight", EIGHT).await?;
+    let first = office.hands_in(&task, "one").await?;
+    for id in [&mine, &twin] {
+        office.reads_all(id, EIGHT, "theirs", WAS_ONE).await?;
+        done(office.says_yes(id, "theirs").await?);
+    }
+    assert_eq!(office.acts().await?.len(), 2);
+    office.send_back(&first, "one").await?;
+    office.nothing_acts("the work is open again").await
+}
+
+/// The tap is for the commit on screen, so Orchard adds none while it is at work. What was on its way before
+/// it refuses the tap.
+#[tokio::test]
+async fn a_repair_and_the_tap_that_ends_the_draft_wait_for_each_other() -> Result<()> {
+    for how in ["renamed", "only asks for it", "under another kind"] {
+        let (office, task, other) = with_a_rule().await?;
+        let (first, mine) = office.has_a_draft(&task).await?;
+        let store = &office.desk.store;
+        let later = how == "only asks for it";
+        let kind = if later { asks_to_finish() } else { kind() };
+        let (id, link) = match how {
+            "under another kind" => {
+                let twin = office.adds(&other, OTHER_KIND, "seven", ADDRESS).await?;
+                (twin, ADDRESS)
+            }
+            _ => (mine, RENAMED),
+        };
+        office.sees(&id, &kind, link, 6000, true).await?;
+        office.send_back(&first, "one").await?;
+        let ends = done(office.finishes_as(&id, &kind).await?);
+        if later {
+            office.ends(&ends, ActionState::Asked).await?;
+        }
+        let second = office.hands_in(&task, "two").await?;
+        let of = office.due(&task).await?.expect("the repair is due");
+        let new = NewSending {
+            commit: "sent-2".into(),
+            ..a_draft(&second, "two", Some(7))
+        };
+        let sends = async || store.send_by_rule("home", &of, &new, (None, HOW), 5).await;
+        assert_eq!(sends().await?, None, "{how}");
+        if later {
+            // Its time is over, and nobody knows what comes of it.
+            office.sees(&id, &kind, link, 7000, true).await?;
+            office.sees(&id, &kind, link, 3_700_000, true).await?;
+            assert_eq!(sends().await?, None);
+            done(store.settle_action(tap(), &ends, false, 9).await?);
+        } else {
+            office.ends(&ends, ActionState::Refused).await?;
+        }
+        let sent = sends().await?.expect("the tap came to nothing");
+        let refused = office.finishes_as(&id, &kind).await?;
+        assert_eq!(refused, Tapped::Refused(Refusal::Outdated));
+
+        // It stopped before it left, so the tap counts again. Then nothing goes on beside that.
+        let half = SendingState::Half {
+            why: "No answer.".into(),
+            seen: String::new(),
+        };
+        let nothing = There {
+            branch: Some(false),
+            request: Some(false),
+        };
+        let shown = (&*sent.id, 1);
+        store.sent("home", shown, &half, nothing).await?;
+        let ends = done(office.finishes_as(&id, &kind).await?);
+        let goes_on = async || store.send_on_by_rule("home", &task, shown).await;
+        assert_eq!(goes_on().await?, None, "{how}");
+        office.ends(&ends, ActionState::Refused).await?;
+        assert!(goes_on().await?.is_some(), "{how}");
+    }
+    Ok(())
+}
+
+/// Orchard links what it sent in the moment between what the owner read and their yes.
+#[tokio::test]
+async fn a_yes_names_the_rules_of_every_task_that_has_it_by_then() -> Result<()> {
+    let (office, task, other) = with_a_rule().await?;
+    office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    let sent = office.is_open(&of, "one").await?;
+    // The owner was faster than Orchard and added it for another task.
+    let id = office.adds(&other, KIND, "7", ADDRESS).await?;
+    for draft in [true, false] {
+        office.reads(&id, ADDRESS, "sent", Some(draft)).await?;
+        let read = [other.clone()];
+        if draft {
+            office.is_linked(&sent).await?;
+            let ends = office.finishes_for(&id, &kind(), &read).await?;
+            assert_eq!(ends, Tapped::Refused(Refusal::Outdated));
+        } else {
+            let yes = office.says_yes_for(&id, "sent", 0, &read).await?;
+            assert_eq!(yes, Tapped::Refused(Refusal::Outdated));
+            done(office.says_yes(&id, "sent").await?);
+            assert_eq!(office.acts().await?.len(), 2);
+        }
     }
     Ok(())
 }

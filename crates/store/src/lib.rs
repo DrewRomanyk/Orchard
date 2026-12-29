@@ -630,6 +630,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1))",
         ),
         ("results", "draft_kept_by", "INTEGER"),
+        ("artifacts", "drafted_again", "INTEGER NOT NULL DEFAULT 0"),
         ("sendings", "merge", "INTEGER"),
         (
             "artifact_actions",

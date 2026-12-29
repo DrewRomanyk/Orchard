@@ -975,7 +975,7 @@ impl Orchard {
             return Ok(());
         }
         if let Some(needs) = &one.needs {
-            return self.ask_owner(one, &needs.says()).await;
+            return self.ask_owner(one, needs).await;
         }
         let ready = self.ready_to_send(&one.task, Of::Accepted).await?;
         let becomes = ready.shown.sends.becomes.as_ref();
@@ -1009,7 +1009,7 @@ impl Orchard {
         }
         // Nobody accepted this yet, so it is no question, and the task says why nothing opens.
         if let Some(needs) = &one.needs {
-            return self.ask_owner(one, &needs.says()).await;
+            return self.ask_owner(one, needs).await;
         }
         let project = self.project_view(&one.project).await?;
         let Ok((how, _)) = self.how_now(&project).await else {

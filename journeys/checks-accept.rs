@@ -16,10 +16,10 @@ use orchard_core::{
     touched::Touched,
 };
 use orchard_store::{
-    Accepts, Approve, Asked, Asking, ByItself, CheckLook, CheckOn, CheckState, Choice, Decide,
-    Finished, Handed, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, Order, ResultView,
-    Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, StartsByItself, Store, ToAccept,
-    Verdict, Wording,
+    Accepts, Asked, Asking, ByItself, CheckLook, CheckOn, CheckState, Choice, Decide, Finished,
+    Handed, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, Order, ResultView, Running,
+    Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, StartsByItself, Store, ToAccept, Verdict,
+    Wording,
 };
 use sqlx::{ConnectOptions, Result, sqlite::SqliteConnectOptions};
 
@@ -149,7 +149,7 @@ impl Trial {
         let handed = (self.store()).start_approved("home", &one.phase, base, order, Some("drew"));
         let handed = handed.await?.expect("it may start");
         self.store().runs_for(&handed.worker, "drew").await?;
-        self.store().lease(&handed.worker, order().policy).await?;
+        self.store().lease(&handed.worker, order.policy).await?;
         Ok((name, handed))
     }
 
@@ -838,10 +838,9 @@ async fn a_review_of_a_pull_request_is_only_the_owners() -> Result<()> {
 async fn data_from_before_keeps_its_decisions_and_gives_no_check_a_right() -> Result<()> {
     let trial = Trial::open().await?;
     let (accepted, old) = trial.built(DESIGN, false).await?;
-    trial.check(CheckState::Pass).await?;
-    trial.decide(&old, ACCEPT).await?;
     let (_, waits) = trial.built(DESIGN, false).await?;
     trial.check(CheckState::Pass).await?;
+    trial.decide(&old, ACCEPT).await?;
     let kept = "SELECT json_array(space,result,role,permission,setting,generation,reason,checks,
         reviews,turn) FROM result_decisions ORDER BY result";
     let was: Vec<String> = sqlx::query_scalar(kept).fetch_all(&trial.0.raw).await?;

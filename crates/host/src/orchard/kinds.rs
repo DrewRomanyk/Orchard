@@ -241,14 +241,16 @@ impl Known {
             true => &nothing,
             false => &there.fields,
         };
-        let draft = self.kind.draft.as_ref();
-        Drafted::of(draft, fields, there.was_draft, there.draft_yes)
+        Drafted::of(self.kind.draft.as_ref(), fields, there.draft)
     }
 
     /// The owner's yes to what is there is still to come, and that one names what acts. So no yes before
-    /// it has to, such as one to a link.
+    /// it has to, such as one to a link. Where its kind is silent about drafts, nothing acts at all.
     pub fn names_later(&self, there: &ArtifactView) -> bool {
-        !there.draft_yes && (there.was_draft || self.drafted(there) == Drafted::Still)
+        match self.drafted(there) {
+            Drafted::Still | Drafted::Unapproved | Drafted::Untold => true,
+            Drafted::No | Drafted::Unknown => there.draft.was && !there.draft.yes,
+        }
     }
 
     /// It ends a draft, so only the owner's own tap does it: from then on their rules act there.
