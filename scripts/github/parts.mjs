@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { CHANCE } from "../chance-issues.mjs";
 import { verdict } from "../chance.mjs";
 import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
+import { say as sayKept, take } from "../failed-pages.mjs";
 import { outside } from "../lane.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
 import { ORIGINS } from "../trunk.mjs";
@@ -186,6 +187,16 @@ async function plan() {
 async function run(part) {
   mkdirSync(TOLD, { recursive: true });
   process.exitCode = await check("--verbose", "--part", sayPart(readPart(part)), "--tell", path(TOLD, `${part.replaceAll(/\W/g, "-")}.json`));
+  const kept = keepFailed();
+  if (kept) await quietly(() => console.log(kept));
+}
+/** For the step that makes a file of the run from it, also if what failed passed in the tries. Whatever goes wrong here changes nothing of the result. */
+function keepFailed() {
+  try {
+    return sayKept(take(path(root, "web/test-results"), path(temporary, "failed"), { isPublic: true }), "the files of this run whose names begin with \"failed-\"");
+  } catch (error) {
+    return `What failed page tests left could not be kept: ${error.message}`;
+  }
 }
 
 /** All that `pnpm built` makes. A part with a real Host builds none of it, and serves both. */

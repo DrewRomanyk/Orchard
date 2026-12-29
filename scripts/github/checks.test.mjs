@@ -3,7 +3,7 @@
 // What GitHub starts on the owner's computer, with stand-ins for GitHub, mise and systemctl. The lane is the real one, in a home of its own.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
@@ -588,7 +588,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     write("check", check);
     write("summary", "");
     mkdirSync(join(root, "temp"));
-    const given = { ...env, SHA: git("rev-parse", "HEAD"), CI: "true", GH_TOKEN: "secret", GITHUB_SHA: "x", GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", GITHUB_RUN_ID: "7",
+    const given = { ...env, SHA: git("rev-parse", "HEAD"), CI: "true", GH_TOKEN: "secret", GITHUB_SHA: "x", GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "2",
       GITHUB_EVENT_PATH: join(root, "event.json"), GITHUB_STEP_SUMMARY: join(root, "summary"), RUNNER_TEMP: join(root, "temp") };
     const step = async (what, until) => {
       const child = spawn(process.execPath, ["scripts/github/checks.mjs", what], { cwd: repo, env: given, stdio: ["ignore", "pipe", "inherit"] });
@@ -607,7 +607,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     // It says the result once, and otherwise only reads the issues.
     const [status, ...others] = read("said").split("== the end\n").slice(0, -1);
     assert.deepEqual(others.map(one => one.split("\n").slice(0, 2)), [["api", "repos/{owner}/{repo}/issues?labels=chance&state=all&per_page=100"]]);
-    return { first, second, status, summary: read("summary"), left: read("home/left") };
+    return { first, second, status, summary: read("summary"), left: read("home/left"), kept: existsSync(join(root, "failed-pages")) ? readdirSync(join(root, "failed-pages")) : [] };
   });
 
   test("a check that passed says so at the commit", async () => {
@@ -623,6 +623,18 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     assert.match(summary, /failed: one::breaks/);
     // The runner takes no order from a test.
     assert.match(second.said, /^::stop-commands::(\S+)\n[\s\S]*\n::error::x\n[\s\S]*\n::\1::\n$/);
+  });
+  test("a check says where the pictures of failed page tests are, and ends the same without them", async () => {
+    const leaves = mode => `mkdir -p web/test-results/Browser-test-host/a; cd web/test-results/Browser-test-host/a; echo x > trace.zip; chmod ${mode} trace.zip`;
+    // Also one that failed and then passed in all tries.
+    for (const [lines, code] of [[[BAD], 1], [[GOOD], 0]]) {
+      const its = await job(`cat <<'END'\n${quick(lines)}\nEND\n${leaves(644)}; exit ${code}`), without = await job(`cat <<'END'\n${quick(lines)}\nEND\n${leaves(0)}; exit ${code}`);
+      assert.equal(its.kept.length, 1);
+      assert.match(its.kept[0], /^\d{4}-\d\d-\d\d-[0-9a-f]{7}-7-2$/);
+      assert.match(its.summary, new RegExp(`for 7 days: the folder \\S+/failed-pages/${its.kept[0]} on the computer that ran this`));
+      assert.match(without.summary, /^What failed page tests left could not be kept: EACCES/m);
+      for (const one of [its, without]) assert.deepEqual([one.second.code, /state=\w+/.exec(one.status)[0]], [code, code ? "state=failure" : "state=success"]);
+    }
   });
   test("a check that a newer one of its branch replaced has no result, also if it says that it passed", async () => {
     const { second, status } = await job(`cat <<'END'\n${quick([GOOD])}\nEND\necho '{"own":"another","commit":"${"2".repeat(40)}"}' > "$(ls $HOME/.cache/orchard/lane/branch-*.json)"; sleep 30`);

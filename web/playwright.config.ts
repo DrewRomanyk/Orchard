@@ -11,6 +11,9 @@ const chrome = [
 // PLAYWRIGHT_BROWSERS_PATH=0 pnpm exec playwright install chromium
 if (!chrome) process.env.PLAYWRIGHT_BROWSERS_PATH ??= "0";
 
+/** Of a test that failed. scripts/failed-pages.mjs keeps it. */
+export const recording = { screenshot: "only-on-failure", trace: { mode: "retain-on-failure", sources: false } } as const;
+
 export default defineConfig({
   testDir: "tests/browser",
   outputDir: "test-results",
@@ -19,7 +22,7 @@ export default defineConfig({
   timeout: 20_000,
   expect: { timeout: 4_000 },
   reporter: "list",
-  use: { ...(chrome ? { channel: "chrome" } : {}), locale: "en-GB", trace: "off", reuseContext: true },
+  use: { ...(chrome ? { channel: "chrome" } : {}), locale: "en-GB", ...recording, reuseContext: true },
   projects: [
     { name: "desktop", use: { viewport: { width: 1280, height: 800 } } },
     { name: "phone", use: { viewport: { width: 360, height: 740 }, hasTouch: true }, testIgnore: "notices.spec.ts", // They look the same there.
