@@ -8,9 +8,10 @@ import { LeadSign, leadTitle } from "../frame/Glyph.tsx";
 import { PanelLink, useLeadOpen } from "../frame/SidePanel.tsx";
 import type { LeadIs } from "../frame/state.ts";
 import { useWish, useWritten } from "../talk/Composer.tsx";
+import { useChosen } from "../talk/Ways.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert, LeadFace } from "../text/Text.tsx";
-import { arrive, staysThere } from "../ui/focus.ts";
+import { arriveToWrite } from "../ui/focus.ts";
 import { Missing, Title, Wait, WaitPage } from "../ui/parts.tsx";
 import { go, href, NEW, openPanel, promptAt, usePlace } from "../ui/route.ts";
 import { focusOn, useDraft, useHost, useRead } from "../ui/use.ts";
@@ -64,6 +65,9 @@ function WithDraft({ number, where, projects }: { number: number; where: Where; 
   const sent = useBegunIn(key) !== undefined || open !== undefined;
   // It was here when the owner came, and its page stays with what they write.
   const stays = draft !== undefined && (!gone || words !== undefined || sent);
+  const [, choose] = useChosen(key);
+  const nothingLeft = !stays && words === undefined && (draft !== undefined || said.refusal !== undefined);
+  useEffect(() => { if (nothingLeft) choose(undefined); }, [nothingLeft, choose]);
   if (stays) return <PromptPage><Ask where={where} projects={projects} draft={{ draft, gone }} /></PromptPage>;
   if (draft?.givenTo !== undefined) return <GivenDraft draft={draft} />;
   if (said.refusal) return (
@@ -97,7 +101,7 @@ function Ask({ where, projects, draft: has }: { where: Where; projects: Project[
   const elsewhere = under !== undefined && under !== here && (under === NEW || projects.some(({ id }) => id === under));
   useEffect(() => { if (elsewhere) goTo(under!); }, [elsewhere, under]);
   // Also if they were at another project, and began a new one in the menu.
-  useEffect(() => { if (!staysThere()) arrive(document.getElementById(WISH)); }, [here === NEW]);
+  useEffect(() => arriveToWrite(WISH), [here === NEW]);
   // The way to a new task leads back here for as long as it is not sent.
   const [, keepIn] = useDraft<string>(WISH_IN);
   const writes = number === undefined && wish.text !== "";

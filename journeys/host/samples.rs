@@ -32,6 +32,7 @@ pub fn run() -> Run {
         set_aside: None,
         kept: None,
         closing: None,
+        interrupted: None,
         models: None,
     }
 }
@@ -62,6 +63,10 @@ pub fn ended(ending: Ending) -> Run {
         detail: Some(s("Usage limit reached until 23:08")),
         kept: Some(s("/Users/drew/Orchard/kept/p-1")),
         closing: Some(true),
+        interrupted: Some(Interrupted {
+            goes_on: false,
+            why: Some(s("You stopped it.")),
+        }),
         models: Some(vec![Model {
             name: s("gpt-6.3-astra"),
             answered: false,
@@ -69,6 +74,8 @@ pub fn ended(ending: Ending) -> Run {
         set_aside: Some(SetAside {
             reference: s("refs/orchard/aside/p/1"),
             files: 2,
+            goes_along: None,
+            taken_by: Some(2),
         }),
         ..run()
     }
@@ -1355,6 +1362,13 @@ pub fn limit_choice(step: Option<LimitStep>, holds: bool) -> LimitChoice {
     }
 }
 
+pub fn keeps_rest(can: bool) -> KeepsRest {
+    KeepsRest {
+        percent: can.then_some(20),
+        locked: (!can).then(|| s("Its plugin does not tell Orchard what is left.")),
+    }
+}
+
 pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: bool) -> Account {
     Account {
         id: s("codex"),
@@ -1368,9 +1382,10 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         starts,
         at_limit: (available || starts == Starts::Balanced)
             .then(|| limit_choice(available.then_some(LimitStep::Backup), available)),
+        keeps: (available || starts == Starts::Balanced).then(|| keeps_rest(available)),
         cannot: Cannot {
             steer: s("It takes no words while it works."),
-            interrupt: s("Orchard cannot do this yet."),
+            interrupt: (!available).then(|| s("Orchard cannot let this tool go on yet.")),
         },
         why: (!available).then(|| s("Usage limit reached until 09:30.")),
         limit: (!available).then(|| UsageLimit {
@@ -1494,6 +1509,14 @@ pub fn refused(what: FolderKind) -> Refused {
         what,
         folder: s("/Users/drew/unfinished"),
         why: s("bundle.json is missing. Give the folder that holds it."),
+    }
+}
+
+pub fn workflow_use() -> WorkflowUse {
+    WorkflowUse {
+        workflow: "engineering/build-a-change".into(),
+        tasks: 3,
+        earlier: 1,
     }
 }
 
@@ -1826,7 +1849,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "WriteInThread",
             json!({"requestId": "1", "text": "And the import?", "accountId": "codex", "signedIn": "m1", "asks": asks(),
-            "generation": 2, "working": false, "newest": 4}),
+            "generation": 2, "working": false, "newest": 4, "interrupt": true}),
         ),
         (
             "SeeThread",
@@ -1879,6 +1902,10 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "number": 2, "holds": true,
             "then": {"step": "backup", "accountId": "acc-2", "asks": {"model": "big"},
                 "signedIn": "somebody-1", "theirs": "somebody-2"}}),
+        ),
+        (
+            "SetKeeps",
+            json!({"requestId": "1", "percent": 20, "was": 10}),
         ),
         (
             "NewProject",
@@ -2171,7 +2198,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Note",
             json!({"requestId": "1", "text": "n", "publication": 1, "generation": 1,
-            "working": true, "outdates": "r"}),
+            "working": true, "outdates": "r", "interrupt": true}),
         ),
         (
             "ChangeWords",
@@ -2203,7 +2230,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "thread": {"threadId": "h1", "newest": 2}, "initiative": "i-1", "draft": 7,
             "newInitiative": {"name": "n", "goal": "g", "reachedWhen": "r", "wantedBy": "2027-01-30"},
             "about": {"kind": "result", "taskId": "t-1", "id": "r-1", "says": "Result of Build: Alarms"},
-            "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1}),
+            "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1, "interrupt": true}),
         ),
         (
             "RefreshLead",
