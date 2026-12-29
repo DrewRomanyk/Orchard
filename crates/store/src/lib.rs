@@ -222,7 +222,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 72; // logs-before-a-step
+pub const VERSION: i64 = 73; // logs-before-a-step
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -569,6 +569,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude'))",
         ),
         ("accounts", "choice", "INTEGER NOT NULL DEFAULT 0"),
+        (
+            "accounts",
+            "keeps",
+            "INTEGER CHECK (keeps BETWEEN 1 AND 99)",
+        ),
         (
             "plugin_accounts",
             "holds",

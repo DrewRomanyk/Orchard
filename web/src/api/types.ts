@@ -143,10 +143,12 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/accounts/:id/budget SetBudget → Account
  * POST   /api/accounts/:id/starts SetStarts → Account   Only one that is paid by use
  * POST   /api/accounts/:id/at-limit SetAtLimit → Account   What follows once a run on a task ended at its limit
+ * POST   /api/accounts/:id/keeps SetKeeps → Account   How much of its limit you keep. Below it nothing new starts by itself
  * POST   /api/accounts/:id/ask   AskTool → ToolAnswer  Asks the tool now. Takes up to half a minute.
  * GET    /api/packs                        Pack[]      Also those of bundles
  * GET    /api/packs/:pack/skills/:skill   SkillText
  * GET    /api/bundles                      Bundles     Also packs that were refused
+ * GET    /api/workflow-uses                WorkflowUse[]  How many tasks that are not over use each workflow
  * GET    /api/plugins                      Plugins     Programs that start agents, and what they offer now
  * POST   /api/plugins/:id/agree AgreeToPlugin → Plugin   Orchard may run its program with what it gets
  * POST   /api/plugins/:id/accounts ConfirmAccount → Plugin   Orchard may use that account, on a tap only
