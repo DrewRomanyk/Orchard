@@ -1133,7 +1133,7 @@ async fn what_was_accepted_without_its_last_steps_stays_so_once_nobody_works_on_
     let has = async || -> Result<Vec<Option<String>>> {
         // The page of a change that is out has none, so this asks what a merge counts for.
         let sql = "SELECT (SELECT r.result FROM task_results r WHERE r.line=l.id)
-            FROM lines l WHERE l.task=? ORDER BY l.number";
+            FROM lines l WHERE l.task=? ORDER BY l.id";
         sqlx::query_scalar(sql)
             .bind(&task)
             .fetch_all(&desk.raw)
@@ -1145,11 +1145,11 @@ async fn what_was_accepted_without_its_last_steps_stays_so_once_nobody_works_on_
         told(&desk, &task).await?,
         ["1 data merged", "3 page", "2 watch out"]
     );
-    let both = [Some(results[0].clone()), None, Some(results[1].clone())];
+    let both = [Some(results[0].clone()), Some(results[1].clone()), None];
     assert_eq!(has().await?, both);
     // Only what is merged is left in the design, and that needs no yes again.
     approved(&desk, &task, &[("data", "nothing")]).await?;
-    assert_eq!(has().await?, [both[0].clone(), both[2].clone(), None]);
+    assert_eq!(has().await?, both);
     let left = "SELECT id FROM left_out_now WHERE line=?1||'-2'";
     let left: String = sqlx::query_scalar(left)
         .bind(&task)
