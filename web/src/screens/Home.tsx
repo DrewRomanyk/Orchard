@@ -20,15 +20,17 @@ import { useShown } from "../ui/shown.ts";
 import { focusOn, useAnswered, useChange, useDraft, useRead } from "../ui/use.ts";
 import { count, every, priorityWord, short } from "../ui/words.ts";
 import { cn } from "cn";
+import { ticketOf } from "../ui/chips.ts";
 import { checksChanged, onlyPassed, useAccept } from "./Accept.tsx";
 import { useAnswerInRow } from "./AnswerInRow.tsx";
 import { approved, BRANCHES_CHANGED, designChanged, olderOf, steeredChanged } from "./facts.ts";
+import { ArtifactChip } from "./Chip.tsx";
 import { COVERS, Long, Now, OnItsWay, saysOf, useList } from "./InShort.tsx";
 import { KindsWait } from "./Kinds.tsx";
 import { PausedThere } from "./Pause.tsx";
 import { Holding } from "./Plugins.tsx";
 import { Bars, Level } from "./Priority.tsx";
-import { acceptable, against, checksInShort, inRow, isCut, ownPriority, plainList, reasoned, suggested, ticketOf, TITLES } from "./quick.ts";
+import { acceptable, against, checksInShort, inRow, isCut, ownPriority, plainList, reasoned, suggested, TITLES } from "./quick.ts";
 import { type Chosen, chosenIn } from "./suggested.ts";
 import { FoundAt } from "./ReviewText.tsx";
 import { checksFor } from "./Shown.tsx";
@@ -208,22 +210,22 @@ const ROW = "oneline relative grid items-center gap-x-3 border-t border-border h
 /** The whole row is the link, so this is no second one. A phone has no room for it. */
 const OPENS = <span aria-hidden="true" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "hidden border-border @xl:inline-flex")}>Open<ChevronRight /></span>;
 
-/** The name that the team has for a task, in its own tracker. */
-const Ticket = ({ name }: { name: string | undefined }) => name !== undefined && <><span className="font-normal whitespace-nowrap text-muted-foreground"><Inert text={name} /></span> </>;
+/** The name that the team has for a task, in its own tracker. It lies above the link that covers the row, and is one of its own. */
+const Ticket = ({ of, task }: { of: ArtifactSummary | undefined; task: string | undefined }) => of && <><ArtifactChip of={of} near={task} brief className="relative z-1" /> </>;
 
 /** All of a row opens what it is about, except for its own buttons. */
-function Row({ id, one, said, tasks, ticket, open, decides }: { id: string; one: Waiting; said: string | undefined; tasks: TaskSummary[] | undefined; ticket: string | undefined; open: () => void; decides: Decides }) {
+function Row({ id, one, said, tasks, ticket, open, decides }: { id: string; one: Waiting; said: string | undefined; tasks: TaskSummary[] | undefined; ticket: ArtifactSummary | undefined; open: () => void; decides: Decides }) {
   const { line, to, item, project, list: waits } = one;
   const { kind, state, title, about } = saysOf(one, tasks);
   const panel = parse(to).query.get("panel");
   const task = tasks?.find(({ id }) => id === item?.taskId);
-  const words = <><span className="sr-only">{kind}: </span><Ticket name={ticket} />{title}</>;
+  const words = <><span className="sr-only">{kind}: </span>{title}</>;
   const draw = (about: ReactNode, quick?: ReactNode) => (
     // The question that a button asks makes the row higher. The rest of a double tap then meets the link, and would open it.
     <tr role="row" onClickCapture={(tap) => { if (tap.detail > 1) { tap.preventDefault(); tap.stopPropagation(); } }} className={cn(ROW, "grid-cols-[minmax(0,1fr)_auto_auto] gap-y-0.5 py-2.75 first:border-t-0 @xl:px-3.5 @4xl:min-h-17 @4xl:gap-y-0 @4xl:px-4 @4xl:py-2 @4xl:first:border-t", WITHIN)}>
       <td role="cell" className="p-0"><Sign state={said === undefined ? state : "done"}><span aria-hidden="true">{said === undefined ? kind : "Decided"}</span></Sign></td>
       <td role="cell" className="col-span-full row-start-2 p-0 @xl:col-span-1 @4xl:row-start-auto">
-        <p>{task && <><TaskName of={task} /> </>}{panel === null ? <a id={id} href={to} onClick={open} className={COVERS}>{words}</a> : <PanelLink id={id} panel={panel} onClick={open} className={COVERS}>{words}</PanelLink>}</p>
+        <p>{task && <><TaskName of={task} /> </>}<Ticket of={ticket} task={item?.taskId} />{panel === null ? <a id={id} href={to} onClick={open} className={COVERS}>{words}</a> : <PanelLink id={id} panel={panel} onClick={open} className={COVERS}>{words}</PanelLink>}</p>
         <div className="text-sm text-muted-foreground">{said === undefined ? about : <p role="status" className="font-semibold text-foreground"><Inert text={said} /></p>}</div>
       </td>
       {/* The link of the row covers it, and then nobody could point at a name that is cut. So it lies above, and gives a tap on to the link. */}
@@ -380,7 +382,7 @@ function AtWork({ work: { inbox, tasks, states }, artifacts }: { work: Work; art
   );
 }
 
-function Running({ item, task, title, agent, ticket }: { item: InboxItem; task: TaskSummary | undefined; title: string; agent: string | undefined; ticket: string | undefined }) {
+function Running({ item, task, title, agent, ticket }: { item: InboxItem; task: TaskSummary | undefined; title: string; agent: string | undefined; ticket: ArtifactSummary | undefined }) {
   const lead = item.section === "waiting";
   const phase = useRead(lead ? undefined : paths.read.task(item.taskId)).value?.phaseDetails.find(({ id }) => id === item.phaseId);
   const account = useRead(lead ? undefined : paths.read.accounts).value?.find((one) => one.id === (phase?.run?.accountId ?? agent));
@@ -390,11 +392,11 @@ function Running({ item, task, title, agent, ticket }: { item: InboxItem; task: 
   );
 }
 
-function AtWorkRow({ to, task, ticket, title, now, who, since }: { to: string; task: TaskSummary | undefined; ticket: string | undefined; title: string; now: ReactNode; who?: ReactNode; since: string }) {
+function AtWorkRow({ to, task, ticket, title, now, who, since }: { to: string; task: TaskSummary | undefined; ticket: ArtifactSummary | undefined; title: string; now: ReactNode; who?: ReactNode; since: string }) {
   return (
     <tr role="row" className={cn(ROW, RUNS)}>
       <td role="cell" className="flex p-0"><Glyph state="working" /></td>
-      <td role="cell" className="p-0">{task && <><TaskName of={task} /> </>}<a href={to} className={COVERS}><Ticket name={ticket} /><Inert text={title} /></a></td>
+      <td role="cell" className="p-0">{task && <><TaskName of={task} /> </>}<Ticket of={ticket} task={task?.id} /><a href={to} className={COVERS}><Inert text={title} /></a></td>
       <td role="cell" className="col-start-2 row-start-2 p-0 text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><p className="line-clamp-1 wrap-anywhere">{now}</p></td>
       <td role="cell" className="hidden min-w-0 truncate p-0 text-sm text-muted-foreground @4xl:block">{who}</td>
       <td role="cell" className="col-start-3 row-start-1 p-0 text-right text-sm whitespace-nowrap text-muted-foreground @xl:col-start-auto @xl:row-start-auto"><Long since={since} /></td>

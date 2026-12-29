@@ -4295,6 +4295,8 @@ export type SeeThread = {
   requestId: string,
   /** The last message that was on screen. What came after it stays unread. */
   newest: number,
+  /** `Thread.back` on screen. The end of any other snooze stays unseen. */
+  back?: string,
 };
 
 /** A check of the project as it was on screen. One that did not run yet waits, with attempt 0. */
