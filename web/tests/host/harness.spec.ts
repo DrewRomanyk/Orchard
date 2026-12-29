@@ -80,9 +80,11 @@ test("news arrives through the proxy as it happens, also after the stream broke"
   await other.getByRole("button", { name: "Send", exact: true }).click();
   const nav = await sidebar(page);
   const row = nav.getByRole("link", { name: /^Why is it slow\?/ });
-  await expect(row).toBeVisible({ timeout: 5_000 });
+  // Threads at work are folded there, so the row itself comes only once the agent has finished, however long that takes.
+  await expect(nav.getByRole("button", { name: /^Working/ }).or(row).first()).toBeVisible({ timeout: 5_000 });
   await expect(other.getByRole("log").getByText("The cache is missing.")).toBeVisible();
   await expect(other.getByRole("log").getByText(/^Working/)).toHaveCount(0);
+  await expect(row).toBeVisible({ timeout: 5_000 });
 
   const again = page.waitForRequest((request) => request.url().endsWith("/api/events"));
   // The other page loses its stream too, and until it is back it sends nothing.
