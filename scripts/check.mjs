@@ -34,7 +34,7 @@ import { heldBy, judge as judgeFailures, keyOf, LIMITS, MOST_TRIED, touches, TRI
 import { brief, firstWrong } from "./first-wrong.mjs";
 import { ALSO_ON_A_MAC, buildOf, hasTest, markedPrograms, needsAMac, taggedRuns, unmarked } from "./on-a-mac.mjs";
 import { nearest, touched } from "./nearest.mjs";
-import { EVERY_TIME, GUARDS_OF_PAGE, guardsOf, hostTestsThatSay, needsTheService, SLOW, testsOfHost } from "./quick.mjs";
+import { EVERY_TIME, GUARDS_OF_PAGE, guardsOf, guardsOfPage, hostTestsThatSay, needsTheService, SLOW, testsOfHost } from "./quick.mjs";
 import { byHow, changedPageTests, changedRustTests, eachChanged, repeatsOfJoining, testsOfPages, worth } from "./repeat.mjs";
 import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, MACS_PART, needsNoTest, reaches, reachesAll, reachesProgram, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
@@ -101,6 +101,8 @@ const strict = AREAS.filter(one => why[one].length > 0 || asked.includes(one));
 /** All of it with the browser tests, divided over several computers. */
 const isDividedWhole = flags.browser && !flags.quick && Boolean(flags.plan || part);
 const guarded = toGuard(why, asked), hasNoLimit = guarded.length > 0 || Boolean(part);
+/** Only a check without a limit of time plays all page tests that guard something. The plan has to choose the same steps as its parts. */
+const hasAllOfPage = hasNoLimit || Boolean(flags.plan);
 const long = !flags.quick && (withMac || need.killed || need.rust.length === packages.length);
 if (isBranch) {
   const { unknown } = need;
@@ -356,8 +358,8 @@ if (need.web) step("Web", [process.execPath, "web/scripts/check.mjs"]);
 else leftOut.push("Web");
 
 const specs = need.browser.filter(name => name !== "host" && name !== "panel");
-/** The runs of those that only guard what this touches. */
-const forGuards = new Set();
+/** The runs of those that only guard what this touches, by what a step of theirs is called. */
+const forGuards = new Map();
 /** Those against a real Host that expect what this change took away. */
 function hostTestsByWords() {
   const folder = "web/tests/host", texts = readdirSync(join(cwd, folder)).filter(name => name.endsWith(".spec.ts")).map(name => [`${folder}/${name}`, readFileSync(join(cwd, folder, name), "utf8")]);
@@ -367,20 +369,24 @@ function hostTestsByWords() {
 function quickBrowser() {
   const own = [...new Set([...files.filter(file => /^web\/tests\/browser\/.*\.spec\.ts$/.test(file) && now(file)), ...testsOfPages(cwd, files)])].map(file => file.slice("web/".length));
   const isWholePage = EVERY_SPEC.every(name => need.browser.includes(name));
-  const guards = [...(isWholePage ? GUARDS_OF_PAGE : []), ...(need.browser.includes("artifacts") ? ["artifacts"] : [])].map(name => `tests/browser/${name}.spec.ts`);
-  const others = [...new Set(guards)].filter(file => !own.includes(file));
+  const all = isWholePage ? guardsOfPage(cwd) : [], guards = [...new Set([...(hasAllOfPage ? all : all.filter(name => GUARDS_OF_PAGE.includes(name))), ...(need.browser.includes("artifacts") ? ["artifacts"] : [])])], fileOf = name => `tests/browser/${name}.spec.ts`;
+  const others = guards.map(fileOf).filter(file => !own.includes(file)), onPhone = guarded.includes("rights") ? others.filter(file => GUARDS_OF_PAGE.map(fileOf).includes(file)) : [];
   const host = files.some(file => /^web\/(tests\/host\/.*(?<!\.spec)|playwright(\.host)?\.config)\.ts$/.test(file)) ? [""] : [...new Set([...testsOfHost(files), ...hostTestsOfAreas(guarded), ...hostTestsByWords()])].filter(now).map(file => ` ${file.slice("web/".length)}`);
-  const left = EVERY_SPEC.filter(name => !["host", "panel"].includes(name) && ![...own, ...others].includes(`tests/browser/${name}.spec.ts`));
-  leftOut.push(`Page tests in ${left.length} files: ${left.join(", ")}`);
-  const isOnPhone = guarded.includes("rights");
-  if (others.length > 0 && !isOnPhone) leftOut.push(`On the screen of a phone: ${others.map(file => /(\w[\w-]*)\.spec/.exec(file)[1]).join(", ")}`);
+  const left = EVERY_SPEC.filter(name => !["host", "panel"].includes(name) && ![...own, ...others].includes(fileOf(name))), elsewhere = left.filter(name => all.includes(name));
+  if (elsewhere.length > 0) leftOut.push(`Page tests that guard something, in ${elsewhere.length} files that GitHub's check of a pull request plays: ${elsewhere.join(", ")}`);
+  leftOut.push(`Page tests in ${left.length - elsewhere.length} files: ${left.filter(name => !elsewhere.includes(name)).join(", ")}`);
+  const notOnPhone = others.filter(file => !onPhone.includes(file));
+  if (notOnPhone.length > 0) leftOut.push(`On the screen of a phone: ${notOnPhone.map(file => /(\w[\w-]*)\.spec/.exec(file)[1]).join(", ")}`);
   if (host[0] !== "") leftOut.push(`Tests against a real Host${host.length > 0 ? " except those that ran" : ""}`);
   if (!need.browser.includes("panel")) leftOut.push("The tests of a panel's closed frame");
-  const guarding = `pnpm --dir web test:browser ${others.join(" ")}${isOnPhone ? "" : " --project=desktop"}`;
-  forGuards.add(guarding);
+  const guarding = Object.entries({ desktop: others, phone: onPhone }).filter(([, some]) => some.length > 0).map(([project, some]) => {
+    const line = `pnpm --dir web test:browser ${some.join(" ")} --project=${project}`;
+    forGuards.set(line, project === "phone" ? "the guards on a phone" : "the guards");
+    return line;
+  });
   return [
     ...(own.length > 0 ? [`pnpm --dir web test:browser ${own.join(" ")}`] : []),
-    ...(others.length > 0 ? [guarding] : []),
+    ...guarding,
     ...(host.length > 0 ? [`pnpm --dir web test:host${host.join("")}`] : []),
     ...(need.browser.includes("panel") ? ["pnpm --dir web test:panel"] : []),
   ];
@@ -390,7 +396,7 @@ const changedPages = new Map(repeats.pages.flatMap(({ file, tests, each }) => [.
 const changeOf = ({ file, line }) => changedPages.get(`${file}:${line}`) ?? changedPages.get(file);
 /** Those that changed come first, then the others of a file that is named here, as `near` says. */
 function budgetOf(name) {
-  const [, folder] = /^test:(\w+)/.exec(name), rank = name.endsWith("the guards") ? GUARD : NEAREST;
+  const [, folder] = /^test:(\w+)/.exec(name), rank = name.includes("the guards") ? GUARD : NEAREST;
   if (!["browser", "host"].includes(folder)) return { rank: files.some(file => file.startsWith(`web/tests/${folder}/`)) ? CHANGED : ALWAYS };
   return { rankOf: one => changeOf(one) ? CHANGED : folder === "host" && !files.includes(one.file) ? ALWAYS : rank };
 }
@@ -405,7 +411,7 @@ const whole = flags.browser ? browser : always;
 const tagged = withMac ? taggedRuns(cwd).map(name => `pnpm --dir web test:${name}`).filter(line => !whole.includes(line)).map(line => `${line} --grep @mac`) : [];
 const REPORTS = ["--reporter", "list,json"];
 for (const line of [...whole, ...tagged]) {
-  const command = line.split(" "), name = flags.quick ? `${command[3]}${forGuards.has(line) ? ", the guards" : ""}` : /test:\w+( --grep .*)?/.exec(line)[0];
+  const command = line.split(" "), name = flags.quick ? [command[3], ...(forGuards.has(line) ? [forGuards.get(line)] : [])].join(", ") : /test:\w+( --grep .*)?/.exec(line)[0];
   const each = { parts: specs.map(name => `web/tests/browser/${name}.spec.ts`).map(name => ({ name, file: name, reached: need => reaches(need, name) })),
     only: parts => [...command.slice(0, 4), ...parts.map(one => one.file.slice("web/".length)), ...REPORTS] };
   step("Browser: " + name, [...command, ...REPORTS], { alone: true, isPlaywright: true, ...(name === "test:browser" && !flags.quick && each), ...(flags.quick && { budget: budgetOf(name) }), ...(isDividedWhole && isDivided("Browser: " + name) && { budget: { rankOf: () => GUARD } }) });
@@ -565,8 +571,8 @@ function itemsOf(one) {
   const { budget, repeats: often = 1 } = one, folder = folderOf(one), pages = part ? { pages: {}, steps: {} } : timesOfPages();
   if (budget.wants) return one.items = costsOfRust(budget.wants, allPrograms).map(item => ({ ...item, step: one, seconds: item.seconds * often / most }));
   if (!folder) return one.items = [{ step: one, rank: budget.rank, seconds: pages.steps[one.name] ?? UNTIMED.step }];
-  const its = filesOf(one), isDesktop = one.command.includes("--project=desktop");
-  const all = (listOf(folder) ?? []).filter(test => (its.length === 0 || its.includes(test.file)) && (!isDesktop || test.project === "desktop"))
+  const its = filesOf(one), [, project] = /--project=(\w+)/.exec(one.command.join(" ")) ?? [];
+  const all = (listOf(folder) ?? []).filter(test => (its.length === 0 || its.includes(test.file)) && (!project || test.project === project))
     .map(test => ({ step: one, test, rank: budget.rankOf(test), seconds: (pages.pages[keyOfPage(test)] ?? UNTIMED[folder]) * often / playAtOnce }))
     .filter(item => item.rank !== undefined);
   if (!part) return one.items = all;

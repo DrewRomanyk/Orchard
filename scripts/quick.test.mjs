@@ -3,10 +3,12 @@
 // Which tests guard what a change touches, against the programs and the files that are really there.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { EVERY_TIME, GUARDS, GUARDS_OF_PAGE, guardsOf as guardsAmong, hostTestsThatSay, OTHERS, SLOW, testsOfHost } from "./quick.mjs";
+import { EVERY_TIME, GUARDS, GUARDS_OF_PAGE, guardsOf as guardsAmong, guardsOfPage, hostTestsThatSay, OTHERS, SLOW, testsOfHost } from "./quick.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { packages } = JSON.parse(execFileSync("cargo", ["metadata", "--format-version=1", "--locked", "--no-deps"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }));
@@ -16,8 +18,19 @@ const placed = [...Object.values(GUARDS).flat(), ...SLOW, ...OTHERS, ...EVERY_TI
 
 test("each guard is there, so that a new name does not leave one out without a word", () => {
   for (const name of placed) assert(programs.includes(name), `${name} is no program of tests`);
-  for (const name of GUARDS_OF_PAGE) assert(existsSync(`${root}web/tests/browser/${name}.spec.ts`), name);
+  for (const name of GUARDS_OF_PAGE) assert(guardsOfPage(root).includes(name), name);
   for (const file of testsOfHost(["crates/store/src/home.rs"])) assert(existsSync(root + file), file);
+});
+
+test("a page test guards something if it says so, and also if it says nothing", () => {
+  const folder = mkdtempSync(join(tmpdir(), "orchard-quick-")), pages = join(folder, "web/tests/browser");
+  try {
+    mkdirSync(pages, { recursive: true });
+    for (const [name, text] of Object.entries({ "a.spec.ts": "// Guards tap: what a tap decides\n", "b.spec.ts": "// Guards nothing\n", "c.spec.ts": "import x;\n", "d.spec.ts": "// Guards nothing\nimport x;\n// Guards data: once\ntest(\"it\", x);\n", "orchard.ts": "// Guards tap: x\n" })) writeFileSync(join(pages, name), text);
+    assert.deepEqual(guardsOfPage(folder), ["a", "c", "d"]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test("a program of tests that nobody gave a place runs with whatever has guards", () => {
