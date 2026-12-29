@@ -12,9 +12,9 @@ export function DesignPanel({ of }: { of: string }) {
   const [taskId = "", revision] = of.split(".");
   return (
     <>
-      <PanelTitle name="Design">Design</PanelTitle>
+      <PanelTitle name="Brief">Brief</PanelTitle>
       <div className="mx-auto grid w-full max-w-184 grid-cols-[minmax(0,1fr)] gap-4 px-4 pt-4 pb-14">
-        <Wait of={useRead(paths.read.task(taskId))} what="the design">{(task) => <Reads task={task} wanted={Number(revision) || undefined} />}</Wait>
+        <Wait of={useRead(paths.read.task(taskId))} what="the brief">{(task) => <Reads task={task} wanted={Number(revision) || undefined} />}</Wait>
       </div>
     </>
   );

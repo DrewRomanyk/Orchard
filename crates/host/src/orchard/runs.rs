@@ -155,7 +155,7 @@ impl Why {
             // The store has the real ending already.
             Self::SaidAll => "",
             Self::Owner => "You stopped it.",
-            Self::NewDesign => "Stopped because a new design was approved.",
+            Self::NewDesign => "Stopped because a new brief was approved.",
             Self::LeadChanged => "Stopped because you turned the Lead off or changed its account.",
             Self::Dropped => "Stopped because you dropped its task.",
             Self::Paused => "Stopped because you paused its project.",
