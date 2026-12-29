@@ -237,6 +237,7 @@ fn a_review_finds_and_the_same_agent_repairs_or_says_why_not() {
     assert_eq!(about[0]["kind"], "approve_design");
     let detail = text(&about[0]["detail"]);
     assert!(detail.contains("nobody reviewed it"), "{detail}");
+    assert_eq!(about[0]["unreviewed"], true);
 
     // The owner can ask for it all the same.
     place.script("review-the-design", CLEAR);
@@ -246,6 +247,11 @@ fn a_review_finds_and_the_same_agent_repairs_or_says_why_not() {
     let second = &task["designing"]["versions"][1]["review"];
     assert_eq!(second["word"], "clear");
     assert!(task["designing"].get("reviewAgain").is_none());
+    let inbox = orchard.get("/api/inbox");
+    let mut items = inbox["items"].as_array().unwrap().iter();
+    let about = items.find(|one| one["taskId"] == *id).unwrap();
+    assert_eq!(about["kind"], "approve_design");
+    assert!(about.get("unreviewed").is_none(), "{about:#}");
     orchard.tap(&format!("/api/tasks/{id}/approve"), &approval(&task));
     orchard.stop();
 }

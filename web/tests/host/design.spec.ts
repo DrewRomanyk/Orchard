@@ -122,7 +122,7 @@ test("what a review found goes back to the same agent, which repairs it as v2 or
   // One tap is left, whether or not somebody reads it again.
   await page.goto(`${orchard.url}#/needs-you`);
   await needsYou(page, 1);
-  await expect(page.getByRole("table", { name: "Needs you" })).toContainText("nobody reviewed it since it changed");
+  await expect(page.getByRole("table", { name: "Needs you" })).toContainText("Ready to approve. Nobody reviewed it since it changed");
   await page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Quiet hours" }).getByRole("link", { name: /Quiet hours/ }).click();
   await part(page, "Design").getByRole("link", { name: "Have v2 reviewed" }).click();
   await button(page, "Continue with Stand-in").click();

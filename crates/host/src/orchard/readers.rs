@@ -615,6 +615,7 @@ mod tests {
             artifact_id: None,
             action_id: None,
             questions: None,
+            unreviewed: None,
             why: None,
             step: None,
         }
