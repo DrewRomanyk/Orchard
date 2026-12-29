@@ -518,6 +518,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         tx.execute("DROP INDEX IF EXISTS sent_once").await?;
     }
     let mut never_said_where_undone = false;
+    let mut never_said_what_was_found = false;
     // What the owner asks a tool for, what a review says, and which accounts are paid by use. These
     // came without a number of their own.
     let additions = [
@@ -772,6 +773,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 own_words::given_before(&mut tx, table).await?;
             }
             never_said_where_undone |= (table, column) == ("workers", "undone_after");
+            never_said_what_was_found |= (table, column) == ("artifacts", "newest_sent");
             if (table, column) == ("sendings", "merge") {
                 // The repository told about each merge once, and that stayed.
                 tx.execute(MERGES_SO_FAR).await?;
@@ -854,6 +856,14 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             (SELECT space, id FROM artifacts_sent_as_drafts)",
     )
     .await?;
+    if never_said_what_was_found {
+        // One that did not get to the end can have been read before its last try.
+        tx.execute(
+            "UPDATE artifacts SET newest_sent=(SELECT s.id FROM sendings s WHERE s.space=artifacts.space
+                AND s.commit_id=artifacts.version AND s.state='opened' ORDER BY s.rowid DESC LIMIT 1)",
+        )
+        .await?;
+    }
     identities::fill(&mut tx).await?;
     if never_said_where_undone {
         // Of several times only the last one is known. The oldest data had no phases before the schema.

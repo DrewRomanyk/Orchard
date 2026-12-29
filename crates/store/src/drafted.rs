@@ -15,7 +15,7 @@ use crate::{
 
 /// With this in a query, `a` is an artifact, and this says whether Orchard itself put a later commit
 /// there than the one that was read last, or is at it. If a look had found the later one before, somebody took
-/// it out again.
+/// it out again, unless it is on its way once more.
 macro_rules! overtaken {
     () => {
         "EXISTS (SELECT 1 FROM sendings s JOIN sendings n ON n.space=s.space AND n.rowid>s.rowid

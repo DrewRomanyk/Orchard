@@ -460,7 +460,8 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- whether it has the change of a task in it, with an answer for each that was asked. `was_draft` is 1 as
 -- soon as Orchard knows that it is or was a draft, and never 0 again: `draft_yeses` says when rules act
 -- there. `drafted_again` is the highest number that its kind ever said for how often it was made a draft
--- again. `newest_sent` is the last one of `sendings` whose commit a look found here. All times are Unix milliseconds.
+-- again. `newest_sent` is the last one of `sendings` whose commit a look found here since it went out. All times
+-- are Unix milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -786,11 +787,11 @@ WHEN new.version <> old.version BEGIN
     WHERE space = new.space AND artifact = new.id AND ended IS NULL;
 END;
 
-CREATE TRIGGER IF NOT EXISTS artifacts_newest_sent AFTER UPDATE OF version ON artifacts
-WHEN new.version <> old.version BEGIN
+-- With each look, because one that was found can go out again. While it is on its way nothing is said about it.
+CREATE TRIGGER IF NOT EXISTS artifacts_newest_sent AFTER UPDATE OF version ON artifacts BEGIN
     UPDATE artifacts SET newest_sent = s.id
     FROM (SELECT max(rowid) AS number, id FROM sendings
-        WHERE space = new.space AND commit_id = new.version) s
+        WHERE space = new.space AND commit_id = new.version AND state <> 'sending') s
     WHERE space = new.space AND artifacts.id = new.id AND s.number > coalesce(
         (SELECT k.rowid FROM sendings k WHERE k.space = new.space AND k.id = new.newest_sent), 0);
 END;

@@ -671,6 +671,16 @@ async fn try_again(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<(
     )
     .bind(space)
     .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    // A look that found it before says nothing about this time, and still tells of the ones before it.
+    sqlx::query(
+        "UPDATE artifacts SET newest_sent=(SELECT o.id FROM sendings n JOIN sendings o ON o.space=n.space
+            AND o.task=n.task AND o.rowid<n.rowid WHERE n.space=?1 AND n.id=?2 ORDER BY o.rowid DESC LIMIT 1)
+        WHERE space=?1 AND newest_sent=?2",
+    )
+    .bind(space)
+    .bind(id)
     .execute(tx)
     .await?;
     Ok(())

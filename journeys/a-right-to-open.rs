@@ -932,6 +932,35 @@ impl Office {
         Ok(second)
     }
 
+    /// The same, and nobody hears whether it arrived. Gives the sending.
+    async fn repairs_and_loses_the_answer(&self, task: &str, first: &str) -> Result<String> {
+        self.send_back(first, "one").await?;
+        let second = self.hands_in(task, "two").await?;
+        let of = self.due(task).await?.expect("the repair is due");
+        let new = NewSending {
+            commit: "sent-2".into(),
+            ..a_draft(&second, "two", Some(7))
+        };
+        let sent = (self.desk.store).send_by_rule("home", &of, &new, (None, HOW), 5);
+        let sent = sent.await?.expect("it goes").id;
+        self.loses(&sent, 1, None).await?;
+        Ok(sent)
+    }
+
+    /// This try ends without an answer. `branch` is whether its commit is there, if anybody knows.
+    async fn loses(&self, sent: &str, tries: i64, branch: Option<bool>) -> Result<()> {
+        let half = SendingState::Half {
+            why: "No answer".into(),
+            seen: String::new(),
+        };
+        let there = There {
+            branch,
+            request: None,
+        };
+        let store = &self.desk.store;
+        store.sent("home", (sent, tries), &half, there).await
+    }
+
     /// The owner deletes this project for good.
     async fn deletes(&self, project: &str) -> Result<()> {
         let store = &self.desk.store;
@@ -2685,6 +2714,121 @@ async fn the_same_commit_is_the_same_one_under_another_address() -> Result<()> {
         office.ends(&ends, ActionState::Refused).await?;
         let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
         assert!(sent.await?.is_some(), "{spelling}");
+    }
+    Ok(())
+}
+
+/// The answer to a repair got lost, a look found it all the same, and somebody took it out. Gives the artifact
+/// and the sending.
+async fn a_repair_was_taken_out(draft: bool) -> Result<(Office, String, String, String)> {
+    let (office, task, _) = with_a_rule().await?;
+    let (first, id) = office.has_a_draft(&task).await?;
+    office.reads(&id, ADDRESS, "sent", Some(true)).await?;
+    let sent = office.repairs_and_loses_the_answer(&task, &first).await?;
+    office.reads(&id, ADDRESS, "sent-2", Some(true)).await?;
+    office.reads(&id, ADDRESS, "sent", Some(draft)).await?;
+    Ok((office, task, id, sent))
+}
+
+/// Then the same repair goes out once more. It is on its way like the first time.
+#[tokio::test]
+async fn a_repair_that_goes_out_again_and_the_end_of_the_draft_wait_for_each_other() -> Result<()> {
+    let refused = |tapped| assert_eq!(tapped, Tapped::Refused(Refusal::Outdated));
+    let (office, task, id, sent) = a_repair_was_taken_out(true).await?;
+    let store = &office.desk.store;
+    let on = store.send_on_by_rule("home", &task, (&sent, 1)).await?;
+    assert_eq!(on.expect("once more").tries, 2);
+    refused(office.finishes(&id).await?);
+    // What a look finds now can be from the first time.
+    office.reads(&id, ADDRESS, "sent-2", Some(true)).await?;
+    office.reads(&id, ADDRESS, "sent", Some(true)).await?;
+    refused(office.finishes(&id).await?);
+    // The second answer gets lost too.
+    office.loses(&sent, 2, None).await?;
+    office.reads(&id, ADDRESS, "sent", Some(true)).await?;
+    refused(office.finishes(&id).await?);
+    // Another look finds it, and somebody takes it out once more.
+    office.reads(&id, ADDRESS, "sent-2", Some(true)).await?;
+    office.reads(&id, ADDRESS, "sent", Some(true)).await?;
+    done(office.finishes(&id).await?);
+
+    // It was there all the time, so no look says that there is another commit.
+    let (office, task, id, sent) = a_repair_was_taken_out(true).await?;
+    let store = &office.desk.store;
+    office.reads(&id, ADDRESS, "sent-2", Some(true)).await?;
+    let on = store.send_on_by_rule("home", &task, (&sent, 1)).await?;
+    assert!(on.is_some());
+    office.loses(&sent, 2, None).await?;
+    office.reads(&id, ADDRESS, "sent-2", Some(true)).await?;
+    office.reads(&id, ADDRESS, "sent", Some(true)).await?;
+    done(office.finishes(&id).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_yes_does_not_count_while_a_repair_goes_out_again() -> Result<()> {
+    let (office, task, id, sent) = a_repair_was_taken_out(false).await?;
+    done(office.says_yes(&id, "sent").await?);
+    assert_eq!(office.acts().await?.len(), 1);
+    let on = office.desk.store.send_on(tap(), &task, (&sent, 1)).await?;
+    assert_eq!(done(on).tries, 2);
+    office.nothing_acts("it is on its way again").await?;
+    office.loses(&sent, 2, None).await?;
+    office.nothing_acts("nobody knows whether it arrived").await
+}
+
+/// What a look found of an earlier repair still holds, if the last one certainly did not arrive the second time.
+#[tokio::test]
+async fn an_earlier_repair_that_was_taken_out_holds_nothing_back() -> Result<()> {
+    let (office, task, id, sent) = a_repair_was_taken_out(true).await?;
+    let store = &office.desk.store;
+    office.reads(&id, ADDRESS, "sent-2", Some(true)).await?;
+    office.stands(&sent, Stood::Open, (true, true)).await?;
+    let second = office.stands_for(&task).await?;
+    office.send_back(&second, "two").await?;
+    let third = office.hands_in(&task, "three").await?;
+    let of = office.due(&task).await?.expect("the next repair is due");
+    let new = NewSending {
+        commit: "sent-3".into(),
+        parent: "sent-2".into(),
+        ..a_draft(&third, "three", Some(7))
+    };
+    let last = store
+        .send_by_rule("home", &of, &new, (None, HOW), 5)
+        .await?;
+    let last = last.expect("it goes").id;
+    office.loses(&last, 1, None).await?;
+    office.reads(&id, ADDRESS, "sent-3", Some(true)).await?;
+    office.reads(&id, ADDRESS, "sent", Some(true)).await?;
+    let on = store.send_on_by_rule("home", &task, (&last, 1)).await?;
+    assert!(on.is_some());
+    office.loses(&last, 2, Some(false)).await?;
+    done(office.finishes(&id).await?);
+    Ok(())
+}
+
+/// A look had found the repair before the upgrade, and somebody takes it out after it. If its answer was lost,
+/// nobody knows whether that look was before its last try.
+#[tokio::test]
+async fn what_was_found_before_the_upgrade_counts_if_it_had_arrived() -> Result<()> {
+    for (arrived, draft) in [(true, true), (true, false), (false, true), (false, false)] {
+        let (mut office, task, _) = with_a_rule().await?;
+        let (first, id) = office.has_a_draft(&task).await?;
+        office.reads(&id, ADDRESS, "sent", Some(true)).await?;
+        match arrived {
+            true => drop(office.repairs(&task, &first).await?),
+            false => drop(office.repairs_and_loses_the_answer(&task, &first).await?),
+        }
+        office.reads(&id, ADDRESS, "sent-2", Some(true)).await?;
+        let raw = &office.desk.raw;
+        sqlx::raw_sql(WITHOUT_DRAFTS).execute(raw).await?;
+        office.desk.restart().await?;
+        office.reads(&id, ADDRESS, "sent", Some(draft)).await?;
+        let refused = match draft {
+            true => office.finishes(&id).await? == Tapped::Refused(Refusal::Outdated),
+            false => office.says_yes(&id, "sent").await? == Tapped::Refused(Refusal::Outdated),
+        };
+        assert_eq!(refused, !arrived, "arrived {arrived}, draft {draft}");
     }
     Ok(())
 }
