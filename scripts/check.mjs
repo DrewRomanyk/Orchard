@@ -310,6 +310,7 @@ if (need.runners) {
 } else leftOut.push("The own tests of the plugins for T3 Code and Omnigent");
 if (need.pack) step("Skill pack", [...python, "--no-project", "scripts/pack-engineering.py", "--check"], { isBrief });
 else leftOut.push("Skill pack");
+if (need.join) step("Script: try", [process.execPath, "--test", "scripts/try.test.mjs"]);
 if (need.callers) step("Script: callers", [process.execPath, "--test", "scripts/callers.test.mjs"]);
 else leftOut.push("The tests of scripts/callers.mjs");
 if (need.tidy) step("Script: tidy", [process.execPath, "--test", "scripts/tidy.test.mjs"]);
