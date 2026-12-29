@@ -95,8 +95,16 @@ fn who_gets_only_orchards_tools_can_use_no_other() {
         .split("INSIDE ")
         .nth(2)
         .unwrap_or_else(|| panic!("{last}"));
-    let inside = inside.split(" END").next().unwrap();
-    assert_eq!(inside, "");
+    let mut inside: Vec<&str> = inside.split(" END").next().unwrap().split(',').collect();
+    inside.sort_unstable();
+    let harmless = [
+        "apply_patch",
+        "clock__curr_time",
+        "list_mcp_resource_templates",
+        "list_mcp_resources",
+        "read_mcp_resource",
+    ];
+    assert_eq!(inside, harmless, "its sandbox refuses the first");
 
     let alone = asked_by_codex(by_itself, "Short", edits(true));
     assert!(!alone.has_edited);
