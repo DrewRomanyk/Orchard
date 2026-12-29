@@ -1,5 +1,6 @@
+// Guards tap, data: who gets what of a thread stands there before the tap, and it goes once
 import type { Locator, Page } from "@playwright/test";
-import { about, addInitiative, addProject, asksFor, audit, expect, initiativeChoice, newTask, pickInitiative, pickProject, projectChoice, takes, test, turning, turnIntoTask, type Orchard } from "./orchard.ts";
+import { about, addInitiative, addProject, asItFades, asksFor, audit, ESCAPE, expect, initiativeChoice, newTask, pickInitiative, pickProject, projectChoice, reads, takes, test, turning, turnIntoTask, type Orchard } from "./orchard.ts";
 
 // The owner turns a thread into a task: a Lead gets it to read and proposes tasks.
 
@@ -56,8 +57,11 @@ test("the owner hands a thread to a Lead, and reads before the tap who gets what
   expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ text: "Fold the log.", accountId: "acc-claude", thread: { threadId: "h1", newest: 2 } })]);
   expect(sentTo(orchard, PACK)[0]).not.toHaveProperty("initiative");
   const mine = page.getByRole("group", { name: "You" });
-  await expect(mine).toContainText("With the thread Should a finished task still show its log?");
-  await mine.getByRole("link").click();
+  await expect(mine).toContainText("With the thread");
+  const its = mine.getByRole("link", { name: /^Thread Should a finished task still show/ });
+  await expect(its).toHaveAttribute("title", /: Should a finished task still show its log\?$/);
+  await its.click();
+  await page.getByRole("link", { name: "Open thread" }).click();
   await expect(page.getByText(/^Handed to the Lead of Engineering pack at/)).toBeVisible();
   await expect(page.getByText("without what came later")).toHaveCount(0);
   orchard.mock.threads.start({ text: "Something else", accountId: "acc-codex" });
@@ -182,6 +186,25 @@ test("a lost answer is no loss: once the message is there, the page goes on to t
   // Nothing is left of it on the page that it was sent from.
   await page.goto(`${orchard.url}#/threads/h2/task?project=prj-pack`);
   await expect(wish(page)).toHaveValue("");
+});
+
+test("a thread that arrived without an answer is found also if its project has no Lead any more", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("threads/h1/task?project=prj-pack");
+  await wish(page).fill("Fold the log.");
+  mock.loseAnswers = mock.loseNews = true;
+  await hand(page).click();
+  await expect(unknown(page)).toBeVisible();
+  delete mock.project("prj-pack").lead;
+  mock.loseAnswers = mock.loseNews = false;
+  // It stays with its project, also if the owner comes back to hand it to another one.
+  await page.goto("about:blank");
+  await orchard.open("threads/h1/task?project=prj-orchard");
+  await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+  await orchard.open("threads/h1/task?project=prj-pack");
+  await expect(wish(page)).toHaveValue("");
+  await orchard.open("threads/h1");
+  await expect(page.getByText(/^Handed to the Lead of Engineering pack at/)).toHaveCount(1);
 });
 
 test("a project without a Lead gets one with the tap that hands the thread over", async ({ page, orchard }) => {
@@ -323,7 +346,7 @@ test("only open initiatives of the chosen project are offered, and each project 
   await expect(initiative(page)).toHaveAccessibleDescription("This initiative is complete. Choose another one, or none.");
   await expect(hand(page)).toHaveAttribute("aria-disabled", "true");
   await pickInitiative(page, "No initiative");
-  // While it closes it is still there to see, and Escape would close the panel.
+  // While it closes its rows are still there to see, and are not those of the new one.
   await expect(page.getByRole("menu")).toHaveCount(0);
   await initiative(page).click();
   await expect(page.getByRole("menuitemradio", { name: "No initiative" })).toBeVisible();
@@ -333,6 +356,85 @@ test("only open initiatives of the chosen project are offered, and each project 
   await expect(page.locator("[role=menu]:focus-within")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(hand(page)).not.toHaveAttribute("aria-disabled", "true");
+});
+
+test("Escape means the menu that still fades out, and not the panel behind it", async ({ page, orchard }) => {
+  await orchard.open("threads/h2/task?project=prj-orchard");
+  await wish(page).fill("Measure it.");
+  await initiative(page).click();
+  await expect(page.getByRole("menuitemradio", { name: "No initiative" })).toBeVisible();
+  await asItFades(page, ESCAPE);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(wish(page)).toHaveValue("Measure it.");
+  await expect(panel(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+});
+
+/** Opens the menu of the button that has the focus, just as directly. */
+const TAP = `document.activeElement.dispatchEvent(new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }))`;
+
+test("Escape right after the tap that opens a menu leaves the panel open", async ({ page, orchard }) => {
+  await orchard.open("threads/h2/task?project=prj-orchard");
+  await wish(page).fill("Measure it.");
+  await initiative(page).focus();
+  // On a page that hangs both come before the next frame, and only that one opens the menu.
+  await page.evaluate(`${TAP}, ${ESCAPE}`);
+  await expect(page.getByRole("menuitemradio", { name: "No initiative" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(wish(page)).toHaveValue("Measure it.");
+});
+
+test("Escape right after the tap leaves the panel open, also if a busy computer closes the menu before it decides", async ({ page, orchard }) => {
+  await orchard.open("threads/h2/task?project=prj-orchard");
+  await wish(page).fill("Measure it.");
+  await initiative(page).focus();
+  // A frame still comes there, and only it opens the menu. All timers come late.
+  await page.evaluate(() => {
+    const [later, held] = [window.setTimeout, [] as (() => void)[]];
+    window.setTimeout = ((act: () => void) => held.push(act)) as typeof setTimeout;
+    Object.assign(window, { letGo: () => {
+      window.setTimeout = later;
+      for (const one of held) one();
+    } });
+  });
+  await page.evaluate(`${TAP}, ${ESCAPE}`);
+  await expect(page.locator("[role=menu]:focus-within")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[role=menu][data-open]")).toHaveCount(0);
+  await page.evaluate("letGo()");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  // A step back would come a moment later.
+  await reads(page, "/api/inbox", () => orchard.mock.changed());
+  await expect(wish(page)).toHaveValue("Measure it.");
+  await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
+});
+
+test("Escape closes a panel in the place of the page, also if a menu there never finished closing", async ({ page, orchard }) => {
+  // Without room for both. The page that the panel hides keeps its menu as it was then.
+  await page.setViewportSize({ width: 900, height: 800 });
+  await orchard.open("tasks/t-logs");
+  await expect(page.locator("#bar-end").getByRole("link", { name: /^Lead/ })).toBeVisible();
+  await page.locator("#more").click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await asItFades(page, `[...document.querySelectorAll("#bar-end a")].find((one) => one.href.includes("panel=lead")).click()`);
+  await expect(page.getByRole("textbox", { name: "Write to the Lead" })).toBeVisible();
+  await expect(page.locator("[role=menu]")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/#\/tasks\/t-logs$/);
+});
+
+test("Escape twice at once closes the panel, and goes no step further back", async ({ page, orchard }) => {
+  await orchard.open("accounts");
+  await page.goto(`${orchard.url}#/threads/h2`);
+  await turnIntoTask(page);
+  await page.evaluate(`${ESCAPE}, ${ESCAPE}`);
+  await expect(panel(page)).toHaveCount(0);
+  // A second step back would come a moment later.
+  await reads(page, "/api/inbox", () => orchard.mock.changed());
+  await expect(page).toHaveURL(/#\/threads\/h2$/);
 });
 
 test("the wish stays while the owner looks at another project or leaves", async ({ page, orchard }) => {

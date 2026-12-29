@@ -1,3 +1,4 @@
+// Guards rights, tap, data: one tap reviews exactly what was shown, once
 //! Somebody opened a pull request at the project's place, and the owner wants to know what it is.
 //! They look at it, and one tap starts a review of exactly what they saw. A folder and a script stand
 //! in for GitHub, and another script for the reviewer.
@@ -218,6 +219,11 @@ fn one_tap_reviews_exactly_what_was_shown() {
     again["requestId"] = json!(new_id());
     orchard.refused(&path, &again);
     assert_eq!(task["title"], "Review #12 from somebody else's copy");
+    // Orchard keeps its workflow a little different, and that is no earlier text.
+    assert_eq!(
+        orchard.get("/api/workflow-uses"),
+        json!([{ "workflow": "orchard/review-a-pull-request", "tasks": 1, "earlier": 0 }])
+    );
     // Orchard wrote that design, and most of it stands in the template on purpose.
     assert_eq!(task["design"]["untouched"], Value::Null);
     let review = &task["review"];

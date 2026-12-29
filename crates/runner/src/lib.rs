@@ -34,6 +34,9 @@ mod toolbox;
 #[cfg(target_os = "linux")]
 mod way_in;
 mod way_out;
+#[cfg(test)]
+#[path = "../tests/common/written_program.rs"]
+mod written_program;
 
 pub use adapter::{
     Adapter, Answer, Answered, Antigravity, Assignment, Availability, ByUse, Claude, Codex,

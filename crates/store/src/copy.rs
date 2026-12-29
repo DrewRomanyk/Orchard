@@ -187,12 +187,23 @@ struct Allowed {
 /// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
 /// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
 /// Orchard knows it.
-const ALLOWED: [Allowed; 16] = [
+const ALLOWED: [Allowed; 18] = [
+    // Before the accounts, which would end it for another reason.
+    Allowed {
+        table: "limit_choices",
+        columns: &["ended"],
+        ends: "UPDATE limit_choices SET ended='taken_back' WHERE ended IS NULL",
+    },
     // With its tries, and with an answer that lets a phase go on.
     Allowed {
         table: "beforehand",
         columns: &["ended"],
         ends: "UPDATE beforehand SET ended='taken_back' WHERE ended IS NULL",
+    },
+    Allowed {
+        table: "interrupts",
+        columns: &["started", "ended"],
+        ends: "UPDATE interrupts SET ended='gone_back' WHERE started IS NULL AND ended IS NULL",
     },
     // Also those that open something new. What one of them began needs that it still counts.
     Allowed {
@@ -458,11 +469,21 @@ mod tests {
     use crate::Store;
 
     /// One row of each, and what says that it still counts.
-    const COUNTS: [(&str, &str); 15] = [
+    const COUNTS: [(&str, &str); 17] = [
+        // Its accounts have nothing that could end, so nothing else ends it.
+        (
+            "INSERT INTO limit_choices(space,account,step,onto,at,by)
+            VALUES ('s','none','reset','none',1,'Drew')",
+            "SELECT count(*) FROM limit_choices WHERE ended IS NULL",
+        ),
         (
             "INSERT INTO beforehand(space,task,at,by,account,publication,revision,plan)
             VALUES ('s','t',1,'Drew','a',1,1,0)",
             "SELECT count(*) FROM beforehand WHERE ended IS NULL",
+        ),
+        (
+            "INSERT INTO interrupts(space,phase,generation,message,by) VALUES ('s','x',1,1,'Drew')",
+            "SELECT count(*) FROM interrupts WHERE ended IS NULL",
         ),
         (
             "INSERT INTO action_rules(space,project,number,kind,action,who,choice,says,digest,set_by,

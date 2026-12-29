@@ -1,3 +1,4 @@
+// Guards tap, data: one tap sends one request, and keeps its ID
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Host, together, type Read } from "../../src/api/host.ts";
@@ -31,6 +32,8 @@ class Wire {
   /** What the Host's clock says, if it says so. */
   date: Date | undefined;
   streams: { send: (text: string) => void; drop: () => void; close: () => void; cursor: string | undefined }[] = [];
+  /** A stream then stays open although the page gave it up. */
+  deaf = false;
   /** Paths that wait for the test instead of answering at once. */
   held = new Set<string>();
 
@@ -49,7 +52,7 @@ class Wire {
       if (signedOut) return call.answer(401, { error: "signed_out", message: "Bye" });
       const body = new ReadableStream<Uint8Array>({
         start: (controller) => {
-          init.signal?.addEventListener("abort", () => {
+          if (!this.deaf) init.signal?.addEventListener("abort", () => {
             try { controller.error(new DOMException("aborted", "AbortError")); } catch { /* already closed */ }
           });
           this.streams.push({
@@ -107,6 +110,27 @@ test("a double tap sends one request", async () => {
   assert.equal(wire.posts()[0]!.headers["x-orchard-page-key"], "token");
 });
 
+test("a tap that is seen to have happened is over, whatever becomes of its answer", async () => {
+  for (const late of ["lost", "refused", "answered"]) {
+    const { wire, host } = await open();
+    wire.held.add("POST /api/act");
+    const first = host.change("/api/act", { a: 1 });
+    host.happened("/api/act");
+    assert.equal(host.isBusy("/api/act"), false);
+    const second = host.change("/api/act", { a: 1 });
+    const [one, two] = wire.posts();
+    assert.notEqual(two!.body!.requestId, one!.body!.requestId);
+    if (late === "lost") one!.drop();
+    if (late === "refused") one!.answer(409, { error: "outdated", message: "Old" });
+    if (late === "answered") one!.answer(200, { n: 2 });
+    assert.deepEqual(await first, { kind: "ignored" }, late);
+    // The second one is still on its way, and nothing of the first one stands for it.
+    assert.deepEqual([host.isBusy("/api/act"), host.isUnsure("/api/act")], [true, false], late);
+    two!.answer(200, { n: 3 });
+    assert.deepEqual(await second, { kind: "done", value: { n: 3 } }, late);
+  }
+});
+
 test("each new tap has its own ID", async () => {
   const { wire, host } = await open();
   await host.change("/api/act", { a: 1 });
@@ -145,16 +169,19 @@ test("what was sent stays as it was until it is known what became of it", async 
   wire.held.add("POST /api/act");
   const lost = host.change("/api/act", body);
   assert.equal(host.sentTo("/api/act"), undefined, "nothing is lost yet");
+  assert.equal(host.tappedAt("/api/act"), body, "but it is known what goes out");
   wire.posts()[0]!.drop();
   await lost;
   await settle();
   assert.equal(host.sentTo("/api/act"), body);
   const again = host.change("/api/act", host.sentTo("/api/act")!);
   assert.equal(host.sentTo("/api/act"), body, "also while it goes out again");
+  assert.equal(host.tappedAt("/api/act"), body);
   assert.deepEqual(wire.posts()[1]!.body, wire.posts()[0]!.body);
   wire.posts()[1]!.answer(409, { error: "outdated", message: "Something changed." });
   await again;
   assert.equal(host.sentTo("/api/act"), undefined, "a refusal says that it did not happen");
+  assert.equal(host.tappedAt("/api/act"), undefined);
 });
 
 test("a refusal gives the Host's words and loads everything again", async () => {
@@ -582,6 +609,130 @@ test("silence means offline, and a new stream is opened", async (t) => {
   assert.equal(wire.streams.length, 2);
 });
 
+/** A page that shows a thing whose first answer is not here yet, so it was never online. */
+async function halfLoaded({ deaf = false, ...more }: ConstructorParameters<typeof Host>[0] & { deaf?: boolean } = {}) {
+  const wire = Object.assign(new Wire(), { deaf });
+  const host = new Host({ tabs: tab(), keep: wire.keep, ...more, fetch: wire.fetch, wait: () => new Promise((done) => setImmediate(done)) });
+  wire.held.add(`GET ${THING}`);
+  host.subscribe(() => { if (host.status().phase.kind === "signed_in" && !wire.reads().length) host.watch(THING); });
+  await host.open();
+  await settle();
+  assert.equal(host.status().online, false);
+  assert.equal(host.status().failedAt, undefined, "loading for long is no failure");
+  assert.equal(wire.streams.length, 1);
+  return { wire, host };
+}
+
+for (const how of ["drop", "close"] as const) {
+  test(`a Host that goes away before everything has loaded is found out, if its stream does ${how}`, async () => {
+    const { wire, host } = await halfLoaded();
+    // The end comes behind something that nobody has looked at yet.
+    wire.streams[0]!.send('id: 7\ndata: {"tasks":[],"projects":[]}\n\n');
+    await settle();
+    assert.equal(wire.reads().length, 1, "what the stream says waits until everything is here");
+    wire.up = false;
+    wire.streams[0]![how]();
+    await settle();
+    assert.ok(host.status().failedAt);
+    assert.equal(host.status().heardAt, undefined, "nothing was here as a whole at any time");
+    wire.held.clear();
+    wire.up = true;
+    await settle();
+    await settle();
+    assert.equal(host.status().online, true);
+    assert.deepEqual(host.peek(THING).value, { n: 1 });
+  });
+}
+
+test("what changes while everything loads for the first time is loaded once it is here", async () => {
+  const { wire, host } = await halfLoaded();
+  wire.streams[0]!.send('id: 7\ndata: {"tasks":[],"proj');
+  wire.streams[0]!.send('ects":[]}\n\n');
+  await settle();
+  wire.reads()[0]!.answer(200, { n: 1 });
+  await settle();
+  assert.equal(wire.reads().length, 2, "it was asked for before the stream was open, so once more");
+  assert.equal(host.status().online, false);
+  wire.held.clear();
+  wire.thing = 2;
+  wire.reads()[1]!.answer(200, { n: 1 });
+  await settle();
+  assert.equal(host.status().online, true);
+  assert.deepEqual(host.peek(THING).value, { n: 2 });
+  assert.equal(wire.reads().length, 3);
+  wire.streams[0]!.drop();
+  await settle();
+  assert.equal(wire.streams.at(-1)!.cursor, "7");
+});
+
+test("a Host that stays silent when the page asks who is signed in counts as away", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const wire = new Wire();
+  wire.held.add("GET /api/session");
+  const host = new Host({ tabs: tab(), keep: wire.keep, fetch: wire.fetch, silence: 40, wait: () => new Promise((done) => setImmediate(done)) });
+  const opened = host.open();
+  t.mock.timers.tick(39);
+  await settle();
+  assert.equal(host.status().phase.kind, "opening");
+  t.mock.timers.tick(1);
+  await settle();
+  assert.equal(host.status().phase.kind, "unreachable");
+  wire.held.clear();
+  t.mock.timers.tick(40);
+  await opened;
+  await settle();
+  assert.equal(host.status().phase.kind, "signed_in");
+});
+
+test("a Host that falls silent while a link signs in leaves no page that waits for ever", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const signedOut of [false, true]) {
+    const wire = new Wire();
+    wire.signedOut = signedOut;
+    wire.held.add("POST /api/session");
+    const host = new Host({ tabs: tab(), keep: wire.keep, fetch: wire.fetch, silence: 40, wait: () => new Promise((done) => setImmediate(done)) });
+    const opened = host.open("code");
+    await settle();
+    assert.equal(wire.posts().length, 1);
+    assert.equal(host.status().phase.kind, signedOut ? "signed_out" : "opening");
+    t.mock.timers.tick(40);
+    assert.equal((await opened).kind, signedOut ? "unknown" : "done");
+    const { phase } = host.status();
+    if (phase.kind === "signed_out") assert.match(phase.problem ?? "", /^Orchard did not answer\./);
+    else assert.equal(phase.kind, "signed_in");
+    assert.equal(host.isBusy("sign-in"), false);
+  }
+});
+
+test("signs of life make the first load wait no longer for an answer", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { wire, host } = await halfLoaded({ silence: 40 });
+  for (const ms of [15, 15, 9]) {
+    t.mock.timers.tick(ms);
+    wire.streams[0]!.send("event: ping\ndata: {}\n\n");
+    await settle();
+  }
+  assert.equal(host.status().failedAt, undefined);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.ok(host.status().failedAt);
+});
+
+test("a stream of an earlier try changes nothing for the next one, also if it stays open", async () => {
+  const { wire } = await halfLoaded({ deaf: true });
+  wire.reads()[0]!.drop();
+  await settle();
+  assert.equal(wire.streams.length, 2);
+  const before = wire.reads().length;
+  wire.streams[0]!.send('id: 6\ndata: {"tasks":[],"projects":[]}\n\n');
+  await settle();
+  assert.equal(wire.reads().length, before);
+  wire.streams[1]!.drop();
+  await settle();
+  assert.equal(wire.streams.length, 3);
+  assert.equal(wire.streams[2]!.cursor, undefined);
+});
+
 test("a change that never gets an answer becomes unknown", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { wire, host } = await open({ silence: 40 });
@@ -706,6 +857,232 @@ for (const how of ["signs in here", "signs in in another tab", "is signed in bef
     assert.equal(renewed, 1);
   });
 }
+
+/**
+ * A tab beside another one in which the owner signs in. `key` lets it read the key of the session that the Host knows, and `news`
+ * is what the other one says. Either can come first.
+ */
+function beside(kept?: string, wait = () => new Promise<void>((done) => setImmediate(done))) {
+  const wire = new Wire(), tabs = tab();
+  const said: unknown[] = [];
+  let renewed = 0, hears = () => {};
+  tabs.postMessage = (data) => said.push(data);
+  wire.keep = { ...inMemory(kept), follow: (comes) => { hears = comes; } };
+  const host = new Host({ keep: wire.keep, fetch: wire.fetch, tabs, renew: () => void renewed++, wait });
+  /** That it can read a key now, whichever that is. */
+  const tells = async () => { hears(); await settle(); };
+  const key = () => { wire.keep.write(wire.key); return tells(); };
+  const news = async (data = "began") => { tabs.onmessage!({ data } as MessageEvent); await settle(); };
+  /** Holds back the answers to who is signed in, and gives the one to the last question. */
+  const holds = (what = "GET /api/session") => {
+    wire.held.add(what);
+    return async (body: unknown) => {
+      wire.held.clear();
+      wire.calls.at(-1)!.answer(200, body);
+      await settle();
+      await settle();
+    };
+  };
+  return { wire, host, key, tells, news, holds, said, renewed: () => renewed, kind: () => host.status().phase.kind };
+}
+
+for (const order of ["the news, then the key", "the key, then the news"] as const) {
+  test(`a signed-out page comes back when the owner signs in in another tab: ${order}`, async () => {
+    const { host, key, news, renewed, kind } = beside();
+    await host.open();
+    assert.equal(kind(), "signed_out");
+    await (order === "the news, then the key" ? news : key)();
+    assert.deepEqual([kind(), renewed()], ["signed_out", 0], "it needs both");
+    await (order === "the news, then the key" ? key : news)();
+    assert.equal(renewed(), 1);
+  });
+}
+
+test("a page that still asks who is signed in hears of a sign-in in another tab, and asks once more", async () => {
+  const { wire, host, key, news, holds, renewed, kind } = beside();
+  const answer = holds();
+  void host.open();
+  await settle();
+  await news();
+  await key();
+  assert.equal(wire.calls.length, 1, "of two questions the older answer could sign out again");
+  await answer({ signedIn: false });
+  assert.deepEqual([kind(), renewed()], ["signed_in", 0], "a page that was just loaded is new");
+  assert.equal(wire.calls.at(-1)!.headers["x-orchard-page-key"], "token");
+});
+
+for (const late of ["before the answer", "after it"] as const) {
+  test(`a page that still asks with the key of a session that ended goes on with the one that began meanwhile, its key ${late}`, async () => {
+    const { wire, host, key, news, holds, renewed, kind } = beside("old");
+    const answer = holds();
+    void host.open();
+    await settle();
+    await news();
+    if (late === "before the answer") await key();
+    await answer({ signedIn: true, owner: "Drew" });
+    if (late === "after it") {
+      assert.equal(kind(), "signed_out", "that answer was from before the news");
+      await key();
+    }
+    assert.deepEqual([kind(), renewed()], late === "after it" ? ["signed_out", 1] : ["signed_in", 0]);
+    assert.equal(wire.calls.at(-1)!.headers["x-orchard-page-key"], "token");
+  });
+}
+
+test("a page that waits for a Host that is away does not begin to ask a second time beside that", async () => {
+  let goesOn = () => {};
+  const { wire, host, key, news, renewed, kind } = beside(undefined, () => new Promise((done) => { goesOn = done; }));
+  wire.up = false;
+  void host.open();
+  await settle();
+  assert.equal(kind(), "unreachable");
+  wire.up = true;
+  await news();
+  await key();
+  assert.equal(wire.calls.length, 0);
+  goesOn();
+  await settle();
+  assert.deepEqual([wire.calls.length, renewed()], [1, 1]);
+});
+
+for (const late of ["before the answer", "after it"] as const) {
+  test(`a page that asks with its old key comes back once it can read the new one, ${late}`, async () => {
+    const { wire, host, key, news, holds, renewed, kind } = beside("token");
+    await host.open();
+    await settle();
+    wire.key = "another";
+    const answer = holds();
+    await news();
+    await settle();
+    assert.equal(wire.calls.at(-1)!.headers["x-orchard-page-key"], "token");
+    if (late === "before the answer") await key();
+    await answer({ signedIn: false });
+    if (late === "after it") {
+      assert.equal(kind(), "signed_out");
+      await key();
+    }
+    assert.equal(renewed(), 1);
+    assert.equal(wire.keep.read(), "another");
+  });
+}
+
+for (const how of ["once the news is there", "while it asks with its old key", "as its line comes back"] as const) {
+  test(`a page that finds the new session ${how} keeps its key when it hears late that the old one ended`, async () => {
+    const { wire, host, key, news, holds, renewed, kind } = beside("token");
+    await host.open();
+    await settle();
+    host.setDraft("note", "half a sen");
+    wire.key = "another";
+    if (how === "while it asks with its old key") {
+      const answer = holds();
+      wire.streams[0]!.drop();
+      await settle();
+      await key();
+      await answer({ signedIn: false });
+    } else {
+      if (how === "as its line comes back") wire.keep.write("another");
+      wire.streams[0]!.drop();
+      await settle();
+      await settle();
+      if (how === "once the news is there") await key();
+    }
+    assert.equal(kind(), how === "once the news is there" ? "signed_out" : "signed_in");
+    await news("ended");
+    assert.deepEqual([kind(), host.draft("note"), wire.keep.read()], ["signed_out", undefined, "another"]);
+    await news();
+    assert.equal(renewed(), 1);
+  });
+}
+
+for (const how of ["it ended again", "this page went into it", "this page was in it already"] as const) {
+  test(`the news of a session counts for no later key if ${how}`, async () => {
+    const { wire, host, key, news, renewed, kind } = beside(how === "it ended again" ? undefined : "token");
+    await host.open();
+    await settle();
+    if (how === "it ended again") {
+      await news();
+      await news("ended");
+    } else {
+      host.setDraft("note", "so that the page is not loaded again");
+      if (how === "this page went into it") elsewhere(wire);
+      await news();
+      await settle();
+      assert.equal(kind(), "signed_in");
+      wire.key = "a third";
+      wire.streams.at(-1)!.drop();
+      await settle();
+      await settle();
+    }
+    assert.equal(kind(), "signed_out");
+    await key();
+    assert.deepEqual([kind(), renewed()], ["signed_out", 0], "an \"ended\" can still be on its way here");
+  });
+}
+
+test("a page that is signed in goes on as it is when another tab keeps a key, and looks once whose session it is after the news", async () => {
+  const { wire, host, key, news, renewed } = beside("token");
+  await host.open();
+  await settle();
+  const { phase } = host.status(), asked = wire.calls.length;
+  assert.equal(phase.kind, "signed_in");
+  await key();
+  assert.deepEqual([host.status().phase, wire.calls.length, renewed()], [phase, asked, 0]);
+  await news();
+  assert.deepEqual([host.status().phase, wire.calls.length, renewed()], [phase, asked + 1, 0]);
+});
+
+test("a code that is on its way is not cut off by a sign-in in another tab, and nobody forgets it", async () => {
+  const { wire, host, news, holds } = beside("token");
+  const answer = holds();
+  void host.open("code");
+  await settle();
+  await news();
+  await answer({ signedIn: true, owner: "Drew" });
+  assert.equal(wire.posts().length, 1, "it asked once more and still used the code up");
+  const other = beside("token"), used = other.holds("POST /api/session");
+  void other.host.open("code");
+  await settle();
+  await other.news();
+  assert.equal(other.wire.calls.length, 2, "nothing asks beside it");
+  await used({ signedIn: true, owner: "Drew" });
+  assert.equal(other.wire.calls.filter(({ method, path }) => method === "GET" && path === "/api/session").length, 2);
+  assert.equal(other.kind(), "signed_in");
+  assert.equal(other.wire.posts().length, 1, "a code works once, and the Host counts every other time as a wrong one");
+});
+
+test("the session that a link began is the one of this page, also if another tab signed in meanwhile", async () => {
+  const { wire, host, news, holds, kind } = beside("token");
+  const used = holds("POST /api/session");
+  void host.open("code");
+  await settle();
+  await news();
+  wire.key = "own";
+  await used({ signedIn: true, owner: "Drew", pageKey: "own" });
+  assert.deepEqual([kind(), wire.keep.read(), wire.posts().length], ["signed_in", "own", 1], "a code works once");
+});
+
+test("a link that begins a session tells the other tabs, and one that begins none does not", async () => {
+  const { wire, host, said } = beside("token");
+  await host.open("code");
+  await host.useUp("code");
+  assert.deepEqual(said, []);
+  wire.key = "another";
+  await host.useUp("code");
+  assert.deepEqual(said, ["began"]);
+});
+
+test("why this page is signed out goes on standing there while it finds no new session", async () => {
+  const { wire, host, news } = beside("token");
+  await host.open();
+  await settle();
+  wire.signedOut = true;
+  wire.streams[0]!.drop();
+  await settle();
+  await settle();
+  assert.deepEqual(host.status().phase, { kind: "signed_out", ended: "itself" });
+  await news();
+  assert.deepEqual(host.status().phase, { kind: "signed_out", ended: "itself" });
+});
 
 test("the page waits with loading again while the owner is writing, and says so", async () => {
   let renewed = 0;
@@ -870,24 +1247,68 @@ test("a page that loads again stays signed in, and signing out leaves no key", a
   assert.equal(host.status().phase.kind, "signed_out");
 });
 
-test("a key that no longer fits is thrown away, but never the newer one of another tab", async () => {
+/** A tab in which the key that another one kept comes late. What it drops meanwhile is gone in all of them, as in a browser. */
+async function readsLate() {
+  const here = beside("token"), { wire, host } = here;
+  const { read, write, drop } = wire.keep;
+  let seen: string | undefined;
+  wire.keep.read = () => seen ?? read();
+  wire.keep.drop = (key) => {
+    if (key === undefined || key !== wire.keep.read()) return;
+    seen = undefined;
+    drop(read());
+  };
+  await host.open();
+  await settle();
+  /** Another tab signs in. From `comes` on this one reads its key too. */
+  const signsIn = () => {
+    write(wire.key = "another");
+    seen = "token";
+    return () => { seen = undefined; return here.tells(); };
+  };
+  return { ...here, signsIn };
+}
+
+for (const how of ["it heard of the end and of the sign-in", "it heard only of the sign-in", "it was refused before it heard anything"] as const) {
+  test(`a tab that still reads the old key leaves the new one to the others: ${how}`, async () => {
+    const { wire, news, signsIn, renewed, kind } = await readsLate();
+    if (how === "it heard of the end and of the sign-in") await news("ended");
+    const comes = signsIn();
+    if (how === "it was refused before it heard anything") wire.streams[0]!.drop();
+    else await news();
+    await settle();
+    await settle();
+    if (how === "it was refused before it heard anything") await news();
+    assert.equal(kind(), "signed_out");
+    assert.equal(renewed(), 0);
+    await comes();
+    assert.equal(wire.keep.read(), "another");
+    assert.equal(renewed(), 1);
+  });
+}
+
+test("a key that no longer fits opens nothing, is asked with once, and the next one takes its place", async () => {
   const wire = new Wire();
   wire.key = "another";
-  const made = () => new Host({ keep: wire.keep, fetch: wire.fetch, tabs: tab(), wait: () => new Promise((done) => setImmediate(done)) });
-  await made().open();
-  assert.equal(wire.keep.read(), undefined);
-  wire.keep.write("old");
-  wire.held.add("GET /api/session");
-  const opening = made().open();
-  wire.keep.write("another");
-  wire.calls.at(-1)!.answer(200, { signedIn: false });
-  await opening;
+  const host = new Host({ keep: wire.keep, fetch: wire.fetch, tabs: tab(), wait: () => new Promise((done) => setImmediate(done)) });
+  await host.open();
+  await settle();
+  assert.equal(host.status().phase.kind, "signed_out");
+  assert.equal(wire.calls.length, 1);
+  await host.signIn("code");
   assert.equal(wire.keep.read(), "another");
+  await settle();
+  wire.streams[0]!.drop();
+  wire.signedOut = true;
+  await settle();
+  await settle();
+  assert.equal(host.status().phase.kind, "signed_out");
+  assert.equal(wire.calls.filter(({ method, path }) => method === "GET" && path === "/api/session").length, 2, "it asks no second time with the same key");
 });
 
 test("a browser that stores nothing signs in once and does not load the page in a circle", async () => {
   let renewed = 0;
-  const nothing = { read: () => undefined, write: () => {}, drop: () => {}, works: () => false };
+  const nothing = { read: () => undefined, write: () => {}, drop: () => {}, works: () => false, follow: () => {} };
   const wire = new Wire();
   const host = new Host({ keep: nothing, fetch: wire.fetch, tabs: tab(), renew: () => void renewed++, wait: () => new Promise((done) => setImmediate(done)) });
   await host.open();

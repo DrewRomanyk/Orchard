@@ -1,6 +1,28 @@
 [
   {
     "account": {
+      "atLimit": {
+        "accountId": "claude",
+        "asks": {
+          "effort": "high",
+          "model": "big"
+        },
+        "at": "2026-12-21T22:20:00Z",
+        "backups": [
+          {
+            "accountId": "claude",
+            "taps": true
+          },
+          {
+            "accountId": "second",
+            "taps": false,
+            "whyNot": "It is a plan of the same company."
+          }
+        ],
+        "holds": true,
+        "number": 2,
+        "step": "backup"
+      },
       "available": true,
       "budget": "left",
       "byUse": {
@@ -8,11 +30,13 @@
         "number": 3
       },
       "cannot": {
-        "interrupt": "Orchard cannot do this yet.",
         "steer": "It takes no words while it works."
       },
       "confirmedAt": "2026-12-21T22:20:00Z",
       "id": "codex",
+      "keeps": {
+        "percent": 20
+      },
       "kept": {
         "at": "2026-12-21T22:20:00Z",
         "why": "It is too slow."

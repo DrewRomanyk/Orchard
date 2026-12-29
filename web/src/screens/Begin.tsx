@@ -14,10 +14,11 @@ import { ProjectName } from "../ui/project.tsx";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useHost, useRead, useStatus } from "../ui/use.ts";
-import { checkWord, count, howItEnded, isRunning, leadAccepts, list, messageWord, short, silence, sureSilence } from "../ui/words.ts";
-import { AgentLine, useAgent } from "./AgentLine.tsx";
+import { accountName, afterInterrupt, checkWord, count, GOES_ON_SOON, hasFailed, howItEnded, isGoingOn, isRunning, leadAccepts, list, messageWord, short, silence, sureSilence, whatItDoes } from "../ui/words.ts";
+import { AgentLine, isOnPlan, PaidBy, useAgent } from "./AgentLine.tsx";
 import { sentAsks, takesChanged } from "./Asks.tsx";
 import { askingFirst } from "./AskAgain.tsx";
+import { AskMeInstead, GoesOnAfter, NextAfterLimit } from "./AtLimit.tsx";
 import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
 import { accountsChanged, agentChanged, approved, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, tooOpen } from "./facts.ts";
 import { Stuck } from "./Limit.tsx";
@@ -25,6 +26,7 @@ import { CheckSign, notesOf, ToMade } from "./Shown.tsx";
 import { Wrong } from "./Wrong.tsx";
 import type { TaskView } from "./Task.tsx";
 import { DesignWaits, Follows } from "./TaskHead.tsx";
+import { Stop } from "./TaskWork.tsx";
 import { WaitList } from "./Waits.tsx";
 
 /** The accepted results of earlier phases that the next worker is told about. */
@@ -50,7 +52,7 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
     ))}</ul>]] as [string, ReactNode][] : []),
     ...(phase?.save ? [["Newest save", <><code>{short(phase.save.commit)}</code>: <Quote text={phase.save.note} /></>]] as [string, ReactNode][] : []),
     ...(phase && !phase.run && phase.baseCommit ? [["Starts at", <>Commit <code>{short(phase.baseCommit)}</code></>]] as [string, ReactNode][] : []),
-    ["Works from", publication ? <>Design r{publication.revision}, approved <When at={publication.at} /></> : "Nothing approved yet"],
+    ["Works from", publication ? <>Brief r{publication.revision}, approved <When at={publication.at} /></> : "Nothing approved yet"],
     ...(account ? [["Who pays", <Inert text={account.pays} />], ...(phase && account.plugin !== undefined ? [] : [["Can reach", <Inert text={account.reach} />]])] as [string, ReactNode][] : []),
   ];
 }
@@ -207,7 +209,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const verb = last ? "Continue" : "Start";
   const off =
     phase.handoffBlocked ? "Not possible yet. The reason is above."
-    : !task.design.publication ? "Approve the design first."
+    : !task.design.publication ? "Approve the brief first."
     : !phase.baseCommit && phase.baseProblem ? "Not possible yet. The reason is above."
     : !phase.baseCommit ? "Off until it is known which commit this starts at."
     : !account ? "Choose an agent first."
@@ -219,8 +221,31 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   // It waits for the owner only if they can do something about it here.
   const itself = task.startsItself?.holds && task.startsItself.phaseIds.includes(phase.id) ? task.startsItself : undefined;
   const { goesOn } = phase;
+  if (last && isGoingOn(last)) {
+    return (
+      <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={`Continue ${phase.name}`}>
+        <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold">You interrupted the worker</h2>
+        <p role="status">{GOES_ON_SOON}</p>
+        <Waiting phase={phase} task={task} title="It gets this first" />
+        <Decide><Stop phase={phase} task={task} word /></Decide>
+      </section>
+    );
+  }
   // What keeps it from starting by itself is said with that, and not twice.
   const tries = goesOn?.stuck ?? itself?.stuck;
+  const after = phase.afterLimit;
+  const pays = after && accounts?.find(({ id }) => id === after.accountId);
+  if (after?.next === "goes_on" && !after.stuck) {
+    return (
+      <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={`Continue ${phase.name}`}>
+        <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold"><GoesOnAfter phase={phase} task={task} accounts={accounts} held={held} /></h2>
+        {pays && !isOnPlan(pays) && <p className="text-muted-foreground"><PaidBy account={pays} /></p>}
+        {phase.handoffBlocked && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
+        <Waiting phase={phase} task={task} title="It gets this first" />
+        <AskMeInstead phase={phase} task={task} />
+      </section>
+    );
+  }
   if (goesOn?.holds && !goesOn.stuck) {
     return (
       <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label={`Continue ${phase.name}`}>
@@ -234,7 +259,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   }
   return (
     <section className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3" aria-label={`${verb} ${phase.name}`}>
-      <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold">{last ? <>The last worker {last.ending === "failed" ? <Wrong>{howItEnded(last)}</Wrong> : howItEnded(last)}</> : <><Inert text={phase.name} /> can start</>}</h2>
+      <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold">{last ? <>The last worker {hasFailed(last) ? <Wrong>{howItEnded(last)}</Wrong> : howItEnded(last)}</> : <><Inert text={phase.name} /> can start</>}</h2>
       {phase.handoffBlocked && phase.handoffBlocked !== tries && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
       {!phase.baseCommit && phase.baseProblem && <p className="note"><Inert text={phase.baseProblem} /></p>}
       {itself && <StartsItself task={task} accounts={accounts} />}
@@ -242,9 +267,14 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {/* What follows the owner’s own answer needs no choice of a budget, only what is left of one. */}
       {goesOn && (goesOn.stuck ? <Stuck what="It could not go on yet:" says={goesOn.stuck} account={accounts?.find((a) => a.id === goesOn.accountId && a.budget === "spent")} /> : <p className="note"><Inert text={goesOn.says} /></p>)}
       {goesOn?.holds && <AskMeFirst task={task} number={goesOn.number} focus={`begin-${phase.id}`} />}
+      {after?.says !== undefined && <p className="note"><Inert text={after.says} /></p>}
+      {phase.asksAt !== undefined && <p className="note">Orchard asks you at <When at={phase.asksAt} />, after the reset. If you do not want to wait, continue with another account or model.</p>}
+      {phase.limitIsOver && <p className="note">The limit has reset. You can continue now.</p>}
+      {after?.next === "taps" && <p className="note">You chose <Inert text={accountName(accounts, after.accountId)} /> as the backup for this limit. It starts only when you tap.</p>}
+      {after?.stuck && <><p className="note"><b>Orchard could not go on yet with <NextAfterLimit phase={phase} task={task} accounts={accounts} />: </b><Inert text={after.stuck} /> It tries again by itself.</p><AskMeInstead phase={phase} task={task} /></>}
       {last && (
         <>
-          {(last.endedAt || last.detail) && <p>{last.detail && <Inert text={last.detail} />} {last.endedAt && <span className="text-muted-foreground"><When at={last.endedAt} /></span>}</p>}
+          {(last.endedAt || last.detail) && <p>{last.detail && <Inert text={last.detail} />} {last.interrupted && <Inert text={afterInterrupt(last)!} />} {last.endedAt && <span className="text-muted-foreground"><When at={last.endedAt} /></span>}</p>}
           <p>
             {remembers ? phase.save
               ? <>The same agent goes on from save {phase.save.number}{brings && " together with what others merged since"}, if it can. Then it remembers what it did.</>
@@ -262,7 +292,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
           )}
           {last.kept && (
             <p className="note">
-              Something it left could not be saved. Everything is kept as it was in <code><Inert text={last.kept} /></code>, and the next worker does not get it.
+              Something it left could not be saved. Its folder is kept in <code><Inert text={last.kept} /></code>, and the next worker does not get it. Files that the project ignores can be missing there.
             </p>
           )}
         </>
@@ -270,7 +300,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {newer && <Newer of={would} phase={phase} wanted={wanted} onWant={want} />}
       <Waiting phase={phase} task={task} title="The next worker gets this first" />
       <DesignWaits view={view} />
-      <AgentLine accounts={accounts} of={agent} phase={phase} whyNot={whyNot} />
+      <AgentLine does={whatItDoes(task, [phase])} accounts={accounts} of={agent} phase={phase} whyNot={whyNot} />
       <Plan task={task} />
       {phase.startsWithout && (
         <p className="note">

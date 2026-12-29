@@ -1,3 +1,4 @@
+// Guards rights: what of somebody else's work never goes to the Lead
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Task } from "../../src/api/types.ts";

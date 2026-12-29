@@ -1,3 +1,4 @@
+// Guards tap, data: nothing is lost or doubled wherever the Host dies
 //! The Host dies with SIGKILL wherever its database, git and an agent's process can disagree.
 //! After each restart the owner repeats the same tap and goes on until the phase is accepted.
 //! Then every message, edit, action and process is accounted for.
@@ -6,7 +7,7 @@
 mod program;
 
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -239,17 +240,23 @@ impl Story {
 
     fn go_on(&mut self) {
         self.born = Instant::now();
+        let mut spent = Spent::since(self.born);
         loop {
             let task = self.task();
             let implement = phase(&task, "Implement");
+            spent.saw(self.born, implement);
             // Each life of the Host can cost one run. More means that a script is refused.
             if self.born.elapsed() > LONG || self.starts > self.lives + 2 {
-                panic!("{implement:#}\n{}", self.host().log_text(implement));
+                let (lives, starts) = (self.lives, self.starts);
+                let log = self.host().log_text(implement);
+                panic!("{lives} lives, {starts} starts, {spent}\n{implement:#}\n{log}");
             }
             // Someone's login has nothing to do with the stand-in.
             let settling = implement["handoffBlocked"].is_string();
             let status = text(&implement["status"]).to_owned();
             let ended = |check: &Value| !["waiting", "running"].contains(&text(&check["state"]));
+            // Only then the page lets the owner start it. A busy computer can need a moment for it.
+            let is_known = implement["baseCommit"].is_string();
             let checked = implement["checks"].as_array().unwrap().iter().all(ended);
             match &*status {
                 "blocked" => {
@@ -257,7 +264,7 @@ impl Story {
                     let body = approval(&task);
                     self.tap(&path, body);
                 }
-                "ready" | "continue" | "stopped" if !settling => {
+                "ready" | "continue" | "stopped" if !settling && is_known => {
                     if self.locked && status == "ready" {
                         self.lock_aside(implement);
                     }
@@ -496,6 +503,49 @@ impl Story {
         self.until_tidy();
         self.place.assert_untouched(&owners);
         self.lives
+    }
+}
+
+/// Where the time of one life of the Host went. Only a failure says it, and nothing depends on it.
+struct Spent {
+    born: Instant,
+    last: Instant,
+    state: String,
+    times: BTreeMap<String, Duration>,
+}
+
+impl Spent {
+    fn since(born: Instant) -> Self {
+        Self {
+            born,
+            last: born,
+            state: "before the first look".into(),
+            times: BTreeMap::new(),
+        }
+    }
+
+    /// The time since the last look belongs to what that one saw.
+    fn saw(&mut self, born: Instant, phase: &Value) {
+        if self.born != born {
+            *self = Self::since(born);
+        }
+        let now = Instant::now();
+        let commit = match phase["baseCommit"].is_string() {
+            true => "",
+            false => " without its commit",
+        };
+        let state = format!("{}{commit}", text(&phase["status"]));
+        let before = std::mem::replace(&mut self.state, state);
+        *self.times.entry(before).or_default() += now.duration_since(self.last);
+        self.last = now;
+    }
+}
+
+impl std::fmt::Display for Spent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "this life lasted {:.1?}:", self.last - self.born)?;
+        let mut times = self.times.iter();
+        times.try_for_each(|(state, time)| write!(f, " {state} {time:.1?},"))
     }
 }
 
@@ -1059,6 +1109,52 @@ fn a_project_with_edits_that_could_not_be_kept_is_not_deleted() {
     assert_eq!(folders_of(&place, &project), Vec::<PathBuf>::new());
 }
 
+/// Orchard tries it again by itself, and the owner reads why no new worker can start, but not each time.
+#[test]
+fn what_orchard_itself_cannot_finish_is_in_the_log_once() {
+    let place = Place::new();
+    let (full, tried) = (place.path("full"), place.path("tried"));
+    place.before_git(&format!(
+        "case \"$*\" in *commit-tree*)
+            if [ -e {} ]; then echo x >> {}
+            echo 'fatal: write error: No space left on device' >&2; exit 128; fi;; esac",
+        full.display(),
+        tried.display()
+    ));
+    place.script("implement", "write quiet.txt Hush.\nhang\n");
+    let limits = format!("{LIMITS}|sweep=200");
+    let host = Orchard::start_as(&place, Some(("ORCHARD_LIMITS", &limits)));
+    let project = host.add_project_with(&place, &json!([]));
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    until("it works", || !folders_of(&place, "quiet.txt").is_empty());
+    let part = || phase(&host.task(&task), "Implement").clone();
+    let said = || {
+        let words =
+            "Orchard could not finish this run yet. The disk of this computer is nearly full.";
+        host.log_text(&part()).matches(words).count()
+    };
+
+    fs::write(&full, "").unwrap();
+    let stop = format!("/api/phases/{}/stop", text(&part()["id"]));
+    host.tap(&stop, &json!({ "generation": 1 }));
+    until("the owner reads it", || said() > 0);
+    until("it is tried again and again", || {
+        fs::read_to_string(&tried).is_ok_and(|all| all.lines().count() > 3)
+    });
+    assert!(part()["handoffBlocked"].is_string(), "{:#}", part());
+    assert_eq!(said(), 1);
+
+    fs::remove_file(&full).unwrap();
+    host.until_status(&task, "Implement", "stopped");
+    assert_eq!(said(), 1);
+    assert_eq!(
+        place.number("SELECT count(*) FROM workers WHERE stopped=0"),
+        Some(0)
+    );
+    host.stop();
+}
+
 /// The disk was full when a stopped worker's folder was put away, or it is during the deletion. Its edits are
 /// settled by then, and only the folder that was moved says that there is something else.
 #[test]
@@ -1174,6 +1270,39 @@ fn until(what: &str, is: impl Fn() -> bool) {
         assert!(Instant::now() < deadline, "{what}");
         sleep(SOON);
     }
+}
+
+/// The agent hands in a save, and the owner ends it by force before that is through.
+#[test]
+fn work_is_kept_if_its_agent_is_ended_by_force_during_a_save() {
+    let place = Place::new();
+    let script = "call get_brief {}\nignore-signals\nwrite quiet.txt Half.\n\
+                  call save_progress {\"note\": \"Half\"}\nhang\n";
+    place.script("implement", script);
+    let (host, save) = Orchard::start_and_hold_at(&place, "save written");
+    let task = host.add_task(&host.add_project(&place), "Quiet hours");
+    save.on();
+    host.start_phase(&task, "Implement");
+    save.until_there();
+    // What it writes meanwhile is in no save.
+    fs::write(place.data().join("work/p3-1/later.txt"), "x").unwrap();
+    let run = phase(&host.task(&task), "Implement").clone();
+    let path = format!("/api/phases/{}/stop", text(&run["id"]));
+    host.tap(&path, &json!({ "generation": 1 }));
+    let deadline = Instant::now() + LONG;
+    while !place.processes(&[host.id()]).is_empty() {
+        assert!(Instant::now() < deadline, "the agent goes on");
+        sleep(SOON);
+    }
+    save.go_on();
+    let is_kept = |one: &Value| one["run"]["setAside"]["files"].is_number();
+    let view = host.until(&task, "Implement", is_kept);
+    let view = phase(&view, "Implement");
+    assert_eq!(view["status"], "stopped");
+    // Whether the save still counts or not, both files are in what is kept.
+    let saved = usize::from(!view["save"]["commit"].is_null());
+    assert_eq!(view["run"]["setAside"]["files"], 2 - saved, "{view:#}");
+    host.stop();
 }
 
 /// Whoever looked before the project was deleted would bring its folders back, and nobody would remove
@@ -1441,7 +1570,7 @@ fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
     let shown = host.tap(&format!("/api/tasks/{task}/design"), &new);
     let path = format!("/api/tasks/{task}/approve");
     breaks_off(&path, &approval(&shown), Some(&other));
-    ended(&task, "Stopped because a new design was approved.");
+    ended(&task, "Stopped because a new brief was approved.");
 
     let (task, shown) = begin("Dropped");
     let path = format!("/api/tasks/{task}/drop");

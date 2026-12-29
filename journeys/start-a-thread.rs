@@ -1,3 +1,4 @@
+// Guards rights, tap, data: an agent in a thread has no way to a project, and a tap starts one once
 //! The owner thinks something over with an agent, in a thread that belongs to no project. The real
 //! `orchard` program over real HTTP, with real processes. Only the agent's thinking is a script.
 #![cfg(unix)]
@@ -363,7 +364,7 @@ fn a_snoozed_thread_comes_back_at_its_time_also_after_a_night_without_orchard() 
         assert!(Instant::now() < deadline, "nobody ended the snooze");
         sleep(Duration::from_millis(40));
     }
-    let seen = json!({ "newest": ended["newest"] });
+    let seen = json!({ "newest": ended["newest"], "back": back(&orchard) });
     assert_eq!(
         orchard.tap(&at(&thread, "/seen"), &seen)["back"],
         Value::Null
@@ -399,6 +400,53 @@ fn a_snoozed_thread_comes_back_at_its_time_also_after_a_night_without_orchard() 
     }
     hears();
     is_back(&orchard);
+}
+
+/// The page says that it showed a thread, and that can arrive after the owner snoozed it in another
+/// window and the time was over. Then they still have to hear of that snooze.
+#[test]
+fn a_late_word_that_a_thread_was_seen_leaves_the_reminder_of_a_later_snooze() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let place = Place::new();
+    place.script("thread", "call take_messages {}\ncrash 3\n");
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let thread = started(&orchard, "One");
+    let ended = until(&orchard, &thread, "stopped");
+    let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
+    let now = i64::try_from(now.as_millis()).unwrap();
+    // The time is played, and each snooze gets another one.
+    let comes_back = |over: i64| {
+        let snooze = json!({ "newest": ended["newest"], "generation": 1, "working": false, "away": true, "until": now + DAY });
+        orchard.tap(&at(&thread, "/away"), &snooze);
+        place.sql(&format!("UPDATE threads_away SET until={over}"));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let back = orchard.get(&at(&thread, ""))["back"].clone();
+            if back != Value::Null {
+                break back;
+            }
+            assert!(Instant::now() < deadline, "nobody ended the snooze");
+            sleep(Duration::from_millis(40));
+        }
+    };
+    let seen = |back: Option<&Value>| {
+        let mut seen = json!({ "newest": ended["newest"] });
+        if let Some(back) = back {
+            seen["back"] = back.clone();
+        }
+        orchard.tap(&at(&thread, "/seen"), &seen)["back"].clone()
+    };
+
+    let first = comes_back(now - 2 * DAY);
+    assert_eq!(seen(None), first, "that page never showed it");
+    let wrong = json!({ "newest": ended["newest"], "back": "yesterday" });
+    assert_eq!(orchard.refused(&at(&thread, "/seen"), &wrong).0, 400);
+    assert_eq!(seen(Some(&first)), Value::Null);
+    let second = comes_back(now - DAY);
+    assert_ne!(first, second);
+    assert_eq!(seen(Some(&first)), second, "only the one before was seen");
+    assert_eq!(seen(Some(&second)), Value::Null);
 }
 
 /// It has the time of a Lead's run. Without a limit it would hold its account for ever, and nobody

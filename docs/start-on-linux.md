@@ -39,9 +39,20 @@ sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
 
 **This opens something, for every program and user of the machine.** Ubuntu keeps ordinary programs away from parts of the kernel that only an administrator uses, because attackers often found holes there. With these lines a program can still get there on purpose: it starts bubblewrap and puts itself in the place of `/usr/bin/bwrap` in that sandbox. We tried it, and it reached the kernel's firewall for a network of its own. That alone does not make it an administrator of the machine. Programs that do not know this way, such as `unshare`, are refused as before. So do this on a machine that only you use, and leave it if you do not need such an account.
 
-To take it back, remove that line from both files and run the last command again. Do not switch the protection off for the whole machine instead.
+To take it back, remove that line from both files and run the last command again. Do not switch the protection off for the whole machine instead. Nor give bubblewrap a profile that allows it everything, one with `flags=(unconfined)` and `userns`: then whatever any program of any user starts through it has all rights in a namespace of its own, without the detour above. With such a profile 13 of the 14 tests named below passed, but nothing shows so far that Orchard itself needs it.
 
 Tried on 2026-12-24 on Ubuntu 24.04.5 with an ARM processor, its own kernel 6.8 and bubblewrap 0.9.0, also after a restart, with test programs and not with a real tool.
+
+On 2026-12-27 Orchard's own tests ran with both steps on the same Ubuntu with an x86-64 processor, and 14 failed. By reading, that says more about the tests than about the rooms:
+
+| Tests | What they do that Orchard does not |
+|---|---|
+| 7 | They start Orchard's side in one more sandbox, where Ubuntu refuses it what it may do outside |
+| 5 | They change a network interface in a sandbox, to play a network |
+| 1 | It runs `unshare` in a room, which stays refused, for your tools too |
+| 1 | It was too slow for that kernel, whatever the profile |
+
+More than 30 others build the same rooms without that and are not among those that failed, also those where a room reaches its server and an agent closes in its own commands. **Nobody has tried yet** whether a real tool works in such a room on Ubuntu's own kernel. If one does not start there, or starts and then cannot do its work, please add what Orchard says to [issue 81](https://github.com/DrewRomanyk/Orchard/issues/81), with the lines of `sudo journalctl -k --no-hostname --grep DENIED` that name `bwrap`. They can name your programs and folders, so read them first.
 
 ## 2. Get Orchard and build it
 
@@ -181,9 +192,11 @@ Until then, start no older program with this data, also not one that still reads
 - the rules for what happens without asking you, and who accepts a result
 - a Lead that starts by itself
 - accounts that start work by themselves, and their budget
+- what follows when the limit of an account is reached
 - people whose comments go to an agent
 - kinds, with what you set differently there, and plugins with their accounts
 - connected tools: connect each of them again
+- flags that open step by step. Whoever has one keeps it, and nobody watches its numbers or turns it off until you say yes to it again. Look at each open flag now
 
 Checks that still waited do not run. Accepted work whose branch is not in your repository yet is open again, with the phases after it, if you opened it again, dropped it or put its project away since, or if the newer data cannot be read. **All else is as it was then.** A project that you paused or put away since is not, and an account that you removed since is there again. Look at these before you start work.
 

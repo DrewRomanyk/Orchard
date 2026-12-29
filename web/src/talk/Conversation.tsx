@@ -3,16 +3,17 @@ import { Component, useCallback, useEffect, useId, useMemo, useRef, useState, ty
 import type { Read } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { Account, Agent as Chosen, LeadMark, LeadMessage, LogLine, Run, ThreadMessage } from "../api/types.ts";
-import { Button, buttonVariants } from "../components/button.tsx";
-import { ArrowDown, ArrowRight, Terminal } from "../components/icons.tsx";
+import { Button } from "../components/button.tsx";
+import { ArrowDown, Terminal } from "../components/icons.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
-import { statesOf } from "../frame/state.ts";
 import { Commit } from "../screens/Folder.tsx";
-import { Inert, LeadFace, OneLine } from "../text/Text.tsx";
+import { AboutChip, TaskChip, ThreadNamed, WithChips } from "../screens/Chip.tsx";
+import { addresses } from "../text/inert.ts";
+import { Inert, InertLinked, LeadFace } from "../text/Text.tsx";
 import { When } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
 import { useHost, useRead } from "../ui/use.ts";
-import { accountName, count, howItEnded, took } from "../ui/words.ts";
+import { accountName, afterInterrupt, count, howItEnded, took } from "../ui/words.ts";
 import { Fold } from "./Fold.tsx";
 import { useFollow, whatScrolls } from "./follow.ts";
 import { atBeginning, historyOf, prepend, withNewest } from "./history.ts";
@@ -124,7 +125,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
     return done.includes(true);
   };
   return (
-    <>
+    <WithChips>
       <div ref={box} className="flex-1 [overflow-anchor:none]">
         {!log || loaded.value || loaded.refusal ? (
           <>
@@ -156,7 +157,7 @@ export function Conversation({ to, talk = SILENT, accounts, project, opened = fa
         {foot}
       </div>
       <div ref={end} className="scroll-mb-(--dock,0px)" />
-    </>
+    </WithChips>
   );
 }
 
@@ -250,9 +251,9 @@ function OneRow({ row, to, accounts, project, opened, newest, before, alone, hel
     case "ended": return run && (
       <div className="grid gap-1 py-1.5 text-sm">
         <p className={run.ending === "stopped" ? "text-muted-foreground" : "text-destructive"}>
-          It {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}.{run.detail && <> <Inert text={run.detail} /></>}
+          It {howItEnded(run)}{run.endedAt && <> at <When at={run.endedAt} /></>}.{run.detail && <> <Inert text={run.detail} /></>}{run.interrupted && <> <Inert text={afterInterrupt(run)!} /></>}
         </p>
-        {held && run.ending === "failed" && <p><Inert text={to.next ?? "Your message stays, and the next agent gets it with your next tap on Send."} /></p>}
+        {held && run.ending === "failed" && !run.interrupted && <p><Inert text={to.next ?? "Your message stays, and the next agent gets it with your next tap on Send."} /></p>}
       </div>
     );
   }
@@ -300,10 +301,10 @@ function Owner({ message, to: { atWork, run, rewords } }: { message: Line; to: P
   return (
     <div role="group" aria-label="You" className="grid justify-items-end gap-0.5 pt-5 pb-3">
       <div className={`grid max-w-4/5 gap-1 rounded-lg rounded-br-sm px-4 py-2.5 text-lg leading-relaxed ${waits ? "border border-dashed border-input" : "bg-muted"}`}>
-        {"about" in message && message.about && <p className="text-sm text-muted-foreground">About <a className="text-primary" href={href(...aboutPlace(message.about))}><Inert text={message.about.says} /></a></p>}
-        <p><Inert text={message.text} /></p>
+        {"about" in message && message.about && <p className="text-sm text-muted-foreground">About <AboutChip about={message.about} else={<a className="text-primary" href={href(...aboutPlace(message.about))}><Inert text={message.about.says} /></a>} /></p>}
+        <p><InertLinked text={message.text} /></p>
         {message.outdated && <p className="text-sm">{OUTDATED}</p>}
-        {"thread" in message && message.thread && <p className="text-sm">With the thread <a className="text-primary" href={href(["threads", message.thread.threadId])}><Inert text={message.thread.begins} /></a></p>}
+        {"thread" in message && message.thread && <p className="text-sm">With the thread <ThreadNamed id={message.thread.threadId} else={<a className="text-primary" href={href(["threads", message.thread.threadId])}><Inert text={message.thread.begins} /></a>} /></p>}
         {"draft" in message && message.draft && <p className="text-sm">With the draft <a className="text-primary" href={href(["drafts", String(message.draft.number)])}><Inert text={message.draft.title} /></a> of <Inert text={message.draft.tool} /></p>}
         {"initiative" in message && message.initiative && <p className="text-sm">For the initiative <a className="text-primary" href={href(["initiatives", message.initiative.initiativeId])}><Inert text={message.initiative.name} /></a></p>}
       </div>
@@ -382,21 +383,14 @@ function Beside({ all, to: { run, atWork, log } }: { all: Done[]; to: Partner })
   );
 }
 
-/** The tasks that an answer of the Lead names by their ID or their whole title. */
+/** The tasks that an answer of the Lead names by their ID or their whole title. One that it names by its address is a chip in the text already. */
 function Mentioned({ text, project }: { text: string; project: string | undefined }) {
   const tasks = useRead(paths.read.allTasks).value;
-  const inbox = useRead(paths.read.inbox).value;
-  const named = (tasks ?? []).filter((one) => one.projectId === project && (hasWord(text, one.id) || one.title.length > 7 && text.includes(one.title)));
-  const states = useMemo(() => statesOf(tasks ?? [], inbox?.items ?? []), [tasks, inbox]);
+  const words = useMemo(() => addresses(text).filter((one) => typeof one === "string").join(" "), [text]);
+  const named = (tasks ?? []).filter((one) => one.projectId === project && (hasWord(words, one.id) || one.title.length > 7 && words.includes(one.title)));
   return named.length > 0 && (
-    <ul className="grid list-none gap-1.5">
-      {named.map((one) => (
-        <li key={one.id}>
-          <a href={href(["tasks", one.id])} className={buttonVariants({ variant: "outline" }) + " w-full justify-start font-medium text-foreground no-underline"}>
-            <Glyph state={states.get(one.id) ?? "waiting"} /><OneLine text={one.title} className="flex-1" /><ArrowRight className="text-muted-foreground" />
-          </a>
-        </li>
-      ))}
+    <ul aria-label="Tasks in this answer" className="flex list-none flex-wrap gap-x-1.5 gap-y-1">
+      {named.map((one) => <li key={one.id} className="max-w-full"><TaskChip of={one} /></li>)}
     </ul>
   );
 }

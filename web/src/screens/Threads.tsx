@@ -21,7 +21,7 @@ import { useClock, useSettings } from "../ui/settings.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { lastDay, laterFrom, MORNING, timeOn, TIMES } from "../ui/snooze.ts";
 import { useChange, useDemo, useDraft, useHost, useRead, useSending, useStatus, useUnsure } from "../ui/use.ts";
-import { accountName, clockOnly, tooLong } from "../ui/words.ts";
+import { accountName, clockOnly, isGoingOn, tooLong } from "../ui/words.ts";
 import { NotListed } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { chosenAccount, notReady } from "./facts.ts";
@@ -208,19 +208,20 @@ const TURN = "aria-[current]:border-border aria-[current]:bg-hover aria-[current
 const ROOM = "max-[20rem]:hidden";
 const IN_MENU = "hidden max-[20rem]:flex";
 const RESTS_NOT = "threads-at-work";
+export const AT_WORK = "Not while an agent is at work";
 
 /** What the owner does with the thread as a whole. */
 function Tools({ thread, newest }: { thread: Thread; newest: number }) {
   const { id, status, place } = thread;
   const [snoozing, snooze] = useState(false);
   const [sign, menu] = [useRef<HTMLButtonElement>(null), useRef<HTMLButtonElement>(null)];
-  const { busy, put } = usePutAway(thread, newest);
+  const { busy, put } = usePutAway(thread, newest, "thread-tools");
   // Its answer would only bring the thread back.
-  const works = status === "working";
+  const works = status === "working" || isGoingOn(thread.run);
   const settled = place === "settled";
   const settle = settled ? "Take it back" : "Settle";
   const snoozes = place === "snoozed" ? "Snoozed" : "Snooze";
-  const why = works ? { "aria-describedby": RESTS_NOT, title: "Not while an agent is at work" } : {};
+  const why = works ? { "aria-describedby": RESTS_NOT, title: AT_WORK } : {};
   const turn = `turn.${id}`;
   return (
     <>
@@ -251,9 +252,9 @@ function Tools({ thread, newest }: { thread: Thread; newest: number }) {
 /** So long something has to stand on the page before a tap can be meant for it too. */
 const STOOD = 1000;
 
-/** Settles the thread, snoozes it until a time, or takes it back. */
-function usePutAway({ id, status, run: { generation } }: Thread, newest: number) {
-  const change = useChange("thread-tools");
+/** Settles the thread, snoozes it until a time, or takes it back. `near` is where a refusal belongs. */
+export function usePutAway({ id, status, run: { generation } }: Thread, newest: number, near?: string) {
+  const change = useChange(near);
   const clock = useClock();
   const working = status === "working";
   // The Host refuses an older one, so nothing that has just come in goes out of sight with a tap that was meant before it. A
@@ -279,7 +280,7 @@ function showIt(row: HTMLElement | null) {
 }
 
 /** Until when. Without a time it is back now. */
-function Until({ place, until, put }: { place: Thread["place"]; until: string | undefined; put: (until?: Date) => void }) {
+export function Until({ place, until, put }: { place: Thread["place"]; until: string | undefined; put: (until?: Date) => void }) {
   const host = useHost();
   const clock = useClock();
   const { hours } = useSettings();
@@ -324,7 +325,8 @@ const ONE = "min-h-8.5 w-full justify-start px-2 text-base font-normal";
 
 /**
  * Stands below the last message. Once that is on screen, the owner has had it in front of them, and the Host keeps that
- * for all their devices, also that it is back from a snooze. A page in the background shows nothing. What comes later is not on screen yet, so it does not count.
+ * for all their devices, also that it is back from a snooze. It names the end of that snooze, because the word can arrive after
+ * the owner set another one. A page in the background shows nothing. What comes later is not on screen yet, so it does not count.
  * It says so once for each message, because the Host tells every open page, and also if the Host refuses. One that comes
  * while the last word is on its way waits for that to end.
  */
@@ -343,7 +345,7 @@ function Seen({ thread: { id, unread, back }, talk }: { thread: Thread; talk: Th
       stop();
       const before = said.current;
       said.current = { newest, back };
-      void host.change<Thread, SeeThread>(at, { newest }, paths.read.thread(id)).then(({ kind }) => {
+      void host.change<Thread, SeeThread>(at, { newest, ...(back !== undefined && { back }) }, paths.read.thread(id)).then(({ kind }) => {
         // Orchard never heard it, or nobody knows. It is said again once Orchard is back.
         if (kind === "ignored" || kind === "unknown") said.current = before;
       });
@@ -358,7 +360,8 @@ function Seen({ thread: { id, unread, back }, talk }: { thread: Thread; talk: Th
   return <div ref={mark} className="h-px" />;
 }
 
-const FIELD = "in-thread";
+/** Two threads can stand beside each other. */
+const fieldOf = (thread: string) => `in-thread-${thread}`;
 
 function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage[]; accounts: Account[] | undefined }) {
   const { id, run, status, isEnding, reads, place, until } = thread;
@@ -371,9 +374,9 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
   });
   // An agent at work gets the words without the choice, which stays for the next one.
   const starts = written.told ? !written.told.working : !works;
-  useEffect(() => { if (!staysThere() && !onTab()) arrive(document.getElementById(FIELD)); }, [id]);
+  useEffect(() => { if (!staysThere() && !onTab()) arrive(document.getElementById(fieldOf(id))); }, [id]);
   return (
-    <Composer to={theAgent(thread)} talk={talk} written={written} id={FIELD} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
+    <Composer to={theAgent(thread)} talk={talk} written={written} id={fieldOf(id)} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
       off={isEnding ? CLEANS_UP : undefined} reads={reads && FOLDER_SAYS} {...(starts && { done: paying.choosing.drop })}
       tools={<>
         <ThreadTool accounts={accounts} of={paying} sent={works || written.told !== undefined} disabled={works || change.busy || written.told !== undefined} />

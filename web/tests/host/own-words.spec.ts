@@ -1,3 +1,6 @@
+// Guards tap, data: what waits can be taken back before anybody has it
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { dock, takes } from "../browser/orchard.ts";
 import { expect, test, toApprove } from "./orchard.ts";
@@ -55,6 +58,57 @@ test("a note is not on its way any more once the worker has it, also while that 
   await expect(page.getByText("The first command was pwd.")).toBeVisible();
   await expect(main.getByText("On its way to the worker")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Stop", exact: true }), "it still works").toBeVisible();
+});
+
+const TALKS = `
+call get_brief {}
+call take_messages {}
+remember the bells
+say I am in the middle of it.
+hang
+
+== run 2
+recall
+call take_messages {}
+among conversation import call reply_to_owner {"answers": "$n", "text": "The import, then."}
+call finish {"note": "Said it"}
+finish
+
+== run 3
+say Nobody asked for a third one.
+hang
+`;
+
+for (const lost of [false, true]) test(`an agent that is interrupted goes on once in the same conversation, and nobody taps for it${lost ? ", also if the answer to the tap was lost" : ""}`, async ({ page, orchard }) => {
+  orchard.script("thread", TALKS);
+  writeFileSync(join(orchard.dir, "scripts", "signed-in"), "kim");
+  await orchard.open("threads/new");
+  await page.getByLabel("What do you want to think over?").fill("Look at the export");
+  await takes(page, /^Stand-in/);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const talk = page.getByRole("log", { name: "What you and the agent wrote" });
+  await expect(talk.getByText("I am in the middle of it.")).toBeVisible();
+
+  const box = page.getByRole("textbox", { name: "Write back" });
+  await box.fill("Look at the import first");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  orchard.loseAnswers = lost;
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  if (lost) await expect.poll(() => orchard.sent().filter(({ body }) => (body as { interrupt?: boolean }).interrupt).length).toBeGreaterThan(0);
+  orchard.loseAnswers = false;
+
+  // It answers only if it got these words, and it knows what it kept before them.
+  await expect(talk.getByText("The import, then.")).toBeVisible();
+  // What it did folds under "Worked" only when it has ended. Until then the last "Worked" is that of the run before.
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+  await expect(talk.getByText(/^Worked/)).toHaveCount(2);
+  await talk.getByText(/^Worked/).last().click();
+  await expect(talk).toContainText(/I remember: .*the bells/);
+  await expect(mine(page, "Look at the import first")).toHaveCount(1);
+  await expect(mine(page, "Look at the import first")).toContainText(/ · Read \d\d:\d\d/);
+  await expect(box).toHaveValue("");
+  await expect(talk).not.toContainText("Nobody asked");
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
 });
 
 test("a note that waits stands right above the field, below what the worker said before", async ({ page, orchard }) => {

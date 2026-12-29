@@ -1,5 +1,27 @@
 [
   {
+    "atLimit": {
+      "accountId": "claude",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "at": "2026-12-21T22:20:00Z",
+      "backups": [
+        {
+          "accountId": "claude",
+          "taps": true
+        },
+        {
+          "accountId": "second",
+          "taps": false,
+          "whyNot": "It is a plan of the same company."
+        }
+      ],
+      "holds": true,
+      "number": 2,
+      "step": "backup"
+    },
     "available": true,
     "budget": "left",
     "byUse": {
@@ -7,11 +29,13 @@
       "number": 3
     },
     "cannot": {
-      "interrupt": "Orchard cannot do this yet.",
       "steer": "It takes no words while it works."
     },
     "confirmedAt": "2026-12-21T22:20:00Z",
     "id": "codex",
+    "keeps": {
+      "percent": 20
+    },
     "kept": {
       "at": "2026-12-21T22:20:00Z",
       "why": "It is too slow."
@@ -35,6 +59,28 @@
     "starts": "ask"
   },
   {
+    "atLimit": {
+      "accountId": "claude",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "at": "2026-12-21T22:20:00Z",
+      "backups": [
+        {
+          "accountId": "claude",
+          "taps": true
+        },
+        {
+          "accountId": "second",
+          "taps": false,
+          "whyNot": "It is a plan of the same company."
+        }
+      ],
+      "holds": true,
+      "number": 2,
+      "step": "backup"
+    },
     "available": true,
     "budget": "left",
     "byUse": {
@@ -42,11 +88,13 @@
       "number": 3
     },
     "cannot": {
-      "interrupt": "Orchard cannot do this yet.",
       "steer": "It takes no words while it works."
     },
     "confirmedAt": "2026-12-21T22:20:00Z",
     "id": "codex",
+    "keeps": {
+      "percent": 20
+    },
     "kept": {
       "at": "2026-12-21T22:20:00Z",
       "why": "It is too slow."
@@ -71,6 +119,28 @@
     "starts": "ask"
   },
   {
+    "atLimit": {
+      "accountId": "claude",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "at": "2026-12-21T22:20:00Z",
+      "backups": [
+        {
+          "accountId": "claude",
+          "taps": true
+        },
+        {
+          "accountId": "second",
+          "taps": false,
+          "whyNot": "It is a plan of the same company."
+        }
+      ],
+      "holds": true,
+      "number": 2,
+      "step": "backup"
+    },
     "available": true,
     "budget": "left",
     "byUse": {
@@ -78,11 +148,13 @@
       "number": 3
     },
     "cannot": {
-      "interrupt": "Orchard cannot do this yet.",
       "steer": "It takes no words while it works."
     },
     "confirmedAt": "2026-12-21T22:20:00Z",
     "id": "codex",
+    "keeps": {
+      "percent": 20
+    },
     "kept": {
       "at": "2026-12-21T22:20:00Z",
       "why": "It is too slow."
@@ -106,6 +178,28 @@
     "starts": "ask"
   },
   {
+    "atLimit": {
+      "accountId": "claude",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "at": "2026-12-21T22:20:00Z",
+      "backups": [
+        {
+          "accountId": "claude",
+          "taps": true
+        },
+        {
+          "accountId": "second",
+          "taps": false,
+          "whyNot": "It is a plan of the same company."
+        }
+      ],
+      "holds": true,
+      "number": 2,
+      "step": "backup"
+    },
     "available": true,
     "budget": "left",
     "byUse": {
@@ -113,11 +207,13 @@
       "number": 3
     },
     "cannot": {
-      "interrupt": "Orchard cannot do this yet.",
       "steer": "It takes no words while it works."
     },
     "confirmedAt": "2026-12-21T22:20:00Z",
     "id": "codex",
+    "keeps": {
+      "percent": 20
+    },
     "kept": {
       "at": "2026-12-21T22:20:00Z",
       "why": "It is too slow."
@@ -141,13 +237,22 @@
     "starts": "ask"
   },
   {
+    "atLimit": {
+      "backups": [],
+      "holds": false,
+      "locked": "That is fixed for a Claude plan.",
+      "number": 0
+    },
     "available": false,
     "budget": "not_set",
     "cannot": {
-      "interrupt": "Orchard cannot do this yet.",
+      "interrupt": "Orchard cannot let this tool go on yet.",
       "steer": "It takes no words while it works."
     },
     "id": "codex",
+    "keeps": {
+      "locked": "Its plugin does not tell Orchard what is left."
+    },
     "kind": "codex",
     "limit": {
       "guessed": false,
@@ -161,13 +266,22 @@
     "why": "Usage limit reached until 09:30."
   },
   {
+    "atLimit": {
+      "backups": [],
+      "holds": false,
+      "locked": "That is fixed for a Claude plan.",
+      "number": 0
+    },
     "available": false,
     "budget": "no_limit",
     "cannot": {
-      "interrupt": "Orchard cannot do this yet.",
+      "interrupt": "Orchard cannot let this tool go on yet.",
       "steer": "It takes no words while it works."
     },
     "id": "codex",
+    "keeps": {
+      "locked": "Its plugin does not tell Orchard what is left."
+    },
     "kind": "codex",
     "limit": {
       "guessed": false,
@@ -181,13 +295,22 @@
     "why": "Usage limit reached until 09:30."
   },
   {
+    "atLimit": {
+      "backups": [],
+      "holds": false,
+      "locked": "That is fixed for a Claude plan.",
+      "number": 0
+    },
     "available": false,
     "budget": "left",
     "cannot": {
-      "interrupt": "Orchard cannot do this yet.",
+      "interrupt": "Orchard cannot let this tool go on yet.",
       "steer": "It takes no words while it works."
     },
     "id": "codex",
+    "keeps": {
+      "locked": "Its plugin does not tell Orchard what is left."
+    },
     "kind": "codex",
     "limit": {
       "guessed": false,
@@ -201,13 +324,22 @@
     "why": "Usage limit reached until 09:30."
   },
   {
+    "atLimit": {
+      "backups": [],
+      "holds": false,
+      "locked": "That is fixed for a Claude plan.",
+      "number": 0
+    },
     "available": false,
     "budget": "spent",
     "cannot": {
-      "interrupt": "Orchard cannot do this yet.",
+      "interrupt": "Orchard cannot let this tool go on yet.",
       "steer": "It takes no words while it works."
     },
     "id": "codex",
+    "keeps": {
+      "locked": "Its plugin does not tell Orchard what is left."
+    },
     "kind": "codex",
     "limit": {
       "guessed": false,
@@ -225,7 +357,7 @@
     "available": false,
     "budget": "left",
     "cannot": {
-      "interrupt": "Orchard cannot do this yet.",
+      "interrupt": "Orchard cannot let this tool go on yet.",
       "steer": "It takes no words while it works."
     },
     "id": "codex",
@@ -241,7 +373,7 @@
     "available": false,
     "budget": "left",
     "cannot": {
-      "interrupt": "Orchard cannot do this yet.",
+      "interrupt": "Orchard cannot let this tool go on yet.",
       "steer": "It takes no words while it works."
     },
     "id": "codex",

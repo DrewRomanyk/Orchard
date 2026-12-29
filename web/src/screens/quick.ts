@@ -1,4 +1,4 @@
-import type { Account, ArtifactSummary, Check, Finding, HelpOption, HelpRequest, Phase, PhaseResult, Project, Proposal, ProposalLine, Task } from "../api/types.ts";
+import type { Account, Check, Finding, HelpOption, HelpRequest, Phase, PhaseResult, Project, Proposal, ProposalLine, Task } from "../api/types.ts";
 import { count, steeredSays } from "../ui/words.ts";
 import { askedWith } from "./answer.ts";
 import { olderOf } from "./facts.ts";
@@ -84,7 +84,7 @@ export function against(result: PhaseResult, checks: unknown[], task: Pick<Task,
     gaps.length > 0 && { few: `The ${review ? "reviewer" : "agent"} names ${count(gaps.length, "gap")}`, title: review ? "What the review could not check" : "What the worker did not show", all: gaps },
     offer?.because !== undefined && { few: offer.note || offer.repair ? "The Lead leaves it to you" : bareEnd(offer.because), title: "Why you have this, and not the Lead", all: [offer.because, offer.note, offer.repair].filter((one) => one !== undefined && one !== "") as string[] },
     steered?.word === "yes" && { few: "Somebody also wrote to this agent", all: [steeredSays(steered)] },
-    design.edit && { few: "A newer design waits for you", all: [`r${design.latest.number} of the design waits for you. This was made with r${result.revision}.`] },
+    design.edit && { few: "A newer brief waits for you", all: [`r${design.latest.number} of the brief waits for you. This was made with r${result.revision}.`] },
     olderOf(task, project) && { few: "The project has other checks now", all: ["The project has other checks now. This task keeps those from its first approval."] },
   ];
   return found.filter((one) => one !== false && one !== undefined);
@@ -96,10 +96,3 @@ export const plainList = ({ tasks }: Pick<Proposal, "tasks">): boolean => tasks.
 /** The priority that a new task gets with the list, unless it is the normal one that it would have anyway. */
 export const ownPriority = ({ priority, initiativeId }: Pick<ProposalLine, "priority" | "initiativeId">, project: Pick<Project, "priority"> | undefined) =>
   (priority === "normal" && initiativeId === undefined && project?.priority.level === "normal" ? undefined : priority);
-
-/** What a team calls the ticket that a task follows, such as "WEB-142". Only a link that the owner knows of counts. */
-export function ticketOf(taskId: string | undefined, artifacts: ArtifactSummary[] | undefined): string | undefined {
-  const ticket = taskId === undefined ? undefined : artifacts?.find(({ icon, links }) => icon === "ticket" && links.some((link) => link.taskId === taskId && link.confirmed));
-  const key = ticket?.fields.find(({ name }) => name === "key")?.value;
-  return typeof key === "string" && key !== "" ? key : undefined;
-}

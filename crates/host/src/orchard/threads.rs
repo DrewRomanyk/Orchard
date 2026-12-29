@@ -1,6 +1,6 @@
 //! What the owner does in a thread and what its agent reads. See decision 017.
 
-use orchard_core::handoff::Blocked;
+use orchard_core::{handoff::Blocked, moment::moment_of};
 use orchard_store::{
     self as store, Away, LeadStatus as Status, OwnWords, TalkShown, TalkView, ThreadPlace as Place,
     ThreadView, Worker,
@@ -9,7 +9,7 @@ use orchard_store::{
 use super::{
     Orchard, Reply, SPACE,
     asks::{self, For},
-    fault, nothing_here,
+    fault, interrupts, nothing_here,
     owner::{Did, did, fits, needs_words, outdated, tap},
     projects::{real_folder, same_repository},
     runner,
@@ -131,6 +131,9 @@ impl Orchard {
             fits("The message", text.trim(), LONGEST_MESSAGE)?;
         }
         let view = self.thread_view(thread).await?;
+        if write.interrupt == Some(true) {
+            return self.interrupt_there(owner, &view, write).await;
+        }
         let tap = tap(owner, &write.request_id);
         let asks = asks::asked(write.asks.as_ref());
         let mut reads = None;
@@ -179,6 +182,35 @@ impl Orchard {
         }
         self.changed();
         self.show_thread(thread).await
+    }
+
+    /// The agent at work ends here and goes on with this message.
+    async fn interrupt_there(
+        &self,
+        owner: &str,
+        view: &ThreadView,
+        write: WriteInThread,
+    ) -> Reply<Thread> {
+        let Some(text) = write.text else {
+            return Err(interrupts::without_words());
+        };
+        let tap = tap(owner, &write.request_id);
+        self.can_interrupt(tap, &view.phase).await?;
+        let _turn = self.owner_turn.lock().await;
+        let pays = self.pays_now(&view.phase).await?;
+        let shown = TalkShown {
+            generation: write.generation,
+            working: write.working,
+            newest: write.newest,
+            mark: 0,
+        };
+        let account = self.account(&write.account_id).await?;
+        let asks = asks::asked(write.asks.as_ref());
+        let order = self.order(&account, 0, 0, &asks);
+        let done = (self.store).interrupt_thread(tap, &view.id, &text, shown, order, pays.now());
+        self.end_interrupted(did(done.await?)?).await?;
+        self.changed();
+        self.show_thread(&view.id).await
     }
 
     /// Reading a folder can take long, and the page can send its tap again meanwhile. If one of the two
@@ -236,8 +268,15 @@ impl Orchard {
     }
 
     /// This only goes up, so the same one again changes nothing and none of them is recorded.
-    pub(super) async fn see_there(&self, thread: &str, newest: i64) -> Reply<Thread> {
-        if self.store.see_thread(SPACE, thread, newest).await? {
+    pub(super) async fn see_there(&self, thread: &str, see: &SeeThread) -> Reply<Thread> {
+        let back = match &see.back {
+            None => None,
+            Some(back) => Some(moment_of(back).ok_or_else(|| {
+                Refusal::new(Problem::Invalid, "This is no time at which a snooze ended.")
+            })?),
+        };
+        let seen = self.store.see_thread(SPACE, thread, see.newest, back);
+        if seen.await? {
             self.changed();
         }
         self.show_thread(thread).await
@@ -530,6 +569,8 @@ fn a_tap_is_asked_for_only_when_it_can_start_something() {
             asks: store::Asks::default(),
             models: None,
             agent: None,
+            interrupt: None,
+            edits_to: None,
         },
         reads: None,
         away: None,

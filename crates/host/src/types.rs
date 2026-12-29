@@ -120,6 +120,8 @@ words! {
     enum TaskStage { Open, OnItsWay, Done, Dropped, }
     /// What of a task waits. `merging` can wait only in words, because the owner merges.
     enum StepKind { Designing, Phase, Merging, }
+    /// What a workflow can leave to the owner: all steps of one of its phases, or one step.
+    enum OptionalPart { Phase, Step, }
     /// In the order in which a task reaches them.
     enum Point { DesignApproved, Accepted, Merged, FlagSome, FlagEveryone, Done, }
     /// - `unknown`: nobody who can be read says so. A step waits for it all the same.
@@ -245,6 +247,17 @@ words! {
     /// The two amounts an owner can choose in the MVP.
     enum BudgetChoice { NotSet, NoLimit, }
     enum Starts { Ask, Balanced, }
+    /// What follows when a run on a task ended at the limit of its account.
+    ///
+    /// - `reset`: the same agent goes on when the limit starts again.
+    /// - `lighter`: it goes on at once with another model of the same account.
+    /// - `backup`: it goes on at once on another account. A new agent begins there, with the brief and
+    ///   what was saved.
+    enum LimitStep { Reset, Lighter, Backup, }
+    /// - `goes_on`: by itself, as soon as nothing is in the way of it.
+    /// - `taps`: the owner starts it at the account that they chose for this.
+    /// - `asks`: the owner decides, whatever they chose. `says` has the reason.
+    enum NextAtLimit { GoesOn, Taps, Asks, }
     /// `half` did not get to the end. It goes on only with Finish. Of one that was `opened`,
     /// `stands` says how it is now.
     enum SendingState { Sending, Half, Opened, }
@@ -384,6 +397,15 @@ sent! {
         goes_on: Vec<GoesOnThen>,
     }
 
+    /// What allowing an account without a limit would let start now. Empty if its budget holds nothing.
+    struct Allowing {
+        /// Approved before to start by itself.
+        starts: Vec<StartsThen>,
+        /// Without an approval, because the news came that its agent waited for, and work may start by
+        /// itself on this account.
+        goes_on: Vec<GoesOnThen>,
+    }
+
     /// What archiving the project would be about now. All of it goes back with the tap.
     struct Archiving {
         /// The newest pause, also one that ended, or 0.
@@ -461,6 +483,8 @@ sent! {
         name: String,
         account_id: Id,
         ;
+        /// True for one that ended at a limit. The others waited for news of something outside.
+        after_limit: bool,
         /// Why it does not go on at once.
         detail: String,
     }
@@ -671,7 +695,12 @@ sent! {
     struct NewFolder { path: String, }
 
     /// The project that the tap made or gave a Lead.
-    struct Begun { project_id: Id, }
+    struct Begun {
+        project_id: Id,
+        ;
+        /// The initiative that it made with the message.
+        initiative_id: Id,
+    }
 
     struct OneFolder {
         name: String,
@@ -788,8 +817,44 @@ sent! {
         wish: Wish,
         /// Absent once the owner sent something themselves, or let their right count here again.
         said_no: SaidNo,
+        /// What its workflow leaves to the owner. Absent if that is nothing. `phases` has only what is on.
+        optional: Vec<Optional>,
+        /// The steps that are off because of that. Absent if there are none.
+        off_steps: Vec<OffStep>,
         /// What the newest version of the design says about flags, as long as Orchard has no right for it.
         rollout_plans: RolloutPlans,
+    }
+
+    /// A phase or a step of the workflow that is off until the owner switches it on in an approval. No
+    /// agent gets it while it is off, and nothing waits for it.
+    struct Optional {
+        part: OptionalPart,
+        name: String,
+        /// When it is worth having, in the words of the workflow.
+        worth: String,
+        /// What it lets an agent do. Orchard works this out from its steps.
+        may: String,
+        /// What the newest approval chose. False if there is none.
+        on: bool,
+        ;
+        /// What the design recommends. Absent if nobody said anything. It switches nothing on.
+        advice: OptionalAdvice,
+        /// Why the next approval cannot choose otherwise.
+        fixed: String,
+    }
+
+    struct OptionalAdvice { on: bool, why: String, }
+
+    struct OffStep {
+        id: Id,
+        name: String,
+        /// How many of `Task.phases` come before it.
+        after: usize,
+        /// The newest worker that it had while it was on, or 0.
+        generation: i64,
+        read_only: bool,
+        ;
+        part_of: String,
     }
 
     /// The owner declined a wish of this task, so no right of theirs opens anything for it. An agent can
@@ -939,6 +1004,27 @@ sent! {
         /// A sentence.
         says: String,
         ;
+        /// As in `StartsItself`.
+        stuck: String,
+    }
+
+    /// The newest run of a phase ended at a limit for which the owner had chosen what follows.
+    struct AfterLimit {
+        /// Of that run. `AskAtLimit` sends it back.
+        generation: i64,
+        next: NextAtLimit,
+        step: LimitStep,
+        /// Where it goes on.
+        account_id: Id,
+        /// Nobody said when a limit resets that it waits for, so `at` is only the earliest moment.
+        guessed: bool,
+        ;
+        /// What the next run asks for. Absent if that is nothing.
+        asks: Asks,
+        /// Not before this moment, only for `goes_on`. Absent if it waits for no time.
+        at: String,
+        /// Only for `asks`, a sentence.
+        says: String,
         /// As in `StartsItself`.
         stuck: String,
     }
@@ -1293,6 +1379,13 @@ sent! {
         newer_base: String,
         /// Absent if no answer lets it go on by itself, and once it did.
         goes_on: GoesOn,
+        /// Absent as well once another run began, or if the phase waits for something else.
+        after_limit: AfterLimit,
+        /// When the limit resets that its last run ended at. Until then Orchard does not ask the owner
+        /// to go on, but they can.
+        asks_at: String,
+        /// Present if that limit has reset since, and only the owner lets it go on.
+        limit_is_over: bool,
         /// Absent if Orchard never sent it back and does not consider that now.
         tries: Tries,
         run: Run,
@@ -1353,6 +1446,8 @@ sent! {
         last_sign: String,
         ended_at: String,
         ending: Ending,
+        /// True for one that failed only because its account was at its usage limit.
+        at_limit: bool,
         /// One line, such as "The usage limit is reached until 23:08."
         detail: String,
         /// Edits it left after its last save, kept apart. Read them with `changes?of=<ref>`.
@@ -1363,9 +1458,20 @@ sent! {
         /// edits are not kept yet. Until then its log can still grow, so nobody has read all of it,
         /// and no other one can follow.
         closing: bool,
+        /// Present if the owner interrupted it and nothing goes on because of that yet.
+        interrupted: Interrupted,
         /// Those that the tool or a plugin named, in that order. None if a plugin named none. Absent
         /// if Orchard looked after the run itself, and the tool named none.
         models: Vec<Model>,
+    }
+
+    /// The owner's words stand among the others in any case, and the next run gets them.
+    struct Interrupted {
+        /// The same agent goes on with them by itself, as soon as the end of this run is certain.
+        goes_on: bool,
+        ;
+        /// One sentence, once nothing goes on because of it: why.
+        why: String,
     }
 
     struct Model {
@@ -1376,7 +1482,17 @@ sent! {
 
     struct ChosenBefore { account_id: Id, asks: Asks, }
 
-    struct SetAside { #[serde(rename = "ref")] reference: String, files: i64, }
+    struct SetAside {
+        #[serde(rename = "ref")]
+        reference: String,
+        files: i64,
+        ;
+        /// True while its agent is about to go on after an interrupt, and with these edits.
+        goes_along: bool,
+        /// The worker that began with these edits, because its agent went on after the owner interrupted
+        /// this one. Without this and `goesAlong` no other worker gets them.
+        taken_by: i64,
+    }
 
     struct WithoutMerge {
         says: String,
@@ -1958,6 +2074,9 @@ sent! {
         /// The number of the draft of a connected tool that `design` is, word for word. The Host says so,
         /// not the Lead.
         draft: i64,
+        /// What the workflow leaves to the owner, with what the design recommends. Absent if that is
+        /// nothing.
+        optional: Vec<Optional>,
     }
 
     struct ProposalWait {
@@ -1991,8 +2110,8 @@ sent! {
 
     /// The owner chooses the account, or that the line asks them first.
     struct ProposalStarts {
-        /// By name: those that the Lead named, or else all of them. The Host decides that, and a tap says
-        /// nothing about it.
+        /// By name: those that the Lead named, or else all of them, as far as the design wants them on. The
+        /// Host decides that, and a tap says nothing about it. One that the owner leaves off never starts.
         phases: Vec<String>,
         ;
         /// The one that the Lead suggests. Absent if it suggests none, so it is the usual one of the
@@ -2026,6 +2145,10 @@ sent! {
         kept: KeptAnswer,
         /// Present if only its usage limit is in the way, so the owner may try anyway.
         limit: UsageLimit,
+        /// Absent for one that this Orchard was started without.
+        at_limit: LimitChoice,
+        /// Absent as `at_limit` is.
+        keeps: KeepsRest,
         /// The plugin that starts its agents. `reach` is then to be read before each start, and not
         /// as a small note. Only what the owner approved or answered starts by itself.
         plugin: Id,
@@ -2050,12 +2173,56 @@ sent! {
         runs_as: String,
     }
 
+    /// How much of the account's limit the owner keeps for themselves. Below it nothing new starts by itself,
+    /// also not what they approved beforehand. What runs goes on, and their own taps still start something.
+    struct KeepsRest {
+        ;
+        /// Absent if they keep nothing. `SetKeeps` sends it back.
+        percent: u8,
+        /// Why they can keep nothing here, in a sentence.
+        locked: String,
+    }
+
+    /// What the owner chose for the moment when a run on a task ends at the limit of this account. Without
+    /// a choice that holds nothing follows, and they are asked.
+    struct LimitChoice {
+        /// Of the newest one, or 0. `SetAtLimit` sends it back with `holds`.
+        number: i64,
+        /// It ends if one of its accounts, who is signed in there or the named model changes, and it never
+        /// comes back.
+        holds: bool,
+        /// Every other account. None if `locked`.
+        backups: Vec<LimitBackup>,
+        ;
+        /// Why the owner can choose nothing here, in a sentence.
+        locked: String,
+        step: LimitStep,
+        /// Where it goes on: the account itself, or the backup.
+        account_id: Id,
+        /// The model that they named for it.
+        asks: Asks,
+        at: String,
+        /// Why it counts no more, in a sentence. Absent if they took it back.
+        ended: String,
+    }
+
+    struct LimitBackup {
+        account_id: Id,
+        /// Nothing goes on by itself there. The owner taps.
+        taps: bool,
+        ;
+        /// Why it cannot be one, in a sentence.
+        why_not: String,
+    }
+
     /// Why the owner cannot do these with their words while an agent on this account works. The words can
     /// always wait until it has finished what it does then, and the owner can always stop it.
     struct Cannot {
         /// The agent reads them at its next step and goes on with its work.
         steer: String,
-        /// It ends what it does and goes on with them, in the same conversation.
+        ;
+        /// It ends what it does and goes on with them, in the same conversation. Absent if that can be
+        /// done, although the Host can still refuse it for one agent.
         interrupt: String,
     }
 
@@ -2347,6 +2514,9 @@ sent! {
         /// Markdown a new design starts from.
         design_template: String,
         phases: Vec<WorkflowPhase>,
+        ;
+        /// What it leaves to the owner of each task, all of it off. Absent if that is nothing.
+        optional: Vec<Optional>,
     }
 
     struct WorkflowPhase {
@@ -2364,9 +2534,20 @@ sent! {
         shares_agent: bool,
         /// Present if it is the independent review, which ends with a word.
         review: bool,
+        /// Present if it or its phase is off until the owner switches it on for a task.
+        optional: bool,
         /// Whom the workflow suggests to accept its result. Absent if that is the owner. It
         /// counts only once the owner chose it for a project.
         accept: SuggestedAccept,
+    }
+
+    /// How many tasks that are not over use a workflow. One that no such task uses is left out.
+    struct WorkflowUse {
+        workflow: Id,
+        tasks: i64,
+        /// So many of them keep another text of it than a new task gets, because it changed since they
+        /// were made. A task never changes its own.
+        earlier: i64,
     }
 
     struct SuggestedAccept {
@@ -3236,10 +3417,15 @@ received! {
         left_out: Option<Id>,
         /// With the same tap: these phases start by themselves from now on.
         starts_itself: Option<ByItself>,
+        /// One for each of `Task.optional`. The approval holds for exactly these.
+        optional: Option<Vec<ChosenOptional>>,
         /// Each flag of the design, in that order. With it Orchard moves these flags from now on.
-        /// Absent approves the design without that.
+        /// Absent approves the design without that. If this version counts already, it has to be absent: what the
+        /// owner agreed to for its flags stays.
         rollouts: Option<Vec<ReadPlan>>,
     }
+
+    struct ChosenOptional { part: OptionalPart, name: String, on: bool, }
 
     /// The phases that start by themselves, and the account for that. One that had a worker goes on
     /// from its save.
@@ -3293,6 +3479,13 @@ received! {
         request_id: RequestId,
         /// `StartsItself.number` or `GoesOn.number` on screen.
         number: i64,
+    }
+
+    /// The owner is asked after this run, whatever they chose for the limit of its account.
+    struct AskAtLimit {
+        request_id: RequestId,
+        /// `AfterLimit.generation` on screen.
+        generation: i64,
     }
 
     /// A question exactly as it was on screen.
@@ -3427,6 +3620,9 @@ received! {
         generation: i64,
         working: bool,
         outdates: Option<Id>,
+        /// True if the worker at work ends now and goes on with this first. Refused if it cannot, and then it
+        /// works on and nothing is written down.
+        interrupt: Option<bool>,
     }
 
     /// The owner changes what they wrote to an agent, or takes it back. It starts nothing. Refused from
@@ -3737,6 +3933,9 @@ received! {
         about: Option<About>,
         /// With a text: the open initiative of the project in which the owner wants it.
         initiative: Option<Id>,
+        /// With a text: one that the same tap makes for it, or nothing happens. Not together with
+        /// `initiative`.
+        new_initiative: Option<NewAim>,
         /// The Lead gets this draft of a connected tool to read, and it waits for the owner no more.
         /// Without a text the message says to make a task of it.
         draft: Option<i64>,
@@ -3754,6 +3953,8 @@ received! {
         mark: Option<i64>,
         /// As in `AskLead`.
         pause: Option<i64>,
+        /// As in `Note`. Only with a text or a draft, and to a Lead at work.
+        interrupt: Option<bool>,
     }
 
     /// The first words to the Lead of a project that had none on screen, or that the same tap makes.
@@ -3813,7 +4014,12 @@ received! {
         pause: Option<i64>,
         /// As in `ByItself`, for each task of `starts`. Absent without one.
         tries: Option<i64>,
+        /// Each line whose design this approves and that has `optional`.
+        optional: Option<Vec<LineOptional>>,
     }
+
+    /// One choice for each of `ProposalLine.optional`.
+    struct LineOptional { key: String, chosen: Vec<ChosenOptional>, }
 
     struct UsualAgent {
         /// `Project.agent` on screen.
@@ -3865,6 +4071,8 @@ received! {
         working: bool,
         /// `Thread.newest` on screen.
         newest: i64,
+        /// As in `Note`. Only with a text and to an agent at work.
+        interrupt: Option<bool>,
     }
 
     /// The page showed the thread. It starts nothing and approves nothing.
@@ -3872,6 +4080,8 @@ received! {
         request_id: RequestId,
         /// The last message that was on screen. What came after it stays unread.
         newest: i64,
+        /// `Thread.back` on screen. The end of any other snooze stays unseen.
+        back: Option<String>,
     }
 
     /// The owner settles a thread, snoozes it or takes it back. It starts, stops and deletes nothing, and
@@ -3958,6 +4168,36 @@ received! {
         by_use: PaidByUse,
     }
 
+    /// What follows at the limit of an account. It counts for runs that end after this tap.
+    struct SetAtLimit {
+        request_id: RequestId,
+        /// `LimitChoice.number` and `holds` on screen.
+        number: i64,
+        holds: bool,
+        /// Absent if the owner wants to be asked.
+        then: Option<ThenAtLimit>,
+    }
+
+    struct SetKeeps {
+        request_id: RequestId,
+        /// From 1 to 99. Absent if the owner keeps nothing.
+        percent: Option<u8>,
+        /// `KeepsRest.percent` on screen before the change.
+        was: Option<u8>,
+    }
+
+    struct ThenAtLimit {
+        step: LimitStep,
+        /// Where it goes on: the account itself, or the backup.
+        account_id: Id,
+        /// The full name of the model. A lighter one has to be named.
+        asks: Option<Asks>,
+        /// `Account.signed_in` on screen, of the account that has the limit.
+        signed_in: Option<String>,
+        /// The same of `account_id`.
+        theirs: Option<String>,
+    }
+
     struct SetFavorite {
         request_id: RequestId,
         /// `OfferedModel.name`.
@@ -3970,5 +4210,7 @@ received! {
         budget: BudgetChoice,
         /// The setting on screen before the change.
         was: Budget,
+        /// `Allowing.starts` on screen. Absent, nothing may start with it.
+        starts: Option<Vec<SeenStart>>,
     }
 }

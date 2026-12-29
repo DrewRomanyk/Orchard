@@ -65,6 +65,10 @@ name = "closed-room"
 path = "../../journeys/closed-room.rs"
 
 [[test]]
+name = "after-a-limit"
+path = "../../journeys/after-a-limit.rs"
+
+[[test]]
 name = "tries-again"
 path = "../../journeys/tries-again.rs"
 
@@ -121,6 +125,10 @@ name = "make-a-kind-yours"
 path = "../../journeys/make-a-kind-yours.rs"
 
 [[test]]
+name = "interrupt-and-go-on"
+path = "../../journeys/interrupt-and-go-on.rs"
+
+[[test]]
 name = "kinds-that-come-along"
 path = "../../journeys/kinds-that-come-along.rs"
 
@@ -167,6 +175,10 @@ path = "../../journeys/build-on-others.rs"
 [[test]]
 name = "open-as-an-artifact"
 path = "../../journeys/open-as-an-artifact.rs"
+
+[[test]]
+name = "review-loop"
+path = "../../journeys/review-loop.rs"
 
 [[test]]
 name = "merged-is-live"

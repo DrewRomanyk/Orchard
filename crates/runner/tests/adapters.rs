@@ -1,5 +1,9 @@
+// Guards room, leaves: what each tool of an agent is forbidden, and no token shows
 //! Command lines and output of each tool. No tool is started here.
 #![cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
+
+#[path = "common/written_program.rs"]
+mod written_program;
 
 use std::{
     fs,
@@ -15,6 +19,7 @@ use orchard_runner::{
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use written_program::write_program;
 
 const TOKEN: &str = "a-secret-token";
 const DONE: Exit = Exit {
@@ -64,7 +69,6 @@ fn antigravity() -> Antigravity {
 }
 
 fn antigravity_of(name: &str, servers: &str, plugins: &str, settings: Option<&str>) -> Antigravity {
-    use std::os::unix::fs::PermissionsExt;
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let home = dir.join(format!("{name}-{}", std::process::id()));
     let config = home.join(".gemini/antigravity-cli");
@@ -80,10 +84,7 @@ fn antigravity_of(name: &str, servers: &str, plugins: &str, settings: Option<&st
              --version) echo 1.6.4 ;;\n'mcp list') echo '{servers}' ;;\n\
              'plugin list --json') echo '{plugins}' ;;\n*) exit 1 ;;\nesac\n"
         );
-        let new = home.join(format!("agy-{:?}", std::thread::current().id()));
-        fs::write(&new, text).unwrap();
-        fs::set_permissions(&new, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::rename(&new, &program).unwrap();
+        write_program(&program, &text);
     }
     Antigravity { program, home }
 }
@@ -870,6 +871,48 @@ fn an_error_claude_code_recovered_from_is_forgotten() {
         reader.line(Stream::Out, line.as_bytes());
     }
     assert_eq!(failure(reader.end(DONE)), Failure::Connection);
+}
+
+/// Orchard can stop a run right after the tool named its limit, and before it said how it ended.
+#[test]
+fn a_limit_is_known_before_the_tool_says_how_it_ended() {
+    let sample = |name: &str| {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/samples/");
+        fs::read_to_string(folder.to_owned() + name).unwrap()
+    };
+    let limit = |tool: &dyn Adapter, lines: &[&str]| {
+        let mut reader = tool.reader();
+        for line in lines {
+            reader.line(Stream::Out, line.as_bytes());
+        }
+        reader.limit().map(failure)
+    };
+    let claude = Claude::installed("");
+    let all = sample("claude-usage-limit.documentation.jsonl");
+    let all: Vec<_> = all.lines().collect();
+    let resets = Some(Reset::At(1_798_000_000));
+    let reached = Some(Failure::UsageLimit { resets });
+    assert_eq!(limit(&claude, &all[..2]), reached);
+    // The event alone can be about a request that is then paid in another way.
+    assert_eq!(limit(&claude, &all[..1]), None);
+    let goes_on =
+        r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Going on"}]}}"#;
+    assert_eq!(limit(&claude, &[all[0], all[1], goes_on]), None);
+    let pause = r#"{"type":"assistant","error":"rate_limit","message":{"content":[{"type":"text","text":"Slow down"}]}}"#;
+    assert_eq!(limit(&claude, &[pause]), None, "a short pause");
+    // Without a reset time its words can still say so.
+    let by_its_words = limit(&claude, &all[1..2]);
+    assert!(matches!(by_its_words, Some(Failure::UsageLimit { .. })));
+
+    let codex = Codex::installed("");
+    let all = sample("codex-usage-limit.capture.jsonl");
+    let until_error = |line: &&str| !line.contains("turn.failed");
+    let before: Vec<_> = all.lines().take_while(until_error).collect();
+    let resets = Some(Reset::Said("at 11:08 PM".into()));
+    let reached = Some(Failure::UsageLimit { resets });
+    assert_eq!(limit(&codex, &before), reached);
+    let goes_on = r#"{"type":"item.started","item":{"id":"i9","type":"command_execution","command":"ls","status":"in_progress"}}"#;
+    assert_eq!(limit(&codex, &[&before[..], &[goes_on]].concat()), None);
 }
 
 /// A time that nobody can name would come back as an error wherever it is read.
@@ -2013,15 +2056,9 @@ fn program(dir: &TempDir, rest: &str) -> PathBuf {
 
 /// A program that answers `--version`, and everything else as `rest` says.
 fn bare_program(dir: &TempDir, rest: &str) -> PathBuf {
-    let [text, new, program] = ["text", "new", "tool"].map(|name| dir.path().join(name));
+    let program = dir.path().join("tool");
     let script = format!("#!/bin/sh\n[ \"$*\" = --version ] && exec echo 1.2.3\n{rest}\n");
-    fs::write(&text, script).unwrap();
-    // A program cannot start while it is open for writing. If this test wrote it itself, a program
-    // that another test starts at that moment could hold it open.
-    let mut install = std::process::Command::new("/usr/bin/install");
-    let done = install.args(["-m", "755"]).args([&text, &new]).status();
-    assert!(done.unwrap().success());
-    fs::rename(&new, &program).unwrap();
+    write_program(&program, &script);
     program
 }
 

@@ -24,14 +24,23 @@ export const PaidBy = ({ account }: { account: Account }) => (
     : account.pays && <>Who pays: <Inert text={account.pays} /></>
 );
 
-/** Who works, how, and who pays, inside a sentence. `of` is what it is asked for. Whatever is no plan of the owner's comes in the Host's words. */
-export function AgentWords({ account, of = {}, ...rest }: { account: Account; of?: Knows | undefined; exact?: boolean }) {
+/** Whether the owner's own plan pays, or nobody. Everybody else comes in the Host's words, see `PaidBy`. */
+export const isOnPlan = ({ kind, plugin, byUse }: Account) => kind === "stand_in" || (plugin === undefined && byUse === undefined);
+
+/** The end of a sentence about an agent: who pays. `brief` is for a heading, and then `PaidBy` stands below it. */
+export const Paid = ({ account, brief = false }: { account: Account; brief?: boolean }) => (
+  account.kind === "stand_in" ? ", which costs nothing"
+    : isOnPlan(account) ? `, on your ${PLANS[account.kind]} plan`
+    : brief ? ", paid by use"
+    : account.pays && <>. Who pays: <Inert text={account.pays.replace(/\.$/, "")} /></>
+);
+
+/** Who works, how, and who pays, inside a sentence. `of` is what it is asked for. */
+export function AgentWords({ account, of = {}, brief, ...rest }: { account: Account; of?: Knows | undefined; exact?: boolean; brief?: boolean | undefined }) {
   return (
     <>
       <Is account={account} of={{ ...of, next: true }} {...rest} inSentence />
-      {account.kind === "stand_in" ? ", which costs nothing"
-        : account.plugin === undefined && account.byUse === undefined ? `, on your ${PLANS[account.kind]} plan`
-        : account.pays && <>. Who pays: <Inert text={account.pays.replace(/\.$/, "")} /></>}
+      <Paid account={account} {...(brief !== undefined && { brief })} />
     </>
   );
 }
@@ -40,8 +49,8 @@ export function AgentWords({ account, of = {}, ...rest }: { account: Account; of
  * Who does the next run, in the same words as `AgentWords`. `goesOn` is the last run of the agent that would go on, see
  * `lastOfAgent`.
  */
-export function NextAgent({ account, asks, goesOn }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined }) {
-  return <AgentWords account={account} of={goesOn && isSameAgent(goesOn, account.id, asks) ? goesOnAs(asks, goesOn) : nextAs(asks)} />;
+export function NextAgent({ account, asks, goesOn, brief }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined; brief?: boolean }) {
+  return <AgentWords account={account} brief={brief} of={goesOn && isSameAgent(goesOn, account.id, asks) ? goesOnAs(asks, goesOn) : nextAs(asks)} />;
 }
 
 /**
@@ -132,7 +141,9 @@ export const MayGo = ({ name }: { name: string }) =>
   <p className="text-sm text-muted-foreground">If <Inert text={name} /> does not list this model any more by then, nothing starts and you read why.</p>;
 
 /** Which agent starts, the way to choose another one, and what the owner has to know before the tap. */
-export function AgentLine({ accounts, of, whyNot, phase, alone = false }: {
+export function AgentLine({ does, accounts, of, whyNot, phase, alone = false }: {
+  /** What the agent will do, see `whatItDoes`. Without it nobody knows what the choice is for. */
+  does: string;
   accounts: Account[] | undefined;
   of: AgentChoice;
   whyNot: (account: Account) => string | undefined;
@@ -156,8 +167,10 @@ export function AgentLine({ accounts, of, whyNot, phase, alone = false }: {
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        {/* On a phone it stands behind the button, beside who pays. Before it, it would take a line of its own and push the button down. */}
+        <span className="font-semibold max-sm:order-1">{does}<span className="max-sm:hidden">:</span></span>
         <ModelPicker accounts={accounts} chosen={agent} onPick={pick} whyNot={whyNot} alone={alone} keeps={keepsUnknown} {...(same && { others: [same] })} {...(before.length > 0 && { before: { title: "Chosen before", agents: before } })} />
-        {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}
+        {account && <span className="text-sm text-muted-foreground max-sm:order-2"><PaidBy account={account} /></span>}
       </div>
       {account && <NotListed account={account} asks={agent?.asks} alone={alone} />}
       {account && takes && <IfNew account={account} asks={takes.asks} goesOn={goesOn} />}

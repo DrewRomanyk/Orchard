@@ -1,3 +1,4 @@
+// Guards rights, tap: who accepts is what the page showed
 import type { Page } from "@playwright/test";
 import { audit, expect, test, type Orchard, takes } from "./orchard.ts";
 
@@ -187,7 +188,7 @@ test("the editor shows what changed too, and never drops a condition that cannot
   orchard.mock.world.packs[0]!.workflows[0]!.phases[1] = unmarked;
   orchard.mock.world.packs[0]!.workflows[0]!.fingerprint = "flow-build-2";
   await page.reload();
-  await expect(build).toContainText("What you chose does not fit the new phases");
+  await expect(build).toContainText("What you chose does not fit the new steps");
   for (const name of ["Build", "Review"]) await expect(phase(page, name).getByRole("radio", { name: "You", exact: true })).toBeChecked();
   await expect(build.getByRole("button", { name: "Accept everything myself" })).toBeVisible();
 });
@@ -234,7 +235,7 @@ test("the same cannot be given again if the phases are other ones, and a workflo
   orchard.mock.accepts.get("prj-orchard")!.push({ number: 2, workflow: "old/gone", phases: BOTH, at: new Date().toISOString(), since: "gone", changes: [], leadAccountId: "acc-codex" });
   await orchard.open("projects/prj-orchard/accepts");
   const build = flow(page, "Build and review");
-  await expect(build).toContainText("What you chose does not fit the new phases");
+  await expect(build).toContainText("What you chose does not fit the new steps");
   await expect(build.getByRole("button", { name: /^Allow the same/ })).toHaveCount(0);
   await expect(build.getByRole("button", { name: "Choose again" })).toBeVisible();
   await expect(flow(page, "old/gone")).toContainText("No pack has this workflow any more.");

@@ -1,3 +1,4 @@
+// Guards rights, data: nothing happens twice after a lost answer, and only for who may ask
 //! A worker that lost a reply hears what its call really did, and nothing happens twice. The
 //! Host finds what is left to do after a crash. Two connections to one SQLite file. The Host,
 //! git and the checks are stand-ins.
@@ -112,6 +113,8 @@ impl Desk {
             snapshot: "{}",
             phases: &[phase("build", false), phase("review", true)],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         let task = done(one.create_task(tap(), task, None).await?);
         let shown = Approve {
@@ -124,6 +127,7 @@ impl Desk {
             outdates: &[],
             left_out: None,
             starts: None,
+            optional: &[],
             rollouts: &[],
         };
         done(one.approve(tap(), &task, shown).await?);
@@ -476,7 +480,11 @@ async fn only_checks_on_a_current_save_run() -> Result<()> {
         commit,
         name: "test",
     };
-    let attempt = desk.one.start_check(on("c1")).await?.unwrap();
+    let attempt = desk
+        .one
+        .start_check(on("c1"), &desk.phases[0])
+        .await?
+        .unwrap();
     assert!(desk.one.check_is_wanted(on("c1"), attempt).await?);
     // Still first after a crash.
     assert_eq!(next().await?, Some(first));
@@ -505,7 +513,7 @@ async fn a_check_result_that_nobody_took_does_not_hold_up_a_finish() -> Result<(
         commit: "c1",
         name: "test",
     };
-    let attempt = desk.one.start_check(on).await?.unwrap();
+    let attempt = desk.one.start_check(on, &desk.phases[0]).await?.unwrap();
     let ended = desk.one.end_check(on, attempt, CheckState::Fail, "Quiet.");
     assert!(ended.await?);
     let untaken = "SELECT count(*) FROM deliveries WHERE state='pending'";
@@ -539,7 +547,11 @@ async fn a_check_result_stays_with_its_own_commit_and_output() -> Result<()> {
         Ok::<_, sqlx::Error>(told.collect::<Vec<_>>())
     };
     desk.one.save(&worker, saving(0, "c1")).await?;
-    let first = desk.one.start_check(on("c1")).await?.unwrap();
+    let first = desk
+        .one
+        .start_check(on("c1"), &desk.phases[0])
+        .await?
+        .unwrap();
     let ended = desk
         .one
         .end_check(on("c1"), first, CheckState::Fail, "No file.");
@@ -547,7 +559,11 @@ async fn a_check_result_stays_with_its_own_commit_and_output() -> Result<()> {
     desk.one.save(&worker, saving(1, "c2")).await?;
     let failed = ["fail", "c1", "No file."].map(str::to_owned);
     assert_eq!(told().await?, std::slice::from_ref(&failed));
-    let second = desk.one.start_check(on("c2")).await?.unwrap();
+    let second = desk
+        .one
+        .start_check(on("c2"), &desk.phases[0])
+        .await?
+        .unwrap();
     assert_eq!(
         told().await?,
         [failed],
@@ -562,7 +578,11 @@ async fn a_check_result_stays_with_its_own_commit_and_output() -> Result<()> {
     // It runs again and nobody knows how that ended. What it printed is not from the pass.
     let seen = [("test".to_owned(), CheckState::Pass, second)];
     done(desk.one.rerun_checks(tap(), &build, "c2", &seen).await?);
-    let third = desk.one.start_check(on("c2")).await?.unwrap();
+    let third = desk
+        .one
+        .start_check(on("c2"), &desk.phases[0])
+        .await?
+        .unwrap();
     let ended = desk
         .one
         .end_check(on("c2"), third, CheckState::Unknown, "Lost.");
@@ -589,13 +609,13 @@ async fn an_accepted_phase_hears_how_a_check_ended_now() -> Result<()> {
         let Finished::Proposed(result) = finished.await? else {
             panic!("not proposed")
         };
-        let first = desk.one.start_check(on()).await?.unwrap();
+        let first = desk.one.start_check(on(), &desk.phases[0]).await?.unwrap();
         let ended = desk.one.end_check(on(), first, before, "Before.");
         assert!(ended.await?);
         desk.accept_with(&result, "c1", before, first).await?;
         let shown = [("test".to_string(), before, first)];
         done(desk.one.rerun_checks(tap(), &build, "c1", &shown).await?);
-        let second = desk.one.start_check(on()).await?.unwrap();
+        let second = desk.one.start_check(on(), &desk.phases[0]).await?.unwrap();
         let ended = desk.one.end_check(on(), second, now, "Now.");
         assert!(ended.await?);
 

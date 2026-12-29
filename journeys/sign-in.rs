@@ -1,3 +1,4 @@
+// Guards rights, leaves: only the owner gets in, and only from Orchard's page
 //! Only the owner gets in, and only from Orchard's own page. Every case is a real request to a
 //! real Host. What is behind the Host is a stand-in.
 #![cfg(unix)]
@@ -756,9 +757,12 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/packs", ""),
     ("GET /api/packs/:pack/skills/:skill", "skill_text x x"),
     ("GET /api/bundles", ""),
+    ("GET /api/workflow-uses", ""),
     ("GET /api/plugins", ""),
     ("GET /api/plugins/:id/at-work", "at_work_on_plugin x"),
     ("POST /api/accounts/:id/starts", "Drew set_starts x 1"),
+    ("POST /api/accounts/:id/at-limit", "Drew set_at_limit x 1"),
+    ("POST /api/accounts/:id/keeps", "Drew set_keeps x 1"),
     ("POST /api/accounts/:id/risk", "Drew accept_risk x 1"),
     ("POST /api/accounts/:id/lost", "Drew accept_lost x 1"),
     ("POST /api/plugins/:id/agree", "Drew agree_to_plugin x 1"),
@@ -852,6 +856,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/projects/:id/feedback", "feedback x"),
     ("GET /api/projects/:id/proposals", "proposals x"),
     ("GET /api/projects/:id/pause", "pausing x"),
+    ("GET /api/accounts/:id/budget", "allowing x"),
     ("POST /api/projects/:id/pause", "Drew pause x 1"),
     ("POST /api/projects/:id/go-on", "Drew go_on x 1"),
     ("GET /api/projects/:id/archive", "archiving x"),
@@ -997,6 +1002,7 @@ const DOES: &[(&str, &str)] = &[
         "Drew start_by_itself x 1",
     ),
     ("POST /api/tasks/:id/ask-first", "Drew ask_first x 1"),
+    ("POST /api/phases/:id/ask-at-limit", "Drew ask_at_limit x 1"),
     ("POST /api/phases/:id/checks/stop", "Drew stop_check x 1"),
     ("POST /api/requests/:id/answer", "Drew answer x 1"),
     ("POST /api/requests/:id/take", "Drew take x 1"),
@@ -1043,6 +1049,7 @@ fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => json!(samples::empty_inbox()),
         "Pausing" => json!(samples::pausing()),
+        "Allowing" => json!(samples::allowing()),
         "Archiving" => json!(samples::archiving()),
         "ArchivedProject" => json!(samples::archived_project()),
         "RunsNow" => json!(samples::runs_now(Some("t-1"))),
@@ -1052,7 +1059,8 @@ fn sample_of(answer: &str) -> Value {
             path: "/home/owner/garden".into()
         }),
         "Begun" => json!(orchard_host::types::Begun {
-            project_id: "p-1".into()
+            project_id: "p-1".into(),
+            initiative_id: None,
         }),
         "Repository" => json!(samples::repository(Some("main"))),
         "TaskSummary" => json!(samples::summary()),
@@ -1079,6 +1087,7 @@ fn sample_of(answer: &str) -> Value {
         "Pack" => json!(samples::pack()),
         "SkillText" => json!(samples::skill_text()),
         "Bundles" => json!(samples::bundles()),
+        "WorkflowUse" => json!(samples::workflow_use()),
         "Plugins" => json!(samples::plugins()),
         "Plugin" => json!(samples::plugin()),
         "Kinds" => json!(samples::kinds()),
@@ -1133,7 +1142,7 @@ async fn every_route_does_its_own_work_for_the_owner() {
         // These have cases of their own.
         if about.ends_with("Session")
             || ["/api/events", "/api/evidence/:id"].contains(&path)
-            || path.ends_with("/budget")
+            || route == "POST /api/accounts/:id/budget"
         {
             continue;
         }

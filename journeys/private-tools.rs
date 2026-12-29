@@ -1,3 +1,4 @@
+// Guards rights, data: what began with a private folder stays when that is gone, and nobody else gets it
 //! Somebody keeps their own way of working in a private folder and attaches it to an unchanged
 //! Orchard. The folder can break or go away. What they began with it stays.
 
@@ -153,6 +154,151 @@ fn work_that_began_with_a_private_workflow_goes_on_without_it() {
     let told = host.log_text(phase(&done, SECOND));
     assert!(told.contains("The certificate ran out."), "{told}");
     assert!(!place.path("a-program-ran").exists());
+}
+
+#[test]
+fn a_workflow_says_how_many_open_tasks_keep_which_text_of_it() {
+    let place = Place::new();
+    with_a_rollout(&place);
+    let host = Orchard::start(&place);
+    let project = host.add_project_with(&place, &json!([]));
+    let make = |title: &str| {
+        let new = json!({ "title": title, "outcome": "At night nothing rings.", "workflow": "own/ship",
+            "fingerprint": host.fingerprint("own/ship"), "design": "## Outcome\n\nQuiet." });
+        host.tap(&format!("/api/projects/{project}/tasks"), &new)
+    };
+    let uses = || host.get("/api/workflow-uses");
+    let says = |tasks: i64, earlier: i64| json!([{ "workflow": "own/ship", "tasks": tasks, "earlier": earlier }]);
+    assert_eq!(uses(), json!([]));
+    make("Quiet hours");
+    let bells = make("Quiet bells");
+    assert_eq!(uses(), says(2, 0));
+
+    // What is over does not count.
+    host.tap(
+        &format!("/api/tasks/{}/drop", text(&bells["id"])),
+        &dropping(&bells),
+    );
+    assert_eq!(uses(), says(1, 0));
+
+    // The one from before keeps its text.
+    let file = place.path("packs/own/workflows/ship/workflow.json");
+    let other = fs::read_to_string(&file).unwrap();
+    let other = other.replace("Do Implement.", "Do it well.");
+    fs::write(&file, other).unwrap();
+    assert_eq!(uses(), says(1, 1));
+    make("Quiet doors");
+    assert_eq!(uses(), says(2, 1));
+
+    // Nobody gets a new one from a pack that is gone.
+    fs::remove_dir_all(place.path("packs/own")).unwrap();
+    assert_eq!(uses(), says(2, 2));
+
+    // Nothing of an archived project is open.
+    let archive = format!("/api/projects/{project}/archive");
+    let card = host.get(&archive);
+    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"], "stops": [],
+        "pullRequests": [], "waitedForBy": [] });
+    host.tap(&archive, &seen);
+    assert_eq!(uses(), json!([]));
+}
+
+#[test]
+fn a_phase_of_my_own_workflow_runs_only_if_i_switched_it_on() {
+    let place = Place::new();
+    with_a_rollout(&place);
+    place.script(
+        "default",
+        "call get_brief {}\nwrite done.md It is quiet.\n\
+         call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n",
+    );
+    let host = Orchard::start(&place);
+    let project = host.add_project_with(&place, &json!([]));
+    let agreed = "## Outcome\n\nQuiet.\n\nSwitch on Rollout and Check the logs, the owner agreed.";
+    let new = may_leave_out(&host, agreed);
+    let task = host.tap(&format!("/api/projects/{project}/tasks"), &new);
+    let names = |task: &Value| -> Vec<String> {
+        let steps = task["phaseDetails"].as_array().unwrap().iter();
+        steps.map(|step| text(&step["name"]).to_owned()).collect()
+    };
+    // Whatever the text says, nothing is on, and the page has Orchard's own sentence on what each may do.
+    assert_eq!(names(&task), ["Implement", "Write it down"]);
+    let parts = task["optional"].as_array().unwrap();
+    assert_eq!((parts.len(), &parts[0]["on"]), (2, &json!(false)));
+    assert_eq!(
+        parts[0]["may"],
+        "An agent may change files, on a branch of its own."
+    );
+    assert_eq!(
+        parts[1]["may"],
+        "An agent only reads here and changes no files."
+    );
+    assert_eq!(parts[0]["advice"], Value::Null);
+    let off = task["offSteps"].as_array().unwrap().iter();
+    let off: Vec<_> = off.map(|one| (text(&one["name"]), &one["after"])).collect();
+    assert_eq!(
+        off,
+        [("Switch it on", &json!(1)), ("Check the logs", &json!(1))]
+    );
+
+    let path = format!("/api/tasks/{}/approve", text(&task["id"]));
+    let mut approve = approval(&task);
+    assert_eq!(
+        host.refused(&path, &approve).0,
+        409,
+        "an old page says nothing"
+    );
+    approve["optional"] = switched(true, false);
+    let task = host.tap(&path, &approve);
+    let id = text(&task["id"]).to_owned();
+    assert_eq!(names(&task), ["Implement", "Switch it on", "Write it down"]);
+
+    // An agent gets only what is on.
+    let mut told = String::new();
+    for step in ["Implement", "Switch it on"] {
+        host.start_phase(&id, step);
+        let done = host.until_status(&id, step, "result");
+        told += &host.log_text(phase(&done, step));
+        host.accept(&id, step, true);
+    }
+    assert!(told.contains("Switch it on"), "{told}");
+    // The words of the design name it. The brief lists it nowhere else.
+    assert!(!told.contains("Do Check the logs."), "{told}");
+
+    // What is off cannot be started, also by whoever knows its ID.
+    let now = host.task(&id);
+    let logs = &now["offSteps"][0];
+    let (_, mut body) = start(&now, "Write it down");
+    body["generation"] = 0.into();
+    let path_off = format!("/api/phases/{}/start", text(&logs["id"]));
+    let (status, why) = host.refused(&path_off, &body);
+    assert!(status >= 400, "{why}");
+    assert_eq!(
+        names(&host.task(&id)),
+        ["Implement", "Switch it on", "Write it down"]
+    );
+
+    // What it was built on stays, and the page says why.
+    assert!(text(&now["optional"][0]["fixed"]).contains("is accepted"));
+    let mut without = approval(&now);
+    without["optional"] = switched(false, false);
+    assert_eq!(host.refused(&path, &without).0, 409);
+
+    // The task ends without the step that is off.
+    host.start_phase(&id, "Write it down");
+    let done = host.until_status(&id, "Write it down", "result");
+    let report = phase(&done, "Write it down");
+    let told = host.log_text(report);
+    assert!(
+        told.contains("Implement") && !told.contains("Switch it on"),
+        "{told}"
+    );
+    let branch = text(&report["branch"]);
+    assert!(branch.ends_with("-write-it-down"), "{branch}");
+    host.accept(&id, "Write it down", true);
+    let ended = host.task(&id);
+    assert_eq!(ended["stage"], "on_its_way", "{ended:#}");
+    assert!(host.stop().success());
 }
 
 #[test]
