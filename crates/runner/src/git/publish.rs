@@ -307,7 +307,8 @@ impl Project {
     /// one came. If there is none yet, write down that the branch arrived and then call
     /// [`Project::ask_for`]. After a stop, a second one could be opened otherwise. `may_push` is asked
     /// after every look at the place and right before something leaves, because the looks can have taken
-    /// minutes. If it says why not, nothing leaves.
+    /// minutes. If it says why not, nothing leaves. Only whether the pull request still takes a later commit
+    /// is asked once more after it.
     pub fn bring(
         &self,
         one: &Request,
@@ -359,6 +360,13 @@ impl Project {
             return Err(Half { got, why });
         }
         (one.still_takes(onto, &now)).map_err(|error| half(got, error))?;
+        // `may_push` can take minutes, and in that time somebody can end the draft.
+        let may_push = || {
+            may_push()?;
+            let now = one.asked(onto).map_err(|error| error.to_string())?;
+            let takes = one.still_takes(onto, &now);
+            takes.map_err(|error| error.to_string())
+        };
         (self.push(one, &mut got, may_push)).map_err(|error| half(got, error))?;
         Ok(None)
     }

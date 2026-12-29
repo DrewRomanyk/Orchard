@@ -558,7 +558,8 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- `parts` is there if that reading said something about named parts, and `contains` if its kind can say
 -- whether it has the change of a task in it, with an answer for each that was asked. `was_draft` is 1 as
 -- soon as Orchard knows that it is or was a draft, and never 0 again: `draft_yeses` says when rules act
--- there. All times are Unix milliseconds.
+-- there. `drafted_again` is the highest number that its kind ever said for how often it was made a draft
+-- again. All times are Unix milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -592,6 +593,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     parts TEXT CHECK (json_valid(parts)),
     contains TEXT CHECK (json_valid(contains)),
     was_draft INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1)),
+    drafted_again INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
@@ -853,8 +855,8 @@ WHEN new.state IN ('did', 'asked') AND old.state NOT IN ('did', 'asked') BEGIN
         WHERE space = new.space AND id = new.artifact) WHERE space = new.space AND id = new.id;
 END;
 
--- The yes to what is there after something was a draft, for exactly `version`. `by` is what gave it, and
--- only 'owner' counts now. `names` has what the owner read that rules do there from then on, and `action`
+-- The yes to what is there after something was a draft, for exactly `version`, and only until it was made
+-- a draft more often than `again`. `by` is what gave it, and only 'owner' counts now. `names` has what the owner read that rules do there from then on, and `action`
 -- is there if the tap that ended the draft was the yes. `ended` says why one counts no longer, and nothing
 -- brings it back.
 CREATE TABLE IF NOT EXISTS draft_yeses (
@@ -862,6 +864,7 @@ CREATE TABLE IF NOT EXISTS draft_yeses (
     space TEXT NOT NULL,
     artifact TEXT NOT NULL,
     version TEXT NOT NULL,
+    again INTEGER NOT NULL,
     by TEXT NOT NULL,
     who TEXT NOT NULL,
     names TEXT NOT NULL CHECK (json_valid(names)),
@@ -936,6 +939,13 @@ CREATE TABLE IF NOT EXISTS action_requests (
 
 CREATE UNIQUE INDEX IF NOT EXISTS one_request ON action_requests (space, artifact, name)
     WHERE replaced = 0;
+
+-- One that ends a draft only by asking for it keeps its state, so its yes ends here if nothing came of it.
+CREATE TRIGGER IF NOT EXISTS draft_yes_not_happened AFTER UPDATE OF state ON action_requests
+WHEN new.state = 'failed' BEGIN
+    UPDATE draft_yeses SET ended = 'not_done'
+    WHERE space = new.space AND action = new.action AND ended IS NULL;
+END;
 
 -- Its end is a reading of its own too, or an agent could wait for one that it saw before.
 CREATE TRIGGER IF NOT EXISTS request_ended AFTER UPDATE OF state ON action_requests
@@ -3249,12 +3259,19 @@ BEGIN
         (SELECT id FROM artifacts_sent_as_drafts WHERE space = new.space AND task = new.task);
 END;
 
--- What a task has outside. An artifact that is no longer linked counts too, because another task can have it.
-CREATE VIEW IF NOT EXISTS artifacts_of_tasks AS
+CREATE VIEW IF NOT EXISTS linked_or_sent AS
 SELECT space, task, artifact FROM artifact_links
 UNION SELECT space, task, id FROM artifacts_sent_as_drafts
 UNION SELECT a.space, s.task, a.id FROM artifacts a JOIN sendings s ON s.space = a.space
     AND s.commit_id = a.version AND a.version <> '';
+
+-- What a task has outside. An artifact that is no longer linked counts too, because another task can have it,
+-- and so does the same pull request under another kind.
+CREATE VIEW IF NOT EXISTS artifacts_of_tasks AS
+SELECT space, task, artifact FROM linked_or_sent
+UNION SELECT t.space, t.task, b.id FROM linked_or_sent t
+    JOIN artifacts a ON a.space = t.space AND a.id = t.artifact AND a.link IS NOT NULL
+    JOIN artifacts b ON b.space = a.space AND lower(b.link) = lower(a.link);
 
 -- The owner opened the work again, so their yes was to something else than what comes now.
 CREATE TRIGGER IF NOT EXISTS draft_yes_sent_back AFTER UPDATE OF decision, superseded ON results

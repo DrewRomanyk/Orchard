@@ -270,7 +270,7 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             None,
         ),
         InboxKind::ApproveDesign => (
-            "Read and approve what the page shows. Building starts only after that.",
+            "Read and approve the brief, or the design if an agent wrote one. Building starts only after that.",
             None,
         ),
         InboxKind::Start => (
@@ -615,6 +615,7 @@ mod tests {
             artifact_id: None,
             action_id: None,
             questions: None,
+            unreviewed: None,
             why: None,
             step: None,
         }

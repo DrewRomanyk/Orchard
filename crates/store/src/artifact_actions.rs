@@ -11,7 +11,7 @@ use crate::{
     artifact_links::{About, LinkedBy, NewLink, link},
     artifacts::{OfKind, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
-    drafted::{DraftYes, is_overtaken, keep_yes},
+    drafted::{DraftYes, is_overtaken, keep_yes, names_all},
     leads::may_act,
     overrides::counts,
     requests_outside::{self, AskedView, Bound, COLUMNS, answered, begin, held, settle},
@@ -135,6 +135,8 @@ pub struct NewAction<'a> {
     pub again_of: Option<&'a str>,
     /// What the owner read that their rules do here from then on, if it ends a draft.
     pub names: &'a [String],
+    /// The tasks whose rules those are.
+    pub tasks: &'a [String],
     pub retry_of: Option<&'a str>,
 }
 
@@ -356,14 +358,14 @@ impl Store {
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::NoWork).await? {
             return Ok(earlier.into());
         }
-        let found: Option<(String, i64, bool, String)> = sqlx::query_as(
-            "SELECT version, reading, gone, kind FROM artifacts WHERE space=? AND id=?",
+        let found: Option<(String, i64, bool, String, i64)> = sqlx::query_as(
+            "SELECT version, reading, gone, kind, drafted_again FROM artifacts WHERE space=? AND id=?",
         )
         .bind(tap.space)
         .bind(new.artifact)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((version, reading, gone, kind)) = found else {
+        let Some((version, reading, gone, kind, again)) = found else {
             return Ok(Refusal::Missing.into());
         };
         // A page from before the archive still shows the button.
@@ -374,8 +376,11 @@ impl Store {
         if gone || version != new.version || new.reading > reading || over != new.kind.over {
             return Ok(Refusal::Outdated.into());
         }
-        let is_yes = (new.kind.draft.as_ref()).is_some_and(|draft| draft.ends == new.runs);
-        if is_yes && is_overtaken(&mut tx, tap.space, new.artifact).await? {
+        let is_yes = new.kind.ends_draft(new.runs);
+        if is_yes
+            && (is_overtaken(&mut tx, tap.space, new.artifact).await?
+                || !names_all(&mut tx, tap.space, new.artifact, new.tasks).await?)
+        {
             return Ok(Refusal::Outdated.into());
         }
         let open: Vec<(String, Option<i64>)> = sqlx::query_as(
@@ -482,7 +487,9 @@ impl Store {
             let yes = DraftYes {
                 artifact: new.artifact,
                 version: new.version,
+                again,
                 names: new.names,
+                tasks: new.tasks,
                 kind: new.kind,
             };
             keep_yes(&mut tx, tap, yes, Some(&id), now).await?;

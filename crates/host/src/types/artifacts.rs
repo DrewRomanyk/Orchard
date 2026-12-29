@@ -68,7 +68,7 @@ pub struct InputValue {
     pub value: Scalar,
 }
 
-/// What a rule of the owner lets happen by itself.
+/// What a rule of the owner lets happen without asking them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 #[serde(deny_unknown_fields)]
@@ -80,6 +80,10 @@ pub struct ActsThen {
     /// The owner keeps it for a person there, so it asks them first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asks: Option<bool>,
+    /// The Lead or the worker, if one of them may do it. Absent if it happens by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub who: Option<WhoMay>,
 }
 
 /// How a task wants one event. `event` is one of `Kind.events`.
@@ -501,7 +505,10 @@ sent! {
     struct AfterDraft {
         /// It is one now. The action with `KindAction.onlyYou` is the yes. Otherwise `YesAfterDraft` is.
         still: bool,
-        /// What the owner's rules let happen by itself after that yes, for every task that it belongs to.
+        /// How often it was made a draft again, as far as Orchard knows.
+        again: i64,
+        /// What the owner's rules let happen after that yes, for every task that it belongs to. With what
+        /// the Lead and the worker may do then.
         by_itself: Vec<ActsThen>,
     }
 
@@ -885,6 +892,8 @@ received! {
         request_id: RequestId,
         /// `ArtifactSummary.version` on screen. The yes is for that one alone.
         version: String,
+        /// `AfterDraft.again` on screen. The yes ends once it was a draft more often.
+        again: i64,
         /// `AfterDraft.by_itself` as on screen. If something else can happen by itself then, the Host
         /// refuses. Absent like an empty list.
         by_itself: Option<Vec<ActsThen>>,

@@ -1360,6 +1360,7 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
         artifact_id: full.then(|| s("artifact-1")),
         action_id: full.then(|| s("action-1")),
         questions: full.then_some(3),
+        unreviewed: full.then_some(true),
         why: full.then(|| s("The test passed.")),
         step: full.then(|| latest_step(LogKind::Ran)),
     }
@@ -1870,7 +1871,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "YesAfterDraft",
-            json!({"requestId": "1", "version": "9c1d", "byItself": [acts_then()]}),
+            json!({"requestId": "1", "version": "9c1d", "again": 1, "byItself": [acts_then()]}),
         ),
         ("TakeBackKind", json!({"requestId": "1", "at": AT})),
         (
@@ -3167,6 +3168,7 @@ fn merges() -> ActsThen {
         title: s("Merge"),
         shown: s("c04d"),
         asks: Some(true),
+        who: None,
     }
 }
 
@@ -3176,6 +3178,7 @@ pub fn acts_then() -> ActsThen {
         title: s("Change the switch"),
         shown: s("3f9a"),
         asks: None,
+        who: None,
     }
 }
 
@@ -3271,7 +3274,14 @@ pub fn artifact() -> Artifact {
         by_itself: Some(vec![acts_then()]),
         after_draft: Some(AfterDraft {
             still: true,
-            by_itself: vec![acts_then()],
+            again: 1,
+            by_itself: vec![
+                acts_then(),
+                ActsThen {
+                    who: Some(WhoMay::Lead),
+                    ..merges()
+                },
+            ],
         }),
     }
 }

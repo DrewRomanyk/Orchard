@@ -10,7 +10,6 @@ use sqlx::{Result, Row, SqliteConnection};
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
-    needs_person::{self, NeedsPerson},
     tasks::project_of,
     values::{from_json, json},
     wishes::{self, CreateRule, Gives, Stops, StoredBound, ToCreate},
@@ -34,6 +33,9 @@ pub struct DraftRightView {
     pub by: String,
     pub at: i64,
 }
+
+const KEPT_BEFORE: &str = "This was handed in while pushing or opening a pull request needed a person here, \
+    so it stays with you.";
 
 /// Those that count, whatever became of them so far. One that is out of this list never comes back,
 /// because each number in it only goes up.
@@ -153,27 +155,24 @@ pub(crate) async fn due(
     Ok(all)
 }
 
-/// What keeps a draft of this result for a person: a setting of now, or one that ended when the result was
+/// Why a draft of this result is for a person: a setting of now, or one that ended when the result was
 /// there already. The owner lets nothing go by ending it.
 pub(crate) async fn needs(
     tx: &mut SqliteConnection,
     space: &str,
     (task, result): (&str, &str),
-) -> Result<Option<NeedsPerson>> {
+) -> Result<Option<String>> {
     if let Some(now) = wishes::needs(tx, space, task).await? {
-        return Ok(Some(now));
+        return Ok(Some(now.says()));
     }
-    let before: Option<i64> =
-        sqlx::query_scalar("SELECT draft_kept_by FROM results WHERE space=? AND id=?")
-            .bind(space)
-            .bind(result)
-            .fetch_optional(&mut *tx)
-            .await?
-            .flatten();
-    match before {
-        Some(number) => needs_person::numbered(tx, space, number).await,
-        None => Ok(None),
-    }
+    let before: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM results WHERE space=? AND id=? AND draft_kept_by IS NOT NULL)",
+    )
+    .bind(space)
+    .bind(result)
+    .fetch_one(tx)
+    .await?;
+    Ok(before.then(|| KEPT_BEFORE.into()))
 }
 
 /// The setting with this number does not hold these tasks any more. What is handed in already stays with
