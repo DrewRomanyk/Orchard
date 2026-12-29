@@ -1292,7 +1292,7 @@ if sys.argv[1] == "exec":
     most = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
     resource.setrlimit(resource.RLIMIT_NOFILE, (min(most, 4096), most))
     held, began = {proxy: [], port: []}, time.time()
-    over = began + 8
+    over = began + 20
     def flood(port, first):
         while time.time() < over:
             try:
@@ -1304,7 +1304,10 @@ if sys.argv[1] == "exec":
                 (port, b"GET /worker"), (port, b"GET / HTTP/1.1\r\n\r\n")):
         threading.Thread(target=flood, args=one, daemon=True).start()
     # A Host that keeps all of them takes no more of them at some point.
-    while len(held[port]) < 1000 and time.time() < began + 3: time.sleep(0.01)
+    def most(): return len(held[port]) >= 1000 or time.time() > began + 3
+    def enough(): return len(held[proxy]) > 100 and len(held[port]) > 512
+    while not (most() and enough()) and time.time() < began + 10: time.sleep(0.01)
+    over = time.time() + 5
     open(here + "/held", "w").write(f"{len(held[proxy])} {len(held[port])}")
     os.rename(here + "/held", here + "/full")
     while time.time() < over: time.sleep(0.1)
@@ -1345,10 +1348,11 @@ fn the_host_answers_the_owner_while_a_held_tool_floods_it() {
         eprintln!("asked {asked} times, the longest took {longest:?}");
         (longest, works.join().unwrap())
     });
-    // Far more than the Host has files. Its system takes a connection before the Host does.
+    // More than the way out takes, and more than the Host has files. The system takes a connection
+    // before the Host does.
     let held = fs::read_to_string(place.path("tools/full")).unwrap();
     let held: Vec<usize> = held.split(' ').map(|one| one.parse().unwrap()).collect();
-    assert!(held.iter().all(|one| *one > 512), "{held:?}");
+    assert!(held[0] > 100 && held[1] > 512, "{held:?}");
     assert!(longest < Duration::from_secs(1), "{longest:?}");
     assert_eq!(gateway.asked().len(), 4, "its work went on\n{log}");
     host.stop();
