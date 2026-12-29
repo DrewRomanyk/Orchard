@@ -274,11 +274,11 @@ const ifOf = job => /^ {4}if: (.+)$/m.exec(jobs[job])?.[1];
 
 test("one place switches all of it off while the repository is private", () => {
   assert.equal(flow.match(/repository\.private/g).length, 1);
-  assert.equal(ifOf("plan"), "${{ !github.event.repository.private }}");
+  assert.match(ifOf("plan"), /^\$\{\{ !github\.event\.repository\.private && \([^()]+\) && \((?:[^()]|\([^()]+\))+\) \}\}$/, "checks.test.mjs has what each of them does");
   for (const name of Object.keys(jobs).filter(one => one !== "plan")) {
     assert.match(jobs[name], /^ {4}needs: (plan|\[plan, .+\])$/m, name);
     // GitHub skips a job behind one that was skipped, unless its condition asks for more. `outputs` of a skipped job are empty.
-    if (/always|cancelled|failure|success/.test(ifOf(name))) assert.match(ifOf(name), /^always\(\) && needs\.plan\.outputs\.kind == 'check'( && [^|]+)?$/, name);
+    if (/always|cancelled|failure|success/.test(ifOf(name))) assert.match(ifOf(name), /^always\(\) && needs\.plan\.outputs\.began == 'yes'( && [^|]+)?$/, name);
   }
 });
 
@@ -290,15 +290,14 @@ test("the result waits for every job in which something runs", () => {
 
 test("exactly one of the two workflows checks a pull request, and a push gets both once the repository is public", () => {
   const own = readFileSync(new URL("../../.github/workflows/check.yml", import.meta.url), "utf8");
-  const holds = (text, github) => new Function("github", "needs", "always", `return ${text.replace(/^\$\{\{ (.+) \}\}$/, "$1")}`)(github, { plan: { outputs: planned(github) } }, () => true);
-  const kindOfEvent = /^ {2}KIND: \$\{\{ (.+) \}\}$/m.exec(flow)[1].replaceAll("github.event.pull_request.labels.*.name", "[]").replaceAll(/(?<=[a-z_])\.(?=[a-z])/g, "?.").replace("contains(", "((all, one) => all.includes(one))(");
-  /** What `plan` says to the others. Nothing, if GitHub skips it. */
-  const planned = github => holdsPlan(github) ? { kind: new Function("github", `return ${kindOfEvent}`)(github) } : {};
-  const holdsPlan = github => new Function("github", `return ${ifOf("plan").replace(/^\$\{\{ (.+) \}\}$/, "$1")}`)(github);
+  const holds = (text, github, outputs) => {
+    const expression = text.replace(/^\$\{\{ (.+) \}\}$/, "$1").replaceAll("github.event.pull_request.labels.*.name", "[]").replaceAll(/(?<=[a-z_])\.(?=[a-z])/g, "?.");
+    return Boolean(new Function("github", "needs", "always", "contains", `return ${expression}`)(github, { plan: { outputs } }, () => true, (all, one) => all.includes(one)));
+  };
   for (const isPrivate of [true, false]) {
     for (const event_name of ["push", "pull_request"]) {
       const github = { event_name, event: { repository: { private: isPrivate }, ...(event_name === "pull_request" && { action: "opened", pull_request: { draft: false } }) } };
-      const here = new RegExp(`^ {2}${event_name}:$`, "m").test(flow) && holds(ifOf("result"), github), there = Boolean(holds(/^ {4}if: (.+)$/m.exec(own)[1], github));
+      const here = new RegExp(`^ {2}${event_name}:$`, "m").test(flow) && holds(ifOf("result"), github, holds(ifOf("plan"), github) ? { began: "yes" } : {}), there = holds(/^ {4}if: (.+)$/m.exec(own)[1], github);
       assert.deepEqual([here, there], isPrivate ? [false, true] : [true, event_name === "push"], `${event_name}, private: ${isPrivate}`);
     }
   }
@@ -337,7 +336,7 @@ test("a stranger reaches none of the owner's computers, no secret and no command
   assert.equal(commands.length, flow.match(/^ {8}run: /gm).length);
   for (const one of commands) assert.doesNotMatch(one, /\$\{\{/);
   // What somebody else chose, such as the name of a branch, is in no variable either.
-  assert.doesNotMatch(flow, /head\.ref|head_ref|\.title|\.body|label\.name(?! != 'check')/);
+  assert.doesNotMatch(flow, /head\.ref|head_ref|\.title|\.body|label\.name(?! [!=]= 'check')/);
 });
 
 test("the only actions are GitHub's own, each by its full commit, and nothing is kept for another check", () => {

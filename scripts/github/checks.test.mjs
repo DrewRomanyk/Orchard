@@ -270,56 +270,82 @@ test("the workflow has the least rights and puts nothing from outside into a com
   const commands = [...text.matchAll(/^( *)(?:- )?run: (?:\|\n((?:\1 {2,}.*\n)+)|(.+)\n)/gm)].map(([, , block, line]) => block ?? line);
   assert.equal(commands.length, text.match(/\brun: /g).length);
   for (const one of commands) assert.doesNotMatch(one, /\$\{\{/);
-  // The variables that a step gets have only what GitHub makes itself, or one of four words.
+  // The variables that a step gets have only what GitHub makes itself, or one of two words.
   const given = [...text.matchAll(/^ +([A-Z_]+): (.+)$/gm)].map(([, name, value]) => `${name} ${value}`);
   assert.deepEqual([...new Set(given)], ["SHA ${{ github.event.pull_request.head.sha || github.sha }}",
-    "KIND ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'fork' || github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}", "GH_TOKEN ${{ github.token }}"]);
-  // GitHub and gh count a job that was skipped as good, so it may happen for one reason only. parts.test.mjs has both sides of it.
-  assert.deepEqual([...text.matchAll(/^ {4}if: (.+)$/gm)].map(([, one]) => one), ["github.event_name == 'push' || github.event.repository.private"]);
+    "KIND ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'fork' || 'check' }}", "GH_TOKEN ${{ github.token }}"]);
+  // GitHub and gh count a job that was skipped as good, so nobody goes by the job. parts.test.mjs has when that happens.
+  assert.deepEqual([...text.matchAll(/^ {4}if: (.+)$/gm)].map(([, one]) => one), ["(github.event_name == 'push' || github.event.repository.private) && (github.event.action != 'labeled' || github.event.label.name == 'check') && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'check'))"]);
 });
 
-test("each push and the label get one check, and nothing else gets or stops one", () => {
-  const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8");
-  assert.match(text, /^ {4}types: \[opened, reopened, synchronize, labeled\]$/m, "a draft that is ready starts no empty job before each merge");
+test("each push and the label get one check, and nothing else takes a computer or stops one, in both workflows", () => {
+  const [own, theirs] = ["check", "github"].map(name => readFileSync(join(ROOT, `.github/workflows/${name}.yml`), "utf8"));
   // Of what GitHub's expressions can do, these use only what JavaScript means by it too.
-  const [group, name, kind, runsOn] = [/^ {2}group: \$\{\{ (.+) \}\}$/m, /^ {4}name: \$\{\{ (.+) \}\}$/m, /^ {6}KIND: \$\{\{ (.+) \}\}$/m, /^ {4}runs-on: \$\{\{ (.+) \}\}$/m].map(one => {
-    const expression = one.exec(text)[1].replaceAll("github.event.pull_request.labels.*.name", "labels").replaceAll(/(?<=[a-z_])\.(?=[a-z])/g, "?.");
-    return new Function("github", "labels", "contains", `return ${expression}`);
-  });
-  for (const [action, { draft = false, labels = [], label }, is, says] of [
-    ["opened", {}, "check", "Check"], ["synchronize", {}, "check", "Check"], ["labeled", { label: "check", labels: ["check"] }, "check", "Check"],
-    ["opened", { draft: true }, "draft", "Not checked, because it is a draft"], ["synchronize", { draft: true, labels: ["other"] }, "draft", "Not checked, because it is a draft"],
-    ["labeled", { draft: true, label: "check", labels: ["check"] }, "check", "Check"], ["synchronize", { draft: true, labels: ["check"] }, "check", "Check"],
-    ["labeled", { label: "other", labels: ["other", "check"] }, "nothing", "Nothing new to check"], ["labeled", { draft: true, label: "other", labels: ["other"] }, "nothing", "Nothing new to check"],
-  ]) {
-    const from = full_name => ({ event_name: "pull_request", repository: "a/b", run_id: "own", event: { action, number: 7, ...(label && { label: { name: label } }), pull_request: { draft, head: { repo: full_name && { full_name } } } } });
-    const github = from("a/b");
-    const given = [github, labels, (all, one) => all.includes(one)], why = `${action} ${labels} ${draft}`;
-    assert.equal(kind(...given), is, why);
-    assert.equal(name(...given), says, why);
-    assert.equal(group(...given), is === "nothing" ? "own" : 7, why);
-    assert.equal(runsOn(...given), "orchard-quick", why);
-    // A fork that is gone has no repository.
-    for (const fork of ["c/b", null]) assert.deepEqual([runsOn, name, kind].map(one => one(from(fork), ...given.slice(1))), ["ubuntu-latest", "Not checked, because it comes from a fork", "fork"], why);
+  const read = (text, one) => {
+    const expression = one.exec(text)[1].replace(/^\$\{\{ (.+) \}\}$/, "$1").replaceAll("github.event.pull_request.labels.*.name", "labels").replaceAll(/(?<=[a-z_])\.(?=[a-z])/g, "?.");
+    return (github, labels) => new Function("github", "labels", "contains", `return ${expression}`)(github, labels, (all, one) => all.includes(one));
+  };
+  const GROUP = /^ {2}group: (?:github-)?(.+)$/m, STOPS = /^ {2}cancel-in-progress: (.+)$/m, IF = /^ {4}if: (.+)$/m;
+  const [name, kind, runsOn] = [/^ {4}name: (.+)$/m, /^ {6}KIND: (.+)$/m, /^ {4}runs-on: (.+)$/m].map(one => read(own, one));
+  for (const [text, isPrivate] of [[own, true], [theirs, false]]) {
+    assert.match(text, /^ {4}types: \[opened, reopened, synchronize, labeled\]$/m, "a draft that is ready starts none");
+    const [group, stops, begins] = [GROUP, STOPS, IF].map(one => read(text, one));
+    for (const [action, { draft = false, labels = [], label }, is] of [
+      ["opened", {}, true], ["reopened", {}, true], ["synchronize", {}, true], ["labeled", { label: "check", labels: ["check"] }, true],
+      // Taking a label off is no event here, and putting it on again is the same one once more.
+      ["labeled", { draft: true, label: "check", labels: ["other", "check"] }, true], ["synchronize", { draft: true, labels: ["check"] }, true], ["reopened", { draft: true, labels: ["check"] }, true],
+      ["opened", { draft: true }, false], ["reopened", { draft: true }, false], ["synchronize", { draft: true, labels: ["other", "checked"] }, false],
+      ["labeled", { label: "other", labels: ["other", "check"] }, false], ["labeled", { draft: true, label: "other", labels: ["other", "check"] }, false], ["labeled", { draft: true, label: "other", labels: ["other"] }, false],
+    ]) {
+      for (const from of ["a/b", "c/b", null]) {
+        const github = { event_name: "pull_request", repository: "a/b", run_id: "own", event: { action, number: 7, repository: { private: isPrivate }, ...(label && { label: { name: label } }), pull_request: { draft, head: { repo: from && { full_name: from } } } } };
+        const why = `${action} ${labels} ${draft} ${from}`, isFork = from !== "a/b";
+        assert.equal(begins(github, labels), is, why);
+        // One group for each pull request, so a newer push stops the older check, and another label none.
+        assert.deepEqual([group(github, labels), stops(github, labels)], [action === "labeled" && label !== "check" ? "own" : 7, true], why);
+        // The other workflow checks it then.
+        github.event.repository.private = !isPrivate;
+        assert.equal(begins(github, labels), false, why);
+        // A fork that is gone has no repository.
+        if (text === own) assert.deepEqual([runsOn, name, kind].map(one => one(github, labels)), isFork ? ["ubuntu-latest", "Not checked, because it comes from a fork", "fork"] : ["orchard-quick", "Check", "check"], why);
+      }
+    }
+    const push = { event_name: "push", repository: "a/b", ref_name: "main", run_id: "own", event: { repository: { private: isPrivate } } };
+    assert.deepEqual([begins(push, []), group(push, []), stops(push, [])], [true, "main", false]);
+    if (text === own) assert.deepEqual([name(push, []), kind(push, []), runsOn(push, [])], ["Check", "check", "orchard-whole"]);
   }
-  const push = [{ event_name: "push", repository: "a/b", ref_name: "next", run_id: "own", event: {} }, [], () => false];
-  assert.deepEqual([group(...push), name(...push), kind(...push), runsOn(...push)], ["next", "Check", "check", "orchard-whole"]);
 });
 
-test("a job that has nothing to check says so, and fails if it cannot tell", { skip: process.platform !== "linux" && "The runner is on Linux" }, () => inside(({ root, write, read, env }) => {
-  const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8");
-  const [, block] = /name: Say what happens\n[\s\S]*?run: \|\n((?: {10}.*\n)+)/.exec(text);
-  write("step.sh", block);
-  for (const [kind, there, code, said] of [
-    ["check", "", 0, /state=pending\n-f\ndescription=The check runs/], ["draft", "", 0, /state=pending\n-f\ndescription=Not checked, because it is a draft/],
-    ["nothing", "0", 0, /state=pending\n-f\ndescription=Not checked\./], ["nothing", "1", 0, /^$/], ["nothing", undefined, 1, /^$/], ["fork", "", 1, /^$/],
+test("no job is called like a status that main or merge.mjs asks for, because GitHub counts a skipped job as good", () => {
+  const folder = join(ROOT, ".github/workflows"), names = readdirSync(folder).flatMap(file => {
+    const text = readFileSync(join(folder, file), "utf8"), jobs = text.slice(text.search(/^jobs:$/m));
+    // Without a name GitHub shows the word before the colon.
+    return [...jobs.matchAll(/^ {2}([\w-]+):$/gm)].map(([, one]) => one).concat([...jobs.matchAll(/^ {4}name: (.+)$/gm)].map(([, one]) => one));
+  });
+  assert(["Plan", "Result", "check"].every(one => names.includes(one)), names.join(", "));
+  // Also in an expression that can become it.
+  for (const one of names) assert.doesNotMatch(one, /^["']?(Linux|Mac)\b|'(Linux|Mac)\b/i);
+});
+
+test("a check says that it runs, and fails if it cannot, also for a fork", { skip: process.platform !== "linux" && "The runner is on Linux" }, () => inside(({ root, write, read, env }) => {
+  const stepOf = (file, name) => {
+    const [, block] = new RegExp(`name: ${name}\\n[\\s\\S]*?run: \\|\\n((?: {10}.*\\n)+)`).exec(readFileSync(join(ROOT, `.github/workflows/${file}.yml`), "utf8"));
+    return block;
+  };
+  for (const [file, name, more, answers, code, said, told] of [
+    ["check", "Say what happens", { KIND: "check" }, true, 0, /context=Linux\n-f\nstate=pending\n-f\ndescription=The check runs/, ""], ["check", "Say what happens", { KIND: "check" }, false, 1, /^$/, ""], ["check", "Say what happens", { KIND: "fork" }, true, 1, /^$/, ""],
+    ["github", "Say that the check runs", { IS_FORK: "false", CONTEXT: "Linux" }, true, 0, /context=Linux\n-f\nstate=pending\n-f\ndescription=The check runs/, "began=yes\n"],
+    // Told first, so that `result` says what became of it.
+    ["github", "Say that the check runs", { IS_FORK: "false", CONTEXT: "Linux" }, false, 1, /^$/, "began=yes\n"], ["github", "Say that the check runs", { IS_FORK: "true", CONTEXT: "Linux" }, true, 0, /^$/, "began=yes\n"],
   ]) {
-    write("said", "");
-    write("bin/gh", `#!/bin/sh\ncase "$2" in */status) ${there === undefined ? "exit 1" : `echo ${there}`} ;; *) printf '%s\\n' "$@" > "${root}/said" ;; esac\n`);
+    for (const one of ["said", "output"]) write(one, "");
+    write("step.sh", stepOf(file, name));
+    write("bin/gh", `#!/bin/sh\n${answers ? `printf '%s\\n' "$@" > "${root}/said"` : "exit 1"}\n`);
     // As GitHub starts it.
-    const { status } = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", join(root, "step.sh")], { env: { ...env, KIND: kind, SHA: "a", GITHUB_REPOSITORY: "a/b" } });
-    assert.equal(status, code, `${kind} ${there}`);
+    const { status } = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", join(root, "step.sh")], { env: { ...env, ...more, SHA: "a", GITHUB_REPOSITORY: "a/b", GITHUB_OUTPUT: join(root, "output") } });
+    assert.equal(status, code, `${file} ${JSON.stringify(more)}`);
     assert.match(read("said"), said);
+    assert.equal(read("output"), told);
   }
 }));
 

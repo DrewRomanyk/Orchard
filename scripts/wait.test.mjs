@@ -63,11 +63,11 @@ test("only a pass ends with 0", async () => {
 });
 
 test("nobody waits for good for a check that nobody runs", async () => {
-  // A draft: the run was green, and says so itself. And a computer that was lost: the run ended, and its mark still says "pending".
-  const draft = await waits({ "/pulls/7": [pull(SHA)], ...at(SHA, [runs("completed")], [[linux("pending", "Not checked, because it is a draft.", 0)]]) }, "pull", "7");
+  // Two whose computer was lost: the run ended, or is gone, and its mark still says "pending".
+  const lost = await waits({ "/pulls/7": [pull(SHA)], ...at(SHA, [runs("completed")], [[linux("pending", "The check runs", 0)]]) }, "pull", "7");
   const gone = await waits({ "/pulls/7": [pull(SHA)], ...at(SHA, [runs()], [[linux("pending", "Runs")]]) }, "pull", "7");
   assert.deepEqual([gone.code, gone.paused.length], [3, 10], "GitHub does not name its run any more");
-  assert.deepEqual([draft.code, draft.said, draft.paused], [3, "NO RESULT: no check of #7 at aaaaaaa runs any more. The last one said: Not checked, because it is a draft.\n", Array(10).fill(30_000)]);
+  assert.deepEqual([lost.code, lost.said, lost.paused], [3, "NO RESULT: no check of #7 at aaaaaaa runs any more. The last one said: The check runs\n", Array(10).fill(30_000)]);
   const conflict = await waits({ "/pulls/7": [pull(SHA, { mergeable: false })], ...at(SHA, [runs()], [[]]) }, "pull", "7");
   assert.deepEqual([conflict.code, conflict.paused], [3, []]);
   assert.match(conflict.said, /has a conflict/);
@@ -84,10 +84,27 @@ test("nobody waits for good for a check that nobody runs", async () => {
   assert.equal(other.code, 3);
 });
 
+test("a draft without the label has no result at once, and one with it is waited for like any other", async () => {
+  const labels = (...names) => names.map(name => ({ name })), of = (more, its, statuses) => waits({ "/pulls/7": [pull(SHA, { draft: true, labels: [], ...more })], ...at(SHA, its, statuses) }, "pull", "7");
+  const SAYS = 'NO RESULT: #7 at aaaaaaa is a draft without the label "check", so nobody checks it.';
+  // GitHub skipped its check, which is a run that ended.
+  for (const [its, statuses, more, name] of [[runs("completed"), [], {}, ""], [runs(), [], {}, ""], [runs("completed"), [linux("pending", "The check runs")], {}, " The last check said: The check runs"], [runs("completed"), [], { labels: labels("other", "checked") }, ""]]) {
+    const { code, said, paused } = await of(more, [its], [statuses]);
+    assert.deepEqual([code, said, paused], [3, `${SAYS}${name}\n`, []]);
+  }
+  // What was checked, or still is, counts all the same.
+  for (const [more, its, paused] of [[{}, [runs("completed")], 0], [{}, [runs("in_progress"), runs("completed")], 1], [{ labels: labels("other", "check") }, [runs("completed"), runs("completed"), runs("queued"), runs("completed")], 3]]) {
+    const { code, said, paused: pauses } = await of(more, its, its.map((_, at) => at === its.length - 1 ? [linux("success", "Passed")] : []));
+    assert.deepEqual([code, said, pauses.length], [0, "#7 at aaaaaaa: Passed\n", paused]);
+  }
+  const ready = await of({ draft: false }, [runs("completed"), runs("queued"), runs("completed")], [[], [], [linux("success", "Passed")]]);
+  assert.equal(ready.code, 0, ready.said);
+});
+
 test("a check that is about to begin is waited for, whatever an older one left at the commit", async () => {
-  const draft = linux("pending", "Not checked, because it is a draft.", 0), passed = linux("success", "Passed"), open = { ...runs("in_progress").workflow_runs[0], path: ".github/workflows/check.yml" };
+  const older = linux("pending", "The check runs", 0), passed = linux("success", "Passed"), open = { ...runs("in_progress").workflow_runs[0], path: ".github/workflows/check.yml" };
   for (const [name, its, statuses] of [
-    ["a draft that gets the label", [runs("completed"), runs("completed"), runs("queued", "completed"), runs("completed")], [[draft], [draft], [draft], [passed]]],
+    ["one that was lost and is asked for again", [runs("completed"), runs("completed"), runs("queued", "completed"), runs("completed")], [[older], [older], [older], [passed]]],
     ["a red one that is asked for again", [runs("queued", "completed"), runs("in_progress", "completed"), runs("completed")], [[linux("failure", "Red")], [linux("failure", "Red")], [passed]]],
     ["one that took the place of another", [runs("pending", "completed"), runs("completed")], [[linux("error", "No result: a newer one")], [passed]]],
     ["on a computer of the owner", [{ workflow_runs: [open] }, runs("completed")], [[linux("failure", "Red")], [passed]]],

@@ -27,7 +27,7 @@ const statusesOf = (get, commit) => get(`repos/{owner}/{repo}/commits/${commit}/
 let told, without = 0;
 /** How the check of a pull request ended, or nothing while one runs. */
 function ofPull(get) {
-  const { state, merged, mergeable, head: { sha } } = get(`repos/{owner}/{repo}/pulls/${number}`), at = `#${number} at ${sha.slice(0, 7)}`;
+  const { state, merged, mergeable, draft, labels = [], head: { sha } } = get(`repos/{owner}/{repo}/pulls/${number}`), at = `#${number} at ${sha.slice(0, 7)}`;
   if (state !== "open") return [3, `#${number} is ${merged ? "merged" : "closed"}, so nobody checks it any more.`];
   // Before the status, because a run writes that before it ends.
   const isRunning = get(`repos/{owner}/{repo}/actions/runs?head_sha=${sha}&per_page=100`).workflow_runs.some(run => isCheck(run) && run.status !== "completed");
@@ -38,6 +38,8 @@ function ofPull(get) {
   if (isRunning) return undefined;
   if (its) return its;
   if (mergeable === false) return [3, `NO RESULT: ${at} has a conflict, and then GitHub starts no check.`];
+  // GitHub skips the check of such a one, so none ever begins, see github.yml.
+  if (draft && !labels.some(one => one.name === "check")) return [3, `NO RESULT: ${at} is a draft without the label "check", so nobody checks it.${last ? ` The last check said: ${last.description}` : ""}`];
   if (without++ < MOMENT) return undefined;
   return [3, last ? `NO RESULT: no check of ${at} runs any more. The last one said: ${last.description}` : `NO RESULT: nobody checks ${at}.`];
 }

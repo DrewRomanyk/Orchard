@@ -21,7 +21,6 @@ env:
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   # A name of its own for `main`, or it would replace what the owner's computer says of the same commit.
   CONTEXT: ${{ github.event_name == 'push' && 'Linux at GitHub' || 'Linux' }}
-  KIND: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}
   IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
   # Nobody builds here a second time or reads a backtrace, and check.mjs starts nothing below 10 GB. Without both, what Cargo
   # builds takes 2 GB and not 6 or more (2026-12-28). No assertion and no limit of time depends on them.
@@ -33,8 +32,11 @@ jobs:
   plan:
     # THE SWITCH. While the repository is private, check.yml checks pull requests on the owner's computers, and nothing here runs.
     # Every other job waits for this one, and GitHub skips those with it.
-    if: ${{ !github.event.repository.private }}
-    name: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'Nothing new to check' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Plan' }}
+    # Behind it: a draft without the label "check" and any other label ask for nothing. GitHub skips them before they take one of its
+    # computers, of which it has few for all of us. A skipped job writes no status, so `main` stays closed to the commit. GitHub counts the
+    # job itself as good, so none may ever be called `Linux`.
+    if: ${{ !github.event.repository.private && (github.event.action != 'labeled' || github.event.label.name == 'check') && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'check')) }}
+    name: Plan
     runs-on: ubuntu-24.04
     # With the time in which all of `main` lets pull requests go first.
     timeout-minutes: ${{ github.event_name == 'push' && 20 || 5 }}
@@ -44,33 +46,23 @@ jobs:
       # To see whether a pull request waits for a computer.
       actions: read
     outputs:
-      kind: ${{ steps.say.outputs.kind }}
+      began: ${{ steps.say.outputs.began }}
       build: ${{ steps.plan.outputs.build }}
       behind: ${{ steps.plan.outputs.behind }}
       alone: ${{ steps.plan.outputs.alone }}
       trunk: ${{ steps.plan.outputs.trunk }}
       most: ${{ steps.plan.outputs.most }}
     steps:
-      - name: Say what happens
+      - name: Say that the check runs
         id: say
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          echo "kind=$KIND" >> "$GITHUB_OUTPUT"
+          echo began=yes >> "$GITHUB_OUTPUT"
           [ "$IS_FORK" = false ] || exit 0
-          case $KIND in
-            check) says='The check runs on computers of GitHub.' ;;
-            draft) says='Not checked, because it is a draft. The label "check" asks for it.' ;;
-            *)
-              # In a line of its own, so that the job fails if GitHub does not answer.
-              there=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" --jq '[.statuses[] | select(.context == env.CONTEXT)] | length')
-              [ "$there" = 0 ] || exit 0
-              says='Not checked. The label "check" asks for it, also if it is taken off and put on again.' ;;
-          esac
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context="$CONTEXT" -f state=pending -f description="$says"
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context="$CONTEXT" -f state=pending -f description='The check runs on computers of GitHub.'
       - &fetch
         name: Fetch exactly this commit
-        if: env.KIND == 'check'
         env:
           GH_TOKEN: ${{ github.token }}
           # What `plan` compared with, so that each part makes the same choice. Only `plan` itself has none.
@@ -84,7 +76,6 @@ jobs:
           git checkout --quiet --force --detach "$SHA"
       - &tools
         name: Tools
-        if: env.KIND == 'check'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: exec scripts/github/ready.sh
@@ -96,20 +87,18 @@ jobs:
       # In a step of its own, because no step in which check.mjs or a test of the change runs has a token.
       - name: Ask whether another check waits
         id: others
-        if: env.KIND == 'check' && github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: exec mise exec -- node scripts/github/parts.mjs others
       - name: Plan
         id: plan
-        if: env.KIND == 'check'
         env:
           OTHERS_WAIT: ${{ steps.others.outputs.wait }}
           # Only for how many jobs ask at once, see scripts/places.mjs.
           PLACES: ${{ vars.PLACES }}
         run: exec mise exec -- node scripts/github/parts.mjs plan
       - name: Keep the plan
-        if: env.KIND == 'check'
         uses: &upload actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # With the number of the attempt, because one that is started again keeps the results of the earlier one. Two reds could make a green.
@@ -118,7 +107,7 @@ jobs:
           retention-days: 3
   build:
     needs: plan
-    if: needs.plan.outputs.kind == 'check' && needs.plan.outputs.build != '[]'
+    if: needs.plan.outputs.began == 'yes' && needs.plan.outputs.build != '[]'
     name: Build
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -198,7 +187,7 @@ jobs:
           retention-days: 7
   alone:
     needs: plan
-    if: needs.plan.outputs.kind == 'check' && needs.plan.outputs.alone != '[]'
+    if: needs.plan.outputs.began == 'yes' && needs.plan.outputs.alone != '[]'
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
     # In a run of `main` what failed is tried again, which may take 20 minutes, see chance.mjs.
@@ -221,7 +210,7 @@ jobs:
   result:
     # The only job that can say that a check passed. It also runs after one that failed, was cut or never began.
     needs: [plan, build, behind, alone]
-    if: always() && needs.plan.outputs.kind == 'check'
+    if: always() && needs.plan.outputs.began == 'yes'
     name: Result
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -259,7 +248,7 @@ jobs:
   # Only for `main`. In a job of its own, so that none that checks a pull request may write more than a status.
   chance:
     needs: [plan, result]
-    if: always() && needs.plan.outputs.kind == 'check' && github.event_name == 'push' && needs.result.outputs.chance == 'yes'
+    if: always() && needs.plan.outputs.began == 'yes' && github.event_name == 'push' && needs.result.outputs.chance == 'yes'
     name: What failed by chance
     runs-on: ubuntu-24.04
     timeout-minutes: 5

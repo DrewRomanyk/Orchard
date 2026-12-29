@@ -26,9 +26,9 @@ jobs:
   check:
     # THE OTHER SIDE OF THE SWITCH in github.yml. Once the repository is public, that one checks pull requests on computers of GitHub, and
     # none reaches the owner's. GitHub counts this job as good then, because it was skipped. Nobody may go by that: only the status counts,
-    # which a skipped job does not write. While the repository is private none is skipped, and each writes it.
-    if: github.event_name == 'push' || github.event.repository.private
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'Not checked, because it comes from a fork' || github.event.action == 'labeled' && github.event.label.name != 'check' && 'Nothing new to check' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Check' }}
+    # which a skipped job does not write. It also skips a draft without the label "check" and any other label, which ask for nothing.
+    if: (github.event_name == 'push' || github.event.repository.private) && (github.event.action != 'labeled' || github.event.label.name == 'check') && (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'check'))
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'Not checked, because it comes from a fork' || 'Check' }}
     # The whole of main needs the computer that is fast at it, and takes it from no pull request that waits. Which one has that label
     # can change at any time, see runner.sh. What comes from a fork gets a computer of GitHub, which only says that nothing is checked. A fork can change
     # this file too, so before-job.sh decides.
@@ -40,23 +40,14 @@ jobs:
         shell: bash
     env:
       SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      KIND: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'fork' || github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}
+      KIND: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'fork' || 'check' }}
     steps:
       - name: Say what happens
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          case $KIND in
-            fork) echo 'Nothing is checked, because this comes from a fork. Who may write to this repository can push the branch here.'; exit 1 ;;
-            check) says='The check runs, or waits in the lane.' ;;
-            draft) says='Not checked, because it is a draft. The label "check" asks for it.' ;;
-            *)
-              # In a line of its own, so that the job fails if GitHub does not answer.
-              there=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" --jq '[.statuses[] | select(.context == "Linux")] | length')
-              [ "$there" = 0 ] || exit 0
-              says='Not checked. The label "check" asks for it, also if it is taken off and put on again.' ;;
-          esac
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=pending -f description="$says"
+          if [ "$KIND" != check ]; then echo 'Nothing is checked, because this comes from a fork. Who may write to this repository can push the branch here.'; exit 1; fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" --silent -f context=Linux -f state=pending -f description='The check runs, or waits in the lane.'
       - name: Fetch exactly this commit
         if: env.KIND == 'check'
         timeout-minutes: 10

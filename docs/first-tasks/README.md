@@ -264,7 +264,7 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 | What | Gets on Linux |
 |---|---|
 | A push to a pull request into `main` | [The quick check](#the-quick-check), on a computer with the label `orchard-quick`. A newer push stops the older one. |
-| A push to a draft | Nothing, and the status `Linux` stays open. The job `Not checked, because it is a draft` has a green mark all the same, so go by the status. `merge.mjs` refuses a head that nobody checked. With the label `check` it is treated like one that is finished: `gh pr edit <number> --add-label check`. Marking it as ready starts nothing, so set the label then too if nobody checked it yet. |
+| A push to a draft | Nothing. GitHub skips the check, and the commit gets no status `Linux`. A skipped job looks good at GitHub, so go by the status. `main` and `merge.mjs` refuse a head without it, and `wait.mjs` says at once that nobody checks it. With the label `check` it is treated like one that is finished: `gh pr edit <number> --add-label check`. Marking it as ready starts nothing, so set the label then too if nobody checked it yet. |
 | A merge into `main` | `check.mjs --browser`, on the one computer with the label `orchard-whole`. Of those that wait, only the newest runs. `scripts/github/runner.sh whole <computer>` gives the label to another one. Beside it [GitHub's own computers](../decisions/005-join.md#githubs-own-computers-check-pull-requests) run the same, once the repository is public, and write the status `Linux at GitHub`. |
 
 | The status `Linux` | Which means |
