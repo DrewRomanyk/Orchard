@@ -315,7 +315,8 @@ fn a_change_is_built_reviewed_repaired_and_merged_while_the_owner_is_away() {
         service.change(|now| now["stale"] = first["commit"].clone());
         let old = look(&orchard, change);
         assert_eq!(old["version"], second["commit"]);
-        let why = "Its source answered with a state from before, so the last one stays.";
+        let why =
+            "Its source answered with a state that may be from before, so the last one stays.";
         assert_eq!(old["why"], why);
         assert_eq!(place.rows(passed), [""; 0]);
         let waits = phase(&orchard.task(task), STEP)["waitsFor"].clone();

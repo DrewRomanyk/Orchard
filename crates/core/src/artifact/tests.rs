@@ -96,7 +96,7 @@ fn two_looks_make_the_news_that_the_contract_says() {
         let mut news = vec![];
         for look in case["looks"].as_array().unwrap() {
             let (now, anew) = (reading(look), look["newStart"] == true);
-            if !anew && (known.as_ref()).is_some_and(|known| known.is_after(&now, &fields)) {
+            if !anew && (known.as_ref()).is_some_and(|known| known.may_be_after(&now)) {
                 news = vec![];
                 continue;
             }

@@ -105,7 +105,7 @@ pub enum Kept {
     Kept { reading: i64, news: usize },
     /// One that began later was kept already, so this one changed nothing.
     Late,
-    /// Its source answered with an older state, and nothing of that answer counts.
+    /// Its source answered with a state that may be older, and nothing of that answer counts.
     Older,
 }
 
@@ -378,15 +378,14 @@ impl Store {
             row: before,
         };
         let older = match seen {
-            // Other files of the type can mean another time and another version.
+            // Other files of the type can mean another time.
             Seen::Reading(look) if before.digest == kind.digest => {
                 let known = Known {
                     version: before.version.clone(),
                     source_at: before.row.try_get("source_at")?,
-                    versions: versions(&mut tx, space, id).await?,
                     ..Known::default()
                 };
-                known.is_after(&look.reading, &kind.fields)
+                known.may_be_after(&look.reading)
             }
             _ => false,
         };
@@ -510,11 +509,11 @@ struct Before {
     why_since: Option<i64>,
 }
 
-const OLDER: &str = "Its source answered with a state from before, so the last one stays.";
+const OLDER: &str =
+    "Its source answered with a state that may be from before, so the last one stays.";
 
 impl Before {
-    /// Then its clock went back, or somebody pushed an earlier version again and nothing says when. Its
-    /// state is taken without news.
+    /// Then its clock went back, or it gives no time any more. Its state is taken without news.
     fn only_older_for_long(&self, now: i64) -> Result<bool> {
         let since: Option<i64> = self.row.try_get("older_since")?;
         Ok(since.is_some_and(|since| since + UNREADABLE <= now))
@@ -546,7 +545,6 @@ async fn keep_reading(
         false => Some(Known {
             version: before.version.clone(),
             source_at: row.try_get("source_at")?,
-            versions: BTreeSet::new(),
             fields: before.known.clone(),
             entries: texts(tx, space, id).await?,
             none_of_more: row.try_get("none_of_more")?,
@@ -618,24 +616,10 @@ async fn keep_reading(
     .bind(next.source_at)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("INSERT OR IGNORE INTO artifact_versions(space,artifact,version) VALUES (?,?,?)")
-        .bind(space)
-        .bind(id)
-        .bind(&reading.version)
-        .execute(&mut *tx)
-        .await?;
     requests_outside::read_on(tx, (space, id), kind, look, before.began(now)?, now).await?;
     settle_grounds(tx, space, id, &kind.fields, reading).await?;
     let own = new_actions(tx, space, id, kind).await?;
     Ok((number, news, own))
-}
-
-/// Each version that was ever read.
-async fn versions(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<BTreeSet<String>> {
-    let all =
-        sqlx::query_scalar("SELECT version FROM artifact_versions WHERE space=? AND artifact=?");
-    let all: Vec<String> = all.bind(space).bind(id).fetch_all(tx).await?;
-    Ok(all.into_iter().collect())
 }
 
 /// What Orchard did since the last reading, in that order. Each counts for one reading only.

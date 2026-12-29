@@ -362,10 +362,8 @@ pub struct Signed {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Known {
     pub version: String,
-    /// The last time that its source gave for a change of it.
+    /// See [`Reading::source_at`].
     pub source_at: Option<i64>,
-    /// Each version that was ever there.
-    pub versions: BTreeSet<String>,
     /// The last value of each field that anybody knew.
     pub fields: Values,
     /// The text of every entry that was ever read.
@@ -393,17 +391,13 @@ pub struct OfEntry {
 }
 
 impl Known {
-    /// Whether its source now says how it was before this. A push back to an earlier version is a new
-    /// change with a later time. If the times say nothing, a version that was there already is an old one,
-    /// but only where a field is about one version: a text or a switch really goes back and forth.
-    pub fn is_after(&self, now: &Reading, fields: &[Field]) -> bool {
+    /// Whether its source may now say how it was before this. A push back to an earlier version is a new
+    /// change with a later time. A source that never gave a time is believed, as nothing puts it in order.
+    pub fn may_be_after(&self, now: &Reading) -> bool {
         match (self.source_at, now.source_at) {
-            (Some(last), Some(at)) if at != last => at < last,
-            _ => {
-                now.version != self.version
-                    && self.versions.contains(&now.version)
-                    && fields.iter().any(|field| field.per_version)
-            }
+            (Some(last), Some(at)) => at < last || at == last && now.version != self.version,
+            (Some(_), None) => true,
+            (None, _) => false,
         }
     }
 
@@ -419,14 +413,9 @@ impl Known {
         let compared = before.filter(|_| !anew);
         let of_old = |name: &str| compared.and_then(|known| known.fields.get(name));
         let moved = before.is_some_and(|known| known.version != now.version);
-        let mut versions = before
-            .map(|known| known.versions.clone())
-            .unwrap_or_default();
-        versions.insert(now.version.clone());
         let mut next = Self {
             version: now.version.clone(),
-            source_at: now.source_at.or(compared.and_then(|known| known.source_at)),
-            versions,
+            source_at: now.source_at,
             fields: Values::new(),
             entries: before
                 .map(|known| known.entries.clone())

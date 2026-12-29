@@ -638,7 +638,8 @@ fn agrees_to_a_flag_that_can_hang(shop: &Shop, host: &Orchard) -> &'static str {
     KIND
 }
 
-/// A number whose program also says when its source last changed it, as the file `changed` has it.
+/// A number whose program also says when its source last changed it. That is the time of its last line, or
+/// what the file `changed` says instead.
 fn agrees_to_a_number_with_a_time(shop: &Shop, host: &Orchard) -> &'static str {
     const KIND: &str = "cafe/dated-number";
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds/number-file");
@@ -652,11 +653,12 @@ fn agrees_to_a_number_with_a_time(shop: &Shop, host: &Orchard) -> &'static str {
     fs::write(folder.join("kind.json"), kind.to_string()).unwrap();
     let program = r#"
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 const input = readFileSync(0, "utf8");
-const changedAt = readFileSync(CHANGED, "utf8");
+const instead = existsSync(CHANGED) && readFileSync(CHANGED, "utf8");
 const said = execFileSync("node", ["./main.mjs"], { input, encoding: "utf8" }).trim().split("\n").map(JSON.parse);
 for (const line of said) {
+  const changedAt = instead || (line.reading?.fields.at ?? "2026-01-02T08:00:00Z");
   console.log(JSON.stringify(line.reading ? { ...line, reading: { ...line.reading, changedAt } } : line));
 }
 "#;
@@ -674,11 +676,6 @@ for (const line of said) {
 #[test]
 fn a_number_from_an_older_answer_opens_no_flag_further() {
     let shop = Shop::new();
-    let changed = |day: &str| {
-        let time = format!("2026-12-{day}T08:00:00Z");
-        fs::write(shop.path("changed"), time).unwrap();
-    };
-    changed("02");
     let host = shop.host();
     let task = shop.task(&host);
     let kind = agrees_to_a_number_with_a_time(&shop, &host);
@@ -697,12 +694,12 @@ fn a_number_from_an_older_answer_opens_no_flag_further() {
     shop.passes(HOUR, 0.01);
     number("good");
 
-    changed("01");
+    fs::write(shop.path("changed"), "2026-01-01T08:00:00Z").unwrap();
     shop.passes(DAY, 0.01);
     number("unknown");
     assert_eq!(shop.flag(), (true, 10), "{}", rollout(&host, &task));
 
-    changed("03");
+    fs::remove_file(shop.path("changed")).unwrap();
     shop.passes(HOUR, 0.01);
     until_share(&shop, &host, &task, 100);
     host.stop();

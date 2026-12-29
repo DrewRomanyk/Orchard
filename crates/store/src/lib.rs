@@ -839,13 +839,6 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         .await?;
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
     identities::fill(&mut tx).await?;
-    // Nobody wrote them down before 73. The news has those that told something.
-    tx.execute(
-        "INSERT OR IGNORE INTO artifact_versions(space,artifact,version)
-        SELECT space, id, version FROM artifacts WHERE digest<>''
-        UNION SELECT space, artifact, version FROM artifact_news",
-    )
-    .await?;
     if never_said_where_undone {
         // Of several times only the last one is known. The oldest data had no phases before the schema.
         tx.execute(

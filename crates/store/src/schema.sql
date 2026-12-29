@@ -491,21 +491,12 @@ CREATE TABLE IF NOT EXISTS artifacts (
     parts TEXT CHECK (json_valid(parts)),
     contains TEXT CHECK (json_valid(contains)),
     source_at INTEGER,
-    -- Since when its source gives only older states.
+    -- Since when its source gives only states that may be from before.
     older_since INTEGER,
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
     CHECK (gone = 0 OR why IS NOT NULL)
-) STRICT;
-
--- Each version that was ever read, so that an old one is known when it comes back.
-CREATE TABLE IF NOT EXISTS artifact_versions (
-    space TEXT NOT NULL,
-    artifact TEXT NOT NULL,
-    version TEXT NOT NULL,
-    PRIMARY KEY (space, artifact, version),
-    FOREIGN KEY (space, artifact) REFERENCES artifacts (space, id)
 ) STRICT;
 
 -- Every entry that was ever read. `here` is 0 once its source does not have it any more.
