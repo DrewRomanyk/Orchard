@@ -402,6 +402,7 @@ impl Orchard {
             starts_from: &starts.starts_from,
             tries: starts.tries.unwrap_or(0),
             checks_accept: starts.checks_accept == Some(true),
+            request_checks: starts.request_checks == Some(true),
             ..self.by_itself(tap, account, who, asks).await?
         }))
     }
@@ -432,6 +433,7 @@ impl Orchard {
             starts_from: "",
             tries: 0,
             checks_accept: false,
+            request_checks: false,
         })
     }
 }

@@ -110,6 +110,8 @@ struct Asked {
     #[serde(default)]
     contains: Vec<String>,
     measure: Option<Between>,
+    #[serde(default, rename = "whyFailed")]
+    why_failed: bool,
 }
 
 #[derive(Deserialize)]
@@ -260,6 +262,7 @@ struct Shown {
     contains: BTreeSet<&'static str>,
     measured: bool,
     not_measured: bool,
+    why_failed: bool,
     did: BTreeSet<String>,
     asked: BTreeSet<String>,
     refused: BTreeSet<String>,
@@ -299,6 +302,10 @@ impl Shown {
             need(self.measured, "how a number was in a time".into());
             let not = "a time of which it knows no number, without `measured`";
             need(self.not_measured, not.into());
+        }
+        if kind.checks.is_some() {
+            let what = "what a check that failed said, in `whyFailed`";
+            need(self.why_failed, what.into());
         }
         for action in &kind.actions {
             let name = &action.name;
@@ -516,6 +523,10 @@ impl<'a> Play<'a> {
                         "measure needs measures in kind.json".into()
                     })?;
                 }
+                let why = artifacts.iter().any(|one| one.why_failed);
+                ensure(!why || self.kind.checks.is_some(), || {
+                    "whyFailed needs checks in kind.json".into()
+                })?;
                 Ok(())
             }
             Question::Act(act) | Question::DidIt(act) => {
@@ -654,6 +665,7 @@ impl<'a> Play<'a> {
                     .collect(),
                 contains: one.contains.clone(),
                 measure: one.measure.as_ref().and_then(|one| one.moments().ok()),
+                why_failed: one.why_failed,
             })
             .collect();
         // The Host makes an unknown of an answer that it cannot use. Here that is a mistake.
@@ -671,6 +683,7 @@ impl<'a> Play<'a> {
                         shown.measured |= look.measured.is_some();
                         shown.not_measured |= look.measured.is_none();
                     }
+                    shown.why_failed |= look.why_failed.iter().any(|all| !all.is_empty());
                     let mut contains = look.contains.take().unwrap_or_default();
                     shown
                         .contains

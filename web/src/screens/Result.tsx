@@ -18,12 +18,13 @@ import { accountName, isFinished, list, modelWord, short, steeredSays, toolWord 
 import { checksChanged, doubt, onlyPassed, useAccept } from "./Accept.tsx";
 import { goesOn, wentOn } from "./answer.ts";
 import { Delivery } from "./Delivery.tsx";
-import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, NO_BRANCHES, olderOf, pauseChanged, pauseFor, steeredChanged, terms } from "./facts.ts";
+import { accountsChanged, approved, BRANCHES_CHANGED, branchesOf, chosenAccount, designChanged, NO_BRANCHES, olderOf, pauseChanged, pauseFor, requestChecksChanged, steeredChanged, terms } from "./facts.ts";
 import { Size } from "./Files.tsx";
 import { commandsOf, Unread } from "./OlderChecks.tsx";
 import { Proof, showsOf } from "./Proof.tsx";
 import { factsOf, isReady, NotNow, SENDS, useProposal, WhatGoes, type Read } from "./PullRequest.tsx";
 import { ContinueYourself, GoesOnWith } from "./Question.tsx";
+import { saysMore } from "./quick.ts";
 import { CheckSign, checksFor, ended, ToMade, WaitsForCheck } from "./Shown.tsx";
 import { FindingCard } from "./ReviewText.tsx";
 import type { TaskView } from "./Task.tsx";
@@ -83,6 +84,7 @@ export function Result({ result, phase, view, bar = true }: {
         <MadeRows phase={phase} commit={result.commit} view={view} waits={open} />
         <div className="grid grid-cols-[minmax(0,1fr)] gap-1 pt-2 text-sm text-muted-foreground empty:hidden">
           {checks.length === 0 && <p>This task has no checks, so nothing but the worker’s word supports this result.</p>}
+          {!result.decision && result.requestChecks?.passed && <p><Inert text={result.requestChecks.says} /></p>}
           {task.stage !== "dropped" && <WaitsForCheck phase={phase} commit={result.commit} project={view.project} />}
           {open && view.projectUnread && <Unread />}
           {open && olderOf(task, view.project) && <p>The project has other checks now. This task keeps those from its first approval, and you can compare them under Checks.</p>}
@@ -202,6 +204,7 @@ function Decided({ result, phase, view: { task, accounts } }: { result: PhaseRes
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2">
       <p><b>{d.kind === "accepted" ? "Accepted" : "Sent back"}</b> <span className="text-muted-foreground">by {d.byChecks ? "Orchard, because every check passed" : d.leadSaid === undefined ? "you" : <>the Lead on <Inert text={accountName(accounts, d.by)} /></>}, <When at={d.at} /></span></p>
       {d.byChecks && d.byChecks.tests.length > 0 && <p className="text-sm text-muted-foreground">This change also touched what a check can go by: <Inert text={list(d.byChecks.tests)} />.</p>}
+      {result.requestChecks && <p className="text-sm text-muted-foreground"><Inert text={result.requestChecks.says} /></p>}
       {d.leadSaid !== undefined && <Said lead="says" by="Why the Lead accepted it"><Doc text={d.leadSaid} top={3} /></Said>}
       {d.checks && <ChecksThen then={d.checks} now={checksFor(result.commit, phase)} />}
       {/* Until the next worker takes it, the note stands with whatever else that one gets first. */}
@@ -280,12 +283,12 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
     design: approved(task),
     checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
     claims: phase.evidence.map(({ claim, observed, commit, current, point, file, before, chart }) => ({ claim, observed, commit, current, point, chart, files: [file?.id, before?.id] })),
-    steered: result.steered, branch: phase.branch, ...commands,
+    steered: result.steered, requestChecks: result.requestChecks, branch: phase.branch, ...commands,
     run: run && { accountId: run.accountId, ...(run.asks && { asks: run.asks }) }, plan: task.plan.version, account: account && terms(account),
     newest: task.design.latest.number, without: phase.startsWithout?.says, pause: loaded ? { now: pauseFor(project, task) } : undefined, from: loaded ? branchesOf(project) : undefined,
   }, {
     result: (was, now) => (was.id === now.id ? "the words of the result" : `the result, from commit ${short(was.commit)} to ${short(now.commit)}`),
-    design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, branch: "the branch",
+    design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)), claims: "the worker’s claims", steered: steeredChanged, requestChecks: requestChecksChanged, branch: "the branch",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     commands: (was) => (was || older ? "the checks that count for this task" : undefined), present: (was) => (was || older ? "the checks of the project" : undefined),
     // Only who goes on with it rests on these.
@@ -314,7 +317,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const label = !sends ? (task.review ? "Accept review" : "Accept") : isReady(one) && one.of.sends.onto ? `Accept and send it to #${one.of.sends.onto}` : isReady(one) && one.draft ? "Accept and open a draft" : "Accept and open the pull request";
   const yes = useAccept({ id: `d-${phase.id}`, shown, checks, label, accept });
   const next = <Follows view={view} />;
-  const says = result.offer?.because || result.checksLeft || own || tested.old || (last && !back && !only);
+  const says = result.offer?.because || result.checksLeft || saysMore(result) || own || tested.old || (last && !back && !only);
 
   // The address can have led to another step, or the page can be scrolled to one.
   const exact = <><span><Inert text={phase.name} />,</span><span>commit <code>{short(result.commit)}</code></span></>;
@@ -375,6 +378,7 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
           <h3 id={id} className="sr-only">Before you decide</h3>
           <WhyYours kept={view.task.kept} offer={result.offer} returning={back} />
           <WhyNotByChecks because={result.checksLeft} />
+          {saysMore(result) && <p className="note"><Inert text={result.requestChecks!.says} /></p>}
           {(own || tested.old) && <><OldWords words={tested} set={setTested} />{own && <Said by="What you tested yourself"><Doc text={own} top={4} /></Said>}</>}
           {last && !back && !only && (isReady(one) && sends ? <WhatGoes task={task} project={project} one={one} busy={change.busy} folded /> : <NotNow of={one}><b>You can accept it now, but not open a pull request with it.</b>{" "}</NotNow>)}
         </section>

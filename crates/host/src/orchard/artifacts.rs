@@ -105,6 +105,8 @@ struct Parts {
     contains: Vec<String>,
     /// The time that somebody wants to know the number of.
     measure: Option<(i64, i64)>,
+    /// What the checks that failed said goes back to an agent, and nobody read it yet.
+    why_failed: bool,
 }
 
 impl Parts {
@@ -131,6 +133,7 @@ impl Parts {
             follow,
             contains: self.contains.clone(),
             measure: self.measure,
+            why_failed: self.why_failed,
         }
     }
 }
@@ -397,6 +400,8 @@ impl Orchard {
             present: vec![],
             contains: vec![],
             measure: None,
+            why_failed: known.kind.checks.is_some()
+                && self.store.asks_why(SPACE, &there.id).await?,
         };
         if known.kind.contains {
             for change in self.store.changes_for(SPACE, &there.id).await? {

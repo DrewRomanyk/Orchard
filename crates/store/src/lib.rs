@@ -41,6 +41,7 @@ mod proposals;
 mod read;
 mod readers;
 mod rebuild;
+mod request_checks;
 mod requests;
 mod requests_outside;
 mod results;
@@ -228,7 +229,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 78; // the checks accept a step, a provisional number
+pub const VERSION: i64 = 79; // the checks of a pull request count, a provisional number
 
 /// The version that brought the start of the work that can move.
 const JOINED: i64 = 20;
@@ -547,6 +548,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "checks_accept",
             "INTEGER NOT NULL DEFAULT 0 CHECK (checks_accept IN (0, 1))",
         ),
+        (
+            "beforehand",
+            "request_checks",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (request_checks IN (0, 1))",
+        ),
+        ("check_looks", "not_run", "TEXT"),
         ("runs", "signed_in", "TEXT"),
         (
             "runs",

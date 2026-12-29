@@ -5,6 +5,7 @@ import { audit, dock, expect, made, startLater, step, test, type Orchard } from 
 const TICK = "Accept a step by itself if every check passes";
 const tick = (page: Page) => page.getByRole("checkbox", { name: TICK });
 const usual = ({ mock }: Orchard) => { mock.project("prj-orchard").agent = { accountId: "acc-codex" }; };
+const OF_REQUEST = "If a check of the pull request does not run on a draft, the project’s own checks decide, and Orchard names it.";
 const starts = (orchard: Orchard) => (orchard.sent().at(-1)!.body as { startsItself: object }).startsItself;
 const approve = (page: Page) => dock(page).getByRole("button", { name: "Approve and start with Codex" });
 
@@ -13,10 +14,11 @@ test("the yes to start lets the checks accept, and says what still waits for the
   await orchard.open("tasks/t-guide?show=design");
   await expect(tick(page)).toBeChecked();
   await expect(page.getByRole("main")).toContainText("You still accept every review and the last step");
+  await expect(page.getByRole("main")).toContainText(OF_REQUEST);
   await audit(page);
   await approve(page).click();
   await expect.poll(() => orchard.mock.task("t-guide").startsItself?.holds).toBe(true);
-  expect(starts(orchard)).toMatchObject({ checksAccept: true });
+  expect(starts(orchard)).toMatchObject({ checksAccept: true, requestChecks: true });
 });
 
 test("without the tick each step waits, and nothing of it is sent", async ({ page, orchard }) => {
@@ -27,6 +29,55 @@ test("without the tick each step waits, and nothing of it is sent", async ({ pag
   await approve(page).click();
   await expect.poll(() => orchard.mock.task("t-guide").startsItself?.holds).toBe(true);
   expect(starts(orchard)).not.toHaveProperty("checksAccept");
+});
+
+// The Host takes this yes only from a page that said it, and it is for what Orchard sends back too.
+test("the checks of the pull request count only with a yes that says so", async ({ page, orchard }) => {
+  usual(orchard);
+  await orchard.open("tasks/t-guide?show=design");
+  const main = page.getByRole("main");
+  await tick(page).click();
+  await expect(main, "one that failed is still sent back").toContainText(OF_REQUEST);
+  await page.getByRole("button", { name: "Change how often it tries again" }).click();
+  await page.getByRole("radio", { name: "Never" }).click();
+  await expect(main).not.toContainText(OF_REQUEST);
+  await approve(page).click();
+  await expect.poll(() => orchard.mock.task("t-guide").startsItself?.holds).toBe(true);
+  expect(starts(orchard)).not.toHaveProperty("requestChecks");
+});
+
+test("what did not run on the pull request is named beside the step and in each question about it", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [build, task] = mock.phase("t-late-build");
+  for (const check of build.checks) check.state = "pass";
+  const says = "These checks of the pull request did not run, so the project's own checks decided: Windows.";
+  build.result!.requestChecks = { says: "The checks of the pull request passed.", passed: true };
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  const main = page.getByRole("main");
+  await expect(main).toContainText("The checks of the pull request passed.");
+  await expect(main).not.toContainText(says);
+  build.result!.requestChecks = { says };
+  mock.changed([task.id], []);
+  await expect(main).toContainText(says);
+  // The tap was for what stood there before.
+  await expect(dock(page).getByRole("group", { name: "What changed" })).toContainText("what the checks of the pull request say");
+  await expect(dock(page).getByRole("button", { name: /^Accept/ })).toBeDisabled();
+  await audit(page);
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(main).toContainText("the project's own checks decided: Windows");
+  build.status = "done";
+  build.result!.decision = { kind: "accepted", by: "orchard", at: "2026-12-21T09:00:00Z", byChecks: { tests: [] } };
+  await orchard.open("tasks/t-late");
+  await expect(step(page, "Build")).toHaveText(/, done$/);
+  await expect(await made(page, "Build")).toContainText(says);
+});
+
+test("a reason that Orchard gave already is not said twice", async ({ page, orchard }) => {
+  const [build] = orchard.mock.phase("t-late-build");
+  const says = "Checks of the pull request failed: Linux.";
+  Object.assign(build.result!, { requestChecks: { says }, checksLeft: `The result names a gap. ${says}` });
+  await orchard.open("tasks/t-late?phase=t-late-build");
+  await expect(page.getByRole("main").getByText(says)).toHaveCount(1);
 });
 
 test("it is not asked where no check could accept anything, or nothing starts", async ({ page, orchard }) => {

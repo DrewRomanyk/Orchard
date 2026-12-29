@@ -23,7 +23,7 @@ import { cn } from "cn";
 import { ticketOf } from "../ui/chips.ts";
 import { checksChanged, onlyPassed, useAccept } from "./Accept.tsx";
 import { useAnswerInRow } from "./AnswerInRow.tsx";
-import { approved, BRANCHES_CHANGED, designChanged, olderOf, steeredChanged } from "./facts.ts";
+import { approved, BRANCHES_CHANGED, designChanged, olderOf, requestChecksChanged, steeredChanged } from "./facts.ts";
 import { ArtifactChip } from "./Chip.tsx";
 import { COVERS, Long, Now, OnItsWay, saysOf, useList } from "./InShort.tsx";
 import { KindsWait } from "./Kinds.tsx";
@@ -265,10 +265,10 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
   const decision = useShown(ready && task && {
     result: { id: ready.id, commit: ready.commit, publication: ready.publication, summary: ready.summary, gaps: ready.gaps, findings: ready.findings, review: ready.review?.word },
     design: approved(task), checks: checks.map(({ name, state, attempt }) => ({ name, state, attempt })),
-    steered: ready.steered, offer: ready.offer, checksLeft: ready.checksLeft, newest: task.design.edit && task.design.latest.number, older: olderOf(task, project),
+    steered: ready.steered, offer: ready.offer, checksLeft: ready.checksLeft, requestChecks: ready.requestChecks, newest: task.design.edit && task.design.latest.number, older: olderOf(task, project),
   }, {
     result: "the result", design: designChanged, checks: (was, now) => (onlyPassed(was, now) ? undefined : checksChanged(was, now)),
-    steered: steeredChanged, offer: "why you have this, and not the Lead", checksLeft: "why Orchard did not accept this by itself", newest: "the newest revision", older: "the checks of the project",
+    steered: steeredChanged, offer: "why you have this, and not the Lead", checksLeft: "why Orchard did not accept this by itself", requestChecks: requestChecksChanged, newest: "the newest revision", older: "the checks of the project",
   });
   const asking = `${decides.focus}-asks`;
   const yes = useAccept({

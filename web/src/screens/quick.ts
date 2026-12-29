@@ -62,6 +62,10 @@ export function checksInShort(checks: Pick<Check, "state">[]): string {
   return parts.map(([n, how], i) => `${n}${i === 0 ? ` of ${all} checks` : ""} ${how}`).join(", ");
 }
 
+/** Whether the checks of the pull request leave something to read that the reason above does not say already. */
+export const saysMore = ({ requestChecks, checksLeft }: Pick<PhaseResult, "requestChecks" | "checksLeft">): boolean =>
+  requestChecks !== undefined && !requestChecks.passed && !checksLeft?.includes(requestChecks.says);
+
 /** What has to be read before a yes in the row: `all` of it, and in a `few` words what the row does not say already. */
 export interface Against { few?: string; title?: string; all: (string | Finding)[] }
 
@@ -75,7 +79,7 @@ function foundInShort(findings: Finding[]): string {
 export const isCut = ({ summary }: Pick<PhaseResult, "summary">): boolean => summary.length > WORDS;
 
 export function against(result: PhaseResult, checks: unknown[], task: Pick<Task, "id" | "design" | "designing">, project: Project | undefined): Against[] {
-  const { gaps, findings = [], review, offer, steered, checksLeft } = result;
+  const { gaps, findings = [], review, offer, steered, checksLeft, requestChecks } = result;
   const { word, newest } = textAt(task, "design");
   const found: (Against | false | undefined)[] = [
     isCut(result) && { title: "What the worker says it made", all: [result.summary] },
@@ -85,6 +89,7 @@ export function against(result: PhaseResult, checks: unknown[], task: Pick<Task,
     gaps.length > 0 && { few: `The ${review ? "reviewer" : "agent"} names ${count(gaps.length, "gap")}`, title: review ? "What the review could not check" : "What the worker did not show", all: gaps },
     offer?.because !== undefined && { few: offer.note || offer.repair ? "The Lead leaves it to you" : bareEnd(offer.because), title: "Why you have this, and not the Lead", all: [offer.because, offer.note, offer.repair].filter((one) => one !== undefined && one !== "") as string[] },
     checksLeft !== undefined && { few: bareEnd(checksLeft), title: "Why Orchard did not accept this by itself", all: [checksLeft] },
+    saysMore(result) && { few: bareEnd(requestChecks!.says), title: "The checks of the pull request", all: [requestChecks!.says] },
     steered?.word === "yes" && { few: "Somebody also wrote to this agent", all: [steeredSays(steered)] },
     task.design.edit && newest && { few: `A newer ${word} waits for you`, all: [`${nameOf(task, newest.number)} of the ${word} waits for you. This was made with ${nameOf(task, result.revision)}.`] },
     olderOf(task, project) && { few: "The project has other checks now", all: ["The project has other checks now. This task keeps those from its first approval."] },

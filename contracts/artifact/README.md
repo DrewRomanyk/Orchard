@@ -34,6 +34,7 @@ switch-file/
 | `parts` | Optional: `{"title":"Check","outcomes":{"failure":"failed","timed_out":"ran out of time"}}`. The kind can follow a [named part](#the-parts-of-a-reading), such as one automatic check. `outcomes` are its words for how a part can end, 32 at most. |
 | `contains` | Optional, `true`. The kind can say whether one [contains a change](#whether-it-contains-a-change) that was made elsewhere, such as whether what runs somewhere has a merge in it. |
 | `draft` | Optional: `{"field":"draft","ever":"was_draft","again":"drafts_again","ends":"make_ready"}`. One of these can be [a draft](#drafts). `field` is a `yes_no` that is true for a draft, `ever` one that is true for everything that was a draft at any time, `again` a `number` that says how often it was made one again, and `ends` the action that makes it none any more. |
+| `checks` | Optional. One of these has automatic checks, and the kind says [how they stand](#its-checks). |
 | `measures` | Optional, `true`. Each one is a number that its source kept, and the kind can say [how it was over a time](#a-number-over-a-time). |
 | `share` | Optional. How the kind gives something [to a share of the people](#a-share-of-the-people), and to nobody. |
 | `moments` | Which [moments](#moments) of a task the program wants to hear |
@@ -75,6 +76,7 @@ For a rule, Orchard checks again and saves the operation and decision time toget
 - With `parts`, an artifact of a `look` can have `follow`: `[{"name":"acme/merge","version":"9c1d…","own":true}]`, 16 at most. The `reading` then has [`parts`](#the-parts-of-a-reading): what is known about exactly those.
 - With `contains`, an artifact of a `look` can have `contains`: `["9c1d…"]`, 16 at most. The `reading` then has [`contains`](#whether-it-contains-a-change): an answer for each of them.
 - With `measures`, an artifact of a `look` can have `measure`: `{"from":"2026-12-25T08:00:00Z","until":"2026-12-26T08:00:00Z"}`. The `reading` then can have [`measured`](#a-number-over-a-time).
+- With `checks`, an artifact of a `look` can have `whyFailed`: `true`. The `reading` then can have [`whyFailed`](#its-checks).
 - With `later` at an action, `did` can have `"asked":true`. The change itself [comes later](#an-action-whose-outcome-comes-later) then.
 
 **`find` makes the ID.** Take one that never changes, because the ID and the installed kind are what makes an artifact the same one. If a repository can be renamed, its number is the ID and its name is not. The same text after a renaming has to find the same ID.
@@ -218,6 +220,26 @@ A field says how a number is now. Whoever rests something on it needs to know ho
 - **Leave `measured` out if you do not know it for sure.** That is unknown and never good.
 - Whether a number is good is no matter of the kind. It never hears of a limit.
 - Orchard keeps none of it with the reading. A look without `measure` has no `measured`.
+
+## Its checks
+
+Checks of the project run on the owner's computer. Those of its source run elsewhere, on the version that is there. With `checks` the kind says how they stand, so that a step can wait for them ([012](../../docs/decisions/012-who-decides.md)).
+
+```json
+"checks": { "field": "checks", "none": "none", "running": "checks_running", "failed": "checks_failed", "stopped": "checks_stopped", "notRun": "checks_not_run" }
+```
+
+| | Type | What it says |
+|---|---|---|
+| `field`, `none` | `choice` | How all of them stand together, and its value if there is none at all |
+| `running` | `number` | How many are at work or wait for their turn |
+| `failed` | `text` | Names of those that said no to the work. Only these go back to the agent. |
+| `stopped` | `text` | Names of those that ended without a yes or a no: cancelled, out of time, waiting for a person, or a service that broke. The owner has to look. |
+| `notRun` | `text` | Names of those that did not run for this version: skipped, or demanded and never there |
+
+- **Each of the fields has `perVersion`,** because a check says something about one version only.
+- **An empty text says that there is none for sure.** If the program did not see all of them, the field is unknown. A name that it did see in `failed` stands there all the same.
+- **`whyFailed` is what each of them said last,** such as the end of its log: `[{"name":"unit","says":"…"}]`, 8 at most. Orchard asks for it once after a version failed, because it can cost a request each. It comes from outside, so it reaches the agent as data. Leave out what you cannot read.
 
 ## A share of the people
 
@@ -750,6 +772,6 @@ Tests try every way out that we know, in Chrome and in Safari’s engine ([the l
 - `HOME` is an empty folder, so a case never rests on what is on your computer. If your `node` or `python3` is a small script that looks for the real one in your home, name the folder of the real one in `PATH`. `ORCHARD_TOKEN` is `a-recorded-token`.
 - An input that [names an entry](#an-input-that-names-an-entry) is checked in `act` and in proposals once the case has looked at that artifact, against what its looks have read and what is not known to be gone.
 - `events` are those of all artifacts of a look. Without it the case says that there are none.
-- The kind passes if every case fits, and if there is one for each of these: `find`, a reading, an `unknown`, each event, each moment, for each action a `did` and a `refused` for an older version, for `creates` a `did` and a `refused`, and for one with `didIt` that question once after it happened, with `did`, and once without a trace of it, with `did_not` or `unsure`. With `contains` it also needs each of the three answers, `change.arrived` and `change.left`. With `measures` it needs `measured` once, and once a time of which it knows nothing, without it.
+- The kind passes if every case fits, and if there is one for each of these: `find`, a reading, an `unknown`, each event, each moment, for each action a `did` and a `refused` for an older version, for `creates` a `did` and a `refused`, and for one with `didIt` that question once after it happened, with `did`, and once without a trace of it, with `did_not` or `unsure`. With `contains` it also needs each of the three answers, `change.arrived` and `change.left`. With `checks` it needs `whyFailed` once. With `measures` it needs `measured` once, and once a time of which it knows nothing, without it.
 
 A yes from `check-kind` says that Orchard and the kind understand each other. It does not say that the kind is harmless.

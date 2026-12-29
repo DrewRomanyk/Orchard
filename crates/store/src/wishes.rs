@@ -317,7 +317,7 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
 
 /// Why these files wait for the owner, if something spoke against sending them by a right before. That
 /// stays so for the same files, whoever hands them in and whoever asks for them.
-async fn kept_for_owner(
+pub(crate) async fn kept_for_owner(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,

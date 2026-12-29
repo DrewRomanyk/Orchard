@@ -11,6 +11,10 @@
       "with": "lead"
     },
     "publication": 3,
+    "requestChecks": {
+      "passed": true,
+      "says": "The checks of the pull request passed."
+    },
     "revision": 1,
     "steered": {
       "plugins": [
@@ -127,6 +131,9 @@
       "with": "owner"
     },
     "publication": 3,
+    "requestChecks": {
+      "says": "The checks of the pull request passed."
+    },
     "review": {
       "generation": 1,
       "word": "findings"

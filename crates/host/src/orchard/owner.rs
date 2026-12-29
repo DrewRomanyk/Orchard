@@ -2212,6 +2212,7 @@ impl OwnerDesk for Orchard {
             pause: accept.pause,
             tries: accept.tries.unwrap_or(0),
             checks_accept: accept.checks_accept == Some(true),
+            request_checks: accept.request_checks == Some(true),
             drafts: drafts.as_ref().map(Drafts::right),
             optional: &chosen,
         };
@@ -2413,6 +2414,7 @@ impl OwnerDesk for Orchard {
                 starts_from: &new.starts_from,
                 tries: new.tries.unwrap_or(0),
                 checks_accept: new.checks_accept == Some(true),
+                request_checks: new.request_checks == Some(true),
                 ..starts.await?
             },
             publication: new.publication,

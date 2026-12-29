@@ -106,6 +106,7 @@ An older Orchard does not know any of this and would offer every step. [Going ba
 | What ended | Then |
 |---|---|
 | A required check of a result failed, and all of them have ended | A try: the same phase goes on from its save, and reads what the check printed |
+| A check of its pull request failed on the commit that Orchard sent, and all of them have ended | The same, if the yes says that [they count](012-who-decides.md#the-checks-of-the-pull-request-count-too) |
 | The agent ended without a result or a question | A try of the same phase |
 | The tries are used up, a check failed twice with the same words, or a try changed no file | The owner decides, and reads what failed each time and what each try changed |
 | A limit, a refusal, a sign-in, a stop, a crash, a lost run or a closed Orchard | Nothing. It is no try and says nothing about the work. |

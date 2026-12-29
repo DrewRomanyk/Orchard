@@ -1,5 +1,5 @@
 // Which automatic checks count for a pull request, and what they come to.
-import { send } from "./github.mjs";
+import { send, textOf } from "./github.mjs";
 
 const OUTCOMES = { SUCCESS: "passed", NEUTRAL: "skipped", SKIPPED: "skipped", PENDING: "running", EXPECTED: "running" };
 
@@ -63,6 +63,7 @@ export function checksOf(head, test, required) {
       app: check.checkSuite?.app?.name ?? null,
       workflow: run(check)?.workflow.name ?? null,
       state: OUTCOMES[done] ?? "failed",
+      ...(!OUTCOMES[done] && { ended: done.toLowerCase() }),
       // GitHub does not say if its own answer looks at the app.
       required: wanted.length && !check.context ? wanted.some((one) => meets(check, one)) : check.isRequired,
       says: check.description ?? done.toLowerCase(),
@@ -97,10 +98,68 @@ export function outcome(checks, known) {
   return (required.length ? required : checks).every(({ state }) => state === "passed") ? "passed" : "passed_some_skipped";
 }
 
+/** One name for a check wherever it is named, so that the same one can be found again. */
+const named = ({ name, on }) => `${name.slice(0, 80)}${on === "test_merge" ? " (test merge)" : ""}`;
+
 /** The names of those that did not pass, for the question before a merge. */
 export function notPassed(checks) {
-  const names = checks.filter(({ state }) => ["failed", "missing", "running"].includes(state)).map(({ name, on }) => `${name.slice(0, 80)}${on === "test_merge" ? " (test merge)" : ""}`);
+  const names = checks.filter(({ state }) => ["failed", "missing", "running"].includes(state)).map(named);
   return [...names.slice(0, 20), ...(names.length > 20 ? [`and ${names.length - 20} more`] : [])].join("; ");
+}
+
+/** Only this says no to the work. After any other end somebody has to look, such as after a cancelled run or a service that broke. */
+const SAYS_NO = "failure";
+
+/**
+ * What did not pass, by the reason. With `whole` false there can be more that nobody saw, so an empty list is unknown then.
+ * One name can be there twice, such as after a second run for another event. The worst of them counts.
+ */
+export function apart(checks, whole) {
+  const left = { failed: [], stopped: [], not_run: [] };
+  for (const check of checks) {
+    const { state, ended } = check;
+    const where = state === "failed" ? (ended === SAYS_NO ? "failed" : "stopped") : ["missing", "skipped"].includes(state) ? "not_run" : null;
+    if (where && !left[where].includes(named(check))) left[where].push(named(check));
+  }
+  const text = (all) => [...all.slice(0, 20), ...(all.length > 20 ? [`and ${all.length - 20} more`] : [])].join("; ");
+  const running = checks.filter(({ state }) => state === "running").length;
+  return {
+    checks_running: whole || running ? running : null,
+    checks_failed: whole || left.failed.length ? text(left.failed) : null,
+    checks_stopped: whole ? text(left.stopped) : null,
+    checks_not_run: whole ? text(left.not_run) : null,
+  };
+}
+
+/** How many failed checks it tells about, and how much of a log it reads and says. */
+const MOST_FAILED = 3;
+const LONGEST_SAID = 4_000;
+
+/**
+ * The end of the log of each job that failed. Only a job of GitHub Actions has one that GitHub gives out. The words
+ * are those of whatever ran there, so they are nothing but text.
+ */
+export async function whyFailed(host, repository, checks) {
+  const job = new RegExp(`^https://[^/]+/${repository.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/actions/runs/\\d+/job/(\\d+)$`, "i");
+  const failed = checks.filter(({ ended }) => ended === SAYS_NO);
+  const first = failed.filter((check, at) => failed.findIndex((one) => named(one) === named(check)) === at);
+  const all = [];
+  for (const check of first.slice(0, MOST_FAILED)) {
+    const { says, link } = check;
+    const [, id] = link?.match(job) ?? [];
+    const log = id && await textOf(host, `/repos/${repository}/actions/jobs/${id}/logs`).catch(() => null);
+    const end = log ? endOf(log) : says;
+    if (end) all.push({ name: named(check), says: end });
+  }
+  return all;
+}
+
+/** What a job printed until its last error. Behind that GitHub only cleans up. */
+function endOf(log) {
+  const lines = log.split(/\r?\n/).map((line) => line.replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /, "").replace(/\x1b\[[\d;]*[A-Za-z]/g, ""));
+  const last = lines.findLastIndex((line) => line.startsWith("##[error]"));
+  const text = lines.slice(0, last < 0 ? lines.length : last + 1).join("\n").trim();
+  return text.length > LONGEST_SAID ? `…${text.slice(1 - LONGEST_SAID)}` : text;
 }
 
 /** One that did not begin is newer than any time, and what GitHub lists first is the newer one of the same second. */

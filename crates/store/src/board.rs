@@ -810,6 +810,7 @@ impl<'a> Look<'a> {
                 let parts: Vec<_> = (starts.into_iter())
                     .chain(one.says_checks())
                     .chain(one.says_tries())
+                    .chain(one.says_request_checks())
                     .collect();
                 let mut says = parts.join(" ");
                 if one.signed_in.is_none() {

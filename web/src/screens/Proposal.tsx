@@ -37,7 +37,7 @@ import { CommandLine } from "./ProjectSettings.tsx";
 import { ownPriority } from "./quick.ts";
 import { askingAbout, type Chosen, chosenIn, leftOut } from "./suggested.ts";
 import { HowOften, MOST as MOST_TRIES } from "./Tries.tsx";
-import { canAccept, CHECKS_ACCEPT, ChecksAccept } from "./ChecksAccept.tsx";
+import { canAccept, CHECKS_ACCEPT, ChecksAccept, RequestChecks } from "./ChecksAccept.tsx";
 import { eachShown, needOf } from "./WorkView.tsx";
 
 /** Where one of the Lead's lists stands. Each message of the owner has its own. */
@@ -487,6 +487,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
   const can = begins.some(({ line, phases }) => canAccept(line.workflow.phases.filter(({ name }) => phases.includes(name)), checks));
   // An earlier phase that changes files can leave a failing test on purpose.
   const changers = begins.flatMap(({ line, phases }) => { const name = lastToChange(line.workflow.phases)?.name; return name !== undefined && phases.includes(name) ? [name] : []; });
+  const requestChecks = changers.length > 0 && (can && accepts || tries > 0);
   const used = [...Map.groupBy(begins, ({ agent }) => agent.accountId)];
   const suggestions = [...new Set(wants.flatMap(({ from, agent }) => (from === "Lead" && agent ? [agent.accountId] : [])))];
   // Also one that cannot start anything now, because it can by the time of the tap.
@@ -529,7 +530,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
           return on ? [{ key: line.key, kind: on.kind, ...chosenAccount(on), ...sentAsks(takes) }] : [];
         }),
         ...(begins.some((one) => one.from === "usual") && { usual: was.agent ? { agent: was.agent } : {} }),
-        ...(begins.length > 0 && { ...was.pause, tries, ...(can && accepts && { checksAccept: true }) }), ...(builds(tasks) && yesTo(was.drafts)),
+        ...(begins.length > 0 && { ...was.pause, tries, ...(can && accepts && { checksAccept: true }), ...(requestChecks && { requestChecks: true }) }), ...(builds(tasks) && yesTo(was.drafts)),
         ...(tasks.some(chooses) && { optional: tasks.filter(chooses).map((line) => ({ key: line.key, chosen: chosen(line) })) }),
       }, { say: `${count(was.list.tasks.length - was.leaves.length, "task")} created`, shows: paths.read.proposals(list.projectId), sent: draft, focus: "title" })}>{wants.length ? later ? WAYS.later : WAYS.now : left.length ? `Accept ${count(tasks.length, "task")}` : tasks.length === 1 ? "Accept" : `Accept ${every(tasks.length)}`}</Act>
   );
@@ -554,6 +555,7 @@ function Decide({ list, draft, chosen, project, accounts, usual, known, kept: ta
       })}
       {begins.length > 0 && <HowOften tries={tries} set={setTries} runs={begins.reduce((all, { phases }) => all + phases.length + tries, 0)} change={[...new Set(changers)]} each={begins.length > 1} />}
       <ChecksAccept on={accepts} set={setAccepts} can={can} busy={change.busy} />
+      {requestChecks && <RequestChecks />}
       {briefs.length > 0 && <p>You accept the {briefs.length === 1 ? "brief" : "briefs"} of <Titles of={briefs} />. Agents then only design. You approve each design before anything is built.</p>}
       <p>
         {approved.length > 0 && <>You approve the {approved.length === 1 ? "brief" : "briefs"} of <Titles of={approved} />.</>}

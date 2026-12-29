@@ -8,7 +8,7 @@
 /** Programs of Rust tests by what they guard. */
 export const GUARDS = {
   rights: ["a-right-to-open", "accept-a-list", "always-needs-a-person", "answer-once", "approve-a-design", "archive-a-project", "begin-a-project", "change-checks", "checks-accept", "connected-tool", "contract", "end-an-initiative", "lead-accepts", "one-conversation", "optional-phases", "pause-a-project",
-    "recover-approval", "review-a-pull-request", "show-proof", "sign-in", "survive-handoff", "talk-in-a-thread", "told-once", "who-accepts", "worker-tools"],
+    "recover-approval", "request-checks", "review-a-pull-request", "show-proof", "sign-in", "survive-handoff", "talk-in-a-thread", "told-once", "who-accepts", "worker-tools"],
   room: ["agent_room", "checks", "closed-room", "held-checks", "locks", "only_gateway", "port", "process", "programs", "project-settings", "room-on-the-disk", "run-in-a-room", "sandbox", "sandbox_linux", "second_mount", "try-a-result", "way_in"],
   accounts: ["adapters", "conversations", "only_gateway", "paid-by-use", "private-tools"],
   start: ["after-a-limit", "always-needs-a-person", "ask-then-design", "at-a-limit", "first-things-first", "nobody-taps-between", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "tries-again"],
@@ -40,7 +40,7 @@ const ROWS = [
   [/^crates\/core\//, ["rights", "start", "outside"]],
   [/^crates\/store\/src\/(artifact_links|needs_person)\.rs$/, ["rights", "outside", "start"]],
   [/^crates\/store\/src\/(action_rules|artifact\w*|requests_outside|reviews|sendings|wishes)\.rs$/, ["rights", "outside"]],
-  [/^crates\/store\/src\/(beforehand|begin|checks_accept|conversations|leads|limits|pauses|read|threads|tries|waits)\.rs$/, ["rights", "start"]],
+  [/^crates\/store\/src\/(beforehand|begin|checks_accept|conversations|leads|limits|pauses|read|request_checks|threads|tries|waits)\.rs$/, ["rights", "start"]],
   [/^crates\/store\/src\/(board|comments|drafts|events|favorites|home|identities|lead_marks|values|words)\.rs$/, ["rights"]],
   [HOST(["demo", "feed", "moments", "reading"]), ["rights"]],
   [HOST(["bridge", "crowd", "door", "guard", "link", "owner", "proof", "reader", "readers", "room_tools", "run_file", "schema", "secret", "server", "tools", "turns", "types"]), ["rights", "room"]],

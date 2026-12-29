@@ -178,6 +178,15 @@ pub struct Look {
     pub contains: Option<Vec<Contained>>,
     /// `None` if nobody asked, or its source knows nothing about that time.
     pub measured: Option<Measured>,
+    /// What each check that failed on this version said last. `None` if nobody asked.
+    pub why_failed: Option<Vec<WhyFailed>>,
+}
+
+/// The words of a check, which come from outside.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WhyFailed {
+    pub name: String,
+    pub says: String,
 }
 
 /// How a number was between two moments, as its source says it.

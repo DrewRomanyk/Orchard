@@ -53,6 +53,9 @@ type Held = [wait: Waits, reads: PointRead];
 /** In the words of the Host, for a yes that lets the checks accept. */
 export const CHECKS_ACCEPT = "If every check passes on a step, Orchard accepts it by itself. Every review, the last step, and a step with a gap or another reason for doubt still wait for you.";
 
+/** The same for one that lets the checks of the pull request count. */
+export const REQUEST_CHECKS = "The checks of its pull request count too, on exactly the commit that Orchard sent. If a check of the pull request does not run on a draft, the project's own checks decide, and Orchard names it.";
+
 /** What keeps `step` from starting now. */
 export const holding = (waits: Waits[], step: Step, read: (on: string, point: Point) => PointRead): Held[] =>
   waits.filter((w) => w.step <= step).map((w): Held => [w, read(w.on, w.until)]).filter(([, now]) => now !== "reached");

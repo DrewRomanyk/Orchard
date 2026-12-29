@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "orchard/pull-request",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "title": "Pull request",
   "icon": "pull_request",
   "description": "A pull request on github.com or on the GitHub of a company: its checks, reviews, conversations and what it builds on.",
@@ -21,6 +21,7 @@
       "cancelled": "was cancelled", "stale": "never ended, and GitHub gave it up", "neutral": "says neither yes nor no", "skipped": "was skipped"
     }
   },
+  "checks": { "field": "checks", "none": "none", "running": "checks_running", "failed": "checks_failed", "stopped": "checks_stopped", "notRun": "checks_not_run" },
   "fields": [
     { "name": "state", "title": "State", "type": "choice", "values": ["open", "merged", "closed"], "tones": {"merged": "good"} },
     { "name": "draft", "title": "Still a draft", "type": "yes_no" },
@@ -33,6 +34,10 @@
     { "name": "approvals", "title": "People who approved what it is now", "type": "number", "perVersion": true },
     { "name": "older_approvals", "title": "People who approved an earlier state", "type": "number" },
     { "name": "not_passed", "title": "Checks that did not pass", "type": "text", "perVersion": true },
+    { "name": "checks_running", "title": "Checks still at work", "type": "number", "perVersion": true },
+    { "name": "checks_failed", "title": "Checks that failed", "type": "text", "perVersion": true },
+    { "name": "checks_stopped", "title": "Checks that ended without a yes or a no", "type": "text", "perVersion": true },
+    { "name": "checks_not_run", "title": "Checks that did not run", "type": "text", "perVersion": true },
     { "name": "changes_requested", "title": "Reviewers who want changes first", "type": "number" },
     { "name": "reviews_awaited", "title": "Reviews still to come", "type": "number" },
     { "name": "asked_without_approval", "title": "Asked for a review and did not approve what it is now", "type": "number", "perVersion": true },

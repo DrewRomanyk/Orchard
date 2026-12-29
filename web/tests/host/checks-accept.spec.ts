@@ -29,7 +29,7 @@ test("the owner says yes once, and is asked only about the review", async ({ pag
   await start(page);
   // The last result waits there, behind its step.
   await expect(step(page, "Your OK")).toHaveText(/, needs you$/, PLAYED);
-  expect(yes(orchard)).toMatchObject({ startsItself: { checksAccept: true } });
+  expect(yes(orchard)).toMatchObject({ startsItself: { checksAccept: true, requestChecks: true } });
   for (const name of ["Implement", "Verify"]) await expect(await made(page, name)).toContainText("Accepted by Orchard, because every check passed");
   const task = page.url();
   await page.goto(`${orchard.url}#/needs-you`);

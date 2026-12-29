@@ -307,6 +307,7 @@ impl Known {
                 .collect(),
             events: events.collect(),
             draft: self.kind.draft.clone(),
+            checks: self.kind.checks.clone(),
             sets: (self.kind.actions.iter())
                 .map(|one| (one.name.clone(), one.sets.clone()))
                 .collect(),

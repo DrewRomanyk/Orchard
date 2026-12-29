@@ -1,5 +1,5 @@
 // Reads one pull request, with everything that is so now.
-import { checksOf, countedOn, notPassed, ORDER, outcome, partsOf, requirementsOf } from "./checks.mjs";
+import { apart, checksOf, countedOn, notPassed, ORDER, outcome, partsOf, requirementsOf, whyFailed } from "./checks.mjs";
 import { graphql } from "./github.mjs";
 
 const WHO = "__typename login ... on User { databaseId } ... on Bot { databaseId } ... on Mannequin { databaseId }";
@@ -240,8 +240,8 @@ function drafts(pr, known) {
   return { was_draft: pr.isDraft || readied > 0 || again > 0, drafts_again: again };
 }
 
-/** `room` is how many bytes Orchard takes for this one. */
-export async function look(host, id, room, follow = []) {
+/** `room` is how many bytes Orchard takes for this one. `why` is whether somebody wants to read what the failed checks said. */
+export async function look(host, id, room, follow = [], why = false) {
   const { viewer, node: pr, hidden } = await graphql(host, ALL, { id });
   if (!viewer?.id) throw new Error("GitHub did not identify the signed-in account.");
   /** What GitHub did not say is unknown, and never none. */
@@ -263,7 +263,10 @@ export async function look(host, id, room, follow = []) {
   const status = pr.mergeStateStatus === "UNSTABLE" && ownAlone ? "CLEAN" : pr.mergeStateStatus;
   // GitHub knows of one that did not pass, or still makes the test merge.
   const unsettled = pr.state === "OPEN" && (status === "UNSTABLE" || pr.mergeable === "UNKNOWN");
-  const allChecks = outcome(counted, clear && requirements.whole && head.whole && test.whole && !unsettled);
+  const complete = clear && requirements.whole && head.whole && test.whole;
+  const allChecks = outcome(counted, complete && !unsettled);
+  // Unstable is no riddle if one of those that are seen explains it.
+  const seen = complete && !(unsettled && (pr.mergeable === "UNKNOWN" || counted.every(isFine)));
   const withoutWord = known("opinions", known("asked", true)) && await withoutApproval(host, id, asked, opinions, pr.headRefOid);
   const checksNow = known("potentialMergeCommit", known("statusCheckRollup", allChecks));
   const { chain, behind, stacked } = await around(host, id, pr);
@@ -300,12 +303,14 @@ export async function look(host, id, room, follow = []) {
     version: pr.headRefOid,
     actsAs: viewer.login,
     ...(follow.length && await followed(host, pr.repository.nameWithOwner, follow)),
+    ...(why && { whyFailed: await whyFailed(host, pr.repository.nameWithOwner, counted) }),
     fields: {
       state: pr.state.toLowerCase(),
       draft: pr.isDraft,
       ...drafts(pr, known),
       checks: checksNow,
       checks_ended_well: checksNow && checksNow.startsWith("passed"),
+      ...apart(counted, seen && known("potentialMergeCommit", known("statusCheckRollup", true)) === true),
       not_passed: notPassed(counted) || (status === "UNSTABLE" ? "one that GitHub does not show" : null),
       merge: pr.state === "OPEN" ? MERGE[status] ?? null : null,
       review: known("reviewDecision", DECISIONS[pr.reviewDecision] ?? "not_needed"),

@@ -1,4 +1,4 @@
-import type { Account, Agent, HelpRequest, Id, Message, OlderChecks, Phase, Project, Steered, Task, UsageLimit, Whose } from "../api/types.ts";
+import type { Account, Agent, HelpRequest, Id, Message, OlderChecks, Phase, PhaseResult, Project, Steered, Task, UsageLimit, Whose } from "../api/types.ts";
 import { plain } from "../text/inert.ts";
 import { nameOf, newerIn, textAt } from "../ui/design.ts";
 import { same } from "../ui/shown.ts";
@@ -165,3 +165,6 @@ export function accountsChanged(was: Terms[], now: Terms[], chosen?: string): st
   const [costs, people, confirmed] = ["costs", "who", "confirmed"].map((what) => list(changed.filter((a) => a.what === what).map((a) => a.name)));
   return [costs && `what ${costs} costs or may do`, people && `who is signed in to ${people}`, confirmed && `what you confirmed about ${confirmed}`].filter(Boolean).join(" and ") || undefined;
 }
+
+/** Whether what they say now is news for a yes. That they passed is none. */
+export const requestChecksChanged = (_: unknown, now: PhaseResult["requestChecks"]) => (now?.passed ? undefined : "what the checks of the pull request say");

@@ -41,12 +41,22 @@ function limit(headers, message) {
   stopped.notBefore = new Date(end * 1000).toISOString();
 }
 
-export async function send(host, method, path, body) {
+/** For one more request to this server. */
+function tokenOf(host) {
   if (stopped) throw stopped;
   if (!signedIn(host)) throw new Refused(signIn(host));
-  const url = address(host, path);
-  const token = tokens.get(host);
-  const answer = await fetch(outside ? `${outside}/${url}` : url, {
+  return tokens.get(host);
+}
+
+/** Another address may be another server, and a change that is sent on can arrive as a mere question. So nothing follows it by itself. */
+const reach = (url, options) => fetch(outside ? `${outside}/${url}` : url, { ...options, redirect: "manual", signal: AbortSignal.timeout(25_000) });
+
+/** A server can repeat in its words what it was sent. */
+const without = (token, text) => text.replaceAll(token, "…");
+
+export async function send(host, method, path, body) {
+  const token = tokenOf(host);
+  const answer = await reach(address(host, path), {
     method,
     headers: {
       accept: "application/vnd.github+json",
@@ -56,14 +66,10 @@ export async function send(host, method, path, body) {
       "x-github-next-global-id": "1",
     },
     body: body && JSON.stringify(body),
-    // Another address may be another server, and a change that is sent on can arrive as a mere question.
-    redirect: "manual",
-    signal: AbortSignal.timeout(25_000),
   }).catch(() => {
     throw new Error("GitHub could not be reached, or gave no answer in time.");
   });
-  // A server can repeat in its words what it was sent.
-  const said = await answer.text().then((text) => JSON.parse(text.replaceAll(token, "…"))).catch(() => null);
+  const said = await answer.text().then((text) => JSON.parse(without(token, text))).catch(() => null);
   const message = [said?.message, ...(said?.errors ?? []).map((error) => error.message ?? error)].filter(Boolean).join(" ");
   if (!answer.ok || (said?.errors && !said.data)) limit(answer.headers, message);
   if (stopped) throw stopped;
@@ -73,6 +79,29 @@ export async function send(host, method, path, body) {
   if (answer.status === 404) throw new Refused(HIDDEN);
   if (answer.status >= 400 && answer.status < 500 && answer.status !== 408) throw new Refused(`GitHub refused it: ${message}`);
   throw new Error(`GitHub has a problem of its own (${answer.status}).`);
+}
+
+/** Of a longer text only the end is of use here, and nothing of it is kept but that. */
+const MOST_TEXT = 16 * 1024 * 1024;
+
+/** A text that GitHub keeps at another address, such as a log. Whoever has that address may read it, so no token goes there. */
+export async function textOf(host, path) {
+  const token = tokenOf(host);
+  const answer = await reach(address(host, path), { headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}` } });
+  if (!answer.ok && answer.status !== 302) limit(answer.headers, "");
+  const there = answer.status === 302 ? answer.headers.get("location") : null;
+  if (!there?.startsWith("https://")) throw new Error("GitHub gave no text.");
+  const text = await reach(there);
+  if (!text.ok || Number(text.headers.get("content-length")) > MOST_TEXT) throw new Error("GitHub gave no text.");
+  let end = "";
+  const decoder = new TextDecoder();
+  let read = 0;
+  for await (const chunk of text.body) {
+    read += chunk.length;
+    if (read > MOST_TEXT) throw new Error("GitHub gave too much text.");
+    end = (end + decoder.decode(chunk, { stream: true })).slice(-256 * 1024);
+  }
+  return without(token, end);
 }
 
 const HIDDEN = "GitHub does not show it. It was deleted, or this account may not see it.";

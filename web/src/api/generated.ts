@@ -101,6 +101,7 @@ export type AcceptProposal = {
   /** Both as in `ByItself`, for each task of `starts`. Absent without one. */
   tries?: number,
   checksAccept?: boolean,
+  requestChecks?: boolean,
   /**
    * With the same tap: Orchard may open the work of each task as a draft whose design this
    * approves.
@@ -1078,6 +1079,8 @@ export type ByItself = {
    * last step. Absent is false, and then the owner accepts each one.
    */
   checksAccept?: boolean,
+  /** The page said that the checks of the pull request count too. Absent is false. */
+  requestChecks?: boolean,
 };
 
 export type CameFrom = {
@@ -3501,6 +3504,11 @@ export type PhaseResult = {
   checksFirst?: boolean,
   /** Why the owner has it although they let the checks accept such results. */
   checksLeft?: string,
+  /**
+   * What the checks of the pull request come to, if the owner's yes counts them. Once the checks
+   * accepted it, only which of those did not run.
+   */
+  requestChecks?: RequestChecks,
   /** Absent once it is decided, and if its phase changed no files. */
   testIt?: TestIt,
   /** Present if its phase is the independent review. */
@@ -4170,6 +4178,12 @@ export type Repository = {
   branch?: string,
   /** The newest commit of that branch. Absent if it has none yet, or if that cannot be told. */
   commit?: string,
+};
+
+export type RequestChecks = {
+  says: string,
+  /** Present if nothing about them has to be read before a yes. */
+  passed?: boolean,
 };
 
 /**
@@ -5115,6 +5129,7 @@ export type StartByItself = {
   startsFrom: string,
   tries?: number,
   checksAccept?: boolean,
+  requestChecks?: boolean,
 };
 
 /**
@@ -6344,7 +6359,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", afterLimit: "AfterLimit", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
-  PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
+  PhaseResult: { decision: "Decided", offer: "LeadOffer", requestChecks: "RequestChecks", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],
   PhaseWait: { on: "WaitsOn" },
   Plugin: { accounts: "PluginAccount" },

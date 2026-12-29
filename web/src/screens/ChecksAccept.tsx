@@ -11,6 +11,14 @@ type Step = Pick<Phase | WorkflowPhase, "name" | "review" | "designs">;
 export const canAccept = (steps: Step[], checks: CheckCommand[] | undefined): boolean =>
   checks !== undefined && checks.length > 0 && steps.slice(0, -1).some(({ review, designs }) => !review && !designs);
 
+/**
+ * What a yes that lets the checks of the pull request count says. Only a tap beside these words sends it. A pull request
+ * begins as a draft, and many projects run their large checks only once it is none any more.
+ */
+export const RequestChecks = () => (
+  <p className="text-sm text-muted-foreground">Once the work stands in a pull request, that one’s own checks count too. If a check of the pull request does not run on a draft, the project’s own checks decide, and Orchard names it.</p>
+);
+
 /** It stands beside the tap that gives it. Without a step that this is about, nothing is asked. */
 export function ChecksAccept({ on, set, can, busy = false }: { on: boolean; set: (on: boolean) => void; can: boolean; busy?: boolean }) {
   if (!can) return null;

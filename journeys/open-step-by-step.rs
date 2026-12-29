@@ -560,6 +560,7 @@ fn look(
         contains: has,
         place: None,
         measured: None,
+        why_failed: None,
     }
 }
 

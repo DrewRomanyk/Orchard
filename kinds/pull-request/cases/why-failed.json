@@ -1,0 +1,1422 @@
+{
+  "why": "A check that said no is told apart from one that was cancelled or did not run. The end of its log is said only if somebody asks, without the token of GitHub at the other address, and cut",
+  "steps": [
+    {
+      "ask": { "question": "look", "artifacts": [{"id": "github.com/PR_kwDOAAAB2s4AAAAM", "whyFailed": true}] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {
+            "variables": { "id": "PR_kwDOAAAB2s4AAAAM" }
+          },
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam", "id": "user-sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "",
+                "state": "OPEN",
+                "isDraft": false,
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": null,
+                "isInMergeQueue": false,
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": {
+                  "branchProtectionRule": { "requiredStatusChecks": [{"context": "build", "app": null}] },
+                  "refUpdateRule": { "requiredStatusCheckContexts": ["build"] },
+                  "rules": {
+                    "pageInfo": { "hasNextPage": false },
+                    "nodes": [
+                      { "type": "DELETION", "parameters": null },
+                      {
+                        "type": "REQUIRED_STATUS_CHECKS",
+                        "parameters": { "requiredStatusChecks": [{"context": "safety", "integrationId": null}] }
+                      }
+                    ]
+                  }
+                },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": []
+                },
+                "reviews": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": []
+                },
+                "statusCheckRollup": {
+                  "commit": {
+                    "checkSuites": {
+                      "pageInfo": { "hasNextPage": false },
+                      "nodes": [{"conclusion": "SUCCESS", "workflowRun": {"runNumber": 1, "event": "pull_request", "workflow": {"databaseId": 7}}}]
+                    }
+                  },
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "isRequired": true,
+                        "detailsUrl": "https://github.com/cafe/shop/actions/runs/7/job/41",
+                        "url": "https://github.com/cafe/shop/runs/41",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": {
+                            "runNumber": 1,
+                            "event": "pull_request",
+                            "workflow": { "databaseId": 7, "name": "CI" }
+                          }
+                        }
+                      },
+                      {
+                        "context": "safety",
+                        "state": "FAILURE",
+                        "isRequired": true,
+                        "targetUrl": "https://ci.example/safety",
+                        "description": "3 of 40 cases failed",
+                        "createdAt": "2026-12-01T09:00:00Z"
+                      },
+                      {
+                        "name": "e2e",
+                        "status": "COMPLETED",
+                        "conclusion": "CANCELLED",
+                        "isRequired": false,
+                        "detailsUrl": "https://github.com/cafe/shop/actions/runs/7/job/42",
+                        "url": "https://github.com/cafe/shop/runs/42",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": {
+                            "runNumber": 1,
+                            "event": "pull_request",
+                            "workflow": { "databaseId": 7, "name": "CI" }
+                          }
+                        }
+                      },
+                      {
+                        "name": "types",
+                        "status": "COMPLETED",
+                        "conclusion": "TIMED_OUT",
+                        "isRequired": false,
+                        "detailsUrl": "https://github.com/cafe/shop/actions/runs/7/job/43",
+                        "url": "https://github.com/cafe/shop/runs/43",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": {
+                            "runNumber": 1,
+                            "event": "pull_request",
+                            "workflow": { "databaseId": 7, "name": "CI" }
+                          }
+                        }
+                      },
+                      {
+                        "name": "lint",
+                        "status": "COMPLETED",
+                        "conclusion": "SKIPPED",
+                        "isRequired": false,
+                        "detailsUrl": "https://github.com/cafe/shop/actions/runs/7/job/44",
+                        "url": "https://github.com/cafe/shop/runs/44",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": {
+                            "runNumber": 1,
+                            "event": "pull_request",
+                            "workflow": { "databaseId": 7, "name": "CI" }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "threads": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": []
+                },
+                "asked": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": []
+                },
+                "opinions": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": []
+                },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{"path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2}]
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {
+            "variables": { "id": "PR_kwDOAAAB2s4AAAAM" }
+          },
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "number": 12,
+                "baseRef": {
+                  "compare": { "behindBy": 0 }
+                },
+                "repository": {
+                  "above": { "nodes": [] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "url": "https://api.github.com/repos/cafe/shop/actions/jobs/41/logs",
+          "status": 302,
+          "headers": { "location": "https://logs.example/41?sig=x" }
+        },
+        {
+          "url": "https://logs.example/41?sig=x",
+          "status": 200,
+          "body": "﻿2026-12-01T09:04:00.0000000Z step 0 of the build\n2026-12-01T09:04:01.0000000Z step 1 of the build\n2026-12-01T09:04:02.0000000Z step 2 of the build\n2026-12-01T09:04:03.0000000Z step 3 of the build\n2026-12-01T09:04:04.0000000Z step 4 of the build\n2026-12-01T09:04:05.0000000Z step 5 of the build\n2026-12-01T09:04:06.0000000Z step 6 of the build\n2026-12-01T09:04:07.0000000Z step 7 of the build\n2026-12-01T09:04:08.0000000Z step 8 of the build\n2026-12-01T09:04:09.0000000Z step 9 of the build\n2026-12-01T09:04:10.0000000Z step 10 of the build\n2026-12-01T09:04:11.0000000Z step 11 of the build\n2026-12-01T09:04:12.0000000Z step 12 of the build\n2026-12-01T09:04:13.0000000Z step 13 of the build\n2026-12-01T09:04:14.0000000Z step 14 of the build\n2026-12-01T09:04:15.0000000Z step 15 of the build\n2026-12-01T09:04:16.0000000Z step 16 of the build\n2026-12-01T09:04:17.0000000Z step 17 of the build\n2026-12-01T09:04:18.0000000Z step 18 of the build\n2026-12-01T09:04:19.0000000Z step 19 of the build\n2026-12-01T09:04:20.0000000Z step 20 of the build\n2026-12-01T09:04:21.0000000Z step 21 of the build\n2026-12-01T09:04:22.0000000Z step 22 of the build\n2026-12-01T09:04:23.0000000Z step 23 of the build\n2026-12-01T09:04:24.0000000Z step 24 of the build\n2026-12-01T09:04:25.0000000Z step 25 of the build\n2026-12-01T09:04:26.0000000Z step 26 of the build\n2026-12-01T09:04:27.0000000Z step 27 of the build\n2026-12-01T09:04:28.0000000Z step 28 of the build\n2026-12-01T09:04:29.0000000Z step 29 of the build\n2026-12-01T09:04:30.0000000Z step 30 of the build\n2026-12-01T09:04:31.0000000Z step 31 of the build\n2026-12-01T09:04:32.0000000Z step 32 of the build\n2026-12-01T09:04:33.0000000Z step 33 of the build\n2026-12-01T09:04:34.0000000Z step 34 of the build\n2026-12-01T09:04:35.0000000Z step 35 of the build\n2026-12-01T09:04:36.0000000Z step 36 of the build\n2026-12-01T09:04:37.0000000Z step 37 of the build\n2026-12-01T09:04:38.0000000Z step 38 of the build\n2026-12-01T09:04:39.0000000Z step 39 of the build\n2026-12-01T09:04:40.0000000Z step 40 of the build\n2026-12-01T09:04:41.0000000Z step 41 of the build\n2026-12-01T09:04:42.0000000Z step 42 of the build\n2026-12-01T09:04:43.0000000Z step 43 of the build\n2026-12-01T09:04:44.0000000Z step 44 of the build\n2026-12-01T09:04:45.0000000Z step 45 of the build\n2026-12-01T09:04:46.0000000Z step 46 of the build\n2026-12-01T09:04:47.0000000Z step 47 of the build\n2026-12-01T09:04:48.0000000Z step 48 of the build\n2026-12-01T09:04:49.0000000Z step 49 of the build\n2026-12-01T09:04:50.0000000Z step 50 of the build\n2026-12-01T09:04:51.0000000Z step 51 of the build\n2026-12-01T09:04:52.0000000Z step 52 of the build\n2026-12-01T09:04:53.0000000Z step 53 of the build\n2026-12-01T09:04:54.0000000Z step 54 of the build\n2026-12-01T09:04:55.0000000Z step 55 of the build\n2026-12-01T09:04:56.0000000Z step 56 of the build\n2026-12-01T09:04:57.0000000Z step 57 of the build\n2026-12-01T09:04:58.0000000Z step 58 of the build\n2026-12-01T09:04:59.0000000Z step 59 of the build\n2026-12-01T09:04:00.0000000Z step 60 of the build\n2026-12-01T09:04:01.0000000Z step 61 of the build\n2026-12-01T09:04:02.0000000Z step 62 of the build\n2026-12-01T09:04:03.0000000Z step 63 of the build\n2026-12-01T09:04:04.0000000Z step 64 of the build\n2026-12-01T09:04:05.0000000Z step 65 of the build\n2026-12-01T09:04:06.0000000Z step 66 of the build\n2026-12-01T09:04:07.0000000Z step 67 of the build\n2026-12-01T09:04:08.0000000Z step 68 of the build\n2026-12-01T09:04:09.0000000Z step 69 of the build\n2026-12-01T09:04:10.0000000Z step 70 of the build\n2026-12-01T09:04:11.0000000Z step 71 of the build\n2026-12-01T09:04:12.0000000Z step 72 of the build\n2026-12-01T09:04:13.0000000Z step 73 of the build\n2026-12-01T09:04:14.0000000Z step 74 of the build\n2026-12-01T09:04:15.0000000Z step 75 of the build\n2026-12-01T09:04:16.0000000Z step 76 of the build\n2026-12-01T09:04:17.0000000Z step 77 of the build\n2026-12-01T09:04:18.0000000Z step 78 of the build\n2026-12-01T09:04:19.0000000Z step 79 of the build\n2026-12-01T09:04:20.0000000Z step 80 of the build\n2026-12-01T09:04:21.0000000Z step 81 of the build\n2026-12-01T09:04:22.0000000Z step 82 of the build\n2026-12-01T09:04:23.0000000Z step 83 of the build\n2026-12-01T09:04:24.0000000Z step 84 of the build\n2026-12-01T09:04:25.0000000Z step 85 of the build\n2026-12-01T09:04:26.0000000Z step 86 of the build\n2026-12-01T09:04:27.0000000Z step 87 of the build\n2026-12-01T09:04:28.0000000Z step 88 of the build\n2026-12-01T09:04:29.0000000Z step 89 of the build\n2026-12-01T09:04:30.0000000Z step 90 of the build\n2026-12-01T09:04:31.0000000Z step 91 of the build\n2026-12-01T09:04:32.0000000Z step 92 of the build\n2026-12-01T09:04:33.0000000Z step 93 of the build\n2026-12-01T09:04:34.0000000Z step 94 of the build\n2026-12-01T09:04:35.0000000Z step 95 of the build\n2026-12-01T09:04:36.0000000Z step 96 of the build\n2026-12-01T09:04:37.0000000Z step 97 of the build\n2026-12-01T09:04:38.0000000Z step 98 of the build\n2026-12-01T09:04:39.0000000Z step 99 of the build\n2026-12-01T09:04:40.0000000Z step 100 of the build\n2026-12-01T09:04:41.0000000Z step 101 of the build\n2026-12-01T09:04:42.0000000Z step 102 of the build\n2026-12-01T09:04:43.0000000Z step 103 of the build\n2026-12-01T09:04:44.0000000Z step 104 of the build\n2026-12-01T09:04:45.0000000Z step 105 of the build\n2026-12-01T09:04:46.0000000Z step 106 of the build\n2026-12-01T09:04:47.0000000Z step 107 of the build\n2026-12-01T09:04:48.0000000Z step 108 of the build\n2026-12-01T09:04:49.0000000Z step 109 of the build\n2026-12-01T09:04:50.0000000Z step 110 of the build\n2026-12-01T09:04:51.0000000Z step 111 of the build\n2026-12-01T09:04:52.0000000Z step 112 of the build\n2026-12-01T09:04:53.0000000Z step 113 of the build\n2026-12-01T09:04:54.0000000Z step 114 of the build\n2026-12-01T09:04:55.0000000Z step 115 of the build\n2026-12-01T09:04:56.0000000Z step 116 of the build\n2026-12-01T09:04:57.0000000Z step 117 of the build\n2026-12-01T09:04:58.0000000Z step 118 of the build\n2026-12-01T09:04:59.0000000Z step 119 of the build\n2026-12-01T09:04:00.0000000Z step 120 of the build\n2026-12-01T09:04:01.0000000Z step 121 of the build\n2026-12-01T09:04:02.0000000Z step 122 of the build\n2026-12-01T09:04:03.0000000Z step 123 of the build\n2026-12-01T09:04:04.0000000Z step 124 of the build\n2026-12-01T09:04:05.0000000Z step 125 of the build\n2026-12-01T09:04:06.0000000Z step 126 of the build\n2026-12-01T09:04:07.0000000Z step 127 of the build\n2026-12-01T09:04:08.0000000Z step 128 of the build\n2026-12-01T09:04:09.0000000Z step 129 of the build\n2026-12-01T09:04:10.0000000Z step 130 of the build\n2026-12-01T09:04:11.0000000Z step 131 of the build\n2026-12-01T09:04:12.0000000Z step 132 of the build\n2026-12-01T09:04:13.0000000Z step 133 of the build\n2026-12-01T09:04:14.0000000Z step 134 of the build\n2026-12-01T09:04:15.0000000Z step 135 of the build\n2026-12-01T09:04:16.0000000Z step 136 of the build\n2026-12-01T09:04:17.0000000Z step 137 of the build\n2026-12-01T09:04:18.0000000Z step 138 of the build\n2026-12-01T09:04:19.0000000Z step 139 of the build\n2026-12-01T09:04:20.0000000Z step 140 of the build\n2026-12-01T09:04:21.0000000Z step 141 of the build\n2026-12-01T09:04:22.0000000Z step 142 of the build\n2026-12-01T09:04:23.0000000Z step 143 of the build\n2026-12-01T09:04:24.0000000Z step 144 of the build\n2026-12-01T09:04:25.0000000Z step 145 of the build\n2026-12-01T09:04:26.0000000Z step 146 of the build\n2026-12-01T09:04:27.0000000Z step 147 of the build\n2026-12-01T09:04:28.0000000Z step 148 of the build\n2026-12-01T09:04:29.0000000Z step 149 of the build\n2026-12-01T09:04:30.0000000Z step 150 of the build\n2026-12-01T09:04:31.0000000Z step 151 of the build\n2026-12-01T09:04:32.0000000Z step 152 of the build\n2026-12-01T09:04:33.0000000Z step 153 of the build\n2026-12-01T09:04:34.0000000Z step 154 of the build\n2026-12-01T09:04:35.0000000Z step 155 of the build\n2026-12-01T09:04:36.0000000Z step 156 of the build\n2026-12-01T09:04:37.0000000Z step 157 of the build\n2026-12-01T09:04:38.0000000Z step 158 of the build\n2026-12-01T09:04:39.0000000Z step 159 of the build\n2026-12-01T09:04:40.0000000Z step 160 of the build\n2026-12-01T09:04:41.0000000Z step 161 of the build\n2026-12-01T09:04:42.0000000Z step 162 of the build\n2026-12-01T09:04:43.0000000Z step 163 of the build\n2026-12-01T09:04:44.0000000Z step 164 of the build\n2026-12-01T09:04:45.0000000Z step 165 of the build\n2026-12-01T09:04:46.0000000Z step 166 of the build\n2026-12-01T09:04:47.0000000Z step 167 of the build\n2026-12-01T09:04:48.0000000Z step 168 of the build\n2026-12-01T09:04:49.0000000Z step 169 of the build\n2026-12-01T09:04:50.0000000Z step 170 of the build\n2026-12-01T09:04:51.0000000Z step 171 of the build\n2026-12-01T09:04:52.0000000Z step 172 of the build\n2026-12-01T09:04:53.0000000Z step 173 of the build\n2026-12-01T09:04:54.0000000Z step 174 of the build\n2026-12-01T09:04:55.0000000Z step 175 of the build\n2026-12-01T09:04:56.0000000Z step 176 of the build\n2026-12-01T09:04:57.0000000Z step 177 of the build\n2026-12-01T09:04:58.0000000Z step 178 of the build\n2026-12-01T09:04:59.0000000Z step 179 of the build\n2026-12-01T09:04:00.0000000Z step 180 of the build\n2026-12-01T09:04:01.0000000Z step 181 of the build\n2026-12-01T09:04:02.0000000Z step 182 of the build\n2026-12-01T09:04:03.0000000Z step 183 of the build\n2026-12-01T09:04:04.0000000Z step 184 of the build\n2026-12-01T09:04:05.0000000Z step 185 of the build\n2026-12-01T09:04:06.0000000Z step 186 of the build\n2026-12-01T09:04:07.0000000Z step 187 of the build\n2026-12-01T09:04:08.0000000Z step 188 of the build\n2026-12-01T09:04:09.0000000Z step 189 of the build\n2026-12-01T09:04:10.0000000Z step 190 of the build\n2026-12-01T09:04:11.0000000Z step 191 of the build\n2026-12-01T09:04:12.0000000Z step 192 of the build\n2026-12-01T09:04:13.0000000Z step 193 of the build\n2026-12-01T09:04:14.0000000Z step 194 of the build\n2026-12-01T09:04:15.0000000Z step 195 of the build\n2026-12-01T09:04:16.0000000Z step 196 of the build\n2026-12-01T09:04:17.0000000Z step 197 of the build\n2026-12-01T09:04:18.0000000Z step 198 of the build\n2026-12-01T09:04:19.0000000Z step 199 of the build\n2026-12-01T09:04:20.0000000Z step 200 of the build\n2026-12-01T09:04:21.0000000Z step 201 of the build\n2026-12-01T09:04:22.0000000Z step 202 of the build\n2026-12-01T09:04:23.0000000Z step 203 of the build\n2026-12-01T09:04:24.0000000Z step 204 of the build\n2026-12-01T09:04:25.0000000Z step 205 of the build\n2026-12-01T09:04:26.0000000Z step 206 of the build\n2026-12-01T09:04:27.0000000Z step 207 of the build\n2026-12-01T09:04:28.0000000Z step 208 of the build\n2026-12-01T09:04:29.0000000Z step 209 of the build\n2026-12-01T09:04:30.0000000Z step 210 of the build\n2026-12-01T09:04:31.0000000Z step 211 of the build\n2026-12-01T09:04:32.0000000Z step 212 of the build\n2026-12-01T09:04:33.0000000Z step 213 of the build\n2026-12-01T09:04:34.0000000Z step 214 of the build\n2026-12-01T09:04:35.0000000Z step 215 of the build\n2026-12-01T09:04:36.0000000Z step 216 of the build\n2026-12-01T09:04:37.0000000Z step 217 of the build\n2026-12-01T09:04:38.0000000Z step 218 of the build\n2026-12-01T09:04:39.0000000Z step 219 of the build\n2026-12-01T09:04:40.0000000Z step 220 of the build\n2026-12-01T09:04:41.0000000Z step 221 of the build\n2026-12-01T09:04:42.0000000Z step 222 of the build\n2026-12-01T09:04:43.0000000Z step 223 of the build\n2026-12-01T09:04:44.0000000Z step 224 of the build\n2026-12-01T09:04:45.0000000Z step 225 of the build\n2026-12-01T09:04:46.0000000Z step 226 of the build\n2026-12-01T09:04:47.0000000Z step 227 of the build\n2026-12-01T09:04:48.0000000Z step 228 of the build\n2026-12-01T09:04:49.0000000Z step 229 of the build\n2026-12-01T09:04:50.0000000Z step 230 of the build\n2026-12-01T09:04:51.0000000Z step 231 of the build\n2026-12-01T09:04:52.0000000Z step 232 of the build\n2026-12-01T09:04:53.0000000Z step 233 of the build\n2026-12-01T09:04:54.0000000Z step 234 of the build\n2026-12-01T09:04:55.0000000Z step 235 of the build\n2026-12-01T09:04:56.0000000Z step 236 of the build\n2026-12-01T09:04:57.0000000Z step 237 of the build\n2026-12-01T09:04:58.0000000Z step 238 of the build\n2026-12-01T09:04:59.0000000Z step 239 of the build\n2026-12-01T09:04:00.0000000Z step 240 of the build\n2026-12-01T09:04:01.0000000Z step 241 of the build\n2026-12-01T09:04:02.0000000Z step 242 of the build\n2026-12-01T09:04:03.0000000Z step 243 of the build\n2026-12-01T09:04:04.0000000Z step 244 of the build\n2026-12-01T09:04:05.0000000Z step 245 of the build\n2026-12-01T09:04:06.0000000Z step 246 of the build\n2026-12-01T09:04:07.0000000Z step 247 of the build\n2026-12-01T09:04:08.0000000Z step 248 of the build\n2026-12-01T09:04:09.0000000Z step 249 of the build\n2026-12-01T09:04:10.0000000Z step 250 of the build\n2026-12-01T09:04:11.0000000Z step 251 of the build\n2026-12-01T09:04:12.0000000Z step 252 of the build\n2026-12-01T09:04:13.0000000Z step 253 of the build\n2026-12-01T09:04:14.0000000Z step 254 of the build\n2026-12-01T09:04:15.0000000Z step 255 of the build\n2026-12-01T09:04:16.0000000Z step 256 of the build\n2026-12-01T09:04:17.0000000Z step 257 of the build\n2026-12-01T09:04:18.0000000Z step 258 of the build\n2026-12-01T09:04:19.0000000Z step 259 of the build\n2026-12-01T09:04:20.0000000Z step 260 of the build\n2026-12-01T09:04:21.0000000Z step 261 of the build\n2026-12-01T09:04:22.0000000Z step 262 of the build\n2026-12-01T09:04:23.0000000Z step 263 of the build\n2026-12-01T09:04:24.0000000Z step 264 of the build\n2026-12-01T09:04:25.0000000Z step 265 of the build\n2026-12-01T09:04:26.0000000Z step 266 of the build\n2026-12-01T09:04:27.0000000Z step 267 of the build\n2026-12-01T09:04:28.0000000Z step 268 of the build\n2026-12-01T09:04:29.0000000Z step 269 of the build\n2026-12-01T09:04:30.0000000Z step 270 of the build\n2026-12-01T09:04:31.0000000Z step 271 of the build\n2026-12-01T09:04:32.0000000Z step 272 of the build\n2026-12-01T09:04:33.0000000Z step 273 of the build\n2026-12-01T09:04:34.0000000Z step 274 of the build\n2026-12-01T09:04:35.0000000Z step 275 of the build\n2026-12-01T09:04:36.0000000Z step 276 of the build\n2026-12-01T09:04:37.0000000Z step 277 of the build\n2026-12-01T09:04:38.0000000Z step 278 of the build\n2026-12-01T09:04:39.0000000Z step 279 of the build\n2026-12-01T09:04:40.0000000Z step 280 of the build\n2026-12-01T09:04:41.0000000Z step 281 of the build\n2026-12-01T09:04:42.0000000Z step 282 of the build\n2026-12-01T09:04:43.0000000Z step 283 of the build\n2026-12-01T09:04:44.0000000Z step 284 of the build\n2026-12-01T09:04:45.0000000Z step 285 of the build\n2026-12-01T09:04:46.0000000Z step 286 of the build\n2026-12-01T09:04:47.0000000Z step 287 of the build\n2026-12-01T09:04:48.0000000Z step 288 of the build\n2026-12-01T09:04:49.0000000Z step 289 of the build\n2026-12-01T09:04:50.0000000Z step 290 of the build\n2026-12-01T09:04:51.0000000Z step 291 of the build\n2026-12-01T09:04:52.0000000Z step 292 of the build\n2026-12-01T09:04:53.0000000Z step 293 of the build\n2026-12-01T09:04:54.0000000Z step 294 of the build\n2026-12-01T09:04:55.0000000Z step 295 of the build\n2026-12-01T09:04:56.0000000Z step 296 of the build\n2026-12-01T09:04:57.0000000Z step 297 of the build\n2026-12-01T09:04:58.0000000Z step 298 of the build\n2026-12-01T09:04:59.0000000Z step 299 of the build\n2026-12-01T09:04:00.0000000Z step 300 of the build\n2026-12-01T09:04:01.0000000Z step 301 of the build\n2026-12-01T09:04:02.0000000Z step 302 of the build\n2026-12-01T09:04:03.0000000Z step 303 of the build\n2026-12-01T09:04:04.0000000Z step 304 of the build\n2026-12-01T09:04:05.0000000Z step 305 of the build\n2026-12-01T09:04:06.0000000Z step 306 of the build\n2026-12-01T09:04:07.0000000Z step 307 of the build\n2026-12-01T09:04:08.0000000Z step 308 of the build\n2026-12-01T09:04:09.0000000Z step 309 of the build\n2026-12-01T09:04:10.0000000Z step 310 of the build\n2026-12-01T09:04:11.0000000Z step 311 of the build\n2026-12-01T09:04:12.0000000Z step 312 of the build\n2026-12-01T09:04:13.0000000Z step 313 of the build\n2026-12-01T09:04:14.0000000Z step 314 of the build\n2026-12-01T09:04:15.0000000Z step 315 of the build\n2026-12-01T09:04:16.0000000Z step 316 of the build\n2026-12-01T09:04:17.0000000Z step 317 of the build\n2026-12-01T09:04:18.0000000Z step 318 of the build\n2026-12-01T09:04:19.0000000Z step 319 of the build\n2026-12-01T09:04:20.0000000Z step 320 of the build\n2026-12-01T09:04:21.0000000Z step 321 of the build\n2026-12-01T09:04:22.0000000Z step 322 of the build\n2026-12-01T09:04:23.0000000Z step 323 of the build\n2026-12-01T09:04:24.0000000Z step 324 of the build\n2026-12-01T09:04:25.0000000Z step 325 of the build\n2026-12-01T09:04:26.0000000Z step 326 of the build\n2026-12-01T09:04:27.0000000Z step 327 of the build\n2026-12-01T09:04:28.0000000Z step 328 of the build\n2026-12-01T09:04:29.0000000Z step 329 of the build\n2026-12-01T09:04:30.0000000Z step 330 of the build\n2026-12-01T09:04:31.0000000Z step 331 of the build\n2026-12-01T09:04:32.0000000Z step 332 of the build\n2026-12-01T09:04:33.0000000Z step 333 of the build\n2026-12-01T09:04:34.0000000Z step 334 of the build\n2026-12-01T09:04:35.0000000Z step 335 of the build\n2026-12-01T09:04:36.0000000Z step 336 of the build\n2026-12-01T09:04:37.0000000Z step 337 of the build\n2026-12-01T09:04:38.0000000Z step 338 of the build\n2026-12-01T09:04:39.0000000Z step 339 of the build\n2026-12-01T09:04:40.0000000Z step 340 of the build\n2026-12-01T09:04:41.0000000Z step 341 of the build\n2026-12-01T09:04:42.0000000Z step 342 of the build\n2026-12-01T09:04:43.0000000Z step 343 of the build\n2026-12-01T09:04:44.0000000Z step 344 of the build\n2026-12-01T09:04:45.0000000Z step 345 of the build\n2026-12-01T09:04:46.0000000Z step 346 of the build\n2026-12-01T09:04:47.0000000Z step 347 of the build\n2026-12-01T09:04:48.0000000Z step 348 of the build\n2026-12-01T09:04:49.0000000Z step 349 of the build\n2026-12-01T09:04:50.0000000Z step 350 of the build\n2026-12-01T09:04:51.0000000Z step 351 of the build\n2026-12-01T09:04:52.0000000Z step 352 of the build\n2026-12-01T09:04:53.0000000Z step 353 of the build\n2026-12-01T09:04:54.0000000Z step 354 of the build\n2026-12-01T09:04:55.0000000Z step 355 of the build\n2026-12-01T09:04:56.0000000Z step 356 of the build\n2026-12-01T09:04:57.0000000Z step 357 of the build\n2026-12-01T09:04:58.0000000Z step 358 of the build\n2026-12-01T09:04:59.0000000Z step 359 of the build\n2026-12-01T09:04:00.0000000Z step 360 of the build\n2026-12-01T09:04:01.0000000Z step 361 of the build\n2026-12-01T09:04:02.0000000Z step 362 of the build\n2026-12-01T09:04:03.0000000Z step 363 of the build\n2026-12-01T09:04:04.0000000Z step 364 of the build\n2026-12-01T09:04:05.0000000Z step 365 of the build\n2026-12-01T09:04:06.0000000Z step 366 of the build\n2026-12-01T09:04:07.0000000Z step 367 of the build\n2026-12-01T09:04:08.0000000Z step 368 of the build\n2026-12-01T09:04:09.0000000Z step 369 of the build\n2026-12-01T09:04:10.0000000Z step 370 of the build\n2026-12-01T09:04:11.0000000Z step 371 of the build\n2026-12-01T09:04:12.0000000Z step 372 of the build\n2026-12-01T09:04:13.0000000Z step 373 of the build\n2026-12-01T09:04:14.0000000Z step 374 of the build\n2026-12-01T09:04:15.0000000Z step 375 of the build\n2026-12-01T09:04:16.0000000Z step 376 of the build\n2026-12-01T09:04:17.0000000Z step 377 of the build\n2026-12-01T09:04:18.0000000Z step 378 of the build\n2026-12-01T09:04:19.0000000Z step 379 of the build\n2026-12-01T09:04:20.0000000Z step 380 of the build\n2026-12-01T09:04:21.0000000Z step 381 of the build\n2026-12-01T09:04:22.0000000Z step 382 of the build\n2026-12-01T09:04:23.0000000Z step 383 of the build\n2026-12-01T09:04:24.0000000Z step 384 of the build\n2026-12-01T09:04:25.0000000Z step 385 of the build\n2026-12-01T09:04:26.0000000Z step 386 of the build\n2026-12-01T09:04:27.0000000Z step 387 of the build\n2026-12-01T09:04:28.0000000Z step 388 of the build\n2026-12-01T09:04:29.0000000Z step 389 of the build\n2026-12-01T09:04:30.0000000Z step 390 of the build\n2026-12-01T09:04:31.0000000Z step 391 of the build\n2026-12-01T09:04:32.0000000Z step 392 of the build\n2026-12-01T09:04:33.0000000Z step 393 of the build\n2026-12-01T09:04:34.0000000Z step 394 of the build\n2026-12-01T09:04:35.0000000Z step 395 of the build\n2026-12-01T09:04:36.0000000Z step 396 of the build\n2026-12-01T09:04:37.0000000Z step 397 of the build\n2026-12-01T09:04:38.0000000Z step 398 of the build\n2026-12-01T09:04:39.0000000Z step 399 of the build\n2026-12-01T09:05:00.1000000Z \u001b[31mmenu.test.js: expected 7, got 8\u001b[0m\n2026-12-01T09:05:00.2000000Z ##[error]Process completed with exit code 1.\n2026-12-01T09:05:01.0000000Z Cleaning up orphan processes\n"
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "place": "github.com/cafe/shop",
+            "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "actsAs": "sam",
+            "whyFailed": [
+              {
+                "name": "build",
+                "says": "… build\nstep 222 of the build\nstep 223 of the build\nstep 224 of the build\nstep 225 of the build\nstep 226 of the build\nstep 227 of the build\nstep 228 of the build\nstep 229 of the build\nstep 230 of the build\nstep 231 of the build\nstep 232 of the build\nstep 233 of the build\nstep 234 of the build\nstep 235 of the build\nstep 236 of the build\nstep 237 of the build\nstep 238 of the build\nstep 239 of the build\nstep 240 of the build\nstep 241 of the build\nstep 242 of the build\nstep 243 of the build\nstep 244 of the build\nstep 245 of the build\nstep 246 of the build\nstep 247 of the build\nstep 248 of the build\nstep 249 of the build\nstep 250 of the build\nstep 251 of the build\nstep 252 of the build\nstep 253 of the build\nstep 254 of the build\nstep 255 of the build\nstep 256 of the build\nstep 257 of the build\nstep 258 of the build\nstep 259 of the build\nstep 260 of the build\nstep 261 of the build\nstep 262 of the build\nstep 263 of the build\nstep 264 of the build\nstep 265 of the build\nstep 266 of the build\nstep 267 of the build\nstep 268 of the build\nstep 269 of the build\nstep 270 of the build\nstep 271 of the build\nstep 272 of the build\nstep 273 of the build\nstep 274 of the build\nstep 275 of the build\nstep 276 of the build\nstep 277 of the build\nstep 278 of the build\nstep 279 of the build\nstep 280 of the build\nstep 281 of the build\nstep 282 of the build\nstep 283 of the build\nstep 284 of the build\nstep 285 of the build\nstep 286 of the build\nstep 287 of the build\nstep 288 of the build\nstep 289 of the build\nstep 290 of the build\nstep 291 of the build\nstep 292 of the build\nstep 293 of the build\nstep 294 of the build\nstep 295 of the build\nstep 296 of the build\nstep 297 of the build\nstep 298 of the build\nstep 299 of the build\nstep 300 of the build\nstep 301 of the build\nstep 302 of the build\nstep 303 of the build\nstep 304 of the build\nstep 305 of the build\nstep 306 of the build\nstep 307 of the build\nstep 308 of the build\nstep 309 of the build\nstep 310 of the build\nstep 311 of the build\nstep 312 of the build\nstep 313 of the build\nstep 314 of the build\nstep 315 of the build\nstep 316 of the build\nstep 317 of the build\nstep 318 of the build\nstep 319 of the build\nstep 320 of the build\nstep 321 of the build\nstep 322 of the build\nstep 323 of the build\nstep 324 of the build\nstep 325 of the build\nstep 326 of the build\nstep 327 of the build\nstep 328 of the build\nstep 329 of the build\nstep 330 of the build\nstep 331 of the build\nstep 332 of the build\nstep 333 of the build\nstep 334 of the build\nstep 335 of the build\nstep 336 of the build\nstep 337 of the build\nstep 338 of the build\nstep 339 of the build\nstep 340 of the build\nstep 341 of the build\nstep 342 of the build\nstep 343 of the build\nstep 344 of the build\nstep 345 of the build\nstep 346 of the build\nstep 347 of the build\nstep 348 of the build\nstep 349 of the build\nstep 350 of the build\nstep 351 of the build\nstep 352 of the build\nstep 353 of the build\nstep 354 of the build\nstep 355 of the build\nstep 356 of the build\nstep 357 of the build\nstep 358 of the build\nstep 359 of the build\nstep 360 of the build\nstep 361 of the build\nstep 362 of the build\nstep 363 of the build\nstep 364 of the build\nstep 365 of the build\nstep 366 of the build\nstep 367 of the build\nstep 368 of the build\nstep 369 of the build\nstep 370 of the build\nstep 371 of the build\nstep 372 of the build\nstep 373 of the build\nstep 374 of the build\nstep 375 of the build\nstep 376 of the build\nstep 377 of the build\nstep 378 of the build\nstep 379 of the build\nstep 380 of the build\nstep 381 of the build\nstep 382 of the build\nstep 383 of the build\nstep 384 of the build\nstep 385 of the build\nstep 386 of the build\nstep 387 of the build\nstep 388 of the build\nstep 389 of the build\nstep 390 of the build\nstep 391 of the build\nstep 392 of the build\nstep 393 of the build\nstep 394 of the build\nstep 395 of the build\nstep 396 of the build\nstep 397 of the build\nstep 398 of the build\nstep 399 of the build\nmenu.test.js: expected 7, got 8\n##[error]Process completed with exit code 1."
+              },
+              { "name": "safety", "says": "3 of 40 cases failed" }
+            ],
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "was_draft": false,
+              "drafts_again": 0,
+              "checks": "failed",
+              "checks_ended_well": false,
+              "checks_running": 0,
+              "checks_failed": "build; safety",
+              "checks_stopped": "e2e; types",
+              "checks_not_run": "lint",
+              "not_passed": "build; safety; e2e; types",
+              "merge": "ready",
+              "review": "not_needed",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "asked_without_approval": 0,
+              "open_conversations": 0,
+              "conflicts": false,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [],
+            "data": {
+              "account": "user-sam",
+              "checks": [
+                {
+                  "name": "build",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "failed",
+                  "ended": "failure",
+                  "required": true,
+                  "says": "failure",
+                  "link": "https://github.com/cafe/shop/actions/runs/7/job/41",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                },
+                {
+                  "name": "safety",
+                  "on": "head",
+                  "app": null,
+                  "workflow": null,
+                  "state": "failed",
+                  "ended": "failure",
+                  "required": true,
+                  "says": "3 of 40 cases failed",
+                  "link": "https://ci.example/safety",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": null
+                },
+                {
+                  "name": "e2e",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "failed",
+                  "ended": "cancelled",
+                  "required": false,
+                  "says": "cancelled",
+                  "link": "https://github.com/cafe/shop/actions/runs/7/job/42",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                },
+                {
+                  "name": "types",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "failed",
+                  "ended": "timed_out",
+                  "required": false,
+                  "says": "timed_out",
+                  "link": "https://github.com/cafe/shop/actions/runs/7/job/43",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                },
+                {
+                  "name": "lint",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "skipped",
+                  "required": false,
+                  "says": "skipped",
+                  "link": "https://github.com/cafe/shop/actions/runs/7/job/44",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                }
+              ],
+              "files": [{"path": "src/menu.js", "change": "modified", "added": 40, "removed": 2}],
+              "reviews": [],
+              "awaited": [],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null,
+              "sums": {
+                "checks": { "failed": 4, "missing": 0, "running": 0, "skipped": 1, "passed": 0 },
+                "conversations": { "open": 0, "resolved": 0 }
+              },
+              "cut": []
+            }
+          }
+        }
+      ],
+      "events": []
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{"id": "github.com/PR_kwDOAAAB2s4AAAAM", "whyFailed": true}] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {
+            "variables": { "id": "PR_kwDOAAAB2s4AAAAM" }
+          },
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam", "id": "user-sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "",
+                "state": "OPEN",
+                "isDraft": false,
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": null,
+                "isInMergeQueue": false,
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": {
+                  "branchProtectionRule": { "requiredStatusChecks": [{"context": "build", "app": null}] },
+                  "refUpdateRule": { "requiredStatusCheckContexts": ["build"] },
+                  "rules": {
+                    "pageInfo": { "hasNextPage": false },
+                    "nodes": [
+                      { "type": "DELETION", "parameters": null },
+                      {
+                        "type": "REQUIRED_STATUS_CHECKS",
+                        "parameters": { "requiredStatusChecks": [{"context": "safety", "integrationId": null}] }
+                      }
+                    ]
+                  }
+                },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": []
+                },
+                "reviews": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": []
+                },
+                "statusCheckRollup": {
+                  "commit": {
+                    "checkSuites": {
+                      "pageInfo": { "hasNextPage": false },
+                      "nodes": [{"conclusion": "SUCCESS", "workflowRun": {"runNumber": 1, "event": "pull_request", "workflow": {"databaseId": 7}}}]
+                    }
+                  },
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "isRequired": true,
+                        "detailsUrl": "https://github.com/cafe/shop/actions/runs/7/job/41",
+                        "url": "https://github.com/cafe/shop/runs/41",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": {
+                            "runNumber": 1,
+                            "event": "pull_request",
+                            "workflow": { "databaseId": 7, "name": "CI" }
+                          }
+                        }
+                      },
+                      {
+                        "context": "safety",
+                        "state": "FAILURE",
+                        "isRequired": true,
+                        "targetUrl": "https://ci.example/safety",
+                        "description": "3 of 40 cases failed",
+                        "createdAt": "2026-12-01T09:00:00Z"
+                      },
+                      {
+                        "name": "e2e",
+                        "status": "COMPLETED",
+                        "conclusion": "CANCELLED",
+                        "isRequired": false,
+                        "detailsUrl": "https://github.com/cafe/shop/actions/runs/7/job/42",
+                        "url": "https://github.com/cafe/shop/runs/42",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": {
+                            "runNumber": 1,
+                            "event": "pull_request",
+                            "workflow": { "databaseId": 7, "name": "CI" }
+                          }
+                        }
+                      },
+                      {
+                        "name": "types",
+                        "status": "COMPLETED",
+                        "conclusion": "TIMED_OUT",
+                        "isRequired": false,
+                        "detailsUrl": "https://github.com/cafe/shop/actions/runs/7/job/43",
+                        "url": "https://github.com/cafe/shop/runs/43",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": {
+                            "runNumber": 1,
+                            "event": "pull_request",
+                            "workflow": { "databaseId": 7, "name": "CI" }
+                          }
+                        }
+                      },
+                      {
+                        "name": "lint",
+                        "status": "COMPLETED",
+                        "conclusion": "SKIPPED",
+                        "isRequired": false,
+                        "detailsUrl": "https://github.com/cafe/shop/actions/runs/7/job/44",
+                        "url": "https://github.com/cafe/shop/runs/44",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": {
+                            "runNumber": 1,
+                            "event": "pull_request",
+                            "workflow": { "databaseId": 7, "name": "CI" }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "threads": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": []
+                },
+                "asked": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": []
+                },
+                "opinions": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": []
+                },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{"path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2}]
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {
+            "variables": { "id": "PR_kwDOAAAB2s4AAAAM" }
+          },
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "number": 12,
+                "baseRef": {
+                  "compare": { "behindBy": 0 }
+                },
+                "repository": {
+                  "above": { "nodes": [] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "url": "https://api.github.com/repos/cafe/shop/actions/jobs/41/logs",
+          "status": 404,
+          "body": { "message": "Not Found" }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "place": "github.com/cafe/shop",
+            "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "actsAs": "sam",
+            "whyFailed": [{"name": "build", "says": "failure"}, {"name": "safety", "says": "3 of 40 cases failed"}],
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "was_draft": false,
+              "drafts_again": 0,
+              "checks": "failed",
+              "checks_ended_well": false,
+              "checks_running": 0,
+              "checks_failed": "build; safety",
+              "checks_stopped": "e2e; types",
+              "checks_not_run": "lint",
+              "not_passed": "build; safety; e2e; types",
+              "merge": "ready",
+              "review": "not_needed",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "asked_without_approval": 0,
+              "open_conversations": 0,
+              "conflicts": false,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [],
+            "data": {
+              "account": "user-sam",
+              "checks": [
+                {
+                  "name": "build",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "failed",
+                  "ended": "failure",
+                  "required": true,
+                  "says": "failure",
+                  "link": "https://github.com/cafe/shop/actions/runs/7/job/41",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                },
+                {
+                  "name": "safety",
+                  "on": "head",
+                  "app": null,
+                  "workflow": null,
+                  "state": "failed",
+                  "ended": "failure",
+                  "required": true,
+                  "says": "3 of 40 cases failed",
+                  "link": "https://ci.example/safety",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": null
+                },
+                {
+                  "name": "e2e",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "failed",
+                  "ended": "cancelled",
+                  "required": false,
+                  "says": "cancelled",
+                  "link": "https://github.com/cafe/shop/actions/runs/7/job/42",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                },
+                {
+                  "name": "types",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "failed",
+                  "ended": "timed_out",
+                  "required": false,
+                  "says": "timed_out",
+                  "link": "https://github.com/cafe/shop/actions/runs/7/job/43",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                },
+                {
+                  "name": "lint",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "skipped",
+                  "required": false,
+                  "says": "skipped",
+                  "link": "https://github.com/cafe/shop/actions/runs/7/job/44",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                }
+              ],
+              "files": [{"path": "src/menu.js", "change": "modified", "added": 40, "removed": 2}],
+              "reviews": [],
+              "awaited": [],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null,
+              "sums": {
+                "checks": { "failed": 4, "missing": 0, "running": 0, "skipped": 1, "passed": 0 },
+                "conversations": { "open": 0, "resolved": 0 }
+              },
+              "cut": []
+            }
+          }
+        }
+      ],
+      "events": []
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{"id": "github.com/PR_kwDOAAAB2s4AAAAM", "whyFailed": true}] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {
+            "variables": { "id": "PR_kwDOAAAB2s4AAAAM" }
+          },
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam", "id": "user-sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "",
+                "state": "OPEN",
+                "isDraft": false,
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": null,
+                "isInMergeQueue": false,
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": {
+                  "branchProtectionRule": { "requiredStatusChecks": [{"context": "build", "app": null}] },
+                  "refUpdateRule": { "requiredStatusCheckContexts": ["build"] },
+                  "rules": {
+                    "pageInfo": { "hasNextPage": false },
+                    "nodes": [
+                      { "type": "DELETION", "parameters": null },
+                      {
+                        "type": "REQUIRED_STATUS_CHECKS",
+                        "parameters": { "requiredStatusChecks": [{"context": "safety", "integrationId": null}] }
+                      }
+                    ]
+                  }
+                },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": []
+                },
+                "reviews": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": []
+                },
+                "statusCheckRollup": {
+                  "commit": {
+                    "checkSuites": {
+                      "pageInfo": { "hasNextPage": false },
+                      "nodes": [{"conclusion": "SUCCESS", "workflowRun": {"runNumber": 1, "event": "pull_request", "workflow": {"databaseId": 7}}}]
+                    }
+                  },
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "isRequired": true,
+                        "detailsUrl": "https://github.com/cafe/shop/actions/runs/7/job/41",
+                        "url": "https://github.com/cafe/shop/runs/41",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": {
+                            "runNumber": 1,
+                            "event": "pull_request",
+                            "workflow": { "databaseId": 7, "name": "CI" }
+                          }
+                        }
+                      },
+                      {
+                        "context": "safety",
+                        "state": "FAILURE",
+                        "isRequired": true,
+                        "targetUrl": "https://ci.example/safety",
+                        "description": "3 of 40 cases failed",
+                        "createdAt": "2026-12-01T09:00:00Z"
+                      },
+                      {
+                        "name": "e2e",
+                        "status": "COMPLETED",
+                        "conclusion": "CANCELLED",
+                        "isRequired": false,
+                        "detailsUrl": "https://github.com/cafe/shop/actions/runs/7/job/42",
+                        "url": "https://github.com/cafe/shop/runs/42",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": {
+                            "runNumber": 1,
+                            "event": "pull_request",
+                            "workflow": { "databaseId": 7, "name": "CI" }
+                          }
+                        }
+                      },
+                      {
+                        "name": "types",
+                        "status": "COMPLETED",
+                        "conclusion": "TIMED_OUT",
+                        "isRequired": false,
+                        "detailsUrl": "https://github.com/cafe/shop/actions/runs/7/job/43",
+                        "url": "https://github.com/cafe/shop/runs/43",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": {
+                            "runNumber": 1,
+                            "event": "pull_request",
+                            "workflow": { "databaseId": 7, "name": "CI" }
+                          }
+                        }
+                      },
+                      {
+                        "name": "lint",
+                        "status": "COMPLETED",
+                        "conclusion": "SKIPPED",
+                        "isRequired": false,
+                        "detailsUrl": "https://github.com/cafe/shop/actions/runs/7/job/44",
+                        "url": "https://github.com/cafe/shop/runs/44",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": {
+                            "runNumber": 1,
+                            "event": "pull_request",
+                            "workflow": { "databaseId": 7, "name": "CI" }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "threads": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": []
+                },
+                "asked": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": []
+                },
+                "opinions": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": []
+                },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{"path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2}]
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {
+            "variables": { "id": "PR_kwDOAAAB2s4AAAAM" }
+          },
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "number": 12,
+                "baseRef": {
+                  "compare": { "behindBy": 0 }
+                },
+                "repository": {
+                  "above": { "nodes": [] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "url": "https://api.github.com/repos/cafe/shop/actions/jobs/41/logs",
+          "status": 302,
+          "headers": { "location": "http://logs.example/41" }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "place": "github.com/cafe/shop",
+            "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "actsAs": "sam",
+            "whyFailed": [{"name": "build", "says": "failure"}, {"name": "safety", "says": "3 of 40 cases failed"}],
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "was_draft": false,
+              "drafts_again": 0,
+              "checks": "failed",
+              "checks_ended_well": false,
+              "checks_running": 0,
+              "checks_failed": "build; safety",
+              "checks_stopped": "e2e; types",
+              "checks_not_run": "lint",
+              "not_passed": "build; safety; e2e; types",
+              "merge": "ready",
+              "review": "not_needed",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "asked_without_approval": 0,
+              "open_conversations": 0,
+              "conflicts": false,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [],
+            "data": {
+              "account": "user-sam",
+              "checks": [
+                {
+                  "name": "build",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "failed",
+                  "ended": "failure",
+                  "required": true,
+                  "says": "failure",
+                  "link": "https://github.com/cafe/shop/actions/runs/7/job/41",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                },
+                {
+                  "name": "safety",
+                  "on": "head",
+                  "app": null,
+                  "workflow": null,
+                  "state": "failed",
+                  "ended": "failure",
+                  "required": true,
+                  "says": "3 of 40 cases failed",
+                  "link": "https://ci.example/safety",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": null
+                },
+                {
+                  "name": "e2e",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "failed",
+                  "ended": "cancelled",
+                  "required": false,
+                  "says": "cancelled",
+                  "link": "https://github.com/cafe/shop/actions/runs/7/job/42",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                },
+                {
+                  "name": "types",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "failed",
+                  "ended": "timed_out",
+                  "required": false,
+                  "says": "timed_out",
+                  "link": "https://github.com/cafe/shop/actions/runs/7/job/43",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                },
+                {
+                  "name": "lint",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "skipped",
+                  "required": false,
+                  "says": "skipped",
+                  "link": "https://github.com/cafe/shop/actions/runs/7/job/44",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                }
+              ],
+              "files": [{"path": "src/menu.js", "change": "modified", "added": 40, "removed": 2}],
+              "reviews": [],
+              "awaited": [],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null,
+              "sums": {
+                "checks": { "failed": 4, "missing": 0, "running": 0, "skipped": 1, "passed": 0 },
+                "conversations": { "open": 0, "resolved": 0 }
+              },
+              "cut": []
+            }
+          }
+        }
+      ],
+      "events": []
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{"id": "github.com/PR_kwDOAAAB2s4AAAAM"}] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {
+            "variables": { "id": "PR_kwDOAAAB2s4AAAAM" }
+          },
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam", "id": "user-sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
+                "body": "",
+                "state": "OPEN",
+                "isDraft": false,
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
+                "createdAt": "2026-12-01T08:00:00Z",
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": null,
+                "isInMergeQueue": false,
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": {
+                  "branchProtectionRule": { "requiredStatusChecks": [{"context": "build", "app": null}] },
+                  "refUpdateRule": { "requiredStatusCheckContexts": ["build"] },
+                  "rules": {
+                    "pageInfo": { "hasNextPage": false },
+                    "nodes": [
+                      { "type": "DELETION", "parameters": null },
+                      {
+                        "type": "REQUIRED_STATUS_CHECKS",
+                        "parameters": { "requiredStatusChecks": [{"context": "safety", "integrationId": null}] }
+                      }
+                    ]
+                  }
+                },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": []
+                },
+                "reviews": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": []
+                },
+                "statusCheckRollup": {
+                  "commit": {
+                    "checkSuites": {
+                      "pageInfo": { "hasNextPage": false },
+                      "nodes": [{"conclusion": "SUCCESS", "workflowRun": {"runNumber": 1, "event": "pull_request", "workflow": {"databaseId": 7}}}]
+                    }
+                  },
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "isRequired": true,
+                        "detailsUrl": "https://github.com/cafe/shop/actions/runs/7/job/41",
+                        "url": "https://github.com/cafe/shop/runs/41",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": {
+                            "runNumber": 1,
+                            "event": "pull_request",
+                            "workflow": { "databaseId": 7, "name": "CI" }
+                          }
+                        }
+                      },
+                      {
+                        "context": "safety",
+                        "state": "FAILURE",
+                        "isRequired": true,
+                        "targetUrl": "https://ci.example/safety",
+                        "description": "3 of 40 cases failed",
+                        "createdAt": "2026-12-01T09:00:00Z"
+                      },
+                      {
+                        "name": "e2e",
+                        "status": "COMPLETED",
+                        "conclusion": "CANCELLED",
+                        "isRequired": false,
+                        "detailsUrl": "https://github.com/cafe/shop/actions/runs/7/job/42",
+                        "url": "https://github.com/cafe/shop/runs/42",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": {
+                            "runNumber": 1,
+                            "event": "pull_request",
+                            "workflow": { "databaseId": 7, "name": "CI" }
+                          }
+                        }
+                      },
+                      {
+                        "name": "types",
+                        "status": "COMPLETED",
+                        "conclusion": "TIMED_OUT",
+                        "isRequired": false,
+                        "detailsUrl": "https://github.com/cafe/shop/actions/runs/7/job/43",
+                        "url": "https://github.com/cafe/shop/runs/43",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": {
+                            "runNumber": 1,
+                            "event": "pull_request",
+                            "workflow": { "databaseId": 7, "name": "CI" }
+                          }
+                        }
+                      },
+                      {
+                        "name": "lint",
+                        "status": "COMPLETED",
+                        "conclusion": "SKIPPED",
+                        "isRequired": false,
+                        "detailsUrl": "https://github.com/cafe/shop/actions/runs/7/job/44",
+                        "url": "https://github.com/cafe/shop/runs/44",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": {
+                            "runNumber": 1,
+                            "event": "pull_request",
+                            "workflow": { "databaseId": 7, "name": "CI" }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "threads": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": []
+                },
+                "asked": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": []
+                },
+                "opinions": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": []
+                },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{"path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2}]
+                },
+                "potentialMergeCommit": { "oid": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4", "statusCheckRollup": null }
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": {
+            "variables": { "id": "PR_kwDOAAAB2s4AAAAM" }
+          },
+          "status": 200,
+          "body": {
+            "data": {
+              "node": {
+                "number": 12,
+                "baseRef": {
+                  "compare": { "behindBy": 0 }
+                },
+                "repository": {
+                  "above": { "nodes": [] }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "place": "github.com/cafe/shop",
+            "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": false,
+              "was_draft": false,
+              "drafts_again": 0,
+              "checks": "failed",
+              "checks_ended_well": false,
+              "checks_running": 0,
+              "checks_failed": "build; safety",
+              "checks_stopped": "e2e; types",
+              "checks_not_run": "lint",
+              "not_passed": "build; safety; e2e; types",
+              "merge": "ready",
+              "review": "not_needed",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "asked_without_approval": 0,
+              "open_conversations": 0,
+              "conflicts": false,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [],
+            "data": {
+              "account": "user-sam",
+              "checks": [
+                {
+                  "name": "build",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "failed",
+                  "ended": "failure",
+                  "required": true,
+                  "says": "failure",
+                  "link": "https://github.com/cafe/shop/actions/runs/7/job/41",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                },
+                {
+                  "name": "safety",
+                  "on": "head",
+                  "app": null,
+                  "workflow": null,
+                  "state": "failed",
+                  "ended": "failure",
+                  "required": true,
+                  "says": "3 of 40 cases failed",
+                  "link": "https://ci.example/safety",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": null
+                },
+                {
+                  "name": "e2e",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "failed",
+                  "ended": "cancelled",
+                  "required": false,
+                  "says": "cancelled",
+                  "link": "https://github.com/cafe/shop/actions/runs/7/job/42",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                },
+                {
+                  "name": "types",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "failed",
+                  "ended": "timed_out",
+                  "required": false,
+                  "says": "timed_out",
+                  "link": "https://github.com/cafe/shop/actions/runs/7/job/43",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                },
+                {
+                  "name": "lint",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "skipped",
+                  "required": false,
+                  "says": "skipped",
+                  "link": "https://github.com/cafe/shop/actions/runs/7/job/44",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                }
+              ],
+              "files": [{"path": "src/menu.js", "change": "modified", "added": 40, "removed": 2}],
+              "reviews": [],
+              "awaited": [],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": false,
+                  "here": true
+                }
+              ],
+              "queue": null,
+              "sums": {
+                "checks": { "failed": 4, "missing": 0, "running": 0, "skipped": 1, "passed": 0 },
+                "conversations": { "open": 0, "resolved": 0 }
+              },
+              "cut": []
+            }
+          }
+        }
+      ],
+      "events": []
+    }
+  ]
+}
