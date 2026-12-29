@@ -489,7 +489,13 @@ fn what_an_agent_put_aside_in_its_own_git_is_kept_and_named() {
     let write = |folder: &Path, text: &str| fs::write(folder.join("only-here.txt"), text).unwrap();
     let named = |name: &str, reason| (name.to_owned(), reason);
     let stash = || named("the stash of its git", Reason::Stash);
-    let cases: Vec<Case> = vec![
+    let put_aside_in = |folder: &Path, file: &str| {
+        fs::write(folder.join("a.txt"), "changed").unwrap();
+        let id = git(folder, &["stash", "create"]);
+        git(folder, &["checkout", "-q", "--", "a.txt"]);
+        fs::write(folder.join(".git").join(file), id).unwrap();
+    };
+    let cases: &[Case] = &[
         ("a stash", &|folder| {
             fs::write(folder.join("a.txt"), "changed").unwrap();
             git(folder, &["stash"]);
@@ -532,10 +538,12 @@ fn what_an_agent_put_aside_in_its_own_git_is_kept_and_named() {
             stash()
         }),
         ("edits that a merge put aside", &|folder| {
-            fs::write(folder.join("a.txt"), "changed").unwrap();
-            let id = git(folder, &["stash", "create"]);
-            git(folder, &["checkout", "-q", "--", "a.txt"]);
-            fs::write(folder.join(".git/MERGE_AUTOSTASH"), id).unwrap();
+            put_aside_in(folder, "MERGE_AUTOSTASH");
+            stash()
+        }),
+        ("edits that the other way to rebase put aside", &|folder| {
+            fs::create_dir(folder.join(".git/rebase-apply")).unwrap();
+            put_aside_in(folder, "rebase-apply/autostash");
             stash()
         }),
         ("a submodule that was taken out again", &|folder| {
@@ -633,7 +641,7 @@ fn what_an_agent_put_aside_in_its_own_git_is_kept_and_named() {
 #[test]
 fn a_git_that_nobody_can_read_is_kept() {
     type Case<'a> = (&'a str, &'a dyn Fn(&Path));
-    let cases: Vec<Case> = vec![
+    let cases: &[Case] = &[
         ("a branch without a commit", &|git| {
             fs::write(git.join("refs/heads/trial"), "what?").unwrap();
         }),
@@ -716,7 +724,7 @@ fn a_git_with_nothing_that_is_not_saved_goes() {
     type Case<'a> = (&'a str, &'a dyn Fn(&Path));
     let write = |folder: &Path, text: &str| fs::write(folder.join("work.txt"), text).unwrap();
     let owner = |folder: &Path| folder.with_file_name("owner");
-    let cases: Vec<Case> = vec![
+    let cases: &[Case] = &[
         ("nothing done", &|_| {}),
         ("commits, and more work after them", &|folder| {
             for text in ["one", "two"] {
@@ -757,6 +765,31 @@ fn a_git_with_nothing_that_is_not_saved_goes() {
             git(folder, &["switch", "-q", "orchard"]);
             git(folder, &["merge", "-q", "--no-ff", "--no-edit", "trial"]);
         }),
+        (
+            "a branch that was merged very many commits ago",
+            &|folder| {
+                let from = git(folder, &["rev-parse", "HEAD"]);
+                let one = |branch: &str, text: &str, from: &str| {
+                    let start =
+                        format!("commit refs/heads/{branch}\ncommitter A <a@localhost> 1 +0000");
+                    let len = text.len();
+                    format!("{start}\ndata 0\n{from}M 100644 inline work.txt\ndata {len}\n{text}\n")
+                };
+                let all = one("trial", "one", &format!("from {from}"))
+                    + &one("orchard", "two", "from refs/heads/trial\n")
+                    + &one("orchard", "two", "").repeat(20_000);
+                let list = folder.join(".git/import");
+                fs::write(&list, all).unwrap();
+                let made = Command::new("git")
+                    .arg("-C")
+                    .arg(folder)
+                    .args(["fast-import", "--quiet"])
+                    .stdin(fs::File::open(&list).unwrap())
+                    .status();
+                assert!(made.unwrap().success());
+                git(folder, &["reset", "-q", "--hard"]);
+            },
+        ),
         ("a branch whose files came over as one commit", &|folder| {
             git(folder, &["switch", "-qc", "trial"]);
             for text in ["one", "two"] {
@@ -777,6 +810,8 @@ fn a_git_with_nothing_that_is_not_saved_goes() {
             let all = "refs/heads/*:refs/remotes/origin/*";
             git(folder, &["fetch", "-q", server, all]);
             assert_eq!(git(folder, &["tag"]), "v2\n");
+            // It names only what the newest fetch brought.
+            fs::remove_file(folder.join(".git/FETCH_HEAD")).unwrap();
         }),
         ("a look at what a server has", &|folder| {
             let server = owner(folder.parent().unwrap());

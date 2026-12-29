@@ -100,7 +100,7 @@ impl Look<'_> {
                 }
             }
             if self.found.len() >= self.most.named || self.entries > self.most.entries {
-                return open.is_empty() && self.entries <= self.most.entries;
+                return open.is_empty();
             }
         }
         true
@@ -117,9 +117,6 @@ impl Look<'_> {
                 continue;
             }
             self.entries += 1;
-            if self.entries > self.most.entries {
-                break;
-            }
             // Not every disk says it here.
             let is_folder = match entry.file_type() {
                 FileType::Unknown => {
@@ -198,7 +195,7 @@ mod tests {
         let rest = named("the rest of the folder", Reason::Unreadable);
         let wide = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
         assert_eq!(found(&wide[..8], small), []);
-        assert_eq!(found(&wide, small), [rest.clone()]);
+        assert_eq!(found(&wide, small), std::slice::from_ref(&rest));
 
         let git = |name| named(name, Reason::Repository);
         let all = ["a/.git/x", "b/.git/x", "c/.git/x"];

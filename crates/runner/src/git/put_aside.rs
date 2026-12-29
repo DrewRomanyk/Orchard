@@ -37,8 +37,6 @@ use crate::error::{Result, failed};
 
 /// Of all its lists and logs together. A git that somebody worked in by hand has much less.
 const BYTES: u64 = 8 * 1024 * 1024;
-/// The file of one reference.
-const SHORT: u64 = 512;
 /// Branches, tags and commits, but not what a tool keeps for itself.
 const MOST: usize = 20_000;
 const NAMED: usize = 20;
@@ -296,7 +294,7 @@ fn read(own: &Own) -> Result<Marks> {
         marks.found.push(Found { name, reason, id });
     }
     if all.contains_key("refs/stash") {
-        let log = own.text("logs/refs/stash", BYTES)?.unwrap_or_default();
+        let log = own.text("logs/refs/stash")?.unwrap_or_default();
         marks.stashes = log.lines().count().max(1);
     }
     // Git did this by itself, and brings them back once the agent ends what it began.
@@ -305,7 +303,7 @@ fn read(own: &Own) -> Result<Marks> {
         "rebase-apply/autostash",
         "MERGE_AUTOSTASH",
     ] {
-        let Some(id) = own.text(file, SHORT)? else {
+        let Some(id) = own.text(file)? else {
             continue;
         };
         let id = id.trim_end().to_owned();
@@ -316,13 +314,13 @@ fn read(own: &Own) -> Result<Marks> {
         let (name, reason) = ("the stash of its git".into(), Reason::Stash);
         marks.found.push(Found { name, reason, id });
     }
-    let fetched = own.text("FETCH_HEAD", BYTES)?.unwrap_or_default();
+    let fetched = own.text("FETCH_HEAD")?.unwrap_or_default();
     let fetched = fetched.lines().filter_map(|line| line.get(..40));
     marks
         .elsewhere
         .extend(fetched.filter(|id| is_id(id)).map(str::to_owned));
 
-    let Some(at) = own.text("HEAD", SHORT)? else {
+    let Some(at) = own.text("HEAD")? else {
         return failed("The git of the folder says nowhere where it stands");
     };
     let at = at.trim_end();
@@ -360,10 +358,10 @@ fn references(own: &Own) -> Result<BTreeMap<String, String>> {
             name.strip_prefix(*kind)
                 .is_some_and(|rest| rest.starts_with('/'))
         };
-        name == "refs/stash" || KINDS.iter().any(|kind| is_in(kind))
+        name == "refs/stash" || KINDS.iter().any(is_in)
     };
     let mut all = BTreeMap::new();
-    let packed = own.text("packed-refs", BYTES)?.unwrap_or_default();
+    let packed = own.text("packed-refs")?.unwrap_or_default();
     for line in packed.lines().filter(|line| !line.starts_with(['#', '^'])) {
         let Some((id, name)) = line.split_once(' ').filter(|(id, _)| is_id(id)) else {
             return failed("The references of the folder's git cannot be read");
@@ -390,7 +388,7 @@ fn references(own: &Own) -> Result<BTreeMap<String, String>> {
         }
     }
     for file in files {
-        if let Some(id) = own.text(&file, SHORT)? {
+        if let Some(id) = own.text(&file)? {
             let name = shown(file.as_os_str().as_bytes());
             all.insert(name, id.trim_end().into());
         }
@@ -405,7 +403,7 @@ fn left_behind(own: &Own) -> Result<Vec<String>> {
     let others = own.list("worktrees")?.into_iter();
     let others = others.map(|(name, _)| Path::new("worktrees").join(name));
     for at in [PathBuf::new()].into_iter().chain(others) {
-        let log = own.text(at.join("logs/HEAD"), BYTES)?.unwrap_or_default();
+        let log = own.text(at.join("logs/HEAD"))?.unwrap_or_default();
         for line in log.lines() {
             let Some((ids, what)) = line.split_once('\t') else {
                 continue;
@@ -420,7 +418,7 @@ fn left_behind(own: &Own) -> Result<Vec<String>> {
         }
         // The files of another work folder are not those that were saved.
         if !at.as_os_str().is_empty()
-            && let Some(head) = own.text(at.join("HEAD"), SHORT)?
+            && let Some(head) = own.text(at.join("HEAD"))?
             && is_id(head.trim_end())
         {
             commits.push(head.trim_end().to_owned());
@@ -494,7 +492,7 @@ impl Own {
     }
 
     /// `None` if there is no such file. A pipe keeps nobody waiting.
-    fn text(&self, path: impl AsRef<Path>, most: u64) -> Result<Option<String>> {
+    fn text(&self, path: impl AsRef<Path>) -> Result<Option<String>> {
         const FILE: OFlags = OFlags::RDONLY
             .union(OFlags::NOFOLLOW)
             .union(OFlags::NONBLOCK)
@@ -511,13 +509,13 @@ impl Own {
         if !file.metadata()?.is_file() {
             return failed("A file of the folder's git is none");
         }
-        let most = most.min(self.left.get());
+        let most = self.left.get();
         let mut bytes = Vec::new();
         file.take(most + 1).read_to_end(&mut bytes)?;
-        let Some(_) = most.checked_sub(bytes.len() as u64) else {
+        let Some(left) = most.checked_sub(bytes.len() as u64) else {
             return failed("The git of the folder has too much to read");
         };
-        self.left.set(self.left.get() - bytes.len() as u64);
+        self.left.set(left);
         Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
     }
 }
