@@ -17,7 +17,7 @@ export const drawn = () => new Promise<void>((done) => requestAnimationFrame(() 
 /** Waits until the page has caught up and nothing above it is closing any more. */
 export async function closed(): Promise<void> {
   await drawn();
-  while (fades()) {
+  while (fades()) { window.count358?.("fade");
     await new Promise<void>((gone) => {
       const look = new MutationObserver(() => {
         if (fades()) return;

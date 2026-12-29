@@ -236,7 +236,7 @@ export class Host {
     return this.#drafts.get(key) as T | undefined;
   }
 
-  setDraft(key: string, value: unknown): void {
+  setDraft(key: string, value: unknown): void { if (key.startsWith("optional ")) window.count358?.("write");
     const was = this.#drafts.get(key);
     if (value === undefined) this.#drafts.delete(key);
     else this.#drafts.set(key, value);
@@ -929,7 +929,7 @@ export class Host {
   }
 
   #tell(): void {
-    for (const listener of this.#listeners) listener();
+    window.count358?.("notify"); for (const listener of this.#listeners) (window.count358?.("listener"),listener)();
   }
 }
 

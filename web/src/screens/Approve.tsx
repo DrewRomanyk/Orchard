@@ -38,7 +38,7 @@ export function useSwitched(task: Task) {
  */
 export function Approve({ view, shown: revision, off, write, again }: { view: TaskView; shown: number; off: string | false; write: (() => void) | undefined; again?: { leave: () => void } }) {
   const { task, project, projectUnread, accounts } = view;
-  const [later, setLater] = useState(false);
+  window.count358?.("Approve"); const [later, setLater] = useState(false);
   const change = useChange("task");
   const [alone, moveAlone] = useState(false);
   // An older revision has no right of its own, because only the newest one can be read for that. The one that counts keeps its own.
@@ -88,7 +88,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it",
   }, before);
   const hasRead = before !== undefined && shown.facts !== undefined && !shown.changed.length;
-  useLayoutEffect(() => { if (hasRead) setSwitched(lapsed ? undefined : switched); }, [hasRead]);
+  useLayoutEffect(() => { if (hasRead) window.count358?.("hasRead"); if (hasRead) setSwitched(lapsed ? undefined : switched); }, [hasRead]);
   // The owner's own tap just below is no news to them. Whatever else changed still is.
   const [taken, setTaken] = useState<CheckCommand[]>();
   const { changed, round, read } = shown;
