@@ -12,6 +12,10 @@ Accepted direction.
 - **One owner for retries and waits in each run.** That is Orchard, also behind a plugin.
 - An extension does something, a pack hands out text, and a private profile sets defaults. The code that loads them uses only `core`. It never sees storage or the Host.
 
+## Licence
+
+**Apache-2.0, decided by the owner on 2026-12-28.** Its parts have permissive licences, and a new one needs one too. The page's components are changed copies from shadcn/ui, so [their notice](../../web/src/components/LICENSE-shadcn-ui) stays beside them. Whoever hands out a built program adds the notices of its packages, which nothing does yet.
+
 ## Spaces and sharing
 
 Not built beyond one space. **Space** is the word for who owns data and where it ends. A project has one home space and is private at first. A link gives no access by itself. One Inbox can show what several spaces have, but each action is checked in the space it belongs to, and events between projects need an agreement of their own that can be taken back.
