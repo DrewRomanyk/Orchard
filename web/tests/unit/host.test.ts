@@ -1508,6 +1508,46 @@ test("a lost answer to signing out of a newer session is not confirmed by the en
   assert.deepEqual([host.status().phase.kind, wire.keep.read(), host.draft("new task")], ["signed_in", "another", "Ring only by day"]);
 });
 
+test("a lost answer to signing out of a newer session is confirmed by the end of that one", async () => {
+  const { wire, host, isGone, asked } = await loading();
+  elsewhere(wire);
+  wire.held.add("DELETE /api/session");
+  const lost = host.signOut();
+  wire.signedOut = true;
+  asked()[0]!.drop();
+  assert.deepEqual(await lost, { kind: "unknown" });
+  await settle();
+  await settle();
+  isGone([]);
+});
+
+test("a lost answer to signing out confirms nothing once the owner signed in again in another tab", async () => {
+  for (const first of ["the news", "the key"] as const) {
+    const { wire, host, asked, news, hears } = await loading();
+    wire.held.add("DELETE /api/session");
+    if (first === "the key") wire.held.add("GET /api/session");
+    const lost = host.signOut();
+    asked()[0]!.drop();
+    assert.deepEqual(await lost, { kind: "unknown" });
+    wire.key = "another";
+    if (first === "the news") news("began");
+    else {
+      wire.keep.write("another");
+      wire.held.clear();
+      await host.file(1); // Something of this page hears that its own session is over.
+    }
+    await settle();
+    await settle();
+    if (first === "the news") {
+      assert.deepEqual(host.status().phase, { kind: "signed_out", ended: "itself" });
+      wire.keep.write("another");
+      hears();
+      await settle();
+    }
+    assert.deepEqual([host.status().phase.kind, host.draft("new task"), wire.keep.read()], ["signed_in", "Ring only by day", "another"], first);
+  }
+});
+
 test("a lost answer to signing out counts no more once the owner writes on", async () => {
   const { wire, host, asked } = await loading();
   wire.held.add("DELETE /api/session");
