@@ -33,26 +33,33 @@ Socket.prototype.destroy = function (...why) {
 };
 
 let count = 0;
-const limits = new Map();
+// The file of each limit that is still to come, and of each that counts now, with how many connections had ended before.
+const limits = new Map(), counting = new Map();
 function limit(act, time) {
   const at = passed() + time, due = join(folder, "due", `${at}-${process.pid}-${++count}`);
   writeFileSync(due, "");
   const timer = setInterval(() => {
     if (passed() < at) return;
     clearInterval(timer);
-    const before = ended;
+    // From here on it is no matter of the plugin, which often clears a timer that is over.
+    limits.delete(timer);
+    counting.set(due, ended);
     act();
     // Whoever moves the clock goes on after that. By then the plugin has ended the connection, if it does so because of this.
     let turns = 20;
-    const turn = () => {
-      if (--turns) return setImmediate(turn);
-      if (ended > before && limits.has(timer)) renameSync(due, `${due}-ended`);
-      over(timer);
-    };
+    const turn = () => (hasCounted(due, !--turns) ? undefined : setImmediate(turn));
     turn();
   }, 2);
   limits.set(timer, due);
   return timer;
+}
+/** Says so once a connection ended because of it, or if this is the last look. */
+function hasCounted(due, isLast) {
+  const isBecause = ended > counting.get(due);
+  if (isBecause) renameSync(due, `${due}-ended`);
+  else if (isLast) rmSync(due, { force: true });
+  else return false;
+  return counting.delete(due);
 }
 function over(timer) {
   if (!limits.has(timer)) return;
@@ -79,6 +86,7 @@ AbortSignal.timeout = (time) => {
 
 process.on("exit", () => {
   for (const timer of limits.keys()) over(timer);
+  for (const due of counting.keys()) hasCounted(due, true);
   // What it worked itself, which a busy computer makes little longer.
   const { user, system } = process.cpuUsage();
   appendFileSync(join(folder, "worked"), `${(user + system) / 1e6}\n`);
