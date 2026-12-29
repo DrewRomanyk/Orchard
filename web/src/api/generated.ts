@@ -5826,6 +5826,17 @@ export type WorkflowPhase = {
   accept?: SuggestedAccept,
 };
 
+/** How many tasks that are not over use a workflow. One that no such task uses is left out. */
+export type WorkflowUse = {
+  workflow: string,
+  tasks: number,
+  /**
+   * So many of them keep another text of it than a new task gets, because it changed since they
+   * were made. A task never changes its own.
+   */
+  earlier: number,
+};
+
 /** What rules of the owner let happen by itself at an artifact as soon as it is linked to a task. */
 export type WouldAct = {
   byItself: Array<ActsThen>,
