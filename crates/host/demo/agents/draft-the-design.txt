@@ -6,6 +6,6 @@ run git ls-files
 call save_progress {"note": "Read the brief and the code.", "handled": "$ids"}
 # Once more, for the number of the newest revision.
 call get_brief {}
-call write_design {"after": "$newest", "text": "## Outcome\n\nWhat the brief says. This design comes from a script, which only shows where one of your agents would write its own.\n\n## Acceptance\n\n- The order of the work is written down in a file of its own.\n- Nothing else changes.\n\n## Scope\n\nOne new file. All other files stay as they are.\n\n## Approach\n\nFirst a test for the first case, then the smallest change that makes it pass. A larger change was left out, because nobody asked for it.\n"}
+call write_design {"after": "$newest", "text": "## Outcome\n\nWhat the brief says.\n\n## Acceptance\n\n- The order of the work is written down in a file of its own.\n- Nothing else changes.\n\n## Scope\n\nOne new file. All other files stay as they are.\n\n## Approach\n\nFirst a test for the first case, then the smallest change that makes it pass. A larger change was left out, because nobody asked for it.\n"}
 call finish_phase {"summary": "The design writes down the order of the work and builds nothing of the brief yet.", "gaps": ["No agent thought about this brief. An agent of yours would ask you what is open."]}
 finish

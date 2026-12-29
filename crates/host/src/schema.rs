@@ -473,9 +473,19 @@ mod tests {
     fn largest(schema: &Value, sign: usize) -> usize {
         let limit = |keyword: &str| schema[keyword].as_u64().map(|limit| limit as usize);
         match schema["type"].as_str() {
-            Some("object") => fields(&schema["properties"])
-                .map(|(name, field)| name.len() + 4 + largest(field, sign))
-                .sum(),
+            Some("object") => {
+                // Of `"oneOf": [{ "required": ["text"] }, { "required": ["draft"] }]` only one is ever there.
+                let ways = schema["oneOf"].as_array().into_iter().flatten();
+                let either: Vec<_> = (ways.filter(|way| fields(way).count() == 1))
+                    .filter_map(|way| way["required"].as_array()?[..].first()?.as_str())
+                    .collect();
+                let size = |(name, field): (&String, &Value)| name.len() + 4 + largest(field, sign);
+                let is_one = |name: &String| either.contains(&name.as_str());
+                let (one, all): (Vec<_>, Vec<_>) =
+                    fields(&schema["properties"]).partition(|(name, _)| is_one(name));
+                let one = one.into_iter().map(size).max().unwrap_or(0);
+                one + all.into_iter().map(size).sum::<usize>()
+            }
             Some("array") => {
                 let entries = limit("maxItems").expect("every list has a limit");
                 assert!(entries <= 200, "comparing the entries takes long");

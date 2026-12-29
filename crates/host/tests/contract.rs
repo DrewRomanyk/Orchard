@@ -1092,6 +1092,7 @@ fn the_host_reads_what_the_client_sends() {
             "FinishPullRequest" => reads::<FinishPullRequest>(name, &body, required),
             "LeavePullRequest" => reads::<LeavePullRequest>(name, &body, required),
             "BringKind" => reads::<BringKind>(name, &body, required),
+            "AcceptBrief" => reads::<AcceptBrief>(name, &body, required),
             "TakeOutKind" => reads::<TakeOutKind>(name, &body, required),
             "AgreeToKind" => reads::<AgreeToKind>(name, &body, required),
             "LookAtOverride" => reads::<LookAtOverride>(name, &body, required),
