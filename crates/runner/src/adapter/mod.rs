@@ -79,7 +79,8 @@ pub trait Adapter: Send + Sync {
     fn prepare(&self, assignment: &Assignment) -> Result<Launch>;
     fn reader(&self) -> Box<dyn Reader>;
     /// The same run in the way in which the tool also hears the owner while it works. It has to be as closed
-    /// as with [`Adapter::prepare`], or the answer is no. Takes up to half a minute and makes no model call.
+    /// as with [`Adapter::prepare`], or the answer is no. Takes a second or two, over a minute if the tool
+    /// hangs, and makes no model call.
     fn talks(&self, _: &Assignment) -> Result<Talks> {
         Ok(Talks::No(self.why_deaf().unwrap_or(DEAF).into()))
     }

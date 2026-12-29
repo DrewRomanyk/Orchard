@@ -12,9 +12,10 @@ mod written_program;
 
 use std::{
     env, fs,
+    io::{BufRead, BufReader, Write},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
 };
 
 use model::{answered_by, in_place_of_a_model};
@@ -365,12 +366,23 @@ fn codex_names_its_conversation_once_and_no_strange_id_counts() {
 
 /// As the real one does, it answers a question after the one before.
 fn app_server(place: &Place, answer: &Value, delete: &str) -> Codex {
-    let mut answer = answer.clone();
-    answer["id"] = 2.into();
+    app_server_with(place, &[("", answer)], delete)
+}
+
+/// It gives the first answer whose words are in the question.
+fn app_server_with(place: &Place, answers: &[(&str, &Value)], delete: &str) -> Codex {
+    let answers: String = answers
+        .iter()
+        .map(|(words, answer)| {
+            let mut answer = (*answer).clone();
+            answer["id"] = 2.into();
+            format!("*'{words}'*) echo '{answer}' ;; ")
+        })
+        .collect();
     let script = format!(
         "case \"$1\" in delete) {delete} ;; esac\n\
          read -r hello; echo '{{\"id\":1,\"result\":{{}}}}'; read -r begin; read -r ask\n\
-         echo \"$ask\" >> \"{}\"; echo '{answer}'; cat",
+         echo \"$ask\" >> \"{}\"; case \"$ask\" in {answers}esac; cat",
         place.calls()
     );
     Codex {
@@ -434,7 +446,7 @@ fn a_codex_that_does_not_say_all_of_this_hears_nothing() {
     let features = feature(true);
     let status = |word: &str| json!({ "result": { "status": word } });
     let error = json!({ "error": { "message": "unknown method" } });
-    let talks_if = |passes_over: bool, answers: [&Value; 3]| {
+    let talks_if = |unknown: &str, answers: [&Value; 3]| {
         let place = Place::new();
         let lines: Vec<String> = (2..)
             .zip(answers)
@@ -445,7 +457,7 @@ fn a_codex_that_does_not_say_all_of_this_hears_nothing() {
             })
             .collect();
         let script = format!(
-            "case \"$*\" in *no_codex_knows_this*) {passes_over} || exit 1 ;; esac\n\
+            "case \"$*\" in *no_codex_knows_this*) {unknown} ;; esac\n\
              read -r hello; echo '{{\"id\":1,\"result\":{{}}}}'; read -r begin\n{}\ncat",
             lines.join("\n")
         );
@@ -459,11 +471,17 @@ fn a_codex_that_does_not_say_all_of_this_hears_nothing() {
             Talks::No(why) => Some(why),
         }
     };
-    let talks = |answers: [&Value; 3]| talks_if(false, answers);
+    let refuses = "echo 'unknown field permissions.*.no_codex_knows_this' >&2; exit 1";
+    let talks = |answers: [&Value; 3]| talks_if(refuses, answers);
     let good = [&settings, &features, &status("disabled")];
     assert_eq!(talks(good), None);
-    let why = talks_if(true, good).unwrap();
-    assert!(why.contains("pass over"), "{why}");
+    // Only a refusal of just that shows that it passes over nothing. It could also fail or end for another
+    // reason, or say so and go on.
+    let warns = "echo 'ignoring no_codex_knows_this' >&2";
+    for unknown in ["true", warns, "exit 1", "exit 0", "kill -9 $$"] {
+        let why = talks_if(unknown, good).unwrap();
+        assert!(why.contains("pass over"), "{unknown}: {why}");
+    }
     let why = talks([&settings, &feature(false), &status("disabled")]).unwrap();
     assert!(why.contains("feature"), "{why}");
     for word in ["connecting", "connected", "errored", "something new"] {
@@ -507,18 +525,44 @@ fn codex_removes_one_conversation_and_never_another() {
     // The run ended before anybody heard the ID.
     let list = |folder: &Path, id: &str, source: &str, who: Option<&str>| json!({ "id": id, "cwd": folder, "source": source, "originator": who });
     let listed = |all: Value| json!({ "result": { "data": all } });
+    let forget = |now: &Value, archived: &Value, is_copy: &Value| {
+        let _ = fs::remove_file(place.calls());
+        let answers = [
+            ("\"archived\":true", archived),
+            ("thread/list", now),
+            ("thread/read", is_copy),
+        ];
+        let codex = app_server_with(&place, &answers, "exit 0");
+        let done = codex.forget(&place.kept(None, false), &folder).is_ok();
+        let calls = fs::read_to_string(place.calls()).unwrap_or_default();
+        let deleted = calls.lines().filter(|line| line.starts_with("delete"));
+        (done, deleted.map(str::to_owned).collect::<Vec<_>>())
+    };
+    let read = |from: Value| json!({ "result": { "thread": { "id": ONE, "forkedFromId": from } } });
+    let (none, first) = (listed(json!([])), read(Value::Null));
     for (source, who) in [("exec", Some("codex_exec")), ("vscode", Some("orchard"))] {
         let elsewhere = list(&place.root.join("work-2"), OTHER, source, who);
         // The owner opened the folder with a Codex of their own.
         let owners = list(&folder, OTHER, "vscode", Some("codex_vscode"));
         let found = listed(json!([elsewhere, owners, list(&folder, ONE, source, who)]));
-        assert_eq!(forget(&found, "exit 0", None), (true, its.clone()));
+        assert_eq!(forget(&found, &none, &first), (true, its.clone()));
+        assert_eq!(forget(&none, &found, &first), (true, its.clone()));
+        // They went on with it in a copy, which has the name of the first client.
+        let copy = read(OTHER.into());
+        assert_eq!(forget(&found, &none, &copy), (true, vec![]));
+        assert_eq!(forget(&none, &found, &copy), (true, vec![]));
+        for unclear in [&there, &gone] {
+            assert_eq!(forget(&found, &none, unclear), (false, vec![]));
+        }
     }
     let whose = listed(json!([list(&folder, ONE, "vscode", None)]));
-    assert_eq!(forget(&whose, "exit 0", None), (false, vec![]));
-    assert_eq!(forget(&listed(json!([])), "exit 0", None), (true, vec![]));
+    assert_eq!(forget(&whose, &none, &first), (false, vec![]));
+    let strange = listed(json!([list(&folder, "--all", "exec", None)]));
+    assert_eq!(forget(&strange, &none, &first), (false, vec![]));
+    assert_eq!(forget(&none, &none, &first), (true, vec![]));
     let refused = json!({ "error": { "message": "no" } });
-    assert_eq!(forget(&refused, "exit 0", None), (false, vec![]));
+    assert_eq!(forget(&refused, &none, &first), (false, vec![]));
+    assert_eq!(forget(&none, &refused, &first), (false, vec![]));
 }
 
 #[test]
@@ -751,6 +795,33 @@ fn goes_on(first: Way, then: Way) {
     assert!(!delete().status.success(), "it fails also if it is gone");
 }
 
+/// As the owner's own program does it, and without a way out to the network.
+fn asks_real(codex: &Path, method: &str, params: &Value) -> Value {
+    let mut codex = Command::new(codex)
+        .args(["app-server", "--listen", "stdio://"])
+        .envs(["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"].map(|one| (one, "http://127.0.0.1:9")))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut to = codex.stdin.take().unwrap();
+    let client = json!({ "name": "codex_vscode", "title": null, "version": "1" });
+    for line in [
+        json!({ "id": 1, "method": "initialize", "params": { "clientInfo": client } }),
+        json!({ "method": "initialized" }),
+        json!({ "id": 2, "method": method, "params": params }),
+    ] {
+        writeln!(to, "{line}").unwrap();
+    }
+    let lines = BufReader::new(codex.stdout.take().unwrap()).lines();
+    let said = lines.map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
+    let said = said.into_iter().find(|said| said["id"] == 2).unwrap();
+    drop(to);
+    codex.wait().unwrap();
+    assert!(said["error"].is_null(), "{said}");
+    said["result"].clone()
+}
+
 /// Codex keeps them beside the owner's, and a run can end before anybody heard the ID.
 #[test]
 fn the_real_codex_finds_what_orchard_began_in_a_folder_and_nothing_of_others() {
@@ -782,7 +853,21 @@ fn the_real_codex_finds_what_orchard_began_in_a_folder_and_nothing_of_others() {
     };
     let is_there = |id: &str| there.model_of(&place.kept(Some(id), true)).is_some();
     assert!(is_there(&owners) && is_there(&ours) && is_there(&by_exec));
-    there.forget(&place.kept(None, false), &on.folder).unwrap();
+    let forget = || there.forget(&place.kept(None, false), &on.folder);
+    // The owner goes on with it in a copy, and puts it away.
+    let asks = |method: &str, params: Value| asks_real(&there.program, method, &params);
+    // Their Codex does not know the rules of Orchard's sandbox, so it needs others.
+    let about = json!({ "threadId": ours, "modelProvider": "openai", "sandbox": "read-only" });
+    let copy = asks("thread/fork", about)["thread"]["id"].clone();
+    let copy = copy.as_str().unwrap();
+    asks("thread/archive", json!({ "threadId": ours }));
+    // Codex removes none of which there is a copy. So that waits, and the copy stays.
+    assert!(forget().is_err());
+    assert!(is_there(copy) && is_there(&ours) && is_there(&owners));
+    let mut remove = Command::new(&there.program);
+    let removed = remove.args(["delete", "--force", copy]).output().unwrap();
+    assert!(removed.status.success(), "{removed:?}");
+    forget().unwrap();
     assert!(!is_there(&ours) && !is_there(&by_exec));
     assert!(is_there(&owners), "Orchard did not begin that one");
 }
