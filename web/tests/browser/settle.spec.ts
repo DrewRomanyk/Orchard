@@ -232,6 +232,38 @@ test("the words that a tap on a time was refused can move the rows, so the next 
   expect(awayOf(orchard)).toHaveLength(1);
 });
 
+test("a time that is refused says so in sight, also where the choice has no room to grow", async ({ page, orchard }) => {
+  await orchard.open("settings");
+  const one = await row(page, "h1");
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: Math.ceil((await one.boundingBox())!.y) + 60 });
+  await one.scrollIntoViewIfNeeded();
+  if (test.info().project.name === "phone") await one.locator("xpath=ancestor::li[1]").locator('[data-more="thread.h1"]').click();
+  else await one.click({ button: "right" });
+  await tapRow(page.getByRole("menuitem", { name: "Snooze…" }));
+  await expect(choices(page)).toBeVisible();
+  await choices(page).evaluate((el) => Promise.all(el.getAnimations().map(({ finished }) => finished)));
+  const other = choices(page).getByRole("button", { name: /^Another day or time/ });
+  const isSeen = (words: Locator) => words.evaluate((el) => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return [0.1, 0.9].every((down) => el.contains(document.elementFromPoint(x + width / 2, y + height * down)));
+  });
+  const refused = async (name: RegExp) => {
+    const lift = await presses(page, await middle(choices(page).getByRole("button", { name })));
+    await stood(page);
+    elsewhere(orchard, Date.now() + HOUR);
+    await expect(choices(page).getByRole("button", { name: "Take it back now" })).toBeAttached();
+    await lift();
+    await expect.poll(() => isSeen(choices(page).getByText(CHANGED))).toBe(true);
+  };
+  await refused(/^Tomorrow morning/);
+  expect(awayOf(orchard)).toEqual([]);
+  // The last row can be reached under the words, and with the calendar open they are still in sight.
+  await stood(page);
+  await other.click();
+  await expect(choices(page).getByRole("button", { name: "The month before" })).toBeAttached();
+  expect(await isSeen(choices(page).getByText(CHANGED))).toBe(true);
+});
+
 test("a group stands there only if something is in it, folded, with its number", async ({ page, orchard }) => {
   await orchard.open("settings");
   const nav = await sidebar(page);

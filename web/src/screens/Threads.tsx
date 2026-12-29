@@ -321,7 +321,8 @@ export function Until({ place, until, put }: { place: Thread["place"]; until: st
   const over = chosen <= now();
   const id = useId();
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
+    // The words of a refusal stay in sight also where the choice has no room to grow.
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-1 [&>.trouble]:sticky [&>.trouble]:bottom-0 [&>.trouble]:z-1">
       {place === "snoozed" && until !== undefined && <p className="px-2 pt-1 text-sm text-muted-foreground">Snoozed until <When at={until} />.</p>}
       {place !== "yours" && <Button variant="ghost" className={ONE} onClick={({ currentTarget }) => put(currentTarget)}>Take it back now</Button>}
       {later.map(({ name, at }) => <Button key={name} variant="ghost" className={ONE} onClick={({ currentTarget }) => put(currentTarget, at)}>{name}<span className="ml-auto text-sm text-muted-foreground"><span className="sr-only">, </span>{clock(at)}</span></Button>)}
