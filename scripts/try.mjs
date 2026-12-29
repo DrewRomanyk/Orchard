@@ -172,6 +172,8 @@ export function wants(all) {
   const isKnown = parts.some(one => /^(rust|host)/.test(one.name)) || !build && parts.length > 0;
   return isKnown ? jobs.filter(one => one.status !== "completed").length : OF_A_CHECK;
 }
+/** Repeats of a test that failed once on trunk have a computer each, see repeat.yml. Nobody stops them, because they decide whether merging stays open. */
+const repeatsOf = runs => runs.filter(isOf("repeat")).length;
 const placeOf = run => /in place (\d+)$/.exec(run.display_title)?.[1];
 const isPlaying = job => job.status === "in_progress";
 /** Whether a job of a check waits for a computer, longer than each one does at first. */
@@ -181,11 +183,11 @@ export function freePlace(runs, checks, ofMain = 0, now = Date.now(), places = p
   if (isShort(checks, now)) return { by: "checks", isFull: true, why: "a job of a check waits for a computer" };
   const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), most = triesOf(places), place = eachOf(most).find(one => !taken.includes(one));
   if (tries.length >= most || !place) return { by: "tries", why: `all ${most} places for tries are taken` };
-  const need = checks.reduce((sum, jobs) => sum + wants(jobs), ofMain);
-  return need + tries.length < places ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + tries.length >= places, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""} may want ${need} of GitHub's ${places} computers` };
+  const repeats = repeatsOf(runs), need = checks.reduce((sum, jobs) => sum + wants(jobs), ofMain + repeats);
+  return need + tries.length < places ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + repeats + tries.length >= places, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""}${repeats > 0 ? ` and ${repeats} repeat${repeats === 1 ? "" : "s"}` : ""} may want ${need} of GitHub's ${places} computers` };
 }
 /** By the tries that run and not by those that may, because more can run if somebody set a lower number since. */
-const isRoomFor = (checks, runs, places, ofMain = 0) => checks * OF_A_CHECK + ofMain + runs.filter(isOf("try")).length <= places;
+const isRoomFor = (checks, runs, places, ofMain = 0) => checks * OF_A_CHECK + ofMain + repeatsOf(runs) + runs.filter(isOf("try")).length <= places;
 /** The youngest try, if it has to make room because a job of a check waits. After one that just went, that job needs a moment to take its place. */
 export function makesRoom(runs, checks, ofMain = 0, now = Date.now(), places = placesOf()) {
   // Where there is room for all tries that run as well, a job waits for something else.
@@ -237,7 +239,7 @@ function look(its, isRunning, isWhole = true) {
   const { workflow_runs: runs } = get(RUNS), open = runs.filter(isOf("github")), ofChecks = open.filter(run => !(isMain(run) && isHeld(run)));
   // Where checks leave room for all tries that run anyway, nobody needs a look at their jobs.
   const places = placesNow(its), all = !isWhole || isRunning && isRoomFor(ofChecks.length, runs, places) ? [] : ofChecks.map(run => ({ run, jobs: isHeld(run) ? [] : get(`${A}/runs/${run.id}/jobs?per_page=100`).jobs }));
-  return { runs, places, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: open.length * OF_A_CHECK + Math.max(triesOf(places), runs.filter(isOf("try")).length + 1) > places };
+  return { runs, places, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: open.length * OF_A_CHECK + repeatsOf(runs) + Math.max(triesOf(places), runs.filter(isOf("try")).length + 1) > places };
 }
 
 const DOOR = join(cache, "door"), WAITS = join(cache, "waits.jsonl");

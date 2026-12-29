@@ -84,7 +84,7 @@ test("no words of a try sound like a check that passed, and nothing without a te
 
 const job = (name, status = "in_progress", created_at = "2026-12-29T00:00:00Z") => ({ name, status, created_at });
 const check = (id = 1, status = "in_progress") => ({ id, status, path: ".github/workflows/github.yml", display_title: "x" });
-const tried = (id, place, status = "in_progress") => ({ id, status, path: ".github/workflows/try.yml", display_title: `Try, which is no check, in place ${place}` });
+const tried = (id, place, status = "in_progress") => ({ id, status, path: ".github/workflows/try.yml", display_title: `Try, which is no check, in place ${place}` });const repeated = (id, status = "in_progress") => ({ id, status, path: ".github/workflows/repeat.yml", display_title: "Repeat" });
 test("a try begins only if every check that runs can still have all that it may want", () => {
   const begins = [job("Plan", "completed"), job("Build"), job("plugins"), job("small")], behind = [job("Build", "completed"), job("small", "completed"), ...[1, 2, 3].map(at => job(`rust:${at}/3`))];
   assert.deepEqual([wants([job("Plan")]), wants([]), wants(begins), wants(behind), wants([job("Plan", "completed"), job("small")])], [OF_A_CHECK, OF_A_CHECK, OF_A_CHECK, 3, 1]);
@@ -129,6 +129,11 @@ test("with few places a try begins only where no check wants them, and goes as s
   assert.deepEqual([3, 4].map(many => room(all, Array(many).fill(waits), 0, 60)), [undefined, 15]);
   // Somebody set a lower number while ten played. Those that play count and not those that may.
   assert.deepEqual([10, 7, 6].map(many => room(all.slice(0, many), [[...ends(9), job("rust:9/9", "queued")]], 0, 20)), [10, 7, undefined]);
+  // A repeat of a test that failed once has a computer too, and nobody stops it. With 15 a check has room beside a try or beside a repeat.
+  const queued = [[...ends(13), job("rust:5/5", "queued")]];
+  assert.deepEqual([[tried(5, 1)], [tried(5, 1), repeated(9)], [tried(5, 1), repeated(9, "completed")], [repeated(9)]].map(runs => room(runs, queued, 0, 15)), [undefined, 5, undefined, undefined]);
+  assert.deepEqual([free([], [begins], 0, 15), free([repeated(9, "completed")], [begins], 0, 15), free([repeated(9)], [begins], 0, 16)], [{ place: "1" }, { place: "1" }, { place: "1" }]);
+  assert.deepEqual([free([repeated(9)], [begins], 0, 15), free([repeated(8), repeated(9)], [ends(4)])], [{ by: "checks", isFull: false, why: "1 check and 1 repeat may want 15 of GitHub's 15 computers" }, { by: "checks", isFull: true, why: "1 check and 2 repeats may want 6 of GitHub's 6 computers" }]);
   // All four go for a single check, one after the other.
   assert.deepEqual([4, 3, 2, 1].map(many => room([5, 6, 7, 8].slice(0, many).map(at => tried(at, at - 4)), [waits])), [8, 7, 6, 5]);
 });
@@ -381,16 +386,18 @@ test("with few places a single check gets the computer of a try, and an answer t
   assert.match(other.said, /\nIt lost its place, most likely to a check, and waits for one again\.\n/);
   assert.equal(other.asked.filter(one => one.includes("/cancel")).length, 0);
   // Also if there were many places when it began, so that more of them play than now may. The other script stops it at the moment when the check comes.
+  // And if a repeat has the computer that would do for both.
   const ended = { status: "completed", conclusion: "cancelled", jobs: [{ steps: [{ name: "Try" }], started_at: "2026-12-29T00:00:05Z", completed_at: "2026-12-29T00:01:05Z" }] };
-  for (const [many, comes, stopped] of [[9, () => ({ 1: waits }), 1], [6, id => ({ 1: { ...waits, jobs: [job("Build")] }, [id]: ended }), 0]]) {
-    const others = Array.from({ length: many }, (_, at) => tried(at + 10, at + 1)), id = 101 + many;
+  const stops = () => ({ 1: waits }), isStopped = id => ({ 1: { ...waits, jobs: [job("Build")] }, [id]: ended });
+  for (const [many, places, comes, more = []] of [[9, "20", stops], [6, "20", isStopped], [0, "15", stops, [repeated(30)]], [0, "18", isStopped, [repeated(30)]]]) {
+    const others = [...Array.from({ length: many }, (_, at) => tried(at + 10, at + 1)), ...more], id = 101 + others.length;
     const then = [{}, {}, {}, comes(id), {}, {}, {}, {}, Object.fromEntries([1, ...others.map(one => one.id)].map(id => [id, DONE])), {}, {}, {}, { [id + 1]: DONE }];
     rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true });
-    const fewer = await tries({ runs: [check(1, "completed"), ...others], then, log: logOf(END), places: ["60", "20"], hours: 1 }, "journeys/a.rs");
+    const fewer = await tries({ runs: [check(1, "completed"), ...others], then, log: logOf(END), places: ["60", places], hours: 1 }, "journeys/a.rs");
     assert.equal(fewer.code, 0, fewer.said);
     assert.match(fewer.said, /\nIt lost its place, most likely to a check, and waits for one again\.\n/);
     assert(fewer.asked.some(one => one.includes(`inputs[place]=${many + 1}`)), "a place can have two digits");
-    assert.equal(fewer.asked.filter(one => one.includes(`runs/${id}/cancel`)).length, stopped);
+    assert.equal(fewer.asked.filter(one => one.includes("/cancel")).map(one => /runs\/(\d+)/.exec(one)[1]).join().slice(0, 3), comes === stops ? String(id) : "", "itself first, and never the repeat");
   }
   // Whoever waits for a place stops one too, because the script of that one can be gone.
   rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true });
@@ -555,7 +562,7 @@ test("a refused order is not sent again before a new look, because somebody else
   assert(asked.slice(first, second).some(one => one.includes("/actions/runs?")), asked.join("\n"));
 });
 
-const placesIn = asked => asked.filter(one => one.includes("dispatches")).map(one => /inputs\[place\]=(\d)/.exec(one)[1]);
+const placesIn = asked => asked.filter(one => one.includes("dispatches")).map(one => /inputs\[place\]=(\d+)/.exec(one)[1]);
 test("an order whose answer was lost goes to the same place again, where GitHub lets only one play", async () => {
   const lost = await tries({ lost: 1, then: [{}, {}, {}, { 100: DONE }, { 101: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(lost.code, 0, lost.said);
