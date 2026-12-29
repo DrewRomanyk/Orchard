@@ -1173,6 +1173,12 @@ impl WorkerDesk for Orchard {
         if !finish.findings.is_empty() && !has_list {
             return Err(not_proposed(NO_LIST));
         }
+        let has_scope = written.standing.review
+            && !written.standing.designs
+            && written.standing.before.is_none();
+        if (finish.scope.is_some() || !finish.outside.is_empty()) && !has_scope {
+            return Err(does_not_fit(Misfit::NoScope));
+        }
         self.is_solved(
             &worker.phase,
             project_of(&written.standing)?,

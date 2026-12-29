@@ -524,7 +524,7 @@ fn a_review_ends_with_a_word_that_fits_what_it_found() {
     assert_eq!(phase(&now, "Review")["status"], "working");
     finish(&review, Some("findings"), &["It rings at night"]).unwrap();
     let done = orchard.until_status(&task, "Review", "result");
-    let expected = json!({ "word": "findings", "generation": 1 });
+    let expected = json!({ "word": "findings", "generation": 1, "scope": "unknown" });
     assert_eq!(phase(&done, "Review")["result"]["review"], expected);
     orchard.stop();
 }

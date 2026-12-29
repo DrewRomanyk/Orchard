@@ -273,7 +273,7 @@ function OfTask({ item, project, decides, plainly, draw }: Draws & { item: Inbox
   const asking = `${decides.focus}-asks`;
   const yes = useAccept({
     id: asking, shown: decision, checks, label: "Accept", brief: true,
-    else: speaks.length > 0 && speaks.map(({ title, all }, i) => all.map((one, n) => <p key={`${i} ${n}`}>{title !== undefined && n === 0 && <b className="font-semibold">{title}: </b>}{typeof one === "string" ? <Inert text={one} /> : <><FoundAt finding={one} /> <Inert text={one.text} /></>}</p>)),
+    else: speaks.length > 0 && speaks.map(({ title, all, every }, i) => all.map((one, n) => <p key={`${i} ${n}`}>{title !== undefined && (n === 0 || every) && <b className="font-semibold">{title}: </b>}{typeof one === "string" ? <Inert text={one} /> : <><FoundAt finding={one} /> <Inert text={one.text} /></>}</p>)),
     accept: (was, more) => {
       if (!task || !phase) return;
       decides.hold();

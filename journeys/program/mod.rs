@@ -52,10 +52,10 @@ pub const BUILD_A_CHANGE: &str = "engineering/build-a-change";
 pub const DESIGN: &str = "## Outcome\n\nAt night nothing rings.\n\n## Acceptance\n\n- Between 22 \
     and 7 nothing rings.\n- An alarm still does.\n\n## Scope\n\nNew cases live beside the code.\n";
 
-/// A review that found nothing.
+/// A review that found nothing, and nothing outside the design.
 pub const CLEAR: &str = r#"
 call take_messages {}
-call finish_phase {"summary": "Done", "gaps": [], "review": "clear", "handled": "$ids"}
+call finish_phase {"summary": "Done", "gaps": [], "review": "clear", "scope": "inside", "handled": "$ids"}
 finish
 "#;
 

@@ -756,7 +756,7 @@ fn a_review_through_a_plugin_needs_its_word_too() {
     }
     let done = shop.host.until_status(&task, "Review", "result");
     let review = phase(&done, "Review");
-    let expected = json!({ "word": "clear", "generation": 1 });
+    let expected = json!({ "word": "clear", "generation": 1, "scope": "unknown" });
     assert_eq!(review["result"]["review"], expected);
     shop.until_clean();
     let log = shop.host.log_text(review);

@@ -1057,7 +1057,7 @@ test("the word of a review stands with who said it, and not as a check", async (
 
   // The made-up Host ends a review with a word, as the real one does.
   orchard.mock.finish(review, task);
-  expect(review.result!.review).toEqual({ word: "clear", generation: 2 });
+  expect(review.result!.review).toEqual({ word: "clear", generation: 2, scope: "inside" });
 });
 
 test("a result says if somebody else wrote to its agent, and blocks nothing", async ({ page, orchard }) => {

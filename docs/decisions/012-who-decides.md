@@ -130,7 +130,7 @@ A Lead can always say that it is unsure, but it can also be sure and wrong. So w
 - The Lead cannot read all of the change, or Orchard cannot tell what it touches.
 - The brief says something under Money, Permissions, Personal data or Release, or Orchard cannot read a heading for certain.
 
-**They are signs and no proof:** a worker can leave out a gap, and a design can change what customers pay under the heading Scope. Whoever has work where that must not happen picks "You". Most honest results name a gap, so this still asks often. That is meant. Orchard counts which sign sent how much to the owner. Nobody adds another sign before that was looked at on real tasks.
+**They are signs and no proof:** a worker can leave out a gap, and a design can change what customers pay under the heading Scope. Whoever has work where that must not happen picks "You". Most honest results name a gap, so this still asks often. That is meant. Orchard counts which sign sent how much to the owner. Nobody adds another sign before that was looked at on real tasks. The one about the approved design is an exception that the owner asked for on 2026-12-28, because no other sign sees a good change that nobody wanted.
 
 ## The Host enforces it
 

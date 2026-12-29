@@ -992,8 +992,14 @@ async fn only_the_review_of_a_change_says_something_about_the_scope() -> Result<
     let refused = Finished::Misfit(Misfit::NoScope);
     let worker = trial.start(&task, 0).await?;
     assert_eq!(says(&worker, None).await?, refused);
-    trial.end(&worker, &task, &[], Word::Clear).await?;
-    let (task, reviewer) = trial.in_review().await?;
+    let built = trial.end(&worker, &task, &[], Word::Clear).await?;
+    trial.check(CheckState::Pass).await?;
+    assert!(trial.offer(&built, &nothing()).await?);
+    let accept = Verdict::Accept {
+        despite_checks: false,
+    };
+    done(trial.decide(&built, &task, accept).await?);
+    let reviewer = trial.start(&task, 1).await?;
     trial.reviews(&task).await?;
     assert_eq!(says(&reviewer, Some(Word::Clear)).await?, refused);
     Ok(())
