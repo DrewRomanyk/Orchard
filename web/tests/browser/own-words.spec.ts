@@ -1209,6 +1209,8 @@ test("words that may have interrupted the worker are not left as a note in anoth
   await expect(leave).toHaveAccessibleDescription("It is not known whether you interrupted the worker with these words. Change them to leave them as a note.");
   // Other words are a tap of their own, and that one only waits.
   await window.getByLabel("Note", { exact: true }).fill("Look at the test first");
+  await expect(leave).toHaveAttribute("aria-disabled", "true");
+  await window.getByRole("button", { name: "I read what changed" }).click();
   await leave.click();
   await expect(page.getByText("Note left for the worker")).toBeVisible();
   expect(taps(orchard)).toHaveLength(1);
