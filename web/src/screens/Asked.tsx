@@ -199,10 +199,11 @@ export function Notes({ phase, view: { task, project, accounts } }: { phase: Pha
 }
 
 /** Other questions about a phase. Each opens above, in the place of what is asked. */
-export function Others({ of, task, title = "Other questions" }: { of: HelpRequest[]; task: Task; title?: string }) {
+export function Others({ of, task, title }: { of: HelpRequest[]; task: Task; title?: string }) {
   if (of.length === 0) return null;
   return (
-    <section aria-label={title}>
+    <section aria-label={title ?? "Other questions"}>
+      {title && <h3 className="font-semibold">{title}</h3>}
       <ul className={ROWS}>
         {of.map((one) => (
           <li key={one.id} className={LINE}>

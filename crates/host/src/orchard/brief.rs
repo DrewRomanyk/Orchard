@@ -687,7 +687,7 @@ impl Orchard {
             .filter(|(_, one)| !again_here(one))
             .map(|(phase, one)| ToldBefore {
                 phase: phase.clone(),
-                said: show::message(one),
+                said: show::message(one, phase.designs),
             });
         let again = view.summary.phases[position].tries.open().map(sent_back);
         let returned = [again, returned(phase)].into_iter().flatten();

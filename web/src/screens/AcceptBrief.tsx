@@ -45,7 +45,7 @@ export function AcceptBrief({ view, off, write }: { view: TaskView; off: string 
   const starts = phases.length > 0;
   const begins = starts && !later;
   const shown = useShown((project || projectUnread) && (itself.sure || !begins) ? now : undefined, {
-    revision: "the revision", text: "the text", newest: "the newest revision", accepted: designChanged, plan: "what this task waits for",
+    revision: "the revision", text: "the text", newest: (_, now) => (now === brief.number ? "the newest revision" : "the design, which has a newer version"), accepted: designChanged, plan: "what this task waits for",
     ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined, takes: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", undoes: "what is designed again",
   });
@@ -89,7 +89,7 @@ export function AcceptBrief({ view, off, write }: { view: TaskView; off: string 
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={steps} of={itself} />}
       <p className="text-muted-foreground">{agent && begins ? <Inert text={agent.name} /> : "The agent"} reads the repository, asks you what is not clear, and writes only the design. Building starts after you approve that.</p>
       {isUntouched && <p id="untouched" className="note"><Inert text={stillTemplate(isUntouched)} /></p>}
-      <Decide about={<span>Brief r{brief.number}</span>} next={<Follows view={view} brief />} above={<Stops running={running} />}>
+      <Decide about={<span>Brief r{brief.number}</span>} next={<Follows view={view} begins={steps[0]?.id} />} above={<Stops running={running} />}>
         {write && <Button variant="outline" onClick={write}>Edit the brief</Button>}
         {starts ? <Ways of={{ now: "Accept and start", later: "Accept, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}
       </Decide>

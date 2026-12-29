@@ -75,3 +75,7 @@ export function answersIn({ findings }: DesignReview): Record<"open" | "notFollo
   const are = (became: string | undefined) => all.filter(({ finding }) => finding.answer?.became === became);
   return { open: are(undefined), notFollowed: are("not_followed"), repaired: are("repaired") };
 }
+
+/** The brief that a design was written for. The Host says only whether that is the one that is accepted now. */
+export const madeFrom = (task: Pick<Task, "designing">, revision: number): string =>
+  (task.designing?.versions.find((one) => one.revision === revision)?.forBrief ? nameOf(task, task.designing.accepted!.revision) : "an earlier brief than the one that you accepted");

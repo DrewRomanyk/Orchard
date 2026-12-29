@@ -527,6 +527,6 @@ test("where an agent designs, the page says which yes is the owner’s, and what
   const draft = shown(page, "Draft it");
   await expect(draft.getByRole("heading", { name: "Cases to try" })).toBeVisible();
   await expect(draft).toContainText("You approve the design, and the Lead never does.");
-  await expect(draft).toContainText("Orchard does not send it back by itself.");
+  await expect(draft).toContainText("Orchard sends it back by itself only if its agent ends without a result.");
   await audit(page);
 });

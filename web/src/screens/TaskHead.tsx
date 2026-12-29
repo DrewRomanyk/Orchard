@@ -71,13 +71,12 @@ const THEN: Record<Exclude<At, object>, string> = {
 };
 
 /**
- * The step after the one that the owner decides about now. The rest of the way stands on top of the page. Somebody designs after
- * a `brief`, also after a newer one, however far the task is with the one before.
+ * The step after the one that the owner decides about now. The rest of the way stands on top of the page. A yes can
+ * begin again at an earlier step than the one that the task is at, and `begins` is that step.
  */
-export function Follows({ view: { task, project }, brief = false }: { view: Pick<TaskView, "task" | "project">; brief?: boolean }) {
+export function Follows({ view: { task, project }, begins }: { view: Pick<TaskView, "task" | "project">; begins?: string | undefined }) {
   const way = wayOf(task, project);
-  const designs = brief ? way.find(({ at }) => typeof at !== "string" && task.phaseDetails.some(({ id, designs }) => designs && id === at.phase)) : undefined;
-  const next = designs ?? nextIn(way)[0];
+  const next = way.find(({ at }) => typeof at !== "string" && at.phase === begins) ?? nextIn(way)[0];
   return next && <>Then {next.at === "design" && !task.designing ? "you approve a brief" : typeof next.at === "string" ? THEN[next.at] : <Inert text={next.word} />}</>;
 }
 
