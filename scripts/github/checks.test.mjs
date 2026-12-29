@@ -225,9 +225,10 @@ test("the job leaves what failed by chance on next for merge.mjs, and lists what
   assert.match(red.asked, /repos\/a\/b\/check-runs\n[^]*name=Failed tests\n-f\nhead_sha=\w{40}\n-f\nconclusion=neutral\n[^]*<!-- failed \{.*it --\\u003e breaks.*\} -->\n/);
   assert.doesNotMatch(say({ failed, state: "success" }, "exit 1").asked, /check-runs/);
   // Whoever made the change that broke main repairs it, so a red one names what came since the last good one.
-  const good = execFileSync("git", ["rev-list", "--first-parent", "-n", "3", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim().split("\n").at(-1), status = JSON.stringify([{ context: "Linux", state: "success", description: "Passed the whole: 5 tests" }]);
+  const good = "c".repeat(40), status = JSON.stringify([{ context: "Linux", state: "success", description: "Passed the whole: 5 tests" }]);
+  write("bin/git", `#!/bin/sh\ncase "$*" in\n  "rev-list --first-parent -n 50 ${sha}") printf '%s\\n' ${sha} ${"b".repeat(40)} ${good} ;;\n  "log --first-parent "*" ${good}..${sha}") printf 'aaaaaaa\\000Merge pull request #7 from a/b\\000A change\\001\\nbbbbbbb\\000Straight\\000\\001\\n' ;;\n  *) exit 1 ;;\nesac\n`);
   const after = (answer, event) => (env.GITHUB_EVENT_NAME = event, say({}, `:;; */statuses\\?*) ${answer}`).stdout), answers = `case "$2" in *${good}*) echo '${status}' ;; *) echo '[]' ;; esac`;
-  assert.match(after(answers, "push"), new RegExp(`\\nMerged since ${good.slice(0, 7)}, the last commit that passed the whole:\\n(  .+\\n){2}Which of them it is: node scripts/on-trunk\\.mjs since `));
+  assert.match(after(answers, "push"), /\nMerged since ccccccc, the last commit that passed the whole:\n {2}#7, A change, merged as aaaaaaa\n {2}bbbbbbb, Straight\nWhich of them it is: node scripts\/on-trunk\.mjs since /);
   assert.match(after("echo '[]'", "push"), /None of the last 50 commits of main passed the whole/);
   assert.match(after("exit 1", "push"), /Nobody could read what was merged since main last passed the whole/);
   assert.doesNotMatch(after(answers, "pull_request"), /Merged since/);

@@ -836,7 +836,8 @@ test("the end names what is really wrong, and every test of node that failed", (
 
 test("a quick check puts down which tests failed, and what failed or never ran without the name of one", () => {
   const file = "journeys/one-tap.rs", put = `${root}-put.json`, STEP = "Rust: the nearest tests and the guards", rust = (more = {}) => ["rust-tests.mjs --at-once", 1, { isWhole: true, files: { [file]: { ran: 1, failed: ["it_breaks"] } }, share: { all: ["a"], ran: ["a"], late: [], untried: [] }, ...more }, "---- one-tap it_breaks stdout ----\npanicked at a.rs:1:1:\nleft\n"];
-  appendFileSync(join(root, file), "\n");
+  // The second one found no time, so the report does not name it.
+  for (const one of [file, "journeys/answer-once.rs"]) appendFileSync(join(root, one), "\n");
   const of = (ends, ...args) => {
     rmSync(put, { force: true });
     const { status, said } = runWith(args.includes("--part") ? { PROCESSORS: "4" } : {}, ends, "--quick", "HEAD", ...args, put);

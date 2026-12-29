@@ -1010,9 +1010,9 @@ function sayLeftOut() {
   if (leftOut.length > 0) console.log(`\nLeft out, so this is not the whole suite:\n${leftOut.map(what => "  " + what).join("\n")}`);
 }
 
-/** How many steps a quick check planned, if nothing with tests reads what changed, as with most documents, and none of the steps has a test. A change of no file was refused above.
+/** How many steps a quick check planned, if nothing with tests reads what changed, as with most documents, and none of the steps has a test, as only in a quick check. A change of no file was refused above.
  * A part of a check cannot know it: the plan does, and parts.mjs says it for all of them. */
-const testless = flags.quick && !part && needsNoTest(need) && steps.every(one => ["Repository", "Format"].includes(one.name)) && steps.length;
+const testless = !part && needsNoTest(need) && steps.every(one => ["Repository", "Format"].includes(one.name)) && steps.length;
 
 if (flags.plan) {
   const secondsOf = one => one.budget?.wants ? sum(one.budget.wants.map(({ what }) => {

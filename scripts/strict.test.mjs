@@ -110,7 +110,8 @@ test("a test counts as a safety test by its mark, by the table, or because nobod
   const none = "// Guards nothing\n#[test]\nfn a() {}\n", words = (file, text = none) => safetyOf(file, text, "a")?.words;
   assert.deepEqual([words("journeys/new.rs"), words("journeys/new.rs", none.replace("nothing", "tap: x")), words("journeys/new.rs", "")], [undefined, ["tap"], undefined]);
   assert.deepEqual([words("journeys/go-back.rs"), words("web/tests/host/tries.spec.ts")], [["data"], ["start"]], "whatever they say themselves");
-  // Tests inside of a crate have no marks.
+  // Tests inside of a crate have no marks, so one without counts for nothing more.
+  assert.equal(words("crates/store/src/favorites.rs", "#[test]\nfn a() {}\n"), undefined);
   assert.deepEqual([words("crates/store/src/favorites.rs"), words("crates/core/src/tries.rs"), words("crates/core/src/brand_new.rs")], [undefined, ["start"], AREAS]);
 });
 
