@@ -1,3 +1,4 @@
+// Guards rights: a test that did not run or hangs never passes
 // node --test scripts/rust-tests.test.mjs
 // What rust-tests.mjs does with programs that speak like tests of Rust, and a stand-in for cargo.
 import assert from "node:assert/strict";
@@ -254,13 +255,15 @@ test("a program that another build replaces is waited for", () => {
 
 test("the shares of several computers have each test once, and say of all of them what there was", () => {
   const programs = { one: { a: "true", b: "true", c: "true" }, two: { a: "true", d: "false" } }, report = join(root, "written.json");
-  const all = ["one a", "one b", "one c", "two a", "two d"].map(one => one.split(" ")).map(([name, test]) => `${source(name)} ${test}`), ran = [];
+  const all = ["one a", "one b", "one c", "two a", "two d"].map(one => one.split(" ")).map(([name, test]) => `${source(name)} ${test}`), ran = [], ignored = [];
   for (const at of [1, 2, 3]) {
-    const { status } = run(programs, "--part", `${at}/3`, "--write", report), { share } = JSON.parse(readFileSync(report, "utf8"));
+    const { status, said } = run(programs, "--part", `${at}/3`, "--write", report, "--verbose"), { share } = JSON.parse(readFileSync(report, "utf8"));
     assert.deepEqual([share.all, share.late, status], [all, [], share.ran.includes(all[4]) ? 1 : 0], "the same list in each, whatever its share is");
     ran.push(...share.ran);
+    ignored.push([Number(/(\d+) ignored; 0 measured/.exec(said)[1]), said.match(/^---- .+ ignored ----$/gm)]);
   }
   assert.deepEqual(ran.sort(), all);
+  assert.deepEqual(ignored, [[2, ["---- one asleep ignored ----", "---- two asleep ignored ----"]], [0, null], [0, null]], "or their sum would count them once for each part");
   // One that passed without being tried is named with its program, as strict.mjs names those, and one that failed is not.
   run({ one: { a: "echo 'Not tried: no systemd here'", b: "true", c: "echo 'Not tried: x'; false" } }, "--part", "1/1", "--write", report);
   assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).share.untried, ["one a"]);
@@ -271,6 +274,20 @@ test("the shares of several computers have each test once, and say of all of the
   // One that found no time for its repeats is named and did not run.
   run({ one: { a: "true" } }, "--only", source("one"), "--part", "1/1", "--until", "0", "--write", report);
   assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).share, { all: [all[0]], ran: [], late: [all[0]], untried: [] });
+});
+
+test("the tests with #[ignore] run only for whoever asks for them, and then nothing else does", () => {
+  const programs = { one: { a: "false", asleep: "echo here" } }, report = join(root, "written.json");
+  const { status, said } = run(programs, "--by-hand", "--only", source("one"), "--write", report, "--verbose");
+  assert.equal(status, 0, said);
+  assert.match(said, /^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured/m);
+  assert.match(said, /^---- one asleep stdout ----$/m);
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).files[source("one")], { ran: 1, wrong: 0, failed: [] });
+  assert.match(run({ one: { a: "true", asleep: "[ \"$4\" = --ignored ]" } }, "--by-hand").said, /ok\. 1 passed/, "or the program would leave it out");
+  const red = run({ one: { a: "true", asleep: "echo 'Not tried: no systemd'; false" } }, "--by-hand");
+  assert.equal(red.status, 1);
+  assert.match(red.said, /Not tried: no systemd/);
+  assert.equal(run({ one: { a: "true", b: "true" } }, "--only", `${source("one")} b`, "--by-hand").status, 1, "none of them has the name");
 });
 
 test("what another computer built runs here without Cargo", () => {

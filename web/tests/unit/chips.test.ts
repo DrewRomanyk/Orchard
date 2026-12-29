@@ -1,3 +1,4 @@
+// Guards leaves: words of others never pass for what Orchard says
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ArtifactField, ArtifactSummary } from "../../src/api/types.ts";
