@@ -2,6 +2,7 @@
 //
 //   node scripts/github/parts.mjs plan          says which parts this change needs
 //   node scripts/github/parts.mjs run <part>    runs one of them, such as rust:2/5
+//   node scripts/github/parts.mjs kept          behind that, and once its result is safe: puts pictures of failed page tests into a new folder
 //   node scripts/github/parts.mjs pack          puts what Cargo built into one file, for the parts that only run it
 //   node scripts/github/parts.mjs unpack
 //   node scripts/github/parts.mjs join          the result of all, written to the commit as the status `Linux`, or `Linux at GitHub` for all of `main`
@@ -12,7 +13,7 @@
 // Only `join` may say that a check passed. It goes by the plan: a part that is missing, was cut or ran another commit is no
 // pass, and neither is a test that no part ran. docs/decisions/005-join.md says why.
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { setTimeout as pause } from "node:timers/promises";
 import { join as path } from "node:path";
@@ -202,16 +203,19 @@ async function plan() {
 async function run(part) {
   mkdirSync(TOLD, { recursive: true });
   process.exitCode = await check("--verbose", "--part", sayPart(readPart(part)), "--tell", path(TOLD, `${part.replaceAll(/\W/g, "-")}.json`));
-  const kept = onOneLine(keepFailed());
-  if (kept) await quietly(() => console.log(kept));
 }
-/** For the step that makes a file of the run from it, also if what failed passed in the tries. Whatever goes wrong here changes nothing of the result. */
-function keepFailed() {
+/** For the step that makes a file of the run from it, also if what failed passed in the tries. That one takes only this folder, which is new, and only if this came to its end. */
+async function kept() {
+  let says;
   try {
-    return sayKept(take(path(root, "web/test-results"), path(temporary, "failed"), { isPublic: true }), "the files of this run whose names begin with \"failed-\"");
+    const folder = mkdtempSync(path(temporary, "failed-")), its = take(path(root, "web/test-results"), folder, { isPublic: true });
+    says = sayKept(its, "the files of this run whose names begin with \"failed-\"");
+    if (its.taken > 0) appendFileSync(process.env.GITHUB_OUTPUT, `folder=${folder}\n`);
   } catch (error) {
-    return `What failed page tests left could not be kept: ${error.message}`;
+    says = `What failed page tests left could not be kept: ${error.message}`;
+    process.exitCode = 1;
   }
+  if (says) await quietly(() => console.log(onOneLine(says)));
 }
 
 /** All that `pnpm built` makes. A part with a real Host builds none of it, and serves both. */
@@ -300,7 +304,7 @@ async function wait() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [name, ...more] = process.argv.slice(2), what = { plan, run, pack, unpack, join, wait, others, chance }[name];
-  if (!what || more.length !== (name === "run" ? 1 : 0)) throw new Error("Usage: node scripts/github/parts.mjs plan | run <part> | pack | unpack | join | wait | others | chance");
+  const [name, ...more] = process.argv.slice(2), what = { plan, run, pack, unpack, join, wait, others, chance, kept }[name];
+  if (!what || more.length !== (name === "run" ? 1 : 0)) throw new Error("Usage: node scripts/github/parts.mjs plan | run <part> | kept | pack | unpack | join | wait | others | chance");
   await what(...more);
 }

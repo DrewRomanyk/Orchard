@@ -209,6 +209,8 @@ test("there are only as many places for everybody as the variable says, and no c
   // GitHub takes any word for a place, so a step refuses all others before the branch can do anything there.
   const names = [...flow.matchAll(/^ {6}- name: (.+)$/gm)].map(([, name]) => name);
   assert.deepEqual(names, ["Fetch", "A place that there is", "Tools", "Try"]);
+  // Nothing that the branch plays can see the number.
+  assert.equal(flow.match(/\bPLACES\b/g).length, 2);
   assert.match(flow, /- name: A place that there is\n {8}env:\n {10}PLACE: \$\{\{ inputs\.place \}\}\n {10}PLACES: \$\{\{ vars\.PLACES \}\}\n {8}run: exec node "\$RUNNER_TEMP\/own\/scripts\/places\.mjs"\n/);
   const no = /^There are \d+ places for tries, so none plays in ".*"\. If somebody set a lower number/, yes = /^$/;
   for (const [place, places, says] of [["0", "20", no], ["6", "20", no], ["5", "6", no], ["16", "1000", no], ["1 ", "20", no], ["01", "20", no], ["", "20", no], [undefined, "20", no], ["6", undefined, no], ["1\n::add-mask::x", "20", no], ["4", "6", yes], ["5", "20", yes], ["5", undefined, yes], ["5", "many", yes], ["15", "60", yes]]) {
@@ -264,11 +266,11 @@ function gitHub(file) {
   hub.asked.push(args.filter(one => one !== "-i" && one !== "-H" && !one.startsWith("If-None-Match: ")).join(" "));
   // So many answers of this kind are bad ones.
   const bad = Object.keys(hub.breaks ?? {}).find(one => path.includes(one) && hub.breaks[one]-- > 0);
-  if (bad) { put(); console.error(`gh: ${bad === "/logs" ? "Not Found (HTTP 404)" : bad.endsWith("/jobs") ? "API rate limit exceeded (HTTP 403)" : "Bad Gateway (HTTP 502)"}`); process.exit(1); }
+  if (bad) { put(); console.error(`gh: ${bad === "/logs" ? "Not Found (HTTP 404)" : bad.endsWith("/jobs") ? "API rate limit exceeded (HTTP 403)" : hub.words ?? "Bad Gateway (HTTP 502)"}`); process.exit(1); }
   const run = id => hub.runs.find(one => one.id === Number(id)), isUnset = path.endsWith("/variables/PLACES") && hub.places === undefined;
   const [, id, what] = /\/actions\/runs\/(\d+)(?:\/(\w+))?/.exec(path) ?? [];
   if (isUnset) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; }
-  else if (path.endsWith("/variables/PLACES")) said.push({ name: "PLACES", value: hub.places });
+  else if (path.endsWith("/variables/PLACES")) said.push({ name: "PLACES", value: [hub.places].flat().at(0) }), hub.places.length > 1 && Array.isArray(hub.places) && hub.places.shift();
   else if (/\/git\/commits\//.test(path)) { if (hub.isUnknown) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; } }
   else if (/dispatches$/.test(path)) {
     const place = args.find(one => one.startsWith("inputs[place]=")).at(-1), id = 100 + hub.runs.length;
@@ -298,13 +300,13 @@ function gitHub(file) {
   if (text && !isSame) console.log(text);
   put();
 }
-/** Half a minute takes a few milliseconds here. `then` has what changes at GitHub after each look at its runs. */
-function tries({ runs = [], next = [], then = [], log = "", ...more }, ...args) {
+/** Half a minute takes a few milliseconds here, and none by the clock, or as many as `hours` says. `then` has what changes at GitHub after each look at its runs. */
+function tries({ runs = [], next = [], then = [], log = "", hours = 0, ...more }, ...args) {
   const file = join(root, "hub.json");
   writeFileSync(file, JSON.stringify({ runs, next, then, log, asked: [], ...more }));
   program("gh", `#!${process.execPath}\n(${gitHub})(${JSON.stringify(file)});\n`);
   writeFileSync(join(root, "pauses"), "");
-  const quick = `data:text/javascript,import timers from "node:timers/promises"; import { appendFileSync } from "node:fs"; import { syncBuiltinESMExports } from "node:module"; const real = timers.setTimeout; timers.setTimeout = (ms) => { appendFileSync(${JSON.stringify(join(root, "pauses"))}, ms + " "); return real(ms / 500); }; syncBuiltinESMExports();`;
+  const quick = `data:text/javascript,import timers from "node:timers/promises"; import { appendFileSync } from "node:fs"; import { syncBuiltinESMExports } from "node:module"; const real = timers.setTimeout, now = Date.now; let passed = 0; Date.now = () => now() + passed; timers.setTimeout = (ms) => { passed += ${hours} * 3_600_000; appendFileSync(${JSON.stringify(join(root, "pauses"))}, ms + " "); return real(ms / 500); }; syncBuiltinESMExports();`;
   const child = spawn(process.execPath, ["--import", quick, "scripts/try.mjs", ...args], { cwd: repo, env: { ...process.env, HOME: join(root, "home"), PATH: `${join(root, "bin")}${delimiter}${process.env.PATH}` } }), said = [];
   for (const out of [child.stdout, child.stderr]) out.on("data", part => said.push(part));
   const over = new Promise(done => child.on("close", code => done({ code, said: Buffer.concat(said).toString(), asked: JSON.parse(readFileSync(file, "utf8")).asked })));
@@ -347,6 +349,22 @@ test("a try goes by the variable of the repository, and asks for it once", async
   assert.equal(none.code, 0, none.said);
   assert.match(none.said, /^Tries /);
   assert.equal(asks(none), 1);
+  // The number changes by itself, so whoever waits long asks again.
+  rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true });
+  const later = await tries({ runs: one, then: [...Array(6).fill({}), { 1: DONE }, { 101: DONE }], log: logOf(END), places: ["6", "60"], hours: 1 }, "journeys/a.rs");
+  assert.equal(later.code, 0, later.said);
+  assert.match(later.said, /^Waits: .* GitHub's 6 computers\.\nTries /);
+  assert.equal(asks(later) > 1, true, "asked only once");
+});
+
+test("whoever may not read the variable goes by 20, and one with no questions left does not", async () => {
+  const one = [{ ...check(1), jobs: [job("Build")] }], then = [{}, {}, { 1: DONE }, {}, { 101: DONE }];
+  for (const [words, begins] of [["Resource not accessible by personal access token (HTTP 403)", /^Tries /], ["API rate limit exceeded for user ID 1. (HTTP 403)", /^GitHub takes no more questions .*\nWaits: 1 check may want 14 of GitHub's 6 computers\.\nTries /], ["Bad Gateway (HTTP 502)", /^Waits: 1 check may want 14 of GitHub's 6 computers\.\nTries /]]) {
+    rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true, force: true });
+    const { code, said } = await tries({ runs: one, then, log: logOf(END), places: "6", breaks: { "/variables/PLACES": 1 }, words }, "journeys/a.rs");
+    assert.equal(code, 0, said);
+    assert.match(said, begins, words);
+  }
 });
 
 test("with few places a single check gets the computer of a try, and an answer that did not come is no missing number", async () => {
