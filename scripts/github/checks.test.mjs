@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { coveredBy, hasRepeated } from "../what-ran.mjs";
+import { coveredBy, hasRepeated, read, testsIn } from "../what-ran.mjs";
 import { ORIGINS, TRUNK } from "../trunk.mjs";
 import { choose, judge, soFar } from "./checks.mjs";
 
@@ -211,7 +211,8 @@ test("the job leaves what failed by chance on next for merge.mjs, and lists what
   };
   const late = [{ number: 5, state: "open", html_url: "x", body: `x\n\n<!-- chance ${JSON.stringify({ key: "a › b", commits: ["1"], until: "2026-01-01T00:00:00Z" })} -->` }, { number: 6, state: "closed", html_url: "y", body: null }];
   write("issues.json", late.map(one => JSON.stringify(one)).join("\n"));
-  const one = say({ again }, `cat "${root}/issues.json"`);
+  const one = say({ again, tests: ["passed  Web  it is"] }, `cat "${root}/issues.json"`);
+  assert.match(one.stdout, /^Test: passed {2}Web {2}it is\n::[\w-]+::$/m, "for names.mjs, and before the runner listens again");
   assert.equal(one.status, 1);
   assert.match(one.asked, /repos\/a\/b\/check-runs\n[^]*name=Failed by chance\n-f\nhead_sha=\w{40}\n-f\nconclusion=neutral\n[^]*<!-- again \[.*it --\\u003e breaks.*\] -->\n/);
   assert.doesNotMatch(one.asked, /PATCH|labels\[\]/, "it only reads the issues");
@@ -339,6 +340,54 @@ async function inside(what) {
 }
 
 const quick = rows => report(rows, { runs: "the quick check" });
+
+/** What each kind of step says of a test that passed, one that was skipped and one that failed. */
+const SAY = {
+  "Rust: the tests, 1 of 2": "---- one a::good stdout ----\ntest a::good ... ok\n---- its::own stdout ----\ntest a::bad ... FAILED\n---- one a::bad stdout ----\nleft\n\nThe longest: one a::good 1.0 s\n---- one slow ignored ----\n\ntest result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured",
+  "Rust: the tests, 2 of 2": "---- two b stdout ----\nok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured",
+  "Script: merge": "ok 1 - it (goes) # 5\n  ---\n  duration_ms: 1\n  type: 'test'\n  ...\n    ok 1 - inner\n      ---\n      duration_ms: 1\n      type: 'test'\n      ...\nok 2 - a group\n  ---\n  duration_ms: 1\n  type: 'suite'\n  ...\nnot ok 3 - it breaks\nok 4 - light # SKIP Too few processors\n# pass 2\n# fail 1\n# skipped 1",
+  "Browser: test:browser": "  ✓    1 [desktop] › tests/a.spec.ts:1:1 › it is (whole) (1.2s)\n  -    2 [phone] › tests/a.spec.ts:1:1 › it is (whole)\n  ✘    3 [phone] › tests/a.spec.ts:9:1 › it breaks (20ms)\n\n  1 failed\n  1 skipped\n  1 passed (3.0s)",
+  "Contracts": "FAIL: test_c (a.B.test_c)\nwhy: so\nskipped test_b (a.B.test_b): no: such thing\npassed test_a (a.B.test_a)\nRan 3 tests in 1.000s\n\nFAILED (failures=1, errors=0, skipped=1)",
+  "Web": ".\npassed it says: yes\n.\nskipped it waits\npass 1\nfail 0\nskipped 1",
+};
+
+test("a whole run names each test once with how it ended, and a step that names fewer than it counts says so", () => {
+  // The page is built first, and "Web" ends last, so all the others stand between them.
+  const log = its => report([["pass", "Web: build the page", ""], ...Object.entries({ ...SAY, ...its }).map(([name, said]) => [/failed;|# fail 1|1 failed|FAILED/.test(said) ? "FAIL" : "pass", name, said])], { runs: "the whole" });
+  const { passed, failed, skipped } = read(log());
+  assert.deepEqual([passed, failed, skipped], [7, 4, 5]);
+  assert.deepEqual(testsIn(log()), [
+    "failed  Browser: test:browser  [phone] › tests/a.spec.ts:9:1 › it breaks", "failed  Contracts  test_c (a.B.test_c)", "failed  Rust: the tests  one a::bad", "failed  Script: merge  it breaks",
+    "pass  Web: build the page",
+    "passed  Browser: test:browser  [desktop] › tests/a.spec.ts:1:1 › it is (whole)", "passed  Contracts  test_a (a.B.test_a)", "passed  Rust: the tests  one a::good", "passed  Rust: the tests  two b", "passed  Script: merge  inner", "passed  Script: merge  it (goes) # 5", "passed  Web  it says: yes",
+    "skipped  Browser: test:browser  [phone] › tests/a.spec.ts:1:1 › it is (whole)", "skipped  Contracts  test_b (a.B.test_b)", "skipped  Rust: the tests  one slow", "skipped  Script: merge  light", "skipped  Web  it waits",
+  ]);
+  const lacks = "---- one a::good stdout ----\nNot tried: no systemd here\n---- one a::next stdout ----\nfine\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured";
+  assert.deepEqual(testsIn(log({ "Rust: the tests, 1 of 2": lacks })).filter(one => one.includes("  Rust: ")), ["not tried  Rust: the tests  one a::good", "passed  Rust: the tests  one a::next", "passed  Rust: the tests  two b"]);
+  assert.deepEqual(testsIn(log({ Contracts: "...\nRan 3 tests in 1.000s\n\nOK", Web: SAY.Web.replace("passed it says: yes\n", "") })).filter(one => / of /.test(one)), ["0 of 3 named  Contracts", "1 of 2 named  Web"]);
+});
+
+test("two whole runs of a commit are compared by name, and one that names nothing is no equal", () => inside(({ root, write, read, env }) => {
+  for (const name of ["first-wrong.mjs", "what-ran.mjs", "strict.mjs", "quick.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "trunk.mjs", "github/names.mjs"]) write(`repo/scripts/${name}`, readFileSync(join(ROOT, "scripts", name), "utf8"));
+  const sha = "a".repeat(40), log = tests => ["##[group]Run", ...tests, "::x::"].map(line => `2026-12-29T00:00:00.0000000Z ${line}\r`).join("\n");
+  const compare = (...logs) => {
+    write("statuses", JSON.stringify(["Linux", "Linux at GitHub"].slice(0, logs.length).flatMap((context, at) => [{ context, state: "pending", target_url: null }, { context, state: "success", description: "Passed the whole", target_url: `https://github.com/a/b/actions/runs/${at + 1}` }])));
+    logs.forEach((tests, at) => write(`log${at + 1}`, log(tests)));
+    write("bin/gh", `#!/bin/sh\ncase "$2" in *statuses*) cat "${root}/statuses" ;; */runs/1/jobs*) echo '{"jobs":[{"id":1,"name":"Check"}]}' ;; */runs/2/jobs*) echo '{"jobs":[{"id":7,"name":"Plan"},{"id":2,"name":"Result"}]}' ;; */jobs/*/logs) id=\${2%/logs}; cat "${root}/log\${id##*/}" ;; esac\n`);
+    return spawnSync(process.execPath, [join(root, "repo/scripts/github/names.mjs"), sha], { env, encoding: "utf8" });
+  };
+  const same = compare(["Test: passed  Web  one", "Test: pass  Format"], ["Test: passed  Web  one", "Test: pass  Format"]);
+  assert.deepEqual([same.status, same.stdout.match(/^Only in .+$/gm)], [0, ['Only in "Linux": 0', 'Only in "Linux at GitHub": 0']], same.stderr);
+  assert.equal(read("repo/target/names/aaaaaaaaa-Linux-at-GitHub.txt"), "passed  Web  one\npass  Format\n");
+  const other = compare(["Test: passed  Web  one"], ["Test: skipped  Web  one"]);
+  assert.equal(other.status, 1);
+  assert.match(other.stdout, /^Only in "Linux": 1\n {2}passed {2}Web {2}one\n\nOnly in "Linux at GitHub": 1\n {2}skipped {2}Web {2}one$/m);
+  assert.equal(compare(["Test: 1 of 2 named  Web"], ["Test: 1 of 2 named  Web"]).status, 1);
+  const twice = compare(["Test: passed  Web  one"], ["Test: passed  Web  one", "Test: passed  Web  one"]);
+  assert.deepEqual([twice.status, twice.stdout.match(/^Only in .+$/gm)], [1, ['Only in "Linux": 0', 'Only in "Linux at GitHub": 1']], "a name that ran twice in one of them");
+  assert.match(compare(["Test: passed  Web  one"], ["ok"]).stderr, /names no test/);
+  assert.match(compare(["Test: passed  Web  one"]).stderr, /"Linux at GitHub" has no result/);
+}));
 
 test("a runner is installed with a token from the input, where nobody is signed in to GitHub", () => inside(({ root, write, read, env }) => {
   for (const name of ["gh", "systemctl", "loginctl"]) write(`bin/${name}`, `#!/bin/sh\necho "$*" >> "${root}/${name}"\necho yes\n`);
