@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { CANNOT_GO_ON } from "../../mock/fates.ts";
-import { audit, expect, more, NOTHING_SENT, test, type Orchard } from "./orchard.ts";
+import { audit, expect, more, NOTHING_SENT, sidebar, test, type Orchard } from "./orchard.ts";
 
 // What the owner can do with their words while an agent works: one choice, wherever they write to one.
 
@@ -686,6 +686,29 @@ test("a thread whose agent is about to go on is not put away", async ({ page, or
   await expect(settle).toHaveAccessibleDescription(/^Not while an agent is at work/);
   orchard.mock.goesNotOnIn(IDS["a thread"], "It is not confirmed that it ended.");
   await expect(settle).toBeEnabled();
+});
+
+test("the menu of a thread whose agent is about to go on does not put it away either", async ({ page, orchard }) => {
+  await interrupts(page, orchard, "a thread");
+  await send(page).click();
+  await expect(page.getByRole("log").getByText(SOON)).toBeVisible();
+  const menu = page.getByRole("menu");
+  const puts = async (disabled: string | null) => {
+    const row = (await sidebar(page)).locator(`[data-thread="${IDS["a thread"]}"]`);
+    if (test.info().project.name === "phone") await row.locator("xpath=..").getByRole("button", { name: /^More about / }).click();
+    else await row.click({ button: "right" });
+    await expect(menu).toBeVisible();
+    const all = await menu.getByRole("menuitem", { name: /^(Settle|Snooze…)$/ }).evaluateAll((all) => all.map((one) => [one.textContent, one.ariaDisabled]));
+    expect(all).toEqual([["Snooze…", disabled], ["Settle", disabled]]);
+  };
+  await puts("true");
+  await expect(menu).toContainText("Not while an agent is at work");
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  orchard.mock.goesNotOnIn(IDS["a thread"], "It is not confirmed that it ended.");
+  // A menu keeps to how the thread stood when it opened.
+  await expect((await sidebar(page)).getByRole("list", { name: "Your turn" }).locator(`[data-thread="${IDS["a thread"]}"]`)).toBeVisible();
+  await puts(null);
 });
 
 for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: the same words for whoever works next are a new tap, once the first ones arrived`, async ({ page, orchard }) => {
