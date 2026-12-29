@@ -119,8 +119,7 @@ export type Account = {
   budget: Budget,
   /**
    * "ask" means that only what the owner approved beforehand starts by itself on this account.
-   * No Lead does. On an account of a plugin nothing does. The owner can change it only if
-   * `by_use` is there.
+   * No Lead does. The owner can change it only if `by_use` is there.
    */
   starts: Starts,
   cannot: Cannot,
@@ -139,16 +138,10 @@ export type Account = {
   /** Absent as `at_limit` is. */
   keeps?: KeepsRest,
   /**
-   * The plugin that starts its agents. `reach` is then to be read before each start, and not
-   * as a small note. Only what the owner approved or answered starts by itself.
+   * The plugin that started its agents. Nothing starts on it any more, and only earlier work names
+   * it. `kind` is then that of the plan that paid, and not the tool that worked.
    */
   plugin?: string,
-  /**
-   * Only on an account of a plugin: since when the owner lets Orchard use it. Absent after
-   * they took that back, and then `why` says so. `TakeBackYes` sends it back.
-   */
-  /** Present if a run on it can end without a proof that all of it has ended. */
-  /** The first run on it that waits until the owner looked for its agent. */
   /**
    * True if asking the tool again cannot help before Orchard was started again. `why` says
    * what to do.
@@ -157,9 +150,8 @@ export type Account = {
   /** Only on an account that is paid by use. `SetStarts` sends it back. */
   byUse?: PaidByUse,
   /**
-   * A mark of who is signed in, if the tool says so. It is another one for another person. On an
-   * account of a plugin it is a mark of what the owner confirmed. The page sends it back with
-   * every tap that starts something, now or later. It never shows it.
+   * A mark of who is signed in, if the tool says so. It is another one for another person. The page
+   * sends it back with every tap that starts something, now or later. It never shows it.
    */
   signedIn?: string,
   /**
@@ -1858,6 +1850,10 @@ export type Inbox = {
    * under `needs_you`, but belong to no task. One in a paused project is not among them.
    */
   asks: Array<string>,
+  /**
+   * How many runs wait until the owner looked for an agent that a plugin started.
+   * `GET /api/left-runs` has them.
+   */
   leftRuns: number,
   /**
    * The kinds of artifacts whose files changed since the owner agreed, while something of them is
@@ -1914,7 +1910,6 @@ export type InboxItem = {
 
 /**
  * `pull_request` is one that did not get to the end. It waits for Finish or for another one.
- * `unseen` is a worker that Orchard has not seen for five minutes, see `PhaseLine.unseen`.
  * `to_open` is accepted work whose pull request nobody but the owner opens, or adds to. `detail` says
  * which of the two.
  * `to_settle` is accepted work that GitHub calls merged and that Orchard does not find. Only the
@@ -2472,6 +2467,21 @@ export type LeftOut = {
   sent: boolean,
 };
 
+/**
+ * A run whose agent a plugin started, before Orchard started agents only by itself. Nothing else starts
+ * beside it until the owner looked for that agent. `Looked` says that they did.
+ */
+export type LeftRun = {
+  phaseId: string,
+  generation: number,
+  /** What it was for, and where to look. */
+  says: string,
+  /** When its agent started. */
+  since: string,
+  /** Where it works, if it still does. An absolute path. */
+  folder: string,
+};
+
 /** Whether a connected tool may leave drafts from now on. Those that it left stay. */
 export type LetDraft = {
   requestId: string,
@@ -2497,19 +2507,6 @@ export type LetRuleCount = {
   no: string,
   /** `SaidNo.rule` */
   rule: number,
-};
-
-export type LeftRun = {
-  phaseId: string,
-  generation: number,
-  says: string,
-  since: string,
-  folder: string,
-};
-
-export type Looked = {
-  requestId: string,
-  generation: number,
 };
 
 export type LimitBackup = {
@@ -2634,6 +2631,13 @@ export type LookAtOverride = {
   text?: string,
 };
 
+/** The owner looked for the agent of this run, and it does not work any more. */
+export type Looked = {
+  requestId: string,
+  /** `LeftRun.generation` on screen. */
+  generation: number,
+};
+
 /** The owner looked at what the Lead answered to these questions. It decides nothing. */
 export type LookedAt = {
   requestId: string,
@@ -2739,7 +2743,6 @@ export type Models = {
   /** In the tool's order. Empty if nobody knows, and then `why` says so. */
   models: Array<OfferedModel>,
   why?: string,
-  /** Who left some out, if that is not all there are. The owner can write another name. */
 };
 
 /** Its fields are as in `Answer`. */
@@ -2946,7 +2949,6 @@ export type OneFolder = {
 /**
  * Why no question and no result ever reaches a Lead by itself, until the owner changes that.
  * - `plan`: the terms of its Claude plan. Only another account helps.
- * - `plugin`: a plugin starts its agent. Only another account helps.
  * - `spent`: the account's budget is used up.
  * - `no_budget`: the owner set none for the account.
  * - `account_asks`: work on the account never starts by itself, as the owner chose.
@@ -3219,7 +3221,6 @@ export type PhaseLine = {
   id: string,
   name: string,
   status: PhaseStatus,
-  /** Present while a worker is at work and Orchard cannot see it. */
   /**
    * Why its worker has not begun yet: the disk has too little room. One sentence of Orchard's,
    * with the numbers. It begins by itself, and Stop ends the wait.
@@ -4858,17 +4859,13 @@ export type Steered = {
   word: SteeredWord,
   /** The names of the products that this is about. */
   products: Array<string>,
-  /**
-   * The plugins that this is about. One of them can change the name of its product, or Orchard
-   * cannot ask for it, and that is no news.
-   */
+  /** The plugins that this is about. */
   plugins: Array<string>,
 };
 
 /**
  * - `yes`: somebody did.
  * - `unknown`: Orchard cannot tell.
- * - `not_yet`: Orchard cannot tell before the run is closed.
  */
 export type SteeredWord = "yes" | "unknown";
 

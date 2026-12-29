@@ -25,7 +25,7 @@
   { "why": "a pack that is not named after the bundle", "file": "bundle.json", "rule": true, "change": { "name": "other-tools" },
     "says": "packs/example-tools-incidents/pack.json must be named 'other-tools' or start with 'other-tools-'." },
   { "why": "a plugin that starts agents", "file": "bundle.json", "change": { "runners": ["night-shift"] },
-    "says": "runners is for plugins, and Orchard starts agents only by itself now. Leave it out." },
+    "says": "bundle.json does not fit: runners is for plugins, and Orchard starts agents only by itself now. Leave it out." },
 
   { "why": "two stages that differ only in capitals", "file": "kind", "rule": true, "change": { "stages": ["Open", "open"] } },
   { "why": "two options that differ only in capitals", "file": "kind", "rule": true, "change": { "card": [], "fields": [
