@@ -1168,8 +1168,8 @@ fn a_question_right_after_that_look_starts_no_lead_that_nobody_looked_for() {
     assert_eq!(leads(&place), Some(0));
     orchard.stop();
 
-    // They gave it to a Lead that ended while its task was dropped, and took the task up again. No other Lead
-    // may start for it, so it must not wait for one until the pause is over.
+    // They gave it to a Lead that ended before it read it, while its task was dropped, and took the task up again.
+    // No other Lead may start for it, so the owner has it at once and not only when its time is up.
     place.rows("UPDATE requests SET with_lead=1, lead_by_owner=1, owner_because=NULL");
     let orchard = Orchard::start(&place);
     the_owner_has_it(&orchard, &asks, "The Lead ended without handling it.");
