@@ -278,7 +278,7 @@ test("a test that this computer could not try takes away the word of its area, a
 test("a step that nobody placed stops the check, and so does an unknown part", () => {
   assert.throws(() => kindOf("Something new"), /Name it in scripts\/divide\.mjs/);
   for (const text of ["", "rust:0/3", "rust:4/3", "rust:1", "all", "Rust"]) assert.throws(() => readPart(text), /There is no part/);
-  assert.equal(PARTS.length, 8);
+  assert.equal(PARTS.length, 9);
 });
 
 const flow = readFileSync(new URL("../../.github/workflows/github.yml", import.meta.url), "utf8").replaceAll(/^ *#.*$/gm, "");
