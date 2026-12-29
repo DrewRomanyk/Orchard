@@ -139,7 +139,7 @@ impl Store {
         .await?;
         settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
-        artifact_links::ends_waits(&mut tx, space, task, DROPPED).await?;
+        artifact_links::ends_waits(&mut tx, space, task, None, DROPPED).await?;
         starts_no_lead(&mut tx, space, task).await?;
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
         tx.commit().await?;
