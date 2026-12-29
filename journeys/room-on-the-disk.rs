@@ -1,3 +1,4 @@
+// Guards rights, tap, data: a full disk ends no work badly, and what waited starts once and only as approved
 //! Orchard never fills the owner's disk, and never ends work badly because there is no room. The real
 //! `orchard` program with real processes. Only the disk is played: a file says how much of it is free.
 #![cfg(unix)]
@@ -763,6 +764,52 @@ fn edits_that_find_no_room_are_kept_a_little_later() {
     }
 }
 
+/// What the agent built took the last room. Nobody has to clear anything: that goes, and then its edits
+/// have room.
+#[test]
+fn a_run_that_filled_the_disk_frees_it_by_itself() {
+    let world = World::new(PLENTY);
+    let host = world.host();
+    // Nothing can be written as long as what was built is there.
+    world.place.before_git(&format!(
+        "if [ -n \"$(ls '{}'/*/built/large 2>/dev/null)\" ]; then for one in \"$@\"; do case $one in \
+         read-tree|add|hash-object|write-tree|commit-tree) echo 'fatal: write error: No space left on \
+         device' >&2; exit 128;; esac; done; fi",
+        world.data("work").display()
+    ));
+    let script = "call get_brief {}\nwrite .gitignore built/\nwrite only-here.txt Valuable.\n\
+        write built/large Compiled.\nfinish\n";
+    world.place.script("implement", script);
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    let one = || phase(&host.task(&task), BUILD).clone();
+    until("its edits are kept", || {
+        one()["run"]["setAside"]["files"] == 2
+    });
+    until("the folder goes", || world.made().is_empty());
+    assert!(all(&world.data("kept")).is_empty());
+}
+
+/// Its folder stays, because no save can hold the repository in it. What was built there does not.
+#[test]
+fn a_kept_folder_has_nothing_that_was_only_built() {
+    let world = World::new(PLENTY);
+    let host = world.host();
+    let script = "call get_brief {}\nwrite .gitignore built/\nrun git init --quiet inner\n\
+        write inner/only-here.txt Valuable.\nwrite built/large Compiled.\nfinish\n";
+    world.place.script("implement", script);
+    let task = host.add_task(&world.project(), "Quiet hours");
+    host.start_phase(&task, BUILD);
+    until("it is kept", || !all(&world.data("kept")).is_empty());
+    let kept = all(&world.data("kept")).remove(0);
+    assert!(kept.join("inner/only-here.txt").is_file());
+    assert!(!kept.join("built/large").exists());
+    let log = || host.log_text(phase(&host.task(&task), BUILD));
+    until("the log says so", || {
+        log().contains("Files that the project ignores can be missing there.")
+    });
+}
+
 /// Room would not change what a rule says no to, so the owner hears the reason and where the folder is.
 #[test]
 fn edits_that_a_rule_refuses_do_not_wait_for_room() {
@@ -1080,6 +1127,48 @@ fn a_copy_that_a_crash_left_goes_like_the_others() {
     world.start(&[("ORCHARD_LIMITS", &limits)]);
     assert_eq!(world.host().get("/api/threads"), json!([]));
     until("it goes", || all(&copies).is_empty());
+}
+
+/// The agent forgot what it had put aside. Its folder is the only place that has it, and the log says so.
+/// One that only commits leaves nothing that is not saved, so its folder goes as always.
+#[test]
+fn what_an_agent_left_in_the_git_of_its_folder_is_kept_and_said() {
+    let world = World::new(PLENTY);
+    let host = world.host();
+    let project = world.project();
+    let run = "run git -c user.name=Agent -c user.email=agent@localhost";
+    let puts_aside = format!(
+        "== run 1\ncall get_brief {{}}\nwrite only-here.txt Valuable.\n\
+         {run} stash push --include-untracked\ncrash 3\n\
+         == run 2\ncall get_brief {{}}\nwrite work.txt Saved.\n{run} add work.txt\n\
+         {run} commit --quiet -m Work\ncrash 3\n"
+    );
+    world.place.script("implement", &puts_aside);
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, BUILD);
+    host.until_status(&task, BUILD, "stopped");
+    let kept = || all(&world.data("kept"));
+    until("its folder is kept", || {
+        kept().len() == 1 && world.made().is_empty()
+    });
+    let one = || phase(&host.task(&task), BUILD).clone();
+    until("the page says where", || {
+        one()["run"]["kept"] == kept()[0].to_str().unwrap()
+    });
+    let says =
+        "No save can hold the stash of its git: edits that the agent put aside are still in there.";
+    let log = host.log_text(&one());
+    assert_eq!(log.matches(says).count(), 1, "{log}");
+    let show = ["show", "stash@{0}^3:only-here.txt"];
+    assert_eq!(git(&kept()[0], &show).trim(), "Valuable.");
+
+    host.resume(&task, BUILD);
+    until("the second one ends", || {
+        let run = one()["run"].clone();
+        run["generation"] == 2 && run["setAside"]["files"] == 1
+    });
+    until("its folder goes", || world.made().is_empty());
+    assert_eq!(kept().len(), 1);
 }
 
 /// The owner puts a file beside prepared downloads after the look that let them go. Once more it does

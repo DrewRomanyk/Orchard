@@ -1,3 +1,4 @@
+// Guards tap, data: a prompt starts one Lead, the one that it names, and once
 import type { Page } from "@playwright/test";
 import { asksFor, audit, expect, pickProject, projectChoice, takes, test, type Orchard } from "./orchard.ts";
 
@@ -45,7 +46,8 @@ test("a new task is one prompt, and after it one sees the Lead at work on it", a
   await expect(projectChoice(page)).toHaveAccessibleName("Project: Engineering pack");
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.type("Say in one line when a council is worth it");
-  // What it costs is known, so it does not stand in the way.
+  // One word says whose plan it uses, and the whole sentence does not stand in the way.
+  await expect(send(page)).toHaveAccessibleDescription(/(^| )Claude plan( |$)/);
   await expect(page.getByText(/^(Paid by|On your)/)).toHaveCount(0);
   await page.getByRole("button", { name: /^Who answers: Claude Code/ }).click();
   await expect(page.getByRole("dialog").getByText(/^Paid by: Your Claude plan/)).toBeVisible();
@@ -72,6 +74,21 @@ test("what is written stays for whichever project one picks", async ({ page, orc
   await expect(page).toHaveURL(/#\/projects\/prj-orchard\?panel=/);
   expect(sentTo(orchard, PACK)).toEqual([]);
   expect(sentTo(orchard, "/api/projects/prj-orchard/lead/messages")).toEqual([expect.objectContaining({ text: "Ring only by day", working: true })]);
+});
+
+test("Interrupt is chosen for the Lead of one project, and never for that of another one", async ({ page, orchard }) => {
+  const [one, other] = ["prj-orchard", "prj-pack"].map((id) => orchard.mock.project(id).lead!);
+  Object.assign(other!, { accountId: one!.accountId, status: "working", run: { ...one!.run! } });
+  await orchard.open("projects/prj-orchard/new");
+  await wish(page).fill("Ring only by day");
+  await page.getByRole("radio", { name: "Interrupt" }).check();
+  await pickProject(page, "Engineering pack");
+  await expect(page.getByText("You chose Interrupt for another run.")).toBeVisible();
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await page.getByRole("button", { name: "let it wait" }).click();
+  await send(page).click();
+  await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+  expect(sentTo(orchard, PACK)).toEqual([expect.not.objectContaining({ interrupt: true })]);
 });
 
 test("a project without a Lead gets one with the tap that sends, on the model that the owner chose at the field", async ({ page, orchard }) => {
@@ -204,6 +221,24 @@ test("a tap whose end nobody knows belongs to its project, also once that has no
   await expect(wish(page)).toBeEnabled();
   await expect(wish(page)).toHaveValue("Ring only by day");
   await expect(page.getByText("It is not known whether this arrived.")).toHaveCount(0);
+});
+
+test("a tap that arrived is found from another project too, also once its own has no Lead any more", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  await orchard.open("projects/prj-pack/new");
+  await wish(page).fill("Ring only by day");
+  mock.loseAnswers = mock.loseNews = true;
+  await send(page).click();
+  await expect(page.getByText("It is not known whether this arrived.")).toBeVisible();
+  delete mock.project("prj-pack").lead;
+  mock.loseAnswers = mock.loseNews = false;
+  // Loaded anew, because the page before still knew the Lead.
+  await page.goto("about:blank");
+  await orchard.open("projects/prj-orchard/new");
+  await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
+  await expect(talk(page).getByText("Ring only by day")).toHaveCount(1);
+  await orchard.open("projects/prj-pack/new");
+  await expect(wish(page)).toHaveValue("");
 });
 
 test("what costs money for each use, and what is in the way, stands in front of the button", async ({ page, orchard }) => {

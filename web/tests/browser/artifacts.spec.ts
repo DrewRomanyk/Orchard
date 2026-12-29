@@ -1,5 +1,6 @@
+// Guards tap, rights, leaves, data: an action outside needs a tap on what was shown, and no words are lost
 import type { Locator, Page } from "@playwright/test";
-import { audit, beside, doing as besideTask, expect, more, part, test } from "./orchard.ts";
+import { audit, beside, doing as besideTask, expect, more, part, presses, test } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
 
 const PULL = "tasks/t-pays?panel=artifact.t-pays.art-pull";
@@ -692,6 +693,20 @@ test("the owner can make a panel larger while there is more of it, and nothing e
   await expect.poll(high).toBe(200);
 });
 
+test("a panel that the owner makes larger while it opens gets as high as it says", async ({ page, orchard }) => {
+  orchard.mock.artifacts.files.set("orchard/flag-file", panel(""));
+  await orchard.open(FLAG);
+  const its = page.locator('iframe[title="Panel by orchard/flag-file"]');
+  const frame = (await (await its.elementHandle())!.contentFrame())!;
+  await frame.waitForFunction("typeof say === 'function'");
+  // With a key, because after a tap the height waits for a moment.
+  await page.getByRole("button", { name: "Larger" }).press("Enter");
+  await expect(page.getByRole("button", { name: "Smaller" })).toBeVisible();
+  await frame.evaluate(`say("ui/notifications/size-changed", { height: 200 }); ${READY}`);
+  await expect(its).toHaveAttribute("data-shown");
+  expect(await its.evaluate((el) => el.clientHeight)).toBe(200);
+});
+
 test("a panel that opens out of sight still gets the height that it needs", async ({ page, orchard }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 200 });
   const frame = page.locator('iframe[title="Panel by orchard/flag-file"]');
@@ -961,6 +976,39 @@ for (const height of [130, 600]) {
   });
 }
 
+for (const height of [130, 640]) {
+  test(`a tap below a panel counts, also if the panel said right before it that it wants to be ${height} px high`, async ({ page, orchard }) => {
+    orchard.mock.artifacts.files.set("orchard/flag-file", panel(""));
+    await orchard.open(FLAG);
+    const [line, its] = [page.getByText(/^All actions and permissions/), page.locator('iframe[title="Panel by orchard/flag-file"]')];
+    const frame = (await (await its.elementHandle())!.contentFrame())!;
+    await frame.waitForFunction("typeof say === 'function'");
+    // What React leaves for later waits here until the owner presses. A slow computer does the same.
+    await page.evaluate(() => {
+      const waits: (() => void)[] = [];
+      const post = MessagePort.prototype.postMessage;
+      MessagePort.prototype.postMessage = function (this: MessagePort, ...all: unknown[]) { waits.push(() => Reflect.apply(post, this, all)); };
+      Object.assign(window, {
+        heard: new Promise<number>((done) => { addEventListener("message", () => done(document.querySelector("iframe")!.clientHeight), { once: true }); }),
+        draws: () => { MessagePort.prototype.postMessage = post; waits.forEach((go) => go()); },
+      });
+    });
+    await frame.evaluate(`say("ui/notifications/size-changed", { height: ${height} }); ${READY}`);
+    const drawn = await page.evaluate(() => (window as unknown as { heard: Promise<number> }).heard);
+    await line.evaluate((el) => el.scrollIntoView({ block: "end" }));
+    const at = async () => (await line.boundingBox())!;
+    const was = await at();
+    const lift = await presses(page, { x: was.x + 20, y: was.y + was.height / 2 });
+    await page.evaluate(() => (window as unknown as { draws: () => void }).draws());
+    // Nothing on the page tells that there is nothing left to draw.
+    await page.waitForTimeout(200);
+    expect((await at()).y, "it stands still under the finger").toBe(was.y);
+    await lift();
+    await expect(doing(page, "Switch the flag").getByRole("button", { name: "Switch the flag…" })).toBeVisible();
+    expect(drawn, "it had its height as soon as the page had heard it").toBe(height);
+  });
+}
+
 for (const late of ["kinds", "artifacts/art-flag"]) {
   test(`a yes names the words on screen, also while ${late} is still the old answer`, async ({ page, orchard }) => {
     const { mock } = orchard;
@@ -1176,6 +1224,160 @@ test("what a panel suggests never takes the place of a fixed value", async ({ pa
   await ask.getByRole("button", { name: "Merge", exact: true }).click();
   await expect(ask).toBeHidden();
   expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ body: { action: "merge", input: [{ name: "base", value: "main" }] } });
+});
+
+test("a section opens also if the page moves its heading away while the owner presses it", async ({ page, orchard }) => {
+  // Browsers hold the page still for what grows out of sight above.
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 1800 });
+  await orchard.open(FLAG);
+  await expect(page.locator('iframe[title="Panel by orchard/flag-file"][data-shown]')).toBeAttached();
+  const heading = page.locator("summary", { hasText: /^All actions and permissions/ });
+  const section = page.locator("details", { has: heading });
+  const { x, y, height } = (await heading.boundingBox())!;
+  const at = { x: x + 40, y: y + height / 2 };
+
+  const lift = await presses(page, at);
+  // More lines than that would bring the panel under the finger.
+  orchard.mock.artifacts.get("art-flag").title = "A flag with a name that takes several lines";
+  orchard.mock.changed(["t-pays"], ["prj-orchard"], [], ["art-flag"]);
+  await expect.poll(async () => Math.abs((await heading.boundingBox())!.y - y), "it is no longer where it was pressed").toBeGreaterThan(height / 2);
+  await lift();
+  await expect(section).toHaveAttribute("open");
+  await expect(doing(page, "Switch the flag")).toBeVisible();
+  // That press is over, so it counts for no click that comes without one, as from a screen reader.
+  await page.evaluate(({ x, y }) => document.body.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1, clientX: x, clientY: y })), at);
+  await expect(section).toHaveAttribute("open");
+});
+
+test("a section opens also if the page pushes a panel to where the owner presses its heading", async ({ page, orchard }) => {
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 1800 });
+  await orchard.open(FLAG);
+  const panel = page.locator('iframe[title="Panel by orchard/flag-file"][data-shown]');
+  await expect(panel).toBeAttached();
+  const heading = page.locator("summary", { hasText: /^All actions and permissions/ });
+  const section = page.locator("details", { has: heading });
+  const { x, y, height } = (await heading.boundingBox())!;
+  const at = { x: x + 40, y: y + height / 2 };
+  const under = () => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, at);
+  const lift = await presses(page, at);
+  orchard.mock.artifacts.get("art-flag").title = "A flag with a name that takes several lines and even more of them, so that it is long enough also here";
+  orchard.mock.changed(["t-pays"], ["prj-orchard"], [], ["art-flag"]);
+  /** Whether the press is on it by now, whatever the browser would give a tap to. */
+  const isOn = async (one: Locator) => { const box = (await one.boundingBox())!; return at.y > box.y && at.y < box.y + box.height; };
+  await expect.poll(async () => [await isOn(panel), await isOn(heading)], "the panel lies there, and the heading no longer").toEqual([true, false]);
+  await lift();
+  await expect(section).toHaveAttribute("open");
+  // From then on the panel takes its own taps again, however a press ends.
+  expect(await under()).toBe("IFRAME");
+  for (const [how, ends] of Object.entries({
+    "without a click": () => dispatchEvent(new PointerEvent("pointerup")),
+    "as the browser takes it over": () => dispatchEvent(new PointerEvent("pointercancel")),
+    "outside of the window": () => dispatchEvent(new PointerEvent("pointermove", { buttons: 0 })),
+  })) {
+    await heading.dispatchEvent("pointerdown");
+    expect(await under(), "while it is pressed").not.toBe("IFRAME");
+    await page.evaluate(() => dispatchEvent(new PointerEvent("pointermove", { buttons: 1 })));
+    expect(await under(), "while it moves").not.toBe("IFRAME");
+    await page.evaluate(ends);
+    await expect.poll(under, how).toBe("IFRAME");
+  }
+});
+
+test("a press on the heading of a section counts once, and only while the owner can mean that heading", async ({ page, orchard }) => {
+  await orchard.open(FLAG);
+  await expect(page.locator('iframe[title="Panel by orchard/flag-file"][data-shown]')).toBeAttached();
+  const heading = page.locator("summary", { hasText: /^All actions and permissions/ });
+  const section = page.locator("details", { has: heading });
+  await heading.scrollIntoViewIfNeeded();
+  await expect(section).not.toHaveAttribute("open");
+  /** Presses there, lets that happen, and lets go once the page has handled the click. */
+  const press = async (where: Locator, meanwhile: (at: { x: number; y: number }) => Promise<unknown>, slides = 0) => {
+    const { x, y, height } = (await where.boundingBox())!;
+    const at = { x: x + Math.min(40, height / 2), y: y + height / 2 };
+    const lift = await presses(page, at);
+    await meanwhile(at);
+    if (slides) await page.mouse.move(at.x + slides, at.y);
+    await page.evaluate(() => { Object.assign(window, { heard: new Promise<void>((done) => addEventListener("click", () => setTimeout(done), { once: true })) }); });
+    await lift();
+    await page.evaluate(() => (window as unknown as { heard: Promise<void> }).heard);
+  };
+  const moves = (away: boolean | number) => section.evaluate((el, away) => { el.style.marginTop = away ? `${Number(away) > 1 ? away : 60}px` : ""; }, away);
+
+  // The browser gives the click to the heading, and only then does something move it.
+  await page.evaluate(() => document.addEventListener("click", () => { document.querySelectorAll("details").forEach((el) => { el.style.marginTop = "60px"; }); }, { once: true }));
+  await press(heading, async () => {});
+  await expect(section, "once").toHaveAttribute("open");
+  await page.evaluate(() => document.querySelectorAll("details").forEach((el) => { el.style.marginTop = ""; }));
+  await heading.click();
+  await expect(section).not.toHaveAttribute("open");
+
+  for (const over of ["a", "button", "summary", "input", "select", "textarea", "label", "menuitemradio", "option", "tab"]) {
+    await press(heading, async ({ x, y }) => {
+      await moves(true);
+      await page.evaluate(({ x, y, over }) => {
+        const role = /^(menu|option|tab)/.test(over);
+        const el = document.body.appendChild(document.createElement(role ? "div" : over));
+        if (role) el.role = over;
+        if (over === "a") el.setAttribute("href", "#/tasks/t-pays?panel=artifact.t-pays.art-flag");
+        Object.assign(el.style, { position: "fixed", zIndex: "99", left: `${x - 10}px`, top: `${y - 10}px`, width: "20px", height: "20px" });
+        el.id = "over";
+      }, { x, y, over });
+    });
+    await expect(section, `${over} takes the tap itself`).not.toHaveAttribute("open");
+    await page.evaluate(() => document.getElementById("over")!.remove());
+    await moves(false);
+  }
+
+  await press(heading, () => page.evaluate(() => {
+    const over = document.body.appendChild(document.createElement("div"));
+    Object.assign(over.style, { position: "fixed", zIndex: "99", inset: "0" });
+    over.id = "over";
+  }));
+  await expect(section, "something covers the page").not.toHaveAttribute("open");
+  await page.evaluate(() => document.getElementById("over")!.remove());
+
+  const below = await heading.evaluate((el) => innerHeight - el.getBoundingClientRect().top);
+  await press(heading, () => moves(below + 5));
+  await expect(section, "the heading is out of the window").not.toHaveAttribute("open");
+  await moves(false);
+  await press(heading, () => moves(below - 8));
+  await expect(section, "some of it can still be seen").toHaveAttribute("open");
+  await moves(false);
+  await heading.click();
+  await expect(section).not.toHaveAttribute("open");
+
+  // Upwards only its lower edge can still be seen.
+  await press(heading, () => section.evaluate((el) => {
+    const sees = (down: number) => {
+      const { x, y, width, height } = el.querySelector("summary")!.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(x + width / 2, y + height * down));
+    };
+    el.style.position = "relative";
+    for (let up = 0; up < innerHeight && sees(0.5); up++) el.style.top = `-${up}px`;
+    if (sees(0.5) || !sees(0.9)) throw new Error("only the lower part has to be in sight");
+  }));
+  await expect(section, "the same upwards").toHaveAttribute("open");
+  await section.evaluate((el) => el.removeAttribute("style"));
+  await heading.click();
+  await expect(section).not.toHaveAttribute("open");
+
+  await press(heading, () => heading.evaluate((el) => el.toggleAttribute("hidden", true)));
+  await expect(section, "the heading is gone").not.toHaveAttribute("open");
+  await heading.evaluate((el) => el.toggleAttribute("hidden", false));
+
+  await heading.evaluate((el) => { el.appendChild(document.createElement("button")).textContent = "Of its own"; });
+  await press(heading.getByRole("button", { name: "Of its own" }), () => moves(true));
+  await expect(section, "a button in the heading was pressed").not.toHaveAttribute("open");
+  await heading.evaluate((el) => el.lastElementChild!.remove());
+  await moves(false);
+
+  if (test.info().project.name !== "phone") {
+    await press(heading, () => moves(true), 12);
+    await expect(section, "whoever slides away changed their mind").not.toHaveAttribute("open");
+    await moves(false);
+  }
+  await press(heading, () => moves(true));
+  await expect(section, "and nothing of that stands in the way of the next one").toHaveAttribute("open");
 });
 
 test("a long path breaks where the owner says who may do something, and nothing is cut off", async ({ page, orchard }) => {

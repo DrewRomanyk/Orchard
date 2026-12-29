@@ -199,6 +199,8 @@ impl Orchard {
                 snapshot: &kept.text,
                 phases: &phases,
                 initiative: None,
+                optional: &[],
+                advice: &[],
             };
             (task, one.review(!new.checks.is_empty()))
         });
@@ -287,7 +289,7 @@ fn not_offered() -> Refusal {
 
 /// A pack can ask for the word only after a phase that changes files. Here somebody else did. The
 /// task keeps it like this, so that whoever reads that knows what really held.
-fn kept(own: &Pack) -> Option<brief::Kept> {
+pub(super) fn kept(own: &Pack) -> Option<brief::Kept> {
     let mut pack = own.clone();
     let one = pack.workflows.iter_mut().find(|one| one.id == WORKFLOW)?;
     for step in &mut one.steps {

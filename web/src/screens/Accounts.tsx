@@ -1,17 +1,19 @@
 import type { ReactNode } from "react";
 import * as paths from "../api/paths.ts";
-import type { Account, SetBudget, SetStarts } from "../api/types.ts";
+import type { Account, Allowing, SetBudget, SetStarts } from "../api/types.ts";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Wait } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
-import { useChange } from "../ui/use.ts";
-import { budgetWord, list } from "../ui/words.ts";
+import { useChange, useRead } from "../ui/use.ts";
+import { budgetWord, count, list } from "../ui/words.ts";
 import { AskAgain, Kept } from "./AskAgain.tsx";
 import { AtLimit } from "./AtLimit.tsx";
 import { terms } from "./facts.ts";
+import { Keeps } from "./Keeps.tsx";
 import { AllLeft } from "./Left.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelsOf } from "./Models.tsx";
+import { atOnce, newStarts, ThatStarts } from "./Pause.tsx";
 import { FullAccess, Lost, Plugins, RiskOf } from "./Plugins.tsx";
 import { TakeBack } from "./TakeBack.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
@@ -40,18 +42,37 @@ export function AccountsSection() {
   );
 }
 
-function Budget({ account, budget, children }: { account: Account; budget: SetBudget["budget"]; children: string }) {
+/** The tap lets approved work start that only waited for this. So that work stands above it. */
+function AllowIt({ account }: { account: Account }) {
+  return (
+    <Wait of={useRead(paths.read.allowing(account.id))} what="what starts then">
+      {(allowing) => (
+        <div className="grid gap-2">
+          <ThatStarts {...allowing} />
+          <Budget account={account} budget="no_limit" allowing={allowing}>Allow without a limit{atOnce(allowing) > 0 && ` and start ${count(atOnce(allowing), "agent")}`}</Budget>
+        </div>
+      )}
+    </Wait>
+  );
+}
+
+const NOTHING: Allowing = { starts: [], goesOn: [] };
+
+function Budget({ account, budget, allowing = NOTHING, children }: { account: Account; budget: SetBudget["budget"]; allowing?: Allowing; children: ReactNode }) {
   const change = useChange();
   // Whether it is ready now says nothing about what it may spend, and the owner may just have asked for that.
   const { ready: _, ...rests } = terms(account);
-  const shown = useShown(rests, {
+  const shown = useShown({ ...rests, now: allowing.starts, goesOn: allowing.goesOn }, {
+    now: newStarts.starts, goesOn: newStarts.goesOn,
     id: "the account", name: "the name", pays: "who pays",
     reach: "what it can reach", budget: "the budget",
     // None of these says anything about what it may spend. Only the owner changes how it starts.
     starts: () => undefined, risk: () => undefined, signedIn: () => undefined, runsAs: () => undefined, plugin: () => undefined,
   });
   return (
-    <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", { budget, was: was.budget }, {
+    <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", {
+      budget, was: was.budget, ...(was.now.length > 0 && { starts: was.now.map(({ phaseId, approval }) => ({ phaseId, approval })) }),
+    }, {
       say: budget === "no_limit" ? "No limit chosen" : "Automatic starts turned off", focus: `account-${was.id}`,
     })}>{children}</Act>
   );
@@ -121,12 +142,16 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
           <p className="quiet">
             You cannot set an amount yet. Until you allow it without a limit, nothing starts by itself on this account. Your own taps still work. What you approved before you turned off automatic starts does not come back.
           </p>
-          <Budget account={account} budget="no_limit">Allow without a limit</Budget>
+          <AllowIt account={account} />
         </>
       )}
       {account.budget === "no_limit" && <Budget account={account} budget="not_set">Turn off automatic starts</Budget>}
       {account.byUse !== undefined && <StartsItself key={account.starts} account={account} />}
-      <AtLimit account={account} accounts={accounts} />
+      {/* As wide as the row, so that what changes a line stands at its end. */}
+      <div className="w-full">
+        <AtLimit account={account} accounts={accounts} />
+        <Keeps account={account} />
+      </div>
       {account.confirmedAt !== undefined && <TakeBack yes={{ of: "account", id: account.id, name: account.name, at: account.confirmedAt }} />}
     </li>
   );

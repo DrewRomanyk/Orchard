@@ -1,3 +1,4 @@
+// Guards room, leaves: nothing but the proxy learns a name, and no program gets to it
 //! With a stand-in for a company's proxy on the way to the gateway.
 
 use super::*;

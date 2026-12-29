@@ -1,3 +1,4 @@
+// Guards rights, tap, data: a flag stops and holds when it has to
 //! A flag opens by the schedule that the owner approved, one step after the other, whatever happens to
 //! Orchard, its clock or the flag in between. The flag, the place and the numbers are stand-ins, and
 //! the test says what time it is.
@@ -22,10 +23,10 @@ use orchard_core::{
     rollout::{Ask, Crossed, Hold, Next, Why},
 };
 use orchard_store::{
-    About, ActionEnd, ActionState, ActionWords, Allowed, Approve, AtPlace, ByRule, Dropping,
-    FlagMove, Kept, Looked, MayMove, NewLink, NewPhase, NewTask, NotNow, OfKind, Refusal,
+    About, ActionEnd, ActionState, ActionWords, Aim, Allowed, Approve, AtPlace, ByRule, Completing,
+    Dropping, FlagMove, Kept, Looked, MayMove, NewLink, NewPhase, NewTask, NotNow, OfKind, Refusal,
     RolloutEnd, RolloutTap, RolloutView, Running, Seen, SeenArchiving, TakingUp, Tapped, ToActFor,
-    Way,
+    Told, Way,
 };
 use outside::link;
 use sqlx::Result;
@@ -219,6 +220,7 @@ impl Menu {
             outdates: &[],
             left_out: None,
             starts: None,
+            optional: &[],
             rollouts: if moves { &rights } else { &[] },
         };
         let approved = self.desk.store.approve(tap(), &self.task, shown).await?;
@@ -341,6 +343,25 @@ impl Menu {
         self.keep(&self.flag, &flags(), Seen::Reading(&look)).await
     }
 
+    /// As the Host looks before a tap that would end the right. Says whether that is news.
+    async fn sees_who_has(&self) -> Result<bool> {
+        let look = self.look_at_flag().await?;
+        let look = self.outside.share.map(|_| look);
+        let (id, share) = (self.last_right().await?, by_share());
+        let (with, shows) = (Values::new(), BTreeMap::new());
+        let way = Way {
+            share: &share,
+            with: &with,
+            shows: &shows,
+        };
+        self.desk.store.saw_flag("home", &id, look, Some(way)).await
+    }
+
+    async fn last_right(&self) -> Result<String> {
+        let id = "SELECT id FROM rollouts ORDER BY rowid DESC LIMIT 1";
+        sqlx::query_scalar(id).fetch_one(&self.desk.raw).await
+    }
+
     async fn look_at_place(&self) -> Result<i64> {
         let answer = Contained {
             is: self.runs,
@@ -387,7 +408,7 @@ impl Menu {
 
     async fn decide_after(&self, turn: i64, flag: i64, place: AtPlace) -> Result<FlagMove> {
         let one = self.view().await?;
-        let moved = self.decide_with(turn, flag, place, one.may_be_open()).await;
+        let moved = self.decide_with(turn, flag, place, one.may_be_open).await;
         match moved? {
             FlagMove::LookAtNumbers => self.decide_with(turn, flag, place, true).await,
             moved => Ok(moved),
@@ -588,6 +609,8 @@ async fn new_task(desk: &Desk, design: &str) -> Result<String> {
         skills: &[],
     };
     let task = NewTask {
+        optional: &[],
+        advice: &[],
         project: &desk.project,
         title: "A new menu",
         outcome: "",
@@ -783,7 +806,7 @@ async fn a_limit_that_was_crossed_before_the_first_look_turns_it_off() -> Result
         menu.write(&moved);
         menu.ends(&moved, ended).await?;
         let one = menu.view().await?;
-        assert_eq!((one.at.share, one.may_be_open()), (0.0, true));
+        assert_eq!((one.at.share, one.may_be_open), (0.0, true));
         menu.look_at_flag().await?;
         menu.worst = 0.3;
         menu.now += HOUR;
@@ -834,6 +857,7 @@ async fn a_first_step_that_nobody_saw_yet_counts_as_open() -> Result<()> {
         outdates: &[],
         left_out: None,
         starts: None,
+        optional: &[],
         rollouts: &[],
     };
     let approved = store.approve(tap(), &menu.task, shown).await?;
@@ -856,12 +880,12 @@ async fn a_flag_that_somebody_opened_by_hand_is_watched() -> Result<()> {
     menu.outside.share = Some(20.0);
     menu.outside.version += 1;
     let one = menu.view().await?;
-    assert!(!one.may_be_open());
+    assert!(!one.may_be_open);
     let look = menu.look_at_flag().await?;
     let moved = menu.decide_with(one.turn, look, AtPlace::NotYet, false);
     assert_eq!(moved.await?, FlagMove::LookAtNumbers);
     assert_eq!(menu.tick().await?, Next::Asks(Ask::MovedByHand(20.0)));
-    assert!(menu.view().await?.may_be_open());
+    assert!(menu.view().await?.may_be_open);
     menu.worst = 0.3;
     assert_eq!(menu.later(HOUR).await?, Next::Asks(Ask::Again(10.0)));
     assert_eq!(menu.wrote, [0.0]);
@@ -967,6 +991,7 @@ async fn a_yes_counts_only_for_the_question_that_was_shown() -> Result<()> {
         outdates: &[],
         left_out: None,
         starts: None,
+        optional: &[],
         rollouts: &[right],
     };
     done(menu.desk.store.approve(tap(), &menu.task, shown).await?);
@@ -1656,6 +1681,100 @@ async fn off_that_runs_while_the_owner_has_the_flag_is_no_step() -> Result<()> {
     Ok(())
 }
 
+/// "Off" fails in the moment between the page that the Host compared and the approval.
+#[tokio::test]
+async fn an_approval_counts_only_while_the_last_move_stands_as_it_was_on_screen() -> Result<()> {
+    for ends in [ActionState::Refused, ActionState::Unsure, ActionState::Did] {
+        let mut menu = Menu::at_ten().await?;
+        done(menu.taps(RolloutTap::Off).await?);
+        menu.now += HOUR;
+        let off = menu.begins().await?;
+        done(menu.leaves().await?);
+        let store = &menu.desk.store;
+        let other = design(&block(OTHER_STEPS));
+        done(store.revise(tap(), &menu.task, &other, 1).await?);
+        let runs = menu.before().await?;
+        menu.ends(&off, ends).await?;
+        let approved = menu.approve_from(runs.as_deref(), (2, 2, 1), true).await?;
+        assert_eq!(approved, Tapped::Refused(Refusal::Outdated), "{ends:?}");
+        assert_eq!(menu.view().await?.ended.unwrap().0, RolloutEnd::Left);
+    }
+    Ok(())
+}
+
+/// Orchard gave it to nobody yet, and somebody else did. Whatever would end its right asks the owner
+/// first, or an open flag would be left without anybody who watches it.
+#[tokio::test]
+async fn nothing_ends_the_right_for_a_flag_that_somebody_else_opened() -> Result<()> {
+    // It has 30%, or nobody can read it any more.
+    for share in [Some(30.0), None] {
+        let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+        done(menu.approve(1, 1, 0, true).await?);
+        menu.tick().await?;
+        let (store, project) = (&menu.desk.store, menu.desk.project.clone());
+        let aim = Aim {
+            name: "Lunch",
+            goal: "There is lunch",
+            reached_when: "Somebody eats it",
+            wanted_by: None,
+        };
+        let initiative = done(store.create_initiative(tap(), &project, aim).await?);
+        let moved = store.move_task(tap(), &menu.task, None, Some(&initiative));
+        done(moved.await?);
+        let other = design(&block(OTHER_STEPS));
+        done(store.revise(tap(), &menu.task, &other, 1).await?);
+        menu.outside.share = share;
+        menu.outside.version += 1;
+        menu.later(HOUR).await?;
+        let one = menu.view().await?;
+        assert_eq!((one.at.share, one.seen), (0.0, share));
+
+        let open = || Refusal::FlagIsOpen("menu".into());
+        menu.outside.share = Some(30.0);
+        let approved = menu.approve(2, 2, 1, false).await?;
+        assert_eq!(approved, Tapped::Refused(open()), "{share:?}");
+        let store = &menu.desk.store;
+        let shown = Dropping {
+            publication: 1,
+            ..Default::default()
+        };
+        let dropped = store.drop_task(tap(), &menu.task, shown).await?;
+        assert!(matches!(dropped, Tapped::Refused(why) if why == open()));
+        let shown = store.archiving("home", &project).await?;
+        let seen = SeenArchiving {
+            newest: shown.newest,
+            stops: &[],
+            open_tasks: shown.open_tasks,
+            pull_requests: &[],
+            waited_for_by: &[],
+        };
+        let archived = store.archive_project(tap(), &project, seen).await?;
+        assert!(matches!(archived, Tapped::Refused(why) if why == open()));
+        let shown = store.initiative("home", &initiative).await?.unwrap();
+        let all = shown.warning.unwrap();
+        let states = |told: &BTreeMap<String, Told>| -> BTreeMap<String, String> {
+            let told = told.iter();
+            told.map(|(task, told)| (task.clone(), told.state.clone()))
+                .collect()
+        };
+        let complete = Completing {
+            version: shown.version,
+            results: &all.results,
+            open: &states(&all.open),
+            unchecked: &states(&all.unchecked),
+            waited_for_by: &all.waited_for_by,
+        };
+        let completed = store.complete(tap(), &initiative, complete).await?;
+        assert!(matches!(completed, Tapped::Refused(why) if why == open()));
+        assert!(menu.view().await?.ended.is_none(), "{share:?}");
+
+        // One tap is enough, and then the owner has it.
+        done(menu.leaves().await?);
+        done(menu.approve(2, 2, 1, false).await?);
+    }
+    Ok(())
+}
+
 /// Nobody had the flag when its right ended, and somebody opens it by hand much later.
 #[tokio::test]
 async fn numbers_from_before_somebody_had_the_flag_do_not_count() -> Result<()> {
@@ -1695,7 +1814,7 @@ async fn a_step_that_runs_while_another_design_is_approved_is_not_taken_for_undo
         let store = &menu.desk.store;
         assert!(store.may_still_move("home", id, menu.now).await?);
         menu.approves_other_steps().await?;
-        assert!(menu.view().await?.may_be_open());
+        assert!(menu.view().await?.may_be_open);
         assert_eq!(menu.tick().await?, Next::Stands(Why::Moving));
         assert_eq!(menu.started().await?, 2, "nothing begins beside it");
 
@@ -1854,6 +1973,7 @@ async fn a_design_that_leaves_something_out_is_not_approved() -> Result<()> {
         outdates: &[],
         left_out: None,
         starts: None,
+        optional: &[],
         rollouts: &rights,
     };
     let no = menu.desk.store.approve(tap(), &menu.task, shown).await?;
@@ -1898,6 +2018,7 @@ async fn a_design_that_leaves_something_out_is_not_approved() -> Result<()> {
         outdates: &[],
         left_out: None,
         starts: None,
+        optional: &[],
         rollouts: &rights,
     };
     let no = store.approve(tap(), &other, shown).await?;
@@ -2098,5 +2219,152 @@ async fn older_data_moves_nothing_until_the_owner_says_so() -> Result<()> {
     menu.look_at_place().await?;
     menu.tick().await?;
     assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+/// Before a right ends, the Host looks once more and keeps who has the flag. That moves nothing.
+#[tokio::test]
+async fn a_look_before_the_end_of_a_right_counts_and_moves_nothing() -> Result<()> {
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.tick().await?;
+    // From here on its first step is due.
+    menu.merge().await?;
+    menu.now += DAY;
+    let before = menu.view().await?;
+    assert!(!before.may_be_open);
+    assert!(!menu.sees_who_has().await?, "nothing is new");
+    menu.by_hand(30.0);
+    assert!(menu.sees_who_has().await?);
+    let one = menu.view().await?;
+    assert_eq!((one.seen, one.may_be_open), (Some(30.0), true));
+    assert_eq!(
+        (one.at, one.stands, one.moves),
+        (before.at, before.stands, before.moves)
+    );
+    assert_ne!(one.shown, before.shown, "an old page shows somebody else");
+    let store = &menu.desk.store;
+    let shown = || Dropping {
+        publication: 1,
+        ..Default::default()
+    };
+    let dropped = store.drop_task(tap(), &menu.task, shown()).await?;
+    assert!(matches!(dropped, Tapped::Refused(Refusal::FlagIsOpen(_))));
+
+    // Nobody can look, so somebody can have it. And once it is seen off, the task ends.
+    menu.outside.share = None;
+    menu.sees_who_has().await?;
+    let one = menu.view().await?;
+    assert_eq!((one.seen, one.may_be_open), (None, true));
+    let store = &menu.desk.store;
+    let dropped = store.drop_task(tap(), &menu.task, shown()).await?;
+    assert!(matches!(dropped, Tapped::Refused(Refusal::FlagIsOpen(_))));
+    menu.by_hand(0.0);
+    menu.sees_who_has().await?;
+    done(
+        menu.desk
+            .store
+            .drop_task(tap(), &menu.task, shown())
+            .await?,
+    );
+    menu.by_hand(30.0);
+    assert!(!menu.sees_who_has().await?, "its right is over");
+    Ok(())
+}
+
+/// Orchard asked about the 30%, and then its kind cannot be used any more.
+#[tokio::test]
+async fn a_flag_that_somebody_opened_stays_open_when_its_kind_is_gone() -> Result<()> {
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.tick().await?;
+    menu.by_hand(30.0);
+    let asks = Next::Asks(Ask::MovedByHand(30.0));
+    assert_eq!(menu.later(HOUR).await?, asks);
+    (menu.is_usable, menu.digest) = (false, "");
+    let held = Next::Stands(Why::Hold(Hold::KindChanged));
+    assert_eq!(menu.later(HOUR).await?, held);
+    assert!(menu.view().await?.may_be_open);
+    // The owner's "off" is not forgotten, although nothing can do it now.
+    done(menu.taps(RolloutTap::Off).await?);
+    let asks = Next::Asks(Ask::CannotTurnOff(None));
+    assert_eq!(menu.later(HOUR).await?, asks);
+    Ok(())
+}
+
+/// Something else holds the flag already, and then nobody can turn it off any more. That comes first.
+#[tokio::test]
+async fn no_other_reason_hides_that_nobody_watches_an_open_flag() -> Result<()> {
+    for holds in ["owner", "project", "design", "archive"] {
+        let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+        done(menu.approve(1, 1, 0, true).await?);
+        menu.tick().await?;
+        let (store, project) = (&menu.desk.store, &menu.desk.project);
+        match holds {
+            "owner" => done(menu.taps(RolloutTap::Pause).await?),
+            "project" => {
+                let paused = store.pause(tap(), project, 0, Running::MayFinish);
+                done(paused.await?);
+            }
+            "design" => {
+                let other = design(&block("20% for 24 hours, 100% for 1 day"));
+                done(store.revise(tap(), &menu.task, &other, 1).await?);
+            }
+            _ => {
+                let shown = store.archiving("home", project).await?;
+                let seen = SeenArchiving {
+                    newest: shown.newest,
+                    stops: &[],
+                    open_tasks: shown.open_tasks,
+                    pull_requests: &[],
+                    waited_for_by: &[],
+                };
+                done(store.archive_project(tap(), project, seen).await?);
+            }
+        }
+        let held = menu.later(HOUR).await?;
+        assert!(
+            matches!(held, Next::Stands(Why::Hold(_))),
+            "{holds}: {held:?}"
+        );
+        menu.by_hand(30.0);
+        menu.later(HOUR).await?;
+        (menu.is_usable, menu.digest) = (false, "");
+        let gone = Next::Stands(Why::Hold(Hold::KindChanged));
+        assert_eq!(menu.later(60_000).await?, gone, "{holds}");
+        assert!(menu.view().await?.may_be_open, "{holds}");
+    }
+    Ok(())
+}
+
+/// It was off when its project was archived, and is open when the project is deleted.
+#[tokio::test]
+async fn a_project_with_an_open_flag_is_not_deleted() -> Result<()> {
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.tick().await?;
+    let (store, project) = (&menu.desk.store, menu.desk.project.clone());
+    let shown = store.archiving("home", &project).await?;
+    let seen = SeenArchiving {
+        newest: shown.newest,
+        stops: &[],
+        open_tasks: shown.open_tasks,
+        pull_requests: &[],
+        waited_for_by: &[],
+    };
+    done(store.archive_project(tap(), &project, seen).await?);
+    for (share, may) in [(30.0, false), (0.0, true)] {
+        menu.by_hand(share);
+        menu.sees_who_has().await?;
+        let store = &menu.desk.store;
+        let one = store.archived_projects("home").await?.remove(0);
+        let deleted = store
+            .delete_project(tap(), &one.id, one.pause, &one.name, one.only_here, &[])
+            .await?;
+        match may {
+            true => done(deleted),
+            false => assert!(matches!(deleted, Tapped::Refused(Refusal::FlagIsOpen(_)))),
+        }
+    }
     Ok(())
 }

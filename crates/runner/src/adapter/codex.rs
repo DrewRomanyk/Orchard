@@ -566,6 +566,10 @@ impl Reader for CodexReader {
         !self.may_have_asked
     }
 
+    fn limit(&self) -> Option<Ending> {
+        self.trouble.limit()
+    }
+
     fn end(&mut self, exit: Exit) -> Ending {
         self.trouble.end(self.ending.take(), exit)
     }

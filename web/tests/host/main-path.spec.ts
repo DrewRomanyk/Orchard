@@ -1,3 +1,4 @@
+// Guards tap: from an empty Orchard to an accepted branch
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,7 +27,7 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   const project = /projects\/([^/?]+)/.exec(page.url())![1]!;
   // Where a new agent begins is what Orchard's own workflows say.
   await page.goto(`${orchard.url}#/packs?open=engineering/fix-a-bug`);
-  await expect(page.getByRole("list", { name: "Phases of Fix a bug" }).getByRole("list", { name: "Steps of Build" }).getByRole("listitem")).toHaveText([/^Reproduce New agent/, /^Fix(?! New agent)/, /^Verify New agent/]);
+  await expect(page.getByRole("list", { name: "Phases of Fix a bug" }).getByRole("list", { name: "Steps of Build" }).getByRole("listitem")).toHaveText([/^ReproduceNew agent/, /^FixSame agent/, /^VerifyNew agent/]);
   // How a Lead comes to a task is in ask.spec.ts. Here nobody but the owner answers.
   await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Build a change" });
   // One yes for the design and for its phases. It waits for what is in the way, and nobody taps again.
@@ -38,7 +39,9 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   const task = new URL(page.url().replace("#/", "")).pathname;
   await page.goto(`${orchard.url}#/accounts`);
   const standIn = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Stand-in", exact: true }) });
-  await standIn.getByRole("button", { name: "Allow without a limit" }).click();
+  await expect(standIn).toContainText("One agent starts as soon as you tap, because you approved that before:");
+  await expect(standIn).toContainText("Implement of Quiet hours, on Stand-in");
+  await standIn.getByRole("button", { name: "Allow without a limit and start 1 agent" }).click();
   await page.goto(`${orchard.url}#${task}`);
 
   const card = page.getByRole("article", { name: "Which clock counts?" });
@@ -74,8 +77,8 @@ test("from an empty Orchard to an accepted branch", async ({ page, orchard }) =>
   // What the task is for is part of what the owner agreed to.
   await page.goto(`${orchard.url}#${task}?show=design`);
   const design = page.getByRole("main");
-  await design.getByRole("button", { name: "Edit the design" }).click();
-  const words = design.getByRole("textbox", { name: "Design" });
+  await design.getByRole("button", { name: "Edit the brief" }).click();
+  const words = design.getByRole("textbox", { name: "Brief" });
   await words.fill((await words.inputValue()).replace("## Outcome\n", "## Outcome\n\nIn the morning it rings again.\n"));
   await design.getByRole("button", { name: "Save as a new revision" }).click();
   await expect(design).toContainText("A protected section changed: Outcome.");

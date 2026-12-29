@@ -49,6 +49,8 @@ export const read = {
   /** What an account's tool offers. The Host may ask the tool for it, so read it only where it is shown. */
   models: (id: T.Id) => `${account(id)}/models` as Read<T.Models>,
   left: (id: T.Id) => `${account(id)}/left` as Read<T.WhatIsLeft>,
+  /** What allowing it without a limit would let start now. */
+  allowing: (id: T.Id) => `${account(id)}/budget` as Read<T.Allowing>,
   plugins: "/api/plugins" as Read<T.Plugins>,
   /** Who works on an account of a plugin, or on any of its accounts. They end if the owner takes back their yes. */
   atWork: (of: "plugin" | "account", id: T.Id) => `${of === "plugin" ? plugin(id) : account(id)}/at-work` as Read<T.RunsNow[]>,
@@ -61,6 +63,8 @@ export const read = {
   packs: "/api/packs" as Read<T.Pack[]>,
   skill: (pack: string, name: string) => `/api/packs/${segment(pack)}/skills/${segment(name)}` as Read<T.SkillText>,
   bundles: "/api/bundles" as Read<T.Bundles>,
+  /** One that no open task uses is not among them. */
+  workflowUses: "/api/workflow-uses" as Read<T.WorkflowUse[]>,
   tasks: (id: T.Id) => `${project(id)}/tasks` as Read<T.TaskSummary[]>,
   allTasks: "/api/tasks" as Read<T.TaskSummary[]>,
   task: (id: T.Id) => task(id) as Read<T.Task>,

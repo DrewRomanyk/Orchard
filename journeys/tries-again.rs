@@ -1,3 +1,4 @@
+// Guards rights, tap, data: how often a run may start again by itself
 //! What fails goes back. The owner says once how often Orchard may try again. A check that failed, or an
 //! agent that ended without a result, then starts the next run by itself, and each try stays to be read.
 //! Everything else that ends a run, and everything that ends the yes, starts nothing. What a crash beside
@@ -253,10 +254,8 @@ fn a_failed_check_goes_back_until_it_passes() {
 #[test]
 fn the_next_agent_reads_what_failed_and_that_no_person_said_it() {
     let (world, orchard) = world();
-    runs(
-        &world.place,
-        &[hands_in("one"), "call get_brief {}\nhang\n".into()],
-    );
+    // The test asks for the brief itself, and only who asks first gets what is new.
+    runs(&world.place, &[hands_in("one"), "hang\n".into()]);
     let task = begun(&orchard, &world, 2);
     let task = orchard.until(&task, "Implement", |phase| {
         phase["run"]["generation"] == 2 && phase["status"] == "working"
