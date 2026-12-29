@@ -307,7 +307,10 @@ impl Actor<'_> {
                 let said: Value = serde_json::from_str(&line)?;
                 let id = said["id"].as_str().ok_or("words without an ID")?;
                 if word == "hear" {
-                    tell("said", &format!("I hear: {}", said["text"].as_str().unwrap_or("")))?;
+                    tell(
+                        "said",
+                        &format!("I hear: {}", said["text"].as_str().unwrap_or("")),
+                    )?;
                     tell("heard", id)?;
                 } else {
                     let mut event = event("refused", id);

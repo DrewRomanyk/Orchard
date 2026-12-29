@@ -81,7 +81,9 @@ impl Live {
     fn is_deaf(&self, worker: &Worker) -> Option<String> {
         let live = lock(&self.0);
         let Some(one) = live.get(&key(worker)) else {
-            return Some("Orchard does not look after this agent any more. It is about to end.".into());
+            return Some(
+                "Orchard does not look after this agent any more. It is about to end.".into(),
+            );
         };
         match &one.told.ear {
             Ear::Closed(why) => Some(why.clone()),
@@ -183,7 +185,8 @@ impl Orchard {
     /// After the words were kept, and only then.
     pub(super) fn tell_agent(&self, tap: Tap<'_>, phase: &str, generation: i64) {
         fault::point("words kept");
-        self.live.tell(&at_work(phase, generation), tap.request, now());
+        self.live
+            .tell(&at_work(phase, generation), tap.request, now());
     }
 }
 

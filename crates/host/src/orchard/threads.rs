@@ -53,9 +53,7 @@ impl Orchard {
     pub(super) async fn all_threads(&self) -> Reply<Vec<Thread>> {
         let threads = self.store.threads(SPACE).await?;
         let now = now();
-        Ok((threads.iter())
-            .map(|view| self.shown(view, now))
-            .collect())
+        Ok((threads.iter()).map(|view| self.shown(view, now)).collect())
     }
 
     pub(super) async fn thread_view(&self, thread: &str) -> Reply<ThreadView> {
