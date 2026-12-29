@@ -6,8 +6,6 @@
 mod github;
 mod program;
 
-use std::path::PathBuf;
-
 use github::*;
 use program::*;
 use serde_json::{Value, json};
@@ -246,11 +244,6 @@ fn one_tap_reviews_exactly_what_was_shown() {
     let aside = &done["run"]["setAside"];
     assert_eq!(aside["files"], 1, "{done:#}");
     assert_eq!(changed(text(&aside["ref"])), ["ring.txt"]);
-
-    let (again, mut body) = resume(&task, "Review");
-    orchard.choose(&mut body, &through);
-    let (_, why) = orchard.refused(&again, &body);
-    assert!(why.contains("outside of Orchard's sandbox"), "{why}");
 
     // Their program never starts here, and its checks stay what the owner chose.
     let how = json!({ "command": ["true"], "opens": "/" });

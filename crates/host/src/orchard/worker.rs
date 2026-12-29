@@ -905,7 +905,6 @@ impl WorkerDesk for Orchard {
         list: ProposeTasks,
     ) -> Reply<ListProposed> {
         let lead = holder(worker);
-        let _call = self.live.arrives(&lead).ok_or_else(over)?;
         // The list keeps the call itself, so there is nothing to begin.
         let (own, packs) = self.all_packs().await?;
         let workflows = lists::workflows(&list, &own, &packs);
@@ -938,7 +937,6 @@ impl WorkerDesk for Orchard {
 
     async fn save_progress(&self, worker: &Worker, call: &str, save: SaveProgress) -> Reply<Saved> {
         let worker = holder(worker);
-        let _call = self.live.arrives(&worker).ok_or_else(over)?;
         if let Some(made) = self.made(&worker, call).await? {
             return saved(&made);
         }
@@ -968,7 +966,6 @@ impl WorkerDesk for Orchard {
         feedback: SubmitFeedback,
     ) -> Reply<FeedbackKept> {
         let worker = holder(worker);
-        let _call = self.live.arrives(&worker).ok_or_else(over)?;
         let begun = self.begin_call(&worker, call, Tool::SubmitFeedback, vec![]);
         if let Some(made) = begun.await? {
             return kept(&made);
@@ -989,7 +986,6 @@ impl WorkerDesk for Orchard {
 
     async fn request_help(&self, worker: &Worker, call: &str, help: RequestHelp) -> Reply<Asked> {
         let worker = holder(worker);
-        let _call = self.live.arrives(&worker).ok_or_else(over)?;
         if let Some(made) = self.made(&worker, call).await? {
             return asked(&made);
         }
@@ -1031,7 +1027,6 @@ impl WorkerDesk for Orchard {
         evidence: AttachEvidence,
     ) -> Reply<Attached> {
         let worker = holder(worker);
-        let _call = self.live.arrives(&worker).ok_or_else(over)?;
         let begun = self.begin_call(&worker, call, Tool::AttachEvidence, vec![]);
         if let Some(made) = begun.await? {
             return attached(&made);
@@ -1055,7 +1050,6 @@ impl WorkerDesk for Orchard {
         finish: FinishPhase,
     ) -> Reply<Proposed> {
         let worker = holder(worker);
-        let _call = self.live.arrives(&worker).ok_or_else(over)?;
         if let Some(made) = self.made(&worker, call).await? {
             return proposed(&made);
         }
@@ -1122,7 +1116,6 @@ impl WorkerDesk for Orchard {
         answer: AnswerQuestion,
     ) -> Reply<Settled> {
         let worker = holder(worker);
-        let _call = self.live.arrives(&worker).ok_or_else(over)?;
         self.has_read(&worker, Tool::TakeMessages)?;
         let begun = self.begin_call(&worker, call, Tool::AnswerQuestion, vec![]);
         if let Some(made) = begun.await? {
@@ -1166,7 +1159,6 @@ impl WorkerDesk for Orchard {
 
     async fn pass_up(&self, worker: &Worker, call: &str, pass: PassUp) -> Reply<Settled> {
         let worker = holder(worker);
-        let _call = self.live.arrives(&worker).ok_or_else(over)?;
         self.has_read(&worker, Tool::TakeMessages)?;
         let begun = self.begin_call(&worker, call, Tool::PassUp, vec![]);
         if let Some(made) = begun.await? {
@@ -1239,7 +1231,6 @@ impl WorkerDesk for Orchard {
 
     async fn read_result(&self, worker: &Worker, read: ReadResult) -> Reply<ResultPart> {
         let worker = holder(worker);
-        let _call = self.live.arrives(&worker).ok_or_else(over)?;
         let Some((pieces, of)) = self.live.read(&worker, &read.result_id, read.part) else {
             return Err(refuse(Problem::NotFound, NO_SUCH_RESULT));
         };
@@ -1266,7 +1257,6 @@ impl WorkerDesk for Orchard {
     ) -> Reply<ResultAnswered> {
         // The store keeps who answered what, and the same answer again gives the same.
         let worker = holder(worker);
-        let _call = self.live.arrives(&worker).ok_or_else(over)?;
         let policy = self.tools.policy(&self.account_of(&worker).await?);
         let (id, reason) = (&answer.result_id, &answer.reason);
         let repair = answer.repair.as_deref().unwrap_or_default();
@@ -1365,7 +1355,6 @@ impl WorkerDesk for Orchard {
 
     async fn finish(&self, worker: &Worker, call: &str, finish: Finish) -> Reply<Saved> {
         let worker = holder(worker);
-        let _call = self.live.arrives(&worker).ok_or_else(over)?;
         if let Some(made) = self.made(&worker, call).await? {
             return saved(&made);
         }

@@ -3654,11 +3654,6 @@ fn the_host_looks_at_the_tap_on_a_list_before_it_makes_anything() {
     });
     fs::write(place.path("packs/a-pack/pack.json"), about.to_string()).unwrap();
     let orchard = Orchard::start(&place);
-    let mut taps = Taps {
-        orchard: &orchard,
-        left: taps::table(),
-        sent: vec![],
-    };
     let project = orchard.add_project_with(&place, &json!([]));
     orchard.add_lead(&project);
     let alarms = orchard.add_task(&project, "Alarms");

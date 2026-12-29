@@ -22,7 +22,6 @@ use orchard_host::{
     types::Refusal,
 };
 use orchard_packs::{Misfit, check_kind_of_artifact};
-use orchard_runner::OnlyGateway;
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 
 /// The files that `orchard serve` may have open, if the system allows that. The usual limit is often

@@ -238,7 +238,6 @@ pub struct Live(Mutex<HashMap<Key, Watched>>);
 struct Watched {
     /// The way to end it.
     tell: watch::Sender<Option<Why>>,
-    calls: watch::Sender<Calls>,
     /// Its agent asked which tools Orchard has.
     knows_tools: bool,
     /// Its agent called one of them, whatever came of it.
@@ -282,26 +281,6 @@ pub enum Answer {
     NotHere,
 }
 
-/// What its agent asks Orchard to do.
-#[derive(Clone, Copy, Default)]
-struct Calls {
-    /// So many have arrived and are not answered yet.
-    open: usize,
-    /// The agent has ended, so there will be no other one.
-    are_last: bool,
-}
-
-/// One call that arrived. Dropping it says that it was answered.
-pub struct Underway(Option<watch::Sender<Calls>>);
-
-impl Drop for Underway {
-    fn drop(&mut self) {
-        if let Some(calls) = &self.0 {
-            calls.send_modify(|calls| calls.open -= 1);
-        }
-    }
-}
-
 pub fn key(worker: &Worker) -> Key {
     (worker.phase.clone(), worker.generation)
 }
@@ -309,10 +288,8 @@ pub fn key(worker: &Worker) -> Key {
 impl Live {
     pub fn add(&self, worker: &Worker) -> watch::Receiver<Option<Why>> {
         let (tell, told) = watch::channel(None);
-        let calls = watch::Sender::default();
         let run = Watched {
             tell,
-            calls,
             knows_tools: false,
             called: false,
             last_sign: None,
@@ -329,29 +306,6 @@ impl Live {
         };
         lock(&self.0).insert(key(worker), run);
         told
-    }
-
-    /// Something that its agent hands in. `None` if the run takes no more, because its agent ended.
-    pub fn arrives(&self, worker: &Worker) -> Option<Underway> {
-        let live = lock(&self.0);
-        let Some(run) = live.get(&key(worker)) else {
-            // Then the store decides.
-            return Some(Underway(None));
-        };
-        let taken = run.calls.send_if_modified(|calls| {
-            calls.open += usize::from(!calls.are_last);
-            !calls.are_last
-        });
-        taken.then(|| Underway(Some(run.calls.clone())))
-    }
-
-    /// Takes no new call of this run and waits for the ones that arrived.
-    pub async fn last_calls(&self, worker: &Worker) {
-        let calls = lock(&self.0).get(&key(worker)).map(|run| run.calls.clone());
-        if let Some(calls) = calls {
-            calls.send_modify(|calls| calls.are_last = true);
-            let _ = calls.subscribe().wait_for(|calls| calls.open == 0).await;
-        }
     }
 
     /// Whether the pages should hear of this sign. A line in the log tells them anyway.

@@ -245,7 +245,6 @@ impl Orchard {
         wanted: CreateArtifact,
     ) -> Reply<CreateAnswer> {
         let worker = holder(worker);
-        let _call = self.live.arrives(&worker).ok_or_else(over)?;
         let task = self.task_for(&worker, wanted.task).await?;
         let view = self.task_view(&task).await?;
         if view.review.is_some() {

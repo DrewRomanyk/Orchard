@@ -113,10 +113,6 @@ impl Places {
         self.private().join("readers")
     }
 
-    pub fn plugin(&self, id: &str) -> PathBuf {
-        self.private().join("plugins").join(id)
-    }
-
     /// That this run waits for room on the disk, and nothing of it was made.
     pub fn waits(&self, worker: &Worker) -> PathBuf {
         self.private().join("waits").join(run_name(worker))
