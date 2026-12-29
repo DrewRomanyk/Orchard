@@ -649,7 +649,7 @@ impl Orchard {
             .env_clear()
             // Linux usually has no `TMPDIR`, and an empty one names no folder.
             .envs(
-                ["HOME", "TMPDIR"]
+                ["HOME", "TMPDIR", "XBREAK"]
                     .iter()
                     .filter_map(|name| Some((name, env::var_os(name)?))),
             )
