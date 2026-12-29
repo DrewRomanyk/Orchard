@@ -476,6 +476,9 @@ sent! {
         thread_id: Id,
         /// Of the task, or the first line of the thread.
         title: String,
+        /// Only in `Pausing`, and true: it waits for room on the disk and did not begin, so the pause
+        /// ends it.
+        waits: bool,
     }
 
     struct StartsThen {

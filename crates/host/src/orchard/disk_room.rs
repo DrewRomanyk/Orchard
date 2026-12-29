@@ -15,7 +15,7 @@ use orchard_core::{
     room::{self, Disk, Kept, Lack},
 };
 use orchard_runner::{Chosen, SAVES_LEAVE, Size, halves, move_away, sweep_copy};
-use orchard_store::{Ending, LogKind, ProjectCheck, Reason, Worker};
+use orchard_store::{Begins, Ending, LogKind, ProjectCheck, Reason, Worker};
 use serde::{Deserialize, Serialize};
 use tokio::{
     sync::watch,
@@ -173,14 +173,15 @@ impl Orchard {
         Ok(self.as_a_folder(copy).await)
     }
 
-    /// The door that every run passes before anything of it is made. `taken` is there if somebody
-    /// looked for it already.
+    /// The door that every run passes before anything of it is made. `again` if it passed already, but
+    /// the disk filled up before anything of it ran.
     pub(super) async fn wait_for_room(
         &self,
         worker: &Worker,
         account: &str,
         who: Option<&String>,
         told: &mut watch::Receiver<Option<Why>>,
+        again: bool,
     ) -> Door {
         let note = self.places.waits(worker);
         // By the last Host, which wrote it into the log too.
@@ -199,10 +200,10 @@ impl Orchard {
             let own = self.folder_needs(worker).await.unwrap_or(0);
             let lack = match self.take_room(own) {
                 Ok(taken) => {
-                    self.live.holds(worker, taken);
-                    if said {
-                        self.begins_now(worker).await;
+                    if (said || again) && self.is_paused_since(worker).await {
+                        return Door::Shut(Why::Paused);
                     }
+                    self.live.holds(worker, taken);
                     // A crash after this is one of a start, as if it had never waited.
                     self.forget_wait(worker);
                     if self.live.waits(worker, None) {
@@ -236,9 +237,12 @@ impl Orchard {
                 self.tell_of(worker).await;
             }
             fault::point("waits for room");
+            // After it is known that this one waits, so that no pause in between misses it.
             if anew.is_none_or(|at| at.elapsed() >= ANEW) {
                 anew = Some(Instant::now());
-                self.begins_now(worker).await;
+                if self.is_paused_since(worker).await {
+                    return Door::Shut(Why::Paused);
+                }
             }
             tokio::select! {
                 () = sleep(fault::limit("look for room", LOOK)) => {}
@@ -247,14 +251,21 @@ impl Orchard {
         }
     }
 
-    /// What a run may take counts only from when there is room.
-    async fn begins_now(&self, worker: &Worker) {
-        if let Err(error) = self.store.begins_now(worker).await {
-            eprintln!(
+    /// What a run may take counts only from when there is room. True if it ended instead, because the
+    /// owner paused since they started it.
+    async fn is_paused_since(&self, worker: &Worker) -> bool {
+        match self.store.begins_now(worker).await {
+            Ok(Begins::Paused) => {
+                self.forget_wait(worker);
+                return true;
+            }
+            Ok(Begins::Now | Begins::No) => {}
+            Err(error) => eprintln!(
                 "That {} did not begin yet could not be recorded: {error}",
                 worker.phase
-            );
+            ),
         }
+        false
     }
 
     fn note_wait(&self, note: &Path, waiting: &Waiting) -> io::Result<()> {
@@ -280,7 +291,10 @@ impl Orchard {
             return false;
         };
         // Nobody could make room for it meanwhile, so this was not its time.
-        self.begins_now(worker).await;
+        if self.is_paused_since(worker).await {
+            self.remember_end(worker, End::told(Why::Paused));
+            return false;
+        }
         if self.outside.get().is_some() {
             self.launch(worker.clone(), account, who);
         }
