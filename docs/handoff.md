@@ -29,7 +29,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 
 - A new task is one prompt to the Lead, also for a new project
 - Several conversations beside a page, as tabs, and starting fresh with a new Lead
-- A choice of what happens with your words while an agent works. [Interrupting and steering](decisions/008-runner-contract.md#words-to-an-agent-at-work) are not built.
+- A choice of what happens with your words while an agent works: they wait in the queue, or they [interrupt it](decisions/003-dispatch.md#the-owner-interrupts-an-agent) and the same agent goes on with them. [Steering](decisions/008-runner-contract.md#words-to-an-agent-at-work) is not built, and Antigravity and plugins cannot be interrupted.
 - Several questions of an agent at once
 - Another model for the Lead, a project's settings in groups, and choices on a task without a window in the middle
 - The Lead's suggested tasks in the picture of what waits for what
@@ -57,7 +57,7 @@ The issues and pull requests have the work. For now only the owner and their age
 1. [One task, many changes](proposals/many-changes.md): a change opens as a draft by itself, several pull requests in one task, and one yes that also merges. The [first step](proposals/first-step.md) says which part is built.
 2. Optional phases, and workflows that one can read and change on a page
 3. A design made together with an agent, and reviewed by agents
-4. Interrupting and steering an agent
+4. Steering an agent
 
 ### Open questions for the owner
 
