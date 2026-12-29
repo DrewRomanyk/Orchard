@@ -1,6 +1,6 @@
 // Guards tap, data: who gets what of a thread stands there before the tap, and it goes once
 import type { Locator, Page } from "@playwright/test";
-import { about, addInitiative, addProject, asksFor, audit, expect, initiativeChoice, newTask, pickInitiative, pickProject, projectChoice, reads, takes, test, turning, turnIntoTask, type Orchard } from "./orchard.ts";
+import { about, addInitiative, addProject, asItFades, asksFor, audit, ESCAPE, expect, initiativeChoice, newTask, pickInitiative, pickProject, projectChoice, reads, takes, test, turning, turnIntoTask, type Orchard } from "./orchard.ts";
 
 // The owner turns a thread into a task: a Lead gets it to read and proposes tasks.
 
@@ -357,19 +357,6 @@ test("only open initiatives of the chosen project are offered, and each project 
   await page.keyboard.press("Escape");
   await expect(hand(page)).not.toHaveAttribute("aria-disabled", "true");
 });
-
-/** Presses Escape in the page itself, because over the wire nobody can hit one frame. */
-const ESCAPE = `(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))`;
-
-/** Closes the open menu, and does this as soon as it begins to fade out. */
-const asItFades = (page: Page, act: string) => page.evaluate(`new Promise((done) => {
-  const fades = () => document.querySelector("[role=menu][data-closed]");
-  const now = () => { look.disconnect(); ${act}; done(); };
-  const look = new MutationObserver(() => { if (fades()) now(); });
-  look.observe(document, { subtree: true, childList: true, attributes: true });
-  ${ESCAPE};
-  if (fades()) now();
-})`);
 
 test("Escape means the menu that still fades out, and not the panel behind it", async ({ page, orchard }) => {
   await orchard.open("threads/h2/task?project=prj-orchard");
