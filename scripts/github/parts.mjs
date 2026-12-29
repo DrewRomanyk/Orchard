@@ -18,7 +18,7 @@ import { outside } from "../lane.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
 import { TRUNK } from "../trunk.mjs";
 import { saysNoTest, unnamedIn } from "../what-ran.mjs";
-import { choose, failedIn, judge, leaveFailed } from "./checks.mjs";
+import { choose, failedIn, judge, leaveFailed, pageOf } from "./checks.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /**
@@ -74,8 +74,8 @@ export function gaps({ plan, told, commit }) {
     // `none` is a share without a test, and only a repeat may find no time. Neither can have run something.
     const isGood = ({ is, isRepeat, share }) => ["pass", "FAIL", "not run"].includes(is) || !share?.ran.length && (is === "none" ? share?.all.length > 0 : is === "no time" && isRepeat);
     if (!ran.every(isGood)) wrong.push(`"${name}" has no result`);
-    // One that failed says so by itself, and can have ended before it named its tests.
-    if (!isDivided(name) || ran.some(one => ["FAIL", "not run"].includes(one.is))) continue;
+    // One that failed and does not name each test that did says so by itself, and can have ended before it named any. The others still say what they ran.
+    if (!isDivided(name) || ran.some(one => one.is === "not run" || one.is === "FAIL" && !one.isNamed)) continue;
     if (kind === "rust" && !ran.every(one => Array.isArray(one.share?.untried))) wrong.push(`no part says which tests of "${name}" could not be tried`);
     const { all } = ran[0].share ?? {};
     if (!all || !ran.every(one => isSame(one.share?.all, all))) {
@@ -126,9 +126,9 @@ export function joined({ plan, told, seconds, what }) {
 }
 
 /** Which tests failed, as `failedIn` says it. Whatever is wrong with a part has no name of a test either. */
-export function failedOf({ plan, told, commit }) {
-  const steps = told.filter(one => one.commit === commit).flatMap(one => one.steps), again = new Map(steps.flatMap(one => one.failures ?? []).map(one => [`${one.file} › ${one.name} ${one.project ?? ""}`, one]));
-  return failedIn({ again: [...again.values()], unnamed: unique([...unnamedIn(steps), ...gaps({ plan, told, commit })]) });
+export function failedOf({ plan, told, commit, page }) {
+  const mine = told.filter(one => one.commit === commit), steps = mine.flatMap(one => one.steps), again = new Map(steps.flatMap(one => one.failures ?? []).map(one => [`${one.file} › ${one.name} ${one.project ?? ""}`, one]));
+  return failedIn({ again: [...again.values()], unnamed: unique([...unnamedIn(steps), ...gaps({ plan, told, commit })]), unrepeated: unique(mine.flatMap(one => one.repeated.missed)) }, page);
 }
 
 /** How the whole ended, as `judge` says it. A failure counts even if a part is missing, and a pass only if none is. */
@@ -210,10 +210,10 @@ async function join() {
     console.log("This comes from a fork, so its result stands only here and nobody can merge by it. Who may write to this repository can push the branch here.");
     return process.exitCode = 1;
   }
+  if (state === "failure") leaveFailed(repository, commit, failedOf({ plan: its, told: names.map(read), commit, page: pageOf(process.env) }));
   execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", `context=Linux`, "-f", `state=${state}`, "-f", `description=${cut(title, 139)}`,
-    "-f", `target_url=${process.env.GITHUB_SERVER_URL}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`], { stdio: "inherit", timeout: 60_000 });
+    "-f", `target_url=${pageOf(process.env)}`], { stdio: "inherit", timeout: 60_000 });
   appendFileSync(process.env.GITHUB_OUTPUT, "said=yes\n");
-  if (state === "failure") leaveFailed(repository, commit, failedOf({ plan: its, told: names.map(read), commit }));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

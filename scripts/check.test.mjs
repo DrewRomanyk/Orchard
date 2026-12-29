@@ -880,13 +880,22 @@ test("a quick check puts down which tests failed, and what failed or never ran w
   };
   try {
     const names = one => one.map(({ file, name, step }) => [file, name, step]), whole = of([rust()], "--write");
-    assert.deepEqual([names(whole.again), whole.unnamed], [[[file, "it_breaks", STEP]], []]);
+    assert.deepEqual([names(whole.again), whole.unnamed, whole.unrepeated], [[[file, "it_breaks", STEP]], [], []]);
     assert.deepEqual(of([rust({ isWhole: false })], "--write").unnamed, [STEP], "nobody knows what else failed");
     assert.deepEqual(of([rust(), ["check-repo", 1]], "--write").unnamed, ["Repository"]);
     // The same of one part, for the last job at GitHub.
     const its = more => of([rust(more)], "--part", "rust:1/1", "--tell").steps.find(one => one.name === STEP), named = its();
     assert.deepEqual([named.is, named.isNamed, names(named.failures)], ["FAIL", true, [[file, "it_breaks", STEP]]]);
     assert.equal(its({ isWhole: false }).isNamed, false);
+    // No repeat begins once something failed, so somebody else has to play what the change brings.
+    appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
+    const more = of([rust()], "--write");
+    assert.deepEqual([more.unnamed, more.unrepeated], [[], ["journeys/answer-once.rs one_more"]]);
+    // Playwright says "ok" of a test that never began, because one before it failed.
+    appendFileSync(join(root, MAY), "\n");
+    const page = (...tests) => of([["test:browser", 1, pageReport([[MAY, "a (tap)", "unexpected"], ...tests])]], "--write");
+    assert.deepEqual(names(page().again), [[MAY, "group › a (tap)", "Browser: test:browser"]]);
+    assert.deepEqual([page([MAY, "another", "expected"]).unnamed, page([MAY, "another", "skipped"]).unnamed], [[], ["Browser: test:browser"]]);
   } finally {
     git("checkout", "--quiet", ".");
     rmSync(put, { force: true });

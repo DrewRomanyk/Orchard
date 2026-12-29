@@ -28,7 +28,7 @@ export const ONLY_BY_CHANCE = "Red by chance only";
 
 /** The check in which a job of GitHub leaves which tests failed in a quick check. */
 export const FAILED = "Failed tests";
-/** The steps in which more is wrong than names of tests say, and those that never ran. A repeat never does once something failed. */
+/** The steps in which more is wrong than names of tests say, and those that never ran. A repeat never does once something failed, and on-trunk.mjs plays its tests. */
 export const unnamedIn = steps => steps.filter(one => one.is === "FAIL" && !one.isNamed || one.is === "not run" && !one.isRepeat).map(one => one.name);
 /** What git log has to print for `mergesIn`. */
 export const MERGES = "%h%x00%s%x00%b%x01";

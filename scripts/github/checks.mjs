@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NO_RESULT, REPLACED } from "../lane.mjs";
 import { CHANCE, overdue, readIssues } from "../chance-issues.mjs";
+import { MOST_REPEATED } from "../repeat.mjs";
 import { AREAS, saidStrict } from "../strict.mjs";
 import { ORIGINS, TRUNK } from "../trunk.mjs";
 import { FAILED, GUARDED, hidden, last, MERGES, mergesIn, NEEDS_NO_TEST, ONLY_BY_CHANCE, QUICK, read, REPEATED, sinceGood, whyFailed } from "../what-ran.mjs";
@@ -69,15 +70,29 @@ export function judge({ code, log, runs }) {
 
 const MOST_FAILED = 10;
 /** Which tests failed in a quick check, for on-trunk.mjs and merge.mjs. `unnamed` has all that no name of a test explains, and with that nothing here helps. */
-export function failedIn(put) {
+export function failedIn(put, page) {
   const tests = (put?.again ?? []).map(({ file, name, project, step, first }) => ({ file, name, project, step, first: first && cut(first, 300) }));
   const unnamed = put ? [...put.unnamed, ...(tests.length > MOST_FAILED ? [`${tests.length} tests at once`] : [])] : ["a check that ended before it could name them"];
-  return { tests: tests.slice(0, MOST_FAILED), unnamed };
+  const unrepeated = put?.unrepeated ?? [];
+  if (unrepeated.length > MOST_REPEATED) unnamed.push(`${unrepeated.length} tests that did not run several times`);
+  return { page, tests: tests.slice(0, MOST_FAILED), unnamed, unrepeated: unrepeated.slice(0, MOST_REPEATED) };
 }
 
-/** Leaves them at the commit, once its status is there. */
-export const leaveFailed = (repository, commit, failed) => execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${FAILED}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
+/** The page of this check. A second attempt has the same number and another result. */
+export const pageOf = ({ GITHUB_SERVER_URL: server, GITHUB_REPOSITORY: repository, GITHUB_RUN_ID: id, GITHUB_RUN_ATTEMPT: attempt }) => `${server}/${repository}/actions/runs/${id}/attempts/${attempt}`;
+
+/**
+ * Leaves them at the commit, before the status names the same page. The other way round somebody could read an older list between both. The status has to come
+ * whatever becomes of this, and without a list nobody takes a failure for one of `main`.
+ */
+export function leaveFailed(repository, commit, failed) {
+  try {
+    execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${FAILED}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
   "-f", `output[title]=${failed.tests.length} tests`, "-f", `output[summary]=Whether they fail on ${TRUNK} too: node scripts/on-trunk.mjs <number of the pull request>`, "-f", `output[text]=What it reads:\n\n${hidden(failed, "failed")}`], { stdio: "inherit", timeout: 60_000 });
+  } catch {
+    console.log("GitHub did not take the names of the tests that failed.");
+  }
+}
 
 /** What a check said last on its way. A status takes no more than 140 letters. */
 export const soFar = log => cut(log.match(/^So far: .+$/gm)?.at(-1) ?? "", 139);
@@ -121,7 +136,7 @@ async function run() {
   clearInterval(tells);
   const put = existsSync(result) ? JSON.parse(readFileSync(result, "utf8")) : undefined;
   if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", basisOf(event), "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs }),
-    again: leaves && put ? put.again.filter(one => one.is === "held") : [], failed: leaves ? undefined : failedIn(put) }));
+    again: leaves && put ? put.again.filter(one => one.is === "held") : [], failed: leaves ? undefined : failedIn(put, pageOf(process.env)) }));
   // Last, because nothing here says how the check ended. Tests leave folders that nobody may open. Only folders, because
   // a file can have a second name elsewhere. before-job.sh takes what still stays.
   execFileSync("sh", ["-c", 'find "$1" -type d ! -perm -700 -exec chmod u+rwx {} \\;; rm -rf "$1" || true', "sh", own], { stdio: "inherit" });
@@ -151,15 +166,14 @@ function merged(commit) {
 }
 
 function say() {
-  const { SHA: commit, GITHUB_REPOSITORY: repository, GITHUB_SERVER_URL: server, GITHUB_RUN_ID: id } = process.env;
+  const { SHA: commit, GITHUB_REPOSITORY: repository } = process.env;
   const put = existsSync(outcome()) ? JSON.parse(readFileSync(outcome(), "utf8")) : {};
   const { state, title, text = "", base, again = [], failed } = put.commit === commit ? put : { state: "error", title: `${NONE}: it was stopped or cut before its end` };
-  const page = `${server}/${repository}/actions/runs/${id}`;
-  execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", "context=Linux", "-f", `state=${state}`, "-f", `description=${cut(title, 139)}`, "-f", `target_url=${page}`], { stdio: "inherit", timeout: 60_000 });
+  if (failed && state === "failure") leaveFailed(repository, commit, failed);
+  execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", "context=Linux", "-f", `state=${state}`, "-f", `description=${cut(title, 139)}`, "-f", `target_url=${pageOf(process.env)}`], { stdio: "inherit", timeout: 60_000 });
   // merge.mjs reads that, once somebody who may open an issue asks it to.
   if (again.length > 0) execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${CHANCE}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
     "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/merge.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again, "again")}`], { stdio: "inherit", timeout: 60_000 });
-  if (failed && state === "failure") leaveFailed(repository, commit, failed);
   const clean = [`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left its base at ${base.slice(0, 7)}` : ""}.`, ...(process.env.GITHUB_EVENT_NAME === "push" && state === "failure" ? merged(commit) : []), "", cut(text, 30_000), ...late()].join("\n").replaceAll(homedir(), "~").trimEnd();
   // What a test says could look like an order to the runner. Until it hears this word, it takes none.
   const word = crypto.randomUUID();

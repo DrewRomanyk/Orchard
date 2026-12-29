@@ -282,17 +282,17 @@ test("the only actions are GitHub's own, each by its full commit, and nothing is
 });
 
 /** Runs one command of parts.mjs as a job does, with a played `gh`, and says what that was asked. */
-function asJob(command, { event, told = [], its = plan, here = new URL(".", import.meta.url), programs = {} }) {
+function asJob(command, { event, told = [], its = plan, here = new URL(".", import.meta.url), programs = {}, gh = "" }) {
   const folder = mkdtempSync(path(tmpdir(), "parts-")), at = name => path(folder, name), read = name => existsSync(at(name)) ? readFileSync(at(name), "utf8") : "";
   try {
     mkdirSync(at("told"));
-    writeFileSync(at("gh"), `#!/bin/sh\nprintf '%s\\n' "$@" >> "${at("asked")}"\n`, { mode: 0o755 });
+    writeFileSync(at("gh"), `#!/bin/sh\nprintf '%s\\n' "$@" >> "${at("asked")}"\n${gh}\n`, { mode: 0o755 });
     for (const [name, text] of Object.entries(programs)) writeFileSync(at(name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
     writeFileSync(at("event.json"), JSON.stringify(event));
     if (command === "join" && its) writeFileSync(at("told/plan.json"), JSON.stringify({ ...its, began: Date.now() }));
     told.forEach((one, number) => writeFileSync(at(`told/${number}.json`), JSON.stringify(one)));
     const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("parts.mjs", here)), command], { encoding: "utf8", env: { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA,
-      RUNNER_TEMP: folder, GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_PATH: at("event.json"), GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1" } });
+      RUNNER_TEMP: folder, GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_PATH: at("event.json"), GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1", GITHUB_RUN_ATTEMPT: "2" } });
     return { status, said: stdout + stderr, asked: read("asked").split("\n"), output: read("output"), summary: read("summary") };
   } finally {
     rmSync(folder, { recursive: true });
@@ -331,6 +331,13 @@ test("the last job writes one status to the commit it checked, and it is what th
   // Which tests failed, for on-trunk.mjs. Only a red check leaves that, and a fork nothing.
   const left = its => its.asked.includes("repos/a/b/check-runs") && its.asked.includes(`name=${FAILED}`) && its.asked.includes(`head_sha=${SHA}`);
   assert.deepEqual([failed, passed, cut, asJob("join", { event: pullOf({ full_name: "somebody/b" }), told: red })].map(left), [true, false, false, false]);
+  // The list comes first and names the page of the status, so that nobody takes an older one for it. Without a list the status comes all the same.
+  const page = "https://github.com/a/b/actions/runs/1/attempts/2";
+  assert(failed.asked.indexOf(`name=${FAILED}`) < failed.asked.indexOf("context=Linux"));
+  assert(failed.asked.includes(`target_url=${page}`));
+  assert(failed.asked.some(one => one.startsWith("<!-- failed ") && one.includes(`"page":"${page}"`)));
+  const alone = asJob("join", { event: pullOf(OWN), told: red, gh: 'case "$2" in */check-runs) exit 1 ;; esac' });
+  assert.deepEqual([alone.status, alone.asked.includes("state=failure"), /GitHub did not take the names/.test(alone.said)], [1, true, true]);
 });
 
 test("the tests that failed are named once, and whatever has no name of a test is said too", () => {
@@ -338,11 +345,17 @@ test("the tests that failed are named once, and whatever has no name of a test i
   const of = (spoil) => {
     const told = good();
     spoil(name => told.find(its => its.steps.some(step => step.name === name)).steps.find(step => step.name === name), told);
-    return failedOf({ plan, told, commit: SHA });
+    return failedOf({ plan, told, commit: SHA, page: "x/1" });
   };
   const fails = (step, ...failures) => Object.assign(step, { is: "FAIL", isNamed: true, failures });
-  assert.deepEqual(of(at => (fails(at(RUST), one), fails(at(AGAIN), { ...one }), fails(at(PAGES), other, { ...other, project: "desktop" }))), { tests: [{ ...one, project: undefined }, other, { ...other, project: "desktop" }], unnamed: [] });
-  assert.deepEqual(of(at => (fails(at(RUST), one), at(AGAIN).is = "not run")).unnamed, [], "a repeat never runs once something failed");
+  assert.deepEqual(of(at => (fails(at(RUST), one), fails(at(AGAIN), { ...one }), fails(at(PAGES), other, { ...other, project: "desktop" }))), { tests: [{ ...one, project: undefined }, other, { ...other, project: "desktop" }], page: "x/1", unnamed: [], unrepeated: [] });
+  const { unnamed, unrepeated } = of((at, told) => (fails(at(RUST), one), at(AGAIN).is = "not run", told[1].repeated.missed = ["b", "a"], told[2].repeated.missed = ["b"]));
+  assert.deepEqual([unnamed, unrepeated], [[], ["b", "a"]], "a repeat never runs once something failed, and somebody else has to play its tests");
+  assert.deepEqual(of((at, told) => (fails(at(RUST), one), Object.assign(told[1], { commit: OLD }).repeated.missed = ["b"])).unrepeated, [], "of another commit");
+  // A part that names all that failed still says which tests it ran.
+  const lost = (at, told) => told.filter(its => its.steps.some(step => step.name === RUST)).at(-1).steps.find(step => step.name === RUST).share.ran.pop();
+  assert.match(of((at, told) => (fails(at(RUST), one), lost(at, told))).unnamed.join(), /^no part ran 1 of 10 tests of "[^"]+", such as journeys\/a\.rs test_\d$/);
+  assert.deepEqual(of((at, told) => (fails(at(RUST), one).isNamed = false, lost(at, told))).unnamed, [RUST], "it can have ended before it named its tests");
   assert.deepEqual(of(at => (fails(at(RUST), one), at("Browser: test:host").is = "not run")).unnamed, ["Browser: test:host"]);
   assert.deepEqual(of(at => fails(at(RUST), one).isNamed = false).unnamed, [RUST]);
   assert.deepEqual(of((at, told) => (fails(at(RUST), one), told.splice(told.findIndex(its => its.part === "small"), 1))).unnamed, ["small is missing"]);

@@ -998,8 +998,8 @@ function write(what, failures) {
   writeFileSync(flags.write, JSON.stringify({
     what, commit: head, passed,
     failed: Object.fromEntries(steps.flatMap(one => [...one.failed ?? []])),
-    // For on-trunk.mjs: what failed without the name of a test, and what never ran. The repeats never do once something failed.
-    unnamed: unnamedIn(steps.map(one => ({ ...one, isRepeat: Boolean(one.last) }))),
+    // For on-trunk.mjs: what failed without the name of a test, and what never ran. The repeats never do once something failed, so it plays those.
+    unnamed: unnamedIn(steps.map(one => ({ ...one, isRepeat: Boolean(one.last) }))), unrepeated: brings.missed,
     notRun: steps.filter(one => one.is === "not run").flatMap(one => one.parts.map(part => part.name)),
     again: [...keptByChance, ...failures.map(({ title, said, first, ...one }) => ({ ...one, first: clean(first, 300), said: clean(said, 1500) }))],
   }));

@@ -27,7 +27,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { keyOf } from "./chance.mjs";
 import { CHANCE, overdue, putDown, readIssues } from "./chance-issues.mjs";
-import { failedAt, notShown, playedFor } from "./on-trunk.mjs";
+import { commitFromHere, handedOn, refuse } from "./from-here.mjs";
+import { failedAt, notRepeated, notShown, playedFor } from "./on-trunk.mjs";
 import { AREAS, changesOf, safetyOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
 import { coveredBy, HIDDEN, last, lastLinux, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, whyFailed } from "./what-ran.mjs";
@@ -37,9 +38,6 @@ const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedi
 const PATIENCE = 60;
 const MACS = "the Mac's part";
 const short = sha => sha.slice(0, 7);
-
-class Refused extends Error {}
-const refuse = (why) => { throw new Refused(why); };
 
 const ask = (command, args) => execFileSync(command, args, { cwd: root, encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] }).trim();
 const gh = (...args) => ask("gh", args);
@@ -163,32 +161,12 @@ function strictnessOf(pull) {
   const why = whyStrict(changesOf(root, git("merge-base", ORIGINS, pull.headRefOid), pull.headRefOid)), asked = saidStrict(pull.body, ...saidAt(pull).map(one => one.body));
   return { areas: AREAS.filter(one => why[one].length > 0 || asked.includes(one)), guarded: toGuard(why, asked) };
 }
-/** What GitHub says about something here, or nothing if it does not answer that. */
-function told(what) {
-  try {
-    return JSON.parse(gh("api", `repos/{owner}/{repo}/${what}`)) ?? {};
-  } catch {
-    return {};
-  }
-}
-/**
- * The last commit of an open pull request that comes from this repository and from somebody who may write to it. `mac` runs that code on
- * somebody's own computer, and of a public repository everybody can open one. Whatever GitHub does not say is a no. Ask before anything is fetched.
- */
-function commitFromHere(number) {
-  const { state, user, head, base } = told(`pulls/${number}`), here = base?.repo?.id, by = user?.login;
-  if (state !== "open") refuse(`#${number} is ${state ? "not open" : "not known: GitHub does not say what it is"}.`);
-  if (!Number.isInteger(here) || head?.repo?.id !== here) refuse(`#${number} comes from ${head?.repo?.full_name ?? "a repository that GitHub does not name"}, so its code neither runs nor merges here. Somebody who may write here can read it and bring it on a branch of their own.`);
-  if (!by || !["admin", "write"].includes(told(`collaborators/${encodeURIComponent(by)}/permission`).permission)) refuse(`#${number} was opened by ${by ?? "somebody whom GitHub does not name"}, and GitHub does not say that they may write here, so its code neither runs nor merges here.`);
-  if (!/^[0-9a-f]{40}$/.test(head.sha ?? "")) refuse(`GitHub does not say which commit #${number} is at.`);
-  return head.sha;
-}
 const and = some => some.length < 2 ? some.join("") : `${some.slice(0, -1).join(", ")} and ${some.at(-1)}`;
 
 /** The tests that failed in the quick check, if on-trunk.mjs showed of each that it fails on `main` too and none is a safety test. Otherwise it refuses. */
 function wasInTrunk(pull, check, areas) {
   const { number, headRefOid: head } = pull;
-  const no = why => refuse(`The quick check of #${number} at ${short(head)} is not green: ${check.description}${why ? `\n${why}` : ""}`), failed = check.state === "failure" && failedAt(gh, head);
+  const no = why => refuse(`The quick check of #${number} at ${short(head)} is not green: ${check.description}${why ? `\n${why}` : ""}`), failed = check.state === "failure" && failedAt(gh, head, check);
   if (!failed) no();
   if (failed.unnamed.length > 0 || failed.tests.length === 0) no(`More is wrong than the names of tests say: ${failed.unnamed.join(", ")}`);
   const textAt = (commit, file) => {
@@ -205,8 +183,9 @@ function wasInTrunk(pull, check, areas) {
     if (guards) no(`${keyOf(test)} is a safety test for ${and(guards.words)}, which stops every merge, also if it fails on ${TRUNK}: ${guards.why}`);
   }
   if (areas.length > 0) no(`A change of ${and(areas)} needs a green one, whatever fails on ${TRUNK}.`);
-  const played = playedFor(saidAt(pull), head), open = notShown(failed.tests, played);
-  if (open.length > 0) no(`Nobody showed that this fails on ${TRUNK} too:\n${open.map(one => `  ${keyOf(one)}`).join("\n")}\nThis plays it there: node scripts/on-trunk.mjs ${number}`);
+  const played = playedFor(saidAt(pull), head), open = notShown(failed.tests, played), once = notRepeated(failed.unrepeated, played), how = `This plays them: node scripts/on-trunk.mjs ${number}`;
+  if (open.length > 0) no(`Nobody showed that this fails on ${TRUNK} too:\n${open.map(one => `  ${keyOf(one)}`).join("\n")}\n${how}`);
+  if (once.length > 0) no(`The check did not repeat these tests that the change brings, and nobody showed that they pass each time:\n${once.map(one => `  ${one}`).join("\n")}\n${how}`);
   if (!isBefore(played.trunk, ORIGINS)) no(`${short(played.trunk)}, where it was played, is no commit of ${TRUNK}.`);
   const later = git("rev-list", "--first-parent", `${played.trunk}..${ORIGINS}`).split("\n").filter(Boolean), good = [...later, played.trunk].find(at => lastLinux(statusesOf(at))?.description.startsWith(PASSED_THE_WHOLE));
   if (good) no(`${TRUNK} passed the whole at ${short(good)}, so what failed on ${short(played.trunk)} counts no longer. Check again.`);
@@ -217,7 +196,7 @@ function merge(number, flag, how) {
   if (!/^\d+$/.test(number ?? "") || flag !== undefined && !(flag === "--repairs" && how?.trim())) refuse(`Name the number of a pull request, and after it at most --repairs "<how this repairs ${TRUNK}>".`);
   const look = () => JSON.parse(gh("pr", "view", number, "--json", FIELDS)), pull = look(), { state, isDraft, baseRefName, headRefName, headRefOid: head } = pull;
   if (state !== "OPEN" || isDraft) refuse(`#${number} is ${state !== "OPEN" ? state.toLowerCase() : "a draft"}.`);
-  const from = commitFromHere(number);
+  const from = commitFromHere(gh, number);
   if (baseRefName !== TRUNK) refuse(`#${number} goes into ${baseRefName}, and this only merges into ${TRUNK}.`);
   if (from !== head || headOf(headRefName) !== head) refuse(`${headRefName} has moved on from ${short(head)}. If somebody just pushed, try again in a minute.`);
   fetch(head);
@@ -275,19 +254,13 @@ function status() {
   }
 }
 
-/**
- * All that a check gets of the environment of whoever starts it, beside what `mac` sets itself: who and where they are, and where the tools keep their things.
- * A list of what it does not get would miss the next token, or the socket of an agent that holds keys.
- */
-const HANDED_ON = ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "DEVELOPER_DIR", "SDKROOT", "CARGO_HOME", "RUSTUP_HOME",
-  "MISE_CACHE_DIR", "MISE_CONFIG_DIR", "MISE_DATA_DIR", "MISE_STATE_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "CARGO_BUILD_JOBS", "RUST_TEST_THREADS"];
 /** No step of a check ends with this. */
 const CHANGED = 78;
 /** The Mac's part of a commit, in a copy of its own that stays, so that Cargo need not build everything each time. */
 async function mac(given) {
   if (process.platform !== "darwin") refuse("Only a Mac can run the Mac's part.");
   if (given !== TRUNK && !/^\d+$/.test(given ?? "")) refuse(`Name the number of a pull request, or ${TRUNK}.`);
-  const commit = given === TRUNK ? headOf(TRUNK) : commitFromHere(given);
+  const commit = given === TRUNK ? headOf(TRUNK) : commitFromHere(gh, given);
   fetch(commit);
   const folder = join(cache, "mac"), log = join(cache, `mac-${short(commit)}-${process.pid}.log`);
   mkdirSync(cache, { recursive: true });
@@ -299,7 +272,7 @@ async function mac(given) {
   const child = spawn("lockf", ["-k", join(cache, "heavy.lock"), "sh", "-c", `{ [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; git checkout --quiet --detach ${commit} && mise exec -- pnpm --dir web install --frozen-lockfile && mise exec -- node scripts/check.mjs --mac --verbose; } >> "$ORCHARD_MAC_LOG" 2>&1; code=$?
     [ "$(git rev-parse HEAD)" = ${commit} ] && [ -z "$(git status --porcelain)" ] || exit ${CHANGED}; exit $code`], {
     cwd: folder, detached: true, stdio: ["ignore", "inherit", "inherit"],
-    env: { ...Object.fromEntries(HANDED_ON.filter(name => name in process.env).map(name => [name, process.env[name]])), CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_MAC_LOG: log, PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? join(homedir(), "Library/Caches/ms-playwright") },
+    env: { ...handedOn(process.env), CARGO_TARGET_DIR: join(folder, "target"), ORCHARD_MAC_LOG: log },
   });
   // The lock, the shell and the check are one group.
   let isStopped = false;

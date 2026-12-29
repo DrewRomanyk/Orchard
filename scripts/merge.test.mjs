@@ -62,7 +62,7 @@ function gitHub(path) {
 }
 
 const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
-const says = (sha, state, description, { context = "Linux", minutes = 0 } = {}) => change(now => now.statuses.unshift({ sha, context, state, description, created_at: ago(minutes) }));
+const says = (sha, state, description, { context = "Linux", minutes = 0, page } = {}) => change(now => now.statuses.unshift({ sha, context, state, description, target_url: page, created_at: ago(minutes) }));
 const GREEN = "Passed the quick check: 12 tests, 1 skipped, in 9 min. Without the Mac's part";
 const review = (commit, { by = "Opus", kind = "Review", found = "nothing open", strict = "Strict: no", more = {} } = {}) => change((now) => {
   const { comments } = now.pulls.find(one => one.number === 1);
@@ -93,7 +93,7 @@ function pull(files = { "a.txt": "a\n" }, { onto = "origin/trunk", check = GREEN
 }
 const trunk = (files, onto = "origin/trunk") => commit(files, { onto, branch: "trunk" });
 
-const SCRIPTS = ["merge.mjs", "strict.mjs", "guards.mjs", "on-trunk.mjs", "quick.mjs", "what-ran.mjs", "first-wrong.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "trunk.mjs"];
+const SCRIPTS = ["merge.mjs", "from-here.mjs", "strict.mjs", "guards.mjs", "on-trunk.mjs", "quick.mjs", "what-ran.mjs", "first-wrong.mjs", "chance.mjs", "chance-issues.mjs", "repeat.mjs", "on-a-mac.mjs", "rust-files.mjs", "trunk.mjs"];
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "merge-")));
   [repo, home] = [join(root, "repo"), join(root, "home")];
@@ -180,14 +180,14 @@ test("the quick check has to be green on exactly the last commit", () => {
 });
 
 /** The quick check of #1 is red, and these tests failed in it. */
-const redBy = (head, tests, unnamed = []) => {
-  says(head, "failure", "Failed: Rust");
-  change(now => now.checks = [{ id: 1, sha: head, app: { slug: "github-actions" }, output: { text: `x\n\n${hidden({ tests, unnamed }, "failed")}` } }]);
+const redBy = (head, tests, { unnamed = [], unrepeated = [], page = "https://x/1" } = {}) => {
+  says(head, "failure", "Failed: Rust", { page });
+  change(now => now.checks = [{ id: 1, sha: head, app: { slug: "github-actions" }, output: { text: `x\n\n${hidden({ page, tests, unnamed, unrepeated }, "failed")}` } }]);
 };
 /** Somebody played them, `more` says what came of it. */
 const plays = (head, tests, more = {}) => change((now) => {
-  const { author = "OWNER", trunk = git("rev-parse", "origin/trunk"), failed = 4, here = 4 } = more;
-  now.pulls.find(one => one.number === 1).comments.push({ authorAssociation: author, createdAt: ago(1), body: `Answer: each test\n\n${hidden({ head, trunk, tests: tests.map(one => ({ ...one, trunk: { of: 10, failed }, here: { of: 10, failed: here } })) }, "on-trunk")}` });
+  const { author = "OWNER", trunk = git("rev-parse", "origin/trunk"), failed = 4, here = 4, of = 10, repeated = [] } = more;
+  now.pulls.find(one => one.number === 1).comments.push({ authorAssociation: author, createdAt: ago(1), body: `Answer: each test\n\n${hidden({ head, trunk, tests: tests.map(one => ({ ...one, trunk: { of, failed }, here: { of, failed: here } })), repeated }, "on-trunk")}` });
 });
 /** Whatever it says, it says that the check is not green, and nothing merged. */
 function staysRed(why) {
@@ -205,13 +205,13 @@ test("a red check merges only if each of its failures was shown to be in trunk",
   const head = pull();
   says(head, "failure", "Failed: Rust");
   staysRed(/Rust\n$/);
-  redBy(head, [LOOKS], ["Web"]);
+  redBy(head, [LOOKS], { unnamed: ["Web"] });
   staysRed(/More is wrong than the names of tests say: Web/);
   redBy(head, []);
   staysRed(/More is wrong/);
   redBy(head, [LOOKS]);
   staysRed(/Nobody showed that this fails on trunk too:\n  web\/tests\/browser\/looks\.spec\.ts › it looks fine\n/);
-  for (const more of [{ failed: 0 }, { failed: 3 }, { author: "NONE" }]) {
+  for (const more of [{ failed: 0 }, { failed: 3 }, { of: 5 }, { author: "NONE" }]) {
     plays(head, [LOOKS], more);
     staysRed(/Nobody showed/);
   }
@@ -224,6 +224,42 @@ test("a red check merges only if each of its failures was shown to be in trunk",
   staysRed(/Nobody showed/);
   redBy(head, [LOOKS]);
   assert.match(works("merge", "1"), /These fail on trunk too, so they are not of this change:\n  web\/tests\/browser\/looks\.spec\.ts › it looks fine\n/);
+  assert(isMerged());
+});
+
+test("a list of what failed counts only for the check that left it", () => {
+  trunk({ [LOOKS.file]: NOTHING });
+  const head = pull();
+  redBy(head, [LOOKS]);
+  plays(head, [LOOKS]);
+  // A newer one failed in something else, and its list never came.
+  says(head, "failure", "Failed: Rust", { page: "https://x/2" });
+  staysRed(/Rust\n$/);
+  says(head, "failure", "Failed: Rust");
+  staysRed(/Rust\n$/);
+  // One without a result leaves the last one as it is, and its list says nothing of that.
+  redBy(head, [LOOKS]);
+  says(head, "error", "No result: it was stopped", { page: "https://x/3" });
+  works("merge", "1");
+  assert(isMerged());
+  // Whatever its list says, a check that is not red has not failed.
+  redBy(pull(), [LOOKS]);
+  change(now => now.statuses[0] = { ...now.statuses[0], state: "success" });
+  assert.match(run("merge", "1").error, /is not green: Failed: Rust\n$/);
+});
+
+test("a test that the change brings merges with a red check only if somebody showed that it passes each time", () => {
+  trunk({ [LOOKS.file]: NOTHING });
+  const NEW = "tests/browser/new.spec.ts:7", OTHER = "journeys/a.rs it_is_new", head = pull(), of = (place, failed = 0, many = 10) => ({ place, here: { of: many, failed } });
+  redBy(head, [LOOKS], { unrepeated: [NEW, OTHER] });
+  plays(head, [LOOKS]);
+  staysRed(/did not repeat these tests that the change brings, and nobody showed that they pass each time:\n  tests\/browser\/new\.spec\.ts:7\n  journeys\/a\.rs it_is_new\n/);
+  for (const last of [of(OTHER, 1), of(OTHER, 0, 9), of(OTHER, 0, 0), of("journeys/a.rs it_is_old")]) {
+    plays(head, [LOOKS], { repeated: [of(NEW), last] });
+    staysRed(/each time:\n  journeys\/a\.rs it_is_new\n/);
+  }
+  plays(head, [LOOKS], { repeated: [of(NEW), of(OTHER)] });
+  works("merge", "1");
   assert(isMerged());
 });
 
@@ -243,7 +279,7 @@ test("a safety test that failed stops the merge wherever it fails too, and so do
   trunk({ [LOOKS.file]: NOTHING, "web/tests/browser/tap.spec.ts": "// Guards tap: x\ntest('a tap', () => {});\n", "web/tests/browser/unsorted.spec.ts": "test('a tap', () => {});\n", [list.file]: NOTHING, [inside.file]: "mod tests {}\n" });
   const [tap, unsorted] = ["tap", "unsorted"].map(name => ({ file: `web/tests/browser/${name}.spec.ts`, name: "a tap" }));
   // One takes the mark away in the same change, which makes it strict as well.
-  for (const [files, test] of [[undefined, tap], [undefined, unsorted], [undefined, list], [undefined, inside], [{ [tap.file]: "// Guards nothing\ntest('a tap', () => {});\n" }, tap]]) {
+  for (const [files, test] of [[undefined, tap], [undefined, unsorted], [undefined, list], [undefined, inside], [{ [tap.file]: "// Guards nothing\ntest('a tap', () => {});\n" }, tap], [{ [LOOKS.file]: "// Guards tap: x\ntest('it looks fine', () => {});\n" }, LOOKS]]) {
     const head = pull(files);
     redBy(head, [test]);
     plays(head, [test]);

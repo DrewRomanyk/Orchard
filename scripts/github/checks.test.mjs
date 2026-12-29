@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { MOST_REPEATED } from "../repeat.mjs";
 import { coveredBy, hasRepeated } from "../what-ran.mjs";
 import { ORIGINS, TRUNK } from "../trunk.mjs";
 import { choose, failedIn, judge, soFar } from "./checks.mjs";
@@ -207,7 +208,7 @@ test("the job leaves what failed by chance on next for merge.mjs, and lists what
     write("said", "");
     write("summary", "");
     write("bin/gh", `#!/bin/sh\nprintf '%s\\n' "$@" >> "${root}/said"\ncase "$2" in *issues*) ${issues} ;; esac\n`);
-    const { status, stdout } = spawnSync(process.execPath, ["scripts/github/checks.mjs", "say"], { cwd: ROOT, encoding: "utf8", env: { ...env, SHA: sha, GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", GITHUB_RUN_ID: "7", GITHUB_STEP_SUMMARY: join(root, "summary"), RUNNER_TEMP: join(root, "temp") } });
+    const { status, stdout } = spawnSync(process.execPath, ["scripts/github/checks.mjs", "say"], { cwd: ROOT, encoding: "utf8", env: { ...env, SHA: sha, GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "2", GITHUB_STEP_SUMMARY: join(root, "summary"), RUNNER_TEMP: join(root, "temp") } });
     return { status, stdout, asked: read("said") };
   };
   const late = [{ number: 5, state: "open", html_url: "x", body: `x\n\n<!-- chance ${JSON.stringify({ key: "a › b", commits: ["1"], until: "2026-01-01T00:00:00Z" })} -->` }, { number: 6, state: "closed", html_url: "y", body: null }];
@@ -223,6 +224,10 @@ test("the job leaves what failed by chance on next for merge.mjs, and lists what
   // A quick check leaves which tests failed, for on-trunk.mjs.
   const failed = { tests: [{ file: "a.rs", name: "it --> breaks" }], unnamed: [] }, red = say({ failed }, "exit 1");
   assert.match(red.asked, /repos\/a\/b\/check-runs\n[^]*name=Failed tests\n-f\nhead_sha=\w{40}\n-f\nconclusion=neutral\n[^]*<!-- failed \{.*it --\\u003e breaks.*\} -->\n/);
+  assert(red.asked.indexOf("name=Failed tests") < red.asked.indexOf("context=Linux"), "the list is there before the status that belongs to it");
+  assert.match(red.asked, /\ntarget_url=https:\/\/x\/a\/b\/actions\/runs\/7\/attempts\/2\n/);
+  const alone = say({ failed }, 'exit 1 ;; */check-runs) exit 1');
+  assert.match(alone.asked, /state=failure/, "the status comes also if GitHub takes no list");
   assert.doesNotMatch(say({ failed, state: "success" }, "exit 1").asked, /check-runs/);
   // Whoever made the change that broke main repairs it, so a red one names what came since the last good one.
   const good = "c".repeat(40), status = JSON.stringify([{ context: "Linux", state: "success", description: "Passed the whole: 5 tests" }]);
@@ -236,9 +241,11 @@ test("the job leaves what failed by chance on next for merge.mjs, and lists what
 
 test("the list of what failed in a quick check says what no name of a test explains", () => {
   const some = many => Array.from({ length: many }, (_, at) => ({ file: "a.rs", name: `t${at}`, step: "Rust", first: "x".repeat(400), said: "long", load: {} }));
-  assert.deepEqual(failedIn({ again: some(1), unnamed: ["Web"] }), { tests: [{ file: "a.rs", name: "t0", project: undefined, step: "Rust", first: `${"x".repeat(300)}…` }], unnamed: ["Web"] });
+  assert.deepEqual(failedIn({ again: some(1), unnamed: ["Web"], unrepeated: ["b"] }, "x/7"), { page: "x/7", tests: [{ file: "a.rs", name: "t0", project: undefined, step: "Rust", first: `${"x".repeat(300)}…` }], unnamed: ["Web"], unrepeated: ["b"] });
+  const many = count => failedIn({ again: some(1), unnamed: [], unrepeated: Array.from({ length: count }, (_, at) => `${at}`) }).unnamed;
+  assert.deepEqual([many(MOST_REPEATED), many(MOST_REPEATED + 1)], [[], [`${MOST_REPEATED + 1} tests that did not run several times`]]);
   assert.deepEqual([failedIn({ again: some(10), unnamed: [] }).unnamed, failedIn({ again: some(11), unnamed: [] }).unnamed], [[], ["11 tests at once"]]);
-  assert.deepEqual(failedIn(undefined), { tests: [], unnamed: ["a check that ended before it could name them"] });
+  assert.deepEqual(failedIn(undefined, "x/7"), { page: "x/7", tests: [], unnamed: ["a check that ended before it could name them"], unrepeated: [] });
 });
 
 test("next gets the whole and a pull request the quick check, with all of an area that its text names", () => {
@@ -554,7 +561,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     write("check", check);
     write("summary", "");
     mkdirSync(join(root, "temp"));
-    const given = { ...env, SHA: git("rev-parse", "HEAD"), CI: "true", GH_TOKEN: "secret", GITHUB_SHA: "x", GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", GITHUB_RUN_ID: "7",
+    const given = { ...env, SHA: git("rev-parse", "HEAD"), CI: "true", GH_TOKEN: "secret", GITHUB_SHA: "x", GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://x", GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "2",
       GITHUB_EVENT_PATH: join(root, "event.json"), GITHUB_STEP_SUMMARY: join(root, "summary"), RUNNER_TEMP: join(root, "temp") };
     const step = async (what, until) => {
       const child = spawn(process.execPath, ["scripts/github/checks.mjs", what], { cwd: repo, env: given, stdio: ["ignore", "pipe", "inherit"] });
@@ -571,9 +578,9 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     assert.deepEqual([flags, secrets], [`--verbose --quick ${ORIGINS} --browser --write ${temporary}/result.json`, ""]);
     assert(temporary.includes("orchard-from-github-") && !existsSync(temporary), "What the check put into its own folder is gone");
     // It says the result once and which tests failed, and otherwise only reads the issues.
-    const [status, ...more] = read("said").split("== the end\n").slice(0, -1), isList = one => one.startsWith("api\nrepos/a/b/check-runs\n"), others = more.filter(one => !isList(one));
+    const all = read("said").split("== the end\n").slice(0, -1), isList = one => one.startsWith("api\nrepos/a/b/check-runs\n"), [status, ...others] = all.filter(one => !isList(one));
     assert.deepEqual(others.map(one => one.split("\n").slice(0, 2)), [["api", "repos/{owner}/{repo}/issues?labels=chance&state=all&per_page=100"]]);
-    return { first, second, status, lists: more.filter(isList), summary: read("summary"), left: read("home/left") };
+    return { first, second, status, lists: all.filter(isList), summary: read("summary"), left: read("home/left") };
   });
 
   test("a check that passed says so at the commit", async () => {
@@ -590,9 +597,9 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     assert.match(summary, /failed: one::breaks/);
     // It ended before it could say which tests these are.
     assert.equal(lists.length, 1);
-    assert.match(lists[0], /<!-- failed \{"tests":\[\],"unnamed":\["a check that ended before it could name them"\]\} -->/);
-    const named = await job(`cat <<'END'\n${quick([BAD])}\nEND\necho '{"unnamed":["Web"],"again":[{"file":"a.rs","name":"breaks","step":"Rust","first":"x"}]}' > "$TMPDIR/result.json"; exit 1`);
-    assert.match(named.lists.join(), /name=Failed tests\n[^]*<!-- failed \{"tests":\[\{"file":"a\.rs","name":"breaks","step":"Rust","first":"x"\}\],"unnamed":\["Web"\]\} -->/);
+    assert.match(lists[0], /<!-- failed \{"page":"https:\/\/x\/a\/b\/actions\/runs\/7\/attempts\/2","tests":\[\],"unnamed":\["a check that ended before it could name them"\],"unrepeated":\[\]\} -->/);
+    const named = await job(`cat <<'END'\n${quick([BAD])}\nEND\necho '{"unnamed":["Web"],"unrepeated":["b"],"again":[{"file":"a.rs","name":"breaks","step":"Rust","first":"x"}]}' > "$TMPDIR/result.json"; exit 1`);
+    assert.match(named.lists.join(), /name=Failed tests\n[^]*<!-- failed \{"page":"[^"]+","tests":\[\{"file":"a\.rs","name":"breaks","step":"Rust","first":"x"\}\],"unnamed":\["Web"\],"unrepeated":\["b"\]\} -->/);
     // The runner takes no order from a test.
     assert.match(second.said, /^::stop-commands::(\S+)\n[\s\S]*\n::error::x\n[\s\S]*\n::\1::\n$/);
   });
