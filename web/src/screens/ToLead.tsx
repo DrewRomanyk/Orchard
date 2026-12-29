@@ -346,7 +346,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
         <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 text-sm">
           <p className="text-muted-foreground"><PaidBy account={account} /></p>
           <NotListed account={account} asks={agent?.asks} />
-          <Known account={account} who="Lead" below />
+          <Known account={account} below />
           {text && (notReady(account) !== undefined || account.limit) && <Stays />}
         </div>
       )}

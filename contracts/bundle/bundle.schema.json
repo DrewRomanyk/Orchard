@@ -41,13 +41,6 @@
       "maxItems": 32,
       "uniqueItems": true,
       "items": { "$ref": "#/$defs/name" }
-    },
-    "runners": {
-      "description": "Folders under runners/. Each has a runner.json, see contracts/runner.",
-      "type": "array",
-      "maxItems": 32,
-      "uniqueItems": true,
-      "items": { "$ref": "#/$defs/name" }
     }
   },
   "$defs": {

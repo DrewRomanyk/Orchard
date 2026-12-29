@@ -1,0 +1,283 @@
+// Guards room, rights, data: a run that a plugin left keeps its place until the owner looked for its agent
+//! Until version 81 a plugin could start agents in another product. Orchard cannot ask any more whether such
+//! an agent works on, so it never takes one for ended. The owner is told where to look, and only their
+//! word about exactly this run lets another agent begin. No Orchard starts such a run any more, so each
+//! case turns a real one into one of a plugin while no Host is there.
+#![cfg(unix)]
+
+mod program;
+
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use program::*;
+use serde_json::{Value, json};
+
+const BUILD: &str = "Implement";
+const HANGS: &str = "call get_brief {}\nwrite half.txt Half of it.\nhang";
+
+/// Asks again until this gives something.
+fn soon<T>(what: &str, is: impl Fn() -> Option<T>) -> T {
+    let began = Instant::now();
+    loop {
+        if let Some(it) = is() {
+            return it;
+        }
+        assert!(began.elapsed().as_secs() < 30, "never {what}");
+        sleep(Duration::from_millis(40));
+    }
+}
+
+fn left_runs(orchard: &Orchard) -> Vec<Value> {
+    orchard.get("/api/left-runs").as_array().unwrap().clone()
+}
+
+fn the_left_run(orchard: &Orchard) -> Value {
+    soon("asked", || left_runs(orchard).pop())
+}
+
+fn looked(orchard: &Orchard, run: &Value) -> Value {
+    let path = format!("/api/left-runs/{}/looked", text(&run["phaseId"]));
+    orchard.tap(&path, &json!({ "generation": run["generation"] }))
+}
+
+/// Kills the Host while agents work, gives their runs to a plugin, and starts it again.
+fn again_as_of_a_plugin(place: &Place, orchard: Orchard) -> Orchard {
+    orchard.signal("-KILL");
+    orchard.died();
+    give_to_a_plugin(place);
+    Orchard::start(place)
+}
+
+/// A worker that wrote something and works on.
+fn at_work(place: &Place) -> (Orchard, String) {
+    place.script("implement", HANGS);
+    let orchard = Orchard::start(place);
+    let task = orchard.add_task(&orchard.add_project(place), "Quiet hours");
+    orchard.start_phase(&task, BUILD);
+    let half = || {
+        place
+            .data()
+            .join("work")
+            .read_dir()
+            .ok()?
+            .find(|work| work.as_ref().unwrap().path().join("half.txt").exists())
+    };
+    soon("written", half).unwrap();
+    (orchard, task)
+}
+
+fn went_back(place: &Place) -> (bool, String) {
+    let asked = Command::new(env!("CARGO_BIN_EXE_orchard"))
+        .args(["go-back", "--data"])
+        .arg(place.data())
+        .output()
+        .unwrap();
+    let said = String::from_utf8(asked.stderr).unwrap();
+    (asked.status.success(), said)
+}
+
+#[test]
+fn a_worker_that_a_plugin_left_blocks_its_task_until_the_owner_looked() {
+    let place = Place::new();
+    let (orchard, task) = at_work(&place);
+    let token = |id: &str| {
+        place
+            .data()
+            .join(format!("private/runs/{id}-1/secret/token"))
+    };
+    let id = text(&phase(&orchard.task(&task), BUILD)["id"]).to_owned();
+    let secret = fs::read(token(&id)).unwrap();
+    let orchard = again_as_of_a_plugin(&place, orchard);
+
+    let run = the_left_run(&orchard);
+    assert_eq!(
+        (&run["phaseId"], &run["generation"]),
+        (&json!(id), &json!(1))
+    );
+    let says = text(&run["says"]);
+    for part in [
+        "Implement of \"Quiet hours\"",
+        "through T3 Code",
+        "cannot ask",
+    ] {
+        assert!(says.contains(part), "{says}");
+    }
+    let folder = PathBuf::from(text(&run["folder"]));
+    assert!(folder.join("half.txt").is_file(), "it may still work there");
+    assert_eq!(orchard.get("/api/inbox")["leftRuns"], 1);
+    let log = soon("told", || {
+        let log = orchard.log_text(phase(&orchard.task(&task), BUILD));
+        log.contains("Nothing else starts in this task")
+            .then_some(log)
+    });
+    assert_eq!(log.matches("through T3 Code").count(), 1, "{log}");
+
+    let (path, tap) = resume(&orchard.task(&task), BUILD);
+    let (_, why) = orchard.refused(&path, &tap);
+    assert!(why.contains("not confirmed"), "{why}");
+    // Its agent can work on, but it is no worker of this task any more.
+    fs::create_dir_all(token(&id).parent().unwrap()).unwrap();
+    fs::write(token(&id), &secret).unwrap();
+    let theirs = json!({ "id": id, "run": { "generation": 1 } });
+    let saved = call(
+        &place,
+        &theirs,
+        "save_progress",
+        &json!({ "note": "Still here" }),
+    );
+    assert!(saved.is_err(), "{saved:?}");
+
+    // Another start of Orchard changes nothing about it, and says nothing twice.
+    orchard.stop();
+    assert_eq!(
+        place.rows("SELECT CAST(stopped AS TEXT) FROM workers"),
+        ["0"]
+    );
+    let orchard = Orchard::start(&place);
+    assert_eq!(the_left_run(&orchard), run);
+    assert!(folder.join("half.txt").is_file());
+    let other = json!({ "phaseId": id, "generation": 2 });
+    let path = format!("/api/left-runs/{id}/looked");
+    let (status, _) = orchard.refused(&path, &json!({ "generation": other["generation"] }));
+    assert_eq!((status, left_runs(&orchard).len()), (409, 1));
+
+    assert_eq!(looked(&orchard, &run), json!([]));
+    let stopped = orchard.until(&task, BUILD, |phase| phase["handoffBlocked"].is_null());
+    let log = orchard.log_text(phase(&stopped, BUILD));
+    assert!(
+        log.contains("You looked for the agent of this run"),
+        "{log}"
+    );
+    assert_eq!(log.matches("through T3 Code").count(), 1, "{log}");
+    assert_eq!(orchard.get("/api/inbox")["leftRuns"], 0);
+    // What it had written is kept beside the save, as after any other stop.
+    assert_eq!(
+        phase(&stopped, BUILD)["run"]["setAside"]["files"],
+        1,
+        "{stopped:#}"
+    );
+    place.script(
+        "implement",
+        "call get_brief {}\nwrite whole.txt All.\nfinish",
+    );
+    orchard.resume(&task, BUILD);
+    orchard.until_status(&task, BUILD, "result");
+    orchard.stop();
+}
+
+/// It counted only once the plugin itself saw nothing of the agent any more, and nobody looks for the owner now.
+#[test]
+fn what_the_owner_accepted_for_a_whole_account_ends_none_of_its_runs() {
+    let place = Place::new();
+    let (orchard, task) = at_work(&place);
+    orchard.signal("-KILL");
+    orchard.died();
+    give_to_a_plugin(&place);
+    place.sql(
+        "INSERT INTO plugin_accounts (space, account, plugin, theirs, pays, reach, shown)
+        VALUES ('home', 'stand-in', 't3-code', 'x', '', '', '')",
+    );
+    place.sql(
+        "INSERT INTO accepted_risks (space, account, number, accepts, at)
+        VALUES ('home', 'stand-in', 1, 1, '2026-12-20T09:00:00.000Z')",
+    );
+    let orchard = Orchard::start(&place);
+    the_left_run(&orchard);
+    let waits = phase(&orchard.task(&task), BUILD)["handoffBlocked"].clone();
+    assert!(!waits.is_null());
+    orchard.stop();
+}
+
+/// The plugin was asked, but never told to start its agent. So there is none to look for.
+#[test]
+fn a_worker_that_its_plugin_never_started_asks_nobody() {
+    let place = Place::new();
+    let (orchard, task) = at_work(&place);
+    orchard.signal("-KILL");
+    orchard.died();
+    give_to_a_plugin(&place);
+    place.sql("UPDATE plugin_runs SET go_at = NULL");
+    let orchard = Orchard::start(&place);
+    orchard.until(&task, BUILD, |phase| {
+        phase["status"] == "stopped" && phase["handoffBlocked"].is_null()
+    });
+    assert_eq!(left_runs(&orchard), Vec::<Value>::new());
+    orchard.stop();
+}
+
+#[test]
+fn a_lead_and_a_thread_that_a_plugin_left_wait_for_the_owner_too() {
+    let place = Place::new();
+    for name in ["lead", "thread"] {
+        place.script(name, "call get_brief {}\nhang");
+    }
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    orchard.add_lead(&project);
+    let lead = format!("/api/projects/{project}/lead/messages");
+    let ask = json!({
+        "text": "What is next?", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 0,
+        "working": false, "newest": 0,
+    });
+    orchard.tap(&lead, &ask);
+    let begin = json!({ "text": "Why?", "accountId": STAND_IN, "signedIn": STAND_IN });
+    let thread = orchard.tap("/api/threads", &begin);
+    let thread = format!("/api/threads/{}", text(&thread["id"]));
+    soon("at work", || {
+        let two = "SELECT phase FROM runs WHERE process_group IS NOT NULL";
+        (place.rows(two).len() == 2).then_some(())
+    });
+
+    let orchard = again_as_of_a_plugin(&place, orchard);
+    let both = soon("asked", || {
+        Some(left_runs(&orchard)).filter(|all| all.len() == 2)
+    });
+    let says = |of: &str| both.iter().any(|run| text(&run["says"]).contains(of));
+    assert!(
+        says("agent of a Lead through") && says("agent of a thread through"),
+        "{both:?}"
+    );
+    let now = orchard.get(&thread);
+    assert_eq!(now["isEnding"], true, "{now:#}");
+    let write = json!({
+        "text": "And then?", "accountId": STAND_IN, "signedIn": STAND_IN, "generation": 1,
+        "working": false, "newest": now["newest"],
+    });
+    let (_, why) = orchard.refused(&format!("{thread}/messages"), &write);
+    assert!(why.contains("not confirmed"), "{why}");
+
+    for run in &both {
+        looked(&orchard, run);
+    }
+    soon("over", || {
+        (orchard.get(&thread)["isEnding"] == false).then_some(())
+    });
+    let said = orchard.tap(&format!("{thread}/messages"), &write);
+    assert_eq!(said["status"], "working");
+    soon("over", || {
+        (orchard.get("/api/projects")[0]["lead"]["isEnding"] == false).then_some(())
+    });
+    orchard.stop();
+}
+
+/// The older Orchard would start another agent beside it.
+#[test]
+fn going_back_names_the_agent_that_a_plugin_left() {
+    let place = Place::new();
+    let (orchard, _) = at_work(&place);
+    let orchard = again_as_of_a_plugin(&place, orchard);
+    the_left_run(&orchard);
+    orchard.stop();
+    let (is_back, why) = went_back(&place);
+    assert!(!is_back);
+    assert!(
+        why.contains("Implement of \"Quiet hours\"") && why.contains("through t3-code"),
+        "{why}"
+    );
+}

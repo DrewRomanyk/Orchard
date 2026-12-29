@@ -194,7 +194,7 @@ function Choosing({ project, lead }: { project: Project; lead: Lead }) {
         {accounts ? (
           <ModelPicker id={who} quiet setting saves="A tap saves it for the whole project, from the next run on." disabled={saving || !online} called="Who answers" none="The Lead" accounts={accounts} chosen={now} onPick={pick} whyNot={notReady} alone={lead.startsItself}
             others={[{ title: "Nobody", says: "Every question comes straight to you.", chosen: false, onPick: () => later(null) }]}>
-            {account && <><Starts account={account} /><Known account={account} who="Lead" /></>}
+            {account && <><Starts account={account} /><Known account={account} /></>}
             {account && lead.startsItself && lead.asks?.model !== undefined && <MayGo name={account.name} />}
             <p className="text-muted-foreground">{!lead.startsItself ? "It starts only when you tap." : account && (account.starts === "ask" || account.budget === "not_set") ? "It is set to start by itself when a worker asks, but its account does not allow that yet." : "It is set to start by itself when a worker asks."} <a className="text-primary" href={href(["projects", project.id, "settings"])}>Change that in the project’s settings</a>.</p>
           </ModelPicker>

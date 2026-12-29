@@ -222,7 +222,7 @@ fn piece(about: About, text: impl Into<String>) -> ResultPiece {
 fn who_was_written_to(steered: &Steered) -> &[String] {
     match steered.wrote {
         Wrote::Yes => &steered.plugins,
-        Wrote::Unknown | Wrote::NotYet => &[],
+        Wrote::Unknown => &[],
     }
 }
 
@@ -231,10 +231,6 @@ fn who_wrote(wrote: Wrote, products: &[String]) -> String {
     let (says, and) = match wrote {
         Wrote::Yes => ("Somebody also wrote", " and "),
         Wrote::Unknown => ("Orchard cannot tell whether somebody also wrote", " or "),
-        Wrote::NotYet => (
-            "Orchard cannot tell yet whether somebody also wrote",
-            " or ",
-        ),
     };
     format!("{says} to this agent in {}.", products.join(and))
 }
@@ -356,7 +352,7 @@ impl Orchard {
     }
 
     fn who_wrote(&self, steered: &Steered) -> ResultPiece {
-        let products = show::named(&steered.plugins, &self.products());
+        let products = show::named(&steered.plugins, &self.products);
         piece(About::Steered, who_wrote(steered.wrote, &products))
     }
 

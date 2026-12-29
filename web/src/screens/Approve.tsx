@@ -99,7 +99,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   };
   const agent = accounts?.find((a) => a.id === chosen.accountId);
   const button = (
-    <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={notYet || begins && whyNotStarting(task, project, chosen, accounts)} onAct={(was) => {
+    <Act look="go" change={change} shown={shown} about={untouched && "untouched"} off={notYet || begins && whyNotStarting(project, chosen, accounts)} onAct={(was) => {
       if (!begins) return approve(was);
       const itself = starting(was, chosen);
       if (itself) approve(was, { ...itself, ...(keeps && { keep: true }) });

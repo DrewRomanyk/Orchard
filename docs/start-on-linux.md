@@ -15,7 +15,7 @@ sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /et
 sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
 ```
 
-Checks need no more than that. An account that you pay by use, and a plugin that asks for a closed room, need [one more step on Ubuntu](#one-sandbox-inside-another).
+Checks need no more than that. An account that you pay by use needs [one more step on Ubuntu](#one-sandbox-inside-another).
 
 Then [mise](https://mise.jdx.dev/installing-mise.html), which brings the right versions of everything else:
 
@@ -28,7 +28,7 @@ A new login finds `mise` without the second line. You need not activate mise in 
 
 ### One sandbox inside another
 
-**Only for an account that you pay by use, or a plugin with a closed room.** Orchard keeps the whole tool in a sandbox then, and the tool builds its own inside of it for its commands. Ubuntu's profile allows the first and refuses the second, with `No permissions to create new namespace`. Nothing starts then, and Orchard says why. These lines allow it, once, after the ones above:
+**Only for an account that you pay by use.** Orchard keeps the whole tool in a sandbox then, and the tool builds its own inside of it for its commands. Ubuntu's profile allows the first and refuses the second, with `No permissions to create new namespace`. Nothing starts then, and Orchard says why. These lines allow it, once, after the ones above:
 
 ```sh
 for name in bwrap-userns-restrict unpriv_bwrap; do
@@ -162,16 +162,6 @@ If your copy of `orchard.service` says `KillMode=mixed`, that happens after ever
 
 **Programs it doesn't find.** A service doesn't read your shell's settings, so its `PATH` is short: `~/.local/bin`, the system's folders and what mise adds. Agents and plans shows every folder that Orchard looked in. If yours is another one, add it with `systemctl --user edit orchard`, for example `Environment=PATH=%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin` below `[Service]`, and restart it.
 
-**A proxy of your company.** If this computer reaches the internet only through one, name it for the closed rooms of plugins. With `systemctl --user edit orchard`, then restart it:
-
-```ini
-[Service]
-ExecStart=
-ExecStart=/usr/bin/env mise exec -- target/release/orchard serve --room-proxy http://proxy.example:3128
-```
-
-Orchard reaches servers in your own network and on this computer directly, and all others through the proxy. The Agents and plans page shows which is which, and asks you again if you change the proxy. Orchard cannot sign in at a proxy yet: if yours wants that, connections fail and the run's log says so. It refuses an address with a password. `HTTPS_PROXY` changes nothing here. An account that you pay by use [names its proxy itself](pay-by-use.md#behind-a-proxy).
-
 **Don't harden the file** with options such as `PrivateTmp`, `ProtectSystem` or `ProtectHome`. With them no check can build its sandbox, and Orchard says so when it starts.
 
 ### Go back to the older Orchard
@@ -182,9 +172,9 @@ An older Orchard refuses data that a newer one has changed. So Orchard makes a c
 2. Run `~/orchard/target/release/orchard go-back`, with **the newer program** and before you change anything in its folder. It shows the copies and asks which one. If you start Orchard with `--data`, use the same here. If it breaks off, run it again.
 3. Go back to the older program. `git reflog` in `~/orchard` shows which commit you had. Check that one out, [build it](../README.md#build) and start it.
 
-If it says that runs may still work, start the newer Orchard once, so that it ends them, and stop it again. If one of them went through a plugin that waits for your yes, first agree to that plugin on the Agents and plans page, because only it can end the agent. The older Orchard does not know these runs and would start a second agent beside each. If that page asks you to look for an agent, do that first. If the newer one cannot start any more, end those agents yourself and add `--runs-may-go-on`.
+If it says that runs may still work, start the newer Orchard once, so that it ends them, and stop it again. The older Orchard does not know these runs and would start a second agent beside each. An agent that ran through a plugin, the newer one cannot end. Look for it where it ran, end it there, and say so on the Agents and plans page. If the newer one cannot start any more, end those agents yourself and add `--runs-may-go-on`.
 
-Until then, start no older program with this data, also not one that still reads it, such as a build from a few days before. One from before 2026-12-28 does not know that [the owner has to look for an agent first](decisions/008-runner-contract.md#when-a-start-or-a-look-goes-wrong). It counts such a run as stopped, and a second agent can start beside the first.
+Until then, start no older program with this data, also not one that still reads it, such as a build from a few days before. One from before 2026-12-28 does not know that the owner has to look for an agent first. It counts such a run as stopped, and a second agent can start beside the first.
 
 **Nothing that you allowed to happen by itself goes along,** because only the newer data knows what you took back since. The older Orchard asks you again for what it has of these:
 

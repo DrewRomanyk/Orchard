@@ -5,7 +5,7 @@ import { list, phaseWord, stateWord, withoutOf } from "../ui/words.ts";
 export type State = Exclude<InboxItem["kind"], "lead_answered"> | "on_its_way" | "dropped";
 
 /** What holds up work comes first, so a task that needs several things shows the most urgent one. */
-const NEEDS: State[] = ["question", "result", "stopped", "unseen", "rollout", "branch", "pull_request", "action", "wish", "to_open", "to_settle", "news", "approve_design", "continue", "start"];
+const NEEDS: State[] = ["question", "result", "stopped", "rollout", "branch", "pull_request", "action", "wish", "to_open", "to_settle", "news", "approve_design", "continue", "start"];
 
 /** The most urgent first. */
 export const byUrgency = (a: State, b: State) => NEEDS.indexOf(a) - NEEDS.indexOf(b);
@@ -58,12 +58,6 @@ export const leadIs = ({ inbox, projects }: { inbox?: Pick<Inbox, "leads" | "pro
 /** The phases that the state of a task is about. */
 const phasesAt = ({ phases }: TaskSummary, state: State, about: InboxItem[]) => (state === "working" ? phases.filter((phase) => phase.status === "working")
   : isQuiet(state) ? [] : phases.filter((phase) => about.some((item) => item.section === "needs_you" && item.kind === state && item.phaseId === phase.id)));
-
-/** Those among them that Orchard cannot see at work. */
-export function unseenIn(task: TaskSummary, state: State, about: InboxItem[]) {
-  const of = phasesAt(task, state, about);
-  return { of, unseen: of.filter((phase) => phase.unseen !== undefined) };
-}
 
 /** What comes before Orchard sends work back by itself, in the Host's words. `waits` is about something outside. */
 export const beforeTry = ({ phases }: Pick<TaskSummary, "phases">, about: InboxItem[]): string | undefined =>

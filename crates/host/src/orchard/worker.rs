@@ -764,7 +764,7 @@ impl WorkerDesk for Orchard {
     async fn take_messages(&self, worker: &Worker) -> Reply<Digest> {
         let holder = holder(worker);
         let account = self.account_of(&holder).await?;
-        let policy = self.policy(&account);
+        let policy = self.tools.policy(&account);
         let Some(batch) = self.store.lease(&holder, policy).await? else {
             return Err(over());
         };
@@ -887,10 +887,9 @@ impl WorkerDesk for Orchard {
                 .flat_map(|pack| pack.workflows)
                 .map(offered)
                 .collect(),
-            // The owner looks at what a plugin's agent can reach before they choose it, so nobody
-            // proposes one. They can still choose it in the list.
+            // Nothing starts any more on an account whose agents a plugin started.
             accounts: (accounts.into_iter())
-                .filter(|one| self.of_plugin(&one.id).is_none())
+                .filter(|one| one.plugin.is_none())
                 .map(|one| OfferedAccount {
                     id: one.id,
                     name: one.name,
@@ -1140,7 +1139,7 @@ impl WorkerDesk for Orchard {
             response: answer.response_id.as_deref(),
             note: &answer.note,
         };
-        let policy = self.policy(&self.account_of(&worker).await?);
+        let policy = self.tools.policy(&self.account_of(&worker).await?);
         match (self.store.interpret(&worker, choice, &answer.basis, policy)).await? {
             Answered::Recorded(_) => {}
             Answered::Already(_) => {
@@ -1268,7 +1267,7 @@ impl WorkerDesk for Orchard {
         // The store keeps who answered what, and the same answer again gives the same.
         let worker = holder(worker);
         let _call = self.live.arrives(&worker).ok_or_else(over)?;
-        let policy = self.policy(&self.account_of(&worker).await?);
+        let policy = self.tools.policy(&self.account_of(&worker).await?);
         let (id, reason) = (&answer.result_id, &answer.reason);
         let repair = answer.repair.as_deref().unwrap_or_default();
         let accepts = answer.answer == LeadWord::Accept;

@@ -62,12 +62,12 @@ export function inFull(name: string, list: OfferedModel[] | undefined): string {
 /** What a tool takes if nobody asks for a model, if its list says so. */
 export const defaultOf = (list: OfferedModel[] | undefined): OfferedModel | undefined => list?.find((one) => one.isDefault);
 
-/** Whether the tool's list does not have it. A list that leaves some out cannot say so, and no list says nothing. */
+/** Whether the tool's list does not have it. No list says nothing. */
 export const isGone = (name: string | undefined, offered: Models | undefined): boolean =>
-  name !== undefined && Boolean(offered?.models.length) && offered?.cutBy === undefined && !listed(name, offered?.models);
+  name !== undefined && Boolean(offered?.models.length) && !listed(name, offered?.models);
 
-/** Whether the full name of `model`, or of the default without one, stands only in the tool's list. Asking for that can start the tool. A plugin names no default. */
-export const needsList = ({ kind, plugin }: Account, model: string | undefined): boolean => (model !== undefined ? isShort(model) : kind !== "stand_in" && plugin === undefined);
+/** Whether the full name of `model`, or of the default without one, stands only in the tool's list. Asking for that can start the tool. */
+export const needsList = ({ kind }: Account, model: string | undefined): boolean => (model !== undefined ? isShort(model) : kind !== "stand_in");
 
 /** What has to be read before a line can say for good who goes on with these. */
 export const namedBy = (account: Account | undefined, asks: Asks | undefined): Read<Models>[] =>

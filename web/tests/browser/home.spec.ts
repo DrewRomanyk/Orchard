@@ -135,7 +135,6 @@ const UNUSUAL: Record<string, (mock: Mock) => void> = {
   "the tool was only ready earlier": only((codex) => (codex.kept = { at: "2026-12-23T10:17:00Z", why: "Codex could not list its models." })),
   "another person is signed in": only((codex, mock) => { codex.signedIn = "somebody-2"; mock.phase("t-replay-build")[0].run!.signedIn = "somebody-1"; }),
   "the account is gone": (mock) => (mock.world.accounts = mock.world.accounts.filter(({ id }) => id !== "acc-codex")),
-  "it works through a plugin": only((codex) => Object.assign(codex, { plugin: "away", risk: { says: "It can go on after a stop.", number: 1 } })),
   // The rows of a paused project leave Home, except for a task that the owner lets go on.
   "the project is paused, but not for this task": (mock) => { mock.pause("prj-orchard"); mock.project("prj-orchard").paused!.goesOn.push("t-replay"); },
   "a merge is missing": (mock) => (mock.phase("t-replay-build")[0].startsWithout = { says: "“Alarms” is merged, but not here.", asksFirst: false }),

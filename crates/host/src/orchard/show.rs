@@ -29,8 +29,8 @@ use orchard_packs as packs;
 use orchard_store::{self as store, NextAfterLimit};
 
 use super::{
-    Reply, asks, attached::quoted, brief, checks::Now, limits, merges::StartsWithout, newer,
-    optional, rollouts, runs::OutOfSight, upstream::Asked,
+    Reply, asks, brief, checks::Now, limits, merges::StartsWithout, newer, optional, quoted,
+    rollouts, upstream::Asked,
 };
 use crate::{
     desk::{HandedThread, TalkLine},
@@ -61,10 +61,8 @@ pub struct Around {
     pub kept: BTreeMap<(String, i64), String>,
     /// When the tool of each worker last wrote anything, by phase and generation.
     pub last_signs: BTreeMap<(String, i64), i64>,
-    /// The name that each attached plugin gives its product, by ID.
+    /// What the agents of each plugin ran in, by its ID.
     pub products: BTreeMap<String, String>,
-    /// The runs of now whose agents Orchard cannot see.
-    pub unseen: BTreeMap<(String, i64), OutOfSight>,
     /// Why a worker waits for room on the disk, by its phase.
     pub no_room: BTreeMap<String, String>,
     /// The same for the checks of the project.
@@ -224,7 +222,6 @@ pub fn summary(task: &store::TaskLine) -> TaskSummary {
         id: phase.id.clone(),
         name: phase.name.clone(),
         status: status(phase.status),
-        unseen: None,
         no_room: None,
     });
     TaskSummary {
@@ -275,31 +272,13 @@ fn waits_for_room<'a>(
         .filter(|_| is_open && check.counts && !runs)
 }
 
-/// Names what Orchard cannot see now, and what waits for room. A phase whose worker handed its result
-/// in misses nothing.
-pub fn with_sight(
-    mut task: TaskSummary,
-    unseen: &BTreeMap<(String, i64), OutOfSight>,
-    no_room: &BTreeMap<String, String>,
-) -> TaskSummary {
+/// Names what waits for room. A phase whose worker handed its result in needs none.
+pub fn with_room(mut task: TaskSummary, no_room: &BTreeMap<String, String>) -> TaskSummary {
     let working = task.phases.iter_mut();
     for phase in working.filter(|phase| phase.status == PhaseStatus::Working) {
-        phase.unseen = out_of_sight(&phase.id, unseen).map(|one| Unseen {
-            since: moment(one.since),
-            why: one.why.clone(),
-        });
         phase.no_room = no_room.get(&phase.id).cloned();
     }
     task
-}
-
-/// A phase has one run at a time.
-fn out_of_sight<'a>(
-    phase: &str,
-    unseen: &'a BTreeMap<(String, i64), OutOfSight>,
-) -> Option<&'a OutOfSight> {
-    let mut all = unseen.iter();
-    all.find(|((id, _), _)| id == phase).map(|(_, one)| one)
 }
 
 fn task_plan(task: &store::TaskSummary) -> TaskPlan {
@@ -619,7 +598,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
     });
     let snapshot = brief::snapshot(view);
     Task {
-        summary: with_sight(summary(&design.line()), &around.unseen, &around.no_room),
+        summary: with_room(summary(&design.line()), &around.no_room),
         outcome: view.outcome.clone(),
         design: Design {
             // A task has one design, so they share an ID.
@@ -1214,7 +1193,6 @@ fn steered(one: &store::Steered, products: &BTreeMap<String, String>) -> Steered
         word: match one.wrote {
             store::Wrote::Yes => SteeredWord::Yes,
             store::Wrote::Unknown => SteeredWord::Unknown,
-            store::Wrote::NotYet => SteeredWord::NotYet,
         },
         products: named(&one.plugins, products),
         plugins: one.plugins.clone(),
@@ -2312,7 +2290,7 @@ pub struct More {
     pub leads: Vec<(Id, String)>,
     pub proposals: Vec<store::OpenList>,
     pub drafts: Vec<store::DraftView>,
-    pub plugins: usize,
+    pub left_runs: usize,
     pub threads: Vec<store::ThreadView>,
     /// The kinds of artifacts that stand still until the owner agreed again.
     pub kinds: Vec<Id>,
@@ -2367,7 +2345,7 @@ pub fn needs(known: &store::InboxView, mut items: Vec<InboxItem>, mut more: More
         sorted: sorted(known.sorted),
         items,
         asks: asking.iter().map(|one| one.id.clone()).collect(),
-        plugins: count(more.plugins),
+        left_runs: count(more.left_runs),
         kinds: more.kinds,
         leads: more.leads.into_iter().map(|(project, _)| project).collect(),
         proposals: (more.proposals.into_iter())
@@ -3009,19 +2987,6 @@ fn phase_item(
         }
         Status::Working => {
             let run = run?;
-            // One for as long as it lasts, however often Orchard looks meanwhile.
-            if let Some(one) = out_of_sight(&phase.id, &around.unseen).filter(|one| one.asks) {
-                return Some(InboxItem {
-                    kind: InboxKind::Unseen,
-                    detail: format!(
-                        "{} That does not end it, and what it hands in counts. Stop it if this \
-                         stays so.",
-                        one.why
-                    ),
-                    at: moment(one.since),
-                    ..base
-                });
-            }
             InboxItem {
                 section: Section::Working,
                 kind: InboxKind::Working,

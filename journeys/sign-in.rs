@@ -70,7 +70,7 @@ async fn the_owner_signs_in_acts_and_signs_out() {
         (inbox.status, inbox.body.as_str()),
         (
             200,
-            r#"{"items":[],"sorted":"blocking","lines":[],"asks":[],"plugins":0,"kinds":[],"leads":[],"proposals":[],"threads":[],"drafts":[],"paused":[]}"#
+            r#"{"items":[],"sorted":"blocking","lines":[],"asks":[],"leftRuns":0,"kinds":[],"leads":[],"proposals":[],"threads":[],"drafts":[],"paused":[]}"#
         )
     );
     let log = "/api/phases/p/log?after=7";
@@ -753,26 +753,13 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/accounts/:id/favorite", "Drew set_favorite x 1"),
     ("GET /api/accounts/:id/models", "models x"),
     ("GET /api/accounts/:id/left", "what_is_left x"),
-    ("GET /api/accounts/:id/at-work", "at_work_on_account x"),
     ("GET /api/packs", ""),
     ("GET /api/packs/:pack/skills/:skill", "skill_text x x"),
     ("GET /api/bundles", ""),
-    ("GET /api/plugins", ""),
-    ("GET /api/plugins/:id/at-work", "at_work_on_plugin x"),
+    ("GET /api/left-runs", ""),
     ("POST /api/accounts/:id/starts", "Drew set_starts x 1"),
     ("POST /api/accounts/:id/at-limit", "Drew set_at_limit x 1"),
-    ("POST /api/accounts/:id/risk", "Drew accept_risk x 1"),
-    ("POST /api/accounts/:id/lost", "Drew accept_lost x 1"),
-    ("POST /api/plugins/:id/agree", "Drew agree_to_plugin x 1"),
-    ("POST /api/plugins/:id/accounts", "Drew confirm_account x 1"),
-    (
-        "POST /api/plugins/:id/take-back",
-        "Drew take_back_plugin x 1",
-    ),
-    (
-        "POST /api/accounts/:id/take-back",
-        "Drew take_back_account x 1",
-    ),
+    ("POST /api/left-runs/:id/looked", "Drew looked x 1"),
     ("GET /api/kinds", ""),
     ("POST /api/kinds", "Drew bring_kind 1"),
     ("POST /api/kinds/:kind/take-out", "Drew take_out_kind x 1"),
@@ -1083,8 +1070,7 @@ fn sample_of(answer: &str) -> Value {
         "Pack" => json!(samples::pack()),
         "SkillText" => json!(samples::skill_text()),
         "Bundles" => json!(samples::bundles()),
-        "Plugins" => json!(samples::plugins()),
-        "Plugin" => json!(samples::plugin()),
+        "LeftRun" => json!(samples::left_run()),
         "Kinds" => json!(samples::kinds()),
         "Found" => json!(samples::found()),
         "WouldAct" => json!(samples::would_act()),

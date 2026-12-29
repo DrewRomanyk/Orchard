@@ -40,13 +40,6 @@ export type AcceptBy = {
   needs: Array<AcceptNeed>,
 };
 
-/** The owner looked for the agent of this one run. */
-export type AcceptLost = {
-  requestId: string,
-  /** `Account.lost` on screen. */
-  run: SeenWorker,
-};
-
 export type AcceptNeed = "checks_passed" | "independent_review";
 
 /** All tasks of the list on screen but those that the owner leaves out, or nothing. */
@@ -82,14 +75,6 @@ export type AcceptProposal = {
   tries?: number,
   /** Each line whose design this approves and that has `optional`. */
   optional?: Array<LineOptional>,
-};
-
-export type AcceptRisk = {
-  requestId: string,
-  /** False takes it back. It still counts for the runs that are there now. */
-  accept: boolean,
-  /** `Risk.number` on screen, so an old screen changes nothing. */
-  number: number,
 };
 
 export type AcceptSetting = {
@@ -160,11 +145,8 @@ export type Account = {
    * Only on an account of a plugin: since when the owner lets Orchard use it. Absent after
    * they took that back, and then `why` says so. `TakeBackYes` sends it back.
    */
-  confirmedAt?: string,
   /** Present if a run on it can end without a proof that all of it has ended. */
-  risk?: Risk,
   /** The first run on it that waits until the owner looked for its agent. */
-  lost?: LostRun,
   /**
    * True if asking the tool again cannot help before Orchard was started again. `why` says
    * what to do.
@@ -359,12 +341,6 @@ export type AgreeToKind = {
   shown: string,
   /** `KindOverride.number` beside them. The yes is for both. */
   override?: number,
-};
-
-export type AgreeToPlugin = {
-  requestId: string,
-  /** From the plugin on screen, so it gets nothing that the owner did not see. */
-  needs: string,
 };
 
 export type AllowReader = {
@@ -1192,18 +1168,6 @@ export type ChosenPerson = {
   name: string,
 };
 
-/** What Orchard puts around an agent that works through a plugin, and all that is in there. */
-export type ClosedRoom = {
-  /** What runs in it, with its arguments. */
-  command: string,
-  /** What the agent can read beside that. It can change none of it. */
-  readable: Array<RoomPath>,
-  /** Nothing else can be reached but Orchard's tools. */
-  servers: Array<RoomServer>,
-  /** Show each before the owner confirms, and not as a small note. */
-  warnings: Array<string>,
-};
-
 /**
  * The owner says that it is complete. This drops the tasks in `open` and stops their workers.
  * Everything comes from `Initiative.warning` as it was on screen.
@@ -1242,13 +1206,6 @@ export type ConditionHere = {
   says: string,
   /** Absent if nobody knows it now. Then it does not hold. */
   holds?: boolean,
-};
-
-export type ConfirmAccount = {
-  requestId: string,
-  theirs: string,
-  /** From the account on screen, so nothing else is confirmed. */
-  shown: string,
 };
 
 export type ConfirmPlace = {
@@ -1657,7 +1614,7 @@ export type FixedInput = {
   valueTitle?: string,
 };
 
-export type FolderKind = "bundle" | "pack" | "runner" | "kind";
+export type FolderKind = "bundle" | "pack" | "kind";
 
 /** A folder of the owner's, and the commit of it that the newest run got a copy of. */
 export type FolderRead = {
@@ -1885,8 +1842,7 @@ export type Inbox = {
    * under `needs_you`, but belong to no task. One in a paused project is not among them.
    */
   asks: Array<string>,
-  /** The same for plugins, which `GET /api/plugins` has with `holds_agent`. */
-  plugins: number,
+  leftRuns: number,
   /**
    * The kinds of artifacts whose files changed since the owner agreed, while something of them is
    * linked. `GET /api/kinds` has them.
@@ -1952,7 +1908,7 @@ export type InboxItem = {
  * it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
  * it. `rollout` is a flag that stands still until the owner answered, see `Task.rollouts`.
  */
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "unseen" | "action" | "news" | "wish" | "to_open" | "rollout" | "to_settle";
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "action" | "news" | "wish" | "to_open" | "rollout" | "to_settle";
 
 /** One line of what needs the owner. */
 export type InboxLine = {
@@ -2508,6 +2464,19 @@ export type LetRuleCount = {
   rule: number,
 };
 
+export type LeftRun = {
+  phaseId: string,
+  generation: number,
+  says: string,
+  since: string,
+  folder: string,
+};
+
+export type Looked = {
+  requestId: string,
+  generation: number,
+};
+
 export type LimitBackup = {
   accountId: string,
   /** Nothing goes on by itself there. The owner taps. */
@@ -2636,17 +2605,6 @@ export type LookedAt = {
   questions: Array<string>,
 };
 
-/**
- * Its start broke off and nobody saw its agent at work, so nobody can confirm that this one has ended.
- * `Risk.accepted_at` never covers that. `AcceptLost` ends the wait of this one run.
- */
-export type LostRun = {
-  phaseId: string,
-  generation: number,
-  /** Also what to look at first. */
-  says: string,
-};
-
 export type MadeBy = {
   artifactId: string,
   /** How that artifact is called now. */
@@ -2735,14 +2693,6 @@ export type Message = {
 /** `artifact` is news of a linked artifact, in the words of its kind and of others. */
 export type MessageKind = "decision" | "interpretation" | "note" | "check" | "design" | "question" | "artifact";
 
-/** A plugin that the owner attached before. */
-export type MissingPlugin = {
-  id: string,
-  name: string,
-  /** Where it was then. */
-  folder: string,
-};
-
 export type Model = {
   name: string,
   /** It worked. Otherwise the tool was only asked for it. */
@@ -2755,7 +2705,6 @@ export type Models = {
   models: Array<OfferedModel>,
   why?: string,
   /** Who left some out, if that is not all there are. The owner can write another name. */
-  cutBy?: string,
 };
 
 /** Its fields are as in `Answer`. */
@@ -2963,7 +2912,7 @@ export type OneFolder = {
  * - `account_asks`: work on the account never starts by itself, as the owner chose.
  * - `lead_asks`: this Lead never starts by itself, as the owner chose.
  */
-export type OnlyByTap = "plan" | "plugin" | "spent" | "no_budget" | "account_asks" | "lead_asks";
+export type OnlyByTap = "plan" | "spent" | "no_budget" | "account_asks" | "lead_asks";
 
 export type OpenInitiative = {
   requestId: string,
@@ -3077,7 +3026,7 @@ export type PanelAt = {
   version: string,
 };
 
-export type PartKind = "extension" | "kind" | "connector" | "runner";
+export type PartKind = "extension" | "kind" | "connector";
 
 /** From here on nothing in the project starts by itself. */
 export type PauseProject = {
@@ -3231,7 +3180,6 @@ export type PhaseLine = {
   name: string,
   status: PhaseStatus,
   /** Present while a worker is at work and Orchard cannot see it. */
-  unseen?: Unseen,
   /**
    * Why its worker has not begun yet: the disk has too little room. One sentence of Orchard's,
    * with the numbers. It begins by itself, and Stop ends the wait.
@@ -3290,97 +3238,6 @@ export type PhaseWait = {
   ended?: string,
   /** Why no agent starts by itself now. Then the owner continues the phase. */
   needsTap?: string,
-};
-
-/**
- * A program that starts agents, which the owner attached when they started Orchard. It runs only
- * after the owner saw all of this and agreed. If its version, a file in its folder, the command
- * or the environment changes, it stops and they are asked again.
- */
-export type Plugin = {
-  id: string,
-  name: string,
-  version: string,
-  /** Its own words, like every `about` below. */
-  description: string,
-  /** Show this before the owner agrees, and not as a small note. */
-  reach: string,
-  /** Absolute real path. */
-  folder: string,
-  /** Where it keeps its sign-in. An update leaves this alone. */
-  data: string,
-  /** What Orchard runs for each call to it. */
-  command: string,
-  /** The names of the owner's variables that it gets. It inherits nothing else. */
-  environment: Array<string>,
-  /** Stands for all of it. `AgreeToPlugin` sends it back. */
-  needs: string,
-  /** What is different from what the owner agreed to before, one sentence each. */
-  changed: Array<string>,
-  /**
-   * Only it can end an agent that may still be working, and Orchard cannot start it. The
-   * owner has to agree to it, or to do what `why` says. Show it under "Needs you".
-   */
-  holdsAgent: boolean,
-  accounts: Array<PluginAccount>,
-  /** When the owner agreed to it as it is now. */
-  agreedAt?: string,
-  /**
-   * When the owner agreed to it last, also if it has changed since and does not run. It would
-   * run again as it was then. `TakeBackYes` sends this back.
-   */
-  yesAt?: string,
-  /** The whole command that the owner runs in a terminal to sign it in. */
-  signIn?: string,
-  /** Why nobody knows its accounts now. */
-  why?: string,
-  /** Why it cannot run now, also if the owner agrees to it. They have to repair that first. */
-  blocked?: string,
-};
-
-/**
- * An account that a plugin offers now. Nothing uses it before the owner confirms it, and then
- * `GET /api/accounts` has it too. It never starts by itself.
- */
-export type PluginAccount = {
-  /** The plugin's own ID. It stands for who is signed in, who pays and where data goes. */
-  theirs: string,
-  name: string,
-  /** What the plugin works through. The version of that is unknown, `Plugin` has its own. */
-  product: string,
-  pays: string,
-  /** Show this where the owner confirms and again at the first start, and not as a small note. */
-  reach: string,
-  about: string,
-  /** What else to know before confirming it, in Orchard's words. */
-  notes: Array<string>,
-  /** Stands for all of the above but the versions. `ConfirmAccount` sends it back. */
-  shown: string,
-  /** The version of the tool that is the agent. */
-  tool?: string,
-  /** Why it cannot be confirmed or used now. */
-  why?: string,
-  /** Set once it is confirmed: its ID among all accounts. */
-  account?: string,
-  confirmedAt?: string,
-  /** What is different from what the owner confirmed. They can confirm it again. */
-  changed?: string,
-  /**
-   * If its agent needs one and Orchard could look at it. The owner confirms all of it, and
-   * `shown` stands for it too.
-   */
-  room?: ClosedRoom,
-};
-
-export type Plugins = {
-  /** These come first, because something is to be done about them. */
-  refused: Array<Refused>,
-  /**
-   * The same for these. They are not attached, and an agent that only they can end may still
-   * be working. Starting Orchard with `--runner` and the folder brings one back.
-   */
-  missing: Array<MissingPlugin>,
-  attached: Array<Plugin>,
 };
 
 /** In the order in which a task reaches them. */
@@ -4023,15 +3880,6 @@ export type RevisionLine = {
   at: string,
 };
 
-/** Without a yes to this, a run like that keeps its place and nothing else starts in its task. */
-export type Risk = {
-  says: string,
-  /** Of the newest change, or 0. `AcceptRisk` sends it back. */
-  number: number,
-  /** Since when the owner accepts it for this account. They can take it back. */
-  acceptedAt?: string,
-};
-
 /** One flag that Orchard moves, or moved last. */
 export type Rollout = {
   id: string,
@@ -4152,23 +4000,6 @@ export type RolloutStep = {
   /** Such as "2 days". */
   lasts: string,
   is?: StepIs,
-};
-
-/** Absolute and real. */
-export type RoomPath = {
-  path: string,
-  /** Which sign-in of the owner's is in there, and what that means. Show it beside the path. */
-  signIn?: string,
-};
-
-export type RoomServer = {
-  /** With its port. */
-  name: string,
-  /**
-   * Whether it is on the internet, in the owner's network or on this computer. If that
-   * changes, the owner is asked again.
-   */
-  place: string,
 };
 
 export type RuleEverywhere = {
@@ -4980,7 +4811,7 @@ export type Steered = {
  * - `unknown`: Orchard cannot tell.
  * - `not_yet`: Orchard cannot tell before the run is closed.
  */
-export type SteeredWord = "yes" | "unknown" | "not_yet";
+export type SteeredWord = "yes" | "unknown";
 
 export type StepIs = "over" | "now" | "next";
 
@@ -5040,18 +4871,6 @@ export type TakeBackKind = {
 
 export type TakeBackReader = {
   requestId: string,
-};
-
-/**
- * The owner takes back their yes to a plugin with all of its accounts, or to one account. It is
- * as new then: they read and confirm everything again before anything starts there.
- */
-export type TakeBackYes = {
-  requestId: string,
-  /** `Plugin.yes_at` or `Account.confirmed_at` on screen, so an old page never ends a newer yes. */
-  at: string,
-  /** The workers on screen. All of them end. If another one began since, the tap is outdated. */
-  stops: Array<SeenWorker>,
 };
 
 /** It also takes back the yes. */
@@ -5417,17 +5236,6 @@ export type TryStep = "later" | "again" | "interrupted" | "owner";
 export type Unlink = {
   requestId: string,
   number: number,
-};
-
-/**
- * The plugin that runs this worker cannot say how it is. That does not end it, and what it hands
- * in counts. After five minutes it needs the owner, and the inbox has it as `unseen`. A plugin
- * that cannot be started at all is not meant here, see `Inbox.plugins`.
- */
-export type Unseen = {
-  since: string,
-  /** One sentence of Orchard's. What the plugin says is in the log. */
-  why: string,
 };
 
 /**
@@ -5851,12 +5659,11 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   About: { kind: "AboutKind" },
   AboutKind: ["task", "question", "result", "artifact"],
   AcceptBy: { who: "AcceptWho", needs: "AcceptNeed" },
-  AcceptLost: { run: "SeenWorker" },
   AcceptNeed: ["checks_passed", "independent_review"],
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", optional: "LineOptional" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
-  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", atLimit: "LimitChoice", risk: "Risk", lost: "LostRun", byUse: "PaidByUse" },
+  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", atLimit: "LimitChoice", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue" },
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],
@@ -5909,7 +5716,6 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   CheckThen: { state: "CheckState" },
   ChosenBefore: { asks: "Asks" },
   ChosenOptional: { part: "OptionalPart" },
-  ClosedRoom: { readable: "RoomPath", servers: "RoomServer" },
   Complete: { open: "SeenTask", unchecked: "SeenTask" },
   CompletionWarning: { open: "WarnedTask", unchecked: "WarnedTask" },
   ConfirmPlace: { byItself: "ActsThen" },
@@ -5938,7 +5744,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   FileWas: ["added", "changed", "removed"],
   Finding: { weight: "Weight", place: "FoundAt" },
   FinishPullRequest: { shown: "SendingShown", byItself: "ActsThen" },
-  FolderKind: ["bundle", "pack", "runner", "kind"],
+  FolderKind: ["bundle", "pack", "kind"],
   FolderRead: { at: "ReadAt" },
   Folders: { folders: "OneFolder" },
   Found: { found: "FoundArtifact" },
@@ -5950,7 +5756,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   How: ["observe", "batch", "wake"],
   Inbox: { items: "InboxItem", sorted: "Sorted", lines: "InboxLine", proposals: "ListWaits", paused: "WaitsThere" },
   InboxItem: { section: "Section", kind: "InboxKind", step: "LatestStep" },
-  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news", "wish", "to_open", "rollout", "to_settle"],
+  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "action", "news", "wish", "to_open", "rollout", "to_settle"],
   InboxLine: { of: "LineOf", priority: "Priority" },
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
   Initiative: { warning: "CompletionWarning", priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
@@ -5999,7 +5805,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   NotPassed: { state: "CheckState" },
   NumberIs: ["good", "between", "crossed", "unknown"],
   OlderChecks: { checks: "CheckCommand" },
-  OnlyByTap: ["plan", "plugin", "spent", "no_budget", "account_asks", "lead_asks"],
+  OnlyByTap: ["plan", "spent", "no_budget", "account_asks", "lead_asks"],
   Optional: { part: "OptionalPart", advice: "OptionalAdvice" },
   OptionalPart: ["phase", "step"],
   Original: { options: "HelpOption" },
@@ -6008,17 +5814,14 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PaceIs: ["under", "on", "over"],
   Pack: { from: "PackFrom", skills: "Skill", workflows: "Workflow" },
   PackFrom: ["orchard", "bundle", "folder"],
-  PartKind: ["extension", "kind", "connector", "runner"],
+  PartKind: ["extension", "kind", "connector"],
   PauseProject: { stops: "SeenWorker" },
   Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", afterLimit: "AfterLimit", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
-  PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
+  PhaseLine: { status: "PhaseStatus" },
   PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],
   PhaseWait: { on: "WaitsOn" },
-  Plugin: { accounts: "PluginAccount" },
-  PluginAccount: { room: "ClosedRoom" },
-  Plugins: { refused: "Refused", missing: "MissingPlugin", attached: "Plugin" },
   Point: ["design_approved", "accepted", "merged", "flag_some", "flag_everyone", "done"],
   PointRead: ["reached", "not_yet", "unknown", "dropped", "no_flag"],
   Preview: { howToTry: "HowToTry", state: "PreviewState" },
@@ -6098,12 +5901,11 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Starts: ["ask", "balanced"],
   StartsItself: { asks: "Asks" },
   Steered: { word: "SteeredWord" },
-  SteeredWord: ["yes", "unknown", "not_yet"],
+  SteeredWord: ["yes", "unknown"],
   StepIs: ["over", "now", "next"],
   StepKind: ["designing", "phase", "merging"],
   SuggestedAccept: { by: "SuggestedWho", needs: "AcceptNeed" },
   SuggestedWho: ["lead_when_sure", "lead"],
-  TakeBackYes: { stops: "SeenWorker" },
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
   Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },

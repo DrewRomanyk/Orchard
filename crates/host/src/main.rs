@@ -39,7 +39,7 @@ const RUNS_MAY_GO_ON: &str = "--runs-may-go-on";
 const USAGE: &str = "\
 Usage:
   orchard serve [--demo] [--port 4777] [--data <folder>] [--web <folder>] [--packs <folder>]
-                [--bundle <folder>] [--runner <folder>] [--room-proxy <address>] [--print-link]
+                [--bundle <folder>] [--print-link]
       Run Orchard on this computer. The terminal shows a link to sign in.
       --demo         shows the projects of a made-up company with work in every state. No model
                      is asked, and everything is gone afterwards.
@@ -48,11 +48,6 @@ Usage:
       --web          serves this build of the client
       --packs        also reads this pack, or every pack in this folder. Can be repeated.
       --bundle       uses this private bundle. Can be repeated. None of its programs run yet.
-      --runner       attaches this plugin that starts agents. Can be repeated. It starts none
-                     before you confirm an account of it on the page.
-      --room-proxy   leads a plugin's closed room to the internet through this proxy, such as
-                     http://proxy.example:3128. You confirm it with the room. Only on Linux, as
-                     closed rooms are.
       --print-link   shows the link even if the output is not a terminal
 
   orchard link [--data <folder>] [--print-link]
@@ -204,8 +199,6 @@ struct Serve {
     print_link: bool,
     packs: Vec<PathBuf>,
     bundles: Vec<PathBuf>,
-    runners: Vec<PathBuf>,
-    room_proxy: Option<String>,
     demo: bool,
     /// Scripts for a stand-in, for tests.
     stand_in: Option<PathBuf>,
@@ -226,8 +219,6 @@ impl Serve {
             print_link: false,
             packs: vec![],
             bundles: vec![],
-            runners: vec![],
-            room_proxy: None,
             demo: false,
             stand_in: None,
         };
@@ -245,10 +236,12 @@ impl Serve {
                 }
                 "--packs" => serve.packs.push(value()?.into()),
                 "--bundle" => serve.bundles.push(value()?.into()),
-                "--runner" => serve.runners.push(value()?.into()),
-                "--room-proxy" => {
-                    let proxy = by_use::Proxy::server_in(&value()?);
-                    serve.room_proxy = Some(proxy.map_err(|why| Stop::Usage(why.into()))?);
+                "--runner" | "--room-proxy" => {
+                    let why = format!(
+                        "{flag} was for plugins, and Orchard starts agents only by itself now. Leave \
+                         {flag} out, with what stands behind it."
+                    );
+                    return Err(Stop::Usage(why));
                 }
                 "--demo" => serve.demo = true,
                 "--stand-in" => serve.stand_in = Some(value()?.into()),
@@ -259,10 +252,6 @@ impl Serve {
         }
         if serve.demo && (keeps || serve.stand_in.is_some()) {
             let why = "--demo has its own folder and agents, which are gone afterwards.";
-            return Err(Stop::Usage(why.into()));
-        }
-        if serve.demo && !serve.runners.is_empty() {
-            let why = "--demo starts only scripts, so it takes no --runner.";
             return Err(Stop::Usage(why.into()));
         }
         Ok(serve)
@@ -369,8 +358,6 @@ async fn host(
         program,
         packs,
         bundles: serve.bundles.clone(),
-        runners: serve.runners.clone(),
-        room_proxy: serve.room_proxy.clone(),
         own_pack: own.join("packs/orchard"),
         run_checks: own.join("extensions/run-checks"),
         own_kinds: demo.map_or_else(|| own.join("kinds"), Demo::own_kinds),
@@ -401,12 +388,6 @@ async fn host(
     };
     if let Some(told) = from_elsewhere {
         println!("{told}");
-    }
-    if serve.room_proxy.is_some() && !OnlyGateway::EXISTS {
-        eprintln!(
-            "--room-proxy does nothing here. It is for the closed rooms of plugins, and those exist \
-             only on Linux."
-        );
     }
     let by_command = data.accept_links(&host.door(), host.port());
     if let Err(error) = &by_command {
@@ -667,10 +648,8 @@ fn say_what_runs(
                 runs.join("\n  ")
             ),
             "Start the newer Orchard once, so that it ends them, and stop it again. One that waits \
-             for room on the disk goes on waiting there, so stop that one yourself. If one went \
-             through a plugin that waits for your yes, first agree to that plugin on the Agents and plans \
-             page, because only it can end the agent. If that page asks you to look for an agent, do that \
-             first. If the newer Orchard cannot do that any more, end their agents yourself. Until then, \
+             for room on the disk goes on waiting there, so stop that one yourself. If its Agents \
+             and plans page asks you to look for an agent, do that first. If the newer Orchard cannot do that any more, end their agents yourself. Until then, \
              start no older program with this data: one that can still read it can count such a run as \
              stopped, and start a second agent beside the first.",
         ),

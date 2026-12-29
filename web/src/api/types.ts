@@ -132,10 +132,6 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/accounts                     Account[]
  * GET    /api/accounts/:id/models          Models      What its tool offers. May ask it, which takes some seconds.
  * GET    /api/accounts/:id/left            WhatIsLeft  What is left of its limits. Asks its tool at most once a minute, which takes some seconds.
- * GET    /api/accounts/:id/at-work         RunsNow[]   On an account of a plugin: who ends with the next one
- * POST   /api/accounts/:id/take-back TakeBackYes → Account   Nothing starts on it before the owner confirms it again
- * POST   /api/accounts/:id/risk AcceptRisk → Account   A run on it may end without a proof, or no longer
- * POST   /api/accounts/:id/lost AcceptLost → Account   You looked for the agent of this one run, so the next one may start
  * GET    /api/favorites                  Favorite[]  The models that the owner marked, in that order
  * POST   /api/accounts/:id/favorite SetFavorite → Favorite[]  Marks a model or takes the mark away. It permits nothing
  * POST   /api/accounts/:id/budget SetBudget → Account
@@ -145,11 +141,8 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/packs                        Pack[]      Also those of bundles
  * GET    /api/packs/:pack/skills/:skill   SkillText
  * GET    /api/bundles                      Bundles     Also packs that were refused
- * GET    /api/plugins                      Plugins     Programs that start agents, and what they offer now
- * POST   /api/plugins/:id/agree AgreeToPlugin → Plugin   Orchard may run its program with what it gets
- * POST   /api/plugins/:id/accounts ConfirmAccount → Plugin   Orchard may use that account, on a tap only
- * GET    /api/plugins/:id/at-work          RunsNow[]   On any of its accounts: who ends with the next one
- * POST   /api/plugins/:id/take-back TakeBackYes → Plugin   With all of its accounts. Orchard still runs it to end those
+ * GET    /api/left-runs                    LeftRun[]   Runs that a plugin started, whose end nobody saw
+ * POST   /api/left-runs/:phase/looked Looked → LeftRun[]   The owner looked, and that one does not work any more
  * GET    /api/kinds                        Kinds       Sorts of artifacts, each from one folder. Runs nothing. In `:kind` its slash is escaped, as `%2F`
  * POST   /api/kinds              BringKind → Kinds   Copies the folder of a kind. It then waits for a yes, and an update waits beside the one in force
  * POST   /api/kinds/:kind/take-out TakeOutKind → Kinds   Deletes Orchard's copy, or only the one that waits. Also takes back the yes

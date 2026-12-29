@@ -42,8 +42,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         program,
         packs: vec![own.join("packs")],
         bundles: vec![],
-        runners: vec![],
-        room_proxy: None,
         own_pack: own.join("packs/orchard"),
         run_checks: own.join("extensions/run-checks"),
         own_kinds: demo.own_kinds(),

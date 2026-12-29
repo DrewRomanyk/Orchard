@@ -1,12 +1,9 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs, io,
-    mem::replace,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Duration,
 };
-
-use rustix::process::Signal;
 
 use super::Traces;
 use crate::group::{Recorded, Seen, Stopped, Table, Tree, listed};
@@ -15,8 +12,6 @@ const GRACE: Duration = Duration::from_secs(2);
 const LIMIT: Duration = Duration::from_secs(10);
 /// One that is ended can have started another one just before.
 const ROUNDS: usize = 5;
-/// So long it looks until nothing new comes. A Mac starts programs of its own all the time.
-const UNTIL_QUIET: Duration = Duration::from_secs(6);
 
 /// How often it asks about a program that `ps` did not show whole.
 const TRIES: usize = 3;
@@ -70,7 +65,7 @@ impl Traces {
         let Some(scratch) = self.scratch.as_deref().and_then(Path::to_str) else {
             return Ok(vec![]);
         };
-        Ok(search(may, |line| has(line, &MARKS, scratch), told)?.ours)
+        search(may, |line| has(line, &MARKS, scratch), told)
     }
 
     /// What the log says about those that only may be the run's: they work in its folders, or are in
@@ -111,93 +106,13 @@ impl Traces {
     }
 }
 
-/// Ends what has this variable in its environment, wherever it is and whenever it began. `variable` is as
-/// `ps` writes it, with a space before it and `=` behind it. Nobody else ever has this `value`, which has
-/// no signs that `ps` writes in its own way. An error if something of it can be left, also if a program works
-/// in `folder` that hides what it has, as all above it do. A program that only changes its title does that.
-pub(crate) fn stop_with(
-    tree: &mut Tree,
-    variable: &str,
-    value: &str,
-    folder: &Path,
-) -> io::Result<()> {
-    let is_ours = |line: &str| has(line, &[variable], value);
-    let (mut asked, mut hiding, mut quiet) = (HashSet::new(), vec![], false);
-    let mut unread: Vec<Seen> = vec![];
-    let began = Instant::now();
-    while began.elapsed() < UNTIL_QUIET {
-        let table = Table::read()?;
-        let mut new = table.others();
-        // One can start another one and end before it was asked. That one has no parent then.
-        let first = asked.is_empty();
-        new.retain(|one| {
-            !asked.contains(&(one.id, one.started.clone()))
-                && (first || table.is_orphan(one.id) || unread.contains(one))
-        });
-        // One look can fall right into the moment in which one becomes the next.
-        if new.is_empty() && !replace(&mut quiet, true) {
-            continue;
-        }
-        if new.is_empty() {
-            let hiding = table.still(hiding);
-            let hides = |id: u32| hiding.iter().any(|one| one.id == id);
-            // One that shows its own, such as an agent or its product, says whose the ones below it are.
-            let is_lost = |one: &&Seen| {
-                let mut above = std::iter::successors(Some(one.id), |id| table.parent(*id));
-                let first = above.find(|id| table.is_orphan(*id) || !hides(*id));
-                first.is_some_and(hides)
-            };
-            let lost: Vec<_> = hiding.iter().filter(is_lost).cloned().collect();
-            return works_in(&lost, folder);
-        }
-        quiet = false;
-        let found = search(&new, is_ours, told)?;
-        hiding.extend(found.hiding);
-        unread = found.unread;
-        new.retain(|one| !unread.contains(one));
-        asked.extend(new.into_iter().map(|one| (one.id, one.started)));
-        if found.ours.is_empty() {
-            continue;
-        }
-        tree.add(found.ours);
-        // Leaves a number alone that somebody else has by now.
-        tree.look()?;
-        tree.signal_outside(Signal::KILL);
-        if !tree.stop_others(&mut || {})?.is_empty() {
-            break;
-        }
-    }
-    Err(io::Error::other("something of it can still run"))
-}
-
-/// An error if one of them works in this folder, or if nobody can tell.
-fn works_in(may: &[Seen], folder: &Path) -> io::Result<()> {
-    let real = fs::canonicalize(folder).unwrap_or_else(|_| folder.into());
-    let said = working(may)?;
-    let is_there =
-        said.map(|said| !working_in(&said, |_, place| place.starts_with(&real)).is_empty());
-    match is_there {
-        Some(false) => Ok(()),
-        _ => Err(io::Error::other("a program that hides can be of it")),
-    }
-}
-
-struct Found {
-    /// With what `is_ours` looks for in their environment.
-    ours: Vec<Seen>,
-    /// They show nothing of their environment.
-    hiding: Vec<Seen>,
-    /// They still run, and `ps` left them out.
-    unread: Vec<Seen>,
-}
-
 /// An error if none is ours, but one was left out.
 fn search(
     may: &[Seen],
     is_ours: impl Fn(&str) -> bool,
     told: impl Fn(&[Seen], &[&str]) -> io::Result<Told>,
-) -> io::Result<Found> {
-    let (mut ask, mut ours, mut hiding) = (may.to_vec(), vec![], vec![]);
+) -> io::Result<Vec<Seen>> {
+    let (mut ask, mut ours) = (may.to_vec(), vec![]);
     for left in (0..TRIES).rev() {
         if ask.is_empty() {
             break;
@@ -211,11 +126,8 @@ fn search(
             };
             let command = commands.get(&one.id);
             if !is_ours(line) {
-                let more = command.and_then(|command| line.strip_prefix(command.trim_end()));
                 if is_only_a_name(line) && left > 0 {
                     left_out.push(one);
-                } else if more.is_none_or(|more| more.trim().is_empty()) {
-                    hiding.push(one);
                 }
                 continue;
             }
@@ -224,7 +136,7 @@ fn search(
             match command.and_then(|command| line.strip_prefix(command.as_str())) {
                 Some(variables) if is_ours(variables) => ours.push(one),
                 // Without a title of its own, its variables stand where its command does.
-                Some(_) => hiding.push(one),
+                Some(_) => {}
                 None => left_out.push(one),
             }
         }
@@ -235,11 +147,7 @@ fn search(
     }
     match ours.is_empty() && !ask.is_empty() {
         true => Err(io::Error::other("ps left out a program that runs")),
-        false => Ok(Found {
-            ours,
-            hiding,
-            unread: ask,
-        }),
+        false => Ok(ours),
     }
 }
 
@@ -420,21 +328,13 @@ mod tests {
             ..ended.clone()
         };
         let is_ours = |line: &str| has(line, &MARKS, SCRATCH);
-        let first = search(&[found.clone(), own.clone()], is_ours, one).unwrap();
-        assert_eq!((first.ours, first.unread), (vec![found], vec![own]));
+        let first = search(&[found.clone(), own], is_ours, one).unwrap();
+        assert_eq!(first, [found]);
     }
 
     #[test]
-    fn who_shows_nothing_of_its_own_is_told_from_who_has_no_mark() {
+    fn a_mark_in_place_of_a_command_is_none() {
         let own = own();
-        for (more, hides) in [("agent   ", true), ("agent", true), ("agent   A=1", false)] {
-            let look = |_: &[Seen], with: &[&str]| {
-                let line = if with.is_empty() { "agent   " } else { more };
-                Ok(Told::from([(own.id, line.to_owned())]))
-            };
-            let found = search(std::slice::from_ref(&own), |_| false, look).unwrap();
-            assert_eq!(!found.hiding.is_empty(), hides, "{more:?}");
-        }
         // With an empty title, `ps` writes the variables as if they were the command.
         let line = |_: &[Seen], _: &[&str]| Ok(Told::from([(own.id, "B=2 A=1".to_owned())]));
         let found = search(
@@ -443,7 +343,7 @@ mod tests {
             line,
         )
         .unwrap();
-        assert!(found.ours.is_empty() && found.hiding.len() == 1);
+        assert!(found.is_empty());
     }
 
     #[test]

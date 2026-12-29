@@ -117,7 +117,7 @@ const isLine = (path: string) => /\/log\/\d+$/.test(path);
 /** It waits for the program of a kind, which has a minute, and then maybe for the next look. */
 const runsKind = (path: string) => /^\/api\/artifacts(\/[^/]+\/(act|look))?$/.test(path);
 
-/** The Host may have to ask a tool or a plugin first, and that one can hang. */
+/** The Host may have to ask a tool first, and that one can hang. */
 const asksTool = (path: string) => /^\/api\/accounts\/[^/]+\/models$/.test(path);
 
 /**

@@ -3,27 +3,27 @@
 //!
 //! If the Host is gone or gives a command up, everything ends that the command started. If the command
 //! ends by itself, the caller decides what goes on: nothing, what [`leave_detached`] allows, or
-//! all of it with [`leave_background`]. With [`ask_first`] it decides that only after the end.
+//! all of it with [`leave_background`].
 
 use std::{
     env,
     ffi::OsStr,
-    fs::{self, File},
+    fs::File,
     io::{self, Read, Write},
     os::fd::AsRawFd,
     os::unix::process::{CommandExt, ExitStatusExt, parent_id},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Child, Command, ExitCode},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use rustix::process::{Pid, Signal, kill_process, kill_process_group};
-use signal_hook::consts::{SIGCHLD, SIGHUP, SIGINT, SIGTERM, SIGUSR1, SIGUSR2};
+use signal_hook::consts::{SIGCHLD, SIGHUP, SIGINT, SIGTERM, SIGUSR1};
 
 /// At entry to the Host, before any threads or pipes exist.
 fn close_inherited() {
@@ -95,11 +95,6 @@ pub fn force(child: &Child) {
 
 const REPORT: &str = "ORCHARD_GUARD_REPORT";
 const AFTER: &str = "ORCHARD_GUARD_AFTER";
-const MARK: &str = "ORCHARD_GUARD_MARK";
-const FOLDER: &str = "ORCHARD_GUARD_FOLDER";
-/// The program and all that it starts inherit it, and no other call has the same. A Mac shows that to the
-/// guard, so it also finds what lost its parent.
-const TRACE: &str = "ORCHARD_PLUGIN_START";
 
 pub fn spawn(command: &mut Command) -> io::Result<Child> {
     crate::group::spawning(command)
@@ -119,60 +114,18 @@ pub(crate) fn leave_detached(command: &mut Command) {
     }
 }
 
-/// The same, but only if the command succeeds and the Host then says [`let_go`]. What it started may be
-/// known to nobody else, so without that word nothing goes on. Start it with
-/// [`crate::group::spawning_heard`], whose pipe says when the command has succeeded.
-pub(crate) fn ask_first(command: &mut Command) {
-    if HOST.get().is_some() {
-        command.env(AFTER, "ask");
-    }
-}
-
-/// Keeps `file` from right before the command starts until its guard has ended all that the command
-/// started. It stays if the guard cannot know that, was ended itself, or let something go on. So whoever
-/// finds it later, also after a restart of the Host, knows that something can have got away.
-pub(crate) fn mark(command: &mut Command, mark: &StartMark) {
-    if HOST.get().is_some() {
-        command.env(MARK, &mark.file).env(FOLDER, &mark.folder);
-    }
-}
-
-/// See [`mark`].
-#[derive(Debug, Clone)]
-pub struct StartMark {
-    pub file: PathBuf,
-    /// Where the agent of this start works, and nobody else.
-    pub folder: PathBuf,
-}
-
-/// Whether what a command with this [`mark`] started can still run. Nothing outlasts a restart of the
-/// computer.
-pub fn may_be_left(mark: &Path) -> bool {
-    match fs::read_to_string(mark) {
-        Err(error) => error.kind() != io::ErrorKind::NotFound,
-        Ok(began) => {
-            began.is_empty() || crate::group::this_start().map_or(true, |now| now == began)
-        }
-    }
-}
-
-/// Only after the pipe has said that the command succeeded.
-pub(crate) fn let_go(child: &Child) {
-    let _ = kill_process(Pid::from_child(child), Signal::USR2);
-}
-
 /// Report only a definite failure to start. A guard that dies without replying may already
 /// have started the action. The caller must then see a crash, never permission to try again.
 pub(crate) fn starting(
     command: &mut Command,
     one: std::sync::MutexGuard<'_, ()>,
-) -> io::Result<(Child, Option<io::PipeReader>)> {
+) -> io::Result<Child> {
     if HOST
         .get()
         .is_none_or(|host| host.as_os_str() != command.get_program())
         || command.get_args().next() != Some(OsStr::new("guard-own"))
     {
-        return Ok((command.spawn()?, None));
+        return command.spawn();
     }
     let (mut read, write) = io::pipe()?;
     rustix::io::fcntl_setfd(&write, rustix::io::FdFlags::empty())?;
@@ -184,7 +137,7 @@ pub(crate) fn starting(
         let _ = child.wait();
         return Err(io::Error::from_raw_os_error(i32::from_ne_bytes(bytes)));
     }
-    Ok((child, Some(read)))
+    Ok(child)
 }
 
 pub fn main() -> ExitCode {
@@ -225,22 +178,9 @@ fn run() -> io::Result<u8> {
     let keep: Option<i32> = None;
     close_fds::set_fds_cloexec(3, keep.as_slice());
     let mut command = Command::new(args.next().ok_or_else(missing)?);
-    let mark = env::var_os(MARK).map(PathBuf::from);
-    #[cfg(not(target_os = "linux"))]
-    let folder = PathBuf::from(env::var_os(FOLDER).unwrap_or_default());
-    let now = SystemTime::now().duration_since(UNIX_EPOCH);
-    let trace = format!(
-        "{}-{}",
-        std::process::id(),
-        now.unwrap_or_default().as_nanos()
-    );
     command
         .env_remove(REPORT)
         .env_remove(AFTER)
-        .env_remove(MARK)
-        .env_remove(FOLDER)
-        .envs(mark.as_ref().map(|_| (TRACE, &trace)));
-    command
         .arg0(args.next().ok_or_else(missing)?)
         .args(args)
         .process_group(0);
@@ -250,23 +190,13 @@ fn run() -> io::Result<u8> {
         signal_hook::flag::register(signal, stop.clone())?;
     }
     signal_hook::flag::register(SIGUSR1, force.clone())?;
-    let kept = Arc::new(AtomicBool::new(false));
-    signal_hook::flag::register(SIGUSR2, kept.clone())?;
     signal_hook::flag::register(SIGCHLD, Arc::new(AtomicBool::new(false)))?;
     #[cfg(target_os = "linux")]
     rustix::process::set_child_subreaper(Some(rustix::process::getpid()))?;
     if parent_id() != parent || stop.load(Ordering::Relaxed) || force.load(Ordering::Relaxed) {
         return Ok(1);
     }
-    // Without a name for this start of the computer the mark simply holds for longer.
-    let marked = mark.as_ref().map_or(Ok(()), |mark| {
-        fs::write(mark, crate::group::this_start().unwrap_or_default())
-    });
-    let started = marked.and_then(|()| command.spawn());
-    let unmark = || mark.as_ref().map(fs::remove_file);
-    if started.is_err() {
-        unmark();
-    }
+    let started = command.spawn();
     if let Some(pipe) = &mut report {
         let error = started
             .as_ref()
@@ -280,15 +210,13 @@ fn run() -> io::Result<u8> {
     let mut delay = Duration::from_micros(250);
     #[cfg(not(target_os = "linux"))]
     let mut tree = crate::group::Tree::new(std::process::id());
-    #[cfg(not(target_os = "linux"))]
-    let mut found = false;
     while !crate::group::has_ended(child.id())? {
         if parent_id() != parent || force.load(Ordering::Relaxed) {
             #[cfg(not(target_os = "linux"))]
             {
                 // Standing still, it can neither start another one after this look nor end by itself.
                 let _ = kill_process_group(group, Signal::STOP);
-                found = tree.look().is_ok();
+                let _ = tree.look();
                 tree.signal_outside(Signal::KILL);
             }
             break;
@@ -305,44 +233,21 @@ fn run() -> io::Result<u8> {
         let _ = kill_process_group(group, Signal::KILL);
     }
     let status = child.wait()?;
-    let mut refused = after == "ask" && !status.success();
-    if after == "ask" && !interrupted && !refused {
-        // Its group is gone, so nothing of that can still write.
-        let _ = report.iter_mut().try_for_each(|pipe| pipe.write_all(b"."));
-        while !kept.load(Ordering::Relaxed) {
-            if parent_id() != parent || force.load(Ordering::Relaxed) {
-                refused = true;
-                break;
-            }
-            thread::sleep(Duration::from_millis(1));
-        }
-    }
     #[cfg(not(target_os = "linux"))]
-    if refused
-        || !kept.load(Ordering::Relaxed) && (parent_id() != parent || force.load(Ordering::Relaxed))
-    {
+    if parent_id() != parent || force.load(Ordering::Relaxed) {
         while !tree
             .stop_others(&mut || {})
             .is_ok_and(|left| left.is_empty())
         {
             thread::sleep(Duration::from_millis(100));
         }
-        // If it had ended by itself before, what it started was nobody's by the time of that look.
-        if found && status.signal() == Some(Signal::KILL.as_raw()) && mark.is_some() {
-            // A process between them can have ended all the same, as daemons start.
-            let name = format!(" {TRACE}=");
-            if crate::hidden::stop_with(&mut tree, &name, &trace, &folder).is_ok() {
-                unmark();
-            }
-        }
     }
     // Only Linux gives this process what detached itself. On a Mac nobody can tell any more whose it was
     // once its parent has ended, unless it is still in this session. Finding that takes a list of all
     // processes, which not every command that ends well can wait for, so there it goes on.
     #[cfg(target_os = "linux")]
-    if interrupted || refused || after.is_empty() {
+    if interrupted || after.is_empty() {
         crate::below::finish_children();
-        unmark();
     }
     if let Some(signal) = status.signal() {
         signal_hook::low_level::emulate_default_handler(signal)?;

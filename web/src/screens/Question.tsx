@@ -403,7 +403,7 @@ export function GoesOnWith({ account, phase, view }: { account: Account; phase: 
       <IfNew account={account} asks={phase.run?.asks} goesOn={goesOn} />
       <NotListed account={account} asks={phase.run?.asks} alone />
       <DesignWaits view={view} />
-      <BeforeStart account={account} who="worker" />
+      <BeforeStart account={account} />
       {why !== undefined && <p className="note">It waits until this is solved: <Inert text={why} /></p>}
       {account.budget === "spent" && <p className="note"><Inert text={account.name} /> has used up what you allowed. It waits until you <a href={href(["accounts"])}>allow it more</a>.</p>}
       {phase.startsWithout && <p className="note"><Inert text={phase.startsWithout.says} /></p>}
@@ -448,7 +448,7 @@ function AskLead({ request: r, nth, view, lead, done }: { request: HelpRequest; 
           <ul className="pl-4.5">{lead.waiting.map((m) => <li key={m.id}><Quote text={m.text} /></li>)}</ul>
         </>
       )}
-      {starts && account && <BeforeStart account={account} who="Lead" />}
+      {starts && account && <BeforeStart account={account} />}
       {starts && account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
       <Act change={change} shown={shown} off={off} {...(starts && askingFirst(account))} onAct={(was) =>
         void change.send<Task, Ask>(paths.request(r.id) + "/ask-lead", {

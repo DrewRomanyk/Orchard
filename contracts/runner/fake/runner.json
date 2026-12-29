@@ -1,8 +1,0 @@
-{
-  "format": 1,
-  "name": "fake",
-  "version": "1.0.0",
-  "description": "Follows a script for the tests of the contract. It starts no agent and asks no model.",
-  "command": ["python3", "-B", "./runner.py"],
-  "environment": ["FAKE_PRODUCT"]
-}

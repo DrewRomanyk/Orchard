@@ -74,7 +74,7 @@ Orchard starts the tool that you installed, with your own sign-in, and never cop
 | [Opening a pull request](docs/decisions/014-publishing.md) with a tap, and [following it](kinds/pull-request/README.md) and its deployment | An installer, releases, and updates by itself |
 | Work that goes on after Orchard was killed, and [the way back](docs/start-on-linux.md#go-back-to-the-older-orchard) to an older version | More than one person |
 | [A schedule](docs/decisions/020-rollout.md) for a feature flag, so far only with flags and numbers in files | Counting what an account costs that is paid by use |
-| [Your own workflows, types of artifacts and plugins](docs/use-it.md#add-your-own) | Proof with a real Jira or Slack. Both were only tried against stand-ins. |
+| [Your own workflows and types of artifacts](docs/use-it.md#add-your-own) | Proof with a real Jira or Slack. Both were only tried against stand-ins. |
 
 On Linux the tests pass, and a script went from a new Ubuntu to an accepted result. Nobody has worked with it there yet.
 
@@ -83,7 +83,7 @@ On Linux the tests pass, and a script went from a new Ubuntu to an accepted resu
 - **Reads:** the files and history of the projects that you add, and never runs their hooks. It asks git for your name and mail address, which then stand in the commit of a pull request. It asks your agent tools whether you are signed in, which model they offer and what is left of your limits.
 - **Writes:** its own data in `~/Library/Application Support/Orchard`, on Linux in `~/.local/share/orchard`, and a branch in your repository for each result that you accept. Agent tools also write into their own folders, such as `~/.codex`.
 - **Sends:** Orchard has no telemetry and looks for no updates. **But each agent sends what it reads, such as your code, to its maker.** If you connect a project to GitHub, Orchard asks there about once a minute with the sign-in of `gh`. Each artifact type that you allow also asks its own service while you follow something there, and those for pull requests and for deployments get your GitHub token. A pull request, a comment or a merge leaves only after your tap, or by a rule that you made for it.
-- **Starts:** the agent tools, `git`, `gh`, your project's checks, and programs of artifact types and plugins that you agreed to. While it runs, its page answers only on your own computer, and only after you signed in with a link from the terminal.
+- **Starts:** the agent tools, `git`, `gh`, your project's checks, and programs of artifact types that you agreed to. While it runs, its page answers only on your own computer, and only after you signed in with a link from the terminal.
 
 ## What the rooms protect against
 
@@ -94,7 +94,7 @@ Agents and checks run programs, so most of them get a closed room. The table say
 | **A check** of your project, in Orchard's own sandbox (`sandbox-exec` on a Mac, bubblewrap on Linux). Without a sandbox no check runs. | Your home folder and sign-ins, the network, other programs, and what an earlier check left | The package caches that your projects share. On a Mac also most files outside of home folders, such as in `/opt`, and a program that hides from Orchard can outlive its check. If you allow a check this computer's own network, on a Mac it reaches every program that listens there, and other computers may reach the check. |
 | **The commands of an agent**, in the sandbox of its own tool | With Codex and Antigravity we tried this on a Mac: writing outside the worker's folder, reading your home folder and sign-ins, and the network | The package caches that your projects share, so code of your private packages in there can go to the agent's maker. Antigravity's commands can use `/tmp`. For Claude Code we only read what its sandbox does, and Anthropic itself says that it "isn't a security boundary". |
 | **The agent tool itself** | Nothing. It runs as you, with your sign-in. | It can reach what you can reach. On an account that is paid by use, Linux holds its network to the one gateway, but it can still send through programs such as Docker. A Mac does not hold it. |
-| **Plugins and artifact types** | Nothing. You agree to their files before they run. | They run as you, and so can an agent that a plugin of your own starts. |
+| **Artifact types** | Nothing. You agree to their files before they run. | They run as you. |
 
 The [runner's notes](crates/runner/README.md#what-each-tools-sandbox-stops) say what was tested, with which version, and what stays open. Found a hole? [Report it privately](SECURITY.md).
 

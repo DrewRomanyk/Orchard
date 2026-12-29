@@ -12,7 +12,6 @@ import { type Choosing, type Takes, useChosen, useTakes } from "./Asks.tsx";
 import { LeftOn } from "./Left.tsx";
 import { Limit, Unspent } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { type StartsWho, Through } from "./Plugins.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
 
 const PLANS = { codex: "ChatGPT", claude: "Claude", antigravity: "Google" };
@@ -59,25 +58,22 @@ export function NextAgent({ account, asks, goesOn, brief }: { account: Account; 
  */
 export function IfNew({ account, asks, goesOn }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined }) {
   const same = goesOn && account.kind !== "stand_in" && asks?.model === undefined && isSameAgent(goesOn, account.id, asks) ? goesOn : undefined;
-  const asked = same !== undefined && account.plugin === undefined;
-  const offered = useRead(asked ? paths.read.models(account.id) : undefined);
-  if (!same || (asked && !offered.value && !offered.refusal)) return null;
+  const offered = useRead(same ? paths.read.models(account.id) : undefined);
+  if (!same || (!offered.value && !offered.refusal)) return null;
   const list = offered.value?.models, usual = defaultOf(list);
   if (usual && listed(same.model, list) === usual) return null;
   return <p className="text-muted-foreground">If it cannot go on, a new agent takes over{usual ? <> with <Inert text={realName(usual, list!)} /></> : <>, and <Inert text={account.name} /> chooses its model</>}.</p>;
 }
 
 /** What the owner has to know about an agent before their tap starts it. Nothing of it is folded. */
-export function BeforeStart({ account, who, alone = false }: {
+export function BeforeStart({ account, alone = false }: {
   account: Account;
-  who: StartsWho;
   /** It starts while nobody looks on, so it needs a budget. */
   alone?: boolean;
 }) {
   return (
     <>
       <RunsAs account={account} />
-      <Through account={account} who={who} />
       <Limit account={account} />
       <Kept account={account} />
       {alone && <Unspent account={account} />}
@@ -176,7 +172,7 @@ export function AgentLine({ does, accounts, of, whyNot, phase, alone = false }: 
       {account && takes && goesOn && !isSameAgent(goesOn, account.id, takes.asks) && <p className="note">With this choice a new agent takes over from the saved work.</p>}
       {keep && <Tick checked={keep.yes} onTick={keep.set}><span className="text-sm text-muted-foreground">Use for all new tasks in this project</span></Tick>}
       {account && alone && takes?.asks?.model !== undefined && <MayGo name={account.name} />}
-      {account && <BeforeStart account={account} who="worker" alone={alone} />}
+      {account && <BeforeStart account={account} alone={alone} />}
       {/* Nobody knows yet whether it is ready, so asking can help. One that is signed out needs more than that. */}
       {account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
     </>

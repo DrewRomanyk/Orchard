@@ -2,7 +2,7 @@
 
 A journey is a user goal across actions and outcomes that one can see. Above each table stands what is real in it. **None of these proves what a live provider does.** Run one with `mise exec -- cargo test --locked --test <its name>`.
 
-**With the whole program:** the real `orchard`, git, checks in their sandbox and agents as processes that follow scripts. GitHub, gateways and plugins are stand-ins, unless a line says otherwise. They share [its driver](program/mod.rs).
+**With the whole program:** the real `orchard`, git, checks in their sandbox and agents as processes that follow scripts. GitHub and gateways are stand-ins, unless a line says otherwise. They share [its driver](program/mod.rs).
 
 | User need | Journey |
 |---|---|
@@ -39,8 +39,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Ask for changes, and have them made by the same agent, which still knows what it did | [`same-agent`](same-agent.rs) |
 | Let one agent do the steps of a phase, each with its own yes | [`one-agent-per-phase`](one-agent-per-phase.rs) |
 | Go back to the older Orchard after an upgrade | [`go-back`](go-back.rs) |
-| Let another product run my agents | [`run-through-a-plugin`](run-through-a-plugin.rs), and [`plugin-runs`](plugin-runs.rs) for what a dead Host left, with a run that the test makes itself |
-| Run an agent in a closed room and free its place again | [`run-in-a-room`](run-in-a-room.rs). Linux only. A variable of debug builds opens this, because no owner can use it yet. |
+| Update an Orchard whose plugin still has an agent at work, and say when that agent has ended | [`left-by-a-plugin`](left-by-a-plugin.rs), with a run that the test makes into one of a plugin |
 | Work on an account that is paid by use | [`paid-by-use`](paid-by-use.rs). With `-- --ignored` it takes the real Claude Code and Codex, in a network where every other address is a trap. That needs Linux, `claude`, `socat` and `codex`, and no account. |
 | Keep Orchard running as a service on Linux | [`as-a-service`](as-a-service.rs), in units of your own systemd. Checks play it only on GitHub's computers, and by hand it takes `-- --ignored`. |
 

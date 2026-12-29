@@ -12,16 +12,16 @@ const place = ({ mock }: Orchard) => { mock.project("prj-orchard").upstream = { 
 const card = (page: Page) => page.getByRole("region", { name: /^Pull request/ });
 const start = (page: Page) => page.getByRole("button", { name: /^Review #12/ });
 
-/** An account that works outside of the sandbox. */
-function outside({ mock }: Orchard) {
+/** An account of a plugin, from before Orchard started agents only by itself. */
+function ofPlugin({ mock }: Orchard) {
   mock.world.accounts.push({
-    id: "plugin-t3-code", name: "Codex through t3-code", kind: "codex", cannot: CANNOT, available: true, budget: "no_limit", starts: "ask", pays: "The plugin says: your plan.", reach: "Everything that you can reach.", plugin: "t3-code", signedIn: "confirmed-0",
+    id: "plugin-t3-code", name: "Codex through t3-code", kind: "codex", cannot: CANNOT, available: false, why: "Nothing starts on this account any more.", budget: "no_limit", starts: "ask", pays: "", reach: "", plugin: "t3-code",
   });
 }
 
 test("pasting a project link looks it up automatically, selects an eligible reviewer, and reviews exactly that", async ({ page, orchard }) => {
   place(orchard);
-  outside(orchard);
+  ofPlugin(orchard);
   await orchard.open("projects/prj-orchard");
   await pick(page, "Review a pull request");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review a pull request");
@@ -39,11 +39,12 @@ test("pasting a project link looks it up automatically, selects an eligible revi
   await expect(part).toContainText("The owner knows what is wrong with pull request #12, and what the review could not check.");
   await audit(page);
 
-  // None of their code runs unless the owner says so, and an eligible reviewer is pre-selected while plugin accounts stay disabled.
+  // None of their code runs unless the owner says so, and an eligible reviewer is pre-selected.
   const checks = part.getByLabel("Run checks on sam’s code");
   await expect(checks).not.toBeChecked();
   await expect(chosen(part)).toHaveAccessibleName("Reviewer: Codex chooses the model");
-  await expect((await picker(part)).getByRole("button", { name: "Codex through t3-code chooses the model" })).toHaveAttribute("aria-disabled", "true");
+  await expect((await picker(part)).getByRole("button", { name: "Claude Code chooses the model" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /through t3-code/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await checks.check();
   await start(page).click();
@@ -247,7 +248,7 @@ test("what waits for a review waits until it is accepted, because nobody merges 
 
 test("the owner's own branch runs the checks at once, and what cannot be read says why", async ({ page, orchard }) => {
   place(orchard);
-  outside(orchard);
+  ofPlugin(orchard);
   const { mock } = orchard;
   mock.incoming = "There is no pull request #12 at tide/timer.";
   await orchard.open(address());
@@ -257,7 +258,8 @@ test("the owner's own branch runs the checks at once, and what cannot be read sa
   await card(page).getByRole("button", { name: "Refresh" }).click();
   await expect(card(page)).toContainText("branch in this repository");
   await expect(card(page).getByLabel("Run project checks on this pull request")).toBeChecked();
-  await expect((await picker(card(page))).getByRole("button", { name: "Codex through t3-code chooses the model" })).not.toHaveAttribute("aria-disabled", "true");
+  await expect((await picker(card(page))).getByRole("button", { name: "Claude Code chooses the model" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /through t3-code/ })).toHaveCount(0);
   await audit(page);
   // Without a place there, no pull request is one of this project.
   delete mock.project("prj-orchard").upstream;
@@ -267,7 +269,7 @@ test("the owner's own branch runs the checks at once, and what cannot be read sa
 
 test("a review of somebody else's copy offers nothing that the Host refuses for it", async ({ page, orchard }) => {
   place(orchard);
-  outside(orchard);
+  ofPlugin(orchard);
   const { mock } = orchard;
   await orchard.open(address());
   await start(page).click();
@@ -289,8 +291,8 @@ test("a review of somebody else's copy offers nothing that the Host refuses for 
   phase.status = "stopped";
   mock.changed([task.id], [task.projectId]);
   const open = await picker(page.getByRole("region", { name: /^Continue/ }));
-  await expect(open.getByRole("region", { name: "Codex through t3-code" })).toContainText("An agent through a plugin works outside");
-  await expect(open.getByRole("button", { name: "Codex through t3-code chooses the model" })).toHaveAttribute("aria-disabled", "true");
+  await expect(open.getByRole("button", { name: "Claude Code chooses the model" })).toBeVisible();
+  await expect(open.getByRole("button", { name: /through t3-code/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
 
   mock.project("prj-orchard").howToTry = { command: ["vite"], opens: "/" };

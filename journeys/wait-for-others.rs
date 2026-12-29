@@ -3108,26 +3108,6 @@ async fn nothing_is_approved_beforehand_on_a_tool_that_should_name_somebody() ->
     Ok(())
 }
 
-/// The owner's yes counts there as on any other account.
-#[tokio::test]
-async fn what_the_owner_approved_starts_through_a_plugin() -> Result<()> {
-    let desk = Desk::open().await?;
-    let store = &desk.store;
-    store.know_plugin("home", "t3-code", "/a").await?;
-    sqlx::query(
-        "INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown)
-        VALUES ('home','codex','t3-code','codex-abc','chatgpt_plan','own_logins','')",
-    )
-    .execute(&desk.raw)
-    .await?;
-    let task = desk.ready("Alarms").await?;
-    assert!(store.to_start("home").await?.is_empty(), "nobody said so");
-    done(desk.by_itself(&task, &[0]).await?);
-    assert_eq!(desk.start_approved().await?.len(), 1);
-    assert!(store.to_start("home").await?.is_empty(), "once");
-    Ok(())
-}
-
 /// The page shows nothing about an approval any more once all of it has started. A tap from before
 /// it is old all the same.
 #[tokio::test]

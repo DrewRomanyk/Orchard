@@ -129,7 +129,7 @@ impl Orchard {
             }
             // Nobody listens, because there is no process to tell anything.
             let _ = self.live.add(&run.worker);
-            // A plugin's product can be away for long, so the start waits only for the others.
+            // Only the owner can end the wait of one that a plugin started.
             let is_waited_for = run.plugin.is_none();
             let settled = self.spawn(|orchard| orchard.settle_one(run));
             if is_waited_for {
@@ -158,7 +158,7 @@ impl Orchard {
             };
             Some(Remains::Process(recorded, vec![]))
         });
-        let remains = run.plugin.map(|run| Remains::Plugin(run, None));
+        let remains = run.plugin.map(|run| Remains::Plugin(run));
         let remains = remains.or(process);
         let remains = remains.filter(|_| !run.stopped);
         self.forget_wait(&run.worker);

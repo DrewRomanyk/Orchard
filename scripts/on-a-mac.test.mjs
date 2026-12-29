@@ -106,7 +106,7 @@ test("whoever changes code for a Mac, code that asks for the system or a file wi
   assert(needs("crates/a/src/one.rs"));
   write("crates/a/src/lib.rs", '#[cfg(target_os = "linux")]\nmod one;\n');
   assert(!needs("crates/a/src/one.rs"));
-  assert(needs("runners/a.mjs", 'if (process.platform === "darwin") {}'));
+  assert(needs("extensions/a.mjs", 'if (process.platform === "darwin") {}'));
   assert(needs("web/tests/host/a.spec.ts", 'test("a", { tag: "@mac" }, () => {});'));
   assert(!needs("docs/a.md", "process.platform"));
   for (const name of ["playwright", "playwright.host"]) assert(needs(`web/${name}.config.ts`, "export default {};"), "a Mac plays the panel with these settings too");

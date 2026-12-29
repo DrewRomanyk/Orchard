@@ -33,7 +33,6 @@ impl Orchard {
                 .collect(),
             only_by_tap: only_by_tap.map(|why| match why {
                 Only::Plan => OnlyByTap::Plan,
-                Only::Plugin => OnlyByTap::Plugin,
                 Only::Spent => OnlyByTap::Spent,
                 Only::NoBudget => OnlyByTap::NoBudget,
                 Only::AccountAsks => OnlyByTap::AccountAsks,

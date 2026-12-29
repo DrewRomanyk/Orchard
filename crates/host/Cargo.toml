@@ -129,16 +129,8 @@ name = "kinds-that-come-along"
 path = "../../journeys/kinds-that-come-along.rs"
 
 [[test]]
-name = "plugin-runs"
-path = "../../journeys/plugin-runs.rs"
-
-[[test]]
-name = "run-through-a-plugin"
-path = "../../journeys/run-through-a-plugin.rs"
-
-[[test]]
-name = "run-in-a-room"
-path = "../../journeys/run-in-a-room.rs"
+name = "left-by-a-plugin"
+path = "../../journeys/left-by-a-plugin.rs"
 
 [[test]]
 name = "killed-host"

@@ -39,18 +39,9 @@ Orchard has its own bare copy of each project. A worker gets a plain clone. Git 
 
 **Limits:** no file over 8 GB, and 1,000 more processes than when the run began, on Linux 4,000 more threads. The system counts all programs of the owner together, so other work on the computer can use this up, and then the agent sees "Resource temporarily unavailable". Only a closed room for an agent counts for itself, from Linux 5.14 on: 1,000 for each. In a container `pids.max` counts too.
 
-**Memory has no limit.** If it runs out on Linux, the kernel ends something of an agent or a check before Orchard, as long as Orchard needs less than half of the memory itself (`oom_score_adj`, 500 higher than its own). It also ends them before the owner's other programs that need less than half. This is against accidents: a program can undo it for itself. An agent that a plugin starts itself, outside of a closed room, does not get it. A Mac has no such order.
+**Memory has no limit.** If it runs out on Linux, the kernel ends something of an agent or a check before Orchard, as long as Orchard needs less than half of the memory itself (`oom_score_adj`, 500 higher than its own). It also ends them before the owner's other programs that need less than half. This is against accidents: a program can undo it for itself. A Mac has no such order.
 
 The `orchard` program has a subcommand for each helper process: `limited`, `guard`, `leash`, `room` and `stand-in`. The [scripts](scripts) for the stand-in cover finish, ask, crash and hang.
-
-## The runner contract
-
-`contract` holds the types and the trait of the [runner contract](../../contracts/runner/README.md). The Host uses them for plugins, not yet for the tools here (old-489).
-
-- `Request::read` and `Answer::read` are the only way in for a line. `Talk` holds the rules between lines, and `Strict` puts it around any runner.
-- `NoAnswer` is a fault, and never an honest `unknown`.
-- `Bridge` speaks with a separate program, one process for each call.
-- The tests read the same examples as `scripts/check-contracts.py`. Change a rule there first.
 
 ## What each tool's sandbox stops
 
@@ -87,7 +78,7 @@ A tool can shorten an answer before the model reads it, and Orchard does not hea
 |---|---|---|
 | Codex 0.180.0 | Tested: cuts the middle out of more than some 40,000 bytes | Tested: 390 KB arrive whole |
 | Claude Code | Read: more than 50,000 characters go into a file | Read: up to 500,000 arrive whole |
-| Antigravity, and tools behind a plugin | Not known | [Parts of less than 20,000 bytes](../../contracts/worker-tools/README.md#a-long-answer) |
+| Antigravity | Not known | [Parts of less than 20,000 bytes](../../contracts/worker-tools/README.md#a-long-answer) |
 
 A whole answer can still fill the memory of a model: Codex dropped one of 1.5 MB at once. If a later Codex calls Orchard's tools by another name, only [`tests/long_answers.rs`](tests/long_answers.rs) notices.
 
@@ -112,7 +103,6 @@ A whole answer can still fill the memory of a model: Codex dropped one of 1.5 MB
 - **Codex prints nothing while a model answers,** only what is complete. So from `turn.started` on nobody can say that no model answered, also if nothing follows.
 - **A tool can shorten a long conversation by itself,** and then the brief is gone from it. Claude Code prints `compact_boundary`. Codex 0.179.0 prints nothing about it.
 - **Antigravity does not go on.** It has `--conversation ID`, but nobody has shown that the settings, hooks and sandbox of the new run hold there, and only a real model can show it.
-- **A plugin does not go on yet.** [The contract](../../contracts/runner/README.md#planned-going-on-with-a-conversation) says what is missing.
 
 ### Programs for the commands
 
@@ -162,7 +152,7 @@ Sources: [headless mode](https://code.claude.com/docs/en/headless), [flags](http
 
 ## A closed room for an agent
 
-`AgentRoom` builds the [room that a plugin asks for](../../contracts/runner/README.md#a-room-that-orchard-holds) and holds it with a guard. Linux only. So far no owner can use it, only Orchard's own tests. `sh scripts/try-linux-sandbox.sh` says whether a computer can build one. `try_out`, `start` and `end_room` are for the Host alone, and nothing here checks who asks.
+`AgentRoom` builds a room for a whole agent and holds it with a guard. Linux only. Nothing in Orchard starts an agent in one any more, only the tests here. It goes too ([#285](https://github.com/DrewRomanyk/Orchard/issues/285)). `sh scripts/try-linux-sandbox.sh` says whether a computer can build one. `try_out`, `start` and `end_room` are for the Host alone, and nothing here checks who asks.
 
 - **It holds what the owner confirmed,** looked at again before each start, and a network with nothing but one way out: a small proxy in the Host's process that knows `CONNECT name:port` for the confirmed servers.
 - **A server is on the internet, in the owner's own network or on this computer.** The owner confirms which. A name may change its address, but not its kind. Addresses such as 169.254.169.254 are never reached.
@@ -181,7 +171,6 @@ What stays open:
 - An agent reaches more of the kernel than a check, through namespaces of its own.
 - `/tmp` is memory without a limit, so a room can fill the computer's memory.
 - If the guard is killed in its first milliseconds, half of bubblewrap can stay behind. The place then stays taken until somebody ends that process.
-- Without `orchard serve --room-proxy` nothing connects on a computer that reaches the internet only through a proxy.
 
 ## Checks
 

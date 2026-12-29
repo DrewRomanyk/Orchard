@@ -13,7 +13,7 @@ const THEIRS: &str = "(space,id) IN (SELECT space,account FROM plugin_accounts)"
 /// earlier runs. Its budget ends as with a yes that the owner takes back.
 ///
 /// What they accepted about the end of its runs counted only once the plugin saw nothing of them any
-/// more. Nobody looks now, so it is not asked for any more. See [`crate::Store::accept_lost`].
+/// more. Nobody looks now, so it is not asked for any more. See [`crate::Store::accept_end`].
 pub(crate) async fn end_every_yes(tx: &mut SqliteConnection) -> Result<()> {
     let accounts: Vec<(String, String)> =
         sqlx::query_as("SELECT space,account FROM plugin_accounts ORDER BY space,account")

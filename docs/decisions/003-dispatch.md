@@ -49,7 +49,7 @@ Anthropic says that `claude -p` and third-party apps [draw from the limits of th
 
 ### Which models a tool offers
 
-Orchard keeps no list, because it would get old. It asks the tool when the owner opens a page that shows the answer, or when a choice is about to be used, and sends nothing to a model. Antigravity is not asked, because nobody has looked at its answer. A plugin says its models with [`models`](../../contracts/runner/README.md#the-models-of-an-account).
+Orchard keeps no list, because it would get old. It asks the tool when the owner opens a page that shows the answer, or when a choice is about to be used, and sends nothing to a model. Antigravity is not asked, because nobody has looked at its answer.
 
 **The owner chooses model and effort with the tap that starts a worker,** and the page says beside the button what is chosen.
 

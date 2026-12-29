@@ -1,11 +1,20 @@
-//! `scripts/runner_rules.py` has the same rules.
-//!
-//! They catch a plugin that names too much. They hold back no plugin that means harm, because its
-//! program runs as the owner already.
-
 use std::{fs, os::unix::fs::MetadataExt, path::Path};
 
-use super::{FullPath, NoAnswer, RoomPlan};
+use serde::{Deserialize, Serialize};
+
+use super::words::{Argument, Few, FullPath, Server, Set};
+
+/// Besides the system's programs, the run's own folders and Orchard's tools. The owner confirms
+/// exactly this. See [`RoomPlan::check`] for what is refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomPlan {
+    /// All of the room ends with it.
+    pub program: FullPath,
+    pub args: Few<Argument, 0, 20>,
+    pub readable: Set<FullPath, 0, 20>,
+    /// Nothing else can be reached.
+    pub servers: Set<Server, 0, 20>,
+}
 
 /// The system as it runs. A service behind a socket there would work for the agent outside its
 /// room, and nobody could promise that nothing is left.
@@ -14,14 +23,11 @@ const RUNNING: [&str; 5] = ["/proc", "/sys", "/dev", "/run", "/var/run"];
 /// What every room has of its own, or from the system. Something else there would cover it.
 const OWN: [&str; 4] = ["/tmp", "/etc", "/etc/hosts", "/usr"];
 
-type Fits = Result<(), NoAnswer>;
+/// What is wrong with it.
+type Fits = Result<(), &'static str>;
 
 fn ensure(fits: bool, why: &'static str) -> Fits {
-    if fits {
-        Ok(())
-    } else {
-        Err(NoAnswer::Contradiction(why))
-    }
+    if fits { Ok(()) } else { Err(why) }
 }
 
 fn touches(one: &Path, other: &Path) -> bool {
@@ -35,7 +41,7 @@ fn sorted<T: Ord>(all: &[T]) -> Vec<&T> {
 }
 
 const HOME: &str = "It is the home folder, or that is in it";
-const CLOSED: &str = "It reaches into a folder of Orchard or of another plugin";
+const CLOSED: &str = "It reaches into a folder of Orchard";
 
 /// What nothing in a room may be, by its name, also not what Orchard itself puts there.
 pub(crate) fn stays_out(path: &Path, home: &Path) -> Fits {
@@ -71,8 +77,7 @@ impl RoomPlan {
     }
 
     /// By names alone, so [`RoomPlan::check_disk`] belongs to it. All of these are real paths.
-    /// `closed` are Orchard's own folders, also the one of this plugin, and those of the other
-    /// plugins. `confirmed` is what the owner agreed to, once they did.
+    /// `closed` are Orchard's own folders. `confirmed` is what the owner agreed to, once they did.
     pub fn check(&self, home: &Path, closed: &[&Path], confirmed: Option<&Self>) -> Fits {
         for path in self.paths() {
             let path = Path::new(&**path);

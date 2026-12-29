@@ -74,7 +74,7 @@ function LeftOut({ refused }: { refused: Refused[] }) {
   );
 }
 
-const partWord: Record<BundlePart["part"], string> = { extension: "Extension", kind: "Kind", connector: "Connector", runner: "Runner" };
+const partWord: Record<BundlePart["part"], string> = { extension: "Extension", kind: "Kind", connector: "Connector" };
 
 function Attached({ bundles }: { bundles: Bundle[] }) {
   return (

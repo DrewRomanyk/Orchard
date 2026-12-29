@@ -90,7 +90,7 @@ test("while it works its words come one by one, and what is at its end is at wor
 test("an agent that wanted to end before it read a message goes on, and nothing of that is in red", () => {
   const refused = `${NOT_READ} Nothing was proposed, and your run goes on. Call take_messages, do what the message needs, and then finish.`;
   const { all } = read([
-    // Of a real tool, and below that of a played one or a plugin.
+    // Of a real tool, and below that of a played one.
     line(1, "orchard", "orchard finish_phase", { id: "end", does: "call", state: "running", given: "{}" }), line(1, "orchard", "orchard finish_phase", { id: "end", does: "call", state: "failed", got: refused }),
     line(2, "problem", `orchard finish_phase: ${refused}`), line(3, "problem", `orchard finish: ${NOT_ANSWERED} Call take_messages`),
     // Another no stays what it is, also a command that only prints these words.

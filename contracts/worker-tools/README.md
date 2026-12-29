@@ -24,10 +24,10 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 | [finish](finish.schema.json) | Lead, thread | yes |
 | [submit_feedback](../submit-feedback/README.md) | worker, Lead | no |
 
-- No field names a sender, a recipient, a phase or a kind of authority. The Host takes those from the run's token. In a closed room the tools work for [one session](../runner/README.md#one-session-has-the-tools).
+- No field names a sender, a recipient, a phase or a kind of authority. The Host takes those from the run's token. In a closed room the tools work for one session: the first one that calls a tool has them until the room ends.
 - The schema that an agent sees is simpler than the contract, because model providers refuse references and conditions. The tool's description names the conditions, and the Host applies all of them. The [checker](../../crates/host/src/schema.rs) refuses a schema with a keyword that it does not know.
 - The listing omits `task` for a worker linking its own artifact and requires it for a Lead. Only workers see `onlyThisPhase`. Threads have no message IDs to mark in `finish`. The Host still reads the original fields.
-- `read_plan` never says who is signed in. It leaves plugin accounts for the owner to choose when [accepting the list](../proposal/README.md).
+- `read_plan` never says who is signed in.
 
 [Measure what each role sees](field-notes.md), including the first two replies.
 
@@ -69,7 +69,7 @@ If the owner [lets the Lead accept results](../../docs/decisions/012-who-decides
 
 - **A yes is refused until this run was given every part.** Agent tools cut a long answer without a word, so no part has more than 20,000 bytes. What the worker says of its own work comes last, under names that say so.
 - A change with more than 60,000 bytes, a file that is not text, and a change that Orchard cannot read go to the owner.
-- `steered` says that somebody also wrote to the agent in the product of its plugin, or that Orchard cannot tell. If that turns out after this run began to read, **the first yes is refused with that sentence**, and the next one counts.
+- `steered` says that somebody also wrote to the agent, or that Orchard cannot tell. Only a run from before version 81 through a plugin can have that. If that turns out after this run began to read, **the first yes is refused with that sentence**, and the next one counts.
 - A yes counts only if everything that would send the result to the owner is still quiet in the step that stores it. Otherwise nothing is accepted, and the answer says `with: owner` and why. A yes stands. There is no word for accepting despite a check, and none for "no".
 - If the worker should change something, the Lead says `leave_to_owner` with `repair`. The owner finds that text in the field of "Send back" and can change it. Nothing reaches a worker without their tap.
 

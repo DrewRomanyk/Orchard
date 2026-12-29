@@ -972,7 +972,7 @@ fn nothing_goes_that_could_be_the_only_copy() {
         world.data("private/before/55/orchard.db"),
         world.data("private/before/55/projects/p1.git/HEAD"),
         world.data("private/notes/p1.git/notes.md"),
-        world.data("private/plugins/fake/sign-in"),
+        world.data("private/plugins/t3-code/sign-in"),
         world.data("private/evidence").join("a".repeat(64)),
         world.data("kept/p99-1/only-here.txt"),
         world.data("kept/.p99-2.12-0.old/only-here.txt"),

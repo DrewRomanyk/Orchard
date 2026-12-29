@@ -216,7 +216,6 @@ impl Orchard {
         if !self.has_settled(&one.phase, view.phases[position].blocked)? {
             return Ok(());
         }
-        self.may_go_on(&view, &one.account)?;
         let room = self.disk_for_start(&view.summary.project).await?;
         if let Some(why) = self.was_asked_in_vain(one) {
             return Err(why);
@@ -224,7 +223,7 @@ impl Orchard {
         if let Err(why) = self.is_known_to_have(&account, &one.asks).await {
             return self.has_it_no_more(one, why).await;
         }
-        if let Some(why) = self.just_said_no(&one.account) {
+        if let Some(why) = self.tools.just_said_no(&one.account) {
             return Err(Refusal::new(Problem::Blocked, why));
         }
         let attempt = self.attempt(&view, StartedBy::Itself);
@@ -239,7 +238,7 @@ impl Orchard {
             return Ok(());
         }
         let account = self.usable(&one.account).await?;
-        if self.mark_of(&one.account) != who {
+        if self.tools.who(&one.account) != who {
             // Another answer came meanwhile. The next look asks again.
             return Ok(());
         }
@@ -277,7 +276,7 @@ impl Orchard {
             self.has_it_no_more(one, why).await?;
             return Ok(None);
         }
-        let who = self.mark_of(&one.account);
+        let who = self.tools.who(&one.account);
         Ok(Some((who, self.who_is_at(&one.own, &one.account).await?)))
     }
 

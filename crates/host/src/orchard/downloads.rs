@@ -19,10 +19,9 @@ use orchard_store::ProjectView;
 
 use super::{
     Orchard, Reply,
-    attached::quoted,
     disk_room::{ago, is_folder},
     places::Places,
-    runner,
+    quoted, runner,
 };
 use crate::types::{Downloads, Preparing, Problem, Refusal};
 

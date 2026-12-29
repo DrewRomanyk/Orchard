@@ -78,7 +78,6 @@ function NoneByItself({ why, project, account }: { why: OnlyByTap; project: stri
   const accounts = <a className={LINK} href={href(["accounts"])}>Go to Agents and plans</a>;
   const [says, then]: [ReactNode, ReactNode] = {
     plan: [<>This Lead is on a Claude plan, so Orchard never starts it by itself.</>, lead] as const,
-    plugin: [<>A plugin starts this Lead, so Orchard never starts it by itself.</>, lead] as const,
     lead_asks: [<>You did not allow that this Lead starts by itself.</>, lead] as const,
     account_asks: [<>You did not allow that work on {name} starts by itself, and the Lead is on it.</>, accounts] as const,
     no_budget: [<>You chose no budget for {name} yet, so the Lead on it does not start by itself.</>, accounts] as const,

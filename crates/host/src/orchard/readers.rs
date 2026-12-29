@@ -252,10 +252,6 @@ fn asked(item: &InboxItem, by_lead: bool) -> Option<(&'static str, Option<Words>
             "A worker ended without a result. The page says why. Decide how it goes on.",
             None,
         ),
-        InboxKind::Unseen => (
-            "Orchard has not seen a worker for a while. The page says why. Stop it if this stays so.",
-            None,
-        ),
         InboxKind::Continue => ("Let the next worker go on.", None),
         InboxKind::Action => (
             "Decide about a change outside of Orchard. The page says which one.",
@@ -447,10 +443,12 @@ impl ReaderDesk for Orchard {
             };
             needs_you.extend(need);
         }
-        if inbox.plugins > 0 {
-            let what = match inbox.plugins {
-                1 => "A plugin that runs agents waits for you.".into(),
-                n => format!("{n} plugins that run agents wait for you."),
+        if inbox.left_runs > 0 {
+            let what = match inbox.left_runs {
+                1 => "An agent that a plugin started may still work, and only you can look.".into(),
+                n => format!(
+                    "{n} agents that plugins started may still work, and only you can look."
+                ),
             };
             needs_you.insert(
                 0,
@@ -570,7 +568,7 @@ impl Orchard {
             leads: self.store.leads_to_start(SPACE).await?,
             proposals: self.store.open_proposals(SPACE).await?,
             drafts: self.store.drafts(SPACE).await?,
-            plugins: self.holding_plugins(),
+            left_runs: self.store.left_by_plugins(SPACE).await?.len(),
             kinds: linked.standing(),
             threads: (talks.filter(|one| threads::needs_a_tap(one, now))).collect(),
         };

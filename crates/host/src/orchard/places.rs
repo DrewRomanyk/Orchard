@@ -9,7 +9,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use orchard_runner::{Attempt, Name, contract::StartMark, halves};
+use orchard_runner::{Attempt, Name, halves};
 use orchard_store::Worker;
 
 use crate::{
@@ -36,8 +36,6 @@ impl Places {
     pub fn open(root: &Path) -> io::Result<Self> {
         let places = Self { root: root.into() };
         crate::data::private_folder(&places.private())?;
-        crate::data::private_folder(&places.plugin_notes())?;
-        crate::data::private_folder(&places.private().join("plugins"))?;
         crate::data::private_folder(&places.readers())?;
         crate::data::private_folder(&places.evidence())?;
         Ok(places)
@@ -87,20 +85,6 @@ impl Places {
         self.private().join("runs")
     }
 
-    /// There while an agent of this run can have got away from the call that started it, so that nobody
-    /// has a note about it.
-    pub fn start_mark(&self, worker: &Worker) -> PathBuf {
-        self.mark_of(run_name(worker).as_ref()).file
-    }
-
-    /// `run` is a [`run_name`].
-    pub fn mark_of(&self, run: &OsStr) -> StartMark {
-        StartMark {
-            file: self.runs().join(run).join("start"),
-            folder: self.root.join("work").join(run),
-        }
-    }
-
     /// What a tool keeps of the conversation that began with this run, unless it keeps that beside the
     /// owner's own.
     pub fn conversation(&self, began: &Worker) -> PathBuf {
@@ -129,7 +113,6 @@ impl Places {
         self.private().join("readers")
     }
 
-    /// The plugin's own folder for good, with its sign-in.
     pub fn plugin(&self, id: &str) -> PathBuf {
         self.private().join("plugins").join(id)
     }

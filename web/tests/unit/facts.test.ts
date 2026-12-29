@@ -16,12 +16,11 @@ test("the Lead's answer can be corrected until its phase is accepted or the desi
 });
 
 test("that somebody wrote to the agent is news, and that nobody can tell is none", () => {
-  const says = (word: "yes" | "unknown" | "not_yet") => ({ word, products: ["Omnigent"], plugins: ["omnigent"] });
-  assert.equal(steeredChanged(says("not_yet"), says("unknown")), undefined);
-  assert.equal(steeredChanged(says("not_yet"), undefined), undefined);
+  const says = (word: "yes" | "unknown") => ({ word, products: ["Omnigent"], plugins: ["omnigent"] });
+  assert.equal(steeredChanged(says("unknown"), undefined), undefined);
   assert.equal(steeredChanged(undefined, says("unknown")), undefined);
-  for (const was of [undefined, says("not_yet"), says("unknown")]) assert.match(steeredChanged(was, says("yes"))!, /somebody also wrote/);
-  // A plugin that does not answer has no name for its product, only its ID.
+  for (const was of [undefined, says("unknown")]) assert.match(steeredChanged(was, says("yes"))!, /somebody also wrote/);
+  // Of a plugin that this Orchard never knew only the ID is there.
   assert.equal(steeredChanged({ ...says("yes"), products: ["omnigent"] }, says("yes")), undefined);
   const both = { word: "yes" as const, products: ["Omnigent", "T3 Code"], plugins: ["omnigent", "t3-code"] };
   assert.match(steeredChanged(says("yes"), both)!, /somebody also wrote/);
@@ -38,8 +37,7 @@ test("the first answer of a tool is no change, but everything the owner could re
   const changed = (was: Account[], now: Account[]) => accountsChanged(was.map(terms), now.map(terms));
   assert.equal(changed([asked], [ready]), undefined);
   assert.equal(changed([asked], [missing]), undefined);
-  const risk = { says: "It may go on.", number: 0 };
-  assert.equal(changed([{ ...asked, risk }], [{ ...ready, risk, signedIn: "m1" }]), undefined);
+  assert.equal(changed([asked], [{ ...ready, signedIn: "m1" }]), undefined);
   const says = "what Codex costs or may do";
   assert.equal(changed([asked], [{ ...ready, pays: "Your own card." }]), says);
   assert.equal(changed([ready], [missing]), says);
@@ -49,8 +47,6 @@ test("the first answer of a tool is no change, but everything the owner could re
   assert.equal(changed([asked], []), says);
   assert.equal(changed([asked, { ...ready, id: "b", name: "Other" }], [ready, { ...missing, id: "b", name: "Other" }]), "what Other costs or may do");
   assert.equal(changed([{ ...ready, signedIn: "m1" }], [{ ...ready, signedIn: "m2" }]), "who is signed in to Codex");
-  const ofPlugin = { ...ready, plugin: "workshop" };
-  assert.equal(changed([{ ...ofPlugin, signedIn: "m1" }], [{ ...ofPlugin, signedIn: "m2" }]), "what you confirmed about Codex");
   assert.equal(changed([asked], [{ ...ready, signedIn: "m1" }]), undefined);
   // What an account that is not chosen costs is read when it is chosen.
   const chosen = (id: string) => accountsChanged([ready, { ...ready, id: "b", name: "Other" }].map(terms), [ready, { ...missing, id: "b", name: "Other" }].map(terms), id);

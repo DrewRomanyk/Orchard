@@ -110,10 +110,7 @@ pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalV
 pub use overrides::OverrideView;
 pub use own_words::{Fate, FateState, NewWords, OwnWords};
 pub use pauses::{PauseShown, PauseView, Paused, Running};
-pub use plugins::{
-    KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,
-    Yes,
-};
+pub use plugins::{KnownPlugin, LeftRun, Named, PluginRun, Steered, Wrote};
 pub use projects::{Agent, LeadSetting, NewProject, Settings};
 pub use proposals::{
     Accept, Decision, Line, LineWait, List, Misfit, NotAccepted, On, OpenList, ProposalView,
@@ -835,6 +832,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     tx.execute(sqlx::raw_sql(include_str!("host.sql"))).await?;
     identities::fill(&mut tx).await?;
     if version < WITHOUT_PLUGINS {
+        tx.execute("DROP VIEW IF EXISTS risks").await?;
         without_plugins::end_every_yes(&mut tx).await?;
     }
     if never_said_where_undone {

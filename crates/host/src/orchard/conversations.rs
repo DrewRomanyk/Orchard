@@ -248,7 +248,7 @@ impl Orchard {
     /// Who is signed in to the tool of this account, asked at this moment, as a hash. `None` if it is one
     /// that never says it. Takes long, so call it before any lock.
     pub(super) async fn signed_in_now(&self, account: &AccountView) -> Reply<Option<String>> {
-        let who = self.mark_of(&account.id);
+        let who = self.tools.who(&account.id);
         let adapter = self.tools.adapter(&account.id, "", "", None, None);
         let said = match adapter {
             Some(adapter) => blocking(move || adapter.person()).await?,

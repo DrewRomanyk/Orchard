@@ -110,8 +110,6 @@ pub fn may_take(
 pub enum OnlyByTap {
     /// The terms of its plan do not allow it. Only another account helps.
     Plan,
-    /// A program of others starts its agent. Only another account helps.
-    Plugin,
     Spent,
     NoBudget,
     /// The owner did not allow that work on this account starts by itself.
@@ -127,7 +125,6 @@ pub fn only_by_tap(allowed_by_owner: bool, policy: RoutePolicy) -> Option<OnlyBy
     let taken = may_take(allowed_by_owner, answer, LastRun::Never, false, Pace::Runs);
     taken.err()?;
     Some(match policy.route {
-        ExecutionRoute::Plugin => OnlyByTap::Plugin,
         ExecutionRoute::PersonalSubscription(plan) if !plan.may_start_itself() => OnlyByTap::Plan,
         _ if policy.budget == Budget::Spent => OnlyByTap::Spent,
         _ if policy.budget == Budget::NotSet => OnlyByTap::NoBudget,
@@ -195,7 +192,6 @@ mod tests {
             (plan(Subscription::ChatGpt), None),
             (plan(Subscription::Google), None),
             (plan(Subscription::Claude), Some(OnlyByTap::Plan)),
-            (ExecutionRoute::Plugin, Some(OnlyByTap::Plugin)),
         ] {
             for budget in [Budget::NotSet, Budget::NoLimit, Budget::Left, Budget::Spent] {
                 for (balanced, allowed) in
@@ -216,7 +212,7 @@ mod tests {
                         assert!(!named.contains(&why), "{policy:?} {named:?}");
                         named.push(why);
                         match why {
-                            OnlyByTap::Plan | OnlyByTap::Plugin => break,
+                            OnlyByTap::Plan => break,
                             OnlyByTap::Spent | OnlyByTap::NoBudget => {
                                 policy.budget = Budget::NoLimit;
                             }

@@ -41,7 +41,6 @@ export const stateWord: Record<InboxItem["kind"] | "on_its_way" | "dropped", str
   question: "Question",
   result: "Result ready",
   stopped: "Stopped",
-  unseen: "Worker not seen",
   continue: "Ready to continue",
   approve_design: "Brief to approve",
   start: "Ready to start",
@@ -163,8 +162,7 @@ const endedWord: Record<NonNullable<Run["ending"]>, string> = {
 };
 
 /**
- * The owner or Orchard stopped it, and Orchard still cleans up. Something of it may work on, and a plugin may never say that
- * nothing does. Or it is gone and only its edits are not kept yet. So the words for it say neither.
+ * The owner or Orchard stopped it, and Orchard still cleans up. Something of it may work on. Or it is gone and only its edits are not kept yet. So the words for it say neither.
  */
 export const isStopping = ({ ending, closing }: Run) => ending === "stopped" && closing === true;
 
@@ -181,7 +179,7 @@ export function runWord(run: Run): string {
   return run.ending ? endingWord[run.ending] : "Ended";
 }
 
-/** What works on an account, whatever the owner called it. Not for one of a plugin: there `kind` says who pays, and nobody knows the tool. */
+/** What works on an account, whatever the owner called it. Not for one of a plugin: there `kind` says who paid, and nobody knows the tool. */
 export const toolWord: Record<Account["kind"], string> = {
   codex: "Codex", claude: "Claude Code", antigravity: "Antigravity", stand_in: "The stand-in",
 };
@@ -195,7 +193,7 @@ export function modelWord({ models, asks }: Run): string | undefined {
     const others = asked.filter((name) => !worked.includes(name));
     return others.length ? `Asked for the model ${row(others)}, but ${row(worked)} answered` : `Model: ${row(worked)}`;
   }
-  // What a tool or a plugin names is more exact than the short name that the owner chose.
+  // What a tool names is more exact than the short name that the owner chose.
   if (!asked.length && asks?.model !== undefined) asked.push(asks.model);
   if (asked.length) return `Asked for the model ${row(asked)}. Nobody said which one answered`;
   return models && "Model not known";
@@ -229,9 +227,9 @@ export function actsThen(all: ActsThen[]): string {
 export const actsMore = (read: ActsThen[], now: ActsThen[]): boolean =>
   now.some(({ action, shown }) => !read.some((one) => one.action === action && one.shown === shown));
 
-/** Whether somebody else wrote to the agents of a result. No more than that: it says nothing about another session that changed the same files. */
+/** Whether somebody else wrote to the agents of a result, which a plugin could let them do. No more than that: it says nothing about another session that changed the same files. */
 export function steeredSays({ word, products }: Steered): string {
-  const says = { yes: "Somebody also wrote", unknown: "Orchard cannot tell whether somebody also wrote", not_yet: "Orchard cannot tell yet whether somebody also wrote" }[word];
+  const says = { yes: "Somebody also wrote", unknown: "Orchard cannot tell whether somebody also wrote" }[word];
   return `${says} to this agent in ${word === "yes" ? list(products) : products.join(" or ")}.`;
 }
 

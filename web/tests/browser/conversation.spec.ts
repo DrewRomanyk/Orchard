@@ -1,7 +1,7 @@
 // Guards tap, leaves, data: a double tap on Send stops nothing, a stranger's text stays text, and no words are lost
 import type { Locator, Page } from "@playwright/test";
 import type { AgentStep, LogLine } from "../../src/api/types.ts";
-import { audit, expect, test, type Orchard } from "./orchard.ts";
+import { audit, beside, expect, test, type Orchard } from "./orchard.ts";
 
 const field = (page: Page) => page.getByRole("textbox", { name: "Write back" });
 const latest = (page: Page) => page.getByRole("button", { name: "Latest" });
@@ -482,3 +482,43 @@ for (const [how, says] of [["stopped", /It goes on once you tap Continue, and th
     if (how !== "stopped") await expect(log).not.toContainText("Continue");
   });
 }
+
+test("what the program in a closed room printed is folded away, and open at once when the run failed", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-drafts-build");
+  const lines = mock.world.logs.get(phase.id)!;
+  const last = lines.at(-1)!;
+  lines.push({ ...last, n: last.n + 1, kind: "room", text: "Connected as orchard-c8b79fe7" }, { ...last, n: last.n + 2, text: "The worker ended." });
+  phase.run!.ending = "finished";
+  await orchard.open("tasks/t-drafts");
+  await page.getByRole("link", { name: /Thread$/ }).first().click();
+  const title = page.getByText("What the program in the closed room printed (1 line)");
+  const line = page.getByText("Connected as orchard-c8b79fe7");
+  await expect(title).toBeVisible();
+  await expect(line).toBeHidden();
+  await page.getByRole("log").getByText(/^Worked/).click();
+  await expect(page.getByText("The worker ended.", { exact: true })).toBeVisible();
+  await title.click();
+  await expect(line).toBeVisible();
+  await audit(page);
+  phase.run!.ending = "failed";
+  await page.reload();
+  await expect(line).toBeVisible();
+});
+
+// More than the page shows at first, and more than it gets at once.
+for (const many of [300, 1200]) test(`a problem before ${many} lines of the closed room is on screen, and the room unfolds`, async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-drafts-build");
+  const { at } = mock.world.logs.get(phase.id)![0]!;
+  const room = Array.from({ length: many }, (_, i) => ({ n: i + 2, run: 1, at, kind: "room" as const, text: `Connected ${i + 1}.` }));
+  mock.world.logs.set(phase.id, [{ n: 1, run: 1, at, kind: "problem", text: "It lost some lines." }, ...room]);
+  phase.run!.ending = "finished";
+  await orchard.open("tasks/t-drafts");
+  await page.getByRole("link", { name: /Thread$/ }).first().click();
+  const log = beside(page, "Thread");
+  await expect(log.getByText("It lost some lines.")).toBeInViewport();
+  await log.getByText(/^What the program in the closed room printed/).click();
+  await expect(log.getByText(`Connected ${many}.`)).toBeAttached();
+  await expect(log.getByText("Connected 1.", { exact: false }).first()).toBeAttached();
+});

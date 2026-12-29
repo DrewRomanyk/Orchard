@@ -17,11 +17,6 @@ use serde::{Deserialize, Serialize};
 /// its first moment, so two starts at once could leak a guard's stdin, and the guard would then
 /// not notice that the Host died.
 pub(crate) fn spawning(command: &mut Command) -> io::Result<Child> {
-    spawning_heard(command).map(|(child, _)| child)
-}
-
-/// The same, with what its guard says after [`crate::guard::own::ask_first`]. Without a guard there is none.
-pub(crate) fn spawning_heard(command: &mut Command) -> io::Result<(Child, Option<io::PipeReader>)> {
     static ONE: Mutex<()> = Mutex::new(());
     let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     crate::guard::own::starting(command, one)
@@ -460,7 +455,7 @@ impl Table {
 
     /// The owner's processes, without this process and what it started.
     #[cfg(not(target_os = "linux"))]
-    pub fn others(&self) -> Vec<Seen> {
+    fn others(&self) -> Vec<Seen> {
         let own = std::process::id();
         let below = self.below(own);
         let is_other = |id: u32, p: &Process| {
@@ -472,19 +467,6 @@ impl Table {
             started: p.started.clone(),
         });
         seen.collect()
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    pub fn parent(&self, pid: u32) -> Option<u32> {
-        self.0.get(&pid).map(|p| p.parent)
-    }
-
-    /// Whether whatever started it has ended, or it is one of the system's own services. Right after such an
-    /// end the parent is gone already, and the system has not named another one yet.
-    #[cfg(not(target_os = "linux"))]
-    pub fn is_orphan(&self, pid: u32) -> bool {
-        self.parent(pid)
-            .is_some_and(|parent| parent == 1 || !self.0.contains_key(&parent))
     }
 
     /// Those of them that still run, and not another one with the same number.

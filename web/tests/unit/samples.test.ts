@@ -39,7 +39,7 @@ async function draw(file: string, name: string, props: object, watched: string[]
 
 const common = {
   "/api/session": sample("session"), [paths.read.projects]: sample("projects"), [paths.read.accounts]: sample("accounts"),
-  [paths.read.packs]: sample("packs"), [paths.read.bundles]: sample("bundles"), [paths.read.plugins]: sample("host/Plugins")[0], [paths.read.inbox]: sample("inbox"), [paths.read.allTasks]: sample("tasks"),
+  [paths.read.packs]: sample("packs"), [paths.read.bundles]: sample("bundles"), [paths.read.leftRuns]: sample("host/LeftRun"), [paths.read.inbox]: sample("inbox"), [paths.read.allTasks]: sample("tasks"),
   [paths.read.initiatives]: sample("host/InitiativeSummary"), [paths.read.artifacts]: [],
 };
 
@@ -73,7 +73,7 @@ for (const [file, name, path, section] of [
   ["Settings", "SettingsPage", paths.read.accounts, "accounts"], ["Settings", "SettingsPage", paths.read.packs, "packs"], ["Work", "WorkPage", paths.read.allTasks, undefined],
 ] as const) {
   test(`${name} ${section ?? ""} is drawn`, async () => {
-    const html = await draw(file, name, { params: new URLSearchParams(), section }, [path, paths.read.projects, paths.read.inbox, paths.read.bundles, paths.read.plugins, paths.read.initiatives, paths.read.allTasks, paths.read.accounts, ...rows], common);
+    const html = await draw(file, name, { params: new URLSearchParams(), section }, [path, paths.read.projects, paths.read.inbox, paths.read.bundles, paths.read.leftRuns, paths.read.initiatives, paths.read.allTasks, paths.read.accounts, ...rows], common);
     assert.match(html, /<h1/);
     assert.doesNotMatch(html, /undefined|NaN|\[object|Loading/);
   });

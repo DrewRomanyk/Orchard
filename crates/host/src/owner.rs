@@ -267,7 +267,6 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/favorites", favorites),
         show!("/api/accounts/{id}/models", models, id),
         show!("/api/accounts/{id}/left", what_is_left, id),
-        show!("/api/accounts/{id}/at-work", at_work_on_account, id),
         show!("/api/packs", packs),
         read(
             "/api/packs/{pack}/skills/{skill}",
@@ -276,8 +275,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         show!("/api/bundles", bundles),
-        show!("/api/plugins", plugins),
-        show!("/api/plugins/{id}/at-work", at_work_on_plugin, id),
+        show!("/api/left-runs", left_runs),
         read(
             "/api/repository",
             async |State(app): Host<D>, Query(Folder { folder }): Query<Folder>| {
@@ -448,12 +446,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/accounts/{id}/favorite", set_favorite),
         tap!("/api/accounts/{id}/starts", set_starts),
         tap!("/api/accounts/{id}/at-limit", set_at_limit),
-        tap!("/api/accounts/{id}/risk", accept_risk),
-        tap!("/api/accounts/{id}/lost", accept_lost),
-        tap!("/api/plugins/{id}/agree", agree_to_plugin),
-        tap!("/api/plugins/{id}/accounts", confirm_account),
-        tap!("/api/plugins/{id}/take-back", take_back_plugin),
-        tap!("/api/accounts/{id}/take-back", take_back_account),
+        tap!("/api/left-runs/{id}/looked", looked),
         tap!("/api/accounts/{id}/ask", ask_tool),
         tap!("/api/projects/{id}/initiatives", add_initiative),
         tap!("/api/initiatives/{id}", change_initiative),
