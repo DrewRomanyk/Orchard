@@ -363,14 +363,18 @@ test("Enter right after Back brought another project without a Lead sends nothin
 });
 
 for (const [what, now] of [["words", "Ring\n\nby day"], ["another goal", "by day"]] as const) test(`Enter right after “Change it” brought ${what} of another window sends nothing, and typing makes nobody wait`, async ({ page, orchard }) => {
-  await orchard.open("projects/prj-pack/new-initiative");
+  // For a new task only the words go out. The goal of an initiative is the same words once more.
+  const at = `projects/prj-pack/${what === "words" ? "new" : "new-initiative"}`, posts = /\/lead\/messages$|\/beginnings$/;
+  if (what === "words") withoutLead(orchard.mock);
+  await orchard.open(at);
   const field = page.locator("[data-slot=words] textarea");
   await field.fill("by day");
+  if (what === "words") await takes(page, /^Codex/);
   const other = await page.context().newPage();
-  await other.goto(`${orchard.url}#/projects/prj-pack/new-initiative`);
+  await other.goto(`${orchard.url}#/${at}`);
   const theirs = other.locator("[data-slot=words] textarea");
   await expect(theirs).toBeEnabled();
-  await page.route(/\/lead\/messages$/, (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
+  await page.route(posts, (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
   await send(page).click();
   const change = page.getByRole("button", { name: "Change it" });
   await expect(change).toBeVisible();
@@ -381,7 +385,7 @@ for (const [what, now] of [["words", "Ring\n\nby day"], ["another goal", "by day
   }
   await other.close();
   const tried = orchard.sent().length;
-  await page.unroute(/\/lead\/messages$/);
+  await page.unroute(posts);
   await rested(send(page));
   // The owner's own key brings them, and the next one follows at once.
   await page.evaluate(() => {
