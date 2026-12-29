@@ -1226,6 +1226,39 @@ fn until(what: &str, is: impl Fn() -> bool) {
     }
 }
 
+/// The agent hands in a save, and the owner ends it by force before that is through.
+#[test]
+fn work_is_kept_if_its_agent_is_ended_by_force_during_a_save() {
+    let place = Place::new();
+    let script = "call get_brief {}\nignore-signals\nwrite quiet.txt Half.\n\
+                  call save_progress {\"note\": \"Half\"}\nhang\n";
+    place.script("implement", script);
+    let (host, save) = Orchard::start_and_hold_at(&place, "save written");
+    let task = host.add_task(&host.add_project(&place), "Quiet hours");
+    save.on();
+    host.start_phase(&task, "Implement");
+    save.until_there();
+    // What it writes meanwhile is in no save.
+    fs::write(place.data().join("work/p3-1/later.txt"), "x").unwrap();
+    let run = phase(&host.task(&task), "Implement").clone();
+    let path = format!("/api/phases/{}/stop", text(&run["id"]));
+    host.tap(&path, &json!({ "generation": 1 }));
+    let deadline = Instant::now() + LONG;
+    while !place.processes(&[host.id()]).is_empty() {
+        assert!(Instant::now() < deadline, "the agent goes on");
+        sleep(SOON);
+    }
+    save.go_on();
+    let is_kept = |one: &Value| one["run"]["setAside"]["files"].is_number();
+    let view = host.until(&task, "Implement", is_kept);
+    let view = phase(&view, "Implement");
+    assert_eq!(view["status"], "stopped");
+    // Whether the save still counts or not, both files are in what is kept.
+    let saved = usize::from(!view["save"]["commit"].is_null());
+    assert_eq!(view["run"]["setAside"]["files"], 2 - saved, "{view:#}");
+    host.stop();
+}
+
 /// Whoever looked before the project was deleted would bring its folders back, and nobody would remove
 /// them again.
 #[test]

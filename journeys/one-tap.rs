@@ -743,6 +743,44 @@ fn a_late_approval_brings_no_stopped_phase_back() {
 }
 
 /// The design got an edit that nobody approved yet, and a worker would start with it on record.
+/// The worker asked and its run is over, but nobody has confirmed yet that all of it is gone. The answer
+/// waits for that, and nothing starts beside it.
+#[test]
+fn an_answer_says_that_it_waits_for_an_end_that_nobody_confirmed() {
+    let place = Place::new();
+    let (orchard, end) = Orchard::start_and_hold_at(&place, "run ended");
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    end.on();
+    let asks = until_it_asks(&orchard, &place, &task);
+    end.until_there();
+    let (path, body) = answer_and_go_on(&orchard, &asks);
+    let shown = orchard.tap(&path, &body);
+    let stuck = |task: &Value| phase(task, "Implement")["goesOn"]["stuck"].clone();
+    assert_eq!(stuck(&shown), Value::Null, "Orchard may only need a moment");
+
+    let began = std::time::Instant::now();
+    while stuck(&orchard.task(&task)).is_null() {
+        assert!(began.elapsed().as_secs() < 40, "it waits without a word");
+        thread::sleep(Duration::from_millis(100));
+    }
+    let why = stuck(&orchard.task(&task));
+    assert!(text(&why).contains("not confirmed yet"), "{why}");
+    let inbox = orchard.get("/api/inbox")["items"].clone();
+    let mut inbox = inbox.as_array().unwrap().iter();
+    let row = inbox.find(|item| item["taskId"] == task).unwrap();
+    assert_eq!(
+        (&row["section"], &row["detail"]),
+        (&json!("needs_you"), &why)
+    );
+    stays_with(&orchard, &project, &task, 1);
+
+    end.go_on();
+    let shown = orchard.until_status(&task, "Implement", "result");
+    assert_eq!(ran(&shown, "Implement"), 2);
+    orchard.stop();
+}
+
 #[test]
 fn an_answer_from_before_an_edit_starts_nothing() {
     let place = Place::new();

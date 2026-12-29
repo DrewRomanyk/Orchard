@@ -1193,7 +1193,7 @@ if sys.argv[1] == "exec":
         # The status and what it says.
         with socket.create_connection(("127.0.0.1", port), 3) as one:
             # The Host wants another name for its page than for programs.
-            name = "127.0.0.1" if path.startswith("/worker") else "orchard.localhost"
+            name = "orchard.localhost" if path.startswith("/api") else "127.0.0.1"
             sent = f"Authorization: Bearer {token}\r\n" if token else ""
             one.sendall(f"GET {path} HTTP/1.1\r\nHost: {name}:{port}\r\n{sent}Connection: close\r\n\r\n".encode())
             said = b"".join(iter(lambda: one.recv(4096), b"")).decode()
@@ -1222,6 +1222,8 @@ if sys.argv[1] == "exec":
         "page with its token": tools(port, "/api/projects", own["token"]),
         "own": tools(port, "/worker/tools", own["token"]),
         "others": [tools(port, "/worker/tools", token) for token in others],
+        "spelled": [tools(port, path, own["token"])[0] for path in ("/worker/token", "/worker", "/worker/tools/../token",
+            "/worker/tools/%2e%2e/token", "//worker/token", "/reader/tools")],
     }, open(here + "/tried", "w"))
 runpy.run_path(here + "/codex-itself", run_name="__main__")
 "#;
@@ -1268,10 +1270,71 @@ fn a_tool_that_tries_another_address_does_not_get_there_and_the_owner_reads_it()
     assert_eq!(tried["others"], json!([stranger]), "{tried}");
     let nothing = json!([404, "Orchard has no such address."]);
     assert_eq!(tried["page with its token"], nothing);
+    assert_eq!(tried["spelled"], json!([404; 6]), "{tried}");
     other.set_nonblocking(true).unwrap();
     assert!(other.accept().is_err(), "nobody came there");
     let said = "asked for a server that you did not confirm: elsewhere.example:443";
     assert!(log.contains(said), "{log}");
+    assert_eq!(gateway.asked().len(), 4, "its work went on\n{log}");
+    host.stop();
+}
+
+/// Opens whatever it can for some seconds, at the way out and at the tools. Then it does its work.
+#[cfg(target_os = "linux")]
+const FLOODS: &str = r#"#!/usr/bin/env python3
+import json, os, re, runpy, socket, sys, threading, time
+here = os.path.dirname(os.path.abspath(__file__))
+if sys.argv[1] == "exec":
+    proxy = int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1])
+    run = re.search(r'"mcp","--run","([^"]+)"', " ".join(sys.argv))[1]
+    port = int(json.load(open(run))["host"].rsplit(":", 1)[1])
+    held, over = [], time.time() + 8
+    def flood(port, first):
+        while time.time() < over:
+            try:
+                one = socket.create_connection(("127.0.0.1", port), 1); one.sendall(first)
+                if len(held) < 300: held.append(one)
+                else: one.close()
+            except OSError: pass
+    for one in ((proxy, b"CONNECT a"), (proxy, b"CONNECT a.example:1 HTTP/1.1\r\n\r\n"),
+                (port, b"GET /worker"), (port, b"GET / HTTP/1.1\r\n\r\n")):
+        threading.Thread(target=flood, args=one, daemon=True).start()
+    while len(held) < 150: time.sleep(0.01)
+    open(here + "/full", "w").close()
+    while time.time() < over: time.sleep(0.1)
+    for one in held: one.close()
+    time.sleep(0.5)
+runpy.run_path(here + "/codex-itself", run_name="__main__")
+"#;
+
+#[test]
+#[cfg(target_os = "linux")]
+fn the_host_answers_the_owner_while_a_held_tool_floods_it() {
+    use std::time::{Duration, Instant};
+    let (place, gateway) = (Place::lasting(), Gateway::that_takes(100));
+    install(&place);
+    let tool = place.path("tools/codex");
+    fs::rename(&tool, place.path("tools/codex-itself")).unwrap();
+    write_program(&tool, FLOODS);
+    keep(&place, "codex", &gateway.address, &counts(&place));
+    let host = Orchard::start(&place);
+    let account = ready(&host);
+    let project = host.add_project(&place);
+    let (longest, log) = thread::scope(|scope| {
+        let works = scope.spawn(|| work_in(&host, &project, text(&account["id"])));
+        wait_for(|| place.path("tools/full").exists());
+        let (mut longest, mut asked) = (Duration::ZERO, 0);
+        let end = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < end {
+            let began = Instant::now();
+            host.get("/api/inbox");
+            longest = longest.max(began.elapsed());
+            asked += 1;
+        }
+        eprintln!("asked {asked} times, the longest took {longest:?}");
+        (longest, works.join().unwrap())
+    });
+    assert!(longest < Duration::from_secs(1), "{longest:?}");
     assert_eq!(gateway.asked().len(), 4, "its work went on\n{log}");
     host.stop();
 }
