@@ -7,7 +7,7 @@ import { ArrowUp, Close, Square } from "../components/icons.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "../screens/AskAgain.tsx";
 import type { Takes } from "../screens/Asks.tsx";
-import { chosenAccount, notReady, type Terms } from "../screens/facts.ts";
+import { chosenAccount, notReady, onClaudePlan, type Terms } from "../screens/facts.ts";
 import { COPYING } from "../screens/Folder.tsx";
 import { Limit } from "../screens/Limit.tsx";
 import { Through } from "../screens/Plugins.tsx";
@@ -133,7 +133,7 @@ const In = createContext({ id: "", ready: false });
 /** What the owner should know before a tap, such as what it costs. The button names those that `notesOf` finds. */
 export const Note = ({ of, children }: { of: "cost" | "limit" | "pause"; children: ReactNode }) => <span id={`${useContext(In).id}-${of}`}>{children}</span>;
 export const notesOf = (id: string, account: Account | undefined, paused?: Paused) =>
-  [account?.byUse !== undefined && "cost", account?.limit && "limit", paused && "pause"].filter(Boolean).map((of) => `${id}-${of}`).join(" ");
+  [account && (account.byUse !== undefined || onClaudePlan(account)) && "cost", account?.limit && "limit", paused && "pause"].filter(Boolean).map((of) => `${id}-${of}`).join(" ");
 
 /** The field with what stands in its frame. A key sends like the button at `tap`, but not where a finger types. `undo` lets go of what was sent. `waits` says that a tap sends something also without words. `ways` is what can happen with them while an agent works. With a `draft` the key sends also without words. */
 export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, above, undo, ways, waits = false, draft = false, children }: {
@@ -354,7 +354,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
   const half = written.told && !change.busy ? againOf(written.told) : halfOf(ways);
   return (
     <Act change={change} shown={shown} off={off} hush={idle} look="go" button={tap} {...half} {...(says ? { size: "sm" as const } : !half && { className: ROUND })} {...(starts && askingFirst(account))} {...(starts && reads !== undefined && COPYING)}
-      about={[(written.told ? written.told.about : about && !about.gone) && `${focus}-about`, starts && notesOf(focus, account, paused), starts && reads, thread?.says, draft && `${focus}-draft`].filter(Boolean).join(" ")} onAct={(was) => {
+      about={[(written.told ? written.told.about : about && !about.gone) && `${focus}-about`, notesOf(focus, account, starts ? paused : undefined), starts && reads, thread?.says, draft && `${focus}-draft`].filter(Boolean).join(" ")} onAct={(was) => {
       const by = payer.of(was.payer);
       if (!by) return;
       const way = written.told ? undefined : ways.take();
@@ -398,6 +398,7 @@ export function Tool({ account, children }: { account: Account | undefined; chil
     <>
       {children}
       {account?.byUse !== undefined && <Note of="cost">Costs money: <Inert text={account.pays} /></Note>}
+      {account && onClaudePlan(account) && <Note of="cost">Claude plan</Note>}
       {ready && account?.runsAs !== undefined && <span><Inert text={account.runsAs} /></span>}
       {account?.limit && <Note of="limit">Used up, probably until <When at={account.limit.until} />.</Note>}
     </>

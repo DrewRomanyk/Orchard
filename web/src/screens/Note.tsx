@@ -3,7 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { Note as NoteBody, Phase, Task } from "../api/types.ts";
 import { Textarea } from "../components/textarea.tsx";
 import { Act, Field, OldWords } from "../ui/parts.tsx";
-import { useShown } from "../ui/shown.ts";
+import { useNothingShown, useShown, type Shown } from "../ui/shown.ts";
 import { useChange, useDraft, useHost, useSending, useSent, useUnsure, useWords, VoiceContext } from "../ui/use.ts";
 import { GOES_ON_SOON } from "../ui/words.ts";
 import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
@@ -15,10 +15,14 @@ export const takesNotes = (phase: Phase, task: Task) => task.stage !== "dropped"
 /** Of the words, wherever the owner writes them. */
 const noteKey = (phase: Phase) => `note ${phase.id}`;
 
-/** What went out last, and the messages that were here before it. */
-interface Told { text: string; had: string[] }
+/** What went out last, and the messages that were here before it. It is `past` once the owner let go of these words while it was on its way. */
+interface Told { text: string; had: string[]; past?: boolean }
 
-/** The words of a note, what a tap rests on, and the tap. It `reaches` nobody without an approved design. */
+/**
+ * The words of a note, what a tap rests on, and the tap. It `reaches` nobody without an approved design. While nobody knows
+ * whether it arrived, the same words go out as they did, whoever works there by now: for another worker it would be a second note,
+ * or it would interrupt that one too. They are other words under another approval, and once the owner has cleared the field.
+ */
 export function useNote(phase: Phase, task: Task) {
   const design = approved(task);
   const outdates = undecided(phase);
@@ -26,9 +30,10 @@ export function useNote(phase: Phase, task: Task) {
   const host = useHost();
   const { troubles } = useContext(VoiceContext);
   const key = noteKey(phase);
-  const [words, set] = useWords(key, `${design?.number}`);
+  const [words, write] = useWords(key, `${design?.number}`);
   const change = useChange(`phase ${phase.id}`, true);
-  const shown = useShown(design && { design, receiver, outdates }, { design: designChanged, receiver: workerChanged, outdates: "the result that waits for you" });
+  const nothing = useNothingShown();
+  const now = useShown(design && { design, receiver, outdates }, { design: designChanged, receiver: workerChanged, outdates: "the result that waits for you" });
   const at = `${paths.phase(phase.id)}/notes`;
   const text = words.text.trim();
   const [told, tell] = useDraft<Told>(`${key} sent`);
@@ -41,17 +46,31 @@ export function useNote(phase: Phase, task: Task) {
   const arrived = told !== undefined && !change.busy && [...phase.waiting, ...phase.takenUp].some(({ id, first = id, text }) => text === told.text && !told.had.includes(first));
   const over = () => tell(undefined);
   // The next tap with the same words is a new one, for whoever is at work then.
-  const clear = useEffectEvent(() => { if (text === told?.text) set({ text: "" }); over(); troubles.set(undefined); host.happened(at); });
+  const clear = useEffectEvent(() => { if (told?.past) over(); else { if (text === told?.text) write({ text: "" }); over(); } troubles.set(undefined); host.happened(at); });
   useEffect(() => { if (arrived) clear(); }, [arrived]);
   const anew = useEffectEvent(over);
   useEffect(() => { if (isOld && !arrived) anew(); }, [isOld, arrived]);
+  const set: typeof write = (next) => {
+    const moves = next.text?.trim() === "" || sent && sent.publication !== design?.number;
+    // What is on its way can still arrive, and only what the page remembers of it settles that.
+    if (moves && sending) {
+      if (told) tell({ ...told, past: true });
+    } else if (moves) {
+      if (told) over();
+      host.forget(at);
+      troubles.drop(at); // It promises that the same words again are no second note.
+    }
+    write(next);
+  };
   /** The same words go out again as the very same tap, whoever is at work by now, and in the way that was chosen for them. */
-  const again = unsure && sent?.text === text ? sent : undefined;
+  const again = sent?.publication === design?.number && sent?.text === text ? sent : undefined;
+  const shown: Shown<NonNullable<typeof now.facts> | { again: typeof again & object }> = again ? { ...nothing, facts: { again } } : now;
   const send = (was: NonNullable<typeof shown.facts>, { focus, interrupts = false }: { focus?: string[]; interrupts?: boolean } = {}) => {
-    const body = again ?? {
+    const body = "again" in was ? was.again : {
       text, publication: was.design.number, ...was.receiver, ...(was.outdates ? { outdates: was.outdates.id } : {}), ...(interrupts && { interrupt: true }),
     };
-    if (!again || !told) tell({ text, had: [...phase.waiting, ...phase.takenUp].map(({ id, first = id }) => first) });
+    if ("again" in was && told) tell({ ...told, past: false });
+    else tell({ text, had: [...phase.waiting, ...phase.takenUp].map(({ id, first = id }) => first) });
     void change.send<Task, NoteBody>(at, body, { say: body.interrupt ? `Interrupted. ${GOES_ON_SOON}` : "Note left for the worker", shows: paths.read.task(task.id), sent: key, done: over, refused: (why) => { if (why.error !== "signed_out") over(); }, ...(focus !== undefined && { focus }) });
   };
   return { words, set, receiver, outdates, change, shown, send, again, reaches: design !== undefined };

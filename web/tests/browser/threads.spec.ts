@@ -37,6 +37,7 @@ test("the owner begins a thread, sees who pays, and reads the answer", async ({ 
   await expect(page.getByRole("dialog").getByText("Who pays", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByLabel("What do you want to think over?").fill("Is one list enough?\nI doubt it.");
+  await expect(send(page)).toHaveAccessibleDescription("Claude plan");
   await send(page).click();
   await expect(page.locator("h1")).toHaveText("Is one list enough?");
   await works(page);
@@ -184,6 +185,27 @@ test("what costs, what is used up and what goes out without words stand on the b
   await audit(page);
   await tries.click();
   await works(page);
+});
+
+test("whoever writes back on their Claude plan reads that beside the button, and on another one does not", async ({ page, orchard }) => {
+  orchard.mock.threads.start({ text: "One", accountId: "acc-claude" });
+  orchard.mock.threads.ends(orchard.mock.thread("h3"), "finished", "");
+  await orchard.open("threads/h3");
+  await field(page).fill("And two?");
+  await expect(page.getByText("Claude plan", { exact: true })).toBeVisible();
+  await expect(send(page)).toHaveAccessibleDescription("Claude plan");
+  await choose(page, "Claude Code", "Codex");
+  await expect(page.getByText("Claude plan", { exact: true })).toHaveCount(0);
+  await choose(page, "Codex", "Claude Code");
+  await send(page).click();
+  await works(page);
+  // The one at work gets this too, and goes on with it on the same plan.
+  await field(page).fill("And three?");
+  await expect(send(page)).toHaveAccessibleDescription(/(^| )Claude plan( |$)/);
+  // The account is gone, so nobody knows any more who paid for it.
+  Object.assign(orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!, { available: false, pays: "", why: "It was not among your accounts when Orchard started." });
+  orchard.mock.changed();
+  await expect(page.getByText("Claude plan", { exact: true })).toHaveCount(0);
 });
 
 test("an agent that ends while the owner only watches leaves nothing to confirm", async ({ page, orchard }) => {
@@ -418,7 +440,7 @@ test("a thread reads one folder, and each answer says which commit it rests on",
   // The next run gets what is there by then. The first answer still rests on the older one.
   orchard.mock.commits.set("/Users/drew/bells", "bbbbbbbbbbbb");
   await field(page).fill("And now?");
-  await expect(send(page)).toHaveAccessibleDescription(/^Reads \/Users\/drew\/bells ?\. Everything in that commit goes to the company behind Claude Code\.$/);
+  await expect(send(page)).toHaveAccessibleDescription(/^Claude plan Reads \/Users\/drew\/bells ?\. Everything in that commit goes to the company behind Claude Code\.$/);
   await send(page).click();
   await works(page);
   orchard.mock.agentReplies("h3", "Two bells.");

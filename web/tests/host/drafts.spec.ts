@@ -43,8 +43,8 @@ test("a tool leaves a draft over its own line, and the Lead makes a task of it w
   await expect(page.getByRole("group", { name: "You" }).first()).toContainText("of My laptop");
   await page.goto(`${orchard.url}#/projects/${project}/proposal`);
   const task = page.getByRole("region", { name: "Quiet hours" });
-  await task.getByText("Whole brief").click();
-  await expect(task).toContainText("Its design is the draft of My laptop, word for word.");
+  await task.getByText("All about it").click();
+  await expect(task).toContainText("Its brief is the draft of My laptop, word for word.");
   await expect(task).toContainText("Buy a bell.");
   await page.getByRole("button", { name: /^Accept/ }).click();
   await page.getByRole("main").getByRole("link", { name: "Quiet hours" }).first().click();

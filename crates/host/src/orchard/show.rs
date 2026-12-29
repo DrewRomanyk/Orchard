@@ -913,7 +913,7 @@ fn phase(
         status: status(line.status),
         blocked_by: match line.status {
             Status::Blocked(why) => Some(match why {
-                Blocker::NotApproved => "The design is not approved yet.".into(),
+                Blocker::NotApproved => "The brief is not approved yet.".into(),
                 Blocker::PreviousPhase => {
                     let before = position.saturating_sub(1);
                     let name = &view.summary.phases[before].name;
@@ -923,8 +923,7 @@ fn phase(
                 Blocker::OtherTask => (view.summary.plan.says.clone())
                     .unwrap_or_else(|| "It still waits for another task.".into()),
                 Blocker::ReadAgain => {
-                    "Another design that this one builds on has changed. Read this one again."
-                        .into()
+                    "Another brief that this one builds on has changed. Read this one again.".into()
                 }
             }),
             _ => None,
@@ -1178,7 +1177,7 @@ fn not_gone_on(over: store::Over, says: &str) -> String {
         Over::Stopped => "You stopped it.",
         Over::Paused => "The project was paused.",
         Over::Dropped => "The task was dropped.",
-        Over::NewDesign => "Another design was approved.",
+        Over::NewDesign => "Another brief was approved.",
         Over::LeadChanged => "The Lead of the project was changed.",
         Over::Refreshed => "You refreshed the Lead.",
         Over::Changed => "What it worked from has changed.",
@@ -1331,7 +1330,7 @@ pub fn message(message: &store::MessageView) -> Message {
         }
         DESIGN => (
             MessageKind::Design,
-            format!("The owner approved the design again. Approval {text} is the current one."),
+            format!("The owner approved the brief again. Approval {text} is the current one."),
         ),
         QUESTION => (MessageKind::Question, text.clone()),
         _ if message.outdated => (MessageKind::Note, format!("{text}\n\n{OUTDATED}")),
@@ -1488,7 +1487,7 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
             note: said(lead).1,
         }),
         closed_because: request.closed_by.map(|_| {
-            "You approved the design again. If it still matters, the next worker asks again.".into()
+            "You approved the brief again. If it still matters, the next worker asks again.".into()
         }),
         original: request.original.as_ref().map(|own| Original {
             goal: own.wording.goal.clone(),
@@ -3068,7 +3067,7 @@ fn phase_item(
             let ended = task.plan.starts.as_ref().filter(|one| one.ended.is_some());
             let detail = stuck
                 .or_else(|| ended.map(|one| one.says.clone()))
-                .unwrap_or_else(|| format!("Design r{approved} is approved."));
+                .unwrap_or_else(|| format!("Brief r{approved} is approved."));
             InboxItem {
                 kind: InboxKind::Start,
                 detail,

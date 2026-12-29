@@ -871,7 +871,7 @@ async fn what_the_agent_had_not_saved_goes_on_with_it() -> Result<()> {
         assert_eq!(handed.files, "edits");
         if kind == Kind::Task {
             let task = store.task("home", &scene.of).await?.unwrap();
-            let before = &task.phases[0].history[0];
+            let before = &task.phases[0].runs[1];
             let went_on = (before.set_aside.as_ref(), before.edits_to);
             let next = EditsTo::Run(handed.worker.generation);
             assert_eq!(went_on, (Some(&aside), Some(next)));
@@ -918,7 +918,7 @@ async fn a_step_that_only_reads_goes_on_without_what_it_wrote() -> Result<()> {
     assert_eq!((run.set_aside.as_ref(), run.edits_to), (Some(&aside), None));
     assert!(scene.goes_on(goes_on()).await?.is_ok());
     let task = store.task("home", &scene.of).await?.unwrap();
-    let before = &task.phases[0].history[0];
+    let before = &task.phases[0].runs[1];
     assert_eq!(
         (before.set_aside.as_ref(), before.edits_to),
         (Some(&aside), None)

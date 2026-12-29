@@ -30,8 +30,8 @@ export function Became({ fate, written, run, atWork, over = false }: { fate: Fat
   }
 }
 
-/** Beside a note from before the current design. Agents read the same. */
-export const OUTDATED = "Said before the current approval, or before earlier work was reopened. Where it differs, the approved design counts.";
+/** Beside a note from before the current brief. To agents the Host says the same, and calls it the design. */
+export const OUTDATED = "Said before the current approval, or before earlier work was reopened. Where it differs, the approved brief counts.";
 
 /** A message of the owner, with what they sent along. */
 export function OwnWords({ message }: { message: Line }) {

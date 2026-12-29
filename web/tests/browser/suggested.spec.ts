@@ -10,7 +10,7 @@ const card = (page: Page, name: string) => picture(page).getByRole("listitem").f
 const decide = (page: Page) => page.getByRole("region", { name: "Your decision" });
 const accept = (page: Page) => decide(page).getByRole("button", { name: "Accept and start when ready" });
 const changed = (page: Page) => page.getByRole("group", { name: "What changed" });
-const brief = (page: Page, name: string) => line(page, name).locator("summary").filter({ hasText: "Whole brief" });
+const brief = (page: Page, name: string) => line(page, name).locator("summary").filter({ hasText: "All about it" });
 const leave = (page: Page, name: string) => line(page, name).getByRole("button", { name: "Leave it out" }).click();
 const takeBack = (page: Page, name: string) => line(page, name).getByRole("button", { name: "Take it back" });
 const phone = () => test.info().project.name === "phone";
@@ -95,7 +95,7 @@ test("the owner leaves out a task, and one tap accepts only what is left", async
   // Its brief is folded, and can still be read.
   await expect(line(page, FORMAT)).not.toContainText("A spreadsheet opens it");
   await expect(brief(page, FORMAT)).toBeVisible();
-  await expect(decide(page)).toContainText("You approve the design of “Name the kept edits in the export”. “Write a month as CSV” and “Export button” are left out, and no task is made of them.");
+  await expect(decide(page)).toContainText("You approve the brief of “Name the kept edits in the export”. “Write a month as CSV” and “Export button” are left out, and no task is made of them.");
   await expect(changed(page)).toHaveCount(0);
   await audit(page);
   await takeBack(page, FORMAT).click();
@@ -138,7 +138,7 @@ test("what is left out can change without news, and holds the tap no longer", as
   kept.design = `## Outcome\n\n${"A line.\n".repeat(2100)}The very end.`;
   mock.changed([], ["prj-orchard"]);
   await changed(page).getByRole("button", { name: "I read what changed" }).click();
-  await expect(accept(page)).toHaveAccessibleDescription("First show the whole design of “Name the kept edits in the export”.");
+  await expect(accept(page)).toHaveAccessibleDescription("First show the whole brief of “Name the kept edits in the export”.");
   await leave(page, KEPT);
   await expect(accept(page)).toHaveAccessibleDescription("");
   kept.flag = "kept-edits";

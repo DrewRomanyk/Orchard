@@ -84,7 +84,7 @@ export function Details({ phase, view: { task, project, accounts }, open = false
         ...row(baseCommit, "Started from", () => <><code>{short(baseCommit!)}</code>{phase.baseMoved ? <>. {project ? <code><Inert text={project.base} /></code> : "The base branch"} has newer commits since. This work does not include them.</> : ", still the newest"}</>),
         ...row(save, "Last save", () => <><Quote text={save!.note} />, <code>{short(save!.commit)}</code>, <When at={save!.at} /></>),
         ...row(result, "Made", () => <When at={result!.at} />),
-        ["Design", publication ? <>r{result?.revision ?? run?.revision ?? publication.revision}{(result?.publication ?? run?.publication ?? publication.number) !== publication.number && ", an earlier approval"}, approved by you, <When at={publication.at} /></> : "Nothing approved yet"],
+        ["Brief", publication ? <>r{result?.revision ?? run?.revision ?? publication.revision}{(result?.publication ?? run?.publication ?? publication.number) !== publication.number && ", an earlier approval"}, approved by you, <When at={publication.at} /></> : "Nothing approved yet"],
         ...row(run, "Agent", () => <Agent run={run!} accounts={accounts} />),
         ...row(run?.asks, "Asked for", () => <InWords asks={run!.asks!} name={accountName(accounts, run!.accountId)} />),
         ...row(account, "Who pays", () => <Inert text={account!.pays} />),
@@ -110,7 +110,7 @@ function Runs({ phase, accounts }: { phase: Phase; accounts: Account[] | undefin
       <ol className="grid list-none gap-2">
         {runs.map((run) => (
           <li key={run.generation}>
-            <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from design r{run.revision}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
+            <b>Worker {run.generation}</b> on <Inert text={accountName(accounts, run.accountId)} />, from brief r{run.revision}. {runWord(run)}{run.endedAt && <> <When at={run.endedAt} /></>}.
             {modelWord(run) && <> <Inert text={modelWord(run)!} />.</>}
             {run.detail && <> <Inert text={run.detail} /></>}{run.interrupted && <> <Inert text={afterInterrupt(run)!} /></>}
             {run.ownLogins && ` ${OWN_LOGINS}`}
