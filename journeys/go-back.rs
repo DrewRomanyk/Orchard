@@ -501,6 +501,38 @@ fn killed_at_work(orchard: Orchard, place: &Place, task: &str, file: &str) {
     orchard.died();
 }
 
+/// The older Orchard would not know the agent, and would start another one beside it.
+#[test]
+fn nobody_goes_back_while_an_agent_of_the_newer_orchard_may_work() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.stop();
+    let older = make_older(&place);
+    killed_at_work(Orchard::start(&place), &place, &task, "Mine.txt");
+
+    let newer = number(&place);
+    let why = not_back(&place, &[&older.to_string()], "");
+    for part in [
+        "Nothing was changed.",
+        "Implement of \"Quiet hours\", run p3-1",
+        "Start the newer Orchard once, so that it ends them, and stop it again.",
+        "start no older program with this data",
+    ] {
+        assert!(why.contains(part), "{part:?} in {why}");
+    }
+    assert_eq!(number(&place), newer);
+    has(&place.data().join("work/p3-1"), "Mine.txt");
+
+    // The newer one ends it, and then nothing is in the way.
+    let orchard = Orchard::start(&place);
+    orchard.until(&task, PART, |one| one["run"]["setAside"]["files"] == 1);
+    orchard.stop();
+    went_back(&place, &[], &format!("{older}\n"));
+    assert_eq!(number(&place), older);
+}
+
 /// Another run has the same name in data from before. That must not hide where the right work is.
 #[test]
 fn edits_that_the_newer_orchard_saved_are_named_beside_a_folder_with_the_same_name() {

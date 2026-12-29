@@ -172,8 +172,10 @@ impl Orchard {
         }
         // Before the tool, so that it is not asked for nothing again and again.
         self.is_known_to_have(&account, &one.asks).await?;
+        self.is_not_known_to_be_kept(&account).await?;
         let by = StartedBy::Itself;
         let head = self.look_before_first(&one.phase, &one.account, by).await?;
+        let looked = self.leaves_the_rest(&account).await?;
         self.can_ask(&account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
@@ -183,6 +185,9 @@ impl Orchard {
         // A merge can have come since it was looked at.
         self.has_its_merges(&ready.view, ready.position, &ready.base, None)
             .await?;
+        if !self.still_leaves_the_rest(&ready.account, looked)? {
+            return Ok(());
+        }
         let order = Order {
             publication: (ready.view.summary.publication.as_ref()).map_or(0, |p| p.number),
             ..self.order(
@@ -216,11 +221,20 @@ impl Orchard {
         if let Some(why) = self.just_said_no(&one.account) {
             return Err(Refusal::new(Problem::Blocked, why));
         }
+        if !one.answers {
+            self.is_not_known_to_be_kept(account).await?;
+        }
         let (view, position) = self.phase_in_task(&one.phase).await?;
         let attempt = self.attempt(&view, StartedBy::Itself);
         self.look_before_start(&view, &attempt).await?;
         self.goes_on_with_its_merges(&view, position, one).await?;
         self.ask_right_now(&one.account).await?;
+        let looked = match one.answers {
+            // With their answer the owner let this run go on, so it is their own tap.
+            true => None,
+            false => self.leaves_the_rest(account).await?,
+        };
+        fault::point("may go on");
         self.can_ask(account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
         if self.is_closing() {
@@ -229,6 +243,16 @@ impl Orchard {
         let account = self.usable(&one.account).await?;
         let (view, position) = self.phase_in_task(&one.phase).await?;
         self.goes_on_with_its_merges(&view, position, one).await?;
+        let goes_on = match one.answers {
+            // The owner can have approved a newer design meanwhile, and that is no answer.
+            true => (self.store.to_start(SPACE).await?.iter())
+                .any(|now| (&now.phase, now.approval) == (&one.phase, one.approval)),
+            // After git, which can take long.
+            false => self.still_leaves_the_rest(&account, looked)?,
+        };
+        if !goes_on {
+            return Ok(());
+        }
         let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
         let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
         self.hand_to(one, "", order, room).await
@@ -286,13 +310,18 @@ impl Orchard {
         let project = self.task_view(&one.task).await?.summary.project;
         let room = self.disk_for_start(&project).await?;
         self.is_known_to_have(&account, &one.asks).await?;
+        self.is_not_known_to_be_kept(&account).await?;
         self.ask_before_start(&one.account).await?;
+        let looked = self.leaves_the_rest(&account).await?;
         self.can_ask(&account, &one.asks, For::Start).await?;
         let _turn = self.owner_turn.lock().await;
-        if self.is_closing() {
+        let account = self.account(&one.account).await?;
+        let view = self.task_view(&one.task).await?;
+        fault::point("the news has its task");
+        // Last, because all before it can take long.
+        if self.is_closing() || !self.still_leaves_the_rest(&account, looked)? {
             return Ok(());
         }
-        let view = self.task_view(&one.task).await?;
         let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
         let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
         let old = store::Worker {
@@ -317,6 +346,41 @@ impl Orchard {
         fault::point("went on");
         self.launch_with(handed.worker, account.id, who, Some(room));
         Ok(())
+    }
+
+    /// Why this does not start as soon as the owner lets it, from what is known already and in the order
+    /// of the start itself. Nobody is asked.
+    pub(super) async fn why_not_right_then(
+        &self,
+        one: &ToStart,
+        account: &AccountView,
+    ) -> Reply<Option<String>> {
+        if let Err(why) = may_use(one, account) {
+            return Ok(Some(why.message));
+        }
+        let why = self.why_no_agent(account, &one.asks, false).await?;
+        match why.or_else(|| self.why_not_as_approved(one, account)) {
+            None if !one.answers => self.known_to_be_kept(account).await,
+            why => Ok(why),
+        }
+    }
+
+    /// The same about the account and its tool alone. `counts` is false if it starts however little of the
+    /// limit is left.
+    pub(super) async fn why_no_agent(
+        &self,
+        account: &AccountView,
+        asks: &store::Asks,
+        counts: bool,
+    ) -> Reply<Option<String>> {
+        let why = match self.is_known_to_have(account, asks).await {
+            Ok(()) => self.why_not_start(&account.id),
+            Err(why) => Some(why.message),
+        };
+        match why {
+            None if counts => self.known_to_be_kept(account).await,
+            why => Ok(why),
+        }
     }
 
     /// The store ends an approval at the start if it was for somebody else, or for other settings of
