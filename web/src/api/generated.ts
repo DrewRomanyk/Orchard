@@ -4166,6 +4166,8 @@ export type RolloutPlan = {
   before?: string,
   /** What else has to happen after it is off, if that is not enough. */
   notEnough?: string,
+  /** The one of `Task.rollouts` that nobody watches now, and that this yes lets Orchard move again. */
+  again?: string,
 };
 
 export type RolloutPlans = {

@@ -576,6 +576,23 @@ pub(crate) async fn goes_on(
     Ok(Ok(()))
 }
 
+/// The schedules of this approval whose last right is done, or whose flag the owner moves. A later yes can
+/// leave out only these, and with the first yes there are none.
+async fn have_their_end(
+    tx: &mut SqliteConnection,
+    (space, task): (&str, &str),
+    publication: i64,
+) -> Result<Vec<String>> {
+    let sql = format!(
+        "{COLUMNS} WHERE r.space=?1 AND r.task=?2 AND r.publication=?3 AND r.ended IN ('done','left')
+        AND NOT EXISTS (SELECT 1 FROM rollouts n WHERE n.space=r.space AND n.task=r.task
+            AND n.publication=r.publication AND n.schedule=r.schedule AND n.rowid>r.rowid)"
+    );
+    let rows = sqlx::query(&sql).bind(space).bind(task).bind(publication);
+    let rows = rows.fetch_all(tx).await?;
+    rows.iter().map(|row| row.try_get("schedule")).collect()
+}
+
 /// The first approval of a version of the design. What an earlier one let Orchard do ends with it, but not
 /// what holds the flag.
 pub(crate) async fn begin(
@@ -586,10 +603,16 @@ pub(crate) async fn begin(
     rights: &[MayMove<'_>],
 ) -> Result<std::result::Result<(), Refusal>> {
     let space = tap.space;
-    let schedules = match schedules_of(tx, space, task, revision).await? {
+    let mut schedules = match schedules_of(tx, space, task, revision).await? {
         Ok(all) => all,
         Err(why) => return Ok(Err(why)),
     };
+    if !rights.is_empty() {
+        let over = have_their_end(tx, (space, task), publication).await?;
+        schedules.retain(|one| {
+            rights.iter().any(|right| right.schedule == one.text) || !over.contains(&one.text)
+        });
+    }
     let asked = rights.iter().map(|one| one.schedule);
     if !rights.is_empty() && !asked.eq(schedules.iter().map(|one| &*one.text)) {
         return Ok(Err(Refusal::Outdated));
@@ -1155,6 +1178,12 @@ impl Store {
         Ok(merged(&mut tx, space, task).await?.is_some())
     }
 
+    /// Why nobody can let Orchard move a flag of this task now, whatever its design says.
+    pub async fn holds_task(&self, space: &str, task: &str) -> Result<Option<Refusal>> {
+        let mut tx = self.0.begin().await?;
+        Touches::Task(task).refused(&mut tx, space).await
+    }
+
     pub async fn rollout(&self, space: &str, id: &str) -> Result<Option<RolloutView>> {
         let all = self.rollouts_where(space, "r.id=?2", Some(id)).await?;
         Ok(all.into_iter().next())
@@ -1169,9 +1198,11 @@ impl Store {
         };
         let (task, project): (String, String) = (of.try_get("task")?, of.try_get("project")?);
         let all: Vec<(Option<f64>, bool)> = sqlx::query_as(
-            "SELECT seen, ended IS NULL OR ended='done' FROM rollouts
+            "SELECT seen, ended IS NULL OR ended='done' FROM rollouts r
             WHERE space=?1 AND task=?2 AND publication=(SELECT max(publication) FROM rollouts
-                WHERE space=?1 AND task=?2)",
+                WHERE space=?1 AND task=?2)
+            AND NOT EXISTS (SELECT 1 FROM rollouts n WHERE n.space=r.space AND n.task=r.task
+                AND n.publication=r.publication AND n.artifact=r.artifact AND n.rowid>r.rowid)",
         )
         .bind(space)
         .bind(&task)
@@ -1272,6 +1303,11 @@ impl Store {
         let before = flags_before(&mut tx, space, row.try_get("task")?).await?;
         let before = before.iter().find(|one| one.rollout == rollout);
         let read_to = before.and_then(|before| before.at).map(|at| at.read_to);
+        // Nobody has it, so as with a flag that Orchard moves, no number until now says anything about it.
+        let read_to = match there.share {
+            Some(share) if share <= 0.0 => read_to.map(|read_to| read_to.max(now)),
+            _ => read_to,
+        };
         // An end in the future is from before the clock was set back.
         let saw = sqlx::query(&format!(
             "UPDATE rollouts AS r SET seen=?3, asked_at=?4, ended_at=min(ended_at,?4-1),

@@ -2290,7 +2290,8 @@ impl OwnerDesk for Orchard {
             None => None,
         };
         let read = approval.rollouts.as_deref().unwrap_or_default();
-        let rights = self.rights(tap, task, approval.revision, read).await?;
+        let of = (None, approval.revision);
+        let rights = self.rights(tap, task, of, read).await?;
         let shown = Approve {
             revision: approval.revision,
             newest: approval.newest,

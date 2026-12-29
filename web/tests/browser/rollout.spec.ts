@@ -232,11 +232,13 @@ test("a flag that waits for the owner stands in the inbox and leads to its quest
 });
 
 /** Two tenths have it, and an older Orchard ended its right. */
-function leftBehind(mock: Parameters<Parameters<typeof test>[2]>[0]["orchard"]["mock"], id: string): void {
+function leftBehind(mock: Parameters<Parameters<typeof test>[2]>[0]["orchard"]["mock"], id: string, isInBrief = true): void {
   const task = mock.task(id);
   mock.plans(task);
   const { rolloutPlans } = task;
   mock.rolls(task, { state: "over", share: "20%", now: "Orchard does not watch the flag “who-pays” any more, because an older Orchard ran in between. 20% have it.", can: ["leave"] });
+  if (isInBrief) rolloutPlans!.plans[0]!.again = task.rollouts[0]!.id;
+  else rolloutPlans!.plans[0]!.flag = "new-prices";
   Object.assign(task, { rolloutPlans });
   mock.changed([id], [task.projectId]);
 }
@@ -259,6 +261,18 @@ test("a flag that nobody watches asks once, and is allowed again only beside wha
   await rollout.getByRole("button", { name: "Allow it again" }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/rollouts", body: { rollouts: [{ shown: "k1 k2" }] } });
   await expect(asks).toHaveCount(0);
+});
+
+test("a flag that nobody watches does not offer the yes to another one as its own", async ({ page, orchard }) => {
+  leftBehind(orchard.mock, "t-index", false);
+  await orchard.open("tasks/t-index");
+  const asks = page.getByRole("group", { name: "Flag who-pays" });
+  await expect(asks.getByRole("button", { name: "Move it myself" })).toBeVisible();
+  await expect(asks.getByRole("button", { name: "See its numbers and steps" })).toBeVisible();
+  const rollout = part(page, "Rollout");
+  await expect(rollout.getByRole("group", { name: "Rollout of new-prices" })).toBeVisible();
+  await expect(rollout.getByRole("button", { name: "Let Orchard move it" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /allow it again/i })).toHaveCount(0);
 });
 
 test("the owner takes a flag that nobody watches, also one of a dropped task", async ({ page, orchard }) => {

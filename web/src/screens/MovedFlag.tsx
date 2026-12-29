@@ -136,7 +136,7 @@ function FlagAsks({ task, of, lead }: { task: Task; of: Rollout; lead: () => voi
         {!asks?.yes && can.includes("off") && <Act look="stop" change={change} shown={stops} onAct={does("off")}>Turn off for everyone</Act>}
         {!asks?.yes && can.includes("leave") && <Rests of={of} change={change} second={can.includes("off")} onAct={does("leave")}>Move it myself</Rests>}
         {asks?.yes && <Act look="go" change={change} shown={shown} onAct={(was) => void change.send<Task, MoveRollout>(paths.rollout(was.id), { does: "yes", asks: was.asks!, shown: was.shown }, { say: SAID.yes, shows: paths.read.task(task.id), focus: headingOf(id) })}>{asks.yes}</Act>}
-        <button type="button" className="link min-h-8 touch:min-h-touch" onClick={lead}>{unwatched && mayLetMove(task) ? "Read it and allow it again" : "See its numbers and steps"}</button>
+        <button type="button" className="link min-h-8 touch:min-h-touch" onClick={lead}>{unwatched && mayLetMove(task) && task.rolloutPlans?.plans.some(({ again }) => again === id) ? "Read it and allow it again" : "See its numbers and steps"}</button>
       </div>
     </div>
   );
@@ -192,7 +192,7 @@ export function LetMoves({ task, plans }: { task: Task; plans: RolloutPlan[] }) 
       <Plans plans={plans} />
       <div><Act look="first" change={change} shown={shown} off={!isReady(plans) && "Off until nothing above is missing."} onAct={(was) => void change.send<Task, LetMove>(`${paths.task(task.id)}/rollouts`, { publication: was.publication, revision: was.revision, rollouts: was.read }, {
         say: "Orchard moves it from now on", shows: paths.read.task(task.id), focus: "rollout",
-      })}>{task.rollouts.some(isUnwatched) ? "Allow it again" : "Let Orchard move it"}</Act></div>
+      })}>{plans.every(({ again }) => again !== undefined) ? "Allow it again" : "Let Orchard move it"}</Act></div>
     </>
   );
 }

@@ -47,6 +47,8 @@ sent! {
         before: String,
         /// What else has to happen after it is off, if that is not enough.
         not_enough: String,
+        /// The one of `Task.rollouts` that nobody watches now, and that this yes lets Orchard move again.
+        again: Id,
     }
 
     struct RolloutPlans {

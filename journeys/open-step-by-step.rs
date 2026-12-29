@@ -1700,6 +1700,126 @@ async fn a_look_at_a_flag_left_behind_makes_no_old_number_count() -> Result<()> 
     Ok(())
 }
 
+/// Somebody turned it off meanwhile, so a number until then was about nobody. As with a flag that Orchard
+/// moves.
+#[tokio::test]
+async fn what_was_measured_while_a_flag_left_behind_was_off_never_counts() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.went_back().await?;
+    menu.by_hand(0.0);
+    for later in [HOUR, DAY] {
+        menu.now += later;
+        menu.sees_who_has().await?;
+    }
+    let still_off = menu.now;
+    menu.by_hand(20.0);
+    menu.now += HOUR;
+    menu.sees_who_has().await?;
+    menu.approves_other_steps().await?;
+    assert_eq!(menu.view().await?.at.read_to, still_off);
+    Ok(())
+}
+
+/// Its brief is approved, and Orchard moves neither of its flags yet.
+async fn with_two_flags() -> Result<(Menu, String, [String; 2])> {
+    let menu = block(STEPS);
+    let strip = menu.replace("flag: menu", "flag: strip");
+    let both = design(&format!("{menu}\n```\n\n```rollout\n{strip}"));
+    let mut desk = Menu::designed(&both).await?;
+    let other = link(&desk.desk.store, "home", linked("strip", &desk.task)).await?;
+    done(desk.approve(1, 1, 0, false).await?);
+    Ok((desk, other.artifact, [menu, strip]))
+}
+
+/// The yes to these flags of an approval, from a page of now.
+async fn lets(menu: &Menu, at: (i64, i64), flags: &[(&str, &str)]) -> Result<Tapped<()>> {
+    let store = &menu.desk.store;
+    let before = store.flags_before("home", &menu.task).await?;
+    let rights = flags.iter().map(|&(flag, schedule)| MayMove {
+        flag,
+        before: (before.iter().find(|one| one.flag == flag)).map(|one| &*one.shown),
+        ..menu.may_move(schedule)
+    });
+    let rights: Vec<_> = rights.collect();
+    store.let_move(tap(), &menu.task, at, &rights).await
+}
+
+#[tokio::test]
+async fn a_later_yes_leaves_out_only_a_flag_whose_right_has_its_end() -> Result<()> {
+    let refused = Tapped::Refused(Refusal::Outdated);
+    let (mut menu, strip, [of_menu, of_strip]) = with_two_flags().await?;
+    let flag = menu.flag.clone();
+    let one = [(&*flag, &*of_menu)];
+    let both = [one[0], (&*strip, &*of_strip)];
+    assert_eq!(
+        lets(&menu, (1, 1), &one).await?,
+        refused,
+        "it never had one"
+    );
+    done(lets(&menu, (1, 1), &both).await?);
+    assert_eq!(
+        lets(&menu, (1, 1), &one).await?,
+        refused,
+        "Orchard moves it"
+    );
+    menu.went_back().await?;
+    assert_eq!(lets(&menu, (1, 1), &one).await?, refused, "nobody answered");
+
+    menu.flag = strip.clone();
+    menu.by_hand(20.0);
+    menu.now += HOUR;
+    assert!(menu.sees_who_has().await?);
+    let all = menu.desk.store.rollouts_of("home", &menu.task).await?;
+    let [_, left] = &all[..] else {
+        panic!("{all:?}")
+    };
+    assert!(left.unwatched);
+    let leaves = RolloutTap::Leave(&left.shown);
+    let store = &menu.desk.store;
+    done(store.tap_rollout(tap(), &left.id, leaves, menu.now).await?);
+    done(lets(&menu, (1, 1), &one).await?);
+    let live = store.rollouts("home").await?;
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].flag, flag, "and the owner still moves the other");
+    Ok(())
+}
+
+/// The brief of now says nothing about it, and its question still has to say which flag it is.
+#[tokio::test]
+async fn a_flag_left_behind_is_shown_beside_those_of_a_newer_approval() -> Result<()> {
+    let (mut menu, strip, [of_menu, of_strip]) = with_two_flags().await?;
+    let flag = menu.flag.clone();
+    done(lets(&menu, (1, 1), &[(&flag, &of_menu), (&strip, &of_strip)]).await?);
+    menu.went_back().await?;
+    menu.now += HOUR;
+    let store = &menu.desk.store;
+    done(
+        store
+            .revise(tap(), &menu.task, &design(&of_strip), 1)
+            .await?,
+    );
+    let shown = Approve {
+        revision: 2,
+        newest: 2,
+        publication: 1,
+        plan: menu.desk.plan(&menu.task).await?.version,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        starts: None,
+        optional: &[],
+        rollouts: &[],
+    };
+    let approved = store.approve(tap(), &menu.task, shown).await?;
+    assert!(matches!(approved, Tapped::Done(_)), "{approved:?}");
+    done(lets(&menu, (2, 2), &[(&strip, &of_strip)]).await?);
+    let all = store.rollouts_of("home", &menu.task).await?;
+    let all: Vec<_> = (all.iter().map(|one| (&*one.flag, one.publication))).collect();
+    assert_eq!(all, [(&*flag, 1), (&*strip, 2)]);
+    Ok(())
+}
+
 /// The clock was set back, so the end of the right is in the future.
 #[tokio::test]
 async fn a_flag_left_behind_is_told_whatever_the_clock_says() -> Result<()> {
@@ -2309,6 +2429,27 @@ async fn others_hear_how_far_the_flag_of_a_task_is() -> Result<()> {
     done(menu.taps(RolloutTap::Off).await?);
     menu.tick().await?;
     assert!(!on(&menu, Point::FlagSome).await?);
+    Ok(())
+}
+
+/// The right that ended is of the same approval as the new one, and says nothing any more.
+#[tokio::test]
+async fn others_hear_of_a_flag_again_once_it_is_allowed_again() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.desk.accept_all(&menu.task).await?;
+    menu.went_back().await?;
+    menu.now += HOUR;
+    menu.sees_who_has().await?;
+    let is_known = async |menu: &Menu| {
+        let id = menu.last_right().await?;
+        menu.desk.store.report_flags("home", &id).await?;
+        let plan = menu.desk.plan(&menu.task).await?;
+        let mut some = (plan.words.iter()).filter(|word| word.point == Point::FlagSome);
+        Ok::<_, sqlx::Error>(some.any(|word| word.reached && word.fresh))
+    };
+    assert!(!is_known(&menu).await?, "nobody watches it");
+    done(lets(&menu, (1, 1), &[(&menu.flag, &block(STEPS))]).await?);
+    assert!(is_known(&menu).await?);
     Ok(())
 }
 
