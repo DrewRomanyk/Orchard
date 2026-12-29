@@ -37,6 +37,7 @@
 //! | `recall` | Says what its conversation holds, one line for each run and for each `remember` |
 //! | `resumed STEP` | Does the step only if it goes on with an earlier conversation |
 //! | `crash CODE` | Ends at once with that code |
+//! | `limit SECONDS` | Ends because its plan is used up, which starts again in that many seconds. Without a number it names no time. |
 //! | `hang` | Never ends |
 //! | `finish` | Ends its turn properly |
 //!
@@ -303,6 +304,12 @@ impl Actor<'_> {
                 }
             }
             "crash" => return Ok(Some(first.parse()?)),
+            "limit" => {
+                let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+                let resets = first.parse::<u64>().map(|after| (now + after).to_string());
+                tell("limit", &resets.unwrap_or_default())?;
+                return Ok(Some(1));
+            }
             "hang" => loop {
                 thread::sleep(Duration::from_secs(3600));
             },

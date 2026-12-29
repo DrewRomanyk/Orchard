@@ -4,7 +4,9 @@ use std::{
 };
 
 use super::{
-    Commit, EDITS_LEAVE, FETCH, Git, Name, Project, SCRATCH, aside_reference, unique,
+    Commit, EDITS_LEAVE, FETCH, Git, Name, Project, SCRATCH, aside_reference,
+    leftovers::half_of,
+    unique,
     unlock::{Lock, unlock, unlock_top},
 };
 use crate::error::{Result, failed, refused};
@@ -192,14 +194,11 @@ pub fn remove_what_moved(folder: &Path) -> Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         entries => entries?,
     };
-    let start = format!(".{name}.");
     for entry in entries {
         let entry = entry?;
         let file = entry.file_name();
-        let half = |file: &str| {
-            file.starts_with(&start) && (file.ends_with(".old") || file.ends_with(".new"))
-        };
-        if file.to_str().is_some_and(half) {
+        let half = file.to_str().and_then(half_of);
+        if half.is_some_and(|(of, _)| of == name) {
             remove_old(&entry.path())?;
         }
     }

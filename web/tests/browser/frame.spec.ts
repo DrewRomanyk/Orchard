@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, needsYou, newThings, projectChoice, sidebar, standing, tapRow, test } from "./orchard.ts";
+import { audit, expect, needsYou, newThings, projectChoice, sidebar, standing, tapRow, test, type Orchard } from "./orchard.ts";
 
 const phone = () => test.info().project.name === "phone";
 const title = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -398,4 +398,54 @@ test("whoever has the Lead in the whole place still reads that Orchard does not 
   orchard.mock.up = false;
   orchard.mock.dropStreams();
   await expect(panel(page).getByText("Orchard is not answering.")).toBeVisible({ timeout: 15_000 });
+});
+
+test.describe("while one answer is still missing", () => {
+  // A request can go past `page.route` while the service worker takes the page over, and then nothing is missing.
+  test.use({ serviceWorkers: "block" });
+  const message = (page: Page) => page.locator(".offline").filter({ hasText: "Orchard is not answering.", visible: true });
+
+  /** Opens the Lead, on a computer in the whole place, while the answer about what needs the owner is held back. */
+  const half = async (page: Page, orchard: Orchard) => {
+    await page.route("**/api/inbox", () => {});
+    await orchard.open(`${BESIDE}&full=1`);
+    await expect(field(page)).toBeVisible();
+    await expect(message(page)).toHaveCount(0);
+  };
+
+  test("an Orchard that goes away is said all the same, with no time at which all was here, and it goes again", async ({ page, orchard }) => {
+    await half(page, orchard);
+    orchard.mock.stop();
+    await expect(message(page)).toBeVisible();
+    await expect(message(page)).toContainText("Not everything here has loaded.");
+    await expect(message(page)).not.toContainText("This is how things were");
+    await audit(page);
+    await page.unroute("**/api/inbox");
+    orchard.mock.up = true;
+    await expect(message(page)).toHaveCount(0, { timeout: 8000 });
+    await field(page).fill("Is it there again?");
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveAttribute("aria-disabled", "false");
+  });
+
+  test("a slow start is not taken for an Orchard that is gone", async ({ page, orchard }) => {
+    let answer = () => {};
+    const late = new Promise<void>((done) => (answer = done));
+    await page.addInitScript(() => {
+      new MutationObserver(() => {
+        if (document.querySelector(".offline")) document.documentElement.dataset.saidGone = "";
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await page.route("**/api/inbox", async (route) => {
+      await late;
+      await route.continue();
+    });
+    await orchard.open(`${BESIDE}&full=1`);
+    await expect(field(page)).toBeVisible();
+    // Longer than the page waits before it tries again after a loss.
+    await page.waitForTimeout(1500);
+    answer();
+    await field(page).fill("Is all of it here?");
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveAttribute("aria-disabled", "false");
+    expect(await page.evaluate(() => document.documentElement.dataset.saidGone)).toBeUndefined();
+  });
 });
