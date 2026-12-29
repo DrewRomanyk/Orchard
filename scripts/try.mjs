@@ -126,7 +126,7 @@ async function play() {
     if (stage === "play") {
       const { passed, failed, skipped } = count(text), names = [...new Set(failedTests(text))], unmet = unmetOf(what, outputs);
       const notTried = [...new Set(text.match(/^Not tried: .+$/gm))].filter(line => !unmet.some(one => line.startsWith(`Not tried: ${one} `)));
-      const isNothing = failed === 0 && /^Error: No tests found/m.test(text), empty = what.kind === "script" ? outputs.filter(one => namesIn(one.text).every(name => name.endsWith(one.command.at(-1)))).length : 0;
+      const isNothing = passed + failed === 0 && /^Error: No tests found/m.test(text), empty = what.kind === "script" ? outputs.filter(one => namesIn(one.text).every(name => name.endsWith(one.command.at(-1)))).length : 0;
       ended = { is: "tried", passed: Math.max(0, passed - empty), failed, skipped, unmet, isNothing, code, tests: names.slice(0, 20), more: Math.max(0, names.length - 20), notTried: notTried.slice(0, 5), why: code === 0 ? "" : whyFailed(text).text.slice(0, 2500) };
     } else if (code !== 0) {
       ended = { is: stage, why: whyFailed(text).text.slice(0, 2500) };
@@ -151,7 +151,7 @@ export function sayEnd(end, commit) {
   if (end.is === "build") return { code: 1, text: `DOES NOT BUILD ${at}.\n${end.why}` };
   const { passed, failed, skipped, unmet = [], isNothing, code, tests, more, notTried, why } = end, all = passed + failed;
   const left = `${unmet.length > 0 ? `\nNo test ran for these. Are the names right, and does this computer run them?\n${unmet.map(one => `  ${one}`).join("\n")}` : ""}${notTried.length > 0 ? `\n${notTried.join("\n")}` : ""}`;
-  if (failed > 0 || code !== 0 && !isNothing) return { code: 1, text: `FAILED ${at}: ${failed} of ${all}${tests.length > 0 ? `\n${tests.map(one => `  ${one}`).join("\n")}${more > 0 ? `\n  and ${more} more` : ""}` : `, and it ended with ${code}`}${left}\n\n${why}` };
+  if (failed > 0 || code !== 0 && !(isNothing && all === 0)) return { code: 1, text: `FAILED ${at}: ${failed} of ${all}${tests.length > 0 ? `\n${tests.map(one => `  ${one}`).join("\n")}${more > 0 ? `\n  and ${more} more` : ""}` : `, and it ended with ${code}`}${left}\n\n${why}` };
   if (all === 0) return { code: 3, text: `NO RESULT ${at}: no test ran${skipped > 0 ? `, and ${skipped} were skipped` : ""}.${left}` };
   if (unmet.length > 0) return { code: 3, text: `NO RESULT for all that was asked ${at}: of ${all} others nothing failed. ${NO_CHECK}${left}` };
   return { code: 0, text: `Nothing failed ${at}: ${all} tried${skipped > 0 ? `, ${skipped} skipped` : ""}. ${NO_CHECK}${left}` };
@@ -169,16 +169,20 @@ export function wants(all) {
   return isKnown ? jobs.filter(one => one.status !== "completed").length : OF_A_CHECK;
 }
 const placeOf = run => /in place ([1-4])$/.exec(run.display_title)?.[1];
+/** Whether a job of a check waits for a computer, longer than each one does at first. */
+const isShort = (checks, now) => checks.flat().some(job => job.status === "queued" && now - Date.parse(job.created_at) > 20_000);
 /** Which place a new try may take, or why there is none. `checks` has the jobs of each check that runs. */
-export function freePlace(runs, checks) {
+export function freePlace(runs, checks, now = Date.now()) {
+  if (isShort(checks, now)) return { by: "checks", isFull: true, why: "a job of a check waits for a computer" };
   const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), place = ["1", "2", "3", "4"].find(one => !taken.includes(one));
   if (tries.length >= MOST || !place) return { by: "tries", why: `all ${MOST} places for tries are taken` };
   const need = checks.reduce((sum, jobs) => sum + wants(jobs), 0);
-  return need + tries.length < PLACES ? { place } : { by: "checks", why: `${checks.length} checks may want ${need} of GitHub's ${PLACES} computers` };
+  return need + tries.length < PLACES ? { place } : { by: "checks", isFull: checks.flat().filter(job => job.status === "in_progress").length + tries.length >= PLACES, why: `${checks.length} checks may want ${need} of GitHub's ${PLACES} computers` };
 }
 /** The youngest try, if it has to make room because a job of a check waits. After one that just went, that job needs a moment to take its place. */
 export function makesRoom(runs, checks, now = Date.now()) {
-  if (!checks.flat().some(job => job.status === "queued" && now - Date.parse(job.created_at) > 20_000)) return undefined;
+  // Beside a single one there is room for all tries, so that one waits for something else.
+  if (checks.length < 2 || !isShort(checks, now)) return undefined;
   if (runs.some(run => run.path === ".github/workflows/try.yml" && run.conclusion === "cancelled" && now - Date.parse(run.updated_at) < 60_000)) return undefined;
   return runs.filter(isOf("try")).toSorted((a, b) => b.id - a.id)[0]?.id;
 }
@@ -219,14 +223,16 @@ async function look(isRunning, isWhole = true) {
 
 const DOOR = join(cache, "door"), WAITS = join(cache, "waits.jsonl");
 /**
- * Puts down what kept a try waiting, for whoever decides whether there are enough computers. `is` is "asks", "put off" once checks took all
- * computers, "made room" for one, or "began". So one that was killed while it waited is counted too.
+ * Puts down what kept a try waiting, for whoever decides whether there are enough computers. `is` is "asks", "put off" once checks may want
+ * all computers, "full" once they really had none left, "made room" for one, or "began" after so many seconds. So one that was killed while it waited is counted too.
  */
 const note = (is, more = {}) => appendFileSync(WAITS, `${JSON.stringify({ at: Date.now(), of: process.pid, is, ...more })}\n`);
-let isPutOff = false;
-function putOff() {
-  if (!isPutOff) note("put off");
-  isPutOff = true;
+const putDown = new Set();
+function putOff(isFull) {
+  for (const is of isFull ? ["put off", "full"] : ["put off"]) {
+    if (!putDown.has(is)) note(is);
+    putDown.add(is);
+  }
 }
 /** What the notes of a computer say together. A number of a process comes again some day, so each "asks" begins a new try. */
 export function sayWaits(notes) {
@@ -234,14 +240,18 @@ export function sayWaits(notes) {
   for (const { of, is, seconds } of notes) {
     if (is === "asks") tries.push(open.set(of, { made: 0 }).get(of));
     const one = open.get(of);
+    // Somebody can take the file away while a try waits.
+    if (!one) continue;
+    if (is === "full") one.isFull = true;
     if (is === "put off") one.isPutOff = true;
     if (is === "made room") one.made++;
-    if (is === "began") one.seconds ??= seconds;
+    // It begins again after it made room, and waited for that too.
+    if (is === "began") one.seconds = (one.seconds ?? 0) + seconds;
   }
   if (tries.length === 0) return "Nobody tried anything on this computer yet.";
   const off = tries.filter(one => one.isPutOff), took = off.map(one => one.seconds).filter(one => one !== undefined).toSorted((a, b) => a - b), room = tries.filter(one => one.made > 0).length;
-  return `Of ${tries.length} tries since ${new Date(notes[0].at).toISOString().slice(0, 16).replace("T", " ")} UTC, ${off.length} were put off because checks took all computers of GitHub`
-    + `${took.length > 0 ? `. Those that began then had waited ${sayTime(took[Math.floor((took.length - 1) / 2)])} in the middle and ${sayTime(took.at(-1))} at most` : ""}. ${off.length - took.length} of them never began or still wait. ${room} had to make room for a check after they began.`;
+  return `Of ${tries.length} tries since ${new Date(notes[0].at).toISOString().slice(0, 16).replace("T", " ")} UTC, ${off.length} were put off because running checks may have wanted all ${PLACES} computers of GitHub, ${off.filter(one => one.isFull).length} of them while there was really none left`
+    + `${took.length > 0 ? `. Those that began waited ${sayTime(took[Math.floor((took.length - 1) / 2)])} in the middle and ${sayTime(took.at(-1))} at most, all their waits together` : ""}. ${off.length - took.length} of them never began or still wait. ${room} had to make room for a check after they began.`;
 }
 
 /** Only one of a computer asks GitHub for a place, because all of them share the same number of questions in an hour. */
@@ -259,7 +269,7 @@ async function door() {
     // Whoever asks writes there at each look. A number can belong to another program by now, or never have come.
     if (Number(pid) > 0 && !isAlive(Number(pid)) || Date.now() - lastWritten(DOOR) > 5 * 60_000) rmSync(DOOR, { force: true });
     // Whoever stands behind one that waits for checks waits for them too.
-    else if (by === "checks") putOff();
+    else if (["checks", "full"].includes(by)) putOff(by === "full");
     await pause(3000);
   }
 }
@@ -280,7 +290,6 @@ function isAlive(pid) {
 }
 
 let started, leaves;
-const asked = Date.now();
 /** Not for long, because somebody can wait for this script to end. */
 async function stop(id) {
   for (let left = 3; left > 0; left--) {
@@ -292,21 +301,22 @@ async function stop(id) {
   }
 }
 async function start(commit, what) {
+  const from = Date.now();
   leaves = await door();
   try {
     for (let told; ;) {
-      const { runs, checks } = await look(false), { place, why, by } = freePlace(runs, checks), inTheWay = makesRoom(runs, checks);
+      const { runs, checks } = await look(false), { place, why, by, isFull } = freePlace(runs, checks), inTheWay = makesRoom(runs, checks);
       if (inTheWay) await stop(inTheWay);
       if (place) {
         const { workflow_run_id: id } = await api("--method", "POST", `${A}/workflows/try.yml/dispatches`, "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`, "-f", `inputs[what]=${JSON.stringify(what)}`, "-f", `inputs[place]=${place}`);
         started = id;
-        note("began", { seconds: Math.round((Date.now() - asked) / 1000) });
+        note("began", { seconds: Math.round((Date.now() - from) / 1000) });
         // Whoever looks next has to see it.
         while (!(await api(`${A}/runs?per_page=100&exclude_pull_requests=true`)).workflow_runs.some(run => run.id === id)) await pause(2000);
         return id;
       }
-      if (by === "checks") putOff();
-      writeFileSync(DOOR, `${process.pid} ${by}`);
+      if (by === "checks") putOff(isFull);
+      writeFileSync(DOOR, `${process.pid} ${isFull ? "full" : by}`);
       if (why !== told) console.log(`Waits: ${told = why}.`);
       await pause(EVERY);
     }
