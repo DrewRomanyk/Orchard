@@ -1,0 +1,296 @@
+[
+{
+"file": "action_rules.rs",
+"line": 1619,
+"old": " AND r.line=l.id",
+"new": ""
+},
+{
+"file": "draft_rights.rs",
+"line": 127,
+"old": "n.line=p.line",
+"new": "n.task=p.task"
+},
+{
+"file": "holds.rs",
+"line": 377,
+"old": " AND o.line=p.line",
+"new": " AND 1"
+},
+{
+"file": "optional.rs",
+"line": 471,
+"old": " AND c.line IS p.line",
+"new": ""
+},
+{
+"file": "results.rs",
+"line": 559,
+"old": " AND p.line IS l.line",
+"new": ""
+},
+{
+"file": "results.rs",
+"line": 573,
+"old": " AND p.line IS l.line",
+"new": ""
+},
+{
+"file": "results.rs",
+"line": 591,
+"old": " AND l.line IS p.line",
+"new": ""
+},
+{
+"file": "tries.rs",
+"line": 140,
+"old": " AND l.line=p.line",
+"new": ""
+},
+{
+"file": "wishes.rs",
+"line": 515,
+"old": "n.line=t.line",
+"new": "n.task=t.task"
+},
+{
+"file": "wishes.rs",
+"line": 528,
+"old": "n.line=t.line",
+"new": "n.task=t.task"
+},
+{
+"file": "wishes.rs",
+"line": 583,
+"old": "s.line=t.line",
+"new": "s.task=t.task"
+},
+{
+"file": "workers.rs",
+"line": 806,
+"old": " AND p.line IS q.line",
+"new": ""
+},
+{
+"file": "schema.sql",
+"line": 257,
+"old": "(new.task IS NOT NULL AND new.designs = 0) <> (new.line IS NOT NULL)",
+"new": "0"
+},
+{
+"file": "schema.sql",
+"line": 259,
+"old": " AND l.task = new.task",
+"new": ""
+},
+{
+"file": "schema.sql",
+"line": 1712,
+"old": " AND l.line = p.line",
+"new": ""
+},
+{
+"file": "schema.sql",
+"line": 1743,
+"old": " AND e.line IS p.line",
+"new": ""
+},
+{
+"file": "schema.sql",
+"line": 1753,
+"old": "AND e.line IS p.line",
+"new": ""
+},
+{
+"file": "schema.sql",
+"line": 1773,
+"old": "AND q.line IS p.line",
+"new": ""
+},
+{
+"file": "schema.sql",
+"line": 1780,
+"old": "o.line = p.line AND",
+"new": ""
+},
+{
+"file": "schema.sql",
+"line": 2615,
+"old": "(space, line)",
+"new": "(space, task)"
+},
+{
+"file": "schema.sql",
+"line": 2621,
+"old": " AND l.task = new.task",
+"new": ""
+},
+{
+"file": "schema.sql",
+"line": 2623,
+"old": "p.line IS NOT new.line",
+"new": "0"
+},
+{
+"file": "schema.sql",
+"line": 2700,
+"old": "(space, line)",
+"new": "(space, task)"
+},
+{
+"file": "schema.sql",
+"line": 2705,
+"old": " AND p.line = new.line",
+"new": ""
+},
+{
+"file": "schema.sql",
+"line": 3390,
+"old": " AND t.line = sendings.line",
+"new": ""
+},
+{
+"file": "schema.sql",
+"line": 3392,
+"old": "AND line = (SELECT p.line",
+"new": "AND task = (SELECT p.task"
+},
+{
+"file": "schema.sql",
+"line": 3394,
+"old": " AND t.line = sendings.line",
+"new": ""
+},
+{
+"file": "schema.sql",
+"line": 3402,
+"old": " AND t.line = sendings.line",
+"new": ""
+},
+{
+"file": "schema.sql",
+"line": 3408,
+"old": " AND t.line = new.line",
+"new": ""
+},
+{
+"file": "lines.rs",
+"line": 23,
+"old": "\"TRIGGER IF EXISTS sendings_update\",",
+"new": ""
+},
+{
+"file": "lines.rs",
+"line": 20,
+"old": "\"TRIGGER IF EXISTS draft_yes_sent_back\",",
+"new": ""
+},
+{
+"file": "lines.rs",
+"line": 37,
+"old": " AND designs=0",
+"new": ""
+},
+{
+"file": "lib.rs",
+"line": 822,
+"old": "had_no_lines |= column == \"line\";",
+"new": ""
+},
+{
+"file": "lib.rs",
+"line": 844,
+"old": "had_no_lines |= !known.contains_key(\"lines\");",
+"new": ""
+},
+{
+"file": "lead_accepts.rs",
+"line": 623,
+"old": "AND p.line=(SELECT",
+"new": "AND 'x'<>(SELECT"
+},
+{
+"file": "results.rs",
+"line": 847,
+"old": " AND q.line IS p.line",
+"new": ""
+},
+{
+"file": "holds.rs",
+"line": 357,
+"old": "WHERE is_here IS 1",
+"new": "WHERE 1"
+},
+{
+"file": "holds.rs",
+"line": 379,
+"old": " AND NOT EXISTS (SELECT 1 FROM unclear)",
+"new": " AND 1"
+},
+{
+"file": "holds.rs",
+"line": 383,
+"old": " UNION ALL SELECT 1 FROM unclear",
+"new": ""
+},
+{
+"file": "schema.sql",
+"line": 3360,
+"old": "c.line <> p.line",
+"new": "0"
+},
+{
+"file": "schema.sql",
+"line": 3378,
+"old": "c.line <> p.line",
+"new": "0"
+},
+{
+"file": "schema.sql",
+"line": 3346,
+"old": "SELECT s.space, s.line, b.id AS artifact",
+"new": "SELECT s.space, s.task AS line, b.id AS artifact"
+},
+{
+"file": "wishes.rs",
+"line": 700,
+"old": " AND (p.line=? OR p.line IS NULL)",
+"new": " AND (?<>'' OR 1)"
+},
+{
+"file": "copy.rs",
+"line": 422,
+"old": "false => \"AND ?4=?4\"",
+"new": "false => \"AND ?4<>?4\""
+},
+{
+"file": "schema.sql",
+"line": 249,
+"old": "WHEN new.task IS NOT old.task OR old.line <> new.line",
+"new": "WHEN new.task IS NOT old.task"
+},
+{
+"file": "schema.sql",
+"line": 2627,
+"old": "BEFORE UPDATE OF task, line, result ON sendings",
+"new": "BEFORE UPDATE OF text ON sendings"
+},
+{
+"file": "schema.sql",
+"line": 2709,
+"old": "BEFORE UPDATE OF task, phase, line ON create_wishes",
+"new": "BEFORE UPDATE OF why ON create_wishes"
+},
+{
+"file": "schema.sql",
+"line": 238,
+"old": "BEFORE UPDATE OF space, id, task ON lines",
+"new": "BEFORE UPDATE OF number ON lines"
+},
+{
+"file": "schema.sql",
+"line": 242,
+"old": "CREATE TRIGGER IF NOT EXISTS a_change_goes_with_its_task BEFORE DELETE ON lines",
+"new": "CREATE TRIGGER IF NOT EXISTS a_change_goes_with_its_task BEFORE UPDATE OF number ON lines"
+}
+]
