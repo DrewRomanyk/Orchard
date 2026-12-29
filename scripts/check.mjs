@@ -405,11 +405,12 @@ if (!flags.list && !flags.plan && (need.web || flags.browser || always.length + 
 
 const rank = one => one.isBrief ? 0 : one.last ? 2 : 1;
 steps.sort((a, b) => rank(a) - rank(b));
-/** Then no step builds the page itself, which takes seconds each time. */
-const isBuiltOnce = isSplit || Boolean(flags.quick) && steps.some(one => one.isPlaywright);
+const usesPage = one => isOfPages(one) || one.isPlaywright || one.parts.some(part => part.program);
+/** Then no step builds the page itself, which takes seconds each time. Where no step uses it, nobody builds it. */
+const isBuiltOnce = isSplit ? steps.some(usesPage) : Boolean(flags.quick) && steps.some(one => one.isPlaywright);
 if (isBuiltOnce) {
   const build = "Web: build the page";
-  for (const one of steps) if (isOfPages(one) || one.isPlaywright || one.parts.some(part => part.program)) one.after.push(build);
+  for (const one of steps) if (usesPage(one)) one.after.push(build);
   step(build, ["env", "-u", "ORCHARD_PAGE_IS_BUILT", "pnpm", "--dir", "web", "built"]);
   steps.unshift(steps.pop());
 }
