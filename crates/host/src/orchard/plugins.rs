@@ -560,7 +560,7 @@ impl Orchard {
             (task, phase, _) if !task.is_empty() => format!("{phase} of \"{task}\""),
             (_, name, _) => format!("a {name}"),
         };
-        let product = self.product_of(plugin);
+        let product = self.product_once_asked(plugin).await;
         // It stays with the run, so it has to be true after the owner looked too.
         let what = "Nobody can confirm whether the agent of this run has ended, because its start \
                     broke off and the plugin never showed it at work. Nothing else starts beside it \

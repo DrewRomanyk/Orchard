@@ -1115,6 +1115,15 @@ impl Orchard {
         told.map_or_else(|| plugin.into(), |told| said(&told.name))
     }
 
+    /// The same for words that stay. Right after a start of Orchard nobody has asked the plugin yet.
+    pub(super) async fn product_once_asked(&self, plugin: &str) -> String {
+        let has_said = |one: &Arc<Attached>| one.answer().is_ok();
+        if !self.plugin_called(plugin).is_ok_and(has_said) {
+            self.ask_plugin_in_time(plugin, Instant::now()).await;
+        }
+        self.product_of(plugin)
+    }
+
     /// What a tap that starts something on this account was made for: the person whom its tool named,
     /// or for an account of a plugin what the owner confirmed. Each confirmation has another mark.
     pub(super) fn mark_of(&self, account: &str) -> Option<String> {
