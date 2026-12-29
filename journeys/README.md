@@ -9,6 +9,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Take a task from an idea to a branch in my repository | [`seven-steps`](seven-steps.rs), also the demo, and a Lead that accepts results |
 | Say yes or answer once, and the work goes on without another tap | [`one-tap`](one-tap.rs), with a crash in between, two taps at once, a pause, a spent budget and an old page |
 | Let what fails go back to the agent, as often as I said | [`tries-again`](tries-again.rs), with everything that starts nothing or ends the yes |
+| Know that nothing runs on my Claude plan unless I said yes to that task or action | [`every-claude-start-asks`](every-claude-start-asks.rs), with a played Claude Code. It reads every way to start from the code, and a new one fails there until somebody says who agreed to it. |
 | Say beforehand what follows when a plan is used up | [`after-a-limit`](after-a-limit.rs), with another Host, a crash, a lighter model, a backup and an old page. The rules are in [`at-a-limit`](at-a-limit.rs). |
 | Lose nothing when Orchard is killed | [`killed-host`](killed-host.rs), one kill at each point where the database, git and a process can disagree |
 | Hear what really happened | [`what-is-told`](what-is-told.rs), above all when something went wrong |
