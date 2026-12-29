@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, relative } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { SHORT, WEIGHTS } from "./divide.mjs";
 import { failedByThemselves, failedTests } from "./what-ran.mjs";
 
 let root, atMetadata, before;
@@ -132,6 +133,18 @@ test("what took the longest last time comes first, and nothing stays behind", ()
   run(programs, "--at-once", "1", "--without", "two");
   assert.deepEqual(readFileSync(join(root, "order"), "utf8").trim().split("\n"), ["long", "middle", "short"]);
   assert.deepEqual(readdirSync(join(root, "target/tmp")), []);
+});
+
+test("a computer that has timed nothing yet begins with what weights.json calls long", () => {
+  const [is] = Object.entries(WEIGHTS.tests).find(([, seconds]) => seconds > SHORT), [name, long] = is.split(" "), last = join(root, ".cache/orchard/rust-tests.json"), order = () => readFileSync(join(root, "order"), "utf8").trim().split("\n");
+  const programs = { [name]: { short: "true", [long]: "true" } };
+  run(programs, "--at-once", "1");
+  assert.deepEqual(order(), [long, "short"]);
+  // Any other computer goes by its own times, and what is new there comes first.
+  writeFileSync(last, JSON.stringify({ [is]: 3 }));
+  rmSync(join(root, "order"));
+  run(programs, "--at-once", "1");
+  assert.deepEqual(order(), ["short", long]);
 });
 
 test("only one test of the demo runs at a time, all of them run, and the others go on beside it", () => {
@@ -259,8 +272,8 @@ test("the shares of several computers have each test once, and say of all of the
   const programs = { one: { a: "true", b: "true", c: "true" }, two: { a: "true", d: "false" } }, report = join(root, "written.json");
   const all = ["one a", "one b", "one c", "two a", "two d"].map(one => one.split(" ")).map(([name, test]) => `${source(name)} ${test}`), ran = [], ignored = [];
   for (const at of [1, 2, 3]) {
-    const { status, said } = run(programs, "--part", `${at}/3`, "--write", report, "--verbose"), { share } = JSON.parse(readFileSync(report, "utf8"));
-    assert.deepEqual([share.all, share.late, status], [all, [], share.ran.includes(all[4]) ? 1 : 0], "the same list in each, whatever its share is");
+    const { status, said } = run(at === 2 ? { two: programs.two, one: programs.one } : programs, "--part", `${at}/3`, "--write", report, "--verbose"), { share } = JSON.parse(readFileSync(report, "utf8"));
+    assert.deepEqual([share.all, share.late, status], [all, [], share.ran.includes(all[4]) ? 1 : 0], "the same list in each, whatever its share is and whatever its Cargo built first");
     ran.push(...share.ran);
     ignored.push([Number(/(\d+) ignored; 0 measured/.exec(said)[1]), said.match(/^---- .+ ignored ----$/gm)]);
   }
