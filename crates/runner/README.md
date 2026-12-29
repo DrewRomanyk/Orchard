@@ -50,6 +50,12 @@ The `orchard` program has a subcommand for each helper process: `limited`, `guar
 - `Bridge` speaks with a separate program, one process for each call.
 - The tests read the same examples as `scripts/check-contracts.py`. Change a rule there first.
 
+## Trying a real tool
+
+Whatever a scripted model can show uses no real one. A real run that only shows that Orchard works with a tool takes **the cheapest model that can do it, a basic task, low effort and as few runs as possible.** It tests Orchard and not the model. A fault of Orchard is repaired and tested with a scripted model before the next real run. The owner decided this for every maker on 2026-12-29.
+
+This permits no run. Each one on somebody's plan still needs their yes for it, and a Claude plan [always asks](../../docs/decisions/003-dispatch.md).
+
 ## What each tool's sandbox stops
 
 Checked on 2026-12-21 on macOS 27.2 with Codex 0.179.0, Antigravity 1.6.1 and Claude Code 2.1.354. **Tested** means that we ran it, **read** that only the documentation says so. No Claude Code model ran for this.

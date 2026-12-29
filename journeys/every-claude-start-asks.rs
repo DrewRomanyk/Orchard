@@ -485,19 +485,18 @@ fn the_end_of_a_limit_starts_nothing() {
         let (status, said) = world.at_limit(account, "reset", account);
         assert_eq!(status, if starts { 200 } else { 422 }, "{said}");
         if !starts {
-            let (status, said) = world.at_limit(STAND_IN, "reset", STAND_IN);
+            // Not even if the choice stands there with whoever is signed in, as another program could
+            // have left it. The owner can choose this account only as the backup of another one.
+            let (status, said) = world.at_limit(STAND_IN, "backup", CLAUDE);
             assert_eq!(status, 200, "{said}");
+            world.place().sql(
+                "UPDATE limit_choices SET step='reset', account=onto, person=onto_person,
+                known_as=onto_known_as",
+            );
         }
         let task = world.task("Quiet hours");
         world.starts(&task, BUILD, account);
         world.until_began(&[account]);
-        if !starts {
-            // Not even if the choice stands there, as another program could have left it.
-            world.place().sql(
-                "UPDATE limit_choices SET account=r.account, onto=r.account, person=r.signed_in,
-                onto_person=r.signed_in FROM runs r",
-            );
-        }
         world.asks(&task, BUILD, "get_brief", &json!({}));
         world.ends();
         let shown = world.host().until_status(&task, BUILD, "stopped");
