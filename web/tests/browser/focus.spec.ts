@@ -586,22 +586,42 @@ for (const [where, address, name] of [
   await expect(mine).not.toBeFocused();
 });
 
-test("who writes in the panel goes on there when it takes the place of the page, and again beside it", async ({ page, orchard }) => {
+for (const [whose, panel, field] of [["a thread", "thread.h2", "#in-thread-h2"], ["the Lead", "lead.prj-orchard", "#to-lead"]] as const)
+  test(`who writes in the panel of ${whose} goes on there when it takes the place of the page, and again beside it`, async ({ page, orchard }) => {
+    test.skip(phone(), "There is one field at a time.");
+    await orchard.open(`threads/h1?panel=${panel}`);
+    const beside = page.locator(field);
+    await beside.click();
+    await page.keyboard.type("Only it");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 700, height: 800 });
+    await expect(page.locator("#main").locator(beside)).toBeFocused();
+    await page.keyboard.type("for ");
+    await page.setViewportSize(size);
+    await expect(page.locator("#in-thread-h1")).toBeVisible();
+    await expect(beside).toBeFocused();
+    await page.keyboard.type("this and ");
+    await expect(beside).toHaveValue("Only for this and it");
+    await expect(page.locator("#in-thread-h1")).toHaveValue("");
+  });
+
+for (const taps of [false, true]) test(`a page that has room again ${taps ? "leaves the keyboard alone if the owner tapped somewhere meanwhile" : "gives the keyboard back to the field that they wrote in"}`, async ({ page, orchard }) => {
   test.skip(phone(), "There is one field at a time.");
-  await orchard.open("threads/h1?panel=thread.h2");
-  const beside = page.locator("#in-thread-h2");
-  await beside.click();
-  await page.keyboard.type("Only");
+  await orchard.open("threads/h2/task?project=prj-pack&panel=thread.h1");
+  const mine = page.locator("#main #turn-wish"), beside = page.locator("#main #in-thread-h1");
+  await mine.click();
   const size = page.viewportSize()!;
   await page.setViewportSize({ width: 700, height: 800 });
-  await expect(page.locator("#main").locator(beside)).toBeFocused();
-  await page.keyboard.type(" for");
+  await expect(beside).toBeVisible();
+  await page.waitForTimeout(300);
+  if (taps) await page.locator("#main h1").click();
   await page.setViewportSize(size);
-  await expect(page.locator("#in-thread-h1")).toBeVisible();
-  await expect(beside).toBeFocused();
-  await page.keyboard.type(" this");
-  await expect(beside).toHaveValue("Only for this");
-  await expect(page.locator("#in-thread-h1")).toHaveValue("");
+  await expect(mine).toBeVisible();
+  if (!taps) return expect(mine).toBeFocused();
+  await page.waitForTimeout(300);
+  await expect(mine).not.toBeFocused();
 });
 
 test("a thread that the owner opens after that takes the keyboard as ever", async ({ page, orchard }) => {

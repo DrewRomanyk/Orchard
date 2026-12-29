@@ -87,40 +87,43 @@ export function arrive(el: HTMLElement | null | undefined, options: FocusOptions
  */
 export function useGoesOnTyping(field: RefObject<HTMLTextAreaElement | null>, hash: string): void {
   useLayoutEffect(() => {
-    const was = field.current!;
+    const now = field.current!, was = lastWrote();
+    // In a window that gets narrow it goes in one step and comes in the next. That is before the title of its new place asks.
+    if (was?.id === now.id && was.hash === hash && document.activeElement === document.body) {
+      arrive(now);
+      if (document.activeElement === now) was.goesOn(now);
+    }
     return () => {
-      if (document.activeElement !== was) return;
-      const { id, selectionStart, selectionEnd, selectionDirection } = was;
-      const goesOn = (now: HTMLTextAreaElement) => now.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
-      wrote = { id, visit: visit(), goesOn };
+      if (document.activeElement !== now) return;
+      const { id, selectionStart, selectionEnd, selectionDirection } = now;
+      const goesOn = (next: HTMLTextAreaElement) => next.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+      wrote = { id, hash, visit: visit(), goesOn };
+      addEventListener("pointerdown", forget, true);
       // The new one is there once all of this is drawn. A key is a task of its own, so none comes before that.
       queueMicrotask(() => {
-        const now = document.getElementById(id);
-        if (!(now instanceof HTMLTextAreaElement) || location.hash !== hash) return;
-        now.focus();
-        goesOn(now);
+        const next = document.getElementById(id);
+        if (!(next instanceof HTMLTextAreaElement) || location.hash !== hash) return;
+        next.focus();
+        goesOn(next);
       });
     };
   }, [field, hash]);
 }
 
-/** The field that went away under the owner's hands, and where they were. Each step to a page is a visit of its own. */
-let wrote: { id: string; visit: unknown; goesOn: (now: HTMLTextAreaElement) => void } | undefined;
+/** The field that went away under the owner's hands, until they tap somewhere or go elsewhere. Each step to a page is a visit of its own. */
+let wrote: { id: string; hash: string; visit: unknown; goesOn: (now: HTMLTextAreaElement) => void } | undefined;
 const visit = (): unknown => (history.state as { key?: string } | null)?.key;
+const lastWrote = () => (wrote?.visit === visit() ? wrote : undefined);
+const forget = () => { wrote = undefined; };
 
 /**
  * For a field that takes the keyboard as it comes. In a window that got narrow the panel takes the place of the page, and
- * whoever wrote on the page did not choose to go on in the panel. Only the field that they were in goes on by itself, at
- * the same place in the text: it can come later than the hook above looks for it.
+ * whoever wrote on the page did not choose to go on in the panel.
  */
 export function arriveToWrite(id: string): void {
-  const was = wrote?.visit === visit() ? wrote : undefined;
+  const was = lastWrote();
   if (staysThere() || was && was.id !== id) return;
-  const field = document.getElementById(id);
-  arrive(field);
-  if (!was || document.activeElement !== field) return;
-  was.goesOn(field as HTMLTextAreaElement);
-  wrote = undefined;
+  arrive(document.getElementById(id));
 }
 
 /**
