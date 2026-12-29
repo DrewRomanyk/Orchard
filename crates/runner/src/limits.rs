@@ -33,6 +33,14 @@ const MOST_IN_ROOM: u64 = 1000;
 const SPARE: u64 = 200;
 /// With less than this an agent would only fail in ways that nobody understands.
 const LEAST: u64 = 100;
+/// How much sooner Linux ends something of a run than Orchard when memory is short, in thousandths
+/// of all the memory that may be used there. It ends the largest, and while that still gives its
+/// memory back, sometimes a second one. That was Orchard in 7 of 100 tries. With this it is Orchard
+/// only if that needs half of the memory itself. Not more, or a program of the owner that takes
+/// all the memory would outlive every run.
+const SOONER: i32 = 500;
+/// The highest that Linux knows.
+const FIRST_OF_ALL: i32 = 1000;
 
 /// Started so that neither the program nor its children can undo the limits. `counts_apart` is for
 /// a room that sets its own limit with [`InRoom::set`]. The one from here then holds for all of the
@@ -137,9 +145,22 @@ fn become_limited(args: &[String]) -> io::Result<()> {
         };
         setrlimit(resource, limit)?;
     }
+    if cfg!(target_os = "linux") {
+        ends_before_orchard();
+    }
     let error = Command::new(program).args(args).exec();
     let why = format!("cannot start {program}: {error}");
     Err(io::Error::new(error.kind(), why))
+}
+
+/// Also for all that this process starts. Unlike the limits, a program can undo it for itself, so it
+/// only helps against accidents. Where the system refuses it, the run starts all the same.
+fn ends_before_orchard() {
+    let own = "/proc/self/oom_score_adj";
+    let now = fs::read_to_string(own).ok();
+    if let Some(now) = now.and_then(|now| now.trim().parse::<i32>().ok()) {
+        let _ = fs::write(own, (now + SOONER).min(FIRST_OF_ALL).to_string());
+    }
 }
 
 /// Orchard never loosens one of the owner's own limits.

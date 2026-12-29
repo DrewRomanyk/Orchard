@@ -77,7 +77,7 @@ function Current({ project, lead, accepts, may }: { project: Project; lead: Lead
       )}
       <More title="What it did and what it may do">{() => (
         <>
-          <p className="text-muted-foreground">It sees a worker’s question before you do, and answers a routine one or passes it to you. It cannot decide a design or give permission.</p>
+          <p className="text-muted-foreground">It sees a worker’s question before you do, and answers a routine one or passes it to you. It cannot approve a brief or give permission.</p>
           <Facts rows={[
             ["Now", <span className={lead.status === "working" ? "font-semibold text-working" : undefined}>{STATUS[lead.status]}</span>],
             ...(lead.had ? [["Since your last tap here", `It got ${count(lead.had, "question")}${may.length ? ` or ${lead.had === 1 ? "result" : "results"}` : ""}.`] as [string, ReactNode]] : []),
