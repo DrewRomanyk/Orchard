@@ -1149,6 +1149,7 @@ impl Orchard {
         }
         shown.starts = Starts::Ask;
         shown.at_limit = known.holds.then(|| limits::choice(account, all));
+        shown.keeps = known.holds.then(|| limits::keeps(account));
         shown.cannot.steer =
             Some("This plugin cannot pass on words while its agent works.".into());
         shown.cannot.interrupt = Some(

@@ -4,7 +4,7 @@ use std::{
 };
 
 use super::{
-    Commit, EDITS_LEAVE, FETCH, Git, Name, Project, SCRATCH, aside_reference,
+    Commit, FETCH, Git, Name, Project, SCRATCH, aside_reference,
     leftovers::half_of,
     unique,
     unlock::{Lock, unlock, unlock_top},
@@ -49,7 +49,8 @@ impl Project {
     }
 
     /// Refuses while the folder holds edits that are in neither the last save nor the set-aside of
-    /// this run. A folder with something no save can hold is moved to `keep` instead of removed.
+    /// this run. A folder with something that no save holds is moved to `keep` instead of removed, also
+    /// if that is only in its git.
     /// Returns whether something is kept there, also when this is repeated. Give every run its own
     /// `keep`.
     pub fn clean(
@@ -61,7 +62,7 @@ impl Project {
         keep: &Path,
     ) -> Result<bool> {
         if fs::symlink_metadata(folder).is_ok() {
-            let now = self.snapshot(folder, last, EDITS_LEAVE)?;
+            let now = self.at_the_end(folder, last)?;
             let aside = self.at(&aside_reference(phase, run))?;
             let safe = now.tree == self.tree(last)?
                 || aside.is_some_and(|a| self.tree(&a).is_ok_and(|t| t == now.tree));
@@ -82,7 +83,7 @@ impl Project {
         if fs::symlink_metadata(folder).is_err() {
             return Ok(());
         }
-        let now = self.snapshot(folder, last, EDITS_LEAVE)?;
+        let now = self.at_the_end(folder, last)?;
         if now.tree != self.tree(last)? || !now.left_out.other.is_empty() {
             return refused("The folder holds edits that are not saved");
         }

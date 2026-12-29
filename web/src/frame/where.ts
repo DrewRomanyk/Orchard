@@ -1,4 +1,4 @@
-import type { Kind, Project } from "../api/types.ts";
+import type { Kind, Project, Workflow } from "../api/types.ts";
 import { href, initiativeAt, NEEDS_YOU, NEW, promptAt } from "../ui/route.ts";
 import type { Work } from "./Sidebar.tsx";
 
@@ -31,7 +31,7 @@ export function wayComes([first, id]: string[], { projects, threads, initiatives
 }
 
 /** Where an address is, from the top down. What has not loaded yet is left out, and an address that leads nowhere has no way. */
-export function whereIs([first = "", id, more]: string[], { projects, tasks, threads, initiatives }: Known, kinds?: Kind[]): Step[] {
+export function whereIs([first = "", id, more]: string[], { projects, tasks, threads, initiatives }: Known, kinds?: Kind[], flows?: Workflow[]): Step[] {
   const project = (of: string | undefined) => (projects ?? []).filter((one) => one.id === of).map((one): Step => ({ name: one.name, to: href(["projects", one.id]), project: one }));
   const initiative = (of: string | undefined) => (initiatives.value ?? []).filter((one) => one.id === of).map((one): Step => ({ name: one.name, to: href(["initiatives", one.id]) }));
   const home = own("Home", NEEDS_YOU);
@@ -65,6 +65,11 @@ export function whereIs([first = "", id, more]: string[], { projects, tasks, thr
     if (id === undefined) return [SETTINGS, all];
     const one = kinds?.find((kind) => kind.id === id);
     return one ? [SETTINGS, all, { name: one.title, to: href(["kinds", one.id]) }] : [SETTINGS, all];
+  }
+  if (first === "packs" && id !== undefined) {
+    const all = own("Workflows", href(["packs"]));
+    const one = flows?.find((flow) => flow.id === id);
+    return one ? [SETTINGS, all, { name: one.name, to: href(["packs", one.id]) }] : [SETTINGS, all];
   }
   if (first === "settings") return id !== undefined && Object.hasOwn(IN_SETTINGS, id) ? [SETTINGS, own(IN_SETTINGS[id]!, href(["settings", id]))] : [SETTINGS];
   return Object.hasOwn(OF_SETTINGS, first) ? [SETTINGS, own(OF_SETTINGS[first]!, href([first]))] : [];

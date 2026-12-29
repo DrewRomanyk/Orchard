@@ -996,9 +996,13 @@ test("words that the owner wrote anew after an interrupt that got lost go out in
   await expect(box).toHaveValue("Look at the flag first");
   const failed = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/notes"));
   await box.fill("");
+  await box.fill("Look at the flag first");
+  // Whoever is in a hurry does not bring the first one back either.
+  await expect(send(page)).toHaveAccessibleDescription(/What you sent before is still on its way\./);
+  await expect(send(page)).toHaveAttribute("aria-disabled", "true");
+  await (test.info().project.name === "phone" ? send(page).click({ force: true }) : box.press("Enter"));
   lose();
   await failed;
-  await box.fill("Look at the flag first");
   await expect(send(page)).toHaveText("Queue");
   await expect(others(page)).toBeVisible();
   await expect(page.getByText(/will not happen twice/)).toHaveCount(0);
@@ -1069,8 +1073,14 @@ test("words that may have interrupted the worker are not left as a note in anoth
   const window = await more(page, "Leave a note for the worker…");
   const leave = window.getByRole("button", { name: "Leave this note" });
   await expect(leave).toHaveAttribute("aria-disabled", "true");
-  await expect(leave).toHaveAccessibleDescription(/^It is not known whether you interrupted the worker with these words\./);
+  await expect(leave).toHaveAccessibleDescription("It is not known whether you interrupted the worker with these words. Send them again from its thread, or change them.");
   await audit(page);
+  // Without a worker its thread has no field any more.
+  const [phase, task] = orchard.mock.phase(IDS["the agent of a task"]);
+  phase.status = "stopped";
+  phase.run!.endedAt = new Date().toISOString();
+  orchard.mock.changed([task.id]);
+  await expect(leave).toHaveAccessibleDescription("It is not known whether you interrupted the worker with these words. Change them to leave them as a note.");
   // Other words are a tap of their own, and that one only waits.
   await window.getByLabel("Note", { exact: true }).fill("Look at the test first");
   await leave.click();

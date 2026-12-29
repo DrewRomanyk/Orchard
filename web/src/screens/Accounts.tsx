@@ -13,6 +13,7 @@ import { budgetWord, count, list } from "../ui/words.ts";
 import { AskAgain, Kept } from "./AskAgain.tsx";
 import { AtLimit } from "./AtLimit.tsx";
 import { terms } from "./facts.ts";
+import { Keeps } from "./Keeps.tsx";
 import { AllLeft } from "./Left.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelsOf } from "./Models.tsx";
@@ -161,7 +162,11 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
       )}
       {account.budget === "no_limit" && <Budget account={account} budget="not_set">Turn off automatic starts</Budget>}
       {account.byUse !== undefined && <StartsItself key={account.starts} account={account} />}
-      <AtLimit account={account} accounts={accounts} />
+      {/* As wide as the row, so that what changes a line stands at its end. */}
+      <div className="w-full">
+        <AtLimit account={account} accounts={accounts} />
+        <Keeps account={account} />
+      </div>
       {account.confirmedAt !== undefined && <TakeBack yes={{ of: "account", id: account.id, name: account.name, at: account.confirmedAt }} />}
     </li>
   );

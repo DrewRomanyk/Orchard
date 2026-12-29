@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useContext, useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Project } from "../api/types.ts";
@@ -10,14 +10,15 @@ import { Glyph, NeedsNumber, Sign } from "../frame/Glyph.tsx";
 import { groupColor, isQuiet, type State } from "../frame/state.ts";
 import { useWork } from "../frame/Sidebar.tsx";
 import { Inert, OneLine } from "../text/Text.tsx";
+import { writesElsewhere } from "../ui/focus.ts";
 import { toSettings } from "../ui/groups.ts";
-import { Summary, Title, Wait } from "../ui/parts.tsx";
+import { Place, Summary, Title, Wait } from "../ui/parts.tsx";
 import { Setting } from "../ui/setting.tsx";
 import { ProjectLine, ProjectName } from "../ui/project.tsx";
 import { href, NEW, promptAt } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { askToNotify, sendTest, usePermission } from "../ui/teller.ts";
-import { useHost, useRead, useStatus } from "../ui/use.ts";
+import { useHost, useRead, useStatus, VoiceContext } from "../ui/use.ts";
 import { clock, stateWord, usualHours } from "../ui/words.ts";
 import { AccountsSection } from "./Accounts.tsx";
 import { ArchivedProjects } from "./Archived.tsx";
@@ -267,9 +268,30 @@ const HEADING = "font-sans text-xl font-bold tracking-tight";
 
 const NONE = new URLSearchParams();
 
+/** Once it worked, the page to sign in takes the place of everything here. If not, the owner hears of it wherever they are by then. */
+function SignOut() {
+  const host = useHost();
+  const { troubles } = useContext(VoiceContext);
+  const goes = useSyncExternalStore(host.subscribe, host.isLeaving, host.isLeaving);
+  const place = useId();
+  const tap = async () => {
+    troubles.set(undefined);
+    const [from, had] = [location.hash, document.activeElement];
+    const outcome = await host.signOut();
+    const text = outcome.kind === "refused" ? outcome.refusal.message : outcome.kind === "unknown" ? "Orchard did not answer, so you may still be signed in. Try again." : undefined;
+    const stayed = location.hash === from;
+    if (text) troubles.set({ text, places: stayed ? [place] : [], focus: stayed && !writesElsewhere(had), at: place });
+  };
+  return (
+    <div className="contents *:[.note]:basis-full">
+      <Button variant="outline" aria-disabled={goes} onClick={() => void (goes || tap())}>{goes ? "Signing out…" : "Sign out"}</Button>
+      <Place id={place} />
+    </div>
+  );
+}
+
 /** The list of sections beside the chosen one. On a phone each is a page of its own. */
 export function SettingsPage({ section, params = NONE }: { section?: Section; params?: URLSearchParams }) {
-  const host = useHost();
   const { phase } = useStatus();
   const active = section ?? "appearance";
   const [title, Page] = PAGES[active];
@@ -287,7 +309,7 @@ export function SettingsPage({ section, params = NONE }: { section?: Section; pa
         </nav>
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border px-2.5 pt-4">
           <p className="text-sm text-muted-foreground">Signed in as <Inert text={phase.kind === "signed_in" ? phase.owner : ""} /></p>
-          <Button variant="outline" onClick={() => void host.signOut()}>Sign out</Button>
+          <SignOut />
         </div>
       </div>
       <div className={cn("grid max-w-(--col-reading) min-w-0 grid-cols-[minmax(0,1fr)] gap-5", !section && "max-[56rem]:hidden")}>

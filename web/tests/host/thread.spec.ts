@@ -121,17 +121,24 @@ test("what a page says late takes away no reminder of a snooze that came after i
   const thread = page.url().split("#")[1]!;
   await page.goto(`${orchard.url}#/settings`);
 
-  // Meanwhile the owner snoozes it on another one. The shortest time is hours, so this one is played.
+  // Meanwhile the owner snoozes it on another one. The shortest time is hours, so this one is played. It begins only once that page
+  // has left the thread, however long that takes: one that still shows it at the end rightly says that the owner saw it.
   const other = await context.newPage();
-  await other.route("**/api/threads/*/away", (route) => route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), until: Date.now() + 1500 }) }));
+  let leaves = () => {};
+  const left = new Promise<void>((go) => { leaves = go; });
+  await other.route("**/api/threads/*/away", async (route) => { await left; await route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), until: Date.now() + 1500 }) }); });
   await other.goto(await orchard.link());
   await other.goto(`${orchard.url}#${thread}`);
   await expect(other.getByRole("log").getByText("The cache is missing.")).toBeVisible();
   await other.waitForTimeout(1100);
   await other.getByRole("button", { name: "Snooze", exact: true }).click();
+  const snoozes = other.waitForRequest((one) => one.url().endsWith("/away"));
   await other.getByRole("dialog", { name: "Snooze" }).getByRole("button", { name: /^Tomorrow morning/ }).click();
-  await expect(other.getByRole("status").getByText(/^Snoozed\. It comes back at/)).toBeVisible();
+  await snoozes;
   await other.goto(`${orchard.url}#/settings`);
+  await expect(other.getByRole("log")).toHaveCount(0);
+  leaves();
+  await expect(other.getByRole("status").getByText(/^Snoozed\. It comes back at/)).toBeVisible();
   const row = (await sidebar(other)).getByRole("link", { name: /^Why is the export slow\?/ });
   await expect(row).toHaveAccessibleName(/back from a snooze/, { timeout: 15_000 });
 

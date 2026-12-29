@@ -226,7 +226,7 @@ function useLeftOver(project: Project | undefined, { key, told, tell }: Written,
     again: requestId === undefined ? undefined : () => {
       host.recall(at, sent, requestId);
       void change.send<LeadMessage[], WriteToLead>(to, sent, {
-        say: "Your words are with the project", at, refused: () => tell(undefined), done,
+        say: "Your words are with the project", at, again: true, refused: () => tell(undefined), done,
         next: (now) => next(id!, madeFor(now.findLast((one) => one.from === "owner" && one.n > sent.newest && one.text === sent.text))),
       });
     },
@@ -309,6 +309,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
       // Whatever became of the page, nothing of this is left to send.
       done: () => gone(host, key, sent),
       refused: () => tell(undefined),
+      again: tapped !== undefined,
       next: ({ projectId, initiativeId }) => next(projectId, initiativeId),
     });
   };
