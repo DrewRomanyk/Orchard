@@ -445,7 +445,8 @@ test("the text of a skill is shown word for word, as text, with whose words it i
 
 test("a row opens also if the page moves it away while the owner presses it", async ({ page, orchard }) => {
   await orchard.open("packs");
-  const row = page.getByRole("button", { name: "Build and review" });
+  // A workflow is a link to its page, so a pack is what still unfolds here.
+  const row = page.getByRole("region", { name: "Packs", exact: true }).getByRole("button", { name: /^example-tools-incidents/ });
   await row.scrollIntoViewIfNeeded();
   const { x, y, height } = (await row.boundingBox())!;
   const lift = await presses(page, { x: x + 40, y: y + height / 2 });
