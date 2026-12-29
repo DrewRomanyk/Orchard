@@ -22,7 +22,7 @@ use orchard_runner::{
 };
 use orchard_store::{AccountView, Reach};
 
-use super::{Reply, fault, runs::now, sentence, show};
+use super::{Reply, fault, limits, runs::now, sentence, show};
 use crate::{
     by_use::{All, BY_USE, ByUse, CAN_READ, CAN_STILL, Is, NOT_HELD, Program, Proxy},
     data::temporary_around,
@@ -53,6 +53,10 @@ const AGAIN: [Duration; 4] = [
     Duration::from_secs(60),
     Duration::from_secs(300),
 ];
+
+/// How long the end of a run may wait for its tool to say when the limit resets. Another reading can be
+/// under way, and that one is from before the run ended.
+const SAYS_WHEN: Duration = Duration::from_secs(45);
 
 /// How long the system may look for a gateway before a start.
 const LOOKS: Duration = Duration::from_secs(5);
@@ -843,6 +847,31 @@ impl Tools {
         }
     }
 
+    /// When the limit resets that a run on this plan just hit, in Unix seconds, from what its tool shows
+    /// about its limits. No run of Codex or Antigravity says it in a form that is certain. Can take a
+    /// while. Blocks.
+    pub fn when_it_resets(&self, id: &str, at: &str) -> Option<i64> {
+        let tool = self.find(id)?;
+        if !matches!(tool.how, How::Installed(_)) || tool.by_use.is_some() {
+            return None;
+        }
+        // What was read before this run ended can still show something left.
+        lock(&tool.left).forget();
+        let until = Instant::now() + SAYS_WHEN;
+        while Instant::now() < until {
+            let left = self.left(id, at).ok()?;
+            if let Some(read) = left.last {
+                return read.found.ok()?.resets_after(seconds());
+            }
+            match left.begins {
+                Some(begins) => self.read_left(id, begins, at.into()),
+                None if left.is_reading => std::thread::sleep(Duration::from_millis(200)),
+                None => return None,
+            }
+        }
+        None
+    }
+
     /// Ends every reading within some seconds, and begins no other. For the end of the Host.
     pub fn stop_reading(&self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -930,7 +959,7 @@ impl Tools {
         }
     }
 
-    pub fn show(&self, account: &AccountView) -> Account {
+    pub fn show(&self, account: &AccountView, all: &[AccountView]) -> Account {
         let broken = self.why_not(&account.id);
         // Waiting does not help against anything else.
         let limit = account.limit.as_ref().filter(|_| broken.is_none());
@@ -952,6 +981,7 @@ impl Tools {
             } else {
                 Starts::Ask
             },
+            at_limit: tool.map(|_| limits::choice(account, all)),
             why,
             asking: self.asking(&account.id).then_some(true),
             kept: tool.and_then(|tool| lock(&tool.answer).kept()),
@@ -1291,8 +1321,10 @@ fn seconds() -> i64 {
 fn in_a_demo(kind: Plan) -> (&'static str, Says) {
     let limit = |of: Option<&str>, name: &str, left, hours: i64| orchard_runner::LeftOf {
         of: of.map(Into::into),
+        group: 0,
         name: name.into(),
         left,
+        used_up: left == 0,
         lasts: Some(if name == "Weekly" {
             7 * 24 * 60
         } else {
@@ -1354,6 +1386,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
     let left = orchard_runner::WhatIsLeft {
         limits,
         more: false,
+        unsure: false,
     };
     (pays, Says { left, models })
 }
@@ -1449,6 +1482,7 @@ mod tests {
                 by_use: None,
                 plugin: None,
                 limit: None,
+                at_limit: None,
             };
             assert_eq!(demo.reach(&account), Reach::HostOnly);
             assert_eq!(real.reach(&account), Reach::OwnLogins);
@@ -1480,7 +1514,7 @@ mod tests {
     fn an_account_at_its_limit_is_not_available_and_says_until_when() {
         let said = "Usage limit reached.";
         let shown = |tools: &Tools, id: &str| {
-            tools.show(&AccountView {
+            let account = AccountView {
                 id: id.into(),
                 name: id.into(),
                 kind: Plan::StandIn,
@@ -1491,9 +1525,12 @@ mod tests {
                 limit: Some(AtLimit {
                     said: said.into(),
                     until: "2026-12-27T09:30:00Z".into(),
+                    until_at: 1_798_363_800,
                     guessed: true,
                 }),
-            })
+                at_limit: None,
+            };
+            tools.show(&account, &[])
         };
         let limited = shown(
             &Tools::of_demo(Path::new("/orchard"), Path::new("/s")),
@@ -1670,14 +1707,17 @@ mod tests {
     fn weekly(left: u8) -> orchard_runner::WhatIsLeft {
         let weekly = orchard_runner::LeftOf {
             of: None,
+            group: 0,
             name: "Weekly".into(),
             left,
+            used_up: left == 0,
             lasts: None,
             resets: None,
         };
         orchard_runner::WhatIsLeft {
             limits: vec![weekly],
             more: false,
+            unsure: false,
         }
     }
 
@@ -1753,6 +1793,45 @@ mod tests {
         *lock(&tool.who) = Some("another".into());
         tools.ask("codex", Ask::Now, AT);
         assert_eq!(left(&tools, "another").unwrap(), "another");
+    }
+
+    /// Nothing that was read before the run ended counts, also if a page reads it at that moment.
+    #[test]
+    fn after_a_limit_the_tool_shows_when_it_resets() {
+        let (tools, tool) = told();
+        assert_eq!(
+            tools.when_it_resets("codex", AT),
+            None,
+            "nobody asked it yet"
+        );
+        tools.ask("codex", Ask::Now, AT);
+        *lock(&tool.left) = Some(Ok(weekly(11)));
+        left(&tools, "before it");
+        let soon = seconds() + 3600;
+        let mut used_up = weekly(0);
+        used_up.limits[0].resets = Some(soon);
+        *lock(&tool.left) = Some(Ok(used_up));
+        assert_eq!(tools.when_it_resets("codex", AT), Some(soon));
+
+        lock(&tools.known[0].left).forget();
+        let page = tools.left("codex", AT).unwrap();
+        let found = std::thread::scope(|all| {
+            let asks = all.spawn(|| tools.when_it_resets("codex", AT));
+            while lock(&tools.known[0].left).round < 3 {
+                std::thread::yield_now();
+            }
+            tools.read_left("codex", page.begins.unwrap(), "too early".into());
+            asks.join().unwrap()
+        });
+        assert_eq!(found, Some(soon));
+        assert_eq!(*lock(&tool.read), 4);
+
+        *lock(&tool.left) = Some(Ok(weekly(1)));
+        assert_eq!(tools.when_it_resets("codex", AT), None);
+        tool.panics.store(true, Ordering::Relaxed);
+        assert_eq!(tools.when_it_resets("codex", AT), None, "and it asks once");
+        assert_eq!(*lock(&tool.read), 6);
+        assert_eq!(tools.when_it_resets("nobody", AT), None);
     }
 
     #[test]
