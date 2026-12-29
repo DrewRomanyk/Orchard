@@ -807,11 +807,11 @@ async fn the_yes_to_one_question_does_not_let_the_rules_act() -> Result<()> {
     let question = post.question().await?.expect("a question");
     let yes = done(post.taps(post.reading().await?, Some(&question.id)).await?);
     post.ends(&yes, ActionState::Did).await?;
-    let unsigned = Letter {
+    let unsigned = |draft| Letter {
         signed: false,
-        ..signed(2)
+        ..signed(draft)
     };
-    post.see(&unsigned).await?;
+    post.see(&unsigned(2)).await?;
     post.see(&signed(3)).await?;
     assert_eq!(post.by_rule(None, 3).await?, rests, "it asks again");
     let question = post.question().await?.expect("about the newer one");
@@ -823,8 +823,8 @@ async fn the_yes_to_one_question_does_not_let_the_rules_act() -> Result<()> {
     assert_eq!(post.by_rule(None, 4).await?, asked);
     post.see(&signed(4)).await?;
     assert_eq!(post.by_rule(None, 5).await?, rests);
-    // What it waited for is gone, so the question goes too.
-    post.see(&unsigned).await?;
+    // What it waited for is gone from the same draft, so the question goes too.
+    post.see(&unsigned(4)).await?;
     let artifact = &post.ids.artifact;
     assert!(desk.store.ask_no_more("home", artifact, &[], 6).await?);
     assert!(!desk.store.ask_no_more("home", artifact, &[], 6).await?);

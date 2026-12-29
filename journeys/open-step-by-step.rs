@@ -1209,7 +1209,13 @@ async fn the_owner_pauses_turns_off_and_takes_it_over() -> Result<()> {
 /// begin by that alone.
 #[tokio::test]
 async fn a_flag_stands_still_after_its_initiative_was_opened_again() -> Result<()> {
-    let mut menu = Menu::open().await?;
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    // Completing would drop a task that is not accepted, and that ends the right for its flag.
+    let result = menu.desk.accept_all(&menu.task).await?;
+    menu.merge_of(&result, "c1").await?;
+    menu.runs = Contains::Yes;
+    menu.look_at_place().await?;
     let store = &menu.desk.store;
     let (it, version) = menu.desk.completes(&menu.task).await?;
     done(store.open_initiative(tap(), &it, version).await?);
