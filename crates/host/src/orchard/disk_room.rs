@@ -397,15 +397,14 @@ impl Orchard {
                 self.untidy(&worker);
                 continue;
             }
-            // A project can be deleted meanwhile. That looks after its folders itself.
-            if let Err(why) = self.standing(&worker).await
-                && why.error == Problem::NotFound
-            {
-                continue;
-            }
-            if let Err(why) = self.tidy(&worker).await {
-                self.untidy(&worker);
-                self.not_finished(&worker, &why).await;
+            match self.tidy(&worker).await {
+                Ok(()) => {}
+                // A project can be deleted meanwhile. That looks after its folders itself.
+                Err(why) if why.error == Problem::NotFound => {}
+                Err(why) => {
+                    self.untidy(&worker);
+                    self.not_finished(&worker, &why).await;
+                }
             }
         }
     }
@@ -577,10 +576,7 @@ impl places::Places {
         let all = own.iter().chain(&private);
         let all = all.flat_map(|folder| halves(folder));
         let trials = halves(&self.private().join("projects")).into_iter();
-        let trials = trials.filter(|half| {
-            let name = half.place.file_name().unwrap_or_default();
-            name.to_string_lossy().starts_with(".trial-")
-        });
+        let trials = trials.filter(|half| places::is_trial(&half.of));
         all.chain(trials).collect()
     }
 }

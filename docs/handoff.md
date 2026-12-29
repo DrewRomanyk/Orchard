@@ -25,7 +25,7 @@ As of December 28, 2026, in the middle of version 6. For whoever goes on here ne
 
 ## New in version 6, and not walked through by a person
 
-Agents reviewed and tested all of it, and an agent clicked through most of it in a demo. **The owner saw an earlier part on December 27, and what they asked for there is only partly built.**
+Agents reviewed and tested all of it, and an agent clicked through the older part in a demo. **The owner saw an earlier part on December 27, and what they asked for there is only partly built.**
 
 - A new task is one prompt to the Lead, also for a new project
 - Several conversations beside a page, as tabs, and starting fresh with a new Lead
@@ -33,6 +33,8 @@ Agents reviewed and tested all of it, and an agent clicked through most of it in
 - Several questions of an agent at once
 - Another model for the Lead, a project's settings in groups, and choices on a task without a window in the middle
 - The Lead's suggested tasks in the picture of what waits for what
+- What happens when a plan reaches its limit, chosen for each account: ask, go on at the reset, or go on at once with a lighter model or a backup account. A Claude plan always asks.
+- One small chip for a ticket, a pull request, a task or a thread that Orchard knows, with the same menu everywhere
 - A deployment as an artifact that says which changes it contains
 - [A flag that opens step by step](decisions/020-rollout.md) by the schedule in the design. An agent can read the logs before each step. So far only with files as the flag, its numbers and its log.
 
@@ -56,7 +58,6 @@ The issues and pull requests have the work. For now only the owner and their age
 2. Optional phases, and workflows that one can read and change on a page
 3. A design made together with an agent, and reviewed by agents
 4. Interrupting and steering an agent
-5. A test of the closed room fails now and then on a busy computer. It guards safety, so its repair comes before other changes.
 
 ### Open questions for the owner
 
@@ -65,7 +66,7 @@ None holds up the work. Decisions [004](decisions/004-host-access.md), [008](dec
 ## How a change gets in
 
 - **Each change merges alone,** after a review by somebody who did not write it and a green quick check of its last commit. Data, rights and whatever starts an agent need more. [Merge a change](first-tasks/README.md#merge-a-change) has the steps, and [decision 005](decisions/005-join.md#one-change-at-a-time) the reasons.
-- **Where the checks run:** a computer of the owner checks `main` after each merge. It refuses every pull request while everybody can read this repository, because a stranger's code must not run there. Computers of GitHub check those instead, as soon as [`.github/workflows`](../.github/workflows) has a `github.yml`. Without that file no pull request is checked then, so none merges. A pull request from a fork never counts as checked. What needs a Mac is [started by hand](first-tasks/README.md#when-to-run-what).
+- **Where the checks run:** a computer of the owner checks `main` after a merge ([`check.yml`](../.github/workflows/check.yml)). It refuses every pull request, because a stranger's code must not run there. Computers of GitHub check those ([`github.yml`](../.github/workflows/github.yml)). A pull request from a fork never counts as checked. What needs a Mac is [started by hand](first-tasks/README.md#when-to-run-what).
 - **The limits that hold:** nothing is released, deployed or bought without the owner, and no global setting changes. Orchard starts nothing on a Claude plan without the owner's tap or an approval for exactly that work.
 
 ## Reading order

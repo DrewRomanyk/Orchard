@@ -20,11 +20,11 @@ use orchard_core::{
     RunFor,
     room::{HALF_PACKS, Kept, TOOL_LOGS},
 };
-use orchard_runner::tool_log_says_why;
+use orchard_runner::{halves, tool_log_says_why};
 use orchard_store::{LogKind, Worker};
 use rustix::fs::OFlags;
 
-use super::{Orchard, Reply, blocking, disk_room::ago, places};
+use super::{Orchard, Reply, SPACE, blocking, disk_room::ago, places};
 
 /// How the tool was set up is at the start, and what went wrong at the end.
 const START: usize = 128 * 1024;
@@ -79,9 +79,52 @@ impl Orchard {
         Ok(())
     }
 
+    /// Only of runs that the store knows. Any other one is the owner's, whatever it is called.
     pub(super) async fn forget_old_tool_logs(&self) {
         let folder = self.places.tool_logs();
-        let _ = blocking(move || forget_since(&folder, SystemTime::now())).await;
+        let mut known = Vec::new();
+        let logs = blocking(move || logs(&folder)).await;
+        for log in logs.ok().flatten().unwrap_or_default() {
+            // What the store cannot say now, it says the next time.
+            if matches!(self.store.standing(&log.worker).await, Ok(Some(_))) {
+                known.push(log);
+            }
+        }
+        let _ = blocking(move || forget_since(known, SystemTime::now())).await;
+    }
+
+    /// What lies among the logs and is of no run that there ever was. `not_removed` are of a deleted
+    /// project. Whatever is uncertain is not in it: that is no reason not to start.
+    pub(super) async fn strange_tool_logs(&self, not_removed: &[Worker]) -> Vec<PathBuf> {
+        let (folder, places) = (self.places.tool_logs(), self.places.clone());
+        let found = blocking(move || {
+            let mut all = places.inside(&folder);
+            let halves = halves(&folder);
+            all.retain(|one| halves.iter().all(|half| half.place != *one));
+            logs(&folder).map(|logs| (all, logs))
+        });
+        let Some((all, logs)) = found.await.ok().flatten() else {
+            return vec![];
+        };
+        let mut strange = Vec::new();
+        for one in all {
+            let log = logs.iter().find(|log| log.file == one);
+            let is_ours = match log {
+                Some(log) if not_removed.contains(&log.worker) => true,
+                Some(log) => match self.store.standing(&log.worker).await {
+                    Ok(standing) => standing.is_some(),
+                    Err(error) => {
+                        eprintln!("Nobody can tell whose {} is: {error}", one.display());
+                        true
+                    }
+                },
+                None => false,
+            };
+            if !is_ours {
+                strange.push(one);
+            }
+        }
+        strange
     }
 }
 
@@ -210,43 +253,50 @@ fn without_secrets(line: &str) -> String {
     line.into()
 }
 
-/// The logs in there with the phase and the number of their runs. Nothing else is ours to remove.
-fn logs(folder: &Path) -> Vec<(PathBuf, String, i64)> {
+struct Log {
+    file: PathBuf,
+    worker: Worker,
+}
+
+/// The logs in there, by exactly the names that they get. Nothing else is ours to remove. `None` if this is no
+/// folder to look into.
+fn logs(folder: &Path) -> Option<Vec<Log>> {
     if !folder.exists() {
-        return vec![];
+        return Some(vec![]);
     }
     // The same look as before writing, so that a link leads nowhere.
     if let Err(error) = crate::data::private_folder(folder) {
         eprintln!("Old logs of tools stay: {error}");
-        return vec![];
+        return None;
     }
-    let run_of = |log: &Path| {
-        let name = log.file_name()?.to_str()?;
-        let name = name.strip_suffix(".log").or(name.strip_suffix(".new"))?;
-        let (phase, number) = name.rsplit_once('-')?;
-        let is_phase = !phase.is_empty() && phase.chars().all(|c| c.is_ascii_alphanumeric());
-        is_phase.then_some((phase.to_owned(), number.parse().ok()?))
+    let log = |file: PathBuf| {
+        let name = places::name_of(&file);
+        let run = name.strip_suffix(".log").or(name.strip_suffix(".new"))?;
+        let (phase, generation) = places::run_named(run)?;
+        let worker = Worker {
+            space: SPACE.into(),
+            phase,
+            generation,
+        };
+        Some(Log { file, worker })
     };
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
-    let entries = entries.map(|entry| entry.path());
-    entries
-        .filter_map(|log| run_of(&log).map(|(phase, number)| (log, phase, number)))
-        .collect()
+    Some(entries.filter_map(|entry| log(entry.path())).collect())
 }
 
 /// A later worker of the phase ended well, so nobody needs to know why these did not.
 fn forget_older(folder: &Path, worker: &Worker) {
-    for (log, phase, number) in logs(folder) {
-        if phase == worker.phase && number < worker.generation {
-            forget(&log);
+    for log in logs(folder).unwrap_or_default() {
+        if log.worker.phase == worker.phase && log.worker.generation < worker.generation {
+            forget(&log.file);
         }
     }
 }
 
-fn forget_since(folder: &Path, now: SystemTime) {
-    let all: Vec<_> = logs(folder)
+fn forget_since(logs: Vec<Log>, now: SystemTime) {
+    let all: Vec<_> = logs
         .into_iter()
-        .filter_map(|(log, ..)| {
+        .filter_map(|Log { file: log, .. }| {
             let about = fs::symlink_metadata(&log).ok()?;
             let unused = ago(about.modified().ok()?, now);
             // One without its last name is still being written, or was left by a crash.
@@ -358,7 +408,14 @@ mod tests {
             names.sort();
             names
         };
-        for name in ["p1-1.log", "p1-2.new", "p1-4.log", "p11-1.log", "p1-1.txt"] {
+        for name in [
+            "p1-1.log",
+            "p1-2.new",
+            "p1-4.log",
+            "p11-1.log",
+            "p1-1.txt",
+            "p1-01.log",
+        ] {
             fs::write(folder.join(name), "x").unwrap();
         }
         let worker = Worker {
@@ -367,16 +424,22 @@ mod tests {
             generation: 3,
         };
         forget_older(&folder, &worker);
-        assert_eq!(there(), ["p1-1.txt", "p1-4.log", "p11-1.log"]);
+        assert_eq!(there(), ["p1-01.log", "p1-1.txt", "p1-4.log", "p11-1.log"]);
         let day = Duration::from_secs(24 * 60 * 60);
-        forget_since(&folder, SystemTime::now() + 6 * day);
-        assert_eq!(there().len(), 3);
+        forget_since(
+            logs(&folder).unwrap_or_default(),
+            SystemTime::now() + 6 * day,
+        );
+        assert_eq!(there().len(), 4);
         let link = dir.path().join("link");
         symlink(&folder, &link).unwrap();
-        forget_since(&link, SystemTime::now() + 7 * day);
-        assert_eq!(there().len(), 3, "a link leads nowhere");
-        forget_since(&folder, SystemTime::now() + 7 * day);
-        assert_eq!(there(), ["p1-1.txt"]);
+        forget_since(logs(&link).unwrap_or_default(), SystemTime::now() + 7 * day);
+        assert_eq!(there().len(), 4, "a link leads nowhere");
+        forget_since(
+            logs(&folder).unwrap_or_default(),
+            SystemTime::now() + 7 * day,
+        );
+        assert_eq!(there(), ["p1-01.log", "p1-1.txt"]);
 
         // Together they take no more than their limit, and the oldest go first.
         let large = TOOL_LOGS.bytes / 2;
@@ -385,8 +448,8 @@ mod tests {
             log.set_len(large).unwrap();
             log.set_modified(SystemTime::now() - days * day).unwrap();
         }
-        forget_since(&folder, SystemTime::now());
-        assert_eq!(there(), ["p1-1.txt", "p2-1.log", "p2-3.log"]);
+        forget_since(logs(&folder).unwrap_or_default(), SystemTime::now());
+        assert_eq!(there(), ["p1-01.log", "p1-1.txt", "p2-1.log", "p2-3.log"]);
         // One that is being written gets its name only a moment later, so another one goes for it.
         let later = SystemTime::now() + day;
         for (name, size) in [("p2-3.log", large), ("p2-4.new", 1), ("p2-5.log", large)] {
@@ -401,10 +464,10 @@ mod tests {
         set("p2-4.new", later - day / 2);
         set("p2-3.log", later - day / 3);
         set("p2-5.log", later - day / 4);
-        forget_since(&folder, later);
-        assert_eq!(there(), ["p1-1.txt", "p2-4.new", "p2-5.log"]);
+        forget_since(logs(&folder).unwrap_or_default(), later);
+        assert_eq!(there(), ["p1-01.log", "p1-1.txt", "p2-4.new", "p2-5.log"]);
         // After a week a crash has left it.
-        forget_since(&folder, later + 7 * day);
-        assert_eq!(there(), ["p1-1.txt"]);
+        forget_since(logs(&folder).unwrap_or_default(), later + 7 * day);
+        assert_eq!(there(), ["p1-01.log", "p1-1.txt"]);
     }
 }
