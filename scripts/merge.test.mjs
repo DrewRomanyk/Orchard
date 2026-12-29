@@ -795,7 +795,7 @@ test("one break counts once, and it is over once the test passed on the same com
       if (isRed === "by chance") change(now => now.checks.push({ sha: at, output: { text: '\n\n<!-- again [{"file":"web/tests/browser/quiet.spec.ts","name":"a","step":"Browser: test:browser","project":"phone","is":"held","by":"Linux"}] -->' } }));
     }
     change((now) => {
-      now.tries = Object.fromEntries([a, b, c].map(at => [at, now.statuses.filter(one => one.sha === at && one.context === "Linux").length]));
+      now.tries = Object.fromEntries([a, b, c, end].map(at => [at, now.statuses.filter(one => one.sha === at && one.context === "Linux").length]));
       how(now);
     });
     const { error } = run("merge", "1");

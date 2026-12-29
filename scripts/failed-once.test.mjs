@@ -147,6 +147,7 @@ test("a failure that was more than chance counts too, and one break counts once"
   assert.match(why({ ...next, isEnded }), HIDES);
   assert.match(why({ ...next, reals: () => [{ ...nameless, commit: "b" }, real("a", { by: AT_GITHUB })], isEnded }), /at b: "Linux at GitHub" is red there/);
   assert.equal(why({ ...next, reals: () => [{ ...nameless, created_at: at(5) }, real("a", { created_at: at(9) })] }), "", "what both computers saw at one commit");
+  assert.doesNotMatch(why({ failures: () => [record("b")], reals: () => [{ ...nameless, commit: "b", created_at: at(5) }] }), /is red there/, "also if one of them saw only chance");
   assert.match(why({ failures: () => [record("a", { by: AT_GITHUB })], reals: () => [{ ...nameless, created_at: at(20) }] }), HIDES, "another try at the same commit");
   assert.doesNotMatch(why({ failures: () => [record("a", { by: AT_GITHUB })], reals: () => [{ ...nameless, created_at: at(10) }] }), HIDES, "the same try");
   // Each try of a run counts, and what both computers saw at a commit counts once.
