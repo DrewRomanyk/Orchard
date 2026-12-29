@@ -17,7 +17,7 @@ const windows = (box = storage()) => Array.from({ length: 4 }, () => keptIn(() =
 test("what was kept is read again, whatever it is, and all that belongs to the same words is one record", () => {
   const box = storage();
   const kept = keptIn(() => box);
-  const all = { "new task": "Ring only by day", "new task start": { name: "Bells" }, "new task sent": { text: "x" }, "new task begun": { requestId: "tap-1" }, "new task in": "prj-1" };
+  const all = { "new task": "Ring only by day", "new task start": { name: "Bells" }, "new task turn": { project: "prj-1" }, "new task sent": { text: "x" }, "new task begun": { requestId: "tap-1" }, "new task in": "prj-1" };
   kept.write(drew, "new task", parts(all));
   assert.equal(kept.holds(drew, "new task", parts(all)), true);
   assert.deepEqual([...box.all.keys()], ["orchard.words.2 new task"]);
@@ -122,17 +122,17 @@ test("the project of the same words is that of whoever said it last, and it is n
   const at = (project: string) => task("Paint", { "new task in": project });
   one.write(drew, "new task", at("prj-1"));
   two.read(drew);
-  two.write(drew, "new task", at("prj-2"));
+  two.write(drew, "new task", at("prj-2"), true);
   assert.deepEqual(found(reader)["new task in"], "prj-2");
   assert.deepEqual([one, two].map((kept, i) => kept.holds(drew, "new task", at(`prj-${i + 1}`))), [true, true]);
-  one.write(drew, "new task", at("prj-3"));
+  one.write(drew, "new task", at("prj-3"), true);
   assert.deepEqual(found(reader)["new task in"], "prj-3");
   one.write(drew, "new task", task("Paint it", { "new task in": "prj-3" }));
-  two.write(drew, "new task", at("prj-2"));
+  two.write(drew, "new task", at("prj-2"), true);
   assert.deepEqual(found(reader), { "new task": "Paint it", "new task in": "prj-3" }, "that one still shows the older words");
   assert.equal(two.holds(drew, "new task", at("prj-2")), true, "it still only read them");
   one.write(drew, "new task", none);
-  two.write(drew, "new task", at("prj-1"));
+  two.write(drew, "new task", at("prj-1"), true);
   assert.equal(box.all.size, 0, "what was thrown away stays away");
 });
 
@@ -155,7 +155,7 @@ test("what finds no room is kept in no part and told, also a project, until ther
   const [words, tapped] = [task("Paint", { "new task in": "prj-1" }), task("Paint", { "new task in": "prj-1", "new task sent": { text: "Paint" } })];
   kept.write(drew, "new task", words);
   room = false;
-  kept.write(drew, "new task", task("Paint", { "new task in": "prj-2" }));
+  kept.write(drew, "new task", task("Paint", { "new task in": "prj-2" }), true);
   assert.equal(kept.holds(drew, "new task", task("Paint", { "new task in": "prj-2" })), false);
   kept.write(drew, "new task", tapped);
   assert.equal(kept.holds(drew, "new task", tapped), false);
@@ -163,9 +163,9 @@ test("what finds no room is kept in no part and told, also a project, until ther
   room = true;
   kept.write(drew, "new task", words);
   other.read(drew);
-  other.write(drew, "new task", task("Paint", { "new task in": "prj-3" }));
+  other.write(drew, "new task", task("Paint", { "new task in": "prj-3" }), true);
   room = false;
-  kept.write(drew, "new task", task("Paint", { "new task in": "prj-2" }));
+  kept.write(drew, "new task", task("Paint", { "new task in": "prj-2" }), true);
   assert.equal(kept.holds(drew, "new task", task("Paint", { "new task in": "prj-2" })), false, "also if another window said one since");
   room = true;
   kept.write(drew, "new task", tapped);

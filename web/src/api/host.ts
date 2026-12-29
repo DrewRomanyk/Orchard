@@ -238,9 +238,9 @@ export class Host {
 
   setDraft(key: string, value: unknown): void {
     const words = wordsOf(key);
-    if (value === undefined) this.#drafts.delete(key);
-    else this.#put(key, words, value);
-    if (this.#whose) this.#keptAt(key)?.write(this.#whose, words, this.#parts(words));
+    if (value !== undefined) this.#put(key, words, value);
+    else if (!this.#drafts.delete(key)) return;
+    if (this.#whose) this.#keptAt(key)?.write(this.#whose, words, this.#parts(words), key === inOf(words));
     this.#tell();
   }
 
@@ -470,7 +470,10 @@ export class Host {
 
   #hears(said: Left): void {
     this.#forget(said);
-    if (this.#key === said.left && this.#status.phase.kind === "signed_in") this.#end("elsewhere");
+    if (this.#key !== said.left || this.#status.phase.kind !== "signed_in") return;
+    this.#end("elsewhere");
+    // The next session can be there already, and its key too. Nothing else would make the page ask then.
+    if (this.#awaits) this.#began();
   }
 
   #forget({ began = 0, demo }: Left): void {

@@ -1027,6 +1027,21 @@ for (const how of ["this page went into it", "this page was in it already"] as c
   });
 }
 
+test("a page that hears late that its session is over, and waits for the next one already, goes into that", async () => {
+  const { wire, host, key, news, renewed, kind } = beside("token");
+  await host.open();
+  await settle();
+  wire.key = "another";
+  wire.held.add("GET /api/session");
+  await news();
+  await key();
+  assert.deepEqual([kind(), wire.calls.at(-1)!.headers["x-orchard-page-key"]], ["signed_in", "token"], "it asked before it could read the key");
+  wire.held.clear();
+  await news(ended().data);
+  await settle();
+  assert.equal(renewed(), 1);
+});
+
 test("a page that is signed in goes on as it is when another tab keeps a key, and looks once whose session it is after the news", async () => {
   const { wire, host, key, news, renewed } = beside("token");
   await host.open();
@@ -1598,26 +1613,42 @@ test("what found no room is told as lost until there is some again, or nothing o
   }
 });
 
-test("a tap is kept with its words and its project or not at all, whichever window made room for it", async () => {
-  const { hosts: [here, there], another, shared } = await twoWindows();
-  for (const [host, words, project] of [[here, "Paint", "prj-1"], [there, "Ring", "prj-2"]] as const) {
-    host.setDraft("new task", words);
-    host.setDraft("new task in", project);
-    host.setDraft("new task start", { name: words });
-  }
-  const tap = { body: { text: "Ring", project: { name: "Ring", folder: "/ring" } } };
-  const all = { "new task": "Ring", "new task in": "prj-2", "new task start": { name: "Ring" }, "new task begun": tap };
-  there.setDraft("new task begun", tap);
-  assert.deepEqual([foundIn(shared), there.hasDrafts()], [{ "new task": "Paint", "new task in": "prj-1", "new task start": { name: "Paint" } }, true]);
-  there.setDraft("new task begun", undefined);
-  for (const key of ["new task", "new task in", "new task start"]) here.setDraft(key, undefined);
-  there.setDraft("new task begun", tap);
-  assert.deepEqual([foundIn(shared), there.hasDrafts()], [all, false]);
-  const later = another();
-  await later.open();
+for (const [words, place, at] of [["new task", "new task in", (project: string) => project], ["new task of thread h1", "new task of thread h1 turn", (project: string) => ({ project })]] as const) {
+  test(`a tap is kept with its words and its project or not at all, whichever window made room for it: ${words}`, async () => {
+    const { hosts: [here, there], another, shared } = await twoWindows();
+    const of = (text: string, project: string) => ({ [words]: text, [place]: at(project), [`${words} start`]: { name: text } });
+    for (const [host, all] of [[here, of("Paint", "prj-1")], [there, of("Ring", "prj-2")]] as const) for (const [key, value] of Object.entries(all)) host.setDraft(key, value);
+    const tap = { body: { text: "Ring", project: { name: "Ring", folder: "/ring" } } };
+    there.setDraft(tappedOf(words), tap);
+    assert.deepEqual([foundIn(shared), there.hasDrafts()], [of("Paint", "prj-1"), true]);
+    there.setDraft(tappedOf(words), undefined);
+    for (const key of Object.keys(of("", ""))) here.setDraft(key, undefined);
+    there.setDraft(tappedOf(words), tap);
+    assert.deepEqual([foundIn(shared), there.hasDrafts()], [{ ...of("Ring", "prj-2"), [tappedOf(words)]: tap }, false]);
+    const later = another();
+    await later.open();
+    await settled();
+    for (const key of [toldOf(words), tappedOf(words)]) sentAway(later, words, key);
+    if (place.endsWith("turn")) later.setDraft(place, undefined); // The panel does it.
+    assert.equal(shared.all.size, 0);
+  });
+}
+
+test("a window that sends again what it only found there is told if that is not kept, and one that takes nothing away is not", async () => {
+  const { hosts: [here], another, shared } = await twoWindows();
+  const tap = { body: { text: "Paint" } };
+  here.setDraft("new task", "Paint");
+  here.setDraft(tappedOf("new task"), tap);
+  const [there, looks] = [another(), another()];
+  for (const host of [there, looks]) await host.open();
   await settled();
-  sentAway(later, "new task", tappedOf("new task"));
-  assert.equal(shared.all.size, 0);
+  here.setDraft(tappedOf("new task"), undefined); // The Host refused it.
+  looks.setDraft("new task start", undefined);
+  there.setDraft(tappedOf("new task"), { ...tap });
+  assert.deepEqual([foundIn(shared), there.hasDrafts(), looks.hasDrafts()], [{ "new task": "Paint" }, true, false]);
+  here.setDraft("new task", undefined);
+  there.setDraft(tappedOf("new task"), { ...tap });
+  assert.deepEqual([foundIn(shared), there.hasDrafts()], [{ "new task": "Paint", "new task begun": tap }, false]);
 });
 
 test("a tap or letting go of it that finds no room leaves what was there before whole, and is told", async () => {

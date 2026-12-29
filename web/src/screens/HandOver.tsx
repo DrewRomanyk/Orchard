@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { LONGEST_FOR_LEAD } from "../api/generated.ts";
 import { together } from "../api/host.ts";
-import { NEW_TASK } from "../api/kept.ts";
+import { NEW_TASK, turnOf } from "../api/kept.ts";
 import * as paths from "../api/paths.ts";
 import type { Account, InitiativeSummary, LeadMessage, Project, Thread, ThreadMessage } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -41,8 +41,7 @@ interface Turn {
 }
 /** There is one wish for each thread. */
 const aboutThread = (id: string) => `${NEW_TASK} of thread ${id}`;
-const turnOf = (thread: string) => `${aboutThread(thread)} turn`;
-const useTurn = (thread: string) => useDraft<Turn>(turnOf(thread));
+const useTurn = (thread: string) => useDraft<Turn>(turnOf(aboutThread(thread)));
 
 /** An address from before, when each of these was a page. It opens the same beside the thread. `project` can be "new". */
 export function ToTurn({ thread, project }: { thread: string; project?: string | undefined }) {
@@ -78,7 +77,7 @@ function Hand({ thread, talk, projects, initiatives }: { thread: Thread; talk: T
   const host = useHost();
   const [turn = {}, keep] = useTurn(thread.id);
   // An answer can come long after its tap, so it looks at what holds by then.
-  const now = () => host.draft<Turn>(turnOf(thread.id)) ?? {};
+  const now = () => host.draft<Turn>(turnOf(aboutThread(thread.id))) ?? {};
   const set = (more: Partial<Turn>) => keep({ ...now(), ...more });
   const key = aboutThread(thread.id);
   const wish = useWish(key);

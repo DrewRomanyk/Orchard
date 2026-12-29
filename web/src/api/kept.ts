@@ -11,9 +11,10 @@ export interface Kept {
   read(whose: Whose, has?: (words: string) => boolean): Map<string, Written>;
   /**
    * Puts these parts in the place of what stands there, or takes that away if nothing is left. Not if another window wrote
-   * something there that this page never read: nobody would know that it is lost. The project alone brings nothing back.
+   * something there that this page never read: nobody would know that it is lost. If the page says by itself for which `project`
+   * these words are, that is no writing, and it brings nothing back that is gone.
    */
-  write(whose: Whose, words: string, parts: Parts): void;
+  write(whose: Whose, words: string, parts: Parts, project?: boolean): void;
   /** Whether the page can go without losing any of this: it is still there, or it was only read here and whoever changed it had read it too. */
   holds(whose: Whose, words: string, parts: Parts): boolean;
   /** Takes away what `goes`, whoever wrote or reads it. */
@@ -41,9 +42,11 @@ export const inOf = (words: string): string => `${words} in`;
 export const WISH_IN = inOf(NEW_TASK);
 /** What the owner chose for a new task beside their words. */
 export const startOf = (words: string): string => `${words} start`;
-const BESIDE = ["start", "sent", "begun"];
+/** The same beside a thread that becomes one. */
+export const turnOf = (words: string): string => `${words} turn`;
+const BESIDE = ["start", "turn", "sent", "begun"];
 /** The words that this belongs to. */
-export const wordsOf = (key: string): string => key.replace(/ (in|start|sent|begun)$/, "");
+export const wordsOf = (key: string): string => key.replace(/ (in|start|turn|sent|begun)$/, "");
 export const isTap = (key: string): boolean => / (sent|begun)$/.test(key);
 /** All names that belong to these words, the project last. */
 export const partsOf = (words: string): string[] => [words, ...BESIDE.map((end) => `${words} ${end}`), inOf(words)];
@@ -130,7 +133,7 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
         return [...parts];
       }));
     },
-    write: (whose, words, parts) => {
+    write: (whose, words, parts, project = false) => {
       const name = place(whose) + words;
       const [now, next, known] = [there(name), written(whose, words, parts), last.get(name)];
       const others = now !== undefined && rest(now) !== rest(known?.text);
@@ -139,7 +142,7 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
         else remove(name);
         return;
       }
-      const onlyProject = known !== undefined && rest(next) === rest(known.text);
+      const onlyProject = project && known !== undefined && rest(next) === rest(known.text);
       if (onlyProject && now === undefined) return;
       // From now on it is more than what this page read, also if this one does not get there.
       if (known && !onlyProject) known.read = false;
