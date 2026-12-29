@@ -50,7 +50,7 @@ Agents reviewed and tested all of it, and an agent clicked through most of it in
 
 ## Open
 
-The open issues and pull requests have the work. The large pieces:
+The issues and pull requests have the work. For now only the owner and their agents open or answer them, and [CONTRIBUTING](../CONTRIBUTING.md) says why. The large pieces:
 
 1. [One task, many changes](proposals/many-changes.md): a change opens as a draft by itself, several pull requests in one task, and one yes that also merges. The [first step](proposals/first-step.md) says which part is built.
 2. Optional phases, and workflows that one can read and change on a page
@@ -65,7 +65,7 @@ None holds up the work. Decisions [004](decisions/004-host-access.md), [008](dec
 ## How a change gets in
 
 - **Each change merges alone,** after a review by somebody who did not write it and a green quick check of its last commit. Data, rights and whatever starts an agent need more. [Merge a change](first-tasks/README.md#merge-a-change) has the steps, and [decision 005](decisions/005-join.md#one-change-at-a-time) the reasons.
-- **Where the checks run:** [`check.yml`](../.github/workflows/check.yml) says it. As of this page they run on the owner's own computers, and a pull request from a fork gets none. When the repository opens to everybody, pull requests move to computers of GitHub. What needs a Mac is [started by hand](first-tasks/README.md#when-to-run-what).
+- **Where the checks run:** a computer of the owner checks `main` after each merge. It refuses every pull request while everybody can read this repository, because a stranger's code must not run there. Computers of GitHub check those instead, as soon as [`.github/workflows`](../.github/workflows) has a `github.yml`. Without that file no pull request is checked then, so none merges. A pull request from a fork never counts as checked. What needs a Mac is [started by hand](first-tasks/README.md#when-to-run-what).
 - **The limits that hold:** nothing is released, deployed or bought without the owner, and no global setting changes. Orchard starts nothing on a Claude plan without the owner's tap or an approval for exactly that work.
 
 ## Reading order
