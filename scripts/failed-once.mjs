@@ -3,7 +3,7 @@
 //   it passed on the other computer at the same commit:          merging stays open, and somebody has to repeat it at once, 20 times at rest
 //   it failed in one of these:                                   closed until the repair is in
 //   it passed nowhere else, also without a result there yet:     closed
-//   it failed at a second commit, also for real or at rest:      closed until its cause is known
+//   it failed a second time, also for real or at rest:           closed until its cause is known
 //
 // NOBODY WRITES DOWN WHAT CAME OUT, because all agents share one sign-in and a script could not tell a wrong word from a right one. The
 // record is what GitHub keeps by itself: the check "Failed by chance" at the commit, the log of the other run, and the runs of
@@ -57,17 +57,25 @@ export const failuresIn = tests => tests.filter(line => line.startsWith("failed 
   const [, program, name] = step.startsWith("Rust: ") && /^(\S+) (\S+)$/.exec(said) || [];
   return program ? { step, program, name } : { step, name: said };
 });
+/** The kind of a step. One that has another name by now stands in older logs, and may have played tests. */
+function kindThen(step) {
+  try {
+    return kindOf(step);
+  } catch {
+    return undefined;
+  }
+}
 /** Whether a step that plays tests failed there without a name for each that failed. */
 export const hasNameless = tests => tests.some((line) => {
   const [, is, step] = /^(FAIL|\d+ of \d+ named) {2}(.+)$/.exec(line) ?? [];
-  if (!is || ["build", "lint"].includes(kindOf(step)) || /^(Repository|Skill pack)$/.test(step)) return false;
+  if (!is || ["build", "lint"].includes(kindThen(step)) || /^(Repository|Skill pack)$/.test(step)) return false;
   return is === "FAIL" || tests.some(one => one === `FAIL  ${step}` || one.startsWith(`failed  ${step}  `));
 });
 /** Whether something that guards failed in a whole run. `textOf` gives the text of a file. */
 export function failedGuard(tests, textOf) {
   // A step that failed without a test that failed, or did not name them all, may hide one.
   const steps = tests?.filter(line => /^FAIL {2}|^\d+ of \d+ named {2}/.test(line)) ?? [], failed = failuresIn(tests ?? []);
-  return steps.length + failed.length === 0 || steps.some(line => !line.startsWith("FAIL  ") || kindOf(line.split("  ")[1]) !== "lint")
+  return steps.length + failed.length === 0 || steps.some(line => !line.startsWith("FAIL  ") || kindThen(line.split("  ")[1]) !== "lint")
     || failed.some(one => !one.file || isGuarding(one, textOf(one.file)));
 }
 
@@ -136,19 +144,25 @@ export function whatCloses(hub) {
   if (!hub.repeats()) return [...hub.unread(), { why: "GitHub does not say how the repeats at rest ended" }];
   const chance = hub.failures().map(one => ({ ...one, key: keyOf(one) })), red = redRepeats(hub), real = hub.reals();
   // As long as the test has not passed on that computer in between, it is the same break, however many commits saw it.
+  const isOlder = (one, other) => one.commit === other.commit ? one.by === other.by && one.created_at < other.created_at : hub.isBefore(one.commit, other.commit);
   const breaks = real.filter((one) => {
-    const older = real.filter(other => other.key === one.key && other.commit !== one.commit && hub.isBefore(other.commit, one.commit)), own = older.filter(other => other.by === one.by && other.project === one.project);
-    const some = own.length > 0 ? own : older, last = some.filter(other => !some.some(later => later.commit !== other.commit && hub.isBefore(other.commit, later.commit)));
-    return last.length === 0 || last.some(other => hub.isEnded(other, one));
+    const older = real.filter(other => other.key === one.key && isOlder(other, one)), own = older.filter(other => other.by === one.by && other.project === one.project);
+    const some = own.length > 0 ? own : older, last = some.filter(other => !some.some(later => isOlder(other, later)));
+    // Where only the other computer saw it before, a pass on this one also shows that this is a new one.
+    return last.length === 0 || last.some(other => hub.isEnded(other, one) || own.length === 0 && hub.isEnded({ ...other, by: one.by, created_at: "" }, one));
   });
-  // Without a name it may be any test. That says nothing of a single failure, but it can hide the second one.
-  const seen = [...chance, ...red, ...breaks], nameless = breaks.filter(one => !one.key), hides = new Set(seen.map(one => one.commit)).size > 1;
-  const hidden = hides ? nameless.map(({ commit, by }) => ({ at: commit, why: `"${by}" is red there, nobody can read which tests that were, and one of them may have failed at another commit too. If that stays so for some minutes, the keeper of ${TRUNK} decides with the lead` })) : [];
+  // Without a name it may be any test. That says nothing of a single failure, but it can hide the second one, unless the other is of the same break.
+  const seen = [...chance, ...red, ...breaks], isAnother = (one, other) => one.commit === other.commit ? one.by === other.by && (chance.includes(other) ? hub.triesOf(other) : [other.created_at]).some(at => at !== one.created_at)
+    : !breaks.includes(other) || one.by !== other.by || (isOlder(one, other) ? hub.isEnded(one, other) : hub.isEnded(other, one));
+  const hidden = breaks.filter(one => !one.key && seen.some(other => other !== one && isAnother(one, other))).map(({ commit, by }) => ({ at: commit, why: `"${by}" is red there, nobody can read which tests that were, and one of them may have failed at another commit too. If that stays so for some minutes, the keeper of ${TRUNK} decides with the lead` }));
   return [...hub.unread(), ...hidden, ...[...new Set(seen.flatMap(one => one.key ?? []))].flatMap((key) => {
     const at = (some, commit) => some.filter(one => one.key === key && one.commit === commit), closes = (commit, why, isOpen = false) => why ? [{ key, at: commit, why, isOpen }] : [];
     const all = [...new Set([...seen.filter(one => one.key === key).map(one => one.commit), ...hub.earlier(key)])];
     const causes = hub.causesOf(key, all), explains = commit => causes.filter(one => hub.isBefore(commit, one)), open = all.filter(commit => explains(commit).length === 0);
-    if (open.length > 1) return closes(open.find(commit => !open.some(one => one !== commit && hub.isBefore(commit, one))), `it failed at ${open.length} commits, so its cause has to be known. A strictly reviewed change says it in its text and its review: "Cause of ${key}: <what it was>"`);
+    // A run that somebody started again can fail again at the same commit. What both computers saw there is one failure.
+    const timesAt = commit => Math.max(1, ...WHOLES.map(by => new Set([...at(breaks, commit).filter(one => one.by === by).map(one => one.created_at), ...at(chance, commit).filter(one => one.by === by).flatMap(one => hub.triesOf(one))]).size));
+    const times = open.map(timesAt).reduce((sum, one) => sum + one, 0);
+    if (times > 1) return closes(open.find(commit => !open.some(one => one !== commit && hub.isBefore(commit, one))), `it failed ${open.length > 1 ? `at ${open.length} commits` : `${times} times at this commit`}, so its cause has to be known. A strictly reviewed change says it in its text and its review: "Cause of ${key}: <what it was>"`);
     const why = (commit) => {
       const [again] = at(red, commit), its = at(chance, commit), isReal = at(real, commit).length > 0;
       if (again) return { why: `it failed again when it was repeated at rest: ${again.page}` };
@@ -228,9 +242,11 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     // The record comes after the status, or never. Then the log has the names. Without these one of them may guard something.
     for (const { oid, results } of said) for (const status of results) {
       const { context, state, description } = status, [, count] = new RegExp(`^${ONLY_BY_CHANCE}: (\\d+) `).exec(description ?? "") ?? [], known = () => new Set(all.filter(one => one.commit === oid && one.by === context).map(keyOf)).size;
-      if (state !== "failure" || !count || known() >= Number(count)) continue;
+      // Of several tries nobody knows which of them left a record.
+      const isOne = results.filter(one => one.context === context && one.state === "failure").length === 1;
+      if (state !== "failure" || !count || isOne && known() >= Number(count)) continue;
       all.push(...named(status, oid, all).filter(one => one.file));
-      if (known() < Number(count)) unread.push({ at: oid, why: `"${context}" is red by chance, and nobody can read yet which tests that were. If that stays so for some minutes, the keeper of ${TRUNK} decides with the lead` });
+      if (known() < Number(count) || !isOne && !readTests(status, oid)) unread.push({ at: oid, why: `"${context}" is red by chance, and nobody can read yet which tests that were. If that stays so for some minutes, the keeper of ${TRUNK} decides with the lead` });
     }
     // Which tests failed for real stands only in the log.
     const reals = said.flatMap(({ oid, results }) => results.flatMap((status) => {
@@ -277,7 +293,7 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     isEnded: (older, later) => records().is.said.some(({ oid, results }) => isBefore(older.commit, oid) && isBefore(oid, later.commit) && results.some((one) => {
       if (one.context !== older.by || oid === older.commit && one.created_at <= older.created_at || oid === later.commit && one.created_at >= later.created_at) return false;
       if (one.state !== "failure") return one.state === "success" && one.description?.startsWith(PASSED_THE_WHOLE);
-      return one.description?.startsWith(ONLY_BY_CHANCE) || Boolean(older.key && readTests(one, oid) && hasPassed(readTests(one, oid), older));
+      return one.description?.startsWith(ONLY_BY_CHANCE) || Boolean(readTests(one, oid) && hasPassed(readTests(one, oid), older));
     })),
     /** Where it failed by what its issue remembers. */
     earlier: key => issues().is.filter(one => one.about.key === key).flatMap(one => one.about.commits).filter(at => isBefore(start, at) && isBefore(at, ORIGINS)),
@@ -286,6 +302,12 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
       const its = WHOLES.filter(context => statusesOf(failed).some(one => one.context === context && one.state === "failure"));
       // A repeat can fail where no whole run did.
       return (its.length > 0 ? its : WHOLES).every(context => commits.some(at => causes.some(cause => isBefore(cause, at)) && lastLinux(statusesOf(at), context)?.description.startsWith(PASSED_THE_WHOLE)));
+    },
+    /** When the whole runs ended in which this test failed at this commit on this computer. Mostly there is only one. */
+    triesOf: (one) => {
+      const its = records().is.said.find(({ oid }) => oid === one.commit).results.filter(status => status.context === one.by && status.state === "failure");
+      const hasFailedIn = tests => !tests || failuresIn(tests).some(other => isSame(other, one));
+      return its.filter(status => its.length === 1 || hasFailedIn(readTests(status, one.commit))).map(status => status.created_at);
     },
     testsOf: readTests,
     repeats: () => repeats().is,

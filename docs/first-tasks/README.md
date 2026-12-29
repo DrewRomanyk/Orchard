@@ -204,9 +204,9 @@ A test guards something if [its file says so](../../scripts/guards.mjs). If one 
 | What happened | Merging |
 |---|---|
 | It failed once and passed on the other computer at the same commit | **Stays open. Repeat it at once,** 20 times at rest, at GitHub: `status` prints the line that starts this. One failure there closes, and no later pass takes that back. |
-| The other computer has no result for this commit yet | Closed until it has one. Get that first, because nothing else opens it: `status` prints how. A run that a newer commit pushed aside has to be started again. |
+| The other computer has no result for this commit yet | Closed until it has one. Get that first, because nothing else opens it: `status` prints how. A run that a newer commit pushed aside has to be started again. That of `Linux` plays on a computer of the owner, so only the keeper of `main` starts it. |
 | It failed in a repeat, or passed nowhere else | Closed until a change names the cause, and then a whole run is green with that change in it |
-| It failed at a second commit of `main`, whether by chance, for real or in a repeat | Closed until a change names the cause. If one of the failures was more than chance, also a whole green run with that change in it |
+| It failed a second time, at another commit of `main` or when somebody started the whole run of the same one again, whether by chance, for real or in a repeat | Closed until a change names the cause. If one of the failures was more than chance, also a whole green run with that change in it |
 | The whole run says `Red, and real` | Closed until a later pass of the same computer. As long as the test itself has not passed there again, it is one failure, however many commits saw it |
 | Nobody can read which test it was, or how a repeat ended | Closed. Right after a red run the names are only some seconds late. If they never come, the keeper of `main` decides with the lead, and until 100 newer commits are in, each merge needs `--repairs`. |
 

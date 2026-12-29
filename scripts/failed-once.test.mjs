@@ -21,7 +21,7 @@ const status = (context, state, minute = 10) => ({ context, state, description: 
 const run = (number, is = "passed", { minute = 20 + number, commit = "b", how = HOWS[0], ...more } = {}) => ({ run_number: number, is, isOurs: true, created_at: at(minute), display_title: titleOf({ commit, how, key: KEY }), html_url: `run/${number}`, ...more });
 /** One failure at `b` on one computer and a pass on the other, repeated at rest. The commits are a, b, c, and so on, in the order of `main`. */
 const hub = (more = {}) => ({
-  unread: () => [], reals: () => [], isEnded: () => false, isAbout: () => true, failures: () => [record("b")], earlier: () => [], causesOf: () => [], hasPassedSince: () => false, isBefore: (one, other) => one <= other,
+  unread: () => [], reals: () => [], isEnded: () => false, triesOf: () => [at(10)], isAbout: () => true, failures: () => [record("b")], earlier: () => [], causesOf: () => [], hasPassedSince: () => false, isBefore: (one, other) => one <= other,
   statusesOf: () => [status("Linux", "failure"), status(AT_GITHUB, "success")], testsOf: () => [LINE], repeats: () => [run(1)], howItEnded: one => one.is, ...more,
 });
 /** One that failed again when a check tried it. */
@@ -125,6 +125,25 @@ test("a failure that was more than chance counts too, and one break counts once"
   assert.equal(why({ failures: () => [], reals: () => [{ ...nameless, commit: "b" }, nameless] }), "", "the same break");
   assert.match(why({ reals: () => [nameless] }), /^undefined at a: "Linux at GitHub" is red there, nobody can read which tests that were/);
   assert.match(why({ failures: () => [], reals: () => [{ ...nameless, commit: "b" }, nameless], isEnded: () => true }), /at a: .*\n.* at b: |at b: .*\n.* at a: /);
+  // It is of the same break as the one after it, unless the computer passed in between, or that one is another's or was chance.
+  const next = { failures: () => [], reals: () => [real("b", { by: AT_GITHUB }), nameless] }, HIDES = /at a: "Linux at GitHub" is red there/;
+  assert.equal(why(next), "");
+  assert.equal(why({ ...next, reals: () => [{ ...nameless, commit: "b" }, real("a", { by: AT_GITHUB })] }), "", "also the other way round");
+  assert.match(why({ ...next, isEnded: () => true }), HIDES);
+  assert.match(why({ ...next, reals: () => [real("b"), nameless] }), HIDES);
+  assert.match(why({ failures: () => [record("a", { by: AT_GITHUB })], reals: () => [{ ...nameless, created_at: at(20) }] }), HIDES, "another try at the same commit");
+  assert.doesNotMatch(why({ failures: () => [record("a", { by: AT_GITHUB })], reals: () => [{ ...nameless, created_at: at(10) }] }), HIDES, "the same try");
+  // Each try of a run counts, and what both computers saw at a commit counts once.
+  const TIMES_HERE = /at b: it failed 2 times at this commit, so its cause has to be known/;
+  assert.match(why({ triesOf: () => [at(5), at(10)] }), TIMES_HERE);
+  const tries = [real("b", { created_at: at(9) }), real("b", { created_at: at(5) })];
+  assert.equal(why({ failures: () => [], reals: () => tries }), "", "and nothing passed between them");
+  assert.match(why({ failures: () => [], reals: () => tries, isEnded: () => true }), TIMES_HERE);
+  assert.equal(why({ failures: () => [], reals: () => [tries[0], { ...tries[1], by: AT_GITHUB }], isEnded: () => true }), "");
+  // Only the other computer saw it before, and this one had passed since.
+  const other = { failures: () => [], reals: () => [real("d"), real("b", { by: AT_GITHUB })] };
+  assert.equal(why(other), "");
+  assert.match(why({ ...other, isEnded: one => one.by === "Linux" }), /at d: it failed at 2 commits/);
   // The cause has to be in both, and a run that is green with it.
   assert.match(why({ ...both, isEnded: () => true, causesOf: () => ["e"] }), /its cause is known, and now/);
   assert.equal(why({ ...both, isEnded: () => true, causesOf: () => ["e"], hasPassedSince: () => true }), "");
@@ -144,7 +163,7 @@ test("what no script can repeat is for the keeper of main, and no line says how 
 
 test("a red step without all of its names may hide one, and one that plays no tests hides none", () => {
   for (const [isIt, ...lines] of [[true, "FAIL  Rust: the tests"], [true, "failed  Contracts  a", "1 of 2 named  Contracts"], [true, "FAIL  Kind: deployment"], [false, "1 of 2 named  Contracts"], [false, "failed  Contracts  a"],
-    [false, "FAIL  Rust: build the tests"], [false, "FAIL  Web: build the page"], [false, "FAIL  Rust: lint"], [false, "FAIL  Format"], [false, "FAIL  Repository"], [false, "passed  Web  a"]]) assert.equal(hasNameless(lines), isIt, String(lines));
+    [false, "FAIL  Rust: build the tests"], [false, "FAIL  Web: build the page"], [false, "FAIL  Rust: lint"], [false, "FAIL  Format"], [false, "FAIL  Repository"], [true, "FAIL  A step from before"], [false, "passed  Web  a"]]) assert.equal(hasNameless(lines), isIt, String(lines));
 });
 
 test("a log names each test that failed, whatever kind it is", () => {
@@ -179,7 +198,7 @@ test("a test guards by the mark of its file, and what nobody can read may guard"
   assert.deepEqual([is("journeys/a.rs", "a", "// Guards nothing\n"), is("journeys/a.rs", "inner::a", "// Guards nothing\n")], [false, true]);
   const text = file => file === "web/tests/browser/quiet.spec.ts" ? quiet : loud, fails = name => `failed  Browser: test:browser  [desktop] › tests/browser/${name}.spec.ts:1:1 › a`;
   for (const [lines, isIt] of [[[fails("quiet")], false], [["FAIL  Format", "passed  Web  x"], false], [["FAIL  Format", fails("quiet")], false],
-    [[fails("quiet"), fails("loud")], true], [["failed  Script: merge  a"], true], [["failed  Rust: the tests  one a"], true], [["FAIL  Rust: the tests"], true], [["FAIL  Browser: test:browser"], true],
+    [[fails("quiet"), fails("loud")], true], [["failed  Script: merge  a"], true], [["failed  Rust: the tests  one a"], true], [["FAIL  Rust: the tests"], true], [["FAIL  A step from before"], true], [["FAIL  Browser: test:browser"], true],
     [[fails("quiet"), "1 of 2 named  Contracts"], true], [["passed  Web  x"], true], [[], true], [undefined, true]]) assert.equal(failedGuard(lines, text), isIt, String(lines));
 });
 

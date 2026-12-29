@@ -813,12 +813,23 @@ test("one break counts once, and it is over once the test passed on the same com
     now.unlisted = a;
     delete now.tries[a];
   });
+  course(undefined, [[a, true, RED], [a, true, RED]]);
+  course(/^trunk is closed, .*It failed 2 times at this commit/m, [[a, true, RED], [a, false, GOOD], [a, true, RED]]);
+  // Whoever starts a run again that was red by chance sees the second failure, also if only one of both left its record, or none.
+  const again = now => now.checks = [{ sha: a, output: { text: `\n\n<!-- again ${JSON.stringify([{ file: "journeys/one-tap.rs", name: "it_counts_once", step: "Rust: the tests", is: "held", by: "Linux", said: "---- one-tap it_counts_once stdout ----\nit broke" }])} -->` } }];
+  course(undefined, [[a, "by chance", RED], [a, false, GOOD, HUB]], again);
+  for (const how of [again, now => now.checks = []]) course(/^trunk is closed, .*It failed 2 times at this commit/m, [[a, "by chance", RED], [a, "by chance", RED], [a, false, GOOD, HUB]], how);
+  course(undefined, [[a, "by chance", RED], [a, "by chance", [page("quiet")]], [a, false, GOOD, HUB]], again);
+  // Which of them left it nobody knows, so each log is read.
+  course(/^trunk is closed, .*it_counts_once\. It has not passed on another computer/m, [[a, "by chance", [page("quiet")]], [a, "by chance", RED], [a, false, of("skipped"), HUB]], now => now.checks.splice(1));
+  course(/^trunk is closed, .*nobody can read yet which tests that were/m, [[a, "by chance", [page("quiet")]], [a, "by chance", []]], now => now.checks.splice(1));
   // A run that is red because of something else can say that this test passed, and one by chance ends a red as it does in merge.mjs.
   course(TWICE, [[a, true, RED], [b, true, ["FAIL  Format", ...GOOD]], [c, true, RED]]);
   course(undefined, [[a, true, RED], [b, true, ["FAIL  Format"]], [c, true, RED]]);
   course(TWICE, [[a, true, RED], [b, "by chance", [page("quiet")]], [c, true, RED]]);
   // Without its name it may be the same test, but a build has none.
   for (const lines of [["FAIL  Rust: the tests"], [], ["failed  Contracts  x", "1 of 2 named  Contracts"]]) course(NAMELESS, [[a, true, lines], [b, false, GOOD], [c, true, RED]]);
+  course(undefined, [[a, true, ["FAIL  Rust: the tests"]], [b, true, RED]]);
   course(undefined, [[a, true, ["FAIL  Rust: build the tests"]], [b, false, GOOD], [c, true, RED]]);
   course(undefined, [[a, true, [page("quiet")]], [b, false, GOOD], [c, true, [page("quiet")]]]);
   // On the other screen the same test failed by chance.
