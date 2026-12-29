@@ -9,9 +9,12 @@ import { followPresses } from "./ui/moved.ts";
 import { openAddress } from "./ui/route.ts";
 import { followSections } from "./ui/sections.ts";
 import { openSettings } from "./ui/settings.ts";
+import { hearTyped } from "./ui/typed.ts";
 import { openWindow } from "./ui/window.ts";
 import "./app.css";
 
+// Before anything else hears of a letter.
+hearTyped();
 openSettings();
 openWindow();
 focusOnClick();
