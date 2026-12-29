@@ -295,10 +295,10 @@ function SignOut() {
     if (text) troubles.set({ text, places: stayed ? [place] : [], focus: stayed && !writesElsewhere(had), at: place });
   };
   return (
-    <>
+    <div className="contents *:[.note]:basis-full">
       <Button variant="outline" aria-disabled={goes} onClick={() => void (goes || tap())}>{goes ? "Signing out…" : "Sign out"}</Button>
-      <div className="basis-full empty:hidden"><Place id={place} /></div>
-    </>
+      <Place id={place} />
+    </div>
   );
 }
 

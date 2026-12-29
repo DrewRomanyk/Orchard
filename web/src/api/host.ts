@@ -252,7 +252,10 @@ export class Host {
   setDraft(key: string, value: unknown): void {
     const was = this.#drafts.get(key);
     if (value === undefined) this.#drafts.delete(key);
-    else this.#drafts.set(key, value);
+    else {
+      this.#drafts.set(key, value);
+      this.#wished = undefined; // Whoever writes on has stayed.
+    }
     const kept = isWish(key) ? this.#words : key.startsWith(ANSWER) ? this.#answers : undefined;
     if (this.#whose && kept) {
       this.#lasting.delete(key);
@@ -443,6 +446,7 @@ export class Host {
         const next = [this.#keep.read(), said ? undefined : this.#key].find((one) => one !== undefined && !tried.has(one));
         if (next === undefined) {
           this.#leave(key);
+          this.#tabs?.postMessage("ended");
           return { kind: "done", value: undefined };
         }
         key = next;
@@ -460,15 +464,14 @@ export class Host {
     }
   }
 
-  /** The owner signed out here, so their words go, and every other tab hears of it. `key` is that of the session that ended. */
+  /** The owner signed out here, so their words go. `key` is that of the session that ended. */
   #leave(key: string): void {
-    // The newer session can be the owner's where this page still shows a demo, or the other way round.
-    if (key !== this.#key) for (const demo of [false, true]) this.#words.clear({ demo });
+    // A newer session can be the owner's where this page still shows a demo, or the other way round. Nobody knows which, so both go.
+    if (key !== this.#key) for (const demo of [false, true]) for (const kept of [this.#words, this.#answers]) kept.clear({ demo });
     else if (this.#whose) this.#words.clear(this.#whose);
     this.#key = key;
     this.#forgetDrafts();
     this.#end();
-    this.#tabs?.postMessage("ended");
   }
 
   /**
@@ -958,7 +961,7 @@ export class Host {
       return true;
     }
     if (session.signedIn) this.#enter(session, key);
-    else this.#end("itself");
+    else this.#end("itself", key);
     return false;
   }
 
@@ -973,14 +976,16 @@ export class Host {
     this.#status = { ...this.#status, heardAt: this.#now() };
   }
 
-  #end(ended?: "itself" | "elsewhere"): void {
+  /** `about` is the key that the Host knows no more. */
+  #end(ended?: "itself" | "elsewhere", about = this.#key): void {
     if (ended === "itself" && this.#leaving) {
       // What was still loading can hear it before the tap at "Sign out" has its answer. Ending here would take that request back.
       const life = this.#life;
-      void this.#leaving.then(() => { if (life === this.#life) this.#end("itself"); });
+      void this.#leaving.then(() => { if (life === this.#life) this.#end("itself", about); });
       return;
     }
-    if (ended === "itself" && this.#wished !== undefined && !this.#awaits && [undefined, this.#wished].includes(this.#keep.read())) return this.#leave(this.#wished);
+    // The answer to the tap was lost. Whether the Host still got it nobody knows, so what stands in other tabs stays.
+    if (ended === "itself" && about !== undefined && about === this.#wished && !this.#awaits && [undefined, about].includes(this.#keep.read())) return this.#leave(about);
     const was = this.#key;
     // Only the tab that signs out does. Any other one can still read the old key after the next one came, and would drop that.
     if (!ended) this.#keep.drop(was);

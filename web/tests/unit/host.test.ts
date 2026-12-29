@@ -1245,7 +1245,7 @@ test("a page that loads again stays signed in, and signing out leaves no key", a
 });
 
 /** A page that is signed in and still loads something, with words of the owner in it. `comes` is how long it waits for the key of another tab. */
-async function loading({ kept = words() as Kept, comes = Promise.resolve(), demo = false } = {}) {
+async function loading({ kept = words() as Kept, answers = words() as Kept, comes = Promise.resolve(), demo = false } = {}) {
   const told: unknown[] = [];
   const wire = new Wire(), tabs = tab();
   tabs.postMessage = (news) => void told.push(news);
@@ -1253,7 +1253,7 @@ async function loading({ kept = words() as Kept, comes = Promise.resolve(), demo
   wire.keep = { ...wire.keep, follow: (key) => { hears = key; } };
   wire.held.add(`GET ${THING}`);
   const host = new Host({
-    tabs, keep: wire.keep, words: kept, wait: async (ms) => { await (ms === 1000 ? comes : undefined); await new Promise((done) => setImmediate(done)); },
+    tabs, keep: wire.keep, words: kept, answers, wait: async (ms) => { await (ms === 1000 ? comes : undefined); await new Promise((done) => setImmediate(done)); },
     fetch: async (input, init) => {
       const answer = await wire.fetch(input, init);
       return demo && input === "/api/session" && init?.method === "GET" ? Response.json({ ...(await answer.json()) as object, demo }) : answer;
@@ -1264,7 +1264,7 @@ async function loading({ kept = words() as Kept, comes = Promise.resolve(), demo
   await settle();
   host.setDraft("new task", "Ring only by day");
   assert.deepEqual([host.status().phase.kind, host.status().online, host.isLeaving()], ["signed_in", false, false]);
-  const isGone = () => assert.deepEqual([host.status().phase, wire.keep.read(), kept.read({ owner: "Drew", demo }).size, host.draft("new task"), told], [{ kind: "signed_out" }, undefined, 0, undefined, ["ended"]]);
+  const isGone = (tells = ["ended"]) => assert.deepEqual([host.status().phase, wire.keep.read(), kept.read({ owner: "Drew", demo }).size, host.draft("new task"), told], [{ kind: "signed_out" }, undefined, 0, undefined, tells]);
   const news = (data: "began" | "ended") => tabs.onmessage!({ data } as MessageEvent);
   const asked = () => wire.calls.filter((one) => one.method === "DELETE");
   return { wire, host, isGone, news, asked, keys: () => asked().map((one) => one.headers["x-orchard-page-key"]), hears: () => hears() };
@@ -1406,13 +1406,14 @@ test("a page whose line comes back into a newer session does not take back that 
 });
 
 test("whoever signs out of a real session on the page of a demo leaves no words of either", async () => {
-  const kept = keptIn(() => all), all = storage(), real = { owner: "Drew", demo: false };
-  const { wire, host, isGone } = await loading({ kept, demo: true });
+  const kept = keptIn(() => all), all = storage(), answers = keptIn(() => begun), begun = storage(), real = { owner: "Drew", demo: false };
+  const { wire, host, isGone } = await loading({ kept, answers, demo: true });
   kept.write(real, "new task", "What the owner really wants");
+  answers.write(real, "answer 1", "What the worker asked");
   elsewhere(wire);
   assert.deepEqual(await host.signOut(), { kind: "done", value: undefined });
   isGone();
-  assert.equal(kept.read(real).size, 0);
+  assert.deepEqual([kept.read(real).size, answers.read(real).size], [0, 0]);
 });
 
 test("whoever signs out of a demo leaves the words of the real one", async () => {
@@ -1450,7 +1451,7 @@ test("a page that never heard the answer counts as signed out by the owner once 
   assert.deepEqual(await lost, { kind: "unknown" });
   await settle();
   await settle();
-  isGone();
+  isGone([]);
 });
 
 test("what a page asked before it lost the answer to signing out does not say that the session is still there", async () => {
@@ -1471,7 +1472,7 @@ test("what a page asked before it lost the answer to signing out does not say th
   assert.deepEqual(await lost, { kind: "unknown" });
   await settle();
   await settle();
-  isGone();
+  isGone([]);
 });
 
 test("a lost answer to signing out says nothing about the next session", async () => {
@@ -1491,6 +1492,36 @@ test("a lost answer to signing out says nothing about the next session", async (
   await settle();
   await settle();
   assert.deepEqual([host.status().phase, host.draft("note")], [{ kind: "signed_out", ended: "itself" }, "half a sen"]);
+});
+
+test("a lost answer to signing out of a newer session is not confirmed by the end of the page's own", async () => {
+  const { wire, host, asked } = await loading();
+  elsewhere(wire);
+  wire.held.add("DELETE /api/session");
+  const lost = host.signOut();
+  wire.reads()[0]!.answer(401, OVER);
+  await settle();
+  asked()[0]!.drop();
+  assert.deepEqual(await lost, { kind: "unknown" });
+  await settle();
+  await settle();
+  assert.deepEqual([host.status().phase.kind, wire.keep.read(), host.draft("new task")], ["signed_in", "another", "Ring only by day"]);
+});
+
+test("a lost answer to signing out counts no more once the owner writes on", async () => {
+  const { wire, host, asked } = await loading();
+  wire.held.add("DELETE /api/session");
+  wire.held.add("GET /api/session");
+  const lost = host.signOut();
+  asked()[0]!.drop();
+  assert.deepEqual(await lost, { kind: "unknown" });
+  host.setDraft("note", "half a sen");
+  wire.signedOut = true;
+  wire.held.clear();
+  await settle();
+  wire.calls.filter(({ method, path }) => method === "GET" && path === "/api/session").at(-1)!.answer(200, { signedIn: false });
+  await settle();
+  assert.deepEqual([host.status().phase, host.draft("note"), host.draft("new task")], [{ kind: "signed_out", ended: "itself" }, "half a sen", "Ring only by day"]);
 });
 
 test("a page that finds its session there after a lost answer keeps the words when that one ends by itself later", async () => {
