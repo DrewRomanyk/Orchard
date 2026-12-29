@@ -118,7 +118,8 @@ function Frame({ which, name, artifact, asks, large, close, setMore }: { which: 
   };
   const since = useRef(0);
   useEffect(() => {
-    // Until its height is settled, another page in the frame gets no time of its own: so long everything below can still move.
+    // Its first page has this long to load, and then this long to answer. Until its height is settled, another page in the
+    // frame gets no time of its own: so long everything below can still move.
     if (loads < 2 || now.current.settled) since.current = performance.now();
     const timer = setTimeout(() => { if (!now.current.ready) close("silent"); }, since.current + PATIENCE - performance.now());
     return () => clearTimeout(timer);

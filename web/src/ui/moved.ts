@@ -9,24 +9,29 @@ const SETTLES = 500;
 const NEAR = 8;
 
 /** Where a button stands, on the screen and in what scrolls around it, and what it says. */
-interface Stand { x: number; y: number; left: number; top: number; says: string | null }
+interface Stand { x: number; y: number; left: number; top: number; scrolled: (readonly [Element, number])[]; says: string | null }
 
 function standOf(el: HTMLElement): Stand | undefined {
   const { x, y, width } = el.getBoundingClientRect();
   if (!width) return undefined;
   let [left, top] = [x, y];
+  const scrolled: Stand["scrolled"] = [];
   for (let around = el.parentElement; around; around = around.parentElement) {
     left += around.scrollLeft;
     top += around.scrollTop;
+    scrolled.push([around, around.scrollTop]);
   }
-  return { x, y, left, top, says: el.textContent };
+  return { x, y, left, top, scrolled, says: el.textContent };
 }
+
+/** The page got too short to stay where it was scrolled to. So the browser scrolled, and not the owner. */
+const isShorter = ({ scrolled }: Stand) => scrolled.some(([around, top]) => top > around.scrollHeight - around.clientHeight + 1);
 
 /** Scrolling changes only where it is on the screen. What the browser scrolls to keep the view still changes only the other. */
 const hasMoved = (was: Stand, now: Stand) =>
   // In the bar at the bottom a button can also stay where it is and do something else from now on.
   was.says !== now.says ||
-  Math.hypot(was.x - now.x, was.y - now.y) > NEAR && Math.hypot(was.left - now.left, was.top - now.top) > NEAR;
+  Math.hypot(was.x - now.x, was.y - now.y) > NEAR && (Math.hypot(was.left - now.left, was.top - now.top) > NEAR || isShorter(was));
 
 /** The same for what lies around a finger that is down. The finger stays where it is on the screen, so scrolling puts something else there too. */
 const hasSlid = (was: Stand, now: Stand, near = NEAR) => was.says !== now.says || Math.hypot(was.x - now.x, was.y - now.y) > near;

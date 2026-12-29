@@ -25,7 +25,7 @@ const fires = (kind: string, event: object = {}) => {
   const all = { isTrusted: true, timeStamp: ++stamps, ...event };
   listeners[kind]?.forEach((hears) => hears(all));
 };
-const button = { y: 100, scrolled: 0, says: "Accept", inBar: false, dataset: {} as Record<string, string> };
+const button = { x: 0, y: 100, scrolled: 0, most: 1000, says: "Accept", inBar: false, dataset: {} as Record<string, string> };
 /** Two buttons are drawn one after the other: this ends the one there is, and another one comes in its place. */
 let replace = () => {};
 /** One is drawn where nothing went. */
@@ -38,8 +38,8 @@ const element = {
   get textContent() { return button.says; },
   closest: () => (button.inBar ? {} : null),
   contains(this: object, on: unknown) { return on === this || on === under && under !== box; },
-  getBoundingClientRect: () => at(0, button.y),
-  parentElement: { scrollLeft: 0, get scrollTop() { return button.scrolled; }, parentElement: null },
+  getBoundingClientRect: () => at(button.x, button.y),
+  parentElement: { scrollLeft: 0, get scrollTop() { return button.scrolled; }, get scrollHeight() { return button.most + 600; }, clientHeight: 600, parentElement: null },
 };
 
 /** Another answer to the same question, which stands and says the same here. */
@@ -138,7 +138,7 @@ before(async () => {
 before(() => { performance.now = () => time; });
 after(() => vite.close());
 beforeEach(() => {
-  Object.assign(button, { y: 100, scrolled: 0, says: "Accept", inBar: false });
+  Object.assign(button, { x: 0, y: 100, scrolled: 0, most: 1000, says: "Accept", inBar: false });
   time += 10_000;
   delete button.dataset.moved;
   // Whatever the owner did in the test before is over.
@@ -174,7 +174,7 @@ test("a button that a panel moved rests as after news, and one that stayed does 
   assert.equal(isMoved(), false, "it stayed");
   shifts(() => { button.scrolled = 40; });
   assert.equal(isMoved(), false, "the browser kept it where the owner sees it");
-  for (const [to, why] of [[{ y: button.y + 1 }, "many steps as small as this lead far"], [{ y: 60, scrolled: 81 }, "the page got shorter and scrolled"], [{ says: "Stop" }, "it says something else"]] as const) {
+  for (const [to, why] of [[{ y: button.y + 1 }, "many steps as small as this lead far"], [{ x: 1 }, "also to the side"], [{ y: 60, scrolled: 81 }, "the page got shorter and scrolled"], [{ says: "Stop" }, "it says something else"]] as const) {
     shifts(() => { Object.assign(button, to); });
     assert.equal(isMoved(), true, why);
     t.mock.timers.tick(500);
@@ -190,6 +190,20 @@ test("a button that a panel moved rests as after news, and one that stayed does 
   assert.equal(isMoved(), true, "it moved once more, so it begins again");
   t.mock.timers.tick(1);
   assert.equal(isMoved(), false);
+});
+
+test("a button rests if news made the page so short that the browser had to scroll, and not if the owner scrolled", (t) => {
+  still(t);
+  Object.assign(button, { y: 60, scrolled: 400, most: 400 });
+  page.news();
+  Object.assign(button, { y: 160, scrolled: 300, most: 300 });
+  page.drawn();
+  assert.equal(isMoved(), true, "it stands at the same place of the page, and somewhere else on the screen");
+  t.mock.timers.tick(500);
+  page.news();
+  Object.assign(button, { y: 180, scrolled: 280 });
+  page.drawn();
+  assert.equal(isMoved(), false, "the owner scrolled up from the end");
 });
 
 test("a tap that comes before the next frame counts for what stood there too", (t) => {
