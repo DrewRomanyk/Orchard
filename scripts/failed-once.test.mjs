@@ -279,13 +279,13 @@ const PAGE = "web/tests/browser/quiet.spec.ts", REPEAT = { status: "completed", 
 /**
  * What closes `main` by all that Git and GitHub say, without a process for it. `results` has whole runs, the oldest first: the commit, the computer, what its
  * status says and the lines of its log. The commits are a, b, c and so on. `runs` has repeats: the commit, what GitHub says of the run, and its jobs.
- * `records` has the checks "Failed by chance" about this test: the commit, the computer, and the minute, where each result takes one.
+ * `records` has the checks "Failed by chance" about this test: the commit, the computer, and the minute, where each result takes one. `files` has what is there.
  */
-function closes(results, { runs = [], cause, says = `Cause of ${KEY}: two taps met`, reads = says, records = [], commits = [...new Set(results.map(([commit]) => commit))].toSorted() } = {}) {
+function closes(results, { runs = [], cause, says = `Cause of ${KEY}: two taps met`, reads = says, records = [], files = [FILE], commits = [...new Set(results.map(([commit]) => commit))].toSorted() } = {}) {
   const all = results.map(([commit, context, description, tests], id) => ({ id, commit: sha(commit), context, description, tests, state: description.startsWith("Passed") ? "success" : "failure", created_at: at(id), target_url: `x/actions/runs/${id}` })).toReversed();
   const states = commits.map(sha).toReversed(), textAt = (_, file) => file === PAGE ? "// Guards nothing\n" : file === FILE ? "// Guards tap: a tap counts once\n" : undefined;
   const git = (...words) => {
-    if (words[0] === "ls-tree") return FILE;
+    if (words[0] === "ls-tree") return files.join("\n");
     if (words[0] === "rev-list") return states.slice(0, words.at(-1).includes("..") ? -1 : undefined).join("\n");
     return words.includes("--diff-filter=A") ? states.at(-1) : cause ? `${sha(cause)} Merge pull request #7 from somebody/repair` : "";
   };
@@ -313,8 +313,12 @@ test("one that is real closes until its own computer passed, whatever another tr
   assert.match(closes([RED]), STILL);
   assert.match(closes([RED, ["a", HUB, "Failed: Format", [FORMAT]]]), STILL);
   assert.match(closes([RED, ["b", HUB, "Failed: Format", [FORMAT, LINE]], ["b", HOME, GREEN, [LINE]]]), STILL);
-  assert.equal(closes([RED, ["a", HUB, GREEN, [LINE]]]), "");
-  assert.match(closes([["a", HUB, GREEN, [LINE]], RED]), STILL, "the later try counts");
+  const rerun = ["a", HUB, GREEN, [LINE]];
+  assert.match(closes([RED, rerun]), STILL, "nobody repaired it");
+  assert.match(closes([["a", HUB, REAL, [`FAIL  ${STEP}`]], rerun]), /nobody can read which tests that were, and it has not passed since$/);
+  assert.equal(closes([["a", HUB, REAL, ["FAIL  Rust: build the tests"]], rerun]), "", "no test failed there");
+  assert.match(closes([rerun, ["a", HUB, REAL, ["FAIL  Rust: build the tests"]]]), /so not every test could play, and it has not passed since$/, "the later try counts there too");
+  assert.equal(closes([RED, rerun, ["b", HUB, GREEN, [LINE]]]), "");
   assert.equal(closes([RED, ["b", HUB, CHANCED, [`failed  Browser: test:browser  [phone] › tests/browser/quiet.spec.ts:1:1 › a`, LINE]]]), "");
   assert.equal(closes([RED, ["b", HUB, GREEN, [`${LINE}_too`]]]), "", "a test that is gone");
   // However many commits came since.
@@ -331,6 +335,27 @@ test("what a red run cannot name closes too, and how the code is written waits i
   const later = first => closes([["a", HOME, REAL, [first]], ["b", HOME, GREEN, [LINE]], ["c", HOME, REAL, [BROKE]], ["d", HOME, GREEN, [LINE]]]);
   assert.match(later(`FAIL  ${STEP}`), /one of them may have failed at another commit too/);
   assert.equal(later("FAIL  Rust: build the tests"), "", "a build hides no test");
+});
+
+test("more by chance than a check forgives closes until that computer passed", () => {
+  const other = ["a", HUB, GREEN, [LINE]], records = [["a", HOME]], MORE = /^"Linux" is red there, and its check does not call that chance alone, and it has not passed since$/;
+  for (const says of ["Red, and real: Rust: the tests", "Failed, and no part ran 3 tests"]) {
+    const RED = ["a", HOME, says, [BROKE]];
+    assert.match(closes([RED, other], { records }), MORE, says);
+    assert.match(closes([RED, other, ["b", HUB, GREEN, [LINE]]], { records }), MORE, "another computer says nothing of that");
+    assert.equal(closes([RED, other, ["b", HOME, GREEN, [LINE]]], { records }), "");
+    assert.equal(closes([RED, other, ["a", HOME, GREEN, [LINE]]], { records }), "", "each of them passed when it was tried again");
+  }
+  assert.equal(closes([["a", HOME, CHANCED, [BROKE]], other], { records }), "");
+  assert.equal(closes([["a", HOME, REAL, [FORMAT, BROKE]], other], { records }), "", "how the code is written made it red");
+});
+
+test("a file of the code that is called like a program of tests is none", () => {
+  // A repeat says the file, and the log of a whole run only the program.
+  const both = files => closes([["b", HOME, REAL, [BROKE]], ["c", HOME, GREEN, [LINE]]], { commits: ["a", "b", "c"], runs: [RED_REPEAT], files });
+  assert.match(both([FILE]), /^it failed at 2 commits/);
+  assert.match(both(["crates/host/src/one-tap.rs", FILE, "web/one-tap.rs", "crates/host/tests/one-tap/more.rs"]), /^it failed at 2 commits/);
+  assert.match(both([FILE, "crates/host/tests/one-tap.rs"]), /^it failed again when it was repeated at rest/, "nobody knows which of two it is");
 });
 
 test("a newer failure hides nothing that an older one still needs", () => {
@@ -376,9 +401,16 @@ test("what nobody can read between two failures counts as a pass, and one that d
   const between = (...lines) => closes([["a", HOME, REAL, [BROKE]], ["b", HOME, ...lines], ["c", HOME, REAL, [BROKE]], ["d", HOME, GREEN, [LINE]]]);
   for (const lines of [[GREEN, [LINE]], ["Failed: Format", [FORMAT, LINE]], ["Failed: Format", undefined], [REAL, [`FAIL  ${STEP}`]]]) assert.match(between(...lines), /it failed at 2 commits/, String(lines));
   for (const lines of [[GREEN, [LEFT_OUT]], ["Failed: Format", [FORMAT]], [REAL, [BROKE]]]) assert.equal(between(...lines), "", String(lines));
-  assert.equal(closes([["a", HOME, REAL, [BROKE]], ["b", HOME, REAL, [BROKE]], ["b", HOME, GREEN, [LINE]]]), "", "what came after both is not between them");
+  assert.equal(closes([["a", HOME, REAL, [BROKE]], ["b", HOME, REAL, [BROKE]], ["b", HOME, GREEN, [LINE]], ["c", HOME, GREEN, [LINE]]]), "", "what came after both is not between them");
   // A green run that did not try it ends nothing either.
   assert.match(closes([["a", HOME, REAL, [BROKE]], ["b", HOME, GREEN, [LEFT_OUT]]]), /"Linux" has not passed since/);
+});
+
+test("a test that broke on one screen and then on another broke twice, if it passed there before", () => {
+  const page = (is, screen) => `${is}  Browser: test:browser  [${screen}] › tests/browser/loud.spec.ts:2:1 › a`, both = (phone, desktop) => [page(phone, "phone"), page(desktop, "desktop")];
+  const twice = second => closes([["a", HOME, REAL, both("failed", "passed")], ["b", HOME, REAL, second], ["c", HOME, GREEN, both("passed", "passed")]]);
+  assert.match(twice(both("passed", "failed")), /^it failed at 2 commits/);
+  assert.equal(twice(both("failed", "passed")), "", "it is the same break");
 });
 
 test("a pass elsewhere is a pass and nothing else, and a repeat that was stopped stays unknown while it runs once more", () => {

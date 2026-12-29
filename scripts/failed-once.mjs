@@ -179,8 +179,8 @@ export function whatCloses(hub) {
   const breaks = real.filter((one) => {
     const older = real.filter(other => other.key === one.key && isOlder(other, one)), own = older.filter(other => other.by === one.by && other.project === one.project);
     const some = own.length > 0 ? own : older, last = some.filter(other => !some.some(later => isOlder(other, later)));
-    // Where only the other computer saw it before, a pass on this one also shows that this is a new one.
-    return last.length === 0 || last.some(other => hub.isEnded(other, one) || own.length === 0 && hub.isEnded({ ...other, by: one.by, created_at: "" }, one));
+    // Where only the other computer or screen saw it before, a pass on this one also shows that this is a new one.
+    return last.length === 0 || last.some(other => hub.isEnded(other, one) || own.length === 0 && hub.isEnded({ ...other, by: one.by, project: one.project, created_at: "" }, one));
   });
   const seen = [...chance, ...red, ...breaks];
   // Without all names it may be any test that its log does not name. That says nothing of a single failure, but it can hide the second one, unless
@@ -192,14 +192,14 @@ export function whatCloses(hub) {
     return !real.includes(other) || (isOlder(one, other) ? isEndedBetween(one, other, other) : isOlder(other, one) && isEndedBetween(other, one, other));
   };
   // What a repeat found has only the key of its test. The whole run that found it first knows the rest.
-  const named = real.filter(one => one.key), nameless = real.filter(one => !one.key && !one.isTestless);
+  const named = real.filter(one => one.key), nameless = real.filter(one => !one.key && !one.testless);
   const whole = other => other.step ? other : { ...[...chance, ...real].find(one => one.key === other.key), ...other };
   const isHiding = one => seen.some(other => other.key && !hub.isNamedIn(one, whole(other)) && isAnother(one, other)) || nameless.some(other => isAnother(one, other));
   const hidden = nameless.filter(isHiding).map(({ commit, by }) => ({ at: commit, why: `"${by}" is red there, nobody can read which tests that were, and one of them may have failed at another commit too. If that stays so for some minutes, the keeper of ${TRUNK} decides with the lead` }));
   // One that is real closes until a later pass of the same computer, also if nobody knows what failed. The first of a break says since when.
   const still = real.filter(one => !hub.isOver(one)), first = some => some.find(one => !some.some(other => isOlder(other, one)));
   const mute = WHOLES.map(by => first(still.filter(one => !one.key && one.by === by && !hidden.some(other => other.at === one.commit)))).filter(Boolean)
-    .map(({ commit, by, isTestless }) => ({ at: commit, why: `"${by}" is red there, ${isTestless ? "so not every test could play" : "nobody can read which tests that were"}, and it has not passed since` }));
+    .map(({ commit, by, testless }) => ({ at: commit, why: `"${by}" is red there, ${testless ?? "nobody can read which tests that were"}, and it has not passed since` }));
   return [...hub.unread(), ...hidden, ...mute, ...[...new Set(seen.flatMap(one => one.key ?? []))].flatMap((key) => {
     const at = (some, commit) => some.filter(one => one.key === key && one.commit === commit), closes = (commit, why, isOpen = false) => why ? [{ key, at: commit, why, isOpen }] : [];
     const all = [...new Set([...seen.filter(one => one.key === key).map(one => one.commit), ...hub.earlier(key)])];
@@ -254,9 +254,9 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     })));
   });
   const jobsOf = id => ask(`repos/{owner}/{repo}/actions/runs/${id}/jobs?filter=all&per_page=100`).jobs;
-  /** The file of a program of tests, if only one is called like it. */
+  /** The file of a program of tests, if only one is called like it. Many files of the code itself share a name with one, and are none. */
   const fileOf = (program, commit) => {
-    const its = lines("ls-tree", "-r", "--name-only", commit).filter(file => file.endsWith(`/${program}.rs`));
+    const its = lines("ls-tree", "-r", "--name-only", commit).filter(file => /^(journeys|crates\/[^/]+\/tests)\/[^/]+$/.test(file) && file.endsWith(`/${program}.rs`));
     return its.length === 1 ? its[0] : undefined;
   };
   // Several questions read the same log.
@@ -271,7 +271,11 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     const tests = readTests(status, commit), nameless = { commit, by: status.context, created_at: status.created_at, status };
     // A red log that names nothing red says as little as one that nobody can read.
     if (!tests?.some(line => /^(FAIL|failed) {2}/.test(line))) return [nameless];
-    return [...hasNameless(tests) ? [nameless] : testlessIn(tests).length > 0 ? [{ ...nameless, isTestless: true }] : [], ...failuresIn(tests).filter(one => !records.some(held => held.commit === commit && held.by === status.context && held.created_at === status.created_at && isSame(one, held))).map((one) => {
+    const left = failuresIn(tests).filter(one => !records.some(held => held.commit === commit && held.by === status.context && held.created_at === status.created_at && isSame(one, held)));
+    // The check says what is only chance. Where it does not, although each test that failed there passed on another try, too many failed or a part is missing.
+    const isMore = left.length === 0 && !status.description?.startsWith(ONLY_BY_CHANCE) && !tests.some(line => line.startsWith("FAIL  ") && kindThen(stepOf(line)) === "lint");
+    const why = testlessIn(tests).length > 0 ? "so not every test could play" : isMore ? "and its check does not call that chance alone" : undefined;
+    return [...hasNameless(tests) ? [nameless] : why ? [{ ...nameless, testless: why }] : [], ...left.map((one) => {
       const file = one.file ?? (one.program && (records.find(held => isSame(one, held))?.file ?? fileOf(one.program, commit)));
       return { ...nameless, ...one, file, key: file ? keyOf({ file, name: one.name }) : `${one.step} › ${one.program ? `${one.program} ` : ""}${one.name}` };
     })];
@@ -377,8 +381,11 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
       if (!older.name) return hasPassedThere(tests ?? [], older, later, isGood);
       return isGood ? !hasSkipped(one, older) : endsOf(tests, older).includes("passed");
     }),
-    /** Whether all of a later run of the same computer passed, or only failed by chance. That says it of each test, also without a log, except of one that the log calls not played. */
-    isOver: older => since(older).some(one => isAllGreen(one.status) && !hasSkipped(one, older)),
+    /**
+     * Whether all of a later run of the same computer passed, or only failed by chance. That says it of each test, also without a log, except of one
+     * that the log calls not played. Another try at the same commit only shows that a test that really failed passes now and then, because nobody repaired it.
+     */
+    isOver: older => since(older).some(one => isAllGreen(one.status) && !hasSkipped(one, older) && (one.oid !== older.commit || older.testless)),
     /** Whether the log of a real failure without a name still names this test. */
     isNamedIn: ({ commit, status }, one) => isNamed(readTests(status, commit) ?? [], one),
     /** Where it failed by what its issue remembers. */
