@@ -21,7 +21,8 @@ const PROBE = { name: "orchard.probe-key", value: "0".repeat(64) };
 /** A browser can refuse to store anything. The key then lasts as long as the page. */
 export const inBrowser: Keep = {
   read: () => quietly(() => localStorage.getItem(KEY)) || undefined,
-  write: (key) => void quietly(() => localStorage.setItem(KEY, key)),
+  // One that does not fit must not leave the one before it there, which opens nothing any more.
+  write: (key) => { if (!quietly(() => (localStorage.setItem(KEY, key), true))) quietly(() => localStorage.removeItem(KEY)); },
   drop: (key) => void quietly(() => { if (key !== undefined && localStorage.getItem(KEY) === key) localStorage.removeItem(KEY); }),
   works: () => quietly(() => {
     localStorage.setItem(PROBE.name, PROBE.value);

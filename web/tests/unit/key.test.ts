@@ -63,6 +63,13 @@ test("storage works only if a whole key fits", () => {
   assert.equal(inBrowser.works(), true);
 });
 
+test("a key that does not fit leaves no older one behind", () => {
+  storage(KEY.length + 20);
+  inBrowser.write("old");
+  inBrowser.write(KEY + "0123456789");
+  assert.equal(inBrowser.read(), undefined);
+});
+
 test("a browser that refuses to store anything stops nothing", () => {
   Object.defineProperty(globalThis, "localStorage", { configurable: true, get: () => { throw new DOMException("no", "SecurityError"); } });
   inBrowser.write(KEY);

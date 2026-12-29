@@ -310,7 +310,6 @@ export class Host {
           return { kind: "done", value: session };
         }
         this.#asks = false;
-        this.#keep.drop(this.#key);
         this.#key = undefined;
         const { phase } = this.#status;
         this.#set({ phase: phase.kind === "signed_out" ? phase : { kind: "signed_out" }, online: true });
@@ -893,13 +892,15 @@ export class Host {
   }
 
   #end(ended?: "itself" | "elsewhere"): void {
-    // The tab that signed out dropped it. By the time this one hears that, the key of the next session can be there.
-    if (ended !== "elsewhere") this.#keep.drop(this.#key);
+    const was = this.#key;
+    // Only the tab that signs out does. Any other one can still read the old key after the next one came, and would drop that.
+    if (!ended) this.#keep.drop(was);
     this.#clear();
     this.#old = true;
     this.#set({ phase: { kind: "signed_out", ...(ended && { ended }) }, online: true });
-    // One that is still there is newer. What said that the session ended was only late.
-    if (ended === "itself" && this.#keep.read() !== undefined) this.#began();
+    // Another one is newer, and what said that the session ended was only late.
+    const kept = this.#keep.read();
+    if (ended === "itself" && kept !== undefined && kept !== was) this.#began();
   }
 
   #forgetDrafts(): void {

@@ -845,7 +845,9 @@ function beside(kept?: string, wait = () => new Promise<void>((done) => setImmed
   tabs.postMessage = (data) => said.push(data);
   wire.keep = { ...inMemory(kept), follow: (comes) => { hears = comes; } };
   const host = new Host({ keep: wire.keep, fetch: wire.fetch, tabs, renew: () => void renewed++, wait });
-  const key = async () => { wire.keep.write(wire.key); hears(); await settle(); };
+  /** That it can read a key now, whichever that is. */
+  const tells = async () => { hears(); await settle(); };
+  const key = () => { wire.keep.write(wire.key); return tells(); };
   const news = async (data = "began") => { tabs.onmessage!({ data } as MessageEvent); await settle(); };
   /** Holds back the answers to who is signed in, and gives the one to the last question. */
   const holds = (what = "GET /api/session") => {
@@ -857,7 +859,7 @@ function beside(kept?: string, wait = () => new Promise<void>((done) => setImmed
       await settle();
     };
   };
-  return { wire, host, key, news, holds, said, renewed: () => renewed, kind: () => host.status().phase.kind };
+  return { wire, host, key, tells, news, holds, said, renewed: () => renewed, kind: () => host.status().phase.kind };
 }
 
 for (const order of ["the news, then the key", "the key, then the news"] as const) {
@@ -1221,19 +1223,63 @@ test("a page that loads again stays signed in, and signing out leaves no key", a
   assert.equal(host.status().phase.kind, "signed_out");
 });
 
-test("a key that no longer fits is thrown away, but never the newer one of another tab", async () => {
+/** A tab in which the key that another one kept comes late. What it drops meanwhile is gone in all of them, as in a browser. */
+async function readsLate() {
+  const here = beside("token"), { wire, host } = here;
+  const { read, write, drop } = wire.keep;
+  let seen: string | undefined;
+  wire.keep.read = () => seen ?? read();
+  wire.keep.drop = (key) => {
+    if (key === undefined || key !== wire.keep.read()) return;
+    seen = undefined;
+    drop(read());
+  };
+  await host.open();
+  await settle();
+  /** Another tab signs in. From `comes` on this one reads its key too. */
+  const signsIn = () => {
+    write(wire.key = "another");
+    seen = "token";
+    return () => { seen = undefined; return here.tells(); };
+  };
+  return { ...here, signsIn };
+}
+
+for (const how of ["it heard of the end and of the sign-in", "it heard only of the sign-in", "it was refused before it heard anything"] as const) {
+  test(`a tab that still reads the old key leaves the new one to the others: ${how}`, async () => {
+    const { wire, news, signsIn, renewed, kind } = await readsLate();
+    if (how === "it heard of the end and of the sign-in") await news("ended");
+    const comes = signsIn();
+    if (how === "it was refused before it heard anything") wire.streams[0]!.drop();
+    else await news();
+    await settle();
+    await settle();
+    if (how === "it was refused before it heard anything") await news();
+    assert.equal(kind(), "signed_out");
+    assert.equal(renewed(), 0);
+    await comes();
+    assert.equal(wire.keep.read(), "another");
+    assert.equal(renewed(), 1);
+  });
+}
+
+test("a key that no longer fits opens nothing, is asked with once, and the next one takes its place", async () => {
   const wire = new Wire();
   wire.key = "another";
-  const made = () => new Host({ keep: wire.keep, fetch: wire.fetch, tabs: tab(), wait: () => new Promise((done) => setImmediate(done)) });
-  await made().open();
-  assert.equal(wire.keep.read(), undefined);
-  wire.keep.write("old");
-  wire.held.add("GET /api/session");
-  const opening = made().open();
-  wire.keep.write("another");
-  wire.calls.at(-1)!.answer(200, { signedIn: false });
-  await opening;
+  const host = new Host({ keep: wire.keep, fetch: wire.fetch, tabs: tab(), wait: () => new Promise((done) => setImmediate(done)) });
+  await host.open();
+  await settle();
+  assert.equal(host.status().phase.kind, "signed_out");
+  assert.equal(wire.calls.length, 1);
+  await host.signIn("code");
   assert.equal(wire.keep.read(), "another");
+  await settle();
+  wire.streams[0]!.drop();
+  wire.signedOut = true;
+  await settle();
+  await settle();
+  assert.equal(host.status().phase.kind, "signed_out");
+  assert.equal(wire.calls.filter(({ method, path }) => method === "GET" && path === "/api/session").length, 2, "it asks no second time with the same key");
 });
 
 test("a browser that stores nothing signs in once and does not load the page in a circle", async () => {
