@@ -390,6 +390,7 @@ const STILL: &[(&str, &str)] = &[
         "an artifact can belong to several projects, and it asks whether one is there still",
     ),
     ("set_starts", "about an account"),
+    ("choose_at_limit", "about an account"),
     (
         "tap_rollout",
         "off is possible at any time, and nothing goes up, see `open-step-by-step`",
