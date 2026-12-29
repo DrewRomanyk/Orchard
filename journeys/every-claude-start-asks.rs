@@ -59,39 +59,42 @@ const LEAD: Way = ByItself("a_question_starts_no_lead");
 /// name who asks. The core refuses a Claude plan to everybody but the owner, so nothing else may call in
 /// their name.
 const WAYS: &[(&str, Way)] = &[
-    ("host/begin::begin_with_lead", Tap),
+    ("host/orchard/begin::begin_with_lead", Tap),
     ("host/owner::routes", Tap),
-    ("host/owner::begin_with_lead", Tap),
-    ("host/owner::start_review", Tap),
-    ("host/owner::start_thread", Tap),
-    ("host/owner::write_in_thread", Tap),
-    ("host/owner::write_to_lead", Tap),
-    ("host/owner::start", Tap),
-    ("host/owner::resume", Tap),
-    ("host/owner::ask_lead", Tap),
-    ("host/reviews::begin_review", Tap),
-    ("host/threads::begin_thread", Tap),
-    ("host/threads::write_there", Tap),
-    ("host/beforehand::hand_to", Before),
-    ("host/beforehand::continue_one", NEWS),
-    ("host/limits::go_on_one", LIMIT),
-    ("host/lead::try_wake_lead", LEAD),
+    ("host/orchard/owner::begin_with_lead", Tap),
+    ("host/orchard/owner::start_review", Tap),
+    ("host/orchard/owner::start_thread", Tap),
+    ("host/orchard/owner::write_in_thread", Tap),
+    ("host/orchard/owner::write_to_lead", Tap),
+    ("host/orchard/owner::start", Tap),
+    ("host/orchard/owner::resume", Tap),
+    ("host/orchard/owner::ask_lead", Tap),
+    ("host/orchard/reviews::begin_review", Tap),
+    ("host/orchard/threads::begin_thread", Tap),
+    ("host/orchard/threads::write_there", Tap),
+    ("host/orchard/beforehand::hand_to", Before),
+    ("host/orchard/beforehand::continue_one", NEWS),
+    ("host/orchard/limits::go_on_one", LIMIT),
+    ("host/orchard/lead::try_wake_lead", LEAD),
     (
-        "host/disk_room::goes_on_waiting",
+        "host/orchard/disk_room::goes_on_waiting",
         SameRun("a_start_that_waits_for_room_is_the_one_that_the_owner_tapped"),
     ),
-    ("host/runs::launch", Helps),
-    ("host/beforehand::start_what_is_approved", Helps),
-    ("host/story::ask_lead", Demo),
-    ("host/story::bring", Demo),
-    ("host/story::go_on", Demo),
-    ("host/story::start", Demo),
-    ("host/story::talk", Demo),
-    ("host/story::tell", Demo),
-    ("host/held_room::start_room", Unrelated),
-    ("host/mod::open", Unrelated),
-    ("host/previews::hold_preview", Unrelated),
-    ("host/runs::a_refused_call_still_reached_orchard", Unrelated),
+    ("host/orchard/runs::launch", Helps),
+    ("host/orchard/beforehand::start_what_is_approved", Helps),
+    ("host/orchard/demo/story::ask_lead", Demo),
+    ("host/orchard/demo/story::bring", Demo),
+    ("host/orchard/demo/story::go_on", Demo),
+    ("host/orchard/demo/story::start", Demo),
+    ("host/orchard/demo/story::talk", Demo),
+    ("host/orchard/demo/story::tell", Demo),
+    ("host/orchard/held_room::start_room", Unrelated),
+    ("host/orchard/mod::open", Unrelated),
+    ("host/orchard/previews::hold_preview", Unrelated),
+    (
+        "host/orchard/runs::a_refused_call_still_reached_orchard",
+        Unrelated,
+    ),
     ("store/begin::begin_with_lead", Tap),
     ("store/leads::ask_lead", Tap),
     ("store/reviews::create_review", Tap),
@@ -123,18 +126,19 @@ const WAYS: &[(&str, Way)] = &[
     ("store/talk::say", Unrelated),
 ];
 
-/// The functions below this folder with such a line, each with the first one.
+/// The functions below this folder with such a line, each with the first one. Their names have the whole
+/// path, because several files have the same name.
 fn functions_with(name: &str, folder: &Path, words: &[&str], all: &mut BTreeMap<String, String>) {
     for entry in fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
+        let file = path.file_stem().unwrap().to_str().unwrap();
         if path.is_dir() {
-            functions_with(name, &path, words, all);
+            functions_with(&format!("{name}/{file}"), &path, words, all);
         }
         if path.extension().is_none_or(|kind| kind != "rs") {
             continue;
         }
         let code = fs::read_to_string(&path).unwrap();
-        let file = path.file_stem().unwrap().to_str().unwrap();
         let mut function = "";
         for line in code.lines().map(str::trim_start) {
             if line.starts_with("mod tests {") {
@@ -588,6 +592,7 @@ fn a_yes_from_before_starts_what_it_names_and_nothing_else() {
     world.until_began(&[CLAUDE; 2]);
     world.is_done(&task, "Verify");
     world.nothing_more_begins(&[CLAUDE; 2], "Review was not named");
+    assert_eq!(world.runs(), Some(2));
     for (task, name) in [(&task, "Review"), (&other, BUILD)] {
         assert_eq!(phase(&world.host().task(task), name)["status"], "ready");
     }
@@ -606,6 +611,7 @@ fn a_run_that_was_lost_starts_no_other() {
     world.start();
     world.host().until_status(&task, BUILD, "stopped");
     world.nothing_more_begins(&[CLAUDE], "the run was lost");
+    assert_eq!(world.runs(), Some(1));
 }
 
 /// A tap that waits for room on the disk can wait for hours, and through another Host. It is still a yes
