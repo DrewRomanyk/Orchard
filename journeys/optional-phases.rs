@@ -1012,6 +1012,7 @@ async fn data_from_before_goes_on_as_it_was() -> Result<()> {
         CREATE VIEW steps_off AS SELECT DISTINCT 1 AS space, 1 AS task, 1 AS phase;
         DROP VIEW phase_facts; {facts};
         DROP VIEW task_results; CREATE VIEW task_results AS SELECT 1 AS old;
+        DROP VIEW check_states; CREATE VIEW check_states AS SELECT 1 AS old;
         PRAGMA user_version = {};",
         orchard_store::VERSION - 1
     );
