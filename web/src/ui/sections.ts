@@ -27,20 +27,31 @@ const isSeen = (el: Element) => {
 export function followSections(): void {
   let pressed: { heading: HTMLElement; x: number; y: number } | undefined;
   let ends: ReturnType<typeof setTimeout>;
-  addEventListener("pointerdown", ({ target, clientX: x, clientY: y }) => {
+  /** Whose press that was, and whether it is still down. Another finger can go up, click or slide away meanwhile. */
+  let [by, isDown] = [0, false];
+  addEventListener("pointerdown", ({ target, pointerId, clientX: x, clientY: y }) => {
+    [by, isDown] = [pointerId, true];
     const heading = target instanceof Element ? target.closest<HTMLElement>(TAKES) : null;
     pressed = heading?.matches(HEADING) ? { heading, x, y } : undefined;
     clearTimeout(ends);
     holds(pressed !== undefined);
   }, true);
-  addEventListener("pointerup", () => {
-    clearTimeout(ends);
+  addEventListener("pointerup", ({ pointerId }) => {
+    if (pointerId !== by) return;
+    isDown = false;
     ends = setTimeout(holds, COMES, false);
   }, true);
-  addEventListener("pointercancel", () => holds(false), true);
+  addEventListener("pointercancel", ({ pointerId }) => {
+    if (pointerId !== by) return;
+    pressed = undefined;
+    holds(isDown = false);
+  }, true);
   // It was let go outside of the window.
-  addEventListener("pointermove", ({ buttons }) => { if (!buttons) holds(false); }, true);
-  addEventListener("click", ({ target, clientX: x, clientY: y }) => {
+  addEventListener("pointermove", ({ buttons, pointerId }) => { if (!buttons && pointerId === by) holds(isDown = false); }, true);
+  addEventListener("click", ({ target, pointerId, clientX: x, clientY: y }) => {
+    // iOS does not always say that a finger went up. Then its click names it.
+    if (isDown && pointerId !== by) return;
+    holds(false);
     const was = pressed;
     pressed = undefined;
     // One that the browser gives to the heading opens the section by itself, wherever the heading is by now.
@@ -48,5 +59,4 @@ export function followSections(): void {
     // Of a mouse the click only names the box around both places.
     if (!at(x, y, TAKES) && isSeen(was.heading)) was.heading.click();
   });
-  addEventListener("click", () => holds(false));
 }

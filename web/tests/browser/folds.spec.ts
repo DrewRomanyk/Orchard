@@ -50,17 +50,44 @@ test("a button that opens a list over the page does not open it once it has move
   await expect(opens).toHaveAttribute("aria-expanded", "false");
 });
 
-test("a second finger that went up does not end the next press on a heading", async ({ page, orchard }) => {
+for (const [what, events] of Object.entries<[kind: string, finger: number][]>({
+  "another finger that goes up, slides away or clicks": [["pointerdown", 1], ["pointerdown", 2], ["pointerup", 1], ["pointercancel", 1], ["pointermove", 1], ["click", 1]],
+  "the press before it": [["pointerdown", 2], ["pointerup", 2], ["pointerdown", 2]],
+})) test(`panels hear nothing of a press on a heading until that ends: ${what} does not end it`, async ({ page, orchard }) => {
   await orchard.open("work");
   const fold = page.getByRole("main").getByRole("button", { name: "1 done" });
   const isHeld = () => page.evaluate(() => document.documentElement.hasAttribute("data-heading-pressed"));
-  await fold.evaluate((el) => {
-    const tells = (kind: string) => el.dispatchEvent(new PointerEvent(kind, { bubbles: true, buttons: kind === "pointerdown" ? 1 : 0 }));
-    ["pointerdown", "pointerup", "pointerup", "pointerdown"].forEach(tells);
-  });
+  const was = await fold.getAttribute("aria-expanded");
+  const left = await fold.evaluate((el, events) => events.map(([kind, pointerId]) => {
+    (kind === "click" ? document.body : el).dispatchEvent(new PointerEvent(kind, { bubbles: true, pointerId, detail: 1, buttons: kind === "pointerdown" ? 1 : 0 }));
+    return document.documentElement.hasAttribute("data-heading-pressed");
+  }), events);
+  expect(left).toEqual(events.map(() => true));
   // The page waits half a second for the click of a press that ended.
   await page.waitForTimeout(700);
   expect(await isHeld()).toBe(true);
-  await fold.dispatchEvent("pointerup");
+  await fold.dispatchEvent("pointerup", { pointerId: 2 });
   await expect.poll(isHeld).toBe(false);
+  await expect(fold).toHaveAttribute("aria-expanded", was!);
+});
+
+test("a press that the browser ended, for example because the owner scrolled, folds nothing later", async ({ page, orchard }) => {
+  await orchard.open("work");
+  const fold = page.getByRole("main").getByRole("button", { name: "1 done" });
+  const was = await fold.getAttribute("aria-expanded");
+  /** Whether a click right where the press was folds it, once it has moved away from there. */
+  const folds = (ends: string) => fold.evaluate((el, ends) => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    const place = { bubbles: true, pointerId: 2, clientX: x + width / 2, clientY: y + height / 2 };
+    el.dispatchEvent(new PointerEvent("pointerdown", { ...place, buttons: 1 }));
+    el.dispatchEvent(new PointerEvent(ends, place));
+    Object.assign(el.style, { position: "relative", top: `-${height + 4}px`, zIndex: "9" });
+    document.body.dispatchEvent(new PointerEvent("click", { ...place, detail: 1 }));
+    el.removeAttribute("style");
+  }, ends);
+  await folds("pointercancel");
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(fold).toHaveAttribute("aria-expanded", was!);
+  await folds("pointerup");
+  await expect(fold).toHaveAttribute("aria-expanded", was === "true" ? "false" : "true");
 });
