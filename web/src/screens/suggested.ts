@@ -1,9 +1,10 @@
 import type { Agent, ProposalLine } from "../api/types.ts";
+import type { Switched } from "../ui/optional.ts";
 
 // What the owner does with single tasks that the Lead suggests, before the one tap on what is left.
 
 /** What the owner chose in a list, until they decide about it. It is kept as the draft `chosenIn`. */
-export interface Chosen { agents?: Record<string, Agent | null>; left?: string[] }
+export interface Chosen { agents?: Record<string, Agent | null>; left?: string[]; switched?: Record<string, Switched> }
 export const chosenIn = (list: number) => `list ${list}`;
 
 /**

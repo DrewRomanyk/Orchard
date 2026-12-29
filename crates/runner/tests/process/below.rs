@@ -1,7 +1,8 @@
+// Guards room, data: a program below another one ends with its run, and an end that nobody saw is not confirmed
 //! What hides from an agent's group. Linux only: there the guard takes in whatever detaches.
 
 use super::{
-    common::{alone::is_alone, more_processes},
+    common::{alone::is_alone, more_processes, written_program::write_program},
     *,
 };
 
@@ -98,9 +99,7 @@ fn a_slow_disk_does_not_hold_up_the_end() {
         shim.display(),
         real.display()
     );
-    fs::write(&program, script).unwrap();
-    let all = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    fs::set_permissions(&program, all).unwrap();
+    write_program(&program, &script);
     let slow_guard = GuardCommand {
         program,
         args: vec![],
@@ -277,8 +276,8 @@ fn a_run_whose_guard_was_killed_is_not_confirmed() {
     }
     let stage = Stage::new();
     let (hidden, open, away) = (nap(7702), nap(7703), nap(7709));
-    // The Host has time to see the first one while the guard lives, and none to see the last. The
-    // guard is the parent of both by then.
+    // The Host has time to see the first one while the guard lives, and none to see the last.
+    // The guard is the parent of both by then.
     let script = format!(
         "(setsid {away} >/dev/null 2>&1 & sleep 1) & sleep 3; {open} & {}; sleep 0.3; kill -9 $PPID; sleep 60",
         hide(&hidden)
