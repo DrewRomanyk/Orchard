@@ -1,7 +1,7 @@
 // Guards tap, rights: what a tap on one change of a task is about, and that no other change is touched
 import type { Page } from "@playwright/test";
 import { several } from "../../mock/changes.ts";
-import { audit, dock, expect, startLater, test, type Orchard } from "./orchard.ts";
+import { audit, dock, expect, more, startLater, test, type Orchard } from "./orchard.ts";
 
 const lines = (page: Page) => page.getByRole("list", { name: "Changes of this task" });
 const line = (page: Page, title: string) => lines(page).getByRole("listitem").filter({ has: page.getByText(title, { exact: true }) });
@@ -102,7 +102,13 @@ test("the owner says of one change that it is merged, and of the flag only once 
   Object.assign(plan, { words: [], flag: "late-saves" });
   delete data!.pullRequest;
   await orchard.open("tasks/t-late?change=t-late-1");
-  const merged = page.getByRole("region", { name: "Is it merged and on?" });
+  // It is in the menu of the task, and says which change it is about.
+  const opens = async () => {
+    const panel = await more(page, "Say whether it is merged…");
+    await expect(panel).toContainText(`This is about “${data!.title}”.`);
+    return panel.getByRole("region", { name: "Is it merged and on?" });
+  };
+  let merged = await opens();
   await expect(merged).toContainText("That is about all of its changes, so you can say more about it once each of them is merged.");
   await merged.getByText("Say it by hand").click();
   await expect(merged.getByRole("radio")).toHaveCount(2);
@@ -123,6 +129,7 @@ test("the owner says of one change that it is merged, and of the flag only once 
   plan.words.push({ number: 90, by: "repository", point: "merged", reached: true, resultId: resultOf(onPage!), at: "2026-12-21T09:00:00Z", readAt: "2026-12-21T09:00:00Z", fresh: true, proof: "" });
   orchard.mock.changed([task.id], [task.projectId]);
   await expect(page.locator("#main")).toContainText("2 of 2 merged");
+  merged = await opens();
   await expect(merged).not.toContainText("once each of them is merged");
   await merged.getByText("Say it by hand").click();
   await merged.getByRole("radio", { name: "It is on for everyone", exact: true }).click();
