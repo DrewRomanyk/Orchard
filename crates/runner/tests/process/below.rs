@@ -164,11 +164,22 @@ fn a_program_that_is_faster_than_any_look_ends_too() {
         // The shell starts nothing after it, because no place may be left. It gets little of what the other tests need.
         let _alone = counted();
         let _crowd = Crowd::of(400);
-        // The guard wants 300 to start. Other agents of this account need the rest.
-        let guard = limited_guard(&more_processes(400));
-        let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
-        let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
-        until(&events, "ready");
+        let run = (0..20).find_map(|_| {
+            // The guard wants 300 to start. Other agents of this account need the rest.
+            let guard = limited_guard(&more_processes(400));
+            let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
+            let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+            let Err(ended) = reaches(&events, "ready") else {
+                return Some((run, events));
+            };
+            // Other tests start programs all the time. If more than 100 came after the count, the guard starts nothing,
+            // and this counts again.
+            let ending = format!("{:?}", ended.ending);
+            assert!(ending.contains("too few processes are left"), "{ending}");
+            assert!(!at.exists(), "It started all the same");
+            None
+        });
+        let (run, _events) = run.expect("There was never a moment with enough places");
         let count = || fs::read_to_string(&at).unwrap().parse().unwrap_or(0);
         wait_for("it starts", || at.exists());
         let first: u64 = count();

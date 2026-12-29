@@ -6,8 +6,6 @@ import * as paths from "../api/paths.ts";
 import type { ActsThen as WillAct, Artifact, ArtifactAction, ArtifactEntry, ArtifactField, ArtifactLink, ArtifactNews, ArtifactSummary, ChangeLink, ChoosePerson, ConfirmPlace, HandleNews, How, Kind, Kinds, KindAction, LookAgain, Phase, SeeNews, Task, TaskArtifact, Tone, Unlink } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
-import { DialogFooter, DialogHeader } from "../components/dialog.tsx";
-import { Question as OnButton, QuestionText, QuestionTitle } from "../components/question.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { Again, Build, Chart, Deployed, MoreHorizontal, Outside, Page, PullRequest, Switch, Talk, Thing, Ticket } from "../components/icons.tsx";
 import { PanelTitle, useInPlace } from "../frame/SidePanel.tsx";
@@ -30,6 +28,7 @@ import { inPull } from "./Drop.tsx";
 import { Note, takesNotes } from "./Note.tsx";
 import { addWords } from "./ToLead.tsx";
 import { ContainsIt } from "./Contains.tsx";
+import { OpenLink } from "./OpenLink.tsx";
 import { Panel, type Asks } from "./Panel.tsx";
 import { activeBot, mergeHelps, nextIsWrong, parsePrData, prNextStep, prState, prWrong, flagSummary, saidOfFlag } from "./pullRequestView.ts";
 import { ChecksList, PrBadge, ReviewersList } from "./PullState.tsx";
@@ -466,20 +465,6 @@ function Fields({ of }: { of: ArtifactField[] }) {
 function KindRests({ kind, name, id }: { kind: Kind | undefined; name: string; id: string }) {
   return (
     <p className="note"><b>{kind ? <>The files of “<Inert text={name} />” wait for your yes.</> : <>The artifact type “<Inert text={name} />” is not there any more.</>}</b> Nothing here gets newer until then. {kind && <a href={href(["kinds", id])}>Look at its files</a>}</p>
-  );
-}
-
-/** Every address outside is a stranger's. The owner reads the whole of it and opens it themselves. */
-function OpenLink({ url, close }: { url: string | undefined; close: () => void }) {
-  return (
-    <OnButton open={url !== undefined} close={close} className="w-112">
-      <DialogHeader>
-        <QuestionTitle>Open this outside of Orchard?</QuestionTitle>
-        <QuestionText render={<p />}>It opens in a new tab.</QuestionText>
-      </DialogHeader>
-      <p className="rounded-md bg-muted px-3 py-2.5 font-mono text-sm wrap-anywhere"><Inert text={url ?? ""} /></p>
-      {url !== undefined && /^https?:\/\//.test(url) && <DialogFooter><a href={url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants(), "no-underline")} onClick={() => setTimeout(close)}>Open</a></DialogFooter>}
-    </OnButton>
   );
 }
 
