@@ -29,7 +29,7 @@ const SCRIPTS = /^\.github\/|^scripts\/(strict\.test\.mjs$|(?!(callers|first-wro
 const DECIDES = [
   ["data", /^crates\/store\/src\/(schema|host)\.sql$/, store("archives|copy|drops|lib|rebuild"), host("data|orchard/(before_upgrade|go_back|unsaved)")],
   ["rights", core("accept|artifact|comment|delivery|document|effective|initiative|limit|loose_words|may_create|needs_person|own_work|phase|question|request|review|rollout|stack|touched"),
-    store(["action_rules|archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|briefs|checks|commands|contained|drafts|events|home|host|identities|initiatives|kinds|lead_accepts|lead_marks|left_out|limits|needs_person|optional|overrides|own_words",
+    store(["action_rules|archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|briefs|checks|commands|contained|draft_rights|drafted|drafts|events|home|host|identities|initiatives|kinds|lead_accepts|lead_marks|left_out|limits|needs_person|optional|overrides|own_words",
       "projects|proposals|read|readers|requests|requests_outside|results|reviews|rollouts|sendings|sessions|talk|tasks|threads|who_accepts|wishes|words"].join("|")),
     host("bridge|crowd|door|evidence_file|feed|files|guard|lib|link|main|own_parts|owner|panel|proof|reader|room_tools|run_file|schema|secret|server|tools|turns"),
     host(`orchard/(${["accepts|acting|agents_outside|artifacts|brief|bundles|downloads|drafts|evidence|fits|follow|found|incoming|kinds|kinds_copied|kinds_different|limits|lists|may_create|merges|mod|moments|named_entries|needs_person|newer|optional",

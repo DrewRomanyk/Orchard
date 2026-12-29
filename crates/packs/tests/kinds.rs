@@ -108,19 +108,39 @@ fn a_kind_that_the_contract_refuses_does_not_load() {
     assert!(tried > 10);
 }
 
-/// Without that it would be refused for its draft, whatever that says.
 #[test]
-fn a_kind_can_say_what_a_draft_is_and_which_action_ends_it() {
+fn a_kind_with_drafts_says_what_one_is_what_was_one_and_which_action_ends_it() {
     let folder = example();
     change(&folder, "kind.json", |kind| {
-        let field = json!({"name": "draft", "title": "Draft", "type": "yes_no"});
-        kind["fields"].as_array_mut().unwrap().push(field);
-        kind["draft"] = json!({"field": "draft", "ends": "set_percent"});
+        let fields = kind["fields"].as_array_mut().unwrap();
+        for (name, of) in [("draft", "yes_no"), ("ever", "yes_no"), ("again", "number")] {
+            fields.push(json!({"name": name, "title": name, "type": of}));
+        }
+        kind["draft"] = json!({"field": "draft", "ever": "ever", "again": "again",
+            "ends": "set_percent"});
         kind["actions"][0]["sets"] = json!(["percent", "draft"]);
     });
     let draft = Kind::load(folder.path()).unwrap().draft.unwrap();
-    assert_eq!((&*draft.field, &*draft.ends), ("draft", "set_percent"));
-    // A schedule moves a share by itself, and only the owner ends a draft.
+    let names = [&draft.field, &draft.ever, &draft.again, &draft.ends];
+    assert_eq!(names, ["draft", "ever", "again", "set_percent"]);
+    // What was a draft and how often are no less than what is one now.
+    for (name, wrong) in [
+        ("ever", json!(null)),
+        ("ever", json!("again")),
+        ("ever", json!("draft")),
+        ("again", json!(null)),
+        ("again", json!("ever")),
+        ("again", json!("gone")),
+    ] {
+        let good = fs::read_to_string(folder.path().join("kind.json")).unwrap();
+        change(&folder, "kind.json", |kind| match wrong.is_null() {
+            true => drop(kind["draft"].as_object_mut().unwrap().remove(name)),
+            false => kind["draft"][name] = wrong.clone(),
+        });
+        assert!(Kind::load(folder.path()).is_err(), "{name}: {wrong}");
+        fs::write(folder.path().join("kind.json"), good).unwrap();
+    }
+    // Neither the action that ends a draft nor any other one may be moved by a schedule.
     change(&folder, "kind.json", |kind| {
         kind["share"] = json!({"field": "percent",
             "set": {"action": "set_percent", "input": "percent"},
@@ -128,7 +148,7 @@ fn a_kind_can_say_what_a_draft_is_and_which_action_ends_it() {
                 "input": {"percent": 0}}});
     });
     let why = Kind::load(folder.path()).unwrap_err().to_string();
-    assert!(why.contains("ends a draft"), "{why}");
+    assert!(why.contains("both draft and share"), "{why}");
     let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
     let draft = |kind| Kind::load(&own.join(kind)).unwrap().draft;
     assert_eq!(draft("pull-request").unwrap().ends, "make_ready");

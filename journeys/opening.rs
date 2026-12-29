@@ -36,7 +36,7 @@ const look = ({ id, follow = [] }) => {
   const one = all().find(({ number }) => id === `node-${number}`);
   if (!one) return { id, gone: "It is not there." };
   const parts = is("job") ? follow.map(({ name, version }) => ({ name, version, run: "1", state: "passed" })) : [];
-  return { id, reading: { parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { state: one.state, draft: one.draft }, entries: [], data: {} } };
+  return { id, reading: { parts, title: one.title, place, link: link(one), version: one.head.sha, fields: { state: one.state, draft: one.draft, was_draft: one.was_draft ?? one.draft, drafts_again: one.drafts_again ?? 0 }, entries: [], data: {} } };
 };
 switch (asked.question) {
   case "find": {
@@ -58,7 +58,7 @@ switch (asked.question) {
     const { commit: { id, base }, input: { title, text, draft }, place: at } = asked;
     if (is("refuses")) { say({ refused: "This sign-in may open nothing here." }); break; }
     const repo = { full_name: "tide/timer" };
-    const one = { number: 7, title, body: text, user: { login: is("theirs") ? "sam" : "kim" }, draft: draft && !is("no-draft"), state: "open", merged_at: null, head: { sha: is("other") || is("more") ? "1".repeat(40) : id, repo }, base: { ref: base, repo } };
+    const one = { number: 7, title, body: text, user: { login: is("theirs") ? "sam" : "kim" }, draft: draft && !is("no-draft"), was_draft: draft && !is("no-draft"), state: "open", merged_at: null, head: { sha: is("other") || is("more") ? "1".repeat(40) : id, repo }, base: { ref: base, repo } };
     if (is("more")) writeFileSync(here("commits"), JSON.stringify([{ sha: id }, { sha: one.head.sha }]));
     if (!is("claims")) { writeFileSync(here(is("late") ? "late" : "all"), JSON.stringify([one])); appendFileSync(here("opened"), "7\n"); }
     if (is("dies")) process.kill(process.pid, "SIGKILL");
@@ -91,8 +91,10 @@ impl Desk {
                 "starts": ["https://github.com/"]}],
             "fields": [
                 {"name": "state", "title": "State", "type": "choice", "values": ["open", "closed"]},
-                {"name": "draft", "title": "Draft", "type": "yes_no"}],
-            "draft": {"field": "draft", "ends": "ready"},
+                {"name": "draft", "title": "Draft", "type": "yes_no"},
+                {"name": "was_draft", "title": "Ever a draft", "type": "yes_no"},
+                {"name": "drafts_again", "title": "Times a draft again", "type": "number"}],
+            "draft": {"field": "draft", "ever": "was_draft", "again": "drafts_again", "ends": "ready"},
             "place": {"title": "Repository", "example": "github.com/cafe/shop"},
             "settings": [{"name": "team", "title": "Team", "type": "text", "value": "nobody"}],
             "events": [{"name": "changed", "says": "It has other commits", "suggests": "batch",

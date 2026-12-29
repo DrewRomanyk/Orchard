@@ -558,7 +558,8 @@ SELECT e.space, e.seq FROM events e WHERE trim(e.author, ' ' || char(9, 10, 13))
 -- `parts` is there if that reading said something about named parts, and `contains` if its kind can say
 -- whether it has the change of a task in it, with an answer for each that was asked. `was_draft` is 1 as
 -- soon as Orchard knows that it is or was a draft, and never 0 again: `draft_yeses` says when rules act
--- there. All times are Unix milliseconds.
+-- there. `drafted_again` is the highest number that its kind ever said for how often it was made a draft
+-- again. All times are Unix milliseconds.
 CREATE TABLE IF NOT EXISTS artifacts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -592,6 +593,7 @@ CREATE TABLE IF NOT EXISTS artifacts (
     parts TEXT CHECK (json_valid(parts)),
     contains TEXT CHECK (json_valid(contains)),
     was_draft INTEGER NOT NULL DEFAULT 0 CHECK (was_draft IN (0, 1)),
+    drafted_again INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (space, id),
     UNIQUE (space, kind, theirs),
     CHECK ((why IS NULL) = (why_since IS NULL)),
@@ -853,8 +855,8 @@ WHEN new.state IN ('did', 'asked') AND old.state NOT IN ('did', 'asked') BEGIN
         WHERE space = new.space AND id = new.artifact) WHERE space = new.space AND id = new.id;
 END;
 
--- The yes to what is there after something was a draft, for exactly `version`. `by` is what gave it, and
--- only 'owner' counts now. `names` has what the owner read that rules do there from then on, and `action`
+-- The yes to what is there after something was a draft, for exactly `version`, and only until it was made
+-- a draft more often than `again`. `by` is what gave it, and only 'owner' counts now. `names` has what the owner read that rules do there from then on, and `action`
 -- is there if the tap that ended the draft was the yes. `ended` says why one counts no longer, and nothing
 -- brings it back.
 CREATE TABLE IF NOT EXISTS draft_yeses (
@@ -862,6 +864,7 @@ CREATE TABLE IF NOT EXISTS draft_yeses (
     space TEXT NOT NULL,
     artifact TEXT NOT NULL,
     version TEXT NOT NULL,
+    again INTEGER NOT NULL,
     by TEXT NOT NULL,
     who TEXT NOT NULL,
     names TEXT NOT NULL CHECK (json_valid(names)),

@@ -1,3 +1,4 @@
+// Guards leaves, rights, tap, data: a draft opens only by the yes to its design, says who can read it, and opens once
 //! With the approval of a design the owner lets Orchard open the work as a draft. It opens once, as soon as
 //! the work is handed in, and repairs go onto it. Nothing else follows from that yes, and whatever ends it
 //! or speaks against it leaves the rest to their own tap. A folder stands in for GitHub.
@@ -279,7 +280,7 @@ fn a_choice_that_acts_by_itself_waits_until_the_owner_says_yes_after_the_draft()
     assert!(rests().contains("draft"));
     let path = format!("/api/artifacts/{id}/after-draft");
     let yes = |more: Value| {
-        let mut body = json!({ "version": shown()["version"], "byItself": names });
+        let mut body = json!({ "version": shown()["version"], "again": 0, "byItself": names });
         body.as_object_mut()
             .unwrap()
             .extend(more.as_object().unwrap().clone());
@@ -294,6 +295,7 @@ fn a_choice_that_acts_by_itself_waits_until_the_owner_says_yes_after_the_draft()
     assert_eq!(shown()["afterDraft"]["still"], false);
     for (wrong, why) in [
         (json!({ "version": "older" }), "another commit"),
+        (json!({ "again": 1 }), "it was a draft more often"),
         (json!({ "byItself": [] }), "nobody read what acts then"),
     ] {
         assert_eq!(orchard.refused(&path, &yes(wrong)).0, 409, "{why}");

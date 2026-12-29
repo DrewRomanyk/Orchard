@@ -2195,7 +2195,9 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let draft = [
         (
             r#""fields": ["#,
-            r#"{ "name": "draft", "title": "Draft", "type": "yes_no" },"#,
+            r#"{ "name": "draft", "title": "Draft", "type": "yes_no" },
+              { "name": "ever", "title": "Ever a draft", "type": "yes_no" },
+              { "name": "again", "title": "Times a draft again", "type": "number" },"#,
         ),
         (
             r#""actions": ["#,
@@ -2205,7 +2207,7 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
         ),
         (
             r#""format": 1,"#,
-            r#""draft": { "field": "draft", "ends": "ready" },"#,
+            r#""draft": { "field": "draft", "ever": "ever", "again": "again", "ends": "ready" },"#,
         ),
     ];
     for (begins, more) in draft {
@@ -2214,7 +2216,8 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
         });
     }
     outside.rewrite("main.mjs", |text| {
-        text.replace("fields: { ", "fields: { draft: own.draft ?? false, ")
+        let more = "fields: { draft: own.draft ?? false, ever: own.draft !== undefined, again: 0, ";
+        text.replace("fields: { ", more)
     });
     outside.switch("other", 1, "Kim");
     let propose = |percent: u32| {
@@ -2292,7 +2295,7 @@ fn tap_things_outside(left: &mut Vec<taps::Tap>) {
     let names = &ready["afterDraft"]["byItself"];
     assert_eq!(names[0]["action"], "set_percent", "{ready:#}");
     let path = switch::at(&other, "/after-draft");
-    let yes = json!({"version": ready["version"], "byItself": names});
+    let yes = json!({"version": ready["version"], "again": ready["afterDraft"]["again"], "byItself": names});
     let ready = taps.tap("POST /api/artifacts/:id/after-draft", &path, &yes);
     assert_eq!(ready["afterDraft"], Value::Null, "{ready:#}");
     let path = switch::at(&other, "/seen");
