@@ -105,7 +105,7 @@ function ClearIt({ all, failed, done }: { all: Clearable[] | undefined; failed: 
       <DialogHeader>
         <QuestionTitle>Clear {all?.length ? upTo(all) : "up"}?</QuestionTitle>
         <QuestionText>{all?.length ? "Only this goes, because it can be made again. What is in use stays."
-          : all ? "What was here is gone already."
+          : all ? "Nothing of it can be cleared now."
           : failed ? "Orchard could not look again at what can be cleared. It tries once more when you come back in a few minutes."
           : "Orchard is looking again at what can be cleared."}</QuestionText>
       </DialogHeader>

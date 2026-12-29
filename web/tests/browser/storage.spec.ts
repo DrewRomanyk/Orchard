@@ -91,7 +91,7 @@ test("a refusal stands beside the button, and nothing says that it was cleared",
   await expect(clear(page).getByRole("status")).toContainText("Cleared up to 3.1 GB");
 });
 
-test("an open question never says that something goes that is gone, or that Orchard looks when it does not", async ({ page, orchard }) => {
+test("an open question says nothing of a list that changed under it, and not that Orchard looks when it does not", async ({ page, orchard }) => {
   await open(orchard);
   await clear(page).getByRole("button").click();
   await expect(question(page).getByRole("listitem")).toHaveCount(3);
@@ -101,7 +101,7 @@ test("an open question never says that something goes that is gone, or that Orch
   await expect(question(page)).toContainText("Orchard could not look again at what can be cleared.");
   Object.assign(orchard.mock.storage, { measured: true, couldNotMeasure: false, clearable: [] });
   orchard.mock.changed();
-  await expect(question(page)).toContainText("What was here is gone already.");
+  await expect(question(page)).toContainText("Nothing of it can be cleared now.");
   await expect(question(page).getByRole("heading")).toHaveText("Clear up?");
   await expect(question(page)).not.toContainText("Only this goes");
   await expect(question(page).getByRole("button", { name: "Clear", exact: true })).toHaveAttribute("aria-disabled", "true");
