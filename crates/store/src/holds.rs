@@ -379,7 +379,7 @@ async fn in_orchard(
                 AND NOT EXISTS (SELECT 1 FROM unclear),
             EXISTS (SELECT 1 FROM words WHERE word='findings' AND NOT by_owner OR decision='sent_back'),
             EXISTS (SELECT 1 FROM words WHERE by_owner),
-            EXISTS (SELECT 1 FROM asked UNION ALL SELECT 1 FROM unclear),
+            EXISTS (SELECT 1 FROM asked),
             EXISTS (SELECT 1 FROM asked WHERE NOT is_clear UNION ALL SELECT 1 FROM unclear)"),
     )
     .bind(space)

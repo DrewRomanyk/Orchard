@@ -919,7 +919,6 @@ async fn every_review_that_the_workflow_asks_for_has_to_end_with_clear() -> Resu
 #[tokio::test]
 async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<()> {
     let mut change = Change::open().await?;
-    change.kind = silent();
     change.sent("one").await?;
     change.desk.another_change(&change.task).await?;
     for position in 3..6 {
@@ -941,6 +940,12 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
             INSERT INTO sendings SELECT * FROM second; DROP TABLE second;",
         )
         .await?;
+    // Nobody can tell yet which of the two this pull request is of, whatever its source says.
+    change
+        .rests_as(Merging::Unreviewed, "of one of two, green there")
+        .await?;
+    change.kind = silent();
+    change.rests_as(Merging::Unchecked, "of one of two").await?;
     let of_other = "(SELECT id FROM phases WHERE line LIKE '%-2')";
     let says = async |word: &str, of: &str| {
         // A reviewer said it, and the Lead accepted that.
@@ -952,8 +957,6 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
         );
         change.sql(&sql).await
     };
-    // Nobody can tell yet which of the two this pull request is of.
-    change.rests_as(Merging::Unchecked, "of one of two").await?;
     says("'findings'", &format!("IN {of_other}")).await?;
     change.rests_as(Merging::Opposed, "one has a no").await?;
     let link = async |id: &str, artifact: &str| {
