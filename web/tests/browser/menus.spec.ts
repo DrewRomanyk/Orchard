@@ -104,6 +104,45 @@ test("a key that is held down, and the second tap of a double tap, choose nothin
   expect(orchard.sent()).toEqual([]);
 });
 
+test("an arrow key from before the list came marks its first row, and Enter takes that only once one could read it", async ({ page, orchard }) => {
+  await orchard.open("tasks/t-logs");
+  let come = () => {};
+  const held = new Promise<void>((done) => (come = done));
+  const { mock } = orchard;
+  const { handle } = mock;
+  mock.handle = async (req, res) => {
+    if (req.url === "/api/tasks/t-logs/waits") await held;
+    return handle.call(mock, req, res);
+  };
+  const menu = await choices(page, WAIT);
+  await expect(menu).toContainText("Loading the other tasks…");
+  await menu.getByRole("combobox").focus();
+  await page.keyboard.press("ArrowDown");
+  // In the very moment in which a row is marked, however fast the computer is.
+  const pressed = await menu.evaluateHandle((box) => ({
+    enter: new Promise<string>((done) => {
+      const look = new MutationObserver(() => {
+        const marked = box.querySelector("[data-highlighted]");
+        if (!marked) return;
+        look.disconnect();
+        box.querySelector("[role=combobox]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+        done(marked.textContent!);
+      });
+      look.observe(box, { subtree: true, childList: true, attributes: true });
+    }),
+  }));
+  come();
+  expect(await pressed.evaluate(({ enter }) => enter)).toContain(await menu.getByRole("option").first().innerText());
+  await expect(menu).toContainText("The list had just moved, so nothing was sent.");
+  await expect(menu.locator("[data-highlighted]")).toHaveCount(1);
+  expect(orchard.sent()).toEqual([]);
+  // It is no tap that has to wait for the page, so the time itself has to pass.
+  await page.waitForTimeout(600);
+  await page.keyboard.press("Enter");
+  await expect(menu).toHaveCount(0);
+  expect(orchard.sent()).toHaveLength(1);
+});
+
 test("what would close a circle says why it cannot be chosen", async ({ page, orchard }) => {
   const { mock } = orchard;
   mock.task("t-late").plan.waits = [{ on: "t-logs", step: "phase", phase: "Build", until: "merged", why: "", byOwner: true, reads: "not_yet", notInBase: false }];
