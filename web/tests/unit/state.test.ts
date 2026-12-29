@@ -113,7 +113,7 @@ test("each dot of a task has a shape of its own, so its color is never the only 
 });
 
 test("threads group into your turn, working, waiting, snoozed and settled, and what needs the owner is never folded", () => {
-  type Shape = Pick<Thread, "id" | "place" | "status" | "waits" | "isEnding" | "unread" | "back"> & { run?: Pick<Thread["run"], "closing"> };
+  type Shape = Pick<Thread, "id" | "place" | "status" | "waits" | "isEnding" | "unread" | "back"> & { run?: Pick<Thread["run"], "closing" | "ending"> };
   const thread = (more: Partial<Shape> = {}): Shape => ({
     id: "h", place: "yours", status: "idle", isEnding: false, unread: false, ...more,
   });
@@ -121,15 +121,21 @@ test("threads group into your turn, working, waiting, snoozed and settled, and w
   assert.equal(threadGroup(thread({ place: "working", status: "working" })), "working");
   assert.equal(threadGroup(thread({ status: "working" })), "working");
   assert.equal(threadGroup(thread({ isEnding: true })), "waiting", "cleaning up after a run waits for Orchard, not the owner");
-  assert.equal(threadGroup(thread({ run: { closing: true } })), "waiting");
+  assert.equal(threadGroup(thread({ isEnding: true, run: { ending: "finished" } })), "waiting");
+  assert.equal(threadGroup(thread({ isEnding: true, run: { ending: "stopped" } })), "waiting");
+  assert.equal(threadGroup(thread({ run: { closing: true, ending: "stopped" } })), "waiting");
   assert.equal(threadGroup(thread({ place: "waiting" as Thread["place"] })), "waiting");
+  for (const ending of ["failed", "lost", "asked"] as const) {
+    assert.equal(threadGroup(thread({ isEnding: true, run: { ending } })), "yours", `a ${ending} run stays in sight while cleaning up`);
+    assert.equal(threadGroup(thread({ run: { closing: true, ending } })), "yours", `a closing ${ending} run stays in sight`);
+  }
   assert.equal(threadGroup(thread({ isEnding: true, unread: true })), "yours", "an unread answer stays in sight");
   assert.equal(threadGroup(thread({ isEnding: true, back: "2026-12-28T10:00:00Z" })), "yours", "a thread back from snooze stays in sight");
   assert.equal(threadGroup(thread({ place: "snoozed" })), "snoozed");
   assert.equal(threadGroup(thread({ place: "settled" })), "settled");
   for (const folded of [
     thread({ place: "working", status: "working" }),
-    thread({ isEnding: true }),
+    thread({ isEnding: true, run: { ending: "stopped" } }),
     thread({ place: "waiting" as Thread["place"] }),
     thread({ place: "snoozed" }),
     thread({ place: "settled" }),
@@ -143,7 +149,12 @@ test("thread state words use the agreed vocabulary", () => {
   const base = { place: "yours" as const, status: "idle" as const, isEnding: false, unread: false };
   assert.equal(threadWord({ ...base, waits: "2026-12-28T10:00:00Z" }), "Your message waits");
   assert.equal(threadWord({ ...base, place: "working", status: "working" }), "Working");
-  assert.equal(threadWord({ ...base, isEnding: true }), "Waiting");
+  assert.equal(threadWord({ ...base, isEnding: true, run: { ending: "finished" } }), "Waiting");
+  assert.equal(threadWord({ ...base, isEnding: true, run: { ending: "stopped" } }), "Waiting");
+  for (const ending of ["failed", "lost", "asked"] as const) {
+    assert.equal(threadWord({ ...base, isEnding: true, run: { ending } }), undefined, `a ${ending} run does not read as Waiting`);
+    assert.equal(threadWord({ ...base, run: { closing: true, ending } }), undefined, `a closing ${ending} run does not read as Waiting`);
+  }
   assert.equal(threadWord({ ...base, unread: true }), "New answer");
   assert.equal(threadWord({ ...base, back: "2026-12-28T10:00:00Z" }), "Back from a snooze");
   assert.equal(threadWord(base), undefined);

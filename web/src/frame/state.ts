@@ -1,5 +1,5 @@
 import type { Inbox, InboxItem, InitiativeSummary, Project, TaskSummary, Thread } from "../api/types.ts";
-import { list, phaseWord, stateWord, withoutOf } from "../ui/words.ts";
+import { endingMayWait, list, phaseWord, stateWord, withoutOf } from "../ui/words.ts";
 
 /** What the owner sees of a task at a glance. Those in `NEEDS` need them. */
 export type State = Exclude<InboxItem["kind"], "lead_answered"> | "on_its_way" | "dropped";
@@ -59,13 +59,14 @@ export const leadIs = ({ inbox, projects }: { inbox?: Pick<Inbox, "leads" | "pro
 export type ThreadGroup = Thread["place"] | "waiting";
 
 export function threadGroup(
-  thread: Pick<Thread, "id" | "place" | "status" | "waits" | "isEnding" | "unread" | "back"> & { run?: Pick<Thread["run"], "closing"> },
+  thread: Pick<Thread, "id" | "place" | "status" | "waits" | "isEnding" | "unread" | "back"> & { run?: Pick<Thread["run"], "closing" | "ending"> },
   needs?: readonly string[],
 ): ThreadGroup {
   if (thread.waits !== undefined || needs?.includes(thread.id)) return "yours";
   if (thread.place === "working" || thread.status === "working") return "working";
   if (thread.place === "snoozed" || thread.place === "settled") return thread.place;
-  if ((thread.place as string) === "waiting" || ((thread.isEnding || thread.run?.closing === true) && !thread.unread && thread.back === undefined)) return "waiting";
+  if ((thread.place as string) === "waiting"
+    || ((thread.isEnding || thread.run?.closing === true) && endingMayWait(thread.run?.ending) && !thread.unread && thread.back === undefined)) return "waiting";
   return "yours";
 }
 

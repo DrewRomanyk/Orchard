@@ -26,6 +26,12 @@ test("the sidebar groups threads into Working, Waiting, Snoozed and Settled, fol
   const waiting = threads.start({ text: "Waiting on cleanup", accountId: "acc-codex" });
   threads.ends(waiting, "stopped", "Stopped.");
   waiting.isEnding = true;
+  const failedEnding = threads.start({ text: "Failed while cleaning up", accountId: "acc-codex" });
+  threads.ends(failedEnding, "failed", "Tool exited with an error.");
+  failedEnding.isEnding = true;
+  const lostEnding = threads.start({ text: "Lost while cleaning up", accountId: "acc-codex" });
+  threads.ends(lostEnding, "lost", "Orchard ended while it ran.");
+  lostEnding.isEnding = true;
   const needsOwner = threads.start({ text: "Needs a tap now", accountId: "acc-codex" });
   threads.ends(needsOwner, "lost", "Orchard ended while it ran.");
   threads.put(orchard.mock.thread("h1"), { newest: 2, away: true });
@@ -35,9 +41,13 @@ test("the sidebar groups threads into Working, Waiting, Snoozed and Settled, fol
   const nav = await sidebar(page);
   const turn = nav.getByRole("list", { name: "Your turn" });
 
-  // What needs the owner stays visible above the folded groups.
+  // What needs the owner, including a failed or lost run still cleaning up, stays visible above the folded groups.
   await expect(turn.locator(`[data-thread="${needsOwner.id}"]`)).toBeVisible();
   await expect(turn.locator(`[data-thread="${needsOwner.id}"]`)).toHaveAccessibleName(/^Needs a tap now ?, your message waits$/);
+  await expect(turn.locator(`[data-thread="${failedEnding.id}"]`)).toBeVisible();
+  await expect(turn.locator(`[data-thread="${failedEnding.id}"]`)).toHaveAccessibleName("Failed while cleaning up");
+  await expect(turn.locator(`[data-thread="${lostEnding.id}"]`)).toBeVisible();
+  await expect(turn.locator(`[data-thread="${lostEnding.id}"]`)).toHaveAccessibleName("Lost while cleaning up");
 
   // All four groups stand in the agreed order, folded by default, with their count.
   const folds = nav.locator('button[data-fold^="threads "]');

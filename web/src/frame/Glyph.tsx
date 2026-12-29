@@ -40,7 +40,7 @@ export const Sign = ({ state, children }: { state: State | "complete"; children:
 );
 
 /** What waits, what works, and a dot for a new answer or what is back from a snooze. The names of the others stay in line. */
-export function ThreadGlyph({ thread, needs }: { thread: Pick<Thread, "id" | "place" | "status" | "waits" | "isEnding" | "unread" | "back"> & { run?: Pick<Thread["run"], "closing"> }; needs?: readonly string[] | undefined }) {
+export function ThreadGlyph({ thread, needs }: { thread: Pick<Thread, "id" | "place" | "status" | "waits" | "isEnding" | "unread" | "back"> & { run?: Pick<Thread["run"], "closing" | "ending"> }; needs?: readonly string[] | undefined }) {
   const group = threadGroup(thread, needs);
   if (thread.waits !== undefined || needs?.includes(thread.id)) return <Glyph state="start" />;
   if (group === "working") return <Glyph state="working" />;
