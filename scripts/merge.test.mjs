@@ -839,6 +839,7 @@ test("one break counts once, and it is over once the test passed on the same com
   course(undefined, [[a, true, ["FAIL  Rust: the tests"]], [b, true, RED]]);
   for (const last of [RED, ["FAIL  Rust: the tests"]]) course(NAMELESS, [[a, true, ["FAIL  Rust: the tests"]], [b, true, ["FAIL  Format", ...GOOD]], [c, true, last]]);
   course(undefined, [[a, true, ["FAIL  Rust: the tests"]], [b, true, ["FAIL  Format"]], [c, true, ["FAIL  Rust: the tests"]]]);
+  course(undefined, [[a, true, ["FAIL  Rust: the tests"]], [b, true, ["FAIL  Format", "passed  Web  x"]], [c, true, RED]]);
   course(undefined, [[a, true, ["FAIL  Rust: build the tests"]], [b, false, GOOD], [c, true, RED]]);
   course(undefined, [[a, true, [page("quiet")]], [b, false, GOOD], [c, true, [page("quiet")]]]);
   // On the other screen the same test failed by chance.
