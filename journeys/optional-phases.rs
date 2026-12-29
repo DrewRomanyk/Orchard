@@ -805,7 +805,7 @@ async fn a_failed_check_goes_back_to_the_last_step_that_is_on_and_changes_files(
         commit: "built",
         name: "tests",
     };
-    let attempt = desk.store.start_check(on).await?.unwrap();
+    let attempt = desk.store.start_check(on, &build).await?.unwrap();
     (desk.store.end_check(on, attempt, CheckState::Fail, "no")).await?;
     let view = desk.store.task("home", &task).await?.unwrap();
     let next = &view.summary.phases[0].tries.next;

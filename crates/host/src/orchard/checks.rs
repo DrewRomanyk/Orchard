@@ -227,7 +227,7 @@ impl Orchard {
         // Before it starts, because one that nobody runs would stay "running" if these fail.
         let task = self.task_view(&self.task_of(&next.phase).await?).await?;
         let since = self.store.now().await?;
-        let Some(attempt) = self.store.start_check(on).await? else {
+        let Some(attempt) = self.store.start_check(on, &next.phase).await? else {
             return Ok(true);
         };
         let Some(check) = self.store.command_of(on, attempt).await? else {

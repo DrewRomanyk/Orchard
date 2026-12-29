@@ -46,8 +46,8 @@ export const testComponents = base.extend<{ url: string }>({
   }, { auto: true }],
 });
 
-/** What a button says that took no tap because the page had just moved it. */
-export const NOTHING_SENT = "The page had just moved this button, so nothing was sent.";
+/** What a button says that took no tap because the page had just moved or changed it, or because the tap began on something else. */
+export const NOTHING_SENT = "The page had just changed here, so nothing was sent.";
 
 /**
  * Waits until the page lets a button take a tap again, and no longer than for anything else here. Playwright by itself looks
@@ -76,6 +76,18 @@ export async function presses(page: Page, { x, y }: { x: number; y: number }): P
 }
 
 /**
+ * A processor so slow that the page is still busy with the owner's key when news comes. There a timer without a delay comes late.
+ * Every other one takes ten times as long, or the half second in which a button takes no tap could be over before a test taps.
+ */
+export async function slowly(page: Page): Promise<void> {
+  await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  await page.evaluate(() => {
+    const real = window.setTimeout.bind(window);
+    window.setTimeout = ((then: () => void, ms?: number) => real(then, ms === undefined ? 1000 : ms * 10)) as typeof window.setTimeout;
+  });
+}
+
+/**
  * Playwright taps while a page still settles, faster than anybody can. Whoever reads that nothing
  * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not.
  */
@@ -86,7 +98,7 @@ export function tapsLikeAPerson(page: Page): void {
   for (const kind of ["click", "dblclick"] as const) {
     const tap = its[kind];
     its[kind] = async function (this: Locator, options) {
-      const told = () => this.page().getByText(/ had just moved.*, so nothing was sent\.$/).count();
+      const told = () => this.page().getByText(/ had just (moved|changed).*, so nothing was sent\.$/).count();
       const before = await told();
       await tap.call(this, options);
       while (await told() > before) {
@@ -103,6 +115,10 @@ export function tapsLikeAPerson(page: Page): void {
  * session of the developer tools set, keys that are still down, the place where its mouse presses or turns the wheel next, and
  * the history, which ends at 50 steps, so that a test which counts them would see none. The returned function takes back the
  * last two, and throws the page away after any of the others, or if the history does not go.
+ *
+ * It also throws it away after a second tab, open or closed. To clear the storage, Playwright goes to the address of the test
+ * before, where public/sw.js answers that Orchard is gone, with a page that loads again after 5 s. After one tab Chrome clears
+ * in 30 ms, but after two it can take seconds. Then that page breaks it off, and the next test fails before it begins.
  */
 function staysAsItWas(page: Page): () => Promise<void> {
   const context = page.context(), { keyboard, mouse } = page, down = new Set<string>();
@@ -113,6 +129,7 @@ function staysAsItWas(page: Page): () => Promise<void> {
   };
   const reset = context.newCDPSession.bind(context);
   for (const name of ["grantPermissions", "newCDPSession"] as const) marks(context, name, () => { isMarked = true; });
+  context.on("page", () => { isMarked = true; });
   marks(keyboard, "down", (key) => down.add(key));
   marks(keyboard, "up", (key) => down.delete(key));
   marks(mouse, "down", () => down.add("mouse"));

@@ -43,6 +43,8 @@ pub struct Desk {
     pub calls: Mutex<Vec<String>>,
     /// While set, a change waits this long before it happens.
     pub slow: Mutex<Duration>,
+    /// Set by `hold_the_next`.
+    held: Mutex<Option<oneshot::Receiver<()>>>,
     /// While set, a change that happened waits this long before it answers.
     pub slow_reply: Mutex<Duration>,
     /// So many calls find the Host too busy before one is taken.
@@ -73,9 +75,21 @@ impl Desk {
         self.done.lock().unwrap().clone()
     }
 
+    /// The next change that arrives happens only once the answer of this is used or dropped, and the
+    /// ones after it do not wait for that. So no test has to be quicker than a fixed time.
+    pub fn hold_the_next(&self) -> oneshot::Sender<()> {
+        let (go, held) = oneshot::channel();
+        *self.held.lock().unwrap() = Some(held);
+        go
+    }
+
     async fn arrived(&self, call: &str) {
         let slow = *self.slow.lock().unwrap();
+        let held = self.held.lock().unwrap().take();
         self.calls.lock().unwrap().push(call.into());
+        if let Some(held) = held {
+            let _ = held.await;
+        }
         tokio::time::sleep(slow).await;
     }
 
@@ -263,6 +277,7 @@ impl OwnerDesk for Desk {
         show favorites() -> Vec<Favorite> = vec![samples::favorite()];
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
+        show workflow_uses() -> Vec<WorkflowUse> = vec![samples::workflow_use()];
         show plugins() -> Plugins = samples::plugins();
         show threads() -> Vec<Thread> = vec![samples::thread(LeadStatus::Idle)];
         show readers() -> Vec<Reader> = vec![samples::reader()];
@@ -303,6 +318,7 @@ impl OwnerDesk for Desk {
         read proposals(project: &str) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         read feedback(project: &str) -> Vec<Feedback> = vec![samples::feedback()];
         read pausing(project: &str) -> Pausing = samples::pausing();
+        read allowing(account: &str) -> Allowing = samples::allowing();
         read archiving(project: &str) -> Archiving = samples::archiving();
         read at_work_on_account(account: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
         read at_work_on_plugin(plugin: &str) -> Vec<RunsNow> = vec![samples::runs_now(Some("t-1"))];
@@ -325,6 +341,7 @@ impl OwnerDesk for Desk {
         tap handle_news(HandleNews) -> Artifact = samples::artifact();
         tap set_starts(SetStarts) -> Account = samples::an_account();
         tap set_at_limit(SetAtLimit) -> Account = samples::an_account();
+        tap set_keeps(SetKeeps) -> Account = samples::an_account();
         tap set_favorite(SetFavorite) -> Vec<Favorite> = vec![samples::favorite()];
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
         tap accept_lost(AcceptLost) -> Account = samples::an_account();
@@ -985,11 +1002,7 @@ impl Running {
         headers: &[(&str, String)],
         body: &str,
     ) -> Answer {
-        let mut request = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
-        for (name, value) in headers {
-            request += &format!("{name}: {value}\r\n");
-        }
-        request += &format!("Content-Length: {}\r\n\r\n{body}", body.len());
+        let request = written(method, path, headers, body);
         let mut stream = self.connect().await;
         // The Host may refuse and close before it read everything.
         let _ = stream.write_all(request.as_bytes()).await;
@@ -1005,11 +1018,7 @@ impl Running {
         let code = self.door.new_code();
         let answer = self.try_code(&code).await;
         assert_eq!(answer.status, 200, "{}", answer.body);
-        let cookie = answer.header("set-cookie").unwrap();
-        Owner {
-            cookie: cookie.split(';').next().unwrap().into(),
-            page_key: answer.json()["pageKey"].as_str().unwrap().into(),
-        }
+        Owner::of(&answer)
     }
 
     pub async fn try_code(&self, code: &str) -> Answer {
@@ -1033,6 +1042,15 @@ impl Drop for Running {
     }
 }
 
+/// A whole request, as it goes over the connection.
+pub fn written(method: &str, path: &str, headers: &[(&str, String)], body: &str) -> String {
+    let mut request = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        request += &format!("{name}: {value}\r\n");
+    }
+    request + &format!("Content-Length: {}\r\n\r\n{body}", body.len())
+}
+
 /// What the page keeps, beside the cookie. Empty while nobody is signed in.
 pub const PAGE_KEY: &str = "X-Orchard-Page-Key";
 
@@ -1040,6 +1058,17 @@ pub const PAGE_KEY: &str = "X-Orchard-Page-Key";
 pub struct Owner {
     pub cookie: String,
     pub page_key: String,
+}
+
+impl Owner {
+    /// Whom the answer to a code let in.
+    pub fn of(answer: &Answer) -> Self {
+        let cookie = answer.header("set-cookie").unwrap();
+        Self {
+            cookie: cookie.split(';').next().unwrap().into(),
+            page_key: answer.json()["pageKey"].as_str().unwrap().into(),
+        }
+    }
 }
 
 /// The same headers with one replaced, or left out if the value is empty.

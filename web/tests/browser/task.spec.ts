@@ -1,7 +1,7 @@
 // Guards tap, data: only the newest changes have the button that accepts, and no words are lost
 import type { Page } from "@playwright/test";
 import type { LogLine, Phase } from "../../src/api/types.ts";
-import { audit, beside, dock, doing, expect, made, more, type Orchard, part, standing, step, styled, takes, tapRow, test } from "./orchard.ts";
+import { audit, beside, dock, doing, expect, made, more, type Orchard, part, presses, standing, step, styled, takes, tapRow, test } from "./orchard.ts";
 
 // While Orchard's service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
 test.use({ serviceWorkers: "block" });
@@ -55,6 +55,45 @@ test("a tap in the menu goes to the row that was pressed, also if another one co
   await expect(doing(page)).toHaveCount(0);
 });
 
+test("a finger that was down before a menu opened chooses no row of it", async ({ page, orchard }) => {
+  test.skip(test.info().project.name !== "phone", "A mouse gives no click to a row that it did not go down on.");
+  await orchard.open("tasks/t-pays");
+  const [button, menu, row] = [page.getByRole("button", { name: "More about this task" }), page.getByRole("menu"), page.getByRole("menuitem", { name: "Add an artifact…" })];
+  const opens = async () => {
+    await button.press("Enter");
+    await menu.evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
+    const { x, y, width, height } = (await row.boundingBox())!;
+    return { x: x + width / 2, y: y + height / 2 };
+  };
+  const at = await opens();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  const lift = await presses(page, at);
+  await opens();
+  expect(await row.evaluate((row, { x, y }) => row.contains(document.elementFromPoint(x, y)), at), "the finger is on the row now").toBe(true);
+  await lift();
+  await page.waitForTimeout(300);
+  await expect(menu).toBeVisible();
+  await expect(doing(page)).toHaveCount(0);
+  await row.tap();
+  await expect(doing(page)).toContainText("Paste a link or a path");
+});
+
+test("the mouse can go down on the button of a menu and be let go on a row", async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "A finger taps twice.");
+  await orchard.open("tasks/t-pays");
+  await page.getByRole("button", { name: "More about this task" }).hover();
+  await page.mouse.down();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await menu.evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
+  // The menu takes nothing that is let go right after it opened.
+  await page.waitForTimeout(400);
+  await page.getByRole("menuitem", { name: "Add an artifact…" }).hover();
+  await page.mouse.up();
+  await expect(doing(page)).toContainText("Paste a link or a path");
+});
+
 test("the head names no agent for a phase that nobody has started", async ({ page, orchard }) => {
   orchard.mock.phase("t-late-build")[0].checks.forEach((c) => (c.state = "pass"));
   await orchard.open("tasks/t-late");
@@ -74,8 +113,11 @@ test("what a worker asks stands there word for word, and a long block of code wh
   const [request, task] = orchard.mock.request(orchard.mock.world.tasks.flatMap((t) => t.requests).find((r) => r.state === "open" && r.with === "owner")!.id);
   delete request.original;
   request.situation = "I would delete build/*, dist/* and src/**, lib/**.\n- **not** `keep`";
+  // With other quote signs it would be another command.
+  request.requestedScope = 'Run sh -c "rm -rf $OUT/cache" once';
   await orchard.open(`tasks/${task.id}`);
   await expect(page.getByRole("group", { name: /asks$/ }).getByText(request.situation)).toBeVisible();
+  await expect(page.getByRole("group", { name: /asks$/ })).toContainText(`Asks to be allowed: “${request.requestedScope}”`);
   // Whose words these are stands there for the eye too.
   await expect(page.getByText("The worker asks", { exact: true })).toBeVisible();
 
@@ -797,7 +839,27 @@ test("one sees which changes are shown, those saved or those set aside", async (
   await expect(aside).toHaveAttribute("aria-current", "true");
   await expect(saved).not.toHaveAttribute("aria-current");
   await expect(beside(page, "Changes")).toContainText("Unfinished edits");
+  await expect(beside(page, "Changes")).toContainText("the next worker does not get them");
   await audit(page);
+});
+
+test("what an interrupted worker had not saved is never called lost, because its agent goes on with it", async ({ page, orchard }) => {
+  const phase = orchard.mock.world.tasks.find(({ id }) => id === "t-drafts")!.phaseDetails.find(({ run }) => run?.setAside)!;
+  phase.run!.interrupted = { goesOn: true };
+  phase.run!.setAside!.goesAlong = true;
+  await orchard.open("tasks/t-drafts?show=changes");
+  await page.getByRole("link", { name: "Set aside from worker 1" }).click();
+  const changes = beside(page, "Changes");
+  await expect(changes).toContainText("The same agent goes on with the edits of worker 1 as soon as its end is confirmed.");
+  await expect(changes).not.toContainText("does not get them");
+  orchard.mock.nextIn(phase.id);
+  await expect(changes).toContainText("They may be half done. Worker 2 went on with the edits of worker 1.");
+  await expect(changes).not.toContainText("does not get them");
+  // A step that only reads goes on too, but without them.
+  const before = phase.history[0]!;
+  before.setAside = { ref: before.setAside!.ref, files: 1 };
+  orchard.mock.changed(["t-drafts"]);
+  await expect(changes).toContainText("the next worker does not get them");
 });
 
 test("a question asks for the owner only while it is open and with them", async ({ page, orchard }) => {

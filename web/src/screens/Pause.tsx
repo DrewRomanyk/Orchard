@@ -82,38 +82,43 @@ function PauseIt({ project, cancel }: { project: Project; cancel: () => void }) 
   useHandsOver(box, AFTER_ASKING);
   const now = read.value;
   const running = now?.running ?? [];
-  const stops = stop && running.length > 0;
+  const [waiting, working] = [running.filter(({ waits }) => waits), running.filter(({ waits }) => !waits)];
+  const stops = stop && working.length > 0;
   const shown = useShown(now && { newest: now.newest, running: now.running }, {
     newest: "whether this project was paused",
-    // One that ended takes nothing from what the owner read, and whoever may finish needs no list.
-    running: (was, now) => (stops && now.some((worker) => !was.some((seen) => oneWorker(seen) === oneWorker(worker))) ? "who is at work" : undefined),
+    // One that ended takes nothing from what the owner read, and whoever may finish needs no list. But one that they read
+    // would end can have begun.
+    running: (was, now) => (was.some((seen) => seen.waits && now.some((worker) => oneWorker(worker) === oneWorker(seen) && !worker.waits)) ? "what the pause ends" : stops && now.some((worker) => !was.some((seen) => oneWorker(seen) === oneWorker(worker))) ? "who is at work" : undefined),
   });
   return (
     <section ref={box} className={cardVariants()} aria-labelledby="pausing">
       <h2 id="pausing" tabIndex={-1} className="font-sans text-lg font-semibold">Pause <ProjectName of={project} />?</h2>
       <p>Nothing in it starts by itself then, not even what you approved, and nothing in it asks you. Your own taps still start work, one task at a time.</p>
       <Wait of={read} what="who is at work">
-        {() => running.length > 0 && (
+        {() => <>
+          {waiting.length > 0 && <p>{waiting.length === 1 ? "This one waits" : "These wait"} for room on the disk and did not begin, so the pause ends {waiting.length === 1 ? "it" : "them"}: <InOneLine parts={waiting.map((worker) => ({ key: oneWorker(worker), is: <Worker of={worker} /> }))} />.</p>}
+          {working.length > 0 && (
           <fieldset>
-            <legend className="font-semibold">{running.length === 1 ? "One is at work now. What about it?" : `${running.length} are at work now. What about them?`}</legend>
-            <ul className="pl-4.5">{running.map((worker) => <li key={oneWorker(worker)}><Worker of={worker} lead="The Lead" /></li>)}</ul>
+            <legend className="font-semibold">{working.length === 1 ? "One is at work now. What about it?" : `${working.length} are at work now. What about them?`}</legend>
+            <ul className="pl-4.5">{working.map((worker) => <li key={oneWorker(worker)}><Worker of={worker} lead="The Lead" /></li>)}</ul>
             <Choices className="mt-2">
-              <Choice group="pause" checked={!stop} onChoose={() => setStop(false)} title={running.length === 1 ? "Let it finish" : "Let them finish"}>
+              <Choice group="pause" checked={!stop} onChoose={() => setStop(false)} title={working.length === 1 ? "Let it finish" : "Let them finish"}>
                 Nothing starts after that. A worker that asks something then waits quietly for your answer.
               </Choice>
-              <Choice group="pause" checked={stop} onChoose={() => setStop(true)} title={running.length === 1 ? "Stop it now" : "Stop them now"}>
+              <Choice group="pause" checked={stop} onChoose={() => setStop(true)} title={working.length === 1 ? "Stop it now" : "Stop them now"}>
                 What was saved is kept. Anything newer is set aside as unfinished. What was used so far still counts, on your plan or on the bill.
               </Choice>
             </Choices>
           </fieldset>
-        )}
+          )}
+        </>}
       </Wait>
       <div className="btns">
         <Act look={stops ? "stop" : "go"} change={change} shown={shown} onAct={(was) =>
           void change.send<Project, PauseProject>(paths.project(project.id) + "/pause", {
             newest: was.newest, ...(stops && { stops: was.running.map(({ phaseId, generation }) => ({ phaseId, generation })) }),
           }, { say: `${project.name} is paused`, focus: "paused" })}>
-          Pause{stops && ` and stop ${running.length === 1 ? "it" : "them"}`}
+          Pause{stops && ` and stop ${working.length === 1 ? "it" : "them"}`}
         </Act>
         <Button variant="outline" onClick={cancel}>Not now</Button>
       </div>
@@ -178,17 +183,41 @@ function Ends({ project, paused, starts, goesOn }: { project: Project; paused: P
   // The lists name the accounts, so no tap before those are here.
   const accounts = useAccounts().value;
   const shown = useShown(accounts && { pause: paused.number, starts, goesOn }, {
-    pause: "the pause",
-    // One that cannot start any more, or not yet, takes nothing from what the owner read. The other way round it does.
-    starts: (was, now) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.approval === next.approval && (seen.detail === undefined || next.detail !== undefined)))
-      ? "what starts then" : undefined),
-    goesOn: (was, now) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.accountId === next.accountId && (seen.detail === undefined || next.detail !== undefined))) ? "what goes on then" : undefined),
+    pause: "the pause", ...newStarts,
   });
+  const agents = atOnce({ starts, goesOn });
+  return (
+    <>
+      <ThatStarts starts={starts} goesOn={goesOn} />
+      <Act look="go" change={change} shown={shown} onAct={(was) =>
+        void change.send<Project, GoOn>(paths.project(project.id) + "/go-on", {
+          pause: was.pause, starts: was.starts.map(({ phaseId, approval }) => ({ phaseId, approval })),
+        }, { say: `${project.name} resumed`, focus: MORE })}>
+        Resume{agents > 0 && ` and start ${count(agents, "agent")}`}
+      </Act>
+      {agents === 0 && <p className="text-sm text-muted-foreground">{starts.length + goesOn.length > 0 ? "Nothing starts right then. What is approved starts as soon as it can." : "Nothing starts then."}</p>}
+    </>
+  );
+}
+
+type Waits = Pick<Pausing, "starts" | "goesOn">;
+
+/** How many agents start right with the tap. */
+export const atOnce = ({ starts, goesOn }: Waits) => [...starts, ...goesOn].filter(({ detail }) => detail === undefined).length;
+
+/** For `useShown`: what stands in the lists of `ThatStarts`. */
+export const newStarts = {
+  // One that cannot start any more, or not yet, takes nothing from what the owner read. The other way round it does.
+  starts: (was: Waits["starts"], now: Waits["starts"]) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.approval === next.approval && (seen.detail === undefined || next.detail !== undefined)))
+    ? "what starts then" : undefined),
+  goesOn: (was: Waits["goesOn"], now: Waits["goesOn"]) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.accountId === next.accountId && (seen.detail === undefined || next.detail !== undefined))) ? "what goes on then" : undefined),
+};
+
+/** What a tap lets start, above its button. */
+export function ThatStarts({ starts, goesOn }: Waits) {
   const now = starts.filter(({ detail }) => detail === undefined);
   const later = starts.filter(({ detail }) => detail !== undefined);
   const more = now.slice(AT_ONCE);
-  const heard = goesOn.filter(({ detail }) => detail === undefined);
-  const agents = now.length + heard.length;
   const [limited, waited] = [goesOn.filter(({ afterLimit }) => afterLimit), goesOn.filter(({ afterLimit }) => !afterLimit)];
   return (
     <>
@@ -202,13 +231,6 @@ function Ends({ project, paused, starts, goesOn }: { project: Project; paused: P
       {waited.length > 0 && <div><p>What {waited.length === 1 ? "this agent" : "these agents"} waited for has happened, so {waited.length === 1 ? "it goes" : "they go"} on then:</p><Starts list={waited} /></div>}
       {limited.length > 0 && <div><p>{limited.length === 1 ? "This one" : "These"} reached a limit, and you chose how the work goes on then:</p><Starts list={limited} /></div>}
       {later.length > 0 && <div><p>{now.length > 0 ? "Also approved, but not ready to start:" : "Approved, but not ready to start:"}</p><Starts list={later} /></div>}
-      <Act look="go" change={change} shown={shown} onAct={(was) =>
-        void change.send<Project, GoOn>(paths.project(project.id) + "/go-on", {
-          pause: was.pause, starts: was.starts.map(({ phaseId, approval }) => ({ phaseId, approval })),
-        }, { say: `${project.name} resumed`, focus: MORE })}>
-        Resume{agents > 0 && ` and start ${count(agents, "agent")}`}
-      </Act>
-      {agents === 0 && <p className="text-sm text-muted-foreground">{later.length + goesOn.length > 0 ? "Nothing starts right then. What is approved starts as soon as it can." : "Nothing starts then."}</p>}
     </>
   );
 }
@@ -231,7 +253,9 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
   const heard = useRead(held ? paths.read.pausing(project.id) : undefined).value?.goesOn.filter(({ taskId }) => taskId === task.id);
   // Before the Host says whether such a phase goes on by itself, nobody can say that nothing starts.
   const waited = task.phaseDetails.some(({ waitsFor }) => waitsFor?.ended !== undefined);
-  const shown = useShown((!held || accounts) && { pause: paused.number, pace: task.pace, goes: held && goes, back: held && back, heard }, {
+  const waits = !held && task.phases.some(({ noRoom }) => noRoom !== undefined);
+  const shown = useShown((!held || accounts) && { pause: paused.number, pace: task.pace, goes: held && goes, back: held && back, heard, waits }, {
+    waits: "what waits for room on the disk",
     heard: (was, now) => (was && now && now.some(({ phaseId }) => !was.some((one) => one.phaseId === phaseId)) ? "what goes on then" : undefined),
     pause: "the pause", pace: "what you said about this task while its project is paused", goes: "what goes on after your answer", back: "what goes back by itself",
   });
@@ -250,7 +274,7 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
         void change.send<Task, InPause>(paths.task(task.id) + (held ? "/go-on" : "/hold"), { pause, pace }, {
           say: held ? "This task resumed" : "This task is held again", shows: paths.read.task(task.id), focus: "task-paused",
         })}>{held ? "Resume this task" : "Hold it again"}</Act>
-      {!held && <p className="text-muted-foreground">Holding it stops nothing that runs. Nothing else of it starts by itself then.</p>}
+      {!held && <p className="text-muted-foreground">Holding it stops nothing that runs. Nothing else of it starts by itself then.{waits && " What waits for room on the disk did not begin, so it ends."}</p>}
     </section>
   );
 }

@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 use cuts::cut_short;
 use desk::*;
-use orchard_core::{artifact::Values, handoff::Blocked, lead::Skip, phase::Status};
+use orchard_core::{Budget, artifact::Values, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
     ActionEnd, ActionState, ActionWords, Agent, Aim, Archiving, Asks, Begin, Ending, Finished,
     Given, In, KindProposes, Left, MadeArtifact, NewDraft, NewProject, NewSending, PauseShown,
@@ -286,7 +286,8 @@ async fn a_page_from_before_the_archive_changes_nothing() -> Result<()> {
     );
     assert_eq!(store.take(tap(), &question, 1).await?, no);
     assert_eq!(store.choose_task(tap(), &asks, pause).await?, no);
-    assert_eq!(store.hold_task(tap(), &asks, pause).await?, no);
+    let held = store.hold_task(tap(), &asks, pause, &[]).await?;
+    assert_eq!(held, Tapped::Refused(ARCHIVED));
     let up = TakingUp {
         publication: 1,
         ..TakingUp::default()
@@ -357,7 +358,7 @@ const STILL: &[(&str, &str)] = &[
     ("allow_reader", "about a connected tool"),
     ("take_back_reader", "about a connected tool"),
     ("start_thread", "a thread belongs to no project"),
-    ("write_in_thread", "a thread belongs to no project"),
+    ("tell_thread", "a thread belongs to no project"),
     (
         "change_words",
         "in a thread, and see `change-your-words` for the others",
@@ -375,7 +376,11 @@ const STILL: &[(&str, &str)] = &[
     ),
     ("sort_home", "about Home"),
     ("look_at_answers", "decides nothing"),
-    ("set_budget", "about an account"),
+    (
+        "decide_budget",
+        "about an account, for `set_budget` and `allow`. What may start then leaves out an archived \
+         project, see below",
+    ),
     ("set_favorite", "about an account"),
     ("set_balanced", "about an account"),
     ("agree_to_kind", "about a kind of artifact"),
@@ -388,6 +393,7 @@ const STILL: &[(&str, &str)] = &[
     ),
     ("set_starts", "about an account"),
     ("choose_at_limit", "about an account"),
+    ("set_keeps", "about an account"),
     (
         "tap_rollout",
         "off is possible at any time, and nothing goes up, see `open-step-by-step`",
@@ -415,6 +421,43 @@ fn only_what_is_about_no_project_is_not_refused() {
     }
     let known: BTreeSet<_> = STILL.iter().map(|(name, _)| (*name).to_owned()).collect();
     assert_eq!(free, known);
+}
+
+/// Allowing an account without a limit starts what only its budget held, in every project but an archived
+/// one. The page does not name that, and a tap from before changes nothing.
+#[tokio::test]
+async fn allowing_an_account_names_nothing_of_an_archived_project() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    done((desk.store.set_balanced(tap(), "codex", true, false)).await?);
+    let none = (desk.store).set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit);
+    done(none.await?);
+    let approved = async |desk: &Desk| -> Result<String> {
+        let task = desk.ready("Alarms").await?;
+        done(desk.by_itself(&task, &[0]).await?);
+        Ok(desk.phases(&task).await?.remove(0).0)
+    };
+    approved(&desk).await?;
+    let other = desk.elsewhere().await?;
+    let stays = desk.in_project(&other, approved).await?;
+    let named = async |store: &Store| -> Result<Vec<_>> {
+        let all = store.starts_when_allowed("home", "codex").await?;
+        Ok(all
+            .into_iter()
+            .map(|one| (one.phase, one.approval))
+            .collect())
+    };
+    let both = named(&desk.store).await?;
+    assert_eq!(both.len(), 2, "{both:?}");
+    desk.archive().await?;
+    let left = named(&desk.store).await?;
+    assert!(
+        matches!(&*left, [(phase, _)] if *phase == stays),
+        "{left:?}"
+    );
+    let old = (desk.store).allow(tap(), "codex", Budget::NotSet, &both);
+    assert_eq!(old.await?, Tapped::Refused(Refusal::Outdated));
+    done((desk.store.allow(tap(), "codex", Budget::NotSet, &left)).await?);
+    Ok(())
 }
 
 #[tokio::test]

@@ -24,6 +24,7 @@ use crate::{
     home::{self, Priorities, Step},
     identities::{self, Identity},
     initiatives::{asking, members},
+    interrupts::{EditsTo, InterruptView, interrupt},
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
     limits::{AfterLimitView, LimitChoiceView, choices, view, views},
@@ -81,6 +82,8 @@ pub struct AccountView {
     pub limit: Option<AtLimit>,
     /// What the owner chose for its limit last. `None` if they never did.
     pub at_limit: Option<LimitChoiceView>,
+    /// The percent of its limit that the owner keeps, see [`orchard_core::limit::rest`].
+    pub keeps: Option<u8>,
 }
 
 /// What a tap on such an account rests on.
@@ -250,6 +253,10 @@ pub struct RunView {
     pub models: Option<Vec<Named>>,
     /// Whether the same agent goes on. `None` if nobody decided that, as for a Lead.
     pub agent: Option<NextAgent>,
+    /// The owner interrupted it, and no other run began with that.
+    pub interrupt: Option<InterruptView>,
+    /// Who gets what it had set aside. `None` if nobody does.
+    pub edits_to: Option<EditsTo>,
 }
 
 /// The name of a phase, and what was chosen for it on an account.
@@ -397,6 +404,8 @@ pub struct TaskSummary {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InboxView {
     pub tasks: Vec<TaskSummary>,
+    /// Those of archived projects. Nothing in them waits, but somebody can still get a flag there.
+    pub put_away: Vec<TaskSummary>,
     /// The initiatives that ask whether they are complete.
     pub asking: Vec<AskingInitiative>,
     /// The projects that are paused now.
@@ -920,12 +929,13 @@ impl Store {
             Option<String>,
             i64,
             Option<String>,
+            Option<u8>,
         );
         let mut tx = self.0.begin().await?;
         let mut limits = limits(&mut *tx, space, 0).await?;
         let mut chosen = choices(&mut tx, space).await?;
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id,name,kind,budget,balanced,by_use,choice,plugin FROM accounts a
+            "SELECT id,name,kind,budget,balanced,by_use,choice,plugin,keeps FROM accounts a
             LEFT JOIN plugin_accounts p ON p.space=a.space AND p.account=a.id
             WHERE a.space=? ORDER BY id",
         )
@@ -935,7 +945,7 @@ impl Store {
         let rows = rows.into_iter();
         Ok(rows
             .map(
-                |(id, name, kind, budget, balanced, by_use, number, plugin)| AccountView {
+                |(id, name, kind, budget, balanced, by_use, number, plugin, keeps)| AccountView {
                     limit: limits.remove(&id),
                     at_limit: chosen.remove(&id),
                     id,
@@ -945,6 +955,7 @@ impl Store {
                     balanced,
                     by_use: by_use.map(|mark| PaidByUse { mark, number }),
                     plugin,
+                    keeps,
                 },
             )
             .collect())
@@ -1007,6 +1018,24 @@ impl Store {
         lines(&mut *self.0.begin().await?, space, project).await
     }
 
+    /// The workflow, as JSON, that each task keeps which is not over, and how many keep exactly this one. The
+    /// texts are long, so only the pages of the workflows ask for them.
+    pub async fn workflows_in_use(&self, space: &str) -> Result<Vec<(String, i64)>> {
+        let mut tx = self.0.begin().await?;
+        let tasks = lines(&mut tx, space, None).await?;
+        let is_over = |task: &TaskLine| matches!(task.stage, Stage::Done | Stage::Dropped);
+        let open = tasks.iter().filter(|task| !task.archived && !is_over(task));
+        let open: Vec<_> = open.map(|task| &task.id).collect();
+        sqlx::query_as(
+            "SELECT snapshot, count(*) FROM tasks
+                WHERE space=?1 AND id IN (SELECT value FROM json_each(?2)) GROUP BY snapshot",
+        )
+        .bind(space)
+        .bind(json(&open))
+        .fetch_all(&mut *tx)
+        .await
+    }
+
     /// Every task of the space, newest change first.
     pub async fn tasks(&self, space: &str) -> Result<Vec<TaskSummary>> {
         let mut tx = self.0.begin().await?;
@@ -1018,9 +1047,10 @@ impl Store {
     /// What can wait for the owner, all of it from one moment. Nothing in an archived project does.
     pub async fn inbox(&self, space: &str) -> Result<InboxView> {
         let mut tx = self.0.begin().await?;
-        let mut tasks = summaries(&mut tx, space, None).await?;
+        let all = summaries(&mut tx, space, None).await?.into_iter();
         let archived = archives::ids(&mut tx, space).await?;
-        tasks.retain(|task| !archived.contains(&task.project));
+        let (put_away, tasks): (Vec<_>, Vec<_>) =
+            all.partition(|task| archived.contains(&task.project));
         let asking = asking(&mut tx, space, &tasks).await?;
         let mut paused = pauses::paused(&mut tx, space).await?;
         paused.retain(|project| !archived.contains(project));
@@ -1035,6 +1065,7 @@ impl Store {
         });
         Ok(InboxView {
             tasks,
+            put_away,
             asking,
             paused,
             projects: ranked.collect(),
@@ -1532,6 +1563,8 @@ async fn lead(
         settled!(),
         " AS settled, ",
         models!(),
+        ", ",
+        interrupt!(),
         "
         FROM runs r JOIN workers w USING(space,phase,generation)
         WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1"
@@ -1645,6 +1678,7 @@ impl RunView {
         let ending: Option<&str> = row.try_get("ending")?;
         let reference: Option<String> = row.try_get("aside_ref")?;
         let files: Option<i64> = row.try_get("aside_files")?;
+        let (interrupt, edits_to) = InterruptView::from(row)?;
         Ok(Self {
             generation: row.try_get("generation")?,
             account: row.try_get("account")?,
@@ -1666,6 +1700,8 @@ impl RunView {
             asks: Asks::from(row)?,
             models: named(row.try_get("models")?)?,
             agent: conversations::agent(row)?,
+            interrupt,
+            edits_to,
         })
     }
 }
@@ -1827,6 +1863,8 @@ async fn phase_summaries(
         settled!(),
         " AS settled, ",
         models!(),
+        ", ",
+        interrupt!(),
         "
         FROM runs r JOIN workers w USING(space,phase,generation)
         JOIN phases p ON p.space=r.space AND p.id=r.phase
@@ -2062,6 +2100,8 @@ const RUNS: &str = concat!(
     settled!(),
     " AS settled, ",
     models!(),
+    ", ",
+    interrupt!(),
     "
     FROM runs r JOIN workers w USING(space,phase,generation)
     JOIN phases p ON p.space=r.space AND p.id=r.phase
