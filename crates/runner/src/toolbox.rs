@@ -894,8 +894,7 @@ mod tests {
 
     fn program(at: &Path, script: &str) {
         fs::create_dir_all(at.parent().unwrap()).unwrap();
-        fs::write(at, format!("#!/bin/sh\n{script}\n")).unwrap();
-        fs::set_permissions(at, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::written_program::write_program(at, &format!("#!/bin/sh\n{script}\n"));
     }
 
     /// A link that starts mise can fail where another program of the same name works.
