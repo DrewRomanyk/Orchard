@@ -219,9 +219,10 @@ fn a_run_ends_also_if_nobody_ever_answers_the_last_words() {
 /// Its documentation says so: what comes after the last tool begins the next turn.
 #[test]
 fn words_at_the_very_end_begin_another_turn_and_the_run_ends_as_that_one_does() {
+    type IsAsTold = fn(&Ending) -> bool;
     let turn =
         "one = hears()\nresult(task)\nbegins()\nagain(one)\nsays(\"I look at \" + words(one))\n";
-    let cases: [(&str, fn(&Ending) -> bool); 3] = [
+    let cases: [(&str, IsAsTold); 3] = [
         ("result(one)\nends()", |end| *end == Ending::Finished),
         (
             "result(one, stop_reason=\"refusal\", result=\"No\")\nends()",
