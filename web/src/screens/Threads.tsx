@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import { useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
@@ -15,12 +15,13 @@ import { CLEANS_UP, Composer, Field, Known, notesOf, ROUND, SEND, Tool, useWritt
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert } from "../text/Text.tsx";
 import { arrive, onTab, staysThere } from "../ui/focus.ts";
+import { beganBefore } from "../ui/moved.ts";
 import { Act, Place, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { go, href } from "../ui/route.ts";
 import { useClock, useSettings } from "../ui/settings.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
 import { lastDay, laterFrom, MORNING, timeOn, TIMES } from "../ui/snooze.ts";
-import { useChange, useDemo, useDraft, useHost, useRead, useSending, useStatus, useUnsure } from "../ui/use.ts";
+import { VoiceContext, useChange, useDemo, useDraft, useHost, useRead, useSending, useStatus, useUnsure } from "../ui/use.ts";
 import { accountName, clockOnly, tooLong } from "../ui/words.ts";
 import { NotListed } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
@@ -251,9 +252,13 @@ function Tools({ thread, newest }: { thread: Thread; newest: number }) {
 /** So long something has to stand on the page before a tap can be meant for it too. */
 const STOOD = 1000;
 
-/** Settles the thread, snoozes it until a time, or takes it back. */
-function usePutAway({ id, status, run: { generation } }: Thread, newest: number) {
+/**
+ * Settles the thread, snoozes it until a time, or takes it back. "Settle" becomes "Take it back" at the same place, also under a
+ * finger, if that happened elsewhere. So a tap that began before the thread stood as it does now does nothing.
+ */
+function usePutAway({ id, status, place, run: { generation } }: Thread, newest: number) {
   const change = useChange("thread-tools");
+  const { troubles } = useContext(VoiceContext);
   const clock = useClock();
   const working = status === "working";
   // The Host refuses an older one, so nothing that has just come in goes out of sight with a tap that was meant before it. A
@@ -263,7 +268,10 @@ function usePutAway({ id, status, run: { generation } }: Thread, newest: number)
     const timer = setTimeout(() => stands({ newest, generation, working }), STOOD);
     return () => clearTimeout(timer);
   }, [newest, generation, working]);
+  const since = useRef(0);
+  useLayoutEffect(() => { since.current = performance.now(); }, [place, newest, generation, working]);
   const put = (away: boolean, until?: Date) => {
+    if (beganBefore(since.current)) return troubles.set({ text: "The thread had just changed, so nothing was sent.", places: ["thread-tools"], focus: false, at: paths.thread(id) });
     const say = !away ? "The thread is back" : until ? `Snoozed. It comes back at ${clock(until)}, or with the next answer` : "Settled. It comes back with the next message";
     void change.send<Thread, PutAway>(`${paths.thread(id)}/away`, { ...stood, away, ...(until && { until: until.getTime() }) }, { say, shows: paths.read.thread(id) });
   };

@@ -43,14 +43,15 @@ const beside = Object.create(element) as typeof element;
 let vite: ViteDevServer;
 /** For a button that is no answer by itself. */
 let isOn: () => boolean;
+let isBefore: (moment: number) => boolean;
 let meant: ReturnType<typeof import("../../src/ui/moved.ts")["useMoved"]>;
 /** Something goes down on the button, or on something else, and what it does then. */
-const down = (by: "finger" | "key", means: string | null = "accept", on: object = element, which: { pointerId?: number; key?: string } = {}) => {
+const down = (by: "finger" | "key", means: string | null = "accept", on: object = element, which: { pointerId?: number; key?: string; timeStamp?: number } = {}) => {
   fires(by === "finger" ? "pointerdown" : "keydown", { target: on, pointerId: 1, key: " ", ...which });
   if (on === element || on === beside) meant.press(on as unknown as HTMLElement, by, means ?? undefined);
 };
 /** It goes up. */
-const up = (by: "finger" | "key", which: { pointerId?: number; key?: string } = {}) => fires(by === "finger" ? "pointerup" : "keyup", { pointerId: 1, key: " ", ...which });
+const up = (by: "finger" | "key", which: { pointerId?: number; key?: string; timeStamp?: number } = {}) => fires(by === "finger" ? "pointerup" : "keyup", { pointerId: 1, key: " ", ...which });
 /** What the browser makes of it: a click on the button. */
 const clicks = (by: "finger" | "key", means = "accept") => {
   fires("click", { detail: by === "finger" ? 1 : 0 });
@@ -88,9 +89,10 @@ before(async () => {
     transform: (code, file) => (!file.endsWith("/moved.ts") ? undefined
       : `const { useRef, useEffect, useLayoutEffect, useHost } = globalThis.standIns;\n${code.replace(/^import .* from "(react|\.\/use\.ts)";$/gm, "")}`),
   });
-  const { useMoved, followPresses, beganOn } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
+  const { useMoved, followPresses, beganBefore, beganOn } = (await vite.ssrLoadModule("/src/ui/moved.ts")) as typeof import("../../src/ui/moved.ts");
   followPresses(host);
   isOn = () => beganOn(element as unknown as HTMLElement);
+  isBefore = beganBefore;
   meant = useMoved({ current: element as unknown as HTMLElement });
 });
 before(() => { performance.now = () => time; });
@@ -419,4 +421,52 @@ test("a button that is no answer by itself takes a tap that began on it, a key a
   assert.equal(isOn(), true, "a key needs no place, also between a tap and its click");
   fires("click", { detail: 1 });
   assert.equal(isOn(), false, "it began on something else");
+});
+
+test("what follows from a tap knows whether it began before a moment, and a screen reader's tap never did", (t) => {
+  still(t);
+  const click = (detail: number, more: object = {}) => fires("click", { detail, ...more });
+  /** A menu makes the click for its row. */
+  const itself = () => click(0, { isTrusted: false });
+  up("key"); // Of the test before this one.
+  t.mock.timers.tick(1);
+  click(0);
+  assert.equal(isBefore(time), false, "nothing went down");
+  for (const by of ["finger", "key"] as const) {
+    const detail = by === "finger" ? 1 : 0;
+    down(by, null, element, { timeStamp: time });
+    const moment = time += 400;
+    up(by);
+    itself();
+    assert.equal(isBefore(moment), true, `a menu made the click as the ${by} went up`);
+    click(detail);
+    assert.equal(isBefore(moment), true, `the ${by} went down before it`);
+    assert.equal(isBefore(moment - 400), false, `the ${by} went down at that moment`);
+    down(by, null, element, { timeStamp: time });
+    time += 400;
+    up(by);
+    click(detail);
+    assert.equal(isBefore(moment), false, `the next one of the ${by} began after it`);
+    t.mock.timers.tick(1000);
+    click(0);
+    assert.equal(isBefore(time), false, `the ${by} is over`);
+  }
+  // A busy page hears of it late.
+  down("finger", null, element, { timeStamp: time - 300 });
+  up("finger");
+  click(1);
+  assert.equal(isBefore(time - 200), true, "it counts from when it went down, not from when the page heard of it");
+  // Two went up before the first click comes, and for that one the menu makes the click of its row.
+  const [first, second] = [{ pointerId: 1, timeStamp: time }, { pointerId: 2, timeStamp: time + 400 }];
+  for (const one of [first, second]) down("finger", null, element, one);
+  for (const one of [first, second]) up("finger", one);
+  click(1, first);
+  itself();
+  assert.equal(isBefore(time + 200), true, "that of the first began before it");
+  click(1, second);
+  itself();
+  assert.equal(isBefore(time + 200), false, "that of the second did not");
+  up("finger");
+  click(1);
+  assert.equal(isBefore(0), true, "the page did not see where or when it went down");
 });
