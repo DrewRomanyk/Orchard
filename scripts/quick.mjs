@@ -60,6 +60,14 @@ const ROWS = [
 /** The programs that read a page of `docs`, by themselves or by how the Host has to come back. No other guard is about a page. */
 const READERS = { "docs/decisions/005-join.md": ["sign-in"], "docs/orchard.service": GUARDS.data };
 
+/**
+ * The process beside a worker or a check that ends all that this one left, how it finds that, and what may use how much. Its own tests are quick, and only systemd ends it as
+ * an owner's computer does. ready.sh makes the systemd for these tests.
+ */
+const OF_THE_GUARD = /^(crates\/runner\/src\/(guard|leash|below|group|limits)(\.rs$|\/)|scripts\/github\/ready\.sh$)/;
+/** Whether these files need the tests of Orchard as a service. `guards` are the programs that run for them, and `testsWith` those that a file is part of. */
+export const needsTheService = (files, guards, testsWith) => guards.includes("as-a-service") || files.some(file => OF_THE_GUARD.test(file) || testsWith(file).some(one => one.target === "as-a-service"));
+
 /** The names of those among these programs of Rust tests that guard what the files touch. */
 export function guardsOf(files, isUnknown, programs) {
   const groups = files.flatMap(file => isUnknown(file) ? ALL : /\.md$/.test(file) ? [] : ROWS.find(([pattern]) => pattern.test(file))?.[1] ?? []);
