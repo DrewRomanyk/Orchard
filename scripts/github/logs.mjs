@@ -26,7 +26,11 @@ export function logOf(ask, job) {
 export function testsOf(gh, status, commit) {
   try {
     const id = /\/actions\/runs\/(\d+)$/.exec(status.target_url)[1];
-    const job = JSON.parse(gh("api", `repos/{owner}/{repo}/actions/runs/${id}/jobs?per_page=100`)).jobs.find(one => ["Check", "Result"].includes(one.name) && one.head_sha === commit);
+    const all = JSON.parse(gh("api", `repos/{owner}/{repo}/actions/runs/${id}/jobs?filter=all&per_page=100`)).jobs.filter(one => ["Check", "Result"].includes(one.name) && one.head_sha === commit);
+    // A run that was started again keeps its address. The job that wrote this status ran at that time, and another one says something else.
+    const wrote = Date.parse(status.created_at), jobs = all.length === 1 ? all : all.filter(one => Date.parse(one.started_at) <= wrote && !(Date.parse(one.completed_at) < wrote));
+    if (jobs.length !== 1) return undefined;
+    const [job] = jobs;
     const tests = logOf(words => gh(...words), job.id).split("\n").flatMap(line => /^\S+ (.*?)\r?$/.exec(line)?.[1].startsWith(TEST) ? [line.trimEnd().slice(line.indexOf(TEST) + TEST.length)] : []);
     return tests.length > 0 ? tests : undefined;
   } catch {

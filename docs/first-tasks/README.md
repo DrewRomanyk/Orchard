@@ -103,7 +103,7 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 | What differs on a Mac | Its author, on a Mac | `mise exec -- node scripts/check.mjs --mac`. On a Mac `--changed` runs that part by itself where the change needs it, and on Linux it says so. |
 | A reviewed pull request | The keeper of `main` | [`node scripts/merge.mjs merge <number>`](#merge-a-change) |
 | Everything on a Mac, once a night | The Lead | `mise exec -- node scripts/check.mjs` |
-| The Mac's part of a pull request that alters how an agent starts, and of `main` | Whoever has a Mac | `mise exec -- node scripts/merge.mjs mac <number>`, or `mac main` |
+| The Mac's part of a pull request that alters how an agent starts, and of `main` | Whoever has a Mac | `mise exec -- node scripts/merge.mjs mac <number>`, `mac main`, or `mac <commit>` for an older state of `main` |
 | `main`, after each merge | [GitHub starts it](#github-starts-the-checks) | `mise exec -- node scripts/check.mjs --browser` |
 
 - **A test runs on Linux only, unless it says that a Mac has to run it too.** Decide by what it reaches: the sandbox, processes, ports, locks, files, git or Safari. When in doubt, mark it. [`on-a-mac.mjs`](../../scripts/on-a-mac.mjs) shows the marks. The repository check refuses one that nobody would heed, and tests without one beside code that differs by system.
@@ -130,9 +130,9 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 
 ### Merge a change
 
-[`merge.mjs`](../../scripts/merge.mjs) merges one pull request into `main` and refuses with one sentence that says what is missing. Run it in a copy that stands at `origin/main`. `status` shows what is in the way of each open one, and which commit of `main` passed everything.
+[`merge.mjs`](../../scripts/merge.mjs) merges one pull request into `main` and refuses with one sentence that says what is missing. Run it in a copy that stands at `origin/main`. `status` shows what is in the way of each open one, and which commit of `main` passed everything, among the last 50.
 
-`merge` and `mac` take only an open pull request from a branch of this repository, opened by somebody who may write to it. `mac` runs that code on your own computer. If GitHub does not answer, that is a no. Somebody else's work comes in on a branch of your own, once you have read it.
+`merge` and `mac` take only an open pull request from a branch of this repository, opened by somebody who may write to it. `mac` also takes `main` and each commit that `main` itself once was at, but none from inside a branch that was merged. Do not name one from before 2026-12-27: most have no Mac's part yet, and they leave files behind that stop the next run. `mac` runs that code on your own computer. If GitHub does not answer, that is a no. Somebody else's work comes in on a branch of your own, once you have read it.
 
 1. **The author** pushes. The quick check has to be green on exactly the last commit.
 2. **A reviewer** who did not write it reads it and leaves a comment that begins like this. In the second line they answer whether it alters what may start, who may do what or how data is kept, also by a test that asks for less:
@@ -199,20 +199,23 @@ A whole check runs each test that failed again, in at least five copies at once,
 
 ### A guarding test that failed
 
-A test guards something if [its file says so](../../scripts/guards.mjs). One that failed in a whole run of `main` closes merging at once, and only a repair merges. `node scripts/merge.mjs status` names the test and what is missing.
+A test guards something if [its file says so](../../scripts/guards.mjs). If one fails in a whole run of `main`, this decides whether anything but a repair merges. `node scripts/merge.mjs status` names the test and what has to be done, and `merge` says it too.
 
-| What happened | What opens merging again |
+| What happened | Merging |
 |---|---|
-| It failed once and passed on the other computer at the same commit | 20 passes at rest, at GitHub. `status` prints the line that starts them. **One failure there closes,** and no later pass takes that back. |
-| It failed there again, or passed nowhere else | A change that names the cause, and then a whole green run with that change in it |
-| It failed at a second commit of `main` | A change that names the cause |
-| The whole run says `Red, and real` | A later pass of the same run |
+| It failed once and passed on the other computer at the same commit | **Stays open. Repeat it at once,** 20 times at rest, at GitHub: `status` prints the line that starts this. One failure there closes, and no later pass takes that back. |
+| The other computer has no result for this commit yet | Closed until it has one. Get that first, because nothing else opens it. |
+| It failed in a repeat, or passed nowhere else | Closed until a change names the cause, and then a whole run is green with that change in it |
+| It failed at a second commit of `main`, whether by chance, for real or in a repeat | Closed until a change names the cause. If one of the failures was more than chance, also a whole green run with that change in it |
+| The whole run says `Red, and real` | Closed until a later pass of the same computer. Until then it is one failure, however many commits saw it |
+| Nobody can read which test it was, or how a repeat ended | Closed. Right after a red run the names are only some seconds late. If they never come, the keeper of `main` decides with the lead. |
 
-- **A change names the cause** with a line in its text: ``Cause of `<file> › <test>`: <what it was>``. It needs a strict review that has such a line too, with why that is proven. Mostly the change is also the repair. "Nobody found it" is no cause.
-- **Do not stop a run that repeats, and do not start it again.** If nobody can say what it found, that closes as well.
+- **A change names the cause** with a line in its text: ``Cause of `<file> › <test>`: <what it was>``. It needs a strict review that has such a line too, with why that is proven. Mostly the change is also the repair. "Nobody found it" is no cause. A reviewer who does not find it proven leaves that line out. What somebody edits after the merge does not count, and neither does an edited review, so write a new one.
+- **Do not stop a run that repeats, and do not start it again.** If nobody can say what it found, that closes as well. If GitHub itself lost the computer, the keeper of `main` decides with the lead.
 - If the run says that a round of the whole file takes too long, start it once more with `--alone`.
-- It repeats only tests of Rust and of the page, and only at GitHub. What fails on a Mac, or does not play at GitHub, the keeper of `main` decides with the lead.
-- The test gets its issue all the same, with `node scripts/merge.mjs chance <commit>`.
+- It repeats only tests of Rust and of the page, and only at GitHub. What stands in `web/tests/panel` or does not play at GitHub closes, and the keeper of `main` decides with the lead.
+- **The Mac's part is not in this yet.** If a guarding test fails there, `status` says that `main` is red on a Mac, and `merge` does not stop. The keeper then lets nothing merge but its repair, also if the test passed on another computer.
+- The test gets its issue all the same, with `node scripts/merge.mjs chance <commit>`. `status` says if it has none yet. The rule looks at the last 100 commits of `main`, and of older failures only the issue knows.
 - A demo and the owner's own Orchard still need one commit on which everything passed.
 
 ### The lane

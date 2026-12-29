@@ -1,5 +1,5 @@
-// Repeats a guarding test that failed once on `main` 20 times on a computer of GitHub that does nothing else. What comes out decides whether
-// merging stays open, see failed-once.mjs, which reads it from the run itself. ONE FAILURE CLOSES MERGING, and no later pass takes that back.
+// Repeats a guarding test that failed once on `main` 20 times on a computer of GitHub that does nothing else. Merging goes on
+// meanwhile, see failed-once.mjs, which reads it from the run itself. ONE FAILURE CLOSES MERGING, and no later pass takes that back.
 //
 //   node scripts/repeat-at-rest.mjs <the whole ID of the commit where it failed> "<file> › <test>" [--alone]
 //

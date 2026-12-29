@@ -40,14 +40,17 @@ function gitHub(path) {
     answer(now.issues.at(-1));
   } else if (what.includes("/check-runs?")) answer({ check_runs: now.checks.filter(one => one.sha === sha).slice(what.includes("&filter=all") ? 0 : -1) });
   else if (group === "api" && what.includes("/statuses/")) now.statuses.unshift({ sha, created_at: new Date().toISOString(), ...fields });
-  else if (group === "api" && now.isSilent?.some(one => what.includes(one))) process.exit(1);
+  else if (group === "api" && now.isSilent?.some(one => what.includes(one)) && !fields.query?.includes("checkSuites(")) process.exit(1);
   else if (what === "graphql" && fields.query.includes("checkSuites(")) {
     // The check "Failed by chance" of each commit that was named, as GitHub's own app or somebody else left it.
-    answer({ data: { repository: Object.fromEntries([...fields.query.matchAll(/(c\d+):object\(oid:"(\w+)"\)/g)].map(([, name, oid]) => [name, { oid, status: { contexts: Object.values(now.statuses.filter(one => one.sha === oid).reduce((last, one) => ({ [one.context]: { ...one, state: one.state.toUpperCase(), targetUrl: one.target_url }, ...last }), {})) }, checkSuites: { pageInfo: { hasNextPage: Boolean(now.hasMoreChecks) },
+    answer({ data: { repository: Object.fromEntries([...fields.query.matchAll(/(c\d+):object\(oid:"(\w+)"\)/g)].map(([, name, oid]) => [name, { oid, status: { contexts: Object.values(now.statuses.filter(one => one.sha === oid).reduce((last, one) => ({ [one.context]: { ...one, state: one.state.toUpperCase(), targetUrl: one.target_url, createdAt: one.created_at }, ...last }), {})) }, checkSuites: { pageInfo: { hasNextPage: Boolean(now.hasMoreChecks) },
       // Without ALL it gives only the newest one of each name.
       nodes: now.checks.filter(one => one.sha === oid).slice(fields.query.includes("checkType:ALL") ? 0 : -1).map(one => ({ app: { slug: one.app ?? "github-actions" }, checkRuns: { pageInfo: { hasNextPage: Boolean(now.hasMoreRuns) }, nodes: [{ text: one.output.text }] } })) } }])) } });
   } else if (what === "graphql" && fields.query.includes("mergeCommit{oid}")) {
     answer({ data: { repository: Object.fromEntries([...fields.query.matchAll(/(p\d+):pullRequest\(number:(\d+)\)/g)].map(([, name, number]) => [name, now.pulls.find(one => one.number === Number(number)) ?? null])) } });
+  } else if (/\/actions\/workflows\/(check|github)\.yml\/runs\?/.test(what)) {
+    const all = [...new Set(now.statuses.map(one => one.sha))].map(head_sha => ({ head_sha, run_attempt: now.tries?.[head_sha] ?? 1 }));
+    answer({ total_count: all.length, workflow_runs: all });
   } else if (what.includes("/actions/workflows/repeat.yml/runs?")) {
     const [size, page] = ["per_page", "page"].map(name => Number(new RegExp(`[?&]${name}=(\\d+)`).exec(what)[1]));
     answer({ workflow_runs: now.runs.slice(size * (page - 1), size * page) });
@@ -501,7 +504,7 @@ test("after an hour of a red trunk only a repair merges, and one that contains t
 
 test("a trunk that is red for less than an hour, only by chance or no longer stops nobody", () => {
   const at = trunk({ "bad.txt": "bad\n", "web/tests/browser/quiet.spec.ts": "// Guards nothing\ntest(\"a\", () => {});\n" });
-  change(now => now.checks.push({ sha: at, output: { text: '<!-- again [{"file":"web/tests/browser/quiet.spec.ts","name":"a","step":"Browser: test:browser","project":"phone","is":"held","by":"Linux"}] -->' } }));
+  change(now => now.checks.push({ sha: at, output: { text: '\n\n<!-- again [{"file":"web/tests/browser/quiet.spec.ts","name":"a","step":"Browser: test:browser","project":"phone","is":"held","by":"Linux"}] -->' } }));
   for (const [first, second] of [[["failure", "Red, and real: Web", 50]], [["failure", "Red by chance only: 1 test passed in all tries", 500]], [["failure", "Red, and real: Web", 500], ["success", "Passed the whole: 5 tests", 5]]]) {
     change(now => now.statuses = []);
     // What failed guards nothing.
@@ -546,16 +549,22 @@ function repeats(at, is = "success", more = {}) {
 }
 const journey = "// Guards tap: a tap counts once\n#[test]\nfn it_counts_once() {}\n";
 
-test("a guarding test that failed once closes trunk until it passed at rest, and one that fails there again closes it for good", () => {
+test("a guarding test that failed once leaves trunk open and has to be repeated, and one that fails at rest closes it", () => {
   const at = trunk({ "journeys/one-tap.rs": journey });
   failsOnce(at);
   pull();
-  refuses(new RegExp(`^trunk is closed, because this test guards something and failed at ${at.slice(0, 7)}: ${KEY}\\. Nobody has repeated it at rest yet\\. This plays it 20 times, a number that nobody can change, and one failure among them keeps trunk closed: node scripts/repeat-at-rest\\.mjs ${at} "${KEY}"\\. Until that is over only a repair merges\\. If this is one: merge 1 --repairs "<how>"$`, "m"));
-  assert.match(run("status").out, /^trunk is closed, .*\nOnly a repair merges now\.$/m);
+  const TODO = new RegExp(`^To do, although trunk stays open: this test guards something and failed once at ${at.slice(0, 7)}, and passed on the other computer: ${KEY}\\. Nobody has repeated it at rest yet, and it has to be done at once\\. This plays it 20 times, a number that nobody can change, and one failure among them closes trunk: node scripts/repeat-at-rest\\.mjs ${at} "${KEY}"$`, "m");
+  const merges = (pattern) => {
+    assert.match(works("merge", "1"), pattern);
+    edit(one => one.state = "OPEN");
+  };
+  merges(TODO);
+  assert.match(run("status").out, TODO);
+  assert.match(run("status").out, /^trunk is not red\.$/m);
   // A tag can be called like the branch, and somebody may start the workflow as it is on any other branch.
   for (const more of [{ head_sha: hub().pulls[0].headRefOid }, { head_branch: "part" }, { event: "push" }, { path: ".github/workflows/other.yml" }]) {
     repeats(at, "success", more);
-    refuses(/^trunk is closed, .*Nobody has repeated it/);
+    merges(TODO);
   }
   repeats(at);
   // Whoever writes a status can let it name the run of another commit.
@@ -563,12 +572,13 @@ test("a guarding test that failed once closes trunk until it passed at rest, and
   change(now => Object.values(now.jobs).flat().filter(one => one.name === "Result").forEach(one => one.head_sha = "0".repeat(40)));
   refuses(/^trunk is closed, .*Nobody can read which tests "Linux at GitHub" played there/);
   change(now => now.jobs = its);
-  works("merge", "1");
-  assert.match(run("status").out, /^trunk is not red\.$/m);
+  assert.doesNotMatch(works("merge", "1"), /To do/);
+  assert.doesNotMatch(run("status").out, /To do/);
   edit(one => one.state = "OPEN");
   repeats(at, "failure");
   repeats(at);
-  refuses(/^trunk is closed, .*It failed again when it was repeated at rest: https:\/\/example\.test\/actions\/runs\/906\. /);
+  refuses(/^trunk is closed, because this test guards something .*It failed again when it was repeated at rest: https:\/\/example\.test\/actions\/runs\/906\. Until that is over only a repair merges\. If this is one: merge 1 --repairs "<how>"$/m);
+  assert.match(run("status").out, /^trunk is closed, .*\nOnly a repair merges now\.$/m);
   // Its repair merges, if it has the commit in it. What this script says of that is no review that nobody can read.
   works("merge", "1", "--repairs", "One tap is one tap");
   assert.match(hub().said[0], /^trunk is closed, .*says whoever merges: One tap is one tap$/);
@@ -581,9 +591,15 @@ test("a guarding test that failed once closes trunk until it passed at rest, and
 test("only what GitHub's own check left counts, only of what guards something, and what it does not say closes", () => {
   const at = trunk({ "journeys/one-tap.rs": journey });
   failsOnce(at, { app: "somebody" });
+  repeats(at, "failure");
   pull();
-  // The status says that one test failed, and the record of GitHub's own app does not have it yet. A repair can merge even then.
-  refuses(new RegExp(`^trunk is closed, because nobody can read which test failed once at ${at.slice(0, 7)}\\. "Linux" is red by chance, and GitHub does not have yet which tests that were\\.`));
+  // Without the record of GitHub's own app the log has the name, and without that nobody knows it.
+  const TOLD = /^trunk is closed, because this test guards something .*It failed again when it was repeated/;
+  refuses(TOLD);
+  const { logs } = hub();
+  change(now => now.logs = Object.fromEntries(Object.keys(now.logs).map(id => [id, ""])));
+  // A repair can merge even then.
+  assert.match(run("merge", "1").error, new RegExp(`^trunk is closed, because nobody can read which test failed once at ${at.slice(0, 7)}\\. "Linux" is red by chance, and nobody can read yet which tests that were\\. If that`));
   assert.match(run("status").out, /^trunk is closed, because nobody can read [^]*^#1 Part$/m);
   works("merge", "1", "--repairs", "One tap is one tap");
   edit(one => one.state = "OPEN");
@@ -593,7 +609,7 @@ test("only what GitHub's own check left counts, only of what guards something, a
   });
   assert.match(run("merge", "1").error, /nobody can read which test failed once/, "that is what the other computer found");
   change(now => now.checks[0].output.text = now.checks[0].output.text.replace("Linux at GitHub", "Linux"));
-  refuses(/^trunk is closed, because this test/);
+  refuses(TOLD);
   const more = /^trunk is closed, because nobody can read .* GitHub has more records/;
   for (const [how, why] of [[now => now.hasMoreChecks = true, more], [now => now.hasMoreRuns = true, more], [now => now.checks[0].output.text = "Something else", /^trunk is closed, because nobody can read .* The check "Failed by chance" does not say which test failed$/m]]) {
     const before = hub();
@@ -603,11 +619,9 @@ test("only what GitHub's own check left counts, only of what guards something, a
   }
   // The other computer can leave a record of its own at the same commit.
   const alone = hub();
-  repeats(at);
-  works("merge", "1");
-  edit(one => one.state = "OPEN");
+  change(now => Object.assign(now, { logs, runs: [] }));
   for (const nth of [0, 1]) {
-    change(now => now.checks.splice(nth, 0, { sha: at, output: { text: '<!-- again [{"file":"journeys/other.rs","name":"it_waits","step":"Rust: the tests","is":"held","by":"Linux at GitHub"}] -->' } }));
+    change(now => now.checks.splice(nth, 0, { sha: at, output: { text: '\n\n<!-- again [{"file":"journeys/other.rs","name":"it_waits","step":"Rust: the tests","is":"held","by":"Linux at GitHub"}] -->' } }));
     refuses(/^trunk is closed, because this test guards something .*: journeys\/other\.rs › it_waits\. /);
     change(now => now.checks.splice(nth, 1));
   }
@@ -616,8 +630,9 @@ test("only what GitHub's own check left counts, only of what guards something, a
   change((now) => {
     Object.assign(now.checks[0], { sha: quiet });
     for (const one of now.statuses.filter(one => one.sha === at)) one.sha = quiet;
+    now.runs = [];
   });
-  works("merge", "1");
+  assert.doesNotMatch(works("merge", "1"), /To do/);
 });
 
 test("what failed before the rule came to trunk was decided by hand and closes nothing", () => {
@@ -631,14 +646,14 @@ test("what failed before the rule came to trunk was decided by hand and closes n
   edit(one => one.state = "OPEN");
   failsOnce(from);
   change(now => now.issues.push({ number: 9, state: "open", labels: [], html_url: "x", body: `x\n\n<!-- chance ${JSON.stringify({ key: KEY, commits: [before], until: "2099-01-01T00:00:00Z" })} -->` }));
-  refuses(new RegExp(`^trunk is closed, .* failed at ${from.slice(0, 7)}: .*Nobody has repeated`));
+  assert.match(works("merge", "1"), new RegExp(`^To do, .* failed once at ${from.slice(0, 7)}, .*Nobody has repeated`, "m"));
   // Whoever takes the file away and brings it again forgets nothing by that.
   git("checkout", "--quiet", "--detach", "origin/trunk");
   git("rm", "--quiet", "scripts/failed-once.mjs");
   git("commit", "--quiet", "-m", "Away");
   trunk({ "scripts/failed-once.mjs": rule }, "HEAD");
   pull();
-  refuses(new RegExp(`^trunk is closed, .* failed at ${from.slice(0, 7)}: `));
+  assert.match(works("merge", "1"), new RegExp(`^To do, .* failed once at ${from.slice(0, 7)}, `, "m"));
 });
 
 test("after a second failure only a merged change opens trunk that names the cause in its text and in its strict review", () => {
@@ -695,6 +710,34 @@ test("a failure counts wherever trunk saw it: for real, at rest at another commi
     if (says) refuses(says);
     else works("merge", "1");
   }
+  // Whoever starts the run of a commit again, which then passes, hides neither what it said first nor which tests that were.
+  again();
+  whole(first, "failure", "Red, and real: Something", BAD, { minutes: 50 });
+  change((now) => {
+    const { target_url } = now.statuses[0], id = target_url.split("/").at(-1);
+    now.tries = { [first]: 2 };
+    now.statuses.unshift({ ...now.statuses[0], state: "success", description: "Passed the whole: 5 tests", created_at: ago(30) });
+    now.jobs[id] = [{ ...now.jobs[id][0], started_at: ago(55), completed_at: ago(49) }, { ...now.jobs[id][0], id: 1, started_at: ago(35), completed_at: ago(29) }];
+    now.logs[1] = "2026-12-29T00:00:00Z Test: passed  Rust: the tests  one-tap it_counts_once";
+  });
+  whole(green, "success", "Passed the whole: 5 tests", TESTS, { minutes: 20 });
+  refuses(TWICE);
+  // The same for the computer where it passed, whichever of its tries failed.
+  for (const [first_, last_] of [["failed", "passed"], ["passed", "failed"]]) {
+    again();
+    change((now) => {
+      const its = now.statuses.find(one => one.sha === second && one.context === "Linux at GitHub"), id = its.target_url.split("/").at(-1), RED = { state: "failure", description: "Red, and real: Rust: the tests" };
+      now.statuses.push({ ...its, ...first_ === "failed" && RED, created_at: ago(30) });
+      if (last_ === "failed") Object.assign(its, RED);
+      now.jobs[id] = [{ ...now.jobs[id][0], id: 1, started_at: ago(35), completed_at: ago(29) }, { ...now.jobs[id][0], started_at: ago(6), completed_at: ago(4) }];
+      Object.assign(now.logs, Object.fromEntries([[1, first_], [id, last_]].map(([job, is]) => [job, `2026-12-29T00:00:00Z Test: ${is}  Rust: the tests  one-tap it_counts_once`])));
+    });
+    assert.match(run("merge", "1").error, /^trunk is closed, .*It has not passed on another computer/m, `first ${first_}, then ${last_}`);
+  }
+  again();
+  change(now => now.isSilent = ["repeat.yml/runs"]);
+  refuses(/^trunk is closed, because GitHub does not say how the repeats at rest ended/);
+  works("merge", "1", "--repairs", "GitHub is silent");
   // Beside what failed for real another one can fail by chance, and that is no second failure.
   again();
   change((now) => {
@@ -727,6 +770,20 @@ test("a failure counts wherever trunk saw it: for real, at rest at another commi
   assert.match(run("status").out, new RegExp(`^No issue remembers yet what failed by chance at ${second.slice(0, 7)}: it_counts_once\\. This opens or renews it: node scripts/merge\\.mjs chance ${second}$`, "m"));
   change(now => now.issues.push({ number: 9, state: "open", labels: [], html_url: "x", body: `x\n\n<!-- chance ${JSON.stringify({ key: KEY, commits: [second], until: "2099-01-01T00:00:00Z" })} -->` }));
   assert.doesNotMatch(run("status").out, /No issue remembers/);
+  // Two real ones are one break until the computer that found it passed again. The other one ends nothing.
+  again();
+  const later = trunk({ "e.txt": "e\n" }), quiet = ["failed  Browser: test:browser  [phone] › tests/browser/quiet.spec.ts:2:1 › a"], good = ["success", "Passed the whole: 5 tests", TESTS];
+  pull();
+  for (const [tests, who, isTwice] of [[BAD, {}, true], [BAD, HUB, false], [quiet, {}, false]]) {
+    change(now => Object.assign(now, { statuses: now.statuses.filter(one => one.sha === now.pulls[0].headRefOid), checks: [], runs: [] }));
+    edit(one => one.state = "OPEN");
+    whole(first, "failure", "Red, and real: Something", tests, { minutes: 60 });
+    whole(green, ...good, { ...who, minutes: 50 });
+    whole(second, "failure", "Red, and real: Something", tests, { minutes: 40 });
+    whole(later, ...good, { minutes: 30 });
+    if (isTwice) refuses(TWICE);
+    else works("merge", "1");
+  }
 });
 
 test("a guarding test that really failed closes trunk at once, and anything else after an hour", () => {
@@ -1164,6 +1221,59 @@ test("nobody's code runs or merges here who may not write here, and nothing of i
   change(now => now.may.somebody = "admin");
   works("mac", "1");
   works("merge", "1");
+});
+
+test("a Mac also runs an older state of main and says so exactly there, and no commit that main never was at, also on a Mac", () => {
+  const old = trunk({ "a.txt": "a\n" }), inner = commit({ "b.txt": "b\n" }, { onto: old, branch: "part" }), end = commit({ "b.txt": "c\n" }, { onto: inner, branch: "part" });
+  git("checkout", "--quiet", "--detach", old);
+  git("merge", "--quiet", "--no-ff", "-m", "Merge", end);
+  git("push", "--quiet", "origin", "HEAD:refs/heads/trunk");
+  const merged = git("rev-parse", "HEAD"), head = pull({ "d.txt": "d\n" }, { onto: merged }), fetched = join(repo, ".git/FETCH_HEAD");
+  // A copy that does not know yet what came since.
+  const forget = () => git("update-ref", "refs/remotes/origin/trunk", old);
+  forget();
+  macSays(MACS());
+  const before = hub().statuses;
+  for (const never of [inner, end, head, "0".repeat(40), "1".repeat(40)]) {
+    rmSync(fetched, { force: true });
+    assert.match(run("mac", never).error, new RegExp(`^trunk was never at ${never.slice(0, 7)}, so a Mac does not run it\\.`, "m"));
+    assert.doesNotMatch(existsSync(fetched) ? readFileSync(fetched, "utf8") : "", new RegExp(never), "it is not even fetched");
+  }
+  assert.match(run("mac", old.slice(0, 39)).error, /^Name the number of a pull request, trunk, or the whole ID of a commit of trunk\.$/m);
+  assert.deepEqual([hub().statuses, existsSync(join(root, "asked"))], [before, false], "nothing ran, and nothing says so");
+  assert.match(works("mac", old), new RegExp(`^trunk was at ${old.slice(0, 7)}\\. [^]*^Passed the Mac's part: 5 tests`, "m"));
+  assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: join(home, ".cache/orchard/mac"), encoding: "utf8" }).trim(), old);
+  assert.deepEqual([old, merged, head].map(at => ofMac(at).length), [2, 0, 0], "only this commit says what ran there");
+  forget();
+  assert.match(works("mac", merged), /^trunk was at /);
+  // The same rule as for any other: one that is red stays red.
+  says(old, "failure", "Failed: process a_guard", { context: "Mac" });
+  assert.match(run("mac", old).error, /^The Mac's part of \w{7} is red\. Failed: process a_guard$/m);
+});
+
+test("no tag and no branch can stand in for what GitHub has as trunk, also on a Mac", () => {
+  const begin = git("rev-parse", "origin/trunk"), head = pull(DATA), last = trunk({ "b.txt": "b\n" });
+  macSays(MACS());
+  // Git takes both before the short name of what GitHub has, and brings such a tag along once it has its commit.
+  for (const [make, take] of [[["push", "--quiet", "origin", `${head}:refs/tags/origin/trunk`], ["push", "--quiet", "origin", ":refs/tags/origin/trunk"]], [["update-ref", "refs/heads/origin/trunk", head], ["update-ref", "-d", "refs/heads/origin/trunk"]]]) {
+    git(...make);
+    git("update-ref", "refs/remotes/origin/trunk", begin);
+    // With the change itself as trunk nothing of it would be new, so nothing would be strict.
+    refuses(/^#1 is strict, and its check did not run all that guards data\./);
+    assert.match(run("mac", head).error, /^trunk was never at /m);
+    assert.match(works("status"), /^ {2}strict: data$/m);
+    assert.equal(git("rev-parse", "refs/remotes/origin/trunk"), last);
+    if (make[0] === "push") assert.equal(git("rev-parse", "refs/tags/origin/trunk"), head, "the tag came along");
+    git(...take);
+    spawnSync("git", ["tag", "-d", "origin/trunk"], { cwd: repo });
+  }
+  assert.equal(existsSync(join(root, "asked")), false, "nothing ran");
+  // `ls-remote` also names a branch that only ends like the one it was asked for, and this one comes first.
+  git("push", "--quiet", "origin", `${head}:refs/heads/a/refs/heads/trunk`, `${head}:refs/heads/a/refs/heads/gone`);
+  assert.match(works("mac", "trunk"), new RegExp(`^trunk is at ${last.slice(0, 7)}\\.`, "m"));
+  assert.deepEqual([head, last].map(at => ofMac(at).length), [0, 2]);
+  edit(one => one.headRefName = "gone");
+  refuses(/^gone has moved on from /);
 });
 
 test("the commit that runs or merges is the one that GitHub named with its origin, also on a Mac", () => {

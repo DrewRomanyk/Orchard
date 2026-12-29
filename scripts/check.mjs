@@ -140,8 +140,8 @@ function filesSince(given) {
       return undefined;
     }
   };
-  const base = given ?? [ORIGINS, TRUNK].find(known);
-  if (!base || !known(base)) refuse(`There is no commit ${base ?? `${ORIGINS} or ${TRUNK}`} to compare with. Name one after --${flags.quick ? "quick" : "changed"}.`);
+  const base = given ?? [ORIGINS, `refs/heads/${TRUNK}`].find(known);
+  if (!base || !known(base)) refuse(`There is no commit ${base ?? `origin/${TRUNK} or ${TRUNK}`} to compare with. Name one after --${flags.quick ? "quick" : "changed"}.`);
   try {
     since = ask("git", "merge-base", base, "HEAD").trim();
   } catch {
