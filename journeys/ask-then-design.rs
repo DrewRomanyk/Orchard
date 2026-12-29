@@ -214,6 +214,8 @@ fn a_review_finds_and_the_same_agent_repairs_or_says_why_not() {
     let path = format!("/api/phases/{}/reopen", text(&draft["id"]));
     let sent = orchard.tap(&path, &back);
     assert_eq!(phase(&sent, DESIGNS)["status"], "continue");
+    // A step that is done does not say that Orchard still waits for the end of its agent.
+    orchard.until_status(&id, DESIGNS, "continue");
 
     place.script("draft-the-design", REPAIRS);
     orchard.resume(&id, DESIGNS);
@@ -243,6 +245,7 @@ fn a_review_finds_and_the_same_agent_repairs_or_says_why_not() {
 
     // The owner can ask for it all the same.
     place.script("review-the-design", CLEAR);
+    orchard.until(&id, REVIEWS, |step| step.get("handoffBlocked").is_none());
     orchard.resume(&id, REVIEWS);
     let task = orchard.until_status(&id, REVIEWS, "done");
     let second = &task["designing"]["versions"][1]["review"];
@@ -415,6 +418,7 @@ fn whoever_designs_reaches_nobody_outside_and_starts_no_building() {
 
     // Whoever reviews the design does not write it either, and finding nothing approves nothing.
     place.script("review-the-design", "hang\n");
+    orchard.until_status(&id, REVIEWS, "ready");
     orchard.start_phase(&id, REVIEWS);
     let task = orchard.until_status(&id, REVIEWS, "working");
     let reviewer = phase(&task, REVIEWS);

@@ -958,7 +958,8 @@ async fn a_review_keeps_its_commit_and_its_checks() -> Result<()> {
 async fn data_from_before_a_review_had_a_word_goes_on_without_one() -> Result<()> {
     let desk = Desk::open(&[]).await?;
     let old = desk.approved("Volume").await?;
-    let before = "DROP VIEW one_agent; ALTER TABLE phases DROP COLUMN shares_agent;
+    let before = "DROP VIEW one_agent; DROP TRIGGER a_review_is_about_one_design;
+        ALTER TABLE phases DROP COLUMN shares_agent;
         ALTER TABLE phases DROP COLUMN review; ALTER TABLE results DROP COLUMN review;
         PRAGMA user_version = 22;";
     desk.make_older(before).await?;
