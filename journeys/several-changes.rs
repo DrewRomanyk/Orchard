@@ -11,6 +11,7 @@ use desk::*;
 use orchard_core::{
     phase::{Blocker, Status},
     point::Stage,
+    question::State,
 };
 use orchard_store::{
     Approve, ByItself, ChangeShown, ChangesShown, Handed, LineView, NewSending, Order, Refusal,
@@ -324,6 +325,24 @@ async fn going_on_without_the_rest_of_one_change_leaves_the_task_open() -> Resul
         desk.accept(&task, position).await?;
     }
     assert_eq!(desk.plan(&task).await?.stage, Stage::OnItsWay);
+    Ok(())
+}
+
+/// Opening a change again closes the questions of its own later steps, which the page named.
+#[tokio::test]
+async fn a_question_about_another_change_stays_open() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Alarms").await?;
+    desk.another_change(&task).await?;
+    let first = desk.accept(&task, 0).await?;
+    let question = desk.ask_in(&task, 3).await?;
+    let undoes = Undoes {
+        publication: 1,
+        ..Undoes::default()
+    };
+    done(desk.store.reopen(tap(), &first, undoes, "Again").await?);
+    let question = desk.store.request("home", &question).await?.unwrap();
+    assert_eq!(question.state, State::Open);
     Ok(())
 }
 
