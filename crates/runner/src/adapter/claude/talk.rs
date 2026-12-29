@@ -3,9 +3,7 @@
 
 use serde_json::{Value, json};
 
-use super::{
-    Answered, ClaudeReader, Ending, Exit, LineKind, LogLine, Reader, Stream, at, is_an_id,
-};
+use super::{Answered, ClaudeReader, Ending, Exit, LogLine, Reader, Stream, at, is_an_id};
 use crate::adapter::{Became, OwnerWords, Steered};
 
 /// Beside what every run gets.
