@@ -1024,7 +1024,7 @@ async fn a_change_that_began_waits_once_it_stands_on_another() -> Result<()> {
     let data = builds(&desk, &task, "data").await?;
     assert_eq!(why(desk.start(&task, page).await?), below());
     desk.store.report(repository(&task, &data, true)).await?;
-    done(desk.start(&task, page).await?);
+    done(desk.start_on(&task, page, "earlier").await?);
     Ok(())
 }
 
