@@ -362,7 +362,7 @@ async fn what_did_not_begin_ends_with_the_pause_and_the_rest_finishes() -> Resul
         desk.pause(Running::MayFinishBut(&[shown(&waits), older]))
             .await?,
     );
-    assert_eq!(ended, [waits.clone()]);
+    assert_eq!(ended, std::slice::from_ref(&waits));
     assert_eq!(desk.store.lease(&waits, order().policy).await?, None);
     assert_eq!(desk.phases(&a).await?[0].1, Status::Working);
     desk.store
