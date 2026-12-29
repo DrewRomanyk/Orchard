@@ -81,8 +81,12 @@ pub trait Adapter: Send + Sync {
     /// The same run in the way in which the tool also hears the owner while it works. It has to be as closed
     /// as with [`Adapter::prepare`], or the answer is no. Takes up to half a minute and makes no model call.
     fn talks(&self, _: &Assignment) -> Result<Talks> {
-        let why = "Orchard cannot give words to this tool while it works yet";
-        Ok(Talks::No(why.into()))
+        Ok(Talks::No(self.why_deaf().unwrap_or(DEAF).into()))
+    }
+    /// Why no run of this tool hears the owner while it works, in plain words without a full stop at the
+    /// end. `None` if each run says it itself.
+    fn why_deaf(&self) -> Option<&'static str> {
+        Some(DEAF)
     }
     /// Whether it can go on with a conversation of an earlier run. That is proven for each tool, with
     /// the folder, the sandbox and the token of the new run.
@@ -115,6 +119,8 @@ pub trait Adapter: Send + Sync {
         Ok(None)
     }
 }
+
+const DEAF: &str = "Orchard cannot give words to this tool while it works yet";
 
 pub enum Talks {
     Yes(Launch, Box<dyn Reader>),

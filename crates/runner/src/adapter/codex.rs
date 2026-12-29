@@ -483,6 +483,10 @@ impl Adapter for Codex {
         })
     }
 
+    fn why_deaf(&self) -> Option<&'static str> {
+        None
+    }
+
     fn talks(&self, assignment: &Assignment) -> Result<Talks> {
         let assignment = &check(assignment)?;
         let program = self.starts_in(assignment)?;

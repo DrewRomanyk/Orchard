@@ -88,6 +88,10 @@ impl Adapter for StandIn {
         })
     }
 
+    fn why_deaf(&self) -> Option<&'static str> {
+        None
+    }
+
     /// If its script has a step for that.
     fn talks(&self, assignment: &Assignment) -> Result<Talks> {
         let script = std::fs::read_to_string(&self.script).unwrap_or_default();

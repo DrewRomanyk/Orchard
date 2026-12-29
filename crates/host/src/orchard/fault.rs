@@ -220,6 +220,13 @@ pub fn opens_rooms() -> bool {
     opens(cfg!(debug_assertions), is_set)
 }
 
+/// Whether a Claude Code at work gets the owner's words, because `ORCHARD_STEERS_CLAUDE` is set. Goes once a
+/// real run has shown that they reach it.
+pub fn steers_claude() -> bool {
+    let is_set = std::env::var_os("ORCHARD_STEERS_CLAUDE").is_some();
+    opens(cfg!(debug_assertions), is_set)
+}
+
 fn opens(is_debug: bool, is_set: bool) -> bool {
     is_debug && is_set
 }

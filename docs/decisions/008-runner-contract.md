@@ -153,14 +153,14 @@ What each tool could do, looked up on 2026-12-27. Orchard starts every tool once
 |---|---|---|---|
 | Codex 0.179.0, `exec`, where `app-server` is not as closed | No | By ending it and going on with `resume`. **This is what Orchard does.** | No |
 | Codex 0.179.0, `app-server`, as Orchard runs it | `turn/steer`. **This is what Orchard does.** A word sent during a command was read right after it. With another turn, or after the end, it is refused. | `turn/interrupt`. **Tried:** the turn ended as `interrupted`, and the next one knew all that was said. | It repeats the message as an item of the turn |
-| Claude Code 2.1.354 | With `--input-format stream-json`. Only read. | An `interrupt` request on the same input. Only read. | `--replay-user-messages`. Only read. |
+| Claude Code 2.1.354 | With `--input-format stream-json`. **Built and switched off,** until a real run has shown it. | An `interrupt` request on the same input. Only read. | `--replay-user-messages`, and its result names the messages that it answered. Only read. |
 | Antigravity 1.6.4 | No. A message before the result is an error. Only read. | A signal, and a new process with `--conversation`. Only read. | No |
 | T3 Code | Its own tools offer it. The plugin does not. | The same | Not known |
 | A plugin | `hint` only says that a message waits | Not in the contract | `taken`, for the hint |
 
 - **Whatever a tool cannot do stays visible with the reason.** `cannot` of an account has it, and Orchard never does another thing in its place.
 - **An interrupt ends the process and starts another one,** also where a tool could end only the turn. So the end is proven in the way that every end is, and it works with each tool that can go on in a conversation: Codex, Claude Code and the stand-in ([the rules](003-dispatch.md#the-owner-interrupts-an-agent)). The price is a start, and whatever command ran is cut off. Antigravity and plugins say why they cannot.
-- **Claude Code can be steered next.** It needs the way in that Codex has now. For a plugin it becomes one more optional call.
+- **For a plugin steering becomes one more optional call.**
 
 #### How Orchard steers
 
@@ -179,6 +179,13 @@ Decided on 2026-12-29. **The owner's words do not go to the tool. Orchard tells 
 - **A project with a `.codex` folder goes with `exec`.** What stands there counts as soon as the folder is trusted.
 - **It would write into the owner's settings that it trusts the folder** when a conversation begins there. Orchard says for this run that it is trusted, and then nothing is written. Without trust the agent would not get the project's `AGENTS.md`.
 - **Its help calls it experimental.** An answer that Orchard does not know ends the run, and never makes it more open.
+
+#### What Claude Code needs for it
+
+Its input stays open, and the task goes in as the first message. Nothing else changes: the arguments, settings and environment that close a run are the same, and a test compares them.
+
+- **It is off until a real run has shown it,** and Steer says so. What stands here comes from its [documentation](https://code.claude.com/docs/en/headless) and was tried with a program that plays it. A debug build with `ORCHARD_STEERS_CLAUDE` switches it on for that trial. Until then every run starts exactly as before.
+- **Its result closes the input,** and it ends by itself. If a message came right before the result, it begins one more turn with it, and the run ends as that turn does. If it drops the message, the words still wait in Orchard. So we never wait for an answer to the last message, because an agent that waits for nobody would never end.
 
 ## 5. Moving the built-in runner
 

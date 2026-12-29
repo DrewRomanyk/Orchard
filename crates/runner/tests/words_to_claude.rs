@@ -1,0 +1,292 @@
+// Guards start, room: words reach a Claude Code at work, nobody says they did without its word, and every run ends
+//! Words on their way into Claude Code. It is played here in the form that its documentation describes, so
+//! nobody signs in, nothing is paid, and nothing here says how the real one behaves.
+
+mod common;
+
+use std::{env, fs, path::Path, sync::mpsc::Receiver, time::Duration};
+
+use common::{own_program::own, written_program::write_program};
+use orchard_runner::{
+    Adapter, Assignment, Became, Claude, Ended, Ending, Event, Failure, GuardCommand, McpCommand,
+    Name, OwnerWords, Run, RunFolder, Steered, Talks, Waiting,
+};
+use tempfile::TempDir;
+
+const ONE: &str = "0199a1b2-0000-4000-8000-000000000001";
+const TWO: &str = "0199a1b2-0000-4000-8000-000000000002";
+
+/// What it always does: it takes the task as its first message, repeats it and begins.
+const BEGINS: &str = r#"#!/usr/bin/env python3
+import json, os, signal, sys
+args = sys.argv[1:]
+if args[args.index("--input-format") + 1] != "stream-json" or "--replay-user-messages" not in args:
+    sys.exit(9)
+def out(line):
+    print(json.dumps(line), flush=True)
+def hears():
+    line = sys.stdin.readline()
+    if not line:
+        return None
+    one = json.loads(line)
+    if one["type"] != "user" or one["message"]["role"] != "user" or one["parent_tool_use_id"] is not None:
+        sys.exit(8)
+    return one
+def words(one):
+    return one["message"]["content"]
+def again(one):
+    out({**one, "session_id": "s", "isReplay": True})
+def says(text):
+    out({"type": "assistant", "parent_tool_use_id": None,
+         "message": {"model": "claude-haiku-5-5", "content": [{"type": "text", "text": text}]}})
+def begins():
+    out({"type": "system", "subtype": "init", "model": "claude-haiku-5-5",
+         "mcp_servers": [{"name": "orchard", "status": "connected"}]})
+def result(*heard, **more):
+    out({"type": "result", "subtype": "success", "is_error": False, "result": "Done",
+         "user_message_uuids": [one["uuid"] for one in heard if "uuid" in one], **more})
+def ends():
+    # Only the end of its input ends it.
+    sys.exit(0 if hears() is None else 7)
+task = hears()
+begins()
+again(task)
+says("My task: " + words(task))
+"#;
+
+/// Without it no Claude Code starts on Linux, where Orchard has to know its program.
+const ITSELF: &str = "\n# cmd-shim-target=/usr/bin/true\n";
+
+struct Stage {
+    _dir: TempDir,
+    run: Run,
+    events: Receiver<Event>,
+}
+
+fn assignment(root: &Path) -> Assignment {
+    let make = |name: &str| {
+        let path = root.join(name);
+        fs::create_dir_all(&path).unwrap();
+        path
+    };
+    let private = make("private");
+    Assignment {
+        folder: make("work"),
+        scratch: make("scratch"),
+        run: RunFolder::open(&private, &Name::new("run-1").unwrap()).unwrap(),
+        private,
+        generation: 1,
+        readable: Vec::new(),
+        files: Vec::new(),
+        task: "Look at the bell".into(),
+        mcp: McpCommand {
+            program: "/usr/bin/true".into(),
+            args: Vec::new(),
+            tools: vec!["get_brief".into()],
+        },
+        conversation: None,
+        token: None,
+        model: None,
+        effort: None,
+        path: env::var("PATH").unwrap(),
+        env: Vec::new(),
+    }
+}
+
+fn plays(root: &Path, then: &str, hears: bool) -> Claude {
+    let program = root.join("claude");
+    write_program(&program, &format!("{BEGINS}{then}{ITSELF}"));
+    Claude {
+        program,
+        by_use: None,
+        hears,
+    }
+}
+
+/// Up to the moment in which it works.
+fn starts(then: &str) -> Stage {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let talks = plays(&root, then, true).talks(&assignment(&root)).unwrap();
+    let (launch, reader) = match talks {
+        Talks::Yes(launch, reader) => (launch, reader),
+        Talks::No(why) => panic!("{why}"),
+    };
+    let guard = GuardCommand {
+        program: own(env!("CARGO_BIN_EXE_orchard-guard")),
+        args: Vec::new(),
+    };
+    let waiting = Waiting::start(&guard, &root.join("guard")).unwrap();
+    let (run, events) = waiting.go(&launch, reader).unwrap();
+    let stage = Stage {
+        _dir: dir,
+        run,
+        events,
+    };
+    stage.until("My task: Look at the bell");
+    stage
+}
+
+impl Stage {
+    fn steer(&self, id: &str, text: &str) -> bool {
+        self.run.steer(OwnerWords {
+            id: id.into(),
+            text: text.into(),
+        })
+    }
+
+    fn until(&self, text: &str) {
+        let (_, lines, ended) = self.hear(text);
+        assert!(ended.is_none(), "{lines:?} {ended:?}");
+    }
+
+    /// Who got what, what it said, and how it ended.
+    fn all(&self) -> (Vec<String>, Vec<String>, Ended) {
+        let (steered, lines, ended) = self.hear("");
+        let got = steered.into_iter().map(|one| {
+            assert_eq!(one.became, Became::Got);
+            one.id
+        });
+        (got.collect(), lines, ended.unwrap())
+    }
+
+    fn hear(&self, text: &str) -> (Vec<Steered>, Vec<String>, Option<Ended>) {
+        let (mut steered, mut lines) = (Vec::new(), Vec::new());
+        loop {
+            let event = self.events.recv_timeout(Duration::from_secs(30));
+            match event.unwrap_or_else(|_| panic!("Nothing came after {lines:?}")) {
+                Event::Steered(one) => steered.push(one),
+                Event::Line(line) => {
+                    lines.push(line.text.clone());
+                    if !text.is_empty() && line.text.contains(text) {
+                        return (steered, lines, None);
+                    }
+                }
+                Event::Ended(ended) => return (steered, lines, Some(ended)),
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
+fn two_messages_reach_the_turn_at_work_and_then_it_ends_by_itself() {
+    let stage = starts(
+        "one, two = hears(), hears()\nagain(one); again(two)\n\
+         says(words(one) + \" and \" + words(two))\nresult(task, one, two)\nends()",
+    );
+    assert!(stage.steer(ONE, "the flag"));
+    assert!(stage.steer(TWO, "the door"));
+    let (got, lines, ended) = stage.all();
+    assert_eq!(got, [ONE, TWO], "Each of them once");
+    assert_eq!(lines, ["the flag and the door"]);
+    assert_eq!(ended.ending, Ending::Finished);
+    assert!(ended.stopped.confirmed);
+    assert!(!stage.steer(ONE, "Too late"), "Nobody passes it on");
+}
+
+/// An older one, or a flag that means something else by then.
+#[test]
+fn its_result_alone_says_too_whom_it_heard() {
+    let stage = starts("one, two = hears(), hears()\nresult(task, two)\nends()");
+    assert!(stage.steer(ONE, "the flag"));
+    assert!(stage.steer(TWO, "the door"));
+    let (got, _, ended) = stage.all();
+    assert_eq!(got, [TWO], "Nobody knows about the first one");
+    assert_eq!(ended.ending, Ending::Finished);
+}
+
+#[test]
+fn nobody_says_that_it_got_words_if_it_died_before_it_said_so() {
+    let stage = starts("hears()\nos.kill(os.getpid(), signal.SIGKILL)");
+    assert!(stage.steer(ONE, "the flag"));
+    let (got, _, ended) = stage.all();
+    assert_eq!(got, [] as [String; 0]);
+    assert!(matches!(ended.ending, Ending::Failed { .. }), "{ended:?}");
+    assert!(ended.stopped.confirmed);
+}
+
+/// It read them after its last word, and drops them.
+#[test]
+fn a_run_ends_also_if_nobody_ever_answers_the_last_words() {
+    let stage = starts("hears()\nresult(task)\nends()");
+    assert!(stage.steer(ONE, "the flag"));
+    let (got, _, ended) = stage.all();
+    assert_eq!(got, [] as [String; 0]);
+    assert_eq!(ended.ending, Ending::Finished);
+}
+
+/// Its documentation says so: what comes after the last tool begins the next turn.
+#[test]
+fn words_at_the_very_end_begin_another_turn_and_the_run_ends_as_that_one_does() {
+    let turn =
+        "one = hears()\nresult(task)\nbegins()\nagain(one)\nsays(\"I look at \" + words(one))\n";
+    let cases: [(&str, fn(&Ending) -> bool); 3] = [
+        ("result(one)\nends()", |end| *end == Ending::Finished),
+        (
+            "result(one, stop_reason=\"refusal\", result=\"No\")\nends()",
+            |end| {
+                matches!(
+                    end,
+                    Ending::Failed {
+                        failure: Failure::Refusal,
+                        ..
+                    }
+                )
+            },
+        ),
+        // Without its result, the one before is no success.
+        ("ends()", |end| matches!(end, Ending::Failed { .. })),
+    ];
+    for (then, is_as_told) in cases {
+        let stage = starts(&format!("{turn}{then}"));
+        assert!(stage.steer(ONE, "the flag"));
+        let (got, lines, ended) = stage.all();
+        assert_eq!(got, [ONE]);
+        assert!(
+            lines.contains(&"I look at the flag".to_owned()),
+            "{lines:?}"
+        );
+        assert!(is_as_told(&ended.ending), "{then}: {ended:?}");
+    }
+}
+
+#[test]
+fn a_stop_ends_it_also_while_words_are_on_their_way() {
+    let stage = starts("signal.pause()");
+    assert!(stage.steer(ONE, "the flag"));
+    assert!(stage.run.stop(Duration::from_secs(5)).confirmed);
+    let (got, _, ended) = stage.all();
+    assert_eq!(got, [] as [String; 0]);
+    assert_eq!(ended.ending, Ending::Stopped);
+}
+
+/// Every wall of a run stands in its arguments, its settings and its environment.
+#[test]
+fn it_hears_with_the_same_walls_and_only_once_somebody_tried_it() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let assignment = assignment(&root);
+    let settings = || fs::read(root.join("private/run-1/claude-settings.json")).unwrap();
+    let claude = plays(&root, "", true);
+    let usual = claude.prepare(&assignment).unwrap();
+    let walls = settings();
+    let Talks::Yes(launch, _) = claude.talks(&assignment).unwrap() else {
+        panic!("It hears nothing");
+    };
+    assert_eq!(settings(), walls);
+    let (same, more) = launch.args.split_at(usual.args.len());
+    assert_eq!(same, usual.args);
+    assert_eq!(
+        more,
+        ["--input-format", "stream-json", "--replay-user-messages"]
+    );
+    assert_eq!((&launch.env, &launch.folder), (&usual.env, &usual.folder));
+    assert!(launch.talks && !usual.talks);
+
+    let real = Claude::installed("");
+    let why = real.why_deaf().unwrap();
+    assert!(why.contains("not tried"), "{why}");
+    let deaf = plays(&root, "", real.hears);
+    assert!(matches!(deaf.talks(&assignment).unwrap(), Talks::No(said) if said == why));
+}
