@@ -204,7 +204,7 @@ Before, every run started fresh. The price of going on is that an agent keeps it
 - **Where nobody knows, it asks and says so, whatever was chosen:** no time for the reset or one that is over already, or an account of a plugin, whose company nobody can prove. The same if the design, the plan of the task or the work before it changed since, or a newer design waits for the owner.
 - **It starts like every other start,** with the same checks, the merges that it builds on, the pause and the budgets of that moment, also that of the account at its limit. The run before has to be confirmed stopped.
 - **The task says in one line what happens next and when,** and "Ask me instead" there ends it for this run only.
-- **A lighter model says nothing about the first one.** So a run on it that ends well does not end the limit of the account, also not one that went on there after an interrupt. It only ends a limit that the lighter model itself had reached.
+- **A lighter model says nothing about the first one.** So a run on it that ends well does not end the limit of the account, also not one that went on there after an interrupt. It only ends a limit that a run started with the lighter model had reached.
 - [One journey](../../journeys/at-a-limit.rs) has each rule in the data, and [another one](../../journeys/after-a-limit.rs) the whole Host, also when it dies in between.
 
 **The company behind the backup gets the work.** It cannot take over the conversation of the first one. So the new agent gets the brief and what was saved, and the page says that before the choice.

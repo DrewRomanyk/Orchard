@@ -713,7 +713,7 @@ pub(crate) async fn is_at_limit(tx: &mut SqliteConnection, worker: &Worker) -> R
 }
 
 /// Until when runs with this model of the account ended at a limit. One counts for `more` seconds after
-/// its end. Unlike in [`limits`], nothing ends it earlier, so the account can be free again before.
+/// its end, unless the model worked there since. The account can be free again before that.
 async fn busy_model(
     tx: &mut SqliteConnection,
     space: &str,
@@ -729,6 +729,8 @@ async fn busy_model(
         -- What the tool took by itself can be the same model.
         AND (asked_model IS ?3 OR asked_model IS NULL AND EXISTS (SELECT 1 FROM run_models m
             WHERE m.space=r.space AND m.phase=r.phase AND m.generation=r.generation AND m.model=?3))
+        AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=?2 AND n.asked_model IS ?3
+            AND n.started_at>r.ended_at AND n.ending IN ('asked','finished'))
         ORDER BY until DESC, guessed LIMIT 1",
     )
     .bind(space)

@@ -924,14 +924,35 @@ async fn the_lighter_model_that_works_ends_its_own_limit_only() -> Result<()> {
     let desk = desk().await?;
     done(desk.choose(Some(lighter())).await?);
     let (task, there) = light(&desk, "One").await?;
+    let (_, other) = light(&desk, "Two").await?;
     desk.hits(&there.worker, desk.soon().await? + 7200).await?;
     let small = model(SMALL);
     let again = done(desk.start_on(&task, 0, "codex", &small).await?);
     desk.store.runs_for(&again.worker, "drew").await?;
     desk.finish(&again).await?;
     assert!(is_limited(&desk).await?, "the first model is at its limit");
+    interrupted(&desk, &other.worker, "drew").await?;
+    light(&desk, "Three").await?;
     desk.minutes_go_by(40).await?;
     assert!(!is_limited(&desk).await?, "and the lighter one works");
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_model_that_works_says_nothing_about_the_lighter_one() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let (one, there) = light(&desk, "One").await?;
+    desk.hits(&there.worker, desk.soon().await?).await?;
+    let own = model("gpt-6-sol");
+    let heavy = done(desk.start_on(&one, 0, "codex", &own).await?);
+    desk.store.runs_for(&heavy.worker, "drew").await?;
+    desk.finish(&heavy).await?;
+    assert!(!is_limited(&desk).await?);
+    let two = desk.ready("Two").await?;
+    let first = desk.starts_as(&two, "drew").await?;
+    desk.hits(&first, desk.soon().await?).await?;
+    assert_eq!(desk.next(&two).await?, rule(Rule::NextIsLimited));
     Ok(())
 }
 

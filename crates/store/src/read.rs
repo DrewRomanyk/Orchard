@@ -766,7 +766,8 @@ pub(crate) async fn limits(
             iif(guessed, unixepoch(ended_at)+3600, limited_until) AS until FROM named h
             WHERE NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=h.account
                 AND n.started_at>h.ended_at AND n.ending IN ('asked','finished')
-                -- A lighter model that works says nothing about another one that reached the limit.
+                -- A lighter model that works says nothing about another one that reached the limit. A run
+                -- without a named model can have used it on the side, so it counts as another one.
                 AND NOT (h.asked_model IS NOT n.asked_model AND ",
         crate::limits::on_lighter!(),
         ")))
