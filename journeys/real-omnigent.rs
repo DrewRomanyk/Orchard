@@ -1,3 +1,4 @@
+// Guards room: an agent gets no access to Omnigent or the sign-ins
 //! The plugin for Omnigent in Orchard's own closed room, with the real Omnigent and the real Codex.
 //! Only the person, the sign-ins and the model are made up, so it costs nothing. By hand, on Linux:
 //!

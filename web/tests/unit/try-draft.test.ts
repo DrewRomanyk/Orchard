@@ -1,3 +1,4 @@
+// Guards tap: what the owner takes over is what was shown
 import assert from "node:assert/strict";
 import test from "node:test";
 import { cannotWork, howOf, missing, trimmed, typedOf } from "../../src/screens/tryDraft.ts";

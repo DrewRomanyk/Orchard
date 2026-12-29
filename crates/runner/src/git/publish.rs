@@ -1,7 +1,10 @@
 //! Every step first looks whether an earlier try did it, so it can be asked for again after any
 //! stop. See decision 014.
 
-use std::time::Duration;
+use std::{
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
 
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
@@ -298,6 +301,10 @@ impl Project {
         }
         // So that it stays here, however long sending it takes.
         let keep = format!("refs/orchard/sent/{commit}");
+        // Two taps in the same second make the same commit. Git lets a second one wait only 100 ms for
+        // a name that is being written, and then says that it failed. One Host has this copy alone.
+        static KEEPING: Mutex<()> = Mutex::new(());
+        let _keeping = KEEPING.lock().unwrap_or_else(PoisonError::into_inner);
         let kept = self.git().args(["update-ref", &keep, commit.as_str()]);
         kept.run(b"")?;
         Ok(commit)

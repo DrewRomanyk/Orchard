@@ -1,3 +1,4 @@
+// Guards rights: a check is green only if what it has to run did pass
 // node --test scripts/check.test.mjs
 // What check.mjs would run on each system, and what it makes of how its steps end. It really runs nothing here.
 import assert from "node:assert/strict";
@@ -749,6 +750,11 @@ test("a quick check leaves out what finds no time, the guards before all else, a
       assert(left > least && left < most, `${left} s for Rust before plugins of ${each}`);
       assert(plugins.every(name => name in JSON.parse(readFileSync(root + "-home/.cache/orchard/quick.json", "utf8")).steps), "for the next time");
     }
+
+    // They take the time of the guards, and not that of a changed test of Rust.
+    appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
+    const from = Date.now(), long = quick([1, 1, 1, 250 * workers, 250 * workers, 1, 1]), left = until(long, from);
+    assert(left > 60, `${left} s for a changed test of Rust`);
 
     // Playwright can end well without all that was chosen.
     const page = { config: { rootDir: join(root, "web/tests/browser") }, errors: [], suites: [] };
