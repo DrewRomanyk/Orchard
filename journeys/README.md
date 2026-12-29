@@ -78,6 +78,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Take up again what I had put aside, and start its agent myself | [`taken-up-again`](taken-up-again.rs), and with programs in [`act-on-an-artifact`](act-on-an-artifact.rs) |
 | Pause a project, and let only chosen tasks go on | [`pause-a-project`](pause-a-project.rs) |
 | Write to an agent at work, and change my words or take them back until it has them | [`change-your-words`](change-your-words.rs), and [in a browser](../web/tests/host/own-words.spec.ts) |
+| Interrupt an agent at work, and have it go on once with my words first | [`interrupt-and-go-on`](interrupt-and-go-on.rs), with a Host that dies at each moment, and [`interrupt-an-agent`](interrupt-an-agent.rs) for each rule |
 | Talk with an agent about something that is no task yet | [`talk-in-a-thread`](talk-in-a-thread.rs) |
 
 **In a browser against the real Host,** at desktop and phone size: [the main path](../web/tests/host/main-path.spec.ts), [a thread](../web/tests/host/thread.spec.ts) and [a connection that breaks](../web/tests/host/harness.spec.ts), with `mise exec -- pnpm --dir web test:host`. They need Chrome, so they are not part of the full check.

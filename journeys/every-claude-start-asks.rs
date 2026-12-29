@@ -39,8 +39,9 @@ enum Way {
     Before,
     /// Nobody did. The case here with this name shows that nothing begins on a Claude plan.
     ByItself(&'static str),
-    /// It goes on with a run that has its yes. The case with this name shows that it is that run.
-    SameRun(&'static str),
+    /// It goes on with the run or the agent that has its yes. The case with this name shows that it is
+    /// that one.
+    Same(&'static str),
     /// It begins nothing. It asks what may start, or does it for those here that call it.
     Helps,
     /// The demo plays the owner. Every agent there is a script, also on its Claude plan.
@@ -53,6 +54,7 @@ use Way::*;
 const NEWS: Way = ByItself("news_that_an_agent_waited_for_starts_nothing");
 const LIMIT: Way = ByItself("the_end_of_a_limit_starts_nothing");
 const LEAD: Way = ByItself("a_question_starts_no_lead");
+const INTERRUPT: Way = Same("an_interrupt_lets_the_agent_that_the_owner_named_go_on_once");
 
 /// **Whoever adds a way to start says here who said yes to it.** One without a yes gets a case below.
 /// In the Host these begin a run or call what a tap of the owner calls, and in the store they make one or
@@ -69,16 +71,19 @@ const WAYS: &[(&str, Way)] = &[
     ("host/orchard/owner::start", Tap),
     ("host/orchard/owner::resume", Tap),
     ("host/orchard/owner::ask_lead", Tap),
+    ("host/orchard/owner::add_note", Tap),
     ("host/orchard/reviews::begin_review", Tap),
     ("host/orchard/threads::begin_thread", Tap),
     ("host/orchard/threads::write_there", Tap),
+    ("host/orchard/threads::interrupt_there", Tap),
     ("host/orchard/beforehand::hand_to", Before),
     ("host/orchard/beforehand::continue_one", NEWS),
     ("host/orchard/limits::go_on_one", LIMIT),
     ("host/orchard/lead::try_wake_lead", LEAD),
+    ("host/orchard/interrupts::go_on", INTERRUPT),
     (
         "host/orchard/disk_room::goes_on_waiting",
-        SameRun("a_start_that_waits_for_room_is_the_one_that_the_owner_tapped"),
+        Same("a_start_that_waits_for_room_is_the_one_that_the_owner_tapped"),
     ),
     ("host/orchard/runs::launch", Helps),
     ("host/orchard/beforehand::start_what_is_approved", Helps),
@@ -98,10 +103,10 @@ const WAYS: &[(&str, Way)] = &[
     ("store/begin::begin_with_lead", Tap),
     ("store/leads::ask_lead", Tap),
     ("store/reviews::create_review", Tap),
-    ("store/talk::write_to_lead", Tap),
+    ("store/talk::tell_lead", Tap),
     ("store/threads::may_start", Tap),
     ("store/threads::start_thread", Tap),
-    ("store/threads::write_in_thread", Tap),
+    ("store/threads::tell_thread", Tap),
     ("store/workers::resume", Tap),
     ("store/workers::start_first", Tap),
     ("store/beforehand::start_approved", Before),
@@ -109,6 +114,8 @@ const WAYS: &[(&str, Way)] = &[
     ("store/limits::go_on_after_limit", LIMIT),
     ("store/leads::may_take", LEAD),
     ("store/leads::start_lead", LEAD),
+    ("store/interrupts::give", Tap),
+    ("store/interrupts::begin", INTERRUPT),
     ("store/artifact_links::continues_when_allowed", Helps),
     ("store/artifact_links::continues_when_it_goes_on", Helps),
     ("store/artifact_links::take_news", Helps),
@@ -179,11 +186,15 @@ fn every_way_to_start_is_known() {
         ".begin_thread(",
         ".write_in_thread(",
         ".write_there(",
+        ".interrupt_with_note(",
+        ".interrupt_lead(",
+        ".interrupt_thread(",
         // What the store makes for nobody's tap.
         ".start_approved(",
         ".continue_awaited(",
         ".go_on_after_limit(",
         ".start_lead(",
+        ".start_interrupted(",
         "store.replace(",
     ];
     functions_with("host", &source.join("host/src"), &begins, &mut found);
@@ -211,7 +222,7 @@ fn every_way_to_start_is_known() {
     assert!(gone.is_empty(), "no start any more: {gone:#?}");
     let here = include_str!("every-claude-start-asks.rs");
     for (way, kind) in WAYS {
-        if let ByItself(case) | SameRun(case) = kind {
+        if let ByItself(case) | Same(case) = kind {
             assert!(
                 here.contains(&format!("fn {case}()")),
                 "{way} has no {case}"
@@ -288,13 +299,20 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"Done"}}'
     fn start(&mut self) {
         let disk = self.place().path("disk");
         let limits = format!("{LIMITS}|look for room=100");
+        let (hold, _) = self.hold();
         let variables = [
+            ("ORCHARD_HOLD_AT", &*hold),
             ("ORCHARD_DISK", disk.to_str().unwrap()),
             ("ORCHARD_LIMITS", &limits),
         ];
         let program = own(env!("CARGO_BIN_EXE_orchard"));
         self.host = Some(Orchard::start_with(&program, self.place(), &variables));
         self.is_asked();
+    }
+
+    /// Between the end of an interrupted agent and its next run. It holds nothing until it is put on.
+    fn hold(&self) -> (String, Hold) {
+        Hold::at(self.place(), "interrupt is due")
     }
 
     fn is_asked(&self) {
@@ -673,5 +691,72 @@ fn a_start_that_waits_for_room_is_the_one_that_the_owner_tapped() {
         }
         world.nothing_more_begins(expected, what);
         assert_eq!(world.runs(), Some(1), "{what}");
+    }
+}
+
+/// The owner interrupts Claude and writes to it. That tap ends the run, and later, without another one, the
+/// same agent goes on. It is a yes for that agent once, and only as long as nothing speaks against it.
+#[test]
+fn an_interrupt_lets_the_agent_that_the_owner_named_go_on_once() {
+    type Meanwhile = fn(&World);
+    let nothing: Meanwhile = |_| {};
+    let cases: [(&str, Meanwhile, usize, i64); 3] = [
+        ("nothing", nothing, 2, 2),
+        (
+            "the owner paused the project",
+            |world| {
+                let path = format!("/api/projects/{}/pause", world.project);
+                world.host().tap(&path, &json!({ "newest": 0 }));
+            },
+            1,
+            1,
+        ),
+        // The run is there already when its tool says who pays now, and ends before an agent works.
+        (
+            "somebody else signed in",
+            |world| world.signs_in("ben"),
+            1,
+            2,
+        ),
+    ];
+    for (what, meanwhile, agents, runs) in cases {
+        let mut world = World::new();
+        let task = world.task("Quiet hours");
+        world.starts(&task, BUILD, CLAUDE);
+        world.until_began(&[CLAUDE]);
+        world.asks(&task, BUILD, "get_brief", &json!({}));
+        let (_, hold) = world.hold();
+        hold.on();
+        let (path, mut words) = note(&world.host().task(&task), BUILD, "Leave the alarm alone.");
+        words["interrupt"] = true.into();
+        words["requestId"] = new_id().into();
+        world.host().tap(&path, &words);
+        hold.until_there();
+        meanwhile(&world);
+        hold.go_on();
+        let expected = vec![CLAUDE; agents];
+        world.until_began(&expected);
+        match what {
+            "nothing" => {
+                let same = |phase: &Value| phase["run"]["agent"] == "The same agent goes on.";
+                world.host().until(&task, BUILD, same);
+                // The page that lost the answer sends the same tap again.
+                world.host().tap(&path, &words);
+                world.is_done(&task, BUILD);
+            }
+            "somebody else signed in" => {
+                let refused = |phase: &Value| {
+                    let said = phase["run"]["detail"].as_str().unwrap_or_default();
+                    phase["run"]["generation"] == 2 && said.contains("Somebody else is signed in")
+                };
+                world.host().until(&task, BUILD, refused);
+            }
+            _ => {
+                let over = |phase: &Value| phase["run"]["interrupted"]["goesOn"] == false;
+                world.host().until(&task, BUILD, over);
+            }
+        }
+        world.nothing_more_begins(&expected, what);
+        assert_eq!(world.runs(), Some(runs), "{what}");
     }
 }

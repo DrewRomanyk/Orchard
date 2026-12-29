@@ -127,6 +127,11 @@ impl Why {
         self.row().1
     }
 
+    /// The words after "because".
+    pub fn says(self) -> &'static str {
+        self.row().2
+    }
+
     pub fn named(name: &str) -> Option<Self> {
         let row = WHY.iter().find(|(_, known, _)| *known == name);
         row.map(|(why, ..)| *why)
