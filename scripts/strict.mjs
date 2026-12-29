@@ -4,6 +4,7 @@
 // The table names only the files that hold the rules themselves, and of a few the functions that do. It can only be widened, never narrowed: a line `Strict: rights` in the
 // text of a pull request or in a review adds an area, and nothing takes one away. In crates/ a file that stands in neither
 // list counts as all of them.
+import { GROUPS_OF, PROGRAMS, header, namesIn, programIn } from "./programs.mjs";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,10 +14,11 @@ import { TEST as HAS_TEST } from "./rust-files.mjs";
 
 export const AREAS = ["data", "rights", "start"];
 /** Of quick.mjs, what guards an area. Of the slow ones each has those that found something of it. */
+const slow = area => PROGRAMS.filter(one => one.slow.includes(area) || one.wrong.length).map(one => one.name);
 const ITS = {
-  data: { groups: ["data"], slow: ["seven-steps", "wait-for-others"], host: [] },
-  rights: { groups: ["rights", "outside"], slow: ["let-a-bot-merge", "open-as-an-artifact", "seven-steps", "what-is-told"], host: ["proof", "stranger"] },
-  start: { groups: ["start", "room", "plugins", "accounts"], slow: ["build-on-others", "seven-steps", "wait-for-others"], host: ["one-tap", "tries"] },
+  data: { groups: GROUPS_OF.data, slow: slow("data"), host: [] },
+  rights: { groups: GROUPS_OF.rights, slow: slow("rights"), host: ["proof", "stranger"] },
+  start: { groups: GROUPS_OF.start, slow: slow("start"), host: ["one-tap", "tries"] },
 };
 /** The programs of Rust tests that guard these areas, the slow ones too. */
 export const guardsOfAreas = areas => [...new Set(areas.flatMap(one => [...ITS[one].groups.flatMap(group => GUARDS[group]), ...ITS[one].slow]))].sort();
@@ -88,19 +90,53 @@ function decisive(file, text) {
   return own.split("\n").map(line => /\.ya?ml$/.test(file) ? line.trimEnd() : line.trim()).filter(line => line && !(file.endsWith(".sql") ? /^--/ : /^\/\/|^#\[(derive|must_use|allow|expect)\b[^\]]*\]$/).test(line)).join("\n");
 }
 
-/** Whether somebody said of a file of crates/ that it decides nothing. */
-export const isOrdinary = file => areasOfFile(file).length === 0 && DECIDES_NOTHING.some(one => one.test(file));
+const SOURCE = /^crates\/[^/]+\/src\/.*\.rs$/;
+const PROGRAM = /^(?:journeys|crates\/[^/]+\/tests)\/([^/]+)\.rs$/;
+const ordinary = file => DECIDES_NOTHING.some(one => one.test(file));
 
-/** Of a file with tests, the areas that it guards by the lists here, whatever its mark says. */
+/** A source file can add areas to its row, or stand on its own where there is no row. */
+export function decisionsIn(file, text) {
+  const floor = areasOfFile(file), { lines, value } = header(text, "Decides");
+  const extra = value === "nothing" ? [] : namesIn(value, AREAS);
+  const wrong = !extra && (lines.length > 0 || !floor.length && !ordinary(file));
+  return { lines, wrong, areas: wrong ? AREAS : AREAS.filter(area => floor.includes(area) || extra?.includes(area)) };
+}
+
+export function wrongDecisions(file, text) {
+  if (!SOURCE.test(file) || !decisionsIn(file, text).wrong) return [];
+  return [`${file} needs one line before its code: // Decides: <${AREAS.join(", ")}> or // Decides: nothing`];
+}
+
+export const isOrdinary = (file, text = "") => decisionsIn(file, text).areas.length === 0;
+
+/** Of a file with tests, the areas that it guards by the lists here, whatever its Guards mark says. */
 function guardedBy(file) {
   if (/^web\/tests\/panel\/.*\.ts$/.test(file) || SCRIPTS.test(file.replace(/\.test\.mjs$/, ".mjs")) || GUARDS_OF_PAGE.some(name => file === `web/tests/browser/${name}.spec.ts`)) return ["rights"];
   if (/^crates\/[^/]+\/src\//.test(file)) return areasOfFile(file.replace(/\/tests\.rs$/, ".rs"));
-  const [, program] = /^(?:journeys|crates\/[^/]+\/tests)\/([\w-]+)\.rs$/.exec(file) ?? [];
+  const [, program] = PROGRAM.exec(file) ?? [];
   return AREAS.filter(one => hostTestsOfAreas([one]).includes(file) || program && guardsOfAreas([one]).includes(program));
 }
 /** The files of crates/ that hold rules of these areas and have tests inside. */
-export const insideOf = (folder, areas) => execFileSync("git", ["ls-files", "crates/*/src/*.rs"], { cwd: folder, encoding: "utf8" }).split("\n")
-  .filter(file => file && guardedBy(file).some(one => areas.includes(one)) && existsSync(join(folder, file)) && HAS_TEST.test(readFileSync(join(folder, file), "utf8")));
+export const insideOf = (folder, areas) => execFileSync("git", ["ls-files", "-z", "crates/*/src/*.rs"], { cwd: folder, encoding: "utf8" }).split("\0")
+  .filter(file => {
+    if (!file || !existsSync(join(folder, file))) return false;
+    const text = readFileSync(join(folder, file), "utf8");
+    return HAS_TEST.test(text) && decisionsIn(file, text).areas.some(area => areas.includes(area));
+  });
+
+/** Compare the actual two versions, even when merge.mjs has neither checked out. */
+function selection(file, before, now, testsGone) {
+  const source = SOURCE.test(file);
+  if (!source && !PROGRAM.test(file)) return {};
+  const read = text => source ? decisionsIn(file, text) : programIn(text);
+  const old = read(before), next = read(now);
+  const changed = old.lines.join("\n") !== next.lines.join("\n");
+  const areas = [...(before ? old.areas : []), ...(now ? next.areas : [])];
+  const invalid = source ? next.wrong : next.lines.length && next.wrong.length;
+  const strict = changed ? ["rights", ...areas] : invalid && now ? [...AREAS] : [];
+  if (testsGone && (source || old.lines.length)) strict.push(...old.areas);
+  return { strict, decisions: source ? areas : undefined };
+}
 
 /** The lines that begin a test, and those that keep one from running. */
 const TEST = /^#\[(\w+::)?test\b|^(for \(.*\) )?(test|it)\(|^def test_/, LEFT_OUT = new RegExp([
@@ -141,20 +177,20 @@ export function changesOf(folder, from, to) {
     const others = pairs.filter(one => one.file !== file && /^crates\/[^/]+\/src\/(?!.*\/tests\.rs$)/.test(one.file)).map(one => one.now);
     const [was, is] = changed.get(file) ?? [], mayRun = was !== is && ![was, is].includes("000000");
     const testsGone = Math.max(tests[0] - tests[1], leftOut[1].length, 0);
-    return { file, isNew: was === "000000" || !changed.has(file), decides: mayRun || decisive(file, before) !== decisive(file, withoutNew(file, before, now, others)), testsGone, lost: lostIn(file, before, now, testsGone > 0) };
+    return { file, ...selection(file, before, now, testsGone), isNew: was === "000000" || !changed.has(file), decides: mayRun || decisive(file, before) !== decisive(file, withoutNew(file, before, now, others)), testsGone, lost: lostIn(file, before, now, testsGone > 0) };
   });
 }
 
 /** What makes a change strict: each area with the files that do. */
 export function whyStrict(changes) {
   const why = Object.fromEntries(AREAS.map(one => [one, []]));
-  for (const { file, isNew, decides, testsGone, lost = [] } of changes.filter(({ file }) => !file.endsWith(".md"))) {
-    const its = decides ? areasOfFile(file) : [];
+  for (const { file, isNew, decides, testsGone, lost = [], strict = [], decisions } of changes.filter(({ file }) => !file.endsWith(".md"))) {
+    const its = decides ? [...decisions ?? areasOfFile(file)] : [];
     // A new one also where the others decide nothing, because nobody has read it yet.
-    if (decides && /^crates\//.test(file) && its.length === 0 && (!DECIDES_NOTHING.some(one => one.test(file)) || isNew && /^crates\/[^/]+\/(src\/|build\.rs$|Cargo\.toml$)/.test(file))) its.push(...AREAS);
+    if (decides && /^crates\//.test(file) && its.length === 0 && (!decisions && !ordinary(file) || isNew && /^crates\/[^/]+\/(src\/|build\.rs$|Cargo\.toml$)/.test(file))) its.push(...AREAS);
     // Whether a test that is still there asks for less nobody can tell by its lines, so each reviewer has to say that.
     if (testsGone > 0) its.push(...guardedBy(file));
-    its.push(...lost);
+    its.push(...lost, ...strict);
     for (const one of new Set(its)) why[one].push(file);
   }
   return why;

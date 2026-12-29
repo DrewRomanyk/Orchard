@@ -1,6 +1,7 @@
 // Guards rights: which guards of a change no quick check leaves out without a word
 // node --test scripts/quick.test.mjs
 // Which tests guard what a change touches, against the programs and the files that are really there.
+import { PROGRAMS, programIn, wrongPrograms } from "./programs.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -33,6 +34,34 @@ test("each file of Rust has guards, and one that nobody knows has all of them", 
   assert(files.length > 100);
   for (const file of files) assert(guardsOf([file], known).length > 0, file);
   assert.deepEqual(guardsOf(["docs/handoff.md", "crates/host/README.md", "web/src/App.tsx"], known), []);
+});
+
+test("each test program says once when it runs and what a worker can run", () => {
+  assert.deepEqual(wrongPrograms(root, packages, PROGRAMS), []);
+  const file = "journeys/mine.rs", target = { name: "mine", kind: ["test"], src_path: root + file };
+  const runs = "// Runs with: rights, room\n", inside = "// In Orchard: yes\n", body = "#[test]\nfn mine() {}\n";
+  const wrong = (text, targets = [target]) => wrongPrograms(root, [{ targets }], [{ name: "mine", file, ...programIn(text) }]);
+  const good = runs + inside + body;
+  assert.deepEqual(wrong(good), []);
+  assert.deepEqual(programIn(good).areas, ["rights", "start"]);
+  for (const text of [inside, runs, runs + good, inside + good, body + good, runs + "// In Orchard: no", runs + "// In Orchard: maybe",
+    ...["rights, rights", "unknown", "none, rights", "slow", "slow room", "slow start, start"].map(value => `// Runs with: ${value}\n` + inside)]) {
+    assert.match(wrong(text).join(), /mine.rs.*(Runs with|In Orchard):/, text);
+    assert.deepEqual(programIn(text).areas, ["data", "rights", "start"]);
+  }
+  for (const targets of [[], [target, target], [{ ...target, name: "another" }]]) assert(wrong(good, targets).length);
+  assert(wrongPrograms(root, [{ targets: [target] }], []).length);
+});
+
+test("a worker starts only eligible programs and names every omission with its reason", () => {
+  const lines = execFileSync(process.execPath, ["scripts/worker-tests.mjs", "--list"], { cwd: root, encoding: "utf8" }).trim().split("\n");
+  const command = lines.pop().split(" --test ");
+  assert.equal(command.shift(), "cargo test --no-fail-fast --locked --workspace --all-features --lib");
+  assert.equal(lines.shift(), `Rust tests inside Orchard, ${lines.length} files left out`);
+  assert.deepEqual(lines, PROGRAMS.filter(one => one.left).map(one => `  ${one.name}: ${one.left}`));
+  assert.deepEqual([...command, ...lines.map(line => line.trim().split(":")[0])].sort(), programs.toSorted());
+  assert(command.includes("wait-for-others") && command.includes("answer-once"));
+  assert(!command.includes("killed-host") && !command.includes("as-a-service"));
 });
 
 test("a page that programs of tests read has these", () => {

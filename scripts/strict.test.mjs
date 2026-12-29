@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { AREAS, areasOf, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, isOrdinary, saidStrict, strictLines, toGuard, whyStrict } from "./strict.mjs";
+import { decisionsIn, wrongDecisions, AREAS, areasOf, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, isOrdinary, saidStrict, strictLines, toGuard, whyStrict } from "./strict.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const of = (file, { decides = true, testsGone = 0 } = {}) => areasOf([{ file, decides, testsGone }]).join(",");
@@ -45,7 +45,7 @@ test("a file in crates/ that nobody gave a place counts as all areas", () => {
 
 test("each file of crates/ that is there has its place, and each name in the table is one of a file", () => {
   const files = execFileSync("git", ["ls-files", "crates"], { cwd: root, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(root, file)));
-  assert.deepEqual(files.filter(file => of(file) === ALL), []);
+  assert.deepEqual(files.filter(file => of(file) === ALL && (!/^crates\/[^/]+\/src\/.*\.rs$/.test(file) || decisionsIn(file, readFileSync(join(root, file), "utf8")).wrong)), []);
   const text = execFileSync("cat", [join(root, "scripts/strict.mjs")], { encoding: "utf8" });
   for (const [, crate, names] of text.matchAll(/\b(core|store|host)\("([^"]+)"\)/g)) {
     // `orchard/(a|b)` stands behind the others.
@@ -60,7 +60,7 @@ test("a file that counts as ordinary has none of the words of a decision", () =>
   const WORDS = /\boutdated\(|Refusal::Outdated|\b(may|same)_\w+\(|\bsame_(person|repository|earlier)\b|\bself\.launch\(|\b(Network|Sandbox|Access)::|\bhooksPath\b|\btoken_hash\b|\bis_over\b/;
   /** Why it stands there all the same. */
   const all_the_same = { "crates/host/src/desk.rs": "the names of what the desk does, with no body", "crates/host/src/types/page.rs": "whether a test may write the types of the page" };
-  const files = execFileSync("git", ["ls-files", "crates/*/src/*.rs"], { cwd: root, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(root, file)) && isOrdinary(file) && !file.endsWith("/tests.rs"));
+  const files = execFileSync("git", ["ls-files", "crates/*/src/*.rs"], { cwd: root, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(root, file)) && isOrdinary(file, readFileSync(join(root, file), "utf8")) && !file.endsWith("/tests.rs"));
   assert(files.length > 5);
   assert.deepEqual(files.filter(file => WORDS.test(readFileSync(join(root, file), "utf8").replaceAll(/^\s*\/\/.*$/gm, ""))), Object.keys(all_the_same));
 });
@@ -103,6 +103,52 @@ test("whoever takes away a test of an area or keeps it from running is strict as
       assert.equal(now(), is, `${where}: ${text}`);
       git("checkout", "--quiet", ".");
     }
+  });
+});
+
+test("a file can add to its row or give itself a place, and an unreadable line counts for all", () => {
+  const file = "crates/store/src/new.rs", body = "fn a() {}\n", mark = "// Decides: start\n";
+  for (const text of ["", "// Decides: unknown\n", "// Decides: data, data\n", mark + mark, body + mark, "// Decides: nothing, data\n"]) {
+    assert.match(wrongDecisions(file, text + body).join(), /new.rs.*Decides:/);
+    assert.deepEqual(decisionsIn(file, text + body).areas, AREAS);
+  }
+  assert.deepEqual(wrongDecisions(file, mark + body), []);
+  assert.deepEqual(decisionsIn("crates/store/src/lib.rs", mark).areas, ["data", "start"]);
+  assert.deepEqual(decisionsIn("crates/store/src/lib.rs", "// Decides: nothing").areas, ["data"]);
+  assert(isOrdinary(file, "// Decides: nothing"));
+  assert(!isOrdinary("crates/store/src/favorites.rs", mark));
+  folder({ [file]: mark + body + "#[test]\nfn mine() {}\n" }, ({ its, write, now }) => {
+    assert.deepEqual(insideOf(its, ["start"]), [file]);
+    assert.deepEqual(insideOf(its, ["data"]), []);
+    write(file, mark + body);
+    assert.equal(now(), "start");
+    write(file, body);
+    assert.equal(now(), ALL);
+  });
+});
+
+test("selection lines count on both sides even with no change of code and neither version checked out", () => {
+  const file = "crates/core/src/mine.rs", body = "fn mine() {}\n", test = "journeys/mine.rs", inside = "// In Orchard: yes\n";
+  for (const [path, before, after, expected] of [
+    [file, "// Decides: start\n", "// Decides: data\n", ALL],
+    [file, "// Decides: data\n", "// Decides: nothing\n", "data,rights"],
+    ["crates/store/src/lib.rs", "", "// Decides: start\n", ALL],
+    [test, "// Runs with: slow data\n" + inside, "// Runs with: room\n" + inside, ALL],
+    [test, "// Runs with: room\n" + inside, "// Runs with: none\n" + inside, "rights,start"],
+    [test, "// Runs with: none\n" + inside, "// Runs with: none\n// In Orchard: no, Needs a port\n", "rights"],
+    [test, "// Runs with: data\n" + inside, inside, ALL],
+  ]) folder({ [path]: before + body }, ({ its, git, write, now }) => {
+    write(path, after + body);
+    assert.equal(now(), expected);
+    git("commit", "--quiet", "-am", "Another line");
+    write(path, body);
+    assert.equal(areasOf(changesOf(its, "HEAD~1", "HEAD")).join(","), expected);
+  });
+  folder({ [file]: "// Decides: start\n" + body }, ({ write, now, its }) => {
+    write(file, "// Decides: start\nfn other() {}\n");
+    assert.equal(now(), "start");
+    rmSync(join(its, file));
+    assert.equal(now(), "rights,start");
   });
 });
 

@@ -56,8 +56,9 @@ const TABLE = [
   [/^scripts\/((merge|lane)(\.test)?\.mjs|(strict|guards|quick|chance|first-wrong|chance-issues|what-ran|rust-files)\.mjs|divide\.mjs|weights\.json|light|github\/.+)$|^\.github\//, { join: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
   [/^scripts\/callers(\.test)?\.mjs$/, { callers: true }],
+  [/^scripts\/programs\.mjs$/, { join: true }],
   // Its tests always run.
-  [/^scripts\/(check-repo\.mjs|(budget|nearest)(\.test)?\.mjs|(first-wrong|chance|quick|strict|guards)\.test\.mjs|near\.mjs|measure\.py)$/, {}],
+  [/^scripts\/((check-repo|worker-tests)\.mjs|(budget|nearest)(\.test)?\.mjs|(first-wrong|chance|quick|strict|guards)\.test\.mjs|near\.mjs|measure\.py)$/, {}],
 
   [/^web\/tests\/browser\/([\w-]+)\.spec\.ts$/, ([, name]) => ({ web: true, browser: [name] })],
   [/^web\/tests\/host\//, { web: true, browser: ["host"] }],
