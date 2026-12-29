@@ -80,6 +80,7 @@ for (const [file, name, path, section] of [
     const html = await draw(file, name, { params: new URLSearchParams(), section }, [path, paths.read.projects, paths.read.inbox, paths.read.bundles, paths.read.plugins, paths.read.initiatives, paths.read.allTasks, paths.read.accounts, ...allowing, ...rows], common);
     assert.match(html, /<h1/);
     assert.doesNotMatch(html, /undefined|NaN|\[object|Loading/);
+    if (section === "accounts") assert.match(html, /as soon as you tap/, "what allowing one would let start");
   });
 }
 
