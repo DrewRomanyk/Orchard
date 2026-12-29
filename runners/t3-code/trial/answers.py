@@ -594,8 +594,8 @@ class Answers(unittest.TestCase):
             told = self.t3.look("449")
             return time.monotonic() - began, told
 
-        # One that is refused at once waits for nothing, so it says how slow this computer is.
-        usual, _ = look(refuse("busy"))
+        # Nothing goes wrong here, so it says how slow this computer is, and no wait after a fault is a part of it.
+        usual, _ = look(lambda _, usual: usual())
         for name, answer in {
             "slow": slow, "hangs": hangs, "hangs later": late, "refused": refuse("busy"),
         }.items():

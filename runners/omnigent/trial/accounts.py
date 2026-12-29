@@ -1325,12 +1325,14 @@ class Accounts(Case):
 
     def test_the_end_does_not_wait_longer_if_the_clock_is_set_back(self):
         run = self.begin()
+        # Nothing has ended here, so no wait for the end is a part of it. A look after the end waits for two seconds, and
+        # one that waits longer for at least two more.
+        usual = self.takes(lambda: self.assertEqual(self.look(run)["state"]["is"], "working"))
         self.ends()
         self.server.log = "fails"
-        # Each of them waits two seconds after the end, and only one that waits longer takes two more.
-        usual = self.takes(lambda: self.look(run))
+        self.look(run)
         self.change_notes(lambda notes: (notes.pop("over"), notes.update(ended=notes["ended"] + 3_600_000)))
-        self.assertLess(self.takes(lambda: self.assertEqual(self.look(run)["state"]["end"], {"is": "completed"})), usual + 2)
+        self.assertLess(self.takes(lambda: self.assertEqual(self.look(run)["state"]["end"], {"is": "completed"})), usual + 3)
         self.server.log = None
         self.assertTrue(self.read_to_the_end(run)[1]["last"])
 

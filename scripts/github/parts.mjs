@@ -191,7 +191,7 @@ const cut = (text, most) => text.length <= most ? text : `${text.slice(0, most)}
 async function join() {
   const read = name => JSON.parse(readFileSync(path(TOLD, name), "utf8")), names = existsSync(TOLD) ? readdirSync(TOLD).filter(one => one.endsWith(".json") && one !== "plan.json") : [];
   const its = existsSync(PLAN) ? read("plan.json") : undefined, { runs } = chosen();
-  const { state, title, text } = !its ? { state: "error", title: "No result: nobody planned this check", text: "" }
+  const { state, title, text } = !its ? { state: "error", title: "No result: nobody planned this check. If only some jobs were started again, start all of them", text: "" }
     : result({ plan: its, told: names.map(read), commit, seconds: (Date.now() - its.began) / 1000, what: runs });
   await quietly(() => console.log(cut(`${title}.\nCommit ${commit}.\n\n${text}`, 60_000)));
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `~~~~~~~~\n${cut(`${title}.\n\n${text}`, 30_000).replaceAll("~~~~~~~~", "~~~~~~~")}\n~~~~~~~~\n`);

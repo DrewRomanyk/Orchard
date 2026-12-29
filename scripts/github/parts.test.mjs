@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join as path } from "node:path";
+import { join as path, matchesGlob } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, share } from "../divide.mjs";
@@ -280,7 +280,7 @@ function asJob(command, { event, told = [], its = plan, here = new URL(".", impo
     writeFileSync(at("gh"), `#!/bin/sh\nprintf '%s\\n' "$@" >> "${at("asked")}"\n`, { mode: 0o755 });
     for (const [name, text] of Object.entries(programs)) writeFileSync(at(name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
     writeFileSync(at("event.json"), JSON.stringify(event));
-    if (command === "join") writeFileSync(at("told/plan.json"), JSON.stringify({ ...its, began: Date.now() }));
+    if (command === "join" && its) writeFileSync(at("told/plan.json"), JSON.stringify({ ...its, began: Date.now() }));
     told.forEach((one, number) => writeFileSync(at(`told/${number}.json`), JSON.stringify(one)));
     const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("parts.mjs", here)), command], { encoding: "utf8", env: { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA,
       RUNNER_TEMP: folder, GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_PATH: at("event.json"), GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1" } });
@@ -290,6 +290,24 @@ function asJob(command, { event, told = [], its = plan, here = new URL(".", impo
   }
 }
 const pullOf = repo => ({ pull_request: { head: { ref: "one", repo }, base: { ref: TRUNK }, body: "" } }), OWN = { full_name: "a/b" };
+
+test("a run that is started again counts nothing that an earlier attempt of it said or built", () => {
+  // GitHub keeps what every attempt left, and gives whoever asks for a name the one with the highest number, which need not be the newest.
+  const names = step => [...step.matchAll(/^ {10}(?:name|pattern): (.+)$/gm)].map(([, name]) => name), all = Object.keys(jobs).flatMap(job => stepsOf(job).flatMap(names));
+  const said = (name, attempt, job) => name.replace("${{ github.run_attempt }}", attempt).replace("${{ github.job }}", job).replace("${{ strategy.job-index }}", "1");
+  const kept = attempt => ["plan", "build", "behind", "alone"].flatMap(job => stepsOf(job).filter(step => /uses: (&upload actions\/upload|\*upload)/.test(step)).flatMap(names).map(name => said(name, attempt, job)));
+  assert.deepEqual(kept(2), ["told-2-plan", "built-2", "told-2-build-1", "told-2-behind-1", "told-2-alone-1"]);
+  const [wanted] = names(stepsOf("result").find(step => step.includes("download-artifact"))), [built] = names(stepsOf("behind").find(step => step.includes("download-artifact")));
+  for (const [attempt, others] of [[1, [2, 11, 12]], [2, [1, 12, 21]], [11, [1, 2, 111]]]) {
+    assert(kept(attempt).includes(said(built, attempt)));
+    const isRead = one => matchesGlob(one, said(wanted, attempt));
+    assert.equal(kept(attempt).filter(isRead).length, 4, "all that its own parts say");
+    assert.deepEqual(others.flatMap(kept).filter(one => isRead(one) || one === said(built, attempt)), []);
+  }
+  assert.equal(all.length, 7);
+  // Then the plan of the first attempt is not there either, and the check has no result.
+  assert.match(asJob("join", { event: pullOf(OWN), told: good(), its: null }).said, /^No result: nobody planned this check\. If only some jobs were started again, start all of them\.$/m);
+});
 
 test("the last job writes one status to the commit it checked, and it is what the parts say", () => {
   const passed = asJob("join", { event: pullOf(OWN), told: good() });
