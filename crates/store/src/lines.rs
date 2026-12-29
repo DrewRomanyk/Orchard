@@ -4,18 +4,12 @@
 
 use sqlx::{Result, SqliteConnection};
 
-/// Gives each task from before there were lines the one that it always had. Everything that was built and
-/// sent for it is of that one, and nothing else about it changes.
+/// Gives each task from before there were lines the one that it always had. What was built and sent for it
+/// already names that one.
 pub(crate) async fn fill(tx: &mut SqliteConnection) -> Result<()> {
-    for sql in [
-        "INSERT INTO lines(space,id,task,number) SELECT space, id||'-1', id, 1 FROM tasks
-        WHERE NOT EXISTS (SELECT 1 FROM lines l WHERE l.space=tasks.space AND l.task=tasks.id)",
-        "UPDATE phases SET line=task||'-1' WHERE line IS NULL AND task IS NOT NULL AND designs=0",
-        "UPDATE sendings SET line=task||'-1' WHERE line IS NULL",
-        "UPDATE create_wishes SET line=task||'-1' WHERE line IS NULL",
-    ] {
-        sqlx::query(sql).execute(&mut *tx).await?;
-    }
+    let sql = "INSERT INTO lines(space,id,task,number) SELECT space, id||'-1', id, 1 FROM tasks
+        WHERE NOT EXISTS (SELECT 1 FROM lines l WHERE l.space=tasks.space AND l.task=tasks.id)";
+    sqlx::query(sql).execute(tx).await?;
     Ok(())
 }
 

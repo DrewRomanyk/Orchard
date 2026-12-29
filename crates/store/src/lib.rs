@@ -822,9 +822,19 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                     "DROP TRIGGER IF EXISTS drafts_accepted",
                     "DROP TRIGGER IF EXISTS drafts_left_out",
                     "DROP TRIGGER IF EXISTS drafts_insert",
+                    // This is no news of any task, and would put all of them on top of the list.
+                    "DROP TRIGGER IF EXISTS sendings_update",
+                    "DROP TRIGGER IF EXISTS create_wishes_update",
                 ] {
                     tx.execute(old).await?;
                 }
+                // The one change that the task always had. `lines::fill` makes it.
+                let builds = match table {
+                    "phases" => "task IS NOT NULL AND designs=0",
+                    _ => "true",
+                };
+                let its = format!("UPDATE {table} SET line=task||'-1' WHERE {builds}");
+                tx.execute(&*its).await?;
             }
             if column == "given" {
                 own_words::given_before(&mut tx, table).await?;
