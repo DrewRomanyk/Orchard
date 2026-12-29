@@ -1,3 +1,4 @@
+// Guards tap, data: one tap makes one initiative and starts its Lead, also when the answer got lost
 import type { Page } from "@playwright/test";
 import { projectChoice, sidebar, takes } from "../browser/orchard.ts";
 import { expect, loses, test, type Orchard } from "./orchard.ts";

@@ -1,3 +1,4 @@
+// Guards tap, data: one tap makes the initiative and gives the words to its Lead, or does nothing, and nothing is made twice
 import type { Locator, Page } from "@playwright/test";
 import { addProject, asBefore, audit, expect, pick, pickProject, projectChoice, reads, takes, test, type Orchard } from "./orchard.ts";
 
