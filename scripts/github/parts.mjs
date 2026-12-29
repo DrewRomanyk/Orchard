@@ -141,7 +141,7 @@ export function result({ plan, told, commit, seconds, what }) {
   const log = joined({ plan, told: told.filter(one => one.commit === commit), seconds, what });
   const isRed = told.some(one => one.commit === commit && one.steps.some(step => step.is === "FAIL"));
   if (wrong.length > 0 && !isRed) return { state: "error", title: `No result: ${wrong[0]}${wrong.length > 1 ? `, and ${wrong.length - 1} more` : ""}`, text: wrong.join("\n") };
-  const said = judge({ code: isRed ? 1 : 0, log, runs: what });
+  const said = judge({ code: isRed ? 1 : 0, log, runs: what, failures: told.filter(one => one.commit === commit).flatMap(one => one.failures ?? []) });
   const missing = unsure(told).filter(one => plan.guarded.includes(one));
   if (said.state === "success" && missing.length > 0) said.title += `. Not all that guards ${missing.join(", ")} can run here`;
   if (wrong.length === 0) return said;

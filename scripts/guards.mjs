@@ -82,3 +82,15 @@ export function wrongGuards(root, files) {
     return [...wrong.map(why => `${file}, ${why}`), ...(all ? [] : [`${file} does not say what it guards. At its top: ${file.endsWith(".py") ? "#" : "//"} Guards <${WORDS.join(", ")}>: <what>, or: Guards nothing`])];
   });
 }
+
+/** A whole run can retry Rust and page tests. A missing file or a Rust submodule whose mark lives elsewhere cannot clear a failure. */
+export function guardsSomething(root, { file, name }) {
+  if (!file || !FILES.test(file) || file.split("/").includes("..") || file.endsWith(".rs") && name?.includes("::")) return true;
+  try {
+    return Boolean(whatGuards(file, readFileSync(join(root, file), "utf8"), name));
+  } catch {
+    return true;
+  }
+}
+
+export const SAFETY_FAILED = "Red: a safety test failed once";

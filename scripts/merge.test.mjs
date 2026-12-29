@@ -41,6 +41,10 @@ function gitHub(path) {
   } else if (what.includes("/check-runs?")) answer({ check_runs: now.checks.filter(one => one.sha === sha).slice(what.includes("&filter=all") ? 0 : -1) });
   else if (group === "api" && what.includes("/statuses/")) now.statuses.unshift({ sha, created_at: new Date().toISOString(), ...fields });
   else if (group === "api" && now.isSilent?.some(one => what.includes(one))) process.exit(1);
+  else if (what.includes("/comments?")) {
+    const [, number, page] = /\/pulls\/(\d+)\/comments\?per_page=100&page=(\d+)$/.exec(what);
+    answer((now.pulls.find(one => one.number === Number(number)).inline ?? []).slice((page - 1) * 100, page * 100));
+  }
   else if (what === "graphql") {
     const one = now.pulls.find(one => args.includes(`number=${one.number}`));
     if (!/itemTypes:\[HEAD_REF_FORCE_PUSHED_EVENT,HEAD_REF_DELETED_EVENT\]/.test(fields.query)) process.exit(1);
@@ -67,7 +71,7 @@ const says = (sha, state, description, { context = "Linux", minutes = 0 } = {}) 
 const GREEN = "Passed the quick check: 12 tests, 1 skipped, in 9 min. Without the Mac's part";
 const review = (commit, { by = "Opus", kind = "Review", found = "nothing open", strict = "Strict: no", more = {} } = {}) => change((now) => {
   const { comments } = now.pulls.find(one => one.number === 1);
-  comments.push({ authorAssociation: "OWNER", createdAt: ago(100 - comments.length), body: [`${kind} at ${commit} by ${by}: ${found}`, strict, "", "What I read."].join("\n"), ...more });
+  comments.push({ authorAssociation: "OWNER", createdAt: ago(100 - comments.length), body: [`${kind} at ${commit} by ${by}: ${found}`, strict, "", "What I read.", "", "Nothing open."].join("\n"), ...more });
 });
 const edit = how => change(now => how(now.pulls.find(one => one.number === 1)));
 function commit(files, { onto, branch }) {
@@ -186,7 +190,7 @@ test("a review has to be there, by somebody who may write, with nothing open and
   for (const authorAssociation of ["NONE", "CONTRIBUTOR"]) review(head, { more: { authorAssociation } });
   refuses(/^#1 has no review\./);
   review(head, { strict: "Nothing else" });
-  refuses(/^The review of #1 by Opus has no line "Strict: no"/);
+  refuses(/give the areas or "no" on the second line/);
   review(head, { found: "Nothing open." });
   works("merge", "1");
 });
@@ -235,10 +239,10 @@ test("a comment that is no readable review stops the merge, because it may say n
     say(body);
     refuses(/^A review of #1 by Codex does not say "nothing open": two things open/);
   }
-  say(`Answer to the review at ${head}: all is repaired\n\nThe review at ${head.slice(0, 9)} found eight.`);
+  say(`Answer to the review at ${head}: all is repaired\n\nThe review at ${head.slice(0, 9)} found eight.\n\nNothing open.`);
   works("merge", "1");
   edit(one => one.state = "OPEN");
-  for (const body of ["**Answered:** abc1234 repairs what the review said", "Answers to the second reading", "", "> only what somebody else said"]) {
+  for (const body of ["**Answered:** abc1234 repairs what the review said\n\nNothing open.", "Answers to the second reading\n\nNothing open.", "", "> only what somebody else said"]) {
     say(body);
     works("merge", "1");
     edit(one => one.state = "OPEN");
@@ -253,11 +257,11 @@ test("what somebody quotes is no review of theirs, neither a yes nor a no", () =
   say(`${quoted}`.replace(/\n\nStrict: no$/, ""));
   refuses(/^#1 has no review\./);
   review(head, { found: "two things open" });
-  say(`Answer\n\n${quoted}`);
+  say(`Answer\n\n${quoted}\n\nNothing open.`);
   review(head, { by: "Codex" });
   refuses(/^A review of #1 by Opus does not say "nothing open"/);
   review(head);
-  say(`> Review at ${head} by Opus: two things open\n\nAnswer: that is repaired.`);
+  say(`> Review at ${head} by Opus: two things open\n\nAnswer: that is repaired.\n\nNothing open.`);
   works("merge", "1");
 });
 
@@ -1042,4 +1046,54 @@ test("it asks GitHub over HTTPS, also in a copy that was made over SSH, also on 
     assert.match(run("chance", "trunk").error, /https:\/\/github\.com\/somebody\/some\.git/);
     assert(!existsSync(join(root, "ssh")));
   }
+});
+
+test("An inline objection, even on the second page, counts and can ask for more guards", () => {
+  const head = pull(), line = (body, author_association = "OWNER") => ({ author_association, created_at: ago(1), html_url: "https://example.test/line", body });
+  const say = body => edit(one => one.inline = [...Array(100).fill(line("Please wait", "NONE")), line(body)]);
+  say("Please wait");
+  refuses(/comment that is no review/);
+  say(`Review at ${head} by Other: still wrong`);
+  refuses(/by Other.*still wrong/);
+  say("Strict: data");
+  refuses(/did not run all that guards data/);
+  assert.match(works("status", "1"), /in https:\/\/example.test\/line counts as data/);
+  say("Answer\n\nNothing open.");
+  change(now => now.isSilent = ["/comments?"]);
+  assert.equal(run("merge", "1").code, 1);
+  assert(!isMerged());
+  change(now => now.isSilent = []);
+  works("merge", "1");
+});
+
+test("A yes has to be visible at the very top, and the answer about strictness too", () => {
+  const head = pull(undefined, { isRead: false }), yes = `Review at ${head} by Reader: nothing open`, both = yes + "\nStrict: no";
+  for (const body of [`<!--\n${both}\n-->`, ` \t${both}`, `-     ${both}`, `1.     ${both}`, `\n<!--\n-->\n${both}`, `> a quote\n${both}`, `${yes}\n<!--\nStrict: no\n-->`, `${yes}\n    Strict: no`]) {
+    edit(one => one.comments = [{ authorAssociation: "OWNER", createdAt: ago(1), body }]);
+    assert.equal(run("merge", "1").code, 1, body);
+    assert(!isMerged());
+  }
+});
+
+test("Free words after Answer or below a yes can object without any special wording", () => {
+  const head = pull(), yes = `Review at ${head} by Other: nothing open\nStrict: no`, comments = hub().pulls[0].comments;
+  for (const body of ["Answer: wait for a repair", "Answer\n\nIt loses the first draft.", yes + "\nIt loses the first draft.", yes + "\nNothing open.\nWait.", yes + "\n<!--\nNothing open.\n-->"]) {
+    edit(one => one.comments = [...comments, { authorAssociation: "MEMBER", createdAt: ago(1), body }]);
+    assert.equal(run("merge", "1").code, 1, body);
+    assert(!isMerged());
+  }
+});
+
+test("A safety test that failed once leaves no hour to merge unrelated work", () => {
+  const base = git("rev-parse", "origin/trunk"), bad = trunk({ "bad.txt": "bad\n" });
+  says(bad, "failure", "Red: a safety test failed once", { minutes: 1 });
+  pull(undefined, { onto: base });
+  refuses(/safety test failed once.*only a repair/);
+  says(bad, "success", "Passed the whole: 5 tests");
+  const other = trunk({ "more.txt": "more" });
+  says(other, "failure", "Red by chance only: 1 test passed in all tries");
+  refuses(/safety test failed once.*only a repair/);
+  refuses(/does not contain/, "merge", "1", "--repairs", "Repair it");
+  pull(undefined, { onto: bad });
+  works("merge", "1", "--repairs", "Repair it");
 });

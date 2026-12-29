@@ -4,6 +4,10 @@ Description=Checks that GitHub starts for Orchard
 
 [Service]
 WorkingDirectory=%h/.local/share/orchard-checks/runner
+# If bash cannot start the hook, the hook cannot stop a worker.
+LimitNOFILE=65536
+ExecStartPre=/usr/bin/test -s %h/.local/share/orchard-checks/before-job.sh
+ExecStartPre=/bin/bash --noprofile --norc -n %h/.local/share/orchard-checks/before-job.sh
 ExecStart=%h/.local/share/orchard-checks/runner/run.sh
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 # Without this, run.sh passes no stop on, and GitHub thinks for minutes that this runner is still there.

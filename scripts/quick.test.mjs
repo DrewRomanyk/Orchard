@@ -6,13 +6,13 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { EVERY_TIME, GUARDS, GUARDS_OF_PAGE, guardsOf as guardsAmong, hostTestsThatSay, OTHERS, SLOW, testsOfHost } from "./quick.mjs";
+import { EVERY_AREA, EVERY_TIME, GUARDS, GUARDS_OF_PAGE, guardsOf as guardsAmong, hostTestsThatSay, OTHERS, SLOW, testsOfHost } from "./quick.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { packages } = JSON.parse(execFileSync("cargo", ["metadata", "--format-version=1", "--locked", "--no-deps"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }));
 const programs = packages.flatMap(one => one.targets).filter(one => one.kind[0] === "test").map(one => one.name);
 const known = () => false, guardsOf = (files, isUnknown) => guardsAmong(files, isUnknown, programs);
-const placed = [...Object.values(GUARDS).flat(), ...SLOW, ...OTHERS, ...EVERY_TIME];
+const placed = [...EVERY_AREA, ...Object.values(GUARDS).flat(), ...SLOW, ...OTHERS, ...EVERY_TIME];
 
 test("each guard is there, so that a new name does not leave one out without a word", () => {
   for (const name of placed) assert(programs.includes(name), `${name} is no program of tests`);
@@ -84,4 +84,17 @@ test("a test against a real Host plays if it expects a text of a line that a cha
   // It only moved, is new, is no text of the page, is too short to say anything, or is a piece of a word.
   for (const lines of [["-<p>About <a>", "+  <p>About <a>"], ["+<p>About <a>"], [`-import { About } from "About";`], ["-  const about = 1;"], [`-  <p>Bout</p>`], ["-  <p>Abou</p>"], ["-  <p>Ask</p>"], [`-  const key = "ApiKey";`], [`-  <p>Name of the thing</p>`]]) assert.deepEqual(said(...lines), [], lines.join());
   assert.deepEqual(said(`-  <p>${"About (".repeat(20_000)}</p>`), [], "a text without an end");
+});
+
+test("several questions still runs wherever any guards run", () => {
+  assert(EVERY_AREA.includes("several-questions"));
+  for (const file of ["crates/runner/src/git/mod.rs", "crates/store/src/favorites.rs", "packs/shop/pack.json", "contracts/runner/plan.json"]) {
+    assert(guardsOf([file], known).includes("several-questions"), file);
+  }
+});
+
+test("A strict change of the trunk name runs the scripts that use it", async () => {
+  const { whatToCheck } = await import("./what-to-check.mjs");
+  const need = whatToCheck(["scripts/trunk.mjs"], {});
+  assert.deepEqual([need.unknown, need.join, need.tidy, need.web], [[], true, true, false]);
 });

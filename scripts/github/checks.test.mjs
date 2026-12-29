@@ -186,10 +186,10 @@ test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
   assert.doesNotMatch(text, /on purpose|fine too/);
 });
 
-test("next never passes with a test that failed once, and its report begins with what is real", () => {
+test("main never passes with a test that failed once, and its report begins with what is real", () => {
   const once = report([GOOD, ["once", "Rust: the tests", "test result: FAILED. 1 passed; 1 failed;"]], { runs: "the whole" });
   assert.equal(judge({ code: 0, log: once, runs: "the whole" }).state, "failure");
-  const of = verdict => judge({ code: 1, log: report([GOOD, BAD], { runs: "the whole" }).replace("\nWhat ran:", `\nThe verdict: FAILED: ${verdict}\nRed\n\nWhat ran:`), runs: "the whole" });
+  const of = verdict => judge({ code: 1, failures: [{ file: "crates/runner/tests/self_check.rs", name: "a", is: "held" }], log: report([GOOD, BAD], { runs: "the whole" }).replace("\nWhat ran:", `\nThe verdict: FAILED: ${verdict}\nRed\n\nWhat ran:`), runs: "the whole" });
   const { state, title, text } = of("1 test passed in all tries, and still counts");
   assert.deepEqual([state, title], ["failure", "Red by chance only: 1 test passed in all tries"]);
   for (const verdict of ["1 test failed again, which is real. 1 test passed in all tries, and still counts", "4 tests passed in all tries, and still counts", "1 step failed without the name of a test"]) {
@@ -198,7 +198,7 @@ test("next never passes with a test that failed once, and its report begins with
   assert.match(text, /^The verdict: FAILED: 1 test passed in all tries, and still counts\nRed\n\n== Rust: the tests/);
 });
 
-test("the job leaves what failed by chance on next for merge.mjs, and lists what nobody repaired", () => inside(async ({ root, write, read, env }) => {
+test("the job leaves what failed by chance on main for merge.mjs, and lists what nobody repaired", () => inside(async ({ root, write, read, env }) => {
   const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
   const again = [{ file: "a.rs", name: "it --> breaks", is: "held" }];
   const say = (outcome, issues) => {
@@ -222,7 +222,7 @@ test("the job leaves what failed by chance on next for merge.mjs, and lists what
   assert.match(two.stdout, /Nobody could read which tests failed by chance/);
 }));
 
-test("next gets the whole and a pull request the quick check, with all of an area that its text names", () => {
+test("main gets the whole and a pull request the quick check, with all of an area that its text names", () => {
   assert.deepEqual(choose(PRIVATE), { branch: TRUNK, runs: "the whole", flags: ["--browser"], leaves: true });
   const saying = (body) => ({ ...PRIVATE, pull_request: { ...ofPull("x").pull_request, body } });
   assert.deepEqual(choose(saying("Why\r\n\r\nStrict: rights, data\r\n")).flags, ["--quick", ORIGINS, "--browser", "--strict", "data,rights"]);
@@ -231,31 +231,30 @@ test("next gets the whole and a pull request the quick check, with all of an are
   for (const name of ["web/new", "train/$(id)", "train/one --whole", "train/--whole", "a\ntrain/one"]) {
     assert.deepEqual(choose(ofPull(name)), { branch: name, runs: "the quick check", flags: ["--quick", ORIGINS, "--browser"] });
   }
-  for (const [ref, is] of [["next", "refs/remotes/origin/next"], ["main", "refs/remotes/origin/main"], ["--whole", ORIGINS], [undefined, ORIGINS]]) assert.equal(choose({ ...PRIVATE, pull_request: { ...ofPull("x").pull_request, base: { ref } } }).flags[1], is);
+  for (const ref of [TRUNK, "--whole", undefined]) assert.equal(choose({ ...PRIVATE, pull_request: { ...ofPull("x").pull_request, base: { ref } } }).flags[1], ORIGINS);
 });
 
 test("only trunk.mjs says what every change merges into, and the workflow begins for that one", () => {
   const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8"), named = event => new RegExp(`^ {2}${event}:\\n {4}branches: \\[(.+)\\]$`, "m").exec(text)[1].split(", ");
-  // `next` was the one of the repository before this.
-  for (const event of ["pull_request", "push"]) assert.deepEqual(named(event), ["next", TRUNK], event);
+  for (const event of ["pull_request", "push"]) assert.deepEqual(named(event), [TRUNK], event);
   assert(text.includes(` +refs/heads/${TRUNK}:${ORIGINS} `));
   const others = execFileSync("git", ["ls-files", "scripts/*.mjs"], { cwd: ROOT, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(ROOT, file)) && !/\.test\.mjs$|\/trunk\.mjs$/.test(file));
   assert(others.length > 20);
   assert.deepEqual(others.filter(file => /origin\/(next|main)\b|heads\/(next|main)\b/.test(readFileSync(join(ROOT, file), "utf8").replaceAll(/^\s*\/\/.*$/gm, ""))), []);
 });
 
-test("the workflow fetches the trunk where next is there, and where it is gone", () => inside(({ root, env }) => {
+test("the workflow fetches the trunk and ignores other branches", () => inside(({ root, env }) => {
   const line = /^ +(git .* fetch .*) "\$SHA"$/m.exec(readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8"))[1], git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd, encoding: "utf8", env }).trim();
-  for (const branches of [[TRUNK], [TRUNK, "next"]]) {
+  for (const branches of [[TRUNK], [TRUNK, "another"]]) {
     const [from, copy] = ["from", "copy"].map(name => join(root, `${name}-${branches.length}`));
     git(root, "init", "--quiet", "-b", TRUNK, from);
     git(from, "commit", "--quiet", "--allow-empty", "-m", "Begin");
-    if (branches.length > 1) git(from, "branch", "next");
+    if (branches.length > 1) git(from, "branch", "another");
     git(root, "init", "--quiet", copy);
     git(copy, "remote", "add", "origin", from);
     const { status, stderr } = spawnSync("bash", ["-c", line], { cwd: copy, env, encoding: "utf8" });
     assert.equal(status, 0, stderr);
-    assert.deepEqual(git(copy, "for-each-ref", "--format=%(refname)").split("\n"), branches.map(name => `refs/remotes/origin/${name}`));
+    assert.deepEqual(git(copy, "for-each-ref", "--format=%(refname)").split("\n"), [ORIGINS]);
   }
 }));
 
@@ -302,8 +301,8 @@ test("each push and the label get one check, and nothing else gets or stops one"
     // A fork that is gone has no repository.
     for (const fork of ["c/b", null]) assert.deepEqual([runsOn, name, kind].map(one => one(from(fork), ...given.slice(1))), ["ubuntu-latest", "Not checked, because it comes from a fork", "fork"], why);
   }
-  const push = [{ event_name: "push", repository: "a/b", ref_name: "next", run_id: "own", event: {} }, [], () => false];
-  assert.deepEqual([group(...push), name(...push), kind(...push), runsOn(...push)], ["next", "Check", "check", "orchard-whole"]);
+  const push = [{ event_name: "push", repository: "a/b", ref_name: TRUNK, run_id: "own", event: {} }, [], () => false];
+  assert.deepEqual([group(...push), name(...push), kind(...push), runsOn(...push)], [TRUNK, "Check", "check", "orchard-whole"]);
 });
 
 test("a job that has nothing to check says so, and fails if it cannot tell", { skip: process.platform !== "linux" && "The runner is on Linux" }, () => inside(({ root, write, read, env }) => {
@@ -640,4 +639,51 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     assert.match(status, /state=error\n-f\ndescription=No result: it was stopped or cut before its end\n/);
     assert(!existsSync(`/proc/${left.trim()}`), left);
   });
+});
+
+test("The only branch the check takes as a base is the trunk", () => {
+  const event = ofPull("change");
+  event.pull_request.base = { ref: "next" };
+  assert.equal(choose(event).flags[1], ORIGINS);
+});
+
+test("The runner refuses to start without a readable hook and room to start bash", { skip: !isLinux && "The service is on Linux" }, () => inside(({ root, write, env }) => {
+  const unit = readFileSync(join(ROOT, "scripts/github/orchard-checks.service"), "utf8");
+  const hook = /^Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=(.*)$/m.exec(unit)[1].replace("%h", env.HOME);
+  const check = () => [...unit.matchAll(/^ExecStartPre=(.*)$/gm)].every(([, command]) => {
+    const [program, ...args] = command.replaceAll("%h", env.HOME).split(" ");
+    return spawnSync(program, args, { env }).status === 0;
+  });
+  assert.equal(check(), false, "missing");
+  const file = hook.slice(root.length + 1);
+  write(file, "");
+  assert.equal(check(), false, "empty");
+  write(file, "if\n");
+  assert.equal(check(), false, "broken");
+  write(file, readFileSync(join(ROOT, "scripts/github/before-job.sh"), "utf8"));
+  assert.equal(check(), true);
+  assert(Number(/^LimitNOFILE=(\d+)$/m.exec(unit)?.[1]) >= 1024);
+}));
+
+test("The hook reads the worker's name and spares systemd and process one", () => {
+  const source = readFileSync(join(ROOT, "scripts/github/before-job.sh"), "utf8");
+  const end = /^end\(\) \{[^]*?^\}/m.exec(source)[0].replaceAll("$PPID", "$parent");
+  for (const [parent, name, signal] of [[7, "systemd", ""], [1, "init", ""], [7, "worker", "-KILL 7"], [7, "", "-KILL 7"]]) {
+    const script = `isAllowed=; parent=${parent}; kill() { echo "$*"; }; read() { builtin read "$@" <<< "${name}"; };\n${end.replace('"/proc/$parent/comm"', '"/dev/null"')}\nend`;
+    assert.match(end, /read -r name < "\/proc\/\$parent\/comm"/);
+    assert.equal(execFileSync("bash", ["-c", script], { encoding: "utf8" }).trim(), signal, name);
+  }
+});
+
+test("The hook must have let the first step run before even the result can run", () => {
+  const workflow = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8");
+  assert.match(workflow, /- name: Say what happens\n +id: announced/);
+  assert.deepEqual([...workflow.matchAll(/^ +if: (.*always\(\).*)$/gm)].map(([, one]) => one), ["always() && steps.announced.outcome == 'success' && env.KIND == 'check'"]);
+});
+
+test("A failed safety test comes first in a single check too", () => {
+  const log = report([GOOD, BAD], { runs: "the whole" }).replace("\nWhat ran:", "\nThe verdict: FAILED: 1 test passed in all tries, and still counts\n\nWhat ran:");
+  const title = file => judge({ code: 1, log, runs: "the whole", failures: [{ file, name: "a", is: "held" }] }).title;
+  assert.match(title("journeys/several-questions.rs"), /^Red: a safety test failed once/);
+  assert.match(title("web/tests/browser/focus.spec.ts"), /^Red by chance only/);
 });

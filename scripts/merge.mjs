@@ -19,6 +19,7 @@
 // still counts if after its commit only main was merged in, without a conflict. Any other last words than "nothing open" stop the merge,
 // until the same reader says "nothing open" of that commit or a later one. So does every other comment of somebody who may write here,
 // because it may say no in words that no script knows. One that says nothing against the merge begins with "Answer".
+// After any explanation, finish a yes or an answer with a blank line and "Nothing open." in a line of its own.
 //
 // The Mac's part goes on counting like a review, unless somebody pushed over the branch. Then it has to be of the last commit. Once a test
 // failed there, that commit stays red, whatever a second run says, and the change merges only after a later one passed. A run that broke by itself is no result and may run again.
@@ -29,6 +30,7 @@ import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from "
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SAFETY_FAILED } from "./guards.mjs";
 import { CHANCE, overdue, putDown, readIssues } from "./chance-issues.mjs";
 import { AREAS, changesOf, saidStrict, strictLines, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
@@ -64,13 +66,21 @@ function again(what, more = 2) {
 /** What a branch is at GitHub now, which its pull request sometimes learns later. Git also names each branch whose name only ends like that, as `a/<the whole name>` does. */
 const headOf = branch => again(() => remote("ls-remote", "origin", `refs/heads/${branch}`)).split("\n").map(line => line.split("\t")).find(([, name]) => name === `refs/heads/${branch}`)?.[0] ?? "";
 const fetch = (...shas) => again(() => remote("fetch", "--quiet", "origin", `+refs/heads/${TRUNK}:${ORIGINS}`, ...shas));
-/** All that was ever said of a commit, the newest first. GitHub gives a hundred at once, and a no may stand behind them. */
-function statusesOf(commit) {
+/** GitHub gives a hundred at once, and a no may stand behind them. */
+function pages(path) {
   for (let all = [], page = 1; ; page++) {
-    const some = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/statuses?per_page=100&page=${page}`)));
+    const some = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/${path}?per_page=100&page=${page}`)));
+    if (!Array.isArray(some)) refuse(`GitHub did not give a list for ${path}.`);
     all.push(...some);
     if (some.length < 100) return all;
   }
+}
+
+const statusesOf = commit => pages(`commits/${commit}/statuses`);
+/** GitHub lists comments on the code separately from the reviews that carried them. */
+function onLines(pull) {
+  return pull.inline ??= pages(`pulls/${pull.number}/comments`).map(({ author_association, created_at, body, html_url }) =>
+    ({ authorAssociation: author_association, createdAt: created_at, body, url: html_url, onLine: true }));
 }
 
 /** The tree of both together, or the files that conflict. */
@@ -99,51 +109,63 @@ function trunkSoFar() {
   const all = at => asked.get(at) ?? asked.set(at, statusesOf(at)).get(at);
   return { commits, all, wholesOf: at => all(at).filter(one => one.state !== "success" || one.description.startsWith(PASSED_THE_WHOLE)) };
 }
-const endsRed = status => status.state === "success" || status.description.startsWith(ONLY_BY_CHANCE);
+// A rerun of the very same commit cannot undo the first failure.
+const safetyFailed = status => status.state === "failure" && status.description.startsWith(SAFETY_FAILED);
+const wholeAt = (statuses, context) => statuses.find(one => one.context === context && safetyFailed(one)) ?? lastLinux(statuses, context);
+
+/** A run that failed only by chance ends an ordinary red. Only a later whole pass ends a safety failure. */
+function redSince(commits, wholesOf, context) {
+  let red, byChance = false;
+  for (const at of commits) {
+    const its = wholesOf(at), status = wholeAt(its, context);
+    if (!status) continue;
+    if (status.state === "success") break;
+    if (status.description.startsWith(ONLY_BY_CHANCE)) byChance = true;
+    if (byChance && !safetyFailed(status)) continue;
+    const first = its.filter(one => one.context === context && one.state === "failure").at(-1);
+    red = { at, context, says: status.description, safety: safetyFailed(status), minutes: Math.floor((Date.now() - Date.parse(first.created_at)) / 60_000) };
+    if (red.safety) break;
+  }
+  return red;
+}
 
 /**
  * Since when `main` is really red, with the commit that began it, the longest first. Two run the whole of it: a computer of the owner and those
  * of GitHub. Each finds faults that the other does not, so only its own later pass ends what it said. A run that was cut ends nothing.
  */
 function redTrunk({ commits, wholesOf } = trunkSoFar()) {
-  let isKnown = false;
-  const reds = WHOLES.map((context) => {
-    let red;
-    for (const at of commits) {
-      const its = wholesOf(at), status = lastLinux(its, context);
-      if (!status) continue;
-      isKnown = true;
-      if (endsRed(status)) break;
-      const first = its.filter(one => one.context === context && one.state === "failure").at(-1);
-      red = { at, context, says: status.description, minutes: Math.floor((Date.now() - Date.parse(first.created_at)) / 60_000) };
-    }
-    return red;
-  });
-  if (!isKnown) console.log(`Nobody knows whether ${TRUNK} is red: none of its last 50 commits has a result.`);
+  const reds = WHOLES.map(context => redSince(commits, wholesOf, context));
+  if (!commits.some(at => WHOLES.some(context => wholeAt(wholesOf(at), context)))) console.log(`Nobody knows whether ${TRUNK} is red: none of its last 50 commits has a result.`);
   return reds.filter(Boolean).toSorted((one, other) => other.minutes - one.minutes);
 }
 const sayRed = reds => reds.map(red => `${TRUNK} is red for ${red.minutes} minutes, since ${short(red.at)}${red.context === "Linux" ? "" : ", on GitHub's computers"}: ${red.says}`).join("\n");
 
 const FIRST = /^(strict )?review at ([0-9a-f]{40}) by ([^:]+): *(.+?)[ .]*$/i;
 /** All that was said at a pull request by those who may write to the repository, the oldest first. Nobody else can say yes. */
-const saidAt = ({ comments, reviews }) => [...comments, ...reviews].filter(one => ["OWNER", "MEMBER", "COLLABORATOR"].includes(one.authorAssociation))
+const saidAt = pull => [...pull.comments, ...pull.reviews, ...onLines(pull)].filter(one => ["OWNER", "MEMBER", "COLLABORATOR"].includes(one.authorAssociation))
   .map(one => ({ ...one, at: Date.parse(one.createdAt ?? one.submittedAt), body: one.body.replaceAll("\r", "").replace(/^(\s*\n)+/, "").trimEnd() })).toSorted((a, b) => a.at - b.at);
 const asReview = (line, body) => {
   const [, kind, commit, by, found] = FIRST.exec(line) ?? [];
   return commit && { isStrict: Boolean(kind), commit: commit.toLowerCase(), by: by.trim(), isGood: found.toLowerCase() === "nothing open", found, body };
 };
-/**
- * The reviews among them. A yes has to be the first line, and a no counts wherever it stands. Whatever else somebody wrote may be a no
- * in other words, so it has no `commit`, unless it begins with "Answer", or as this script does. No list of words can tell which is one. What
- * somebody quotes was said elsewhere, and what they dismissed at GitHub is none.
- */
-const reviewsIn = pull => saidAt(pull).filter(one => one.state !== "DISMISSED").flatMap(({ body }) => {
+/** A yes must start in plain sight. Do not strip punctuation, list markers, quotes or indentation to find one.
+ * An objection still counts under any of those decorations, or below an answer. Free words need a verdict after them. */
+const reviewsIn = pull => saidAt(pull).filter(one => one.state !== "DISMISSED").flatMap(({ body, onLine }) => {
   const own = body.split("\n").filter(line => !/^\s*>/.test(line)), text = own.join("\n"), raw = own.filter(line => line.trim());
-  const [first = "", ...others] = raw.map(line => line.replaceAll(/[*_`]+/g, "").replace(/^[^\p{L}\p{N}]+/u, "").trim()).filter(Boolean), begins = asReview(first, text);
-  const no = others.map(line => asReview(line, text)).filter(one => one && !one.isGood);
-  if (begins && !(begins.isGood && /^(\s*(```|~~~)| {4}|\t)/.test(raw[0]))) return [begins, ...no];
+  const lines = raw.map(line => line.replaceAll(/[*_`]+/g, "").replace(/^[^\p{L}\p{N}]+/u, "").trim()).filter(Boolean);
+  const no = lines.map(line => asReview(line, text)).filter(one => one && !one.isGood);
   if (no.length > 0) return no;
-  return raw.length > 0 && !new RegExp(`^(answer(s|ed)?|${TRUNK} is red for)\\b`, "i").test(first) ? [{ line: first || raw[0] }] : [];
+  if (!raw.length) return [];
+  const [first, second] = body.split("\n"), begins = asReview(first, text);
+  const closed = /\n\nNothing open\.$/i.test(body) && !/<!--|^[ \t]*(```|~~~|<)/m.test(body);
+  if (!onLine && begins?.isGood && !/[<>`\\]/.test(first)) {
+    const plain = /^Strict: (?:no|(?:data|rights|start)(?:, (?:data|rights|start))*)\.?$/i.test(second);
+    if (plain && raw.length === 2 || closed && /^[*_]*Strict[*_]*:[*_ ]*\w/i.test(second)) return [begins];
+    return [{ ...begins, isGood: false, found: !plain ? 'give the areas or "no" on the second line' : 'end the explanation with "Nothing open."' }];
+  }
+  if (/^answer(s|ed)?\b/i.test(lines[0]) && (closed || /^answer$/i.test(text.trim()))) return [];
+  if (new RegExp(`^${TRUNK} is red for \\d+ minutes, since [0-9a-f]{7}`).test(first) && body.includes("This merges all the same, because it repairs that, says whoever merges: ")) return [];
+  return [{ line: lines[0] || raw[0] }];
 });
 /** Those with something open that nobody took back: only the same reader does, of the same commit or a later one, and as strictly. */
 const openIn = (reviews, head) => reviews.filter((bad, at) => !bad.isGood && !reviews.slice(at + 1).some(one => one.isGood && one.by.toLowerCase() === bad.by.toLowerCase() && (one.isStrict || !bad.isStrict)
@@ -264,7 +286,7 @@ function merge(number, flag, how) {
   const { areas, guarded, said } = strictnessOf(pull), missing = guarded.filter(one => !coveredBy(check).includes(one));
   if (missing.length > 0) refuse(`#${number} is strict, and its check did not run all that guards ${and(missing)}. Put the line "Strict: ${guarded.join(", ")}" into its text, then take the label "check" off and put it on again. A branch that is older than this rule takes in ${TRUNK} first.${sayUnclear(said)}`);
   const reviews = reviewsIn(pull), unread = reviews.find(one => !one.commit), known = reviews.filter(one => one.commit), [open] = openIn(known, head);
-  if (unread) refuse(`#${number} has a comment that is no review a script can read, so it may say no: "${unread.line.slice(0, 100)}". Whoever wrote it writes it as the top of merge.mjs says, or begins it with "Answer" if it says nothing against the merge.`);
+  if (unread) refuse(`#${number} has a comment that is no review a script can read, so it may say no: "${harmless(unread.line.slice(0, 100))}". Whoever wrote it writes it as the top of merge.mjs says, or begins it with "Answer" and ends it with a blank line and "Nothing open." if it says nothing against the merge.`);
   const no = [...new Map(pull.reviews.filter(one => ["APPROVED", "CHANGES_REQUESTED"].includes(one.state)).toSorted((a, b) => Date.parse(a.submittedAt) - Date.parse(b.submittedAt)).map(one => [one.author?.login, one])).values()].find(one => one.state === "CHANGES_REQUESTED");
   if (no) refuse(`${no.author?.login} asked for changes of #${number} at GitHub. Only they take that back, or somebody dismisses it there.`);
   if (open) refuse(`A review of #${number} by ${open.by} does not say "nothing open": ${open.found}. The same reader has to say that of ${short(open.commit)} or a later commit.`);
@@ -272,7 +294,6 @@ function merge(number, flag, how) {
   if (its.length === 0) refuse(`#${number} has no ${wanted}${areas.length > 0 ? `, which a change of ${and(areas)} needs` : ""}. The top of merge.mjs says how one is written.${sayUnclear(said)}`);
   const review = its.findLast(one => isBefore(one.commit, head) && isOnlyMerged(one.commit, head));
   if (!review) refuse(`The last ${wanted} of #${number} read ${short(its.at(-1).commit)}, and more than ${TRUNK} came after that. Somebody has to read ${short(head)}.`);
-  if (!/^[ *_`]*Strict[*_`]*:[*_` ]*\w/im.test(review.body)) refuse(`The review of #${number} by ${review.by} has no line "Strict: no" or "Strict: data, rights, start", so nobody answered whether it alters what may start, who may do what or how data is kept.`);
   // Not every change needs the Mac's part, but none merges with a red one.
   const mac = macsLast(number, head);
   if (mac.state === "failure") refuse(`#${number} is red on a Mac, because the Mac's part did not pass at ${short(mac.at)}: ${mac.description}. ${mac.at === head ? HELPS : `Only a pass at a later commit takes that back. On a Mac: node scripts/merge.mjs mac ${number}`}`);
@@ -280,6 +301,7 @@ function merge(number, flag, how) {
   if (mac.canMiss) refuse(`Somebody took commits out of #${number}, or GitHub does not answer whether they did, so the Mac's part may be red at one that nobody sees here. If trying again does not help, a pass at ${short(head)} does. On a Mac: node scripts/merge.mjs mac ${number}`);
 
   const reds = redTrunk(), isRed = reds.length > 0, isLate = isRed && reds[0].minutes > PATIENCE;
+  if (!how && reds.some(red => red.safety)) refuse(`${sayRed(reds)}. After a safety test failed only a repair merges. If this is one: merge ${number} --repairs "<how>"`);
   if (isLate && !how) refuse(`${sayRed(reds)}. After ${PATIENCE} only a repair merges. If this is one: merge ${number} --repairs "<how>"`);
   const without = how && reds.find(red => !isBefore(red.at, head));
   if (without) refuse(`#${number} does not contain ${short(without.at)}, where ${TRUNK} became red, so its check says nothing about that. Take in ${TRUNK}.`);
@@ -300,9 +322,11 @@ function sayTrunk() {
   const reds = redTrunk({ commits, wholesOf });
   const good = commits.find((at, nth) => {
     // One of both is enough, but not beside a red of the other. That can be from an earlier commit, if the other has not passed since.
-    const has = WHOLES.some(context => lastLinux(wholesOf(at), context)?.state === "success"), isRed = (context) => {
-      const from = commits.slice(nth).find(one => lastLinux(wholesOf(one), context));
-      return from && !(from === at ? lastLinux(wholesOf(at), context).state === "success" : endsRed(lastLinux(wholesOf(from), context)));
+    const here = context => wholeAt(wholesOf(at), context);
+    const has = WHOLES.some(context => here(context)?.state === "success");
+    const isRed = (context) => {
+      const status = here(context);
+      return status ? status.state !== "success" : redSince(commits.slice(nth), wholesOf, context);
     };
     return has && !WHOLES.some(isRed) && macOf(all(at))?.state === "success";
   });

@@ -138,7 +138,7 @@ test("one failure anywhere is a failure, also beside a part that is missing", ()
 });
 
 /** One failure as a part tells it, after it was tried again there. */
-const failed = (name, more = {}) => ({ file: "journeys/a.rs", name, step: RUST, commit: SHA, is: "held", why: "no check passes with a test that failed", tries: { of: 6, passed: 6 }, load: { then: 9, again: 3 }, first: "it broke", said: "it broke", ...more });
+const failed = (name, more = {}) => ({ file: "crates/runner/tests/self_check.rs", name, step: RUST, commit: SHA, is: "held", why: "no check passes with a test that failed", tries: { of: 6, passed: 6 }, load: { then: 9, again: 3 }, first: "it broke", said: "it broke", ...more });
 /** All of `main`, of which `failures` failed, each in another part of Rust. */
 const wholeWith = (failures, spoil = told => told) => {
   const its = { ...plan, since: SHA, guarded: [] }, told = good(its).map(one => ({ ...one, since: SHA, what: "the whole", failures: [], unnamed: [] }));
@@ -655,5 +655,15 @@ test("ready.sh changes no computer that stays", () => {
   for (const is of [{}, { RUNNER_ENVIRONMENT: "self-hosted" }]) {
     const { status, stdout } = spawnSync("bash", [fileURLToPath(new URL("ready.sh", import.meta.url)), "room"], { env: { ...env, ...is, PATH: "/usr/bin:/bin" }, encoding: "utf8" });
     assert.deepEqual([status, /^Only a computer that GitHub throws away/.test(stdout)], [1, true]);
+  }
+});
+
+test("A failed safety test comes first in a mixed result even when every retry passed", () => {
+  const ordinary = failed("a", { file: "web/tests/browser/focus.spec.ts" });
+  const safety = failed("b", { file: "journeys/several-questions.rs" });
+  assert.match(wholeWith([safety, failed("c", { is: "real" })]).title, /^Red: a safety test failed once.*Red, and real/);
+  for (const file of ["journeys/several-questions.rs", "web/tests/host/stranger.spec.ts", "journeys/missing.rs"]) {
+    const { state, title } = wholeWith([ordinary, failed("b", { file })]);
+    assert.deepEqual([state, title], ["failure", "Red: a safety test failed once. 2 tests passed in all tries"], file);
   }
 });

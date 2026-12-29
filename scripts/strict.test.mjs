@@ -26,7 +26,7 @@ test("the files that hold the rules make a change strict, by what they decide", 
     ["crates/host/src/orchard/checks.rs", "start"], ["crates/host/src/orchard/accounts.rs", "start"], ["crates/host/src/orchard/owner.rs", "rights,start"], ["crates/host/src/owner.rs", "rights"], ["scripts/github/checks.mjs", "rights"], ["scripts/github/before-job.sh", "rights"],
     ["crates/runner/src/git/publish.rs", "rights"], ["crates/runner/src/git/command.rs", "rights,start"], ["crates/host/src/orchard/threads.rs", "rights,start"], ["crates/store/src/threads.rs", "rights,start"], ["crates/host/src/orchard/previews.rs", "start"], ["crates/host/src/orchard/previews/linux.rs", "start"], ["crates/host/src/orchard/merges.rs", "rights,start"], ["crates/host/src/orchard/mod.rs", "rights,start"],
     ["crates/store/src/requests.rs", "rights"], ["crates/store/src/proposals.rs", "rights,start"], ["crates/store/src/artifact_actions.rs", "rights"], ["crates/store/src/drafts.rs", "rights"], ["crates/store/src/host.rs", "rights,start"], ["crates/host/src/orchard/upstream.rs", "rights"], ["crates/host/src/orchard/brief.rs", "rights"], ["crates/store/src/read.rs", "rights,start"], ["crates/store/src/artifact_links.rs", "rights,start"], ["crates/store/src/archives.rs", "data,rights"], ["crates/packs/src/kind.rs", "rights"], ["crates/packs/src/runner.rs", "rights,start"],
-    ["web/src/ui/shown.ts", "rights"], ["web/playwright.config.ts", "rights"], ["web/playwright.panel.config.ts", "rights"], ["web/vite.config.ts", ""], ["scripts/on-a-mac.mjs", "rights"], ["scripts/lane.mjs", "rights"], ["scripts/repeat.mjs", "rights"], ["kinds/deployment/kind.json", "rights"], ["kinds/deployment/look.mjs", "rights"], ["kinds/pull-request/act.mjs", "rights"], ["kinds/flag-file/main.py", "rights"], ["kinds/new/main.mjs", "rights"], ["kinds/jira-ticket/check.mjs", ""], ["kinds/jira-ticket/stand-in.mjs", ""], ["kinds/jira-ticket/panel.html", ""], ["kinds/jira-ticket/cases/a.json", ""], ["extensions/new/main.mjs", "rights"],
+    ["web/src/ui/shown.ts", "rights"], ["web/playwright.config.ts", "rights"], ["web/playwright.panel.config.ts", "rights"], ["web/vite.config.ts", ""], ["scripts/on-a-mac.mjs", "rights"], ["scripts/lane.mjs", "rights"], ["scripts/repeat.mjs", "rights"], ["kinds/deployment/kind.json", "rights"], ["kinds/deployment/look.mjs", "rights"], ["kinds/pull-request/act.mjs", "rights"], ["kinds/flag-file/main.py", "rights"], ["kinds/new/main.mjs", "rights"], ["kinds/jira-ticket/check.mjs", ""], ["kinds/jira-ticket/stand-in.mjs", "data,rights"], ["kinds/jira-ticket/panel.html", ""], ["kinds/jira-ticket/cases/a.json", "data,rights"], ["extensions/new/main.mjs", "rights"],
     ["web/src/ui/deciding.tsx", "rights"], ["web/src/ui/panel.ts", "rights"], ["web/src/screens/Panel.tsx", "rights"], ["web/src/components/dropdown-menu.tsx", "rights"], ["web/package.json", "rights"], ...["check.mjs", "try-panel.ts", "typecheck.mjs", "offline.mjs"].map(name => [`web/scripts/${name}`, "rights"]), ["web/scripts/look.ts", ""], ["Cargo.toml", "start"], ["Cargo.lock", ""],
     ["crates/core/src/initiative.rs", "rights"], ["crates/core/src/document.rs", "rights"], ["crates/host/src/orchard/fault.rs", "start"], ["extensions/run-checks/guard.mjs", "rights"],
     ["crates/runner/src/adapter/models.rs", "start"], ["crates/runner/src/adapter/left.rs", "start"], ["crates/core/src/limit.rs", "rights,start"], ["crates/store/src/limits.rs", "rights,start"], ["crates/host/src/orchard/limits.rs", "rights,start"], ["crates/runner/src/adapter/stand_in.rs", ""], ["crates/store/src/favorites.rs", ""], ["crates/host/src/types/page.rs", ""], ["crates/host/src/orchard/demo/story.rs", ""], ["crates/host/demo/story.json", ""], ["web/src/screens/Home.tsx", ""], ["scripts/tidy.mjs", ""], ["scripts/near.mjs", ""], ["scripts/tidy.test.mjs", ""], ["scripts/github/checks.test.mjs", ""], ["scripts/github/runner.sh", "rights"], ["scripts/chance-issues.mjs", "rights"], ["scripts/runner_rules.py", "rights"], ["scripts/new.mjs", "rights"], ["scripts/trunk.mjs", "rights"], ["scripts/check", "rights"], ["docs/handoff.md", ""], ["contracts/runner/README.md", ""],
@@ -45,7 +45,7 @@ test("a file in crates/ that nobody gave a place counts as all areas", () => {
 
 test("each file of crates/ that is there has its place, and each name in the table is one of a file", () => {
   const files = execFileSync("git", ["ls-files", "crates"], { cwd: root, encoding: "utf8" }).split("\n").filter(file => file && existsSync(join(root, file)));
-  assert.deepEqual(files.filter(file => of(file) === ALL), []);
+  assert.deepEqual(files.filter(file => of(file) === ALL && !/^crates\/[^/]+\/(Cargo\.toml$|tests\/common\/)|^crates\/host\/src\/types\.rs$/.test(file)), []);
   const text = execFileSync("cat", [join(root, "scripts/strict.mjs")], { encoding: "utf8" });
   for (const [, crate, names] of text.matchAll(/\b(core|store|host)\("([^"]+)"\)/g)) {
     // `orchard/(a|b)` stands behind the others.
@@ -141,7 +141,7 @@ test("a test of Python, one in a folder below and one that a loop makes on its l
     ...["test('a', (t) => {\n  t.skip();\n});\n", "test('a', { \"skip\": true }, () => {});\n", "for (const b of []) test('a', () => {});\n"].map(text => ["web/tests/unit/a.test.ts", "// Guards tap: x\nimport a;\ntest('a', () => {});\n", `// Guards tap: x\nimport a;\n${text}`, "rights"]),
     ["journeys/a.rs", "// Guards tap: x\n#![cfg(unix)]\nuse b;\n#[test]\nfn a() {}\n", "// Guards tap: x\nuse b;\n#[test]\n#[ignore]\nfn a() {}\n", "rights"], ["journeys/a.rs", "// Guards tap: x\n#![cfg(unix)]\nuse b;\n#[test]\nfn a() {}\n", "// Guards tap: x\n#![cfg(any())]\nuse b;\n#[test]\nfn a() {}\n", "rights"],
     ["journeys/a.rs", "// Guards tap: x\n#![cfg(unix)]\nuse b;\n#[test]\nfn a() {}\n", "// Guards tap: x\nuse b;\n#![cfg(unix)]\n#[test]\nfn a() {}\n", ""], ["runners/a/trial/cases.py", python, python.replace("    def test_b", "    @pytest.mark.xfail\n    def test_b"), "start"],
-    ["kinds/a/check.mjs", "// Guards leaves: x\nimport a;\nassert(a);\n", "", "rights"], ["kinds/a/check.py", "# Guards data: x\nimport a\n", "# Guards nothing\nimport a\n", "data"], ["kinds/a/check.mjs", "// Guards leaves: x\nimport a;\nassert(a);\n", "// Guards leaves: x\nimport a;\nassert(b);\n", ""],
+    ["kinds/a/check.mjs", "// Guards leaves: x\nimport a;\nassert(a);\n", "", "rights"], ["kinds/a/check.py", "# Guards data: x\nimport a\n", "# Guards nothing\nimport a\n", "data"], ["kinds/a/check.mjs", "// Guards leaves: x\nimport a;\nassert(a);\n", "// Guards leaves: x\nimport a;\nassert(b);\n", "rights"],
   ]) folder({ [file]: before }, (its) => {
     its.write(file, now);
     assert.equal(its.now(), is, `${file}: ${now}`);
@@ -205,14 +205,14 @@ test("something new in core or the store that keeps nothing decides nothing unti
   at(core, fn("x();", "fn b(&self)"), "rights");
   at(core, fn("x();", "pub fn a(&self)"), "rights");
   at("crates/host/src/guard.rs", fn("x();"), "rights");
-  const users = ["web/src/screens/Home.tsx", "journeys/kinds.rs", "crates/host/src/orchard/brief/tests.rs", "crates/store/src/favorites.rs", "crates/host/src/types.rs"];
+  const users = ["web/src/screens/Home.tsx", "journeys/kinds.rs", "crates/host/src/orchard/brief/tests.rs", "crates/store/src/favorites.rs", "crates/host/src/types/page.rs"];
   folder({ [core]: old, ...Object.fromEntries(users.map(file => [file, "fn z() {}\n"])) }, ({ git, write, now }) => {
     write(core, `${old}#[derive(Clone)]\npub struct B {\n    c: u8,\n}\nfn d() {\n    e();\n}\n`);
     assert.equal(now(), "");
     write(core, `${old.replace("one()", "d()")}fn d() {\n    e();\n}\n`);
     assert.equal(now(), "rights", "now a rule uses it");
     // Whoever shows it or hands it on may decide nothing itself.
-    const shows = "crates/host/src/types.rs", more = `${old}pub fn d() {\n    e();\n}\n`;
+    const shows = "crates/host/src/types/page.rs", more = `${old}pub fn d() {\n    e();\n}\n`;
     write(core, more);
     for (const [file, is] of [["web/src/screens/Home.tsx", ""], ["journeys/kinds.rs", ""], ["crates/host/src/orchard/brief/tests.rs", ""], ["crates/store/src/favorites.rs", "rights"], [shows, "rights"]]) {
       write(file, "fn a() {\n    d();\n}\n");
@@ -245,7 +245,7 @@ test("a comment or the name of a module decides nothing, and a picture or a new 
     }
     write("crates/store/src/lib.rs", "mod a;\nuse b::{c, d};\nuse b::T as _;\n#[allow(dead_code)]\npub const X: i64 = 1;\n");
     write("crates/store/src/schema.sql", "CREATE TABLE a (b);\n");
-    assert.equal(now(), "");
+    assert.equal(now(), "data", "imports can redirect an unchanged call");
     git("checkout", "--quiet", ".");
     rmSync(join(its, "crates/host/src/guard.rs"));
     assert.equal(now(), "rights", "one that is gone");
@@ -266,7 +266,7 @@ test("a comment or the name of a module decides nothing, and a picture or a new 
       assert.equal(now(), ALL, file);
       git("commit", "--quiet", "-m", "New");
       write(file, "a = 2\n");
-      assert.equal(now(), "", file);
+      assert.equal(now(), file.endsWith("Cargo.toml") ? ALL : "", file);
       git("checkout", "--quiet", ".");
     }
     write("crates/host/tests/new.rs", "a = 1\n");
@@ -347,4 +347,52 @@ test("a mark takes nothing away from what a lost test counts for by the lists", 
       assert.equal(now(), is, file);
     });
   }
+});
+
+test("a new item cannot take the place of a name that this file already uses", () => {
+  for (const file of ["crates/store/src/lead_accepts.rs", "crates/core/src/accept.rs"]) {
+    const call = "fn allowed() -> bool { may_act() }\n", local = "fn may_act() -> bool {\n    true\n}\n";
+    for (const from of ["use crate::leads::may_act;\n", "use crate::{\n    leads::{Lead, may_act},\n};\n", "use crate::leads::*;\n"]) {
+      folder({ [file]: from + call }, ({ now, write }) => {
+        write(file, (from.includes("*") ? from : "") + call + local);
+        assert.equal(now(), "rights", file + from);
+        write(file, from.replace("leads", "other") + call);
+        assert.equal(now(), "rights", file + from);
+      });
+    }
+  }
+});
+
+for (const [file, areas] of [
+  ["kinds/shop/cases/check.json", "data,rights"], ["kinds/shop/stand-in.mjs", "data,rights"], ["extensions/x/plugin.json", "rights"], ["web/src/components/command.tsx", "rights"], ["web/src/screens/answer.ts", "rights,start"],
+  ["web/src/ui/use.ts", "data,rights"], ["web/src/api/host.ts", "data,rights"], ["crates/host/src/types.rs", ALL],
+  ["packs/shop/pack.json", "rights,start"], ["packs/shop/workflows/ship/workflow.json", "rights,start"], ["packs/shop/routing.json", ""],
+  ["crates/store/Cargo.toml", ALL], ["web/tests/host/orchard.ts", ALL], ["web/tests/unit/page.ts", ALL], ["web/mock/server.ts", ALL],
+  ["journeys/desk.rs", ALL], ["journeys/host/mod.rs", ALL], ["crates/runner/tests/common/mod.rs", ALL], ["web/tests/host/tries.spec.ts", ""],
+]) test(`what decides or helps tests decide in ${file}`, () => assert.equal(of(file), areas));
+
+test("a crate may not turn its tests off unnoticed", () => {
+  const file = "crates/host/Cargo.toml", before = '[package]\nname = "host"\n[[test]]\nname = "journey"\n';
+  folder({ [file]: before }, ({ write, now }) => {
+    for (const change of [before + "test = false\n", before.split("[[")[0], before + 'required-features = ["off"]\n']) {
+      write(file, change);
+      assert.equal(now(), ALL);
+    }
+  });
+});
+
+for (const [ext, code] of [["mjs", "assert(a);\nassert(b);\n"], ["py", "assert a\nassert b\n"]]) {
+  test(`one case can go from a kind's check.${ext} without taking its mark with it`, () => {
+    const file = `kinds/a/check.${ext}`, mark = `${ext === "py" ? "#" : "//"} Guards rights, data: once\n`;
+    folder({ [file]: mark + code }, ({ write, now }) => {
+      write(file, mark + code.split("\n")[0] + "\n");
+      assert.equal(now(), "data,rights");
+      write(file, mark);
+      assert.equal(now(), "data,rights");
+    });
+  });
+}
+
+test("a test of several questions counts for all three, even without its mark", () => {
+  assert.equal(of("journeys/several-questions.rs", { decides: false, testsGone: 1 }), ALL);
 });

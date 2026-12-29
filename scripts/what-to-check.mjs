@@ -52,6 +52,7 @@ const TABLE = [
 
   [/^scripts\/(check-contracts\.py(\.lock)?|(bundle|runner)_\w+\.py)$/, { contracts: true }],
   [/^scripts\/(try|wait)(\.test)?\.mjs$/, { join: true }],
+  [/^scripts\/trunk\.mjs$/, { join: true, tidy: true }],
   [/^scripts\/tidy(\.test)?\.mjs$/, { tidy: true }],
   [/^scripts\/((merge|lane)(\.test)?\.mjs|(strict|guards|quick|chance|first-wrong|chance-issues|what-ran|rust-files)\.mjs|divide\.mjs|weights\.json|light|github\/.+)$|^\.github\//, { join: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],

@@ -10,6 +10,8 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFil
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { keyOf } from "../chance.mjs";
+import { guardsSomething, SAFETY_FAILED } from "../guards.mjs";
 import { NO_RESULT, REPLACED } from "../lane.mjs";
 import { CHANCE, overdue, readIssues } from "../chance-issues.mjs";
 import { AREAS, saidStrict } from "../strict.mjs";
@@ -21,21 +23,19 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const MOST_BUILT = 20;
 const FULL = 73;
 
-/** With what a change is compared: the branch that it goes into, which can be another than the scripts of the change itself mean. The workflow starts for no other than these two. */
-const basisOf = event => ["next", "main"].includes(event.pull_request?.base?.ref) ? `refs/remotes/origin/${event.pull_request.base.ref}` : ORIGINS;
 /** What runs for a push of `main` and for a pull request, which gets the quick check. A name of a branch is only ever one argument of a program, and of the text only the known words of strict.mjs go into one. */
 export function choose(event) {
-  const branch = event.pull_request?.head.ref ?? TRUNK, base = basisOf(event);
+  const branch = event.pull_request?.head.ref ?? TRUNK;
   if (!event.pull_request) return { branch, runs: "the whole", flags: ["--browser"], leaves: true };
   const strict = saidStrict(event.pull_request.body);
-  return { branch, runs: QUICK, flags: ["--quick", base, "--browser", ...(strict.length > 0 ? ["--strict", strict.join(",")] : [])] };
+  return { branch, runs: QUICK, flags: ["--quick", ORIGINS, "--browser", ...(strict.length > 0 ? ["--strict", strict.join(",")] : [])] };
 }
 
 const cut = (text, most) => text.length <= most ? text : `${text.slice(0, most)}…`;
 const NONE = "No result";
 
 /** How a check ended, from its exit code and its output. `state` is what GitHub calls it: success, failure, or error for no result. */
-export function judge({ code, log, runs }) {
+export function judge({ code, log, runs, failures = [] }) {
   const none = why => ({ state: "error", title: `${NONE}: ${why}`, text: last(log) });
   if (code === REPLACED) return none("a newer check of this branch took its place");
   if (code === FULL) return none("the disk is too full");
@@ -64,7 +64,11 @@ export function judge({ code, log, runs }) {
   if (notRun.length > 0) parts.push(`Not run, because something before it failed: ${notRun.join(", ")}`);
   // More than three by chance are a sign that something bigger is wrong.
   const [, byChance] = /^The verdict: FAILED: ([1-3] tests?) passed in all tries, and still counts$/m.exec(verdict) ?? [], names = wrong.map(one => one.name).join(", ");
-  return { state: "failure", title: byChance ? `${ONLY_BY_CHANCE}: ${byChance} passed in all tries` : `${verdict ? "Red, and real" : "Failed"}: ${names}`, text: [verdict, ...parts, left].filter(Boolean).join("\n\n") };
+  const held = failures.filter(one => one.is === "held");
+  const safety = held.some(one => guardsSomething(root, one)) || byChance && new Set(held.map(keyOf)).size !== Number(byChance[0]);
+  const failed = `${verdict ? "Red, and real" : "Failed"}: ${names}`;
+  const title = safety ? `${SAFETY_FAILED}. ${byChance ? byChance + " passed in all tries" : failed}` : byChance ? `${ONLY_BY_CHANCE}: ${byChance} passed in all tries` : failed;
+  return { state: "failure", title, text: [verdict, ...parts, left].filter(Boolean).join("\n\n") };
 }
 
 /** What a check said last on its way. A status takes no more than 140 letters. */
@@ -107,9 +111,11 @@ async function run() {
   }, 5000);
   const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
   clearInterval(tells);
-  if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", basisOf(event), "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs }),
-    tests: leaves ? testsIn(readFileSync(log, "utf8")) : [],
-    again: leaves && existsSync(result) ? JSON.parse(readFileSync(result, "utf8")).again.filter(one => one.is === "held") : [] }));
+  if (!isStopped) {
+    const failures = leaves && existsSync(result) ? JSON.parse(readFileSync(result, "utf8")).again : [], output = readFileSync(log, "utf8");
+    writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", ORIGINS, "HEAD"), ...judge({ code, log: output, runs, failures }),
+      tests: leaves ? testsIn(output) : [], again: failures.filter(one => one.is === "held") }));
+  }
   // Last, because nothing here says how the check ended. Tests leave folders that nobody may open. Only folders, because
   // a file can have a second name elsewhere. before-job.sh takes what still stays.
   execFileSync("sh", ["-c", 'find "$1" -type d ! -perm -700 -exec chmod u+rwx {} \\;; rm -rf "$1" || true', "sh", own], { stdio: "inherit" });

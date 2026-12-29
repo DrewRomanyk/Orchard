@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { MAY_BE_CHANCE } from "./chance.mjs";
-import { AREA_OF, guardsIn, hasTests, whatGuards, WORDS, wrongGuards } from "./guards.mjs";
+import { AREA_OF, guardsIn, guardsSomething, hasTests, whatGuards, WORDS, wrongGuards } from "./guards.mjs";
 import { AREAS } from "./strict.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url)), rust = "journeys/a.rs", page = "web/tests/browser/a.spec.ts", python = "runners/t3-code/trial/a.py";
@@ -83,4 +83,12 @@ test("every file of tests here has its mark, and what may fail by chance guards 
   for (const file of MAY_BE_CHANCE) assert.equal(whatGuards(file, read(file)), undefined, file);
   for (const file of ["web/tests/panel/closed-frame.spec.ts", "journeys/who-accepts.rs", "crates/runner/tests/sandbox.rs", "journeys/go-back.rs", "web/tests/unit/moved.test.ts"]) assert(whatGuards(file, read(file)), file);
   for (const word of WORDS) assert(AREAS.includes(AREA_OF[word]), word);
+});
+
+test("A failed safety test keeps its mark when results are joined", () => {
+  const file = "crates/runner/tests/self_check.rs";
+  assert(!guardsSomething(root, { file, name: "a" }));
+  for (const failure of [{ file, name: "module::a" }, { file: "journeys/missing.rs", name: "a" }, { file: "journeys/several-questions.rs", name: "a" }, {}]) {
+    assert(guardsSomething(root, failure));
+  }
 });

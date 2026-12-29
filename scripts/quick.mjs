@@ -5,6 +5,8 @@
 // guard, and so does a file that what-to-check.mjs does not know. SLOW guards too, and takes too long for every branch.
 // Each quick check names what it left out.
 
+/** Also run these wherever any guard runs, as they did before they had a place in the table. */
+export const EVERY_AREA = ["several-questions"];
 /** Programs of Rust tests by what they guard. */
 export const GUARDS = {
   rights: ["a-right-to-open", "accept-a-list", "answer-once", "archive-a-project", "begin-a-project", "change-checks", "connected-tool", "contract", "end-an-initiative", "lead-accepts", "one-conversation", "optional-phases", "pause-a-project",
@@ -71,7 +73,7 @@ export const needsTheService = (files, guards, testsWith) => guards.includes("as
 /** The names of those among these programs of Rust tests that guard what the files touch. */
 export function guardsOf(files, isUnknown, programs) {
   const groups = files.flatMap(file => isUnknown(file) ? ALL : /\.md$/.test(file) ? [] : ROWS.find(([pattern]) => pattern.test(file))?.[1] ?? []);
-  const guards = [...groups.flatMap(one => GUARDS[one]), ...(files.some(isOfHost) ? EVERY_TIME : [])], placed = [...Object.values(GUARDS).flat(), ...SLOW, ...OTHERS];
+  const guards = [...(groups.length ? EVERY_AREA : []), ...groups.flatMap(one => GUARDS[one]), ...(files.some(isOfHost) ? EVERY_TIME : [])], placed = [...EVERY_AREA, ...Object.values(GUARDS).flat(), ...SLOW, ...OTHERS];
   const readers = files.flatMap(file => READERS[file] ?? []);
   return programs.filter(name => guards.includes(name) || readers.includes(name) || guards.length > 0 && !placed.includes(name)).sort();
 }

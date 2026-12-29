@@ -235,7 +235,7 @@ What the Lead decided between December 22 and 25 without asking. Each can be cha
 
 | # | Question | Picked | Instead of |
 |---|---|---|---|
-| 26 | How often does the full check run? The owner wanted less. | A change runs what it needs, a stack the full check once on top, and `main` gets only a commit that passed | Before each merge |
+| 26 | How often does the full check run? The owner wanted less. | Each change needs a green quick check and a review. The full check runs on `main` after the merge. | Before each merge |
 | 27 | Who reviews? The owner wanted Claude first. | Claude Opus 5.6 with low effort, once, in a fresh thread. Codex or Gemini for design, hard parts and what ends programs. | Another maker for everything |
 | 28 | Small jobs beside the big one | Two slots for jobs under two minutes | One line for all |
 | 62 | What came after the daily way? | Gateways and the Omnigent trial, side by side | Small issues |

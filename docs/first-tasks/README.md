@@ -140,11 +140,17 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
    ```text
    Review at <the whole ID of the commit> by <who>: nothing open
    Strict: no
+
+   I read <which files and which failure paths>.
+
+   Nothing open.
    ```
 
-   The second line has nothing but `no` or the areas, and the reasons stand below it. Each area that it names counts, also behind a "no". Afterwards `node scripts/merge.mjs status <number>` says if it was read as more than the files ask for.
+   Write the first two lines as plain text, flush left. The second line has nothing but `no` or the areas, and the reasons stand below it. Each area that it names counts, also behind a "no". Afterwards `node scripts/merge.mjs status <number>` says if it was read as more than the files ask for.
 
-   Any other end than "nothing open" stops the merge until the same reader says "nothing open" of that commit or a later one. So does every other comment, because it may say no. Begin yours with "Answer" if it says nothing against the merge.
+   Any other end than "nothing open" stops the merge until the same reader says "nothing open" of that commit or a later one. That includes comments on lines of code. Leave approvals on the pull request itself. Begin a reply that says nothing against the merge with "Answer".
+
+   **After any explanation in a review or an answer, leave a blank line and finish with `Nothing open.`** Keep it outside quotes, fences and HTML. Without that last line the words may still be an objection. For an older comment, its author can edit it. A reviewer can also clear their own earlier review by reading again.
 
 3. **The keeper of `main`** merges it. GitHub then checks the whole of `main`.
 
@@ -152,7 +158,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 |---|---|
 | strict, by its files or because somebody said so | `Strict review at …` in the first line and `Strict: data, rights, start` in the second, with those that it alters. Its quick check runs every test that guards these, without a limit of time. Of the scripts that decide what merges their own tests run anyway. |
 | strict for `start` | The Mac's part |
-| a repair, after `main` was red for more than an hour | `--repairs "<how>"`, and the commit where the fault began. Nothing else merges then. |
+| a repair, as soon as a safety test fails once or after `main` was red for more than an hour | `--repairs "<how>"`, and the commit where the fault began. Nothing else merges then. |
 
 - [`strict.mjs`](../../scripts/strict.mjs) says which files make a change strict. Who sees that one is and the files do not say so puts the line `Strict: rights` into the text of the pull request, then takes the label `check` off and puts it on again.
 - A pull request that has all of another open one of this repository in it waits for that one.
@@ -192,7 +198,7 @@ A whole check runs each test that failed again, in at least five copies at once,
 
 - **Each test has one issue for good,** with the label `chance`. A later failure is added there, and a closed one opens again. The last line of its text is for the scripts.
 - After two days without a repair each report lists it as late.
-- The check of `main` stays red, but one that is `Red by chance only` stops no merge. `node scripts/merge.mjs chance main` opens the issues of what it says.
+- **`Red: a safety test failed once` stops every merge except a repair.** A pass on a retry of that commit leaves it red. Only `Red by chance only` stops no merge. `node scripts/merge.mjs chance main` opens the issues of what it says.
 - Only tests of Rust and of the page run again. Another step that fails has no names of tests to try.
 - A test may fail by chance only if `MAY_BE_CHANCE` in [`chance.mjs`](../../scripts/chance.mjs) has its file. Those are ten files about looks and focus. A test about what a tap decides or starts, or about a stranger's text, goes into another file.
 - A test of Rust that hangs is stopped after 15 minutes and has failed.
@@ -249,7 +255,7 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 | The status `Linux` | Which means |
 |---|---|
 | success | Passed. With `repeated 12 of 40` it found no time to repeat the others, and with `all of data, rights` it ran every test that guards these. It names whether the Mac's part matters for the change, which never runs there. After a change that nothing with tests reads, such as one of documents, it says `0 tests, because this change needs none`. |
-| failure | Failed. `gh run view <run> --log-failed` shows which steps and tests, with the end of each. At `main` it begins with `Red, and real` or `Red by chance only`. |
+| failure | Failed. `gh run view <run> --log-failed` shows which steps and tests, with the end of each. At `main` look first for `Red: a safety test failed once`. Otherwise it begins with `Red, and real` or `Red by chance only`. |
 | error | No result: replaced or stopped. Neither a pass nor a failure. |
 | open, `So far: …` | It still runs, and says what failed first or that only the repeats are left. |
 | open, or none | Nobody checked it yet, or the runner refused it, was stopped, or lost it. The job `Check` says which. `gh pr checks` ends with 0 if a job was cancelled before it began, so go by the status. |

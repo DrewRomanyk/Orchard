@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AREA_OF, guardsIn, hasTests, whatGuards } from "./guards.mjs";
-import { GUARDS, GUARDS_OF_PAGE } from "./quick.mjs";
+import { EVERY_AREA, GUARDS, GUARDS_OF_PAGE } from "./quick.mjs";
 import { TEST as HAS_TEST } from "./rust-files.mjs";
 
 export const AREAS = ["data", "rights", "start"];
@@ -19,7 +19,7 @@ const ITS = {
   start: { groups: ["start", "room", "plugins", "accounts"], slow: ["build-on-others", "seven-steps", "wait-for-others"], host: ["one-tap", "tries"] },
 };
 /** The programs of Rust tests that guard these areas, the slow ones too. */
-export const guardsOfAreas = areas => [...new Set(areas.flatMap(one => [...ITS[one].groups.flatMap(group => GUARDS[group]), ...ITS[one].slow]))].sort();
+export const guardsOfAreas = areas => [...new Set(areas.flatMap(one => [...EVERY_AREA, ...ITS[one].groups.flatMap(group => GUARDS[group]), ...ITS[one].slow]))].sort();
 
 /** The same against a real Host. */
 export const hostTestsOfAreas = areas => areas.flatMap(one => ITS[one].host).map(name => `web/tests/host/${name}.spec.ts`);
@@ -27,9 +27,18 @@ export const hostTestsOfAreas = areas => areas.flatMap(one => ITS[one].host).map
 const core = names => new RegExp(`^crates/core/src/(${names})(\\.rs|/)`), store = names => new RegExp(`^crates/store/src/(${names})(\\.rs$|/)`), host = names => new RegExp(`^crates/host/src/(${names})(\\.rs|/)`);
 /** What decides that a change may merge, or says that it passed: all scripts but those that only help somebody, and the test that holds the table together. */
 const SCRIPTS = /^\.github\/|^scripts\/(strict\.test\.mjs$|(?!(callers|first-wrong|near|tidy)\.mjs$|(light|measure\.py|try-linux-sandbox\.sh)$|.*\.test\.mjs$))/;
+const COMMANDS = /^web\/src\/(ui\/use|api\/host)\.ts$/, ANSWERS = /^web\/src\/screens\/answer\.ts$/;
+const KIND_CASES = /^kinds\/[^/]+\/(cases\/|stand-in\.)/;
+const PACK = /^packs\/[^/]+\/(pack|workflows\/[^/]+\/workflow)\.json$/;
+/** A crate chooses which tests run. The Host reads commands and checks their request IDs here. Helpers can change every test that shares them. */
+const ALL_THREE = [
+  /^crates\/[^/]+\/Cargo\.toml$/, /^crates\/host\/src\/types\.rs$/,
+  /^web\/(tests\/(?!.*\.(spec|test)\.tsx?$)|mock\/).+\.[cm]?[jt]sx?$/,
+  /^crates\/[^/]+\/tests\/common\//, /^journeys\/(cuts|desk|github|lasting|older_store|opening|outside|places|sending|shop|switch|taps)\.rs$/, /^journeys\/.+\//,
+];
 const DECIDES = [
-  ["data", /^crates\/store\/src\/(schema|host)\.sql$/, store("archives|copy|drops|lib|rebuild"), host("data|orchard/(before_upgrade|go_back|unsaved)")],
-  ["rights", core("accept|artifact|comment|delivery|document|effective|initiative|limit|loose_words|may_create|own_work|phase|question|request|review|rollout|stack|touched"),
+  ["data", KIND_CASES, COMMANDS, /^crates\/store\/src\/(schema|host)\.sql$/, store("archives|copy|drops|lib|rebuild"), host("data|orchard/(before_upgrade|go_back|unsaved)")],
+  ["rights", KIND_CASES, COMMANDS, ANSWERS, PACK, core("accept|artifact|comment|delivery|document|effective|initiative|limit|loose_words|may_create|own_work|phase|question|request|review|rollout|stack|touched"),
     store(["action_rules|archives|artifact_actions|artifact_links|artifact_moments|artifacts|board|checks|commands|contained|drafts|events|home|host|identities|initiatives|interrupts|kinds|lead_accepts|lead_marks|left_out|limits|optional|overrides|own_words",
       "projects|proposals|read|readers|requests|requests_outside|results|reviews|rollouts|sendings|sessions|talk|tasks|threads|who_accepts|wishes|words"].join("|")),
     host("bridge|crowd|door|evidence_file|feed|files|guard|lib|link|main|own_parts|owner|panel|proof|reader|room_tools|run_file|schema|secret|server|tools|turns"),
@@ -40,13 +49,13 @@ const DECIDES = [
     /^kinds\/[^/]+\/(?!(check|stand-in)\.\w+$|example\.json$|panel\.html$|cases\/)/,
     /^contracts\/(artifact\/permission|(proposal|reader|request-help|submit-feedback|worker-tools)\/\w+)\.schema\.json$/,
     // All buttons that say yes come from the first and all rows that do from the second. The others hold a tap back while what it is about moves, and know what the owner has read.
-    /^web\/src\/ui\/(parts\.tsx|deciding\.tsx|moved\.ts|shown\.ts)$/, /^web\/src\/components\/dropdown-menu\.tsx$/,
+    /^web\/src\/ui\/(parts\.tsx|deciding\.tsx|moved\.ts|shown\.ts)$/, /^web\/src\/components\/(command|dropdown-menu)\.tsx$/,
     // The closed frame of a stranger's page, and what that may ask for.
     /^web\/src\/(screens\/Panel\.tsx|ui\/panel\.ts)$/,
     // Which tests of the page run at all, how often one may fail, and who says that they passed.
     /^web\/(playwright(\.\w+)?\.config\.ts|package\.json|scripts\/(?!(look|tailwind)\.ts$).+)$/,
     SCRIPTS],
-  ["start", core("beforehand|handoff|lead|lib|limit|phase|point|room|run_for|same_agent|tries|wait"),
+  ["start", ANSWERS, PACK, core("beforehand|handoff|lead|lib|limit|phase|point|room|run_for|same_agent|tries|wait"),
     store("artifact_links|beforehand|begin|board|checks|conversations|host|interrupts|leads|limits|optional|pauses|plugins|projects|proposals|read|runs|threads|tries|values|waits|workers"),
     host("by_use|worker|orchard/(accounts|asks|attached|beforehand|begin|checks|conversations|disk_room|fault|first|held_room|interrupts|lead|limits|merges|mod|optional|owner|places|plugins|previews|programs|repair|rooms|runs|threads|through|trials|worker)"),
     /^crates\/runner\/src\/(?!git\/|(adapter\/)?stand_in\.rs$)/, /^crates\/runner\/src\/git\/command\.rs$/, /^crates\/packs\/src\/runner\.rs$/, /^contracts\/runner\//, /^runners\/[^/]+\/[^/]+\.(mjs|sh|json)$/,
@@ -55,11 +64,11 @@ const DECIDES = [
 ];
 /** The other files of crates/. Whoever gives a new one its place here says that it decides none of this, in a strict review. strict.test.mjs refuses one with the words of a decision. */
 const DECIDES_NOTHING = [
-  /^crates\/[^/]+\/(Cargo\.toml|build\.rs|tests\/|examples\/|demo\/|scripts\/)|^crates\/runner\/src\/(adapter\/)?stand_in\.rs$/,
+  /^crates\/[^/]+\/(build\.rs|tests\/|examples\/|demo\/|scripts\/)|^crates\/runner\/src\/(adapter\/)?stand_in\.rs$/,
   core("cases|identity|moment|pace|priority|random"), store("favorites"), host("desk|types|orchard/demo"),
 ];
 
-const areasOfFile = file => DECIDES.filter(([, ...patterns]) => patterns.some(one => one.test(file))).map(([area]) => area);
+const areasOfFile = file => ALL_THREE.some(one => one.test(file)) ? [...AREAS] : DECIDES.filter(([, ...patterns]) => patterns.some(one => one.test(file))).map(([area]) => area);
 
 /** Of a file only the functions with these names, or all of it `without` the functions like these that stand behind `from`. Most of its other changes are about something else. */
 const PARTS = [
@@ -76,15 +85,16 @@ const WRITES = /\b(INSERT|UPDATE|DELETE|REPLACE|DROP|ALTER)\b|\.(execute\w*|comm
 /** Without what core and store have now and did not have `before`, if it changes nothing that is kept and nothing in `others` names it. It decides nothing until a rule uses it, and then that rule changed. */
 function withoutNew(file, before, now, others) {
   if (!/^crates\/(core|store)\//.test(file) || before === "") return now;
-  const known = new Set([...before.matchAll(ITEMS)].map(([, , name]) => name));
+  // A local item can shadow even a glob import without changing a single call.
+  const known = new Set(before.match(/\w+/g));
   return now.replaceAll(ITEMS, (all, _, name) => known.has(name) || others.some(text => new RegExp(`\\b${name}\\b`).test(text)) || /^crates\/store\//.test(file) && WRITES.test(all.slice(all.indexOf("{"))) ? all : "");
 }
 
-/** What of a file decides something. Two versions with the same are no change of it. The names it uses, comments and its own tests are none of that: `testsGone` counts what is missing of those. */
+/** What of a file decides something. Two versions with the same are no change of it. Module declarations, comments and its own tests are none of that: `testsGone` counts what is missing of those. */
 function decisive(file, text) {
   const [, parts] = PARTS.find(([pattern]) => pattern.test(file)) ?? [];
   const its = /\/tests\.rs$/.test(file) ? "" : parts?.without ? text.replaceAll(FUNCTIONS, (all, _, name, at) => parts.without.test(all) && (at > text.indexOf(parts.from) || name === "refused") ? "" : all) : parts ? [...text.matchAll(FUNCTIONS)].filter(([, , name]) => parts.names.includes(name)).map(([all]) => all).join("\n") : file.endsWith(".rs") ? text.replaceAll(/^#\[cfg\(test\)\]\nmod \w+ \{\n[^]*?^\}/gm, "") : text;
-  const own = file.endsWith(".rs") ? its.replaceAll(/^(pub(\([^)]*\))? )?(use (?:(?! as (?!_\b))[^;])+|mod \w+);$/gm, "") : its;
+  const own = file.endsWith(".rs") ? its.replaceAll(/^(pub(\([^)]*\))? )?mod \w+;$/gm, "") : its;
   return own.split("\n").map(line => /\.ya?ml$/.test(file) ? line.trimEnd() : line.trim()).filter(line => line && !(file.endsWith(".sql") ? /^--/ : /^\/\/|^#\[(derive|must_use|allow|expect)\b[^\]]*\]$/).test(line)).join("\n");
 }
 
@@ -112,8 +122,10 @@ const TEST = /^#\[(\w+::)?test\b|^(for \(.*\) )?(test|it)\(|^def test_/, LEFT_OU
 function lostIn(file, before, now, isGone) {
   if (!hasTests(file, before)) return [];
   const [old, its] = [before, now].map(text => guardsIn(file, text)), has = (some, word, name) => some.tests.some(one => one.name === name && one.words.includes(word));
+  // A kind can lose a whole case without losing a line that begins like a test.
+  const kindChanged = /^kinds\//.test(file) && before !== now;
   // One that said nothing yet counts as all, and whoever says now what it guards takes nothing away but with "nothing".
-  const words = isGone || now === "" || !old.all && its.all?.words.length === 0 ? whatGuards(file, before)?.words ?? [] : [...old.all?.words ?? [], ...old.tests.flatMap(one => one.words)]
+  const words = kindChanged || isGone || now === "" || !old.all && its.all?.words.length === 0 ? whatGuards(file, before)?.words ?? [] : [...old.all?.words ?? [], ...old.tests.flatMap(one => one.words)]
     .filter(word => its.all && !its.all.words.includes(word) && (old.all?.words.includes(word) || old.tests.some(one => one.words.includes(word) && !has(its, word, one.name))));
   return AREAS.filter(area => words.some(word => AREA_OF[word] === area));
 }
