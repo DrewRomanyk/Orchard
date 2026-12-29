@@ -133,7 +133,13 @@ fn words_taken_back_on_the_way_reach_nobody() {
     let (path, body) = story.tap(&orchard);
     let task = orchard.tap(&path, &body);
     let part = phase(&task, PART);
-    assert!(part["run"]["hears"]["toldAt"].is_string(), "{part:#}");
+    let told = &part["run"]["hears"]["toldAt"];
+    assert!(told.is_string(), "{part:#}");
+    // The same tap once more tells it nothing.
+    sleep(Duration::from_millis(5));
+    let again = orchard.tap(&path, &body);
+    let again = &phase(&again, PART)["run"]["hears"]["toldAt"];
+    assert_eq!(again, told);
     let message = &part["waiting"][0];
     assert_eq!(message["text"], WORDS, "{part:#}");
     let back = json!({
