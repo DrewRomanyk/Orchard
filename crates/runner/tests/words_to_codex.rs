@@ -19,8 +19,8 @@ use common::own_program::own;
 use model::in_place_of_a_model;
 use orchard_runner::{
     Adapter, Assignment, Became, ByUse, Codex, Ended, Ending, Event, GuardCommand, Launch,
-    McpCommand, Name, Reader, Run, RunFolder, Steered, Talks, TokenCommand, Toolbox, Waiting,
-    Words,
+    McpCommand, Name, OwnerWords, Reader, Run, RunFolder, Steered, Talks, TokenCommand, Toolbox,
+    Waiting,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -181,7 +181,7 @@ fn words_reach_the_model_in_the_same_turn_and_codex_ends_by_itself() {
     };
     let (_, lines, ended) = until(&stage.events, "sleep 3");
     assert!(ended.is_none(), "{lines:?} {ended:?}");
-    assert!(stage.run.steer(Words {
+    assert!(stage.run.steer(OwnerWords {
         id: "message-1".into(),
         text: WORDS.into(),
     }));
@@ -198,7 +198,7 @@ fn words_reach_the_model_in_the_same_turn_and_codex_ends_by_itself() {
     assert_eq!(asked.len(), 2, "One turn: a command, and the last words");
     assert!(!asked[0].to_string().contains(WORDS));
     assert!(asked[1].to_string().contains(WORDS));
-    let late = Words {
+    let late = OwnerWords {
         id: "message-2".into(),
         text: "Too late".into(),
     };
@@ -298,7 +298,7 @@ fn a_stop_ends_codex_also_while_words_are_on_their_way() {
         return;
     };
     until(&stage.events, "sleep 60");
-    assert!(stage.run.steer(Words {
+    assert!(stage.run.steer(OwnerWords {
         id: "message-1".into(),
         text: WORDS.into(),
     }));

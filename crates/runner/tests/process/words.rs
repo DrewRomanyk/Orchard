@@ -1,6 +1,6 @@
 //! The owner's words on their way into a tool that works.
 
-use orchard_runner::{Became, LogLine, Reader, Steered, Words};
+use orchard_runner::{Became, LogLine, OwnerWords, Reader, Steered};
 
 use super::*;
 
@@ -27,7 +27,7 @@ impl Reader for Passes {
         vec![LogLine::new(LineKind::Said, &line)]
     }
 
-    fn steer(&mut self, words: Words) {
+    fn steer(&mut self, words: OwnerWords) {
         self.says
             .extend(format!("{} {}\n", words.id, words.text).bytes());
     }
@@ -81,8 +81,8 @@ fn starts(stage: &Stage, script: &str, most: usize) -> (Run, Receiver<Event>) {
     waiting.go(&launch, Box::new(reader)).unwrap()
 }
 
-fn words(id: &str, text: &str) -> Words {
-    Words {
+fn words(id: &str, text: &str) -> OwnerWords {
+    OwnerWords {
         id: id.into(),
         text: text.into(),
     }

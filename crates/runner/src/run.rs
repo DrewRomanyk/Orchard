@@ -26,8 +26,8 @@ use serde::{Deserialize, Serialize};
 use crate::hidden::Traces;
 use crate::{
     adapter::{
-        Answered, Became, Ending, Exit, Failure, Heard, LineKind, LogLine, Reader, Steered, Stream,
-        Words,
+        Answered, Became, Ending, Exit, Failure, Heard, LineKind, LogLine, OwnerWords, Reader,
+        Steered, Stream,
     },
     error::{Result, failed},
     group::{Recorded, Stopped, Table, Tree, has_ended, is_stopped, spawning},
@@ -259,7 +259,7 @@ struct Progress {
     ended: Option<Stopped>,
     /// Whether words still get to the tool.
     listens: bool,
-    words: Vec<Words>,
+    words: Vec<OwnerWords>,
 }
 
 impl Run {
@@ -270,7 +270,7 @@ impl Run {
     /// Gives the owner's words to the agent at work. False if this run takes none, or none any more: then
     /// nothing of them went out. Otherwise [`Event::Steered`] says what became of them. If the run ends
     /// before that, nobody knows.
-    pub fn steer(&self, words: Words) -> bool {
+    pub fn steer(&self, words: OwnerWords) -> bool {
         let mut state = lock(&self.shared.state);
         let takes = state.listens && state.stop.is_none() && state.ended.is_none();
         if takes {
@@ -442,7 +442,7 @@ impl Watcher {
     fn hears_no_more(&mut self) {
         let mut state = lock(&self.shared.state);
         state.listens = false;
-        for Words { id, .. } in std::mem::take(&mut state.words) {
+        for OwnerWords { id, .. } in std::mem::take(&mut state.words) {
             let why = "The agent ended before they went out".into();
             let became = Became::Refused(why);
             self.log.send(Event::Steered(Steered { id, became }));

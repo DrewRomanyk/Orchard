@@ -42,8 +42,8 @@ mod written_program;
 pub use adapter::{
     Adapter, Answer, Answered, Antigravity, Assignment, Availability, Became, ByUse, Claude, Codex,
     Conversation, Effort, Ending, Exit, Failure, Heard, Kind, LONGEST_ANSWER, LONGEST_CALL, LeftOf,
-    LineKind, LogLine, McpCommand, Model, Person, Reader, Reset, StandIn, Steered, Stream, Talks,
-    TokenCommand, WhatIsLeft, WhyNot, Words, is_a_model, is_an_id, run_to_end, steers,
+    LineKind, LogLine, McpCommand, Model, OwnerWords, Person, Reader, Reset, StandIn, Steered,
+    Stream, Talks, TokenCommand, WhatIsLeft, WhyNot, is_a_model, is_an_id, run_to_end, steers,
     told_to_stop, tool_log_says_why,
 };
 pub use agent_room::{AgentRoom, Needs, end_room};

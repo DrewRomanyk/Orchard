@@ -413,7 +413,7 @@ pub struct Heard {
 /// Turns one tool's output into log lines and an ending. Lines arrive without their line break.
 /// The owner's, for an agent at work.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Words {
+pub struct OwnerWords {
     /// Of the message. The tool repeats it.
     pub id: String,
     pub text: String,
@@ -461,7 +461,7 @@ pub trait Reader: Send {
         .filter(|_| went_well && line.kind == LineKind::Orchard)
     }
     /// The owner's words for the agent at work. What becomes of them is in [`Reader::steered`].
-    fn steer(&mut self, _: Words) {}
+    fn steer(&mut self, _: OwnerWords) {}
     /// What to say to the tool now, for a launch that [`Launch::talks`]. Asked often.
     fn says(&mut self) -> Vec<u8> {
         vec![]

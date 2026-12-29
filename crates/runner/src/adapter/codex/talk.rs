@@ -15,7 +15,7 @@ use super::{
     is_an_id, quoted,
 };
 use crate::{
-    adapter::{Became, Steered, Words},
+    adapter::{Became, OwnerWords, Steered},
     step::Todo,
 };
 
@@ -228,7 +228,7 @@ pub(super) struct TalkReader {
     turn: Option<String>,
     is_over: bool,
     /// They came before the turn began.
-    early: Vec<Words>,
+    early: Vec<OwnerWords>,
     /// The ID of a message for each request that is not answered yet.
     asked: HashMap<i64, String>,
     next: i64,
@@ -290,7 +290,7 @@ impl TalkReader {
         self.steered.push(Steered { id, became });
     }
 
-    fn give(&mut self, words: Words) {
+    fn give(&mut self, words: OwnerWords) {
         let id = self.next;
         self.next += 1;
         let params = json!({ "threadId": self.thread, "expectedTurnId": self.turn,
@@ -565,7 +565,7 @@ impl Reader for TalkReader {
         self.reader.did_nothing()
     }
 
-    fn steer(&mut self, words: Words) {
+    fn steer(&mut self, words: OwnerWords) {
         if self.is_over {
             self.refuse(words.id);
         } else if self.turn.is_none() {
@@ -746,8 +746,8 @@ mod tests {
         hears(reader, &json!({ "id": TURN, "result": turn }));
     }
 
-    fn words(id: &str) -> Words {
-        Words {
+    fn words(id: &str) -> OwnerWords {
+        OwnerWords {
             id: id.into(),
             text: format!("Words {id}"),
         }
