@@ -15,10 +15,10 @@ export function OnHold({ artifact, hold }: { artifact: Artifact; hold: MergeHold
   if (!hold.own && hold.there === undefined && !unknown) return null;
   return (
     <section id="on-hold" tabIndex={-1} className={cardVariants()} aria-label="On hold">
-      {hold.own && <p><b className="font-semibold">On hold in Orchard.</b> <Inert text={hold.own.by} /> set this <When at={hold.own.at} />. Until it is taken away, nothing merges this from Orchard, and your own tap does not either.</p>}
       {hold.there !== undefined && <p><b className="font-semibold">On hold where it is{hold.there && <>: <Inert text={hold.there} /></>}.</b> Orchard does not merge it before somebody takes that away there.</p>}
       {unknown && <p><b className="font-semibold">Nobody can tell now whether somebody holds this merge.</b> Orchard does not merge it before that is known.</p>}
       {hold.underWay && <p className="note bad">It is being merged already, by itself where it is or because Orchard asked for it. A hold in Orchard does not stop that. Stop it there.</p>}
+      {hold.own && <p><b className="font-semibold">On hold in Orchard.</b> <Inert text={hold.own.by} /> set this <When at={hold.own.at} />. Until it is taken away, nothing merges this from Orchard, and your own tap does not either.</p>}
       {hold.own && <End artifact={artifact} own={hold.own} />}
     </section>
   );
