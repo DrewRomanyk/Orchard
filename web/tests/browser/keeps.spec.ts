@@ -16,7 +16,7 @@ test("the owner keeps some of a limit, sees what that holds back, and takes it a
   await codex.getByRole("radio", { name: "20%" }).check();
   await audit(page);
   await codex.getByRole("button", { name: "Keep 20%" }).click();
-  await expect(codex).toContainText("Nothing new starts by itself once less than 20% is left.");
+  await expect(codex).toContainText("You keep 20%.");
   expect(sent()).toMatchObject([{ percent: 20 }]);
   expect(sent()[0]).not.toHaveProperty("was");
 
@@ -31,7 +31,7 @@ test("a number that another program chose stands among the others", async ({ pag
   orchard.mock.limits.kept.set("acc-codex", 25);
   await orchard.open("accounts");
   const codex = part(page, "Codex");
-  await expect(codex).toContainText("once less than 25% is left");
+  await expect(codex).toContainText("You keep 25%.");
   await codex.getByRole("button", { name: /^Change how much/ }).click();
   await expect(codex.getByRole("radio", { name: "25%" })).toBeChecked();
   await expect(codex.getByRole("radio")).toHaveCount(6);
@@ -44,7 +44,7 @@ test("somebody else changed it first, so the tap changes nothing", async ({ page
   await codex.getByRole("radio", { name: "20%" }).check();
   orchard.mock.limits.kept.set("acc-codex", 50);
   await codex.getByRole("button", { name: "Keep 20%" }).click();
-  await expect(codex).toContainText("once less than 50% is left");
+  await expect(codex).toContainText("You keep 50%.");
   expect(orchard.mock.limits.kept.get("acc-codex")).toBe(50);
 });
 

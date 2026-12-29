@@ -77,9 +77,8 @@ impl Skip {
                  say how much. So the Lead did not start by itself."
             }
             Self::TooSlow => {
-                "Getting the Lead ready took longer than a minute, twice. By then Orchard could not \
-                 be sure any more how much is left on its account. So the Lead did not start by \
-                 itself."
+                "What the tool said about the Lead's account was out of date twice, each time before \
+                 the Lead was ready. So the Lead did not start by itself."
             }
             Self::Strangers => {
                 "It comes from the review of somebody else's copy, so no Lead reads it."

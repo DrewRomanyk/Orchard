@@ -212,7 +212,7 @@ impl Orchard {
         let still = self.tools.rest_still_there(&account.id, keeps, since);
         still.ok_or_else(|| {
             let why = format!(
-                "Getting it ready took longer than a minute, so what {} said about its limit is too old.",
+                "What {} said about its limit was out of date before everything was ready.",
                 account.name
             );
             Refusal::new(Problem::Blocked, why)

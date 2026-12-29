@@ -1037,7 +1037,10 @@ fn if_getting_ready_takes_too_long_it_says_so_and_looks_again() {
     while_slow(&|| {
         orchard.tap(&path, &body);
         let why = stuck(&orchard, &first);
-        assert!(why.starts_with("Getting it ready took longer"), "{why}");
+        assert!(
+            why.contains("was out of date before everything was ready"),
+            "{why}"
+        );
         assert_eq!(ran(&orchard, &first), 0);
     });
     new_task(&orchard, &project, "Wakes it");
@@ -1055,7 +1058,7 @@ fn if_getting_ready_takes_too_long_it_says_so_and_looks_again() {
     };
     while_slow(&|| {
         let second = asks("Bells");
-        the_owner_has_it(&orchard, &second, "Getting the Lead ready took longer");
+        the_owner_has_it(&orchard, &second, "was out of date twice");
     });
     assert_eq!(leads(&place), Some(0));
 

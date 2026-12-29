@@ -17,7 +17,7 @@ export function Keeps({ account }: { account: Account }) {
   if (!keeps) return null;
   const area = `keeps-${id}`;
   if (keeps.locked !== undefined) return <Setting id={area} name={NAME} says={<>Not possible here. <Inert text={keeps.locked} /></>} />;
-  const says = keeps.percent === undefined ? "Off. You keep nothing." : `Nothing new starts by itself once less than ${keeps.percent}% is left.`;
+  const says = keeps.percent === undefined ? "Off. You keep nothing." : `You keep ${keeps.percent}%.`;
   return (
     <Fold id={area} name={NAME} called={`how much you keep of the limit of ${name}`} says={says}>
       {() => <Choosing key={keeps.percent ?? 0} account={account} now={keeps.percent} />}
