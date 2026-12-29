@@ -185,6 +185,7 @@ impl CheckRoom {
             env: self.environment(),
             folder: self.copy.clone(),
             stdin: None,
+            talks: false,
         })
     }
 

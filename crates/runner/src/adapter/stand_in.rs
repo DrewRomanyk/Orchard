@@ -77,6 +77,7 @@ impl Adapter for StandIn {
             env: environment(assignment, &[]),
             folder: assignment.folder.clone(),
             stdin: Some(assignment.run.write("task", assignment.task.as_bytes())?),
+            talks: false,
         })
     }
 

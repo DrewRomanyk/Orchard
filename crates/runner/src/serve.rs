@@ -178,6 +178,7 @@ mod tests {
             env: vec![("PATH".into(), "/usr/bin:/bin".into())],
             folder: folder.path().into(),
             stdin: None,
+            talks: false,
         };
         let served = Served::start(&held).unwrap();
         (folder, served)

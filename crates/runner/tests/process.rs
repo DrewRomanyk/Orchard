@@ -33,6 +33,8 @@ mod below;
 #[cfg(target_os = "macos")]
 #[path = "process/hidden.rs"]
 mod hidden;
+#[path = "process/words.rs"]
+mod words;
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -131,6 +133,7 @@ fn rest(events: &Receiver<Event>) -> (Vec<(LineKind, String)>, Ended) {
             | Event::Conversation(_)
             | Event::AsksFor(_)
             | Event::Heard(_)
+            | Event::Steered(_)
             | Event::Shortened => {}
             Event::Ended(ended) => return (lines, ended),
         }
@@ -157,6 +160,7 @@ fn reaches(events: &Receiver<Event>, text: &str) -> Result<(), Ended> {
             | Event::Conversation(_)
             | Event::AsksFor(_)
             | Event::Heard(_)
+            | Event::Steered(_)
             | Event::Shortened => {}
             Event::Ended(ended) => return Err(ended),
         }
@@ -601,6 +605,7 @@ fn an_ended_guard_is_collected() {
         env: Vec::new(),
         folder: "/".into(),
         stdin: None,
+        talks: false,
     };
     for go in [false, true] {
         let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();

@@ -25,7 +25,7 @@ const isOfHost = file => /^crates\/(host|store)\//.test(file) && !file.endsWith(
 /** Guards that take five to eight minutes of work each, by the times of Athena on 2026-12-27. */
 export const SLOW = ["build-on-others", "let-a-bot-merge", "open-as-an-artifact", "seven-steps", "wait-for-others", "what-is-told"];
 /** Programs that guard nothing. One in no list here runs with whatever has guards, until somebody gives it a place. */
-export const OTHERS = ["ask-and-hear", "follow-an-artifact", "hear-of-a-task", "hear-the-outcome", "kinds-that-come-along", "long_answers", "name-a-project", "name-an-entry", "real", "real-omnigent", "self_check"];
+export const OTHERS = ["ask-and-hear", "follow-an-artifact", "hear-of-a-task", "hear-the-outcome", "kinds-that-come-along", "long_answers", "name-a-project", "name-an-entry", "real", "real-omnigent", "self_check", "words_to_codex"];
 
 const ALL = Object.keys(GUARDS);
 const HOST = names => new RegExp(`^crates/host/src/(orchard/)?(${names.join("|")})(\\.rs|/)`);

@@ -111,6 +111,7 @@ impl Stage {
             env: vec![("OWN".into(), "kept".into())],
             folder: self.root.join("work"),
             stdin: Some(task),
+            talks: false,
         };
         let asked = Arc::clone(&self.asked);
         let tools = Tools {
@@ -150,6 +151,7 @@ fn ended(events: &Receiver<Event>) -> (Vec<String>, Ended) {
             | Event::Conversation(_)
             | Event::AsksFor(_)
             | Event::Heard(_)
+            | Event::Steered(_)
             | Event::Shortened => {}
             Event::Ended(ended) => return (lines, ended),
         }
@@ -331,6 +333,7 @@ print("again", len(again), "and then", opened())
                     | Event::Conversation(_)
                     | Event::AsksFor(_)
                     | Event::Heard(_)
+                    | Event::Steered(_)
                     | Event::Shortened => {}
                     Event::Ended(ended) => panic!("{said:?} {ended:?}"),
                 }
@@ -497,6 +500,7 @@ fn it_may_start_as_much_as_a_run_without_this_network() {
         env: vec![],
         folder: stage.root.join("work"),
         stdin: None,
+        talks: false,
     };
     let guard = command(env!("CARGO_BIN_EXE_orchard-guard"));
     let guard = Waiting::start(&guard, &plain.guard_record()).unwrap();

@@ -171,6 +171,7 @@ impl AgentRoom {
             env,
             folder: needs.folder.into(),
             stdin: None,
+            talks: false,
         };
 
         // Before the note, because this can be refused only for now.

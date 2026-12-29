@@ -1,3 +1,5 @@
+mod talk;
+
 use std::{
     collections::HashMap,
     fs, mem,
@@ -10,12 +12,14 @@ use serde_json::{Value, json};
 
 use super::{
     Adapter, Answered, Assignment, Availability, ByUse, Conversation, Ending, Exit, Failure, Kind,
-    LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, Model, Person, Reader, Stream, Trouble,
+    LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, Model, Person, Reader, Stream, Talks, Trouble,
     WhatIsLeft, WhyNot, answer_in, at, called, check, environment, for_commands, gateway,
     installed, instructions_stay_inside, is_a_model, is_an_id, left, models,
     probe::{self, Next, Talked},
     started_by, steers, text, whole,
 };
+use talk::{Begins, LeavesOut, Names, TalkReader};
+
 use crate::{
     error::{Result, refused},
     run::Launch,
@@ -189,6 +193,66 @@ impl Codex {
             whole.join(","),
         )
     }
+
+    /// The program by its real path, because the sandbox compares those, and the usual one is a link.
+    fn starts_in(&self, assignment: &Assignment) -> Result<PathBuf> {
+        instructions_stay_inside(&assignment.folder, steers::CODEX)?;
+        match fs::canonicalize(&self.program) {
+            Ok(program) => Ok(program),
+            Err(_) => refused("Codex is not installed"),
+        }
+    }
+
+    fn model<'a>(&'a self, assignment: &'a Assignment) -> Option<&'a String> {
+        let first = self.by_use.as_ref().map(|by_use| &by_use.model);
+        assignment.model.as_ref().or(first)
+    }
+
+    /// What closes the room of a run, however Codex is started.
+    #[expect(clippy::type_complexity)]
+    fn closed(
+        &self,
+        assignment: &Assignment,
+        program: &Path,
+    ) -> Result<(Vec<String>, Vec<(String, String)>)> {
+        let effort = assignment.effort.as_ref();
+        let effort = effort.map(|effort| format!("model_reasoning_effort={}", quoted(effort)));
+        let settings = SETTINGS.iter().chain(QUIET).map(|s| (*s).to_owned());
+        let own = [
+            Self::variables(assignment),
+            Self::permissions(assignment, program),
+            Self::mcp(assignment),
+        ];
+        let mut env = environment(assignment, OWN);
+        let mut provider = Vec::new();
+        if let Some(by_use) = &self.by_use {
+            provider.extend(through(by_use, assignment)?);
+            // Without the owner's sign-in, so their plan never pays instead.
+            let home = text(&match &assignment.conversation {
+                None => assignment.run.folder("codex")?,
+                Some(kept) => kept.open_home(&assignment.private)?,
+            });
+            env = environment(assignment, &[]);
+            env.push(("CODEX_HOME".into(), home));
+        }
+        let mut args = Vec::new();
+        for setting in settings.chain(own).chain(provider).chain(effort) {
+            args.extend(["--config".into(), setting]);
+        }
+        for feature in OFF {
+            args.extend(["--disable".into(), (*feature).into()]);
+        }
+        Ok((args, env))
+    }
+}
+
+/// The task, and what every agent there has to know.
+fn told(assignment: &Assignment) -> String {
+    let mut task = assignment.task.clone();
+    if cfg!(target_os = "linux") {
+        task.push_str(ON_LINUX);
+    }
+    task
 }
 
 /// How long Codex waits for a token. The Host gives up earlier.
@@ -335,7 +399,7 @@ impl Adapter for Codex {
             Some(id) => vec![id.clone()],
             // The run ended before anybody heard the ID. No other run ever began in its folder.
             None => {
-                let about = json!({ "cwd": text(folder), "sourceKinds": ["exec"],
+                let about = json!({ "cwd": text(folder), "sourceKinds": ["exec", "appServer"],
                     "modelProviders": [] });
                 let Some(said) = self.answer("thread/list", about) else {
                     return refused("Codex did not say which conversations it keeps");
@@ -382,11 +446,7 @@ impl Adapter for Codex {
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
         let assignment = &check(assignment)?;
-        instructions_stay_inside(&assignment.folder, steers::CODEX)?;
-        // The sandbox compares real paths, and the usual one is a link.
-        let Ok(program) = fs::canonicalize(&self.program) else {
-            return refused("Codex is not installed");
-        };
+        let program = self.starts_in(assignment)?;
         let kept = assignment.conversation.as_ref();
         let earlier = kept.map(Conversation::earlier).transpose()?.flatten();
         let mut args: Vec<String> = ["exec", "--json"].map(Into::into).into();
@@ -402,52 +462,87 @@ impl Adapter for Codex {
         let plain = ["--skip-git-repo-check", "--color", "never", "--cd"];
         args.extend(plain.map(Into::into));
         args.push(text(&assignment.folder));
-        let first = self.by_use.as_ref().map(|by_use| &by_use.model);
-        if let Some(model) = assignment.model.as_ref().or(first) {
+        if let Some(model) = self.model(assignment) {
             args.extend(["--model".into(), model.clone()]);
         }
-        let effort = assignment.effort.as_ref();
-        let effort = effort.map(|effort| format!("model_reasoning_effort={}", quoted(effort)));
-        let settings = SETTINGS.iter().chain(QUIET).map(|s| (*s).to_owned());
-        let own = [
-            Self::variables(assignment),
-            Self::permissions(assignment, &program),
-            Self::mcp(assignment),
-        ];
-        let mut env = environment(assignment, OWN);
-        let mut provider = Vec::new();
-        if let Some(by_use) = &self.by_use {
-            provider.extend(through(by_use, assignment)?);
-            // Without the owner's sign-in, so their plan never pays instead.
-            let home = text(&match kept {
-                None => assignment.run.folder("codex")?,
-                Some(kept) => kept.open_home(&assignment.private)?,
-            });
-            env = environment(assignment, &[]);
-            env.push(("CODEX_HOME".into(), home));
-        }
-        for setting in settings.chain(own).chain(provider).chain(effort) {
-            args.extend(["--config".into(), setting]);
-        }
-        for feature in OFF {
-            args.extend(["--disable".into(), (*feature).into()]);
-        }
+        let (rest, env) = self.closed(assignment, &program)?;
+        args.extend(rest);
         if let Some(id) = earlier {
             args.extend(["resume".into(), id.into()]);
         }
         // Read the task from stdin, where other programs cannot see it.
         args.push("-".into());
-        let mut task = assignment.task.clone();
-        if cfg!(target_os = "linux") {
-            task.push_str(ON_LINUX);
-        }
+        let task = told(assignment);
         Ok(Launch {
             program,
             args,
             env,
             folder: assignment.folder.clone(),
             stdin: Some(assignment.run.write("task", task.as_bytes())?),
+            talks: false,
         })
+    }
+
+    fn talks(&self, assignment: &Assignment) -> Result<Talks> {
+        let assignment = &check(assignment)?;
+        let program = self.starts_in(assignment)?;
+        let kept = assignment.conversation.as_ref();
+        let earlier = kept.map(Conversation::earlier).transpose()?.flatten();
+        let model = self.model(assignment);
+        let names = Names {
+            model: model.is_some(),
+            effort: assignment.effort.is_some(),
+        };
+        // An account that is paid by use has a home of its own without any settings.
+        let mut leaves_out = LeavesOut::default();
+        if self.by_use.is_none() {
+            let about = json!({ "cwd": text(&assignment.folder), "includeLayers": true });
+            let said = self.answer("config/read", about).unwrap_or_default();
+            leaves_out = match LeavesOut::of(&said["layers"], names) {
+                Ok(leaves_out) => leaves_out,
+                Err(why) => return Ok(Talks::No(why)),
+            };
+        }
+        let mut args: Vec<String> = ["app-server", "--listen", "stdio://"]
+            .map(Into::into)
+            .into();
+        // It would also refuse what an older or a newer Codex left in the owner's settings.
+        if self.by_use.is_some() {
+            args.push("--strict-config".into());
+        }
+        let (rest, env) = self.closed(assignment, &program)?;
+        args.extend(rest);
+        let own = talk::ALWAYS.iter().map(|one| (*one).to_owned());
+        let own = own.chain(talk::named(model));
+        // Whatever provider the owner has set up, their plan is the one that was shown.
+        let plan = self
+            .by_use
+            .is_none()
+            .then(|| "model_provider=\"openai\"".to_owned());
+        for setting in own.chain(plan).chain(leaves_out.settings.iter().cloned()) {
+            args.extend(["--config".into(), setting]);
+        }
+        for feature in &leaves_out.features {
+            args.extend(["--disable".into(), feature.clone()]);
+        }
+        let reader = TalkReader::new(Begins {
+            folder: text(&assignment.folder),
+            task: told(assignment),
+            model: model.cloned(),
+            earlier: earlier.map(Into::into),
+            is_kept: kept.is_some(),
+            names,
+            leaves_out,
+        });
+        let launch = Launch {
+            program,
+            args,
+            env,
+            folder: assignment.folder.clone(),
+            stdin: Some(assignment.run.pipe()?),
+            talks: true,
+        };
+        Ok(Talks::Yes(launch, Box::new(reader)))
     }
 
     fn reader(&self) -> Box<dyn Reader> {
@@ -480,6 +575,7 @@ impl Adapter for Codex {
             env,
             folder: assignment.folder.clone(),
             stdin: None,
+            talks: false,
         }))
     }
 }
@@ -506,13 +602,39 @@ impl Reader for CodexReader {
                 return Vec::new();
             }
         };
+        self.event(&event)
+    }
+
+    fn answered(&mut self) -> Option<Answered> {
+        self.model.take()
+    }
+
+    fn conversation(&mut self) -> Option<String> {
+        self.conversation.take()
+    }
+
+    fn did_nothing(&self) -> bool {
+        !self.may_have_asked
+    }
+
+    fn limit(&self) -> Option<Ending> {
+        self.trouble.limit()
+    }
+
+    fn end(&mut self, exit: Exit) -> Ending {
+        self.trouble.end(self.ending.take(), exit)
+    }
+}
+
+impl CodexReader {
+    fn event(&mut self, event: &Value) -> Vec<LogLine> {
         // It prints an answer only once a piece of it is complete. So with the turn it can have begun.
-        let is_error = at(&event, "/item/type") == "error";
-        let before = ["thread.started", "error", "turn.failed"].contains(&at(&event, "/type"));
+        let is_error = at(event, "/item/type") == "error";
+        let before = ["thread.started", "error", "turn.failed"].contains(&at(event, "/type"));
         self.may_have_asked |= !before && !is_error;
-        match at(&event, "/type") {
+        match at(event, "/type") {
             "thread.started" => {
-                let id = at(&event, "/thread_id");
+                let id = at(event, "/thread_id");
                 self.conversation = is_an_id(id).then(|| id.into());
                 Vec::new()
             }
@@ -535,7 +657,7 @@ impl Reader for CodexReader {
                 Vec::new()
             }
             "turn.failed" => {
-                let mut said = at(&event, "/error/message");
+                let mut said = at(event, "/error/message");
                 let mut ending = Ending::said(said);
                 // It goes on about files of this run.
                 if said.contains("provider auth command") {
@@ -547,31 +669,11 @@ impl Reader for CodexReader {
             }
             // Codex repeats the last one in `turn.failed`. Earlier ones are its own retries.
             "error" => {
-                self.trouble.note(at(&event, "/message").as_bytes());
+                self.trouble.note(at(event, "/message").as_bytes());
                 Vec::new()
             }
             _ => Vec::new(),
         }
-    }
-
-    fn answered(&mut self) -> Option<Answered> {
-        self.model.take()
-    }
-
-    fn conversation(&mut self) -> Option<String> {
-        self.conversation.take()
-    }
-
-    fn did_nothing(&self) -> bool {
-        !self.may_have_asked
-    }
-
-    fn limit(&self) -> Option<Ending> {
-        self.trouble.limit()
-    }
-
-    fn end(&mut self, exit: Exit) -> Ending {
-        self.trouble.end(self.ending.take(), exit)
     }
 }
 

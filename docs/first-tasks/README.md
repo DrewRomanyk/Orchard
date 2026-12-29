@@ -73,6 +73,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `show-proof` | The same, and Node |
 | `private-tools` | The same |
 | `long_answers` | A local port, and Codex. Without Codex it tries nothing and says so. |
+| `words_to_codex` | The same, and it starts Codex under Orchard's guard. |
 | `conversations` | A local port, and Codex. Without Codex it leaves out the one test that needs it. |
 | `real` | A real agent tool. Only started by hand. |
 | `real-omnigent` | Omnigent, Codex and a sandbox. Only started by hand. On macOS it is empty. |
