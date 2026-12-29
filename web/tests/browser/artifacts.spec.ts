@@ -1,6 +1,6 @@
 // Guards tap, rights, leaves, data: an action outside needs a tap on what was shown, and no words are lost
 import type { Locator, Page } from "@playwright/test";
-import { audit, beside, doing as besideTask, expect, more, NOTHING_SENT, part, presses, rested, test } from "./orchard.ts";
+import { audit, beside, doing as besideTask, expect, more, NOTHING_SENT, part, presses, rested, tapRow, test } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
 
 const PULL = "tasks/t-pays?panel=artifact.t-pays.art-pull";
@@ -1669,7 +1669,8 @@ test("an artifact type is readable without JSON, edits an action in the panel, a
   await page.getByRole("link", { name: "Write a comment" }).click();
   const panel = (page.viewportSize()?.width ?? 0) >= 960 ? page.getByRole("complementary", { name: "Action" }) : page.locator("#main");
   await expect(panel.getByRole("button", { name: "Save" })).toBeDisabled();
-  await panel.getByLabel("Who may").selectOption("lead");
+  await panel.getByRole("button", { name: /^Who may:/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "You and the Lead" }));
   await expect(panel.getByRole("region", { name: "What would change" })).toContainText("The Lead may do “Write a comment” everywhere");
   await panel.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("heading", { name: "Different from Orchard’s version" })).toBeVisible();
@@ -1704,7 +1705,8 @@ test("what stands in for an action says what it really does, and the form keeps 
   const form = formOf(page);
   await expect(form).toContainText("The Lead may do “Merge with the bot” everywhere without asking you");
   await form.getByLabel("Name").fill("Merge by comment");
-  await form.getByLabel("Who may").selectOption("worker");
+  await form.getByRole("button", { name: /^Who may:/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "You and the worker" }));
   await expect(form.getByRole("region", { name: "What would change" })).toContainText("The worker of a linked task may do “Merge by comment”");
   await audit(page);
   const overrides = () => orchard.sent().filter(({ path }) => path.endsWith("/override"));
@@ -1738,9 +1740,11 @@ test("a place says that somebody else may there, and can be made stricter than e
   await page.getByRole("link", { name: "Write a comment" }).click();
   const form = formOf(page);
   await expect(form).toContainText("With “Write a comment” an agent can also give orders to bots that listen there.");
-  await form.getByLabel("For", { exact: true }).selectOption(PLACE);
-  await expect(form.getByLabel("Who may").locator("option:checked")).toHaveText("As everywhere (You and the Lead)");
-  await form.getByLabel("Who may").selectOption("owner");
+  await form.getByRole("button", { name: /^For:/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: PLACE }));
+  await expect(form.getByRole("button", { name: "Who may: As everywhere (You and the Lead)" })).toBeVisible();
+  await form.getByRole("button", { name: /^Who may:/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "Only you" }));
   await form.getByRole("button", { name: "Save" }).click();
   await expect.poll(() => orchard.sent().filter(({ path }) => path.endsWith("/override")).length).toBe(1);
   expect(JSON.parse((orchard.sent().findLast(({ path }) => path.endsWith("/override"))!.body as { text: string }).text)).toMatchObject({ defaults: { actions: { comment: { who: { may: "lead" } } } }, places: { [PLACE]: { actions: { comment: { who: { may: "owner" } }, close: { hide: true } } } } });
