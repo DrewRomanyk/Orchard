@@ -16,10 +16,10 @@ use cuts::cut_short;
 use desk::*;
 use orchard_core::{Budget, artifact::Values, handoff::Blocked, lead::Skip, phase::Status};
 use orchard_store::{
-    ActionEnd, ActionState, ActionWords, Agent, Aim, Archiving, Asks, Begin, Ending, Finished,
-    Given, In, KindProposes, Left, MadeArtifact, NewDraft, NewProject, NewSending, PauseShown,
-    Process, Progress, Receiver, Refusal, Running, Saving, SeenArchiving, SendingState, SetAside,
-    Stood, Store, TakingUp, Tap, Tapped, There, UpstreamView, Word, Worker,
+    ActionEnd, ActionState, ActionWords, Agent, Aim, Allows, Archiving, Asks, Begin, Ending,
+    Finished, Given, In, KindProposes, Left, MadeArtifact, NewDraft, NewProject, NewSending,
+    PauseShown, Process, Progress, Receiver, Refusal, Running, Saving, SeenArchiving, SendingState,
+    SetAside, Stood, Store, TakingUp, Tap, Tapped, There, UpstreamView, Word, Worker,
 };
 use sqlx::Result;
 
@@ -458,9 +458,18 @@ async fn allowing_an_account_names_nothing_of_an_archived_project() -> Result<()
         matches!(&*left, [(phase, _)] if *phase == stays),
         "{left:?}"
     );
-    let old = (desk.store).allow(tap(), "codex", Budget::NotSet, &both);
+    let allows = |starts| Allows {
+        starts,
+        goes_on: &[],
+    };
+    let old = (desk.store).allow(tap(), "codex", Budget::NotSet, allows(&both));
     assert_eq!(old.await?, Tapped::Refused(Refusal::Outdated));
-    done((desk.store.allow(tap(), "codex", Budget::NotSet, &left)).await?);
+    done(
+        (desk
+            .store
+            .allow(tap(), "codex", Budget::NotSet, allows(&left)))
+        .await?,
+    );
     Ok(())
 }
 

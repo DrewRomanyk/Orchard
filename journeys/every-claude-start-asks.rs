@@ -117,7 +117,7 @@ const WAYS: &[(&str, Way)] = &[
     ("store/leads::start_or_not", LEAD),
     ("store/interrupts::give", Tap),
     ("store/interrupts::begin", INTERRUPT),
-    ("store/artifact_links::continues_when_allowed", Helps),
+    ("store/artifact_links::held_by_budget", Helps),
     ("store/artifact_links::continues_when_it_goes_on", Helps),
     ("store/artifact_links::take_news", Helps),
     ("store/beforehand::add", Helps),

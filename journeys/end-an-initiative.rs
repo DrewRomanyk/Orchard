@@ -23,13 +23,13 @@ use orchard_core::{
     point::{Point, Source, Stage},
 };
 use orchard_store::{
-    About, ActionWords, Aim, Allowed, Answered, Approve, Asks, Begins, ByRule, CameBack, Choice,
-    Completing, Decide, Dropping, Ending, FoundSending, GoesOn, InitiativeView, Interrupting,
-    LeadShown, LeadStarted, LetAct, Linked, LinkedSending, Moved, NewPhase, NewSending, NewTask,
-    NewWish, NewWords, NewsView, NotNow, OwnWords, PauseShown, Plan, Planned, Receiver, Refusal,
-    Replaced, Report, Rest, RestsAt, Saving, Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor,
-    ToCreate, Told, Undoes, UpstreamView, Verdict, Waiting, WaitsFor, Wanted, WantedAction,
-    WarningView, Wished, Worker, Would,
+    About, ActionWords, Aim, Allowed, Allows, Answered, Approve, Asks, Begins, ByRule, CameBack,
+    Choice, Completing, Decide, Dropping, Ending, FoundSending, GoesOn, InitiativeView,
+    Interrupting, LeadShown, LeadStarted, LetAct, Linked, LinkedSending, Moved, NewPhase,
+    NewSending, NewTask, NewWish, NewWords, NewsView, NotNow, OwnWords, PauseShown, Plan, Planned,
+    Receiver, Refusal, Replaced, Report, Rest, RestsAt, Saving, Shown, Stops, Store, TakingUp, Tap,
+    Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict, Waiting, WaitsFor, Wanted,
+    WantedAction, WarningView, Wished, Worker, Would,
 };
 use sqlx::Result;
 
@@ -1783,9 +1783,15 @@ async fn allowing_an_account_names_nothing_of_a_dropped_task() -> Result<()> {
         matches!(&*left, [(phase, _)] if *phase == of_stays),
         "{left:?}"
     );
-    let old = store.allow(tap(), "codex", Budget::NotSet, &both).await?;
+    let allows = |starts| Allows {
+        starts,
+        goes_on: &[],
+    };
+    let old = store.allow(tap(), "codex", Budget::NotSet, allows(&both));
+    let old = old.await?;
     assert_eq!(old, Tapped::Refused(Refusal::Outdated));
-    done(store.allow(tap(), "codex", Budget::NotSet, &left).await?);
+    let now = store.allow(tap(), "codex", Budget::NotSet, allows(&left));
+    done(now.await?);
     Ok(())
 }
 

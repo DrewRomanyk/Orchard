@@ -404,6 +404,8 @@ sent! {
         /// Without an approval, because the news came that its agent waited for, and work may start by
         /// itself on this account.
         goes_on: Vec<GoesOnThen>,
+        /// Whether an agent there whose news comes only after that tap goes on by itself too.
+        later: bool,
     }
 
     /// What archiving the project would be about now. All of it goes back with the tap.
@@ -4251,5 +4253,7 @@ received! {
         was: Budget,
         /// `Allowing.starts` on screen. Absent, nothing may start with it.
         starts: Option<Vec<SeenStart>>,
+        /// `phaseId` of each of `Allowing.goesOn` on screen. Absent, nothing may go on with it.
+        goes_on: Option<Vec<Id>>,
     }
 }

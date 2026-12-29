@@ -34,6 +34,8 @@ use crate::{
 
 /// How much an agent gets at once. The rest comes when it asks again.
 const MOST_AT_ONCE: i64 = 50;
+/// Why an agent waits for nothing any more that the page did not name at that tap.
+const ALLOWED: &str = "You allowed its account without a limit meanwhile.";
 /// If nobody can read an artifact for so long, a wait for it is over.
 pub(crate) const UNREADABLE: i64 = 60 * 60_000;
 const DAY: i64 = 24 * 60 * 60_000;
@@ -625,26 +627,14 @@ impl Store {
     }
 
     /// The phases that go on as soon as the owner allows this account without a limit, because only its
-    /// budget holds them. The page names them before that tap.
+    /// budget holds them. The page names them before that tap. `None` if news starts nobody there after
+    /// it either.
     pub async fn continues_when_allowed(
         &self,
         space: &str,
         account: &str,
-    ) -> Result<Vec<ToContinue>> {
-        let mut tx = self.0.begin().await?;
-        let Some(policy) = stored_policy(&mut tx, space, account).await? else {
-            return Ok(vec![]);
-        };
-        let goes_on = |budget| {
-            let then = RoutePolicy { budget, ..policy }.evaluate(Trigger::Awaited, Pace::Runs);
-            then == Disposition::EligibleForDispatch
-        };
-        if goes_on(policy.budget) || !goes_on(Budget::NoLimit) {
-            return Ok(vec![]);
-        }
-        let mut all = awaited(&mut tx, space, None).await?;
-        all.retain(|one| one.account == account);
-        Ok(all)
+    ) -> Result<Option<Vec<ToContinue>>> {
+        held_by_budget(&mut *self.0.begin().await?, space, account).await
     }
 
     /// Continue a phase, because its agent waited for news and that came. The account of the last
@@ -687,6 +677,56 @@ impl Store {
             },
         )
     }
+}
+
+/// The phases that only the budget of this account keeps from going on. `None` if none ever goes on
+/// because of it.
+pub(crate) async fn held_by_budget(
+    tx: &mut SqliteConnection,
+    space: &str,
+    account: &str,
+) -> Result<Option<Vec<ToContinue>>> {
+    let Some(policy) = stored_policy(tx, space, account).await? else {
+        return Ok(None);
+    };
+    let goes_on = |budget| {
+        let then = RoutePolicy { budget, ..policy }.evaluate(Trigger::Awaited, Pace::Runs);
+        then == Disposition::EligibleForDispatch
+    };
+    if goes_on(policy.budget) || !goes_on(Budget::NoLimit) {
+        return Ok(None);
+    }
+    let mut all = awaited(tx, space, None).await?;
+    all.retain(|one| one.account == account);
+    Ok(Some(all))
+}
+
+/// The owner allows this account and saw that the agents of `named` go on. Whatever else holds back another one
+/// there whose news came can end without a tap, or with one that does not name it, so that one asks.
+pub(crate) async fn others_ask(
+    tx: &mut SqliteConnection,
+    space: &str,
+    account: &str,
+    named: &BTreeSet<&str>,
+) -> Result<()> {
+    let came: Vec<(String, String)> = sqlx::query_as(
+        "SELECT p.task, w.phase
+        FROM news_waits w JOIN phases p ON p.space=w.space AND p.id=w.phase
+        JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
+        WHERE w.space=? AND w.by_news=1 AND r.account=? AND p.task IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM workers n
+            WHERE n.space=w.space AND n.phase=w.phase AND n.generation>w.generation)",
+    )
+    .bind(space)
+    .bind(account)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (task, phase) in &came {
+        if !named.contains(&**phase) {
+            ends_waits(tx, space, task, Some(phase), ALLOWED).await?;
+        }
+    }
+    Ok(())
 }
 
 /// The phases whose news came and that nothing else holds back. With `paused` those of this project
