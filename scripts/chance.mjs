@@ -78,7 +78,7 @@ export function touches(root, files, isUnknown, { file }) {
  */
 export function heldBy(failure, { isJoint, near, known }) {
   const key = keyOf(failure);
-  if (!isJoint) return "only a joint check into next may pass with one";
+  if (!isJoint) return "no check passes with a test that failed";
   if (!MAY_BE_CHANCE.includes(failure.file)) return "it is a safety test";
   if (near(failure)) return near(failure);
   if (!known) return "nobody could read which tests have failed by chance before";
@@ -140,7 +140,7 @@ export function verdict(failures, earlier, unnamed) {
     ...part("Failed without the name of a test, so nothing could run again:", silent, ({ name }) => `  ${name}`),
     ...part("Failed, and did not run again:", untried),
     ...part("Red, although all tries passed:", held),
-    ...part("Failed once. Each gets an issue before join.mjs merges:", chance),
+    ...part("Failed once. Each gets an issue with merge.mjs chance:", chance),
     ...part("Failed once at an earlier commit of this joint change:", earlier),
   ].join("\n");
 }

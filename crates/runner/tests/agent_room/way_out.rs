@@ -210,6 +210,9 @@ print(json.dumps({{
 /// much that needs differs with each connection, and on a busy computer Orchard can also stop for a while before the way
 /// is full. So each server reads nothing until its sender says so, and that waits until the room's own list of
 /// connections has shown the case for the whole pause. If it ends before that, the sender tries once more.
+///
+/// Those get their answer as soon as all is read. So one more hands over a short question at once, and its server lets
+/// the pause go by before it answers.
 #[test]
 fn a_server_that_pauses_gets_all_of_a_question_that_has_ended() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -222,11 +225,15 @@ fn a_server_that_pauses_gets_all_of_a_question_that_has_ended() {
             thread::spawn(move || {
                 let mut number = [0; 8];
                 one.read_exact(&mut number).unwrap();
+                let answers_late = number == *b"00000000";
                 let may_read = home.join(str::from_utf8(&number).unwrap());
-                while !may_read.exists() && home.exists() {
+                while !answers_late && !may_read.exists() && home.exists() {
                     thread::sleep(Duration::from_millis(50));
                 }
                 let got = std::io::copy(&mut one, &mut std::io::sink()).unwrap_or(0);
+                if answers_late {
+                    thread::sleep(Duration::from_secs(15));
+                }
                 let _ = one.write_all(format!("{}", 8 + got).as_bytes());
             });
         }
@@ -236,15 +243,27 @@ fn a_server_that_pauses_gets_all_of_a_question_that_has_ended() {
         r#"
 import array, fcntl, itertools, threading
 PAUSE, gives_up, numbers = 15, time.monotonic() + 150, itertools.count(1)
+MOST = 16 << 20 # Far above what fits. Only an Orchard that throws the rest away or keeps all of it takes so much.
+fresh, last_look = threading.Condition(), (0, {{}})
 def on_the_way(one):
     left = array.array("i", [0]); fcntl.ioctl(one, 0x5411, left); return left[0]
+def looks():
+    "What Orchard did not read yet of each, and whether its end is there too. The system needs some milliseconds for it."
+    global last_look
+    here = f":{{PROXY[1]:04X}}"
+    while True:
+        began, all_held = time.monotonic(), {{}}
+        for line in open("/proc/net/tcp"):
+            _, to, by, state, queues, *_ = line.split()
+            if to.endswith(here): all_held[by[-4:]] = int(queues.split(":")[1], 16), state == "08"
+        with fresh: last_look = began, all_held; fresh.notify_all()
+        time.sleep(.02)
 def held(one):
-    "How much of it Orchard did not read yet, and whether its end is there too."
-    here, there = f":{{PROXY[1]:04X}}", f":{{one.getsockname()[1]:04X}}"
-    for line in open("/proc/net/tcp"):
-        _, to, by, state, queues, *_ = line.split()
-        if to.endswith(here) and by.endswith(there): return int(queues.split(":")[1], 16), state == "08"
-    return 0, False
+    "From a look that began after this was asked."
+    asked = time.monotonic()
+    with fresh:
+        if not fresh.wait_for(lambda: last_look[0] >= asked, 30): raise OSError("nobody looks any more")
+        return last_look[1].get(f"{{one.getsockname()[1]:04X}}", (0, False))
 def rests(one, is_done):
     "False once it is done, and true if nothing changes for a second before that. That is only a guess."
     before = None
@@ -256,7 +275,7 @@ def rests(one, is_done):
     return False
 def fills(one, number, more):
     one.sendall(number.encode()); sent = len(number)
-    while not rests(one, lambda: held(one)[0] == 0) or sent == len(number):
+    while sent < MOST and (not rests(one, lambda: held(one)[0] == 0) or sent == len(number)):
         one.sendall(bytes(65536)); sent += 65536
     fits = 0
     while not rests(one, lambda: on_the_way(one) == 0) and fits < more:
@@ -270,7 +289,7 @@ def stands(one):
     while time.monotonic() < end:
         if held(one)[0] < 2: return False
         time.sleep(.1)
-    return True
+    return held(one)[0] >= 2
 back = []
 def tries(more):
     is_case = False
@@ -283,24 +302,34 @@ def tries(more):
             open(os.environ["HOME"] + "/" + number, "w").close()
             one.settimeout(40); got = int(one.recv(99) or 0); one.close()
             more = max(fits - 1, 0)
-        except OSError as why: got = str(why)
+        except (OSError, ValueError) as why: got = str(why)[:80]
         back.append([sent, got, is_case])
         if sent != got: return
-all_of_them = [threading.Thread(target=tries, args=(step,)) for step in range(1, 41)]
+late = []
+def waits():
+    question, began = b"00000000" + bytes(1000), time.monotonic()
+    try:
+        one = open_to("CONNECT {name} HTTP/1.1")[0]
+        one.sendall(question); began = time.monotonic(); one.shutdown(socket.SHUT_WR)
+        one.settimeout(40); got = int(one.recv(99) or 0); one.close()
+    except (OSError, ValueError) as why: got = str(why)[:80]
+    late.extend([len(question), got, time.monotonic() - began >= PAUSE])
+threading.Thread(target=looks, daemon=True).start()
+all_of_them = [threading.Thread(target=tries, args=(step,)) for step in range(1, 41)] + [threading.Thread(target=waits)]
 for one in all_of_them: one.start()
 for one in all_of_them:
     while one.is_alive(): print("Not over yet", flush=True); one.join(5)
-print(json.dumps(sorted(back, key=str)), flush=True)
+wrong = [one for one in back if one[0] != one[1]]
+# Orchard splits a longer line than 4,000 characters.
+print(json.dumps({{"cases": sum(one[2] for one in back), "tries": len(back), "wrong": len(wrong), "late": late, "such as": wrong[:20]}}), flush=True)
 "#
     );
     let (_run, events) = play(&stage, &program);
     let said = told(&events).0;
-    let said = said.as_array().unwrap();
-    for one in said {
-        assert_eq!(one[0], one[1], "{one}");
-    }
-    let cases = said.iter().filter(|one| one[2] == true).count();
-    assert_eq!(cases, 40, "not all of them got there: {said:?}");
+    assert_eq!(said["wrong"], 0, "sent, and what the server got: {said}");
+    assert_eq!(said["cases"], 40, "not all of them got there: {said}");
+    let late = json!([1008, 1008, true]);
+    assert_eq!(said["late"], late, "sent, got, and waited for: {said}");
 }
 
 /// The stand-in for a company's proxy alone knows where the one server is. The others are near.
