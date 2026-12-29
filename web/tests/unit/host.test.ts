@@ -834,6 +834,81 @@ for (const how of ["signs in here", "signs in in another tab", "is signed in bef
   });
 }
 
+/** A tab that is signed out, and what the browser brings it of a sign-in in another one: the news, and the key that it can read. */
+function besideASignIn() {
+  const wire = new Wire(), tabs = tab();
+  let renewed = 0, hears = () => {};
+  wire.keep = { ...inMemory(), follow: (comes) => { hears = comes; } };
+  const host = new Host({ keep: wire.keep, fetch: wire.fetch, tabs, renew: () => void renewed++, wait: () => new Promise((done) => setImmediate(done)) });
+  const key = () => { wire.keep.write("token"); hears(); };
+  const news = () => tabs.onmessage!({ data: "began" } as MessageEvent);
+  return { wire, host, key, news, renewed: () => renewed };
+}
+
+for (const order of ["the news, then the key", "the key, then the news"] as const) {
+  test(`a signed-out page comes back when the owner signs in in another tab, whichever arrives first: ${order}`, async () => {
+    const { host, key, news, renewed } = besideASignIn();
+    await host.open();
+    assert.equal(host.status().phase.kind, "signed_out");
+    const [first, second] = order === "the news, then the key" ? [news, key] : [key, news];
+    first();
+    await settle();
+    assert.equal(renewed(), order === "the news, then the key" ? 0 : 1, "without the key nobody is signed in");
+    second();
+    await settle();
+    assert.ok(renewed() >= 1);
+  });
+}
+
+for (const what of ["the news", "the key"] as const) {
+  test(`${what} of a sign-in in another tab counts also while the page still asks who is signed in`, async () => {
+    const { wire, host, key, news, renewed } = besideASignIn();
+    wire.held.add("GET /api/session");
+    void host.open();
+    await settle();
+    const [asked] = wire.calls;
+    wire.held.clear();
+    if (what === "the key") key();
+    else { wire.keep.write("token"); news(); }
+    await settle();
+    assert.equal(wire.calls.length, 1, "the answer that is on its way would sign out again whoever a second question signed in");
+    asked!.answer(200, { signedIn: false });
+    await settle();
+    await settle();
+    assert.equal(renewed(), 1);
+    assert.equal(wire.keep.read(), "token");
+  });
+}
+
+test("a page that is signed in goes on as it is when another tab keeps a key", async () => {
+  const { wire, host, key, renewed } = besideASignIn();
+  wire.keep.write("token");
+  await host.open();
+  await settle();
+  const { phase } = host.status(), asked = wire.calls.length;
+  assert.equal(phase.kind, "signed_in");
+  key();
+  await settle();
+  assert.deepEqual([host.status().phase, wire.calls.length, renewed()], [phase, asked, 0]);
+});
+
+test("a page that still asks with the key of a session that ended goes on with the one that began meanwhile", async () => {
+  const { wire, host, news, renewed } = besideASignIn();
+  wire.keep.write("old");
+  wire.held.add("GET /api/session");
+  void host.open();
+  await settle();
+  const [asked] = wire.calls;
+  wire.held.clear();
+  wire.keep.write("token");
+  news();
+  asked!.answer(200, { signedIn: true, owner: "Drew" });
+  await settle();
+  await settle();
+  assert.equal(renewed(), 1);
+  assert.equal(wire.calls.at(-1)!.headers["x-orchard-page-key"], "token");
+});
+
 test("the page waits with loading again while the owner is writing, and says so", async () => {
   let renewed = 0;
   const { wire, host } = await open({ renew: () => void renewed++ });
@@ -1014,7 +1089,7 @@ test("a key that no longer fits is thrown away, but never the newer one of anoth
 
 test("a browser that stores nothing signs in once and does not load the page in a circle", async () => {
   let renewed = 0;
-  const nothing = { read: () => undefined, write: () => {}, drop: () => {}, works: () => false };
+  const nothing = { read: () => undefined, write: () => {}, drop: () => {}, works: () => false, follow: () => {} };
   const wire = new Wire();
   const host = new Host({ keep: nothing, fetch: wire.fetch, tabs: tab(), renew: () => void renewed++, wait: () => new Promise((done) => setImmediate(done)) });
   await host.open();

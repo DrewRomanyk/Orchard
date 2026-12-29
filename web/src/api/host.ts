@@ -166,6 +166,9 @@ export class Host {
   #renewed = 0;
   /** Aborted when the session ends. Its identity also tells old answers from new ones. */
   #life = new AbortController();
+  /** Whether this page is finding out who is signed in, and whether somebody signed in elsewhere since it asked. */
+  #asks = false;
+  #asksAgain = false;
   /** One event stream and every read made under it. Aborted when the stream is lost. */
   #line = new AbortController();
   #sessions = 0;
@@ -193,12 +196,10 @@ export class Host {
           if (kind === "signed_in") this.#end("elsewhere");
         }
         if (data === "began" && kind === "signed_in") this.#lost(); // Coming back finds out whose session this is.
-        if (data === "began" && kind === "signed_out") {
-          this.#old = true;
-          void this.open();
-        }
+        if (data === "began") this.#began();
       };
     }
+    this.#keep.follow(() => this.#began());
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -264,10 +265,23 @@ export class Host {
     return this.#drafts.size > this.#lasting.size;
   }
 
+  /**
+   * The owner signed in in another tab. A browser brings that news and the key in any order, so each of the two makes this page
+   * ask. An answer that is on its way can be from before that, so then it asks once more.
+   */
+  #began(): void {
+    if (this.#status.phase.kind === "signed_in") return;
+    this.#old = true;
+    if (this.#asks) this.#asksAgain = true;
+    else void this.open();
+  }
+
   /** Finds out who is signed in, and signs in with a code if there is one. */
   async open(code?: string): Promise<Outcome<Session>> {
+    this.#asks = true;
     for (let tries = 0; ; tries++) {
       try {
+        this.#asksAgain = false;
         this.#key = this.#keep.read();
         const session = await this.#inTime(async (signal) => {
           const answer = await this.#ask("GET", "/api/session", undefined, signal);
@@ -275,6 +289,8 @@ export class Host {
           if (answer.status !== 401) throw new Error("No session answer");
           return undefined;
         });
+        if (this.#asksAgain) continue;
+        this.#asks = false;
         if (session?.signedIn) {
           // First, because a page that loads again takes its key and every request with it.
           this.#enter((code && await this.#spend(code)) || session);

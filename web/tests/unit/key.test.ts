@@ -25,6 +25,22 @@ function storage(room = Infinity) {
 
 afterEach(() => { Reflect.deleteProperty(globalThis, "localStorage"); });
 
+test("a tab hears of a key that another one kept, and of nothing else", () => {
+  let heard = 0, tells = (_: object) => {};
+  Object.defineProperty(globalThis, "addEventListener", { configurable: true, value: (kind: string, does: typeof tells) => { if (kind === "storage") tells = does; } });
+  try {
+    inBrowser.follow(() => heard++);
+    tells({ key: "orchard.page-key", newValue: null });
+    tells({ key: "orchard.probe-key", newValue: KEY });
+    tells({ key: null, newValue: null });
+    assert.equal(heard, 0);
+    tells({ key: "orchard.page-key", newValue: KEY });
+    assert.equal(heard, 1);
+  } finally {
+    Reflect.deleteProperty(globalThis, "addEventListener");
+  }
+});
+
 test("a tab drops its own key and never the newer one of another tab", () => {
   storage();
   inBrowser.write(KEY);

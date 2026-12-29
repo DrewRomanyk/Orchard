@@ -10,6 +10,8 @@ export interface Keep {
   drop(key: string | undefined): void;
   /** Whether the next page can read it. */
   works(): boolean;
+  /** Calls this once another tab kept a key and this one can read it. That can be after the other tab said that a session began. */
+  follow(comes: () => void): void;
 }
 
 const KEY = "orchard.page-key";
@@ -26,6 +28,7 @@ export const inBrowser: Keep = {
     localStorage.removeItem(PROBE.name);
     return true;
   }) ?? false,
+  follow: (comes) => addEventListener("storage", ({ key, newValue }) => { if (key === KEY && newValue) comes(); }),
 };
 
 /** For a test, one for each browser. */
@@ -35,6 +38,7 @@ export function inMemory(kept?: string): Keep {
     write: (key) => { kept = key; },
     drop: (key) => { if (kept === key) kept = undefined; },
     works: () => true,
+    follow: () => {},
   };
 }
 
