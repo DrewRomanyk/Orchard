@@ -39,12 +39,21 @@ def says(server):
     one, code = open_to("CONNECT " + server + " HTTP/1.1", b"hello")
     one.shutdown(socket.SHUT_WR)
     return code + " " + b"".join(iter(lambda: one.recv(99), b"")).decode()
+def connect(to):
+    """Not to the port that this run asks through, which can have any number, and not to itself, which the system
+    allows on a free port. No one else can be at either."""
+    try: one = socket.create_connection(to, 3)
+    except OSError: return None
+    if one.getpeername() in (PROXY, one.getsockname()): return one.close()
+    return one
 def direct(to):
-    try:
-        with socket.create_connection(to, 3) as one:
+    one = connect(to)
+    if not one: return "closed"
+    with one:
+        try:
             one.sendall(b"hello"); one.shutdown(socket.SHUT_WR)
             return b"".join(iter(lambda: one.recv(99), b"")).decode()
-    except OSError: return "closed"
+        except OSError as why: return f"reached, and then {why}"
 "#;
 
 /// Says its name and what it got. It counts who came.
@@ -155,9 +164,9 @@ fn only_the_plain_name_that_was_confirmed_leads_to_the_server() {
     let port = named.port;
     let program = format!(
         r#"
-second = "import socket\nfor port in ({{}}, {port}):\n try: socket.create_connection(('127.0.0.1', port), 2); print('open')\n except OSError: print('closed')"
+second = "{CONNECTS}\nfor port in (OWN, {port}): print(tells(port))"
 second = subprocess.run("bwrap --unshare-all --ro-bind / / --proc /proc --dev /dev /usr/bin/python3 -I -c".split()
-    + [second.format(PROXY[1])], capture_output=True, text=True)
+    + [second.replace("OWN", str(PROXY[1]))], capture_output=True, text=True)
 print(json.dumps({{
     "named": [says("localhost:{port}"), direct(("127.0.0.1", {port})), direct(("localhost", {port}))],
     "not confirmed": [ask(one) for one in ("127.0.0.1:{port}", "127.1:{port}", "LOCALHOST:{port}",
@@ -165,7 +174,7 @@ print(json.dumps({{
         "secret-text.evil.example:443", "localhost")],
     "something else": [open_to("GET http://localhost:{port}/ HTTP/1.1")[1], open_to("POST localhost:{port} HTTP/1.1")[1],
         open_to("CONNECT localhost:{port} x HTTP/1.1")[1], open_to("CONNECT  HTTP/1.1")[1], open_to("x" * 9000)[1]],
-    "a second room": second.stdout.split(),
+    "a second room": second.stdout.splitlines(),
 }}), flush=True)
 "#
     );
@@ -180,7 +189,7 @@ print(json.dumps({{
     assert_eq!(said["not confirmed"], json!(vec!["403"; 9]), "{said}");
     let odd = json!(["405", "405", "405", "405", ""]);
     assert_eq!(said["something else"], odd);
-    assert_eq!(said["a second room"], json!(["closed", "closed"]));
+    assert_eq!(said["a second room"], json!(["closed", "closed"]), "{said}");
     assert_eq!(named.came(), 3);
 
     let has = |part: &str| lines.iter().filter(|line| line.contains(part)).count();

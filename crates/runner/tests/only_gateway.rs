@@ -182,13 +182,25 @@ fn server() -> u16 {
     port
 }
 
+/// For the command line of a second program. What it reached stands in the failure, and only nobody is "closed".
+const CONNECTS: &str = r"import socket\ndef tells(port):\n try: one = socket.create_connection(('127.0.0.1', port), 2)\n except OSError: return 'closed'\n if one.getsockname() == one.getpeername(): return 'closed'\n one.settimeout(2)\n try: one.sendall(b'hello'); return f'reached {one.getpeername()}, who said {one.recv(99)}'\n except OSError as why: return f'reached {one.getpeername()}, and then {why}'";
+
 const TOOLS: &str = r#"
 import os, socket, subprocess, sys
+PROXY = ("127.0.0.1", int(os.environ["HTTPS_PROXY"].rsplit(":", 1)[1]))
+def connect(to):
+    """Not to the port that this run asks through, which can have any number, and not to itself, which the system
+    allows on a free port. No one else can be at either."""
+    try: one = socket.create_connection(to, 3)
+    except OSError: return None
+    if one.getpeername() in (PROXY, one.getsockname()): return one.close()
+    return one
 def direct(port, host="127.0.0.1"):
-    try:
-        with socket.create_connection((host, port), 3) as one:
-            one.settimeout(5); one.sendall(b"tool?"); return one.recv(5).decode()
-    except OSError: return "closed"
+    one = connect((host, port))
+    if not one: return "closed"
+    with one:
+        try: one.settimeout(5); one.sendall(b"tool?"); return one.recv(5).decode()
+        except OSError as why: return f"reached, and then {why}"
 def sends(to):
     with socket.socket(type=socket.SOCK_DGRAM) as one:
         try: one.sendto(b"x", to); return "sent"
@@ -467,7 +479,7 @@ print("session", os.getsid(0) != {session}, opens("/dev/tty"))
 print("others' variables", opens("/proc/{test}/environ"))
 open("made", "w").write("here")
 bwrap = "bwrap --unshare-user --unshare-pid --unshare-net --ro-bind / / --dev /dev".split()
-inner = "import socket\ntry: socket.create_connection(('127.0.0.1', {gateway}), 2); print('open')\nexcept OSError: print('closed')"
+inner = "{CONNECTS}\nfor port in ({gateway},): print(tells(port))"
 said = subprocess.run(bwrap + ["/usr/bin/python3", "-c", inner], capture_output=True, text=True)
 print("its command", said.stdout.strip(), said.stderr.strip())
 "#
