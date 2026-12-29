@@ -1266,7 +1266,7 @@ async fn going_back_to_a_copy_ends_the_right_in_it() -> Result<()> {
 
 /// Takes out of the data what says that something is or was a draft.
 const WITHOUT_DRAFTS: &str = "DROP TRIGGER drafts_marked_insert; DROP TRIGGER drafts_marked_update;
-    DROP TRIGGER drafts_marked_same; DROP TRIGGER drafts_marked_sent; DROP TRIGGER drafts_marked_known;
+    DROP TRIGGER drafts_marked_same; DROP TRIGGER drafts_marked_known;
     DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_new_design;
     DROP TRIGGER draft_yes_brought_back; DROP TRIGGER draft_yes_dropped;
     DROP TRIGGER draft_yes_of_other_version; DROP TRIGGER draft_yes_not_done;
@@ -1860,6 +1860,74 @@ async fn what_the_owner_opened_is_not_the_lost_draft() -> Result<()> {
     let id = office.adds(&other, KIND, "8", EIGHT).await?;
     office.reads(&id, EIGHT, "usual", Some(false)).await?;
     assert_eq!(office.acts().await?, [other]);
+    Ok(())
+}
+
+/// GitHub can say that it is a draft and nothing of before, and data from before has only what was read. So
+/// Orchard keeps that, and for each kind that has the same one.
+#[tokio::test]
+async fn what_was_read_as_a_draft_stays_one_under_every_kind() -> Result<()> {
+    let is_one = (Some(true), None, None);
+    let (office, task, other) = with_a_rule().await?;
+    let id = office.adds(&task, KIND, "8", EIGHT).await?;
+    let twice = office.adds(&other, OTHER_KIND, "eight", EIGHT).await?;
+    office.reads(&twice, EIGHT, "theirs", Some(false)).await?;
+    assert_eq!(office.acts().await?, [&*other], "it never was one");
+    office.reads_all(&id, EIGHT, "theirs", is_one).await?;
+    office.nothing_acts("the other kind read that").await?;
+    office.reads(&id, EIGHT, "theirs", Some(false)).await?;
+    office.nothing_acts("it was one").await?;
+
+    let (mut office, task, _) = with_a_rule().await?;
+    let id = office.adds(&task, KIND, "8", EIGHT).await?;
+    office.reads_all(&id, EIGHT, "theirs", is_one).await?;
+    sqlx::raw_sql(WITHOUT_DRAFTS)
+        .execute(&office.desk.raw)
+        .await?;
+    office.desk.restart().await?;
+    office.reads(&id, EIGHT, "theirs", Some(false)).await?;
+    office.nothing_acts("before the upgrade").await?;
+    Ok(())
+}
+
+/// The owner had added it before Orchard knew that it is the draft: a look finds its new address, or the
+/// answer comes at last.
+#[tokio::test]
+async fn what_was_there_already_can_turn_out_to_be_the_draft() -> Result<()> {
+    let (office, task, other) = with_a_rule().await?;
+    office.has_a_draft(&task).await?;
+    let id = office.adds(&other, OTHER_KIND, "seven", RENAMED).await?;
+    office.reads(&id, RENAMED, "theirs", Some(false)).await?;
+    assert_eq!(office.acts().await?, [&*other], "nobody can know it");
+    office.reads(&id, ADDRESS, "theirs", Some(false)).await?;
+    office.nothing_acts("its address is the one").await?;
+
+    let (office, task, other) = with_a_rule().await?;
+    let id = office.adds(&other, KIND, "7", ADDRESS).await?;
+    office.reads(&id, ADDRESS, "theirs", Some(false)).await?;
+    assert_eq!(office.acts().await?, [&*other], "it never was one");
+    office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    office.is_open(&of, "one").await?;
+    office.nothing_acts("Orchard opened it").await?;
+    Ok(())
+}
+
+/// The owner said yes for the task that had it, and only then Orchard finds that it is its draft for
+/// another one. Nobody told them what the rules of that task do.
+#[tokio::test]
+async fn a_draft_that_is_linked_after_the_yes_waits_for_the_owner() -> Result<()> {
+    let (office, task, other) = with_a_rule().await?;
+    office.hands_in(&task, "one").await?;
+    let of = office.due(&task).await?.expect("it is due");
+    let sent = office.is_open(&of, "one").await?;
+    let id = office.adds(&other, KIND, "7", ADDRESS).await?;
+    office.reads(&id, ADDRESS, "sent", Some(false)).await?;
+    done(office.says_yes(&id, "sent").await?);
+    assert_eq!(office.acts().await?, [&*other]);
+    office.is_linked(&sent).await?;
+    assert_eq!(office.acts().await?, [&*other]);
+    assert!(!office.link_of(&task).await?.confirmed);
     Ok(())
 }
 

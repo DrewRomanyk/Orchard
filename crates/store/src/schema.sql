@@ -3219,11 +3219,7 @@ WHEN new.was_draft = 1 AND new.link IS NOT NULL BEGIN
     WHERE space = new.space AND was_draft = 0 AND lower(link) = lower(new.link);
 END;
 
-CREATE TRIGGER IF NOT EXISTS drafts_marked_sent AFTER INSERT ON sendings BEGIN
-    UPDATE artifacts SET was_draft = 1 WHERE space = new.space AND was_draft = 0 AND id IN
-        (SELECT id FROM artifacts_sent_as_drafts WHERE space = new.space AND task = new.task);
-END;
-
+-- A new row is no draft anywhere yet, or a commit onto one that is marked already.
 CREATE TRIGGER IF NOT EXISTS drafts_marked_known AFTER UPDATE OF artifact, number, is_draft ON sendings
 BEGIN
     UPDATE artifacts SET was_draft = 1 WHERE space = new.space AND was_draft = 0 AND id IN
