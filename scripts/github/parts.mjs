@@ -17,7 +17,7 @@ import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
 import { outside } from "../lane.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
 import { TRUNK } from "../trunk.mjs";
-import { saysNoTest, unnamedIn } from "../what-ran.mjs";
+import { saysNoTest, skippedIn, unnamedIn } from "../what-ran.mjs";
 import { choose, failedIn, judge, leaveFailed, pageOf } from "./checks.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -101,9 +101,6 @@ export function unsure(told) {
   return AREAS.filter(area => programs.some(one => guardsOfAreas([area]).includes(one)));
 }
 
-/** What a step of Node or Python skipped, with its reason, because its number alone tells nobody that a computer was too small. */
-const skippedIn = ({ name, said }) => [...said.matchAll(/^ *ok \d+ - (.+) # SKIP (.+)$|^skipped (.+?): (.+)$/gm)].map(([, test, why, other, its]) => `${name}, skipped: ${test ?? other}: ${why ?? its}`);
-
 /** One output in the words of check.mjs, which `judge` reads. A divided step stands in it once for each part. */
 export function joined({ plan, told, seconds, what }) {
   const order = plan.steps.map(one => one.name);
@@ -113,7 +110,7 @@ export function joined({ plan, told, seconds, what }) {
     .filter((one, at, all) => one.name !== "Web: build the page" || one.is !== "pass" || all.findIndex(other => other.name === one.name) === at)
     .map(one => ({ ...one, name: one.from.of > 1 && isDivided(one.name) ? `${one.name}, ${one.from.at} of ${one.from.of}` : one.name, took: one.took ?? " ".repeat(8) }));
   const missed = unique(told.flatMap(one => one.repeated.missed)), brought = unique(told.flatMap(one => one.repeated.all));
-  const without = unsure(told), guarded = plan.guarded.filter(one => !without.includes(one)), leftOut = unique([...told.flatMap(one => one.leftOut), ...told.flatMap(one => one.steps).flatMap(skippedIn)]);
+  const without = unsure(told), guarded = plan.guarded.filter(one => !without.includes(one)), leftOut = unique([...told.flatMap(one => one.leftOut), ...told.flatMap(one => one.steps).flatMap(({ name, said }) => skippedIn(said).map(one => `${name}, skipped: ${one.name}: ${one.why}`))]);
   return [
     ...all.filter(one => one.is !== "not run").map(one => `\n== ${one.name}: ${one.command}\n${one.said}\n${one.is} ${one.took}  ${one.name}`),
     `\nWhat ran: ${what}, ${seconds.toFixed(1)} s:`,
@@ -128,7 +125,8 @@ export function joined({ plan, told, seconds, what }) {
 /** Which tests failed, as `failedIn` says it. Whatever is wrong with a part has no name of a test either. */
 export function failedOf({ plan, told, commit, page }) {
   const mine = told.filter(one => one.commit === commit), steps = mine.flatMap(one => one.steps), again = new Map(steps.flatMap(one => one.failures ?? []).map(one => [`${one.file} › ${one.name} ${one.project ?? ""}`, one]));
-  return failedIn({ again: [...again.values()], unnamed: unique([...unnamedIn(steps), ...gaps({ plan, told, commit })]), brought: unique(mine.flatMap(one => one.brought)) }, page);
+  return failedIn({ again: [...again.values()], unnamed: unique([...unnamedIn(steps), ...gaps({ plan, told, commit })]), brought: unique(mine.flatMap(one => one.brought)),
+    left: unique(steps.flatMap(one => one.left ?? []).map(one => JSON.stringify(one))).map(one => JSON.parse(one)) }, page);
 }
 
 /** How the whole ended, as `judge` says it. A failure counts even if a part is missing, and a pass only if none is. */

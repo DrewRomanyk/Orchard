@@ -190,14 +190,25 @@ test("only what somebody names runs, as often as they say, and a file says which
   const { status, said } = run(programs, "--only", `${source("one")} way::a`, "--only", source("two"), "--times", "3", "--write", report);
   assert.equal(status, 0, said);
   assert.match(said, /^test result: ok\. 6 passed; 0 failed/m);
-  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")), { isWhole: true, files: { [source("one")]: { ran: 3, wrong: 0, failed: [] }, [source("two")]: { ran: 3, wrong: 0, failed: [] } } });
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")), { isWhole: true, files: { [source("one")]: { ran: 3, untried: 0, wrong: 0, failed: [] }, [source("two")]: { ran: 3, untried: 0, wrong: 0, failed: [] } }, left: [{ file: source("two"), name: "asleep", kind: "ignored" }] });
   assert.equal(run(programs, "--only", `${source("one")} way::*`, "--times", "2", "--write", report).status, 1);
-  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).files, { [source("one")]: { ran: 4, wrong: 2, failed: ["way::b"] } });
+  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).files, { [source("one")]: { ran: 4, untried: 0, wrong: 2, failed: ["way::b"] } });
   const gone = run(programs, "--only", `${source("one")} gone`);
   assert.deepEqual([gone.status, /^Not tried: one gone is no test/m.test(gone.said)], [0, true]);
   const nowhere = run(programs, "--only", "nowhere.rs");
   assert.match(nowhere.said, /Cargo built no program of tests from nowhere\.rs/);
   assert.equal(nowhere.status, 1);
+});
+
+test("a report names what passed without being tried, what is no test here and what Rust ignores", () => {
+  const report = join(root, "report"), leftIn = (programs, ...more) => (run(programs, ...more, "--write", report), JSON.parse(readFileSync(report, "utf8")));
+  const file = source("one"), asleep = { file, name: "asleep", kind: "ignored" }, lacks = "echo 'Not tried: no systemd'; echo 'Not tried: no room'";
+  const all = leftIn({ one: { good: "true", lacks, breaks: "echo 'Not tried: x'; false" } }, "--times", "2");
+  assert.deepEqual(all.left, [{ file, name: "lacks", kind: "untried", why: "no systemd; no room" }, asleep]);
+  assert.deepEqual([all.files[file].ran, all.files[file].untried, all.files[file].wrong], [6, 2, 2], "one that failed was tried");
+  // Of a chosen test nobody asked about the others.
+  assert.deepEqual(leftIn({ one: { good: "true", lacks } }, "--only", `${file} good`).left, []);
+  assert.deepEqual(leftIn({ one: { good: "true" } }, "--only", `${file} gone`, "--only", `${file} asleep`).left, [{ file, name: "gone", kind: "absent" }, asleep]);
 });
 
 test("something that a test leaves behind holds nothing up, and the programs are there for it", () => {

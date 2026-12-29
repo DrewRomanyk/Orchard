@@ -348,7 +348,11 @@ test("the tests that failed are named once, and whatever has no name of a test i
     return failedOf({ plan, told, commit: SHA, page: "x/1" });
   };
   const fails = (step, ...failures) => Object.assign(step, { is: "FAIL", isNamed: true, failures });
-  assert.deepEqual(of(at => (fails(at(RUST), one), fails(at(AGAIN), { ...one }), fails(at(PAGES), other, { ...other, project: "desktop" }))), { tests: [{ ...one, project: undefined }, other, { ...other, project: "desktop" }], page: "x/1", unnamed: [], brought: [] });
+  assert.deepEqual(of(at => (fails(at(RUST), one), fails(at(AGAIN), { ...one }), fails(at(PAGES), other, { ...other, project: "desktop" }))), { tests: [{ ...one, project: undefined }, other, { ...other, project: "desktop" }], page: "x/1", unnamed: [], brought: [], left: [] });
+  // Each part names what it left out, two of them the same, and one that hides what it skipped has no name for it.
+  const lacks = { file: "journeys/a.rs", name: "test_2", kind: "untried", why: "no systemd" }, dozes = { ...lacks, name: "test_3", kind: "ignored", why: undefined }, small = { name: "Repository › x", kind: "skipped", why: "y" };
+  const some = of((at, told) => (fails(at(RUST), one), told.filter(its => its.steps.some(step => step.name === RUST)).forEach((its, nr) => its.steps.find(step => step.name === RUST).left = nr === 0 ? [lacks, dozes] : [dozes]), Object.assign(at("Repository"), { left: [small], isSilent: true })));
+  assert.deepEqual([some.left.toSorted((a, b) => a.name < b.name ? -1 : 1), some.unnamed], [[small, lacks, { file: "journeys/a.rs", name: "test_3", kind: "ignored" }], ["Repository"]]);
   const { unnamed, brought } = of((at, told) => (fails(at(RUST), one), at(AGAIN).is = "not run", told[1].brought = ["b", "a"], told[2].brought = ["b"]));
   assert.deepEqual([unnamed, brought], [[], ["b", "a"]], "a repeat never runs once something failed, and somebody else has to play its tests");
   assert.deepEqual(of((at, told) => (fails(at(RUST), one), Object.assign(told[1], { commit: OLD }).brought = ["b"])).brought, [], "of another commit");

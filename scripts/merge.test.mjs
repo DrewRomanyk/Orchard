@@ -180,9 +180,9 @@ test("the quick check has to be green on exactly the last commit", () => {
 });
 
 /** The quick check of #1 is red, and these tests failed in it. */
-const redBy = (head, tests, { unnamed = [], brought = [], page = "https://x/1" } = {}) => {
+const redBy = (head, tests, { unnamed = [], brought = [], left = [], page = "https://x/1" } = {}) => {
   says(head, "failure", "Failed: Rust", { page });
-  change(now => now.checks = [{ id: 1, sha: head, app: { slug: "github-actions" }, output: { text: `x\n\n${hidden({ page, tests, unnamed, brought }, "failed")}` } }]);
+  change(now => now.checks = [{ id: 1, sha: head, app: { slug: "github-actions" }, output: { text: `x\n\n${hidden({ page, tests, unnamed, brought, left }, "failed")}` } }]);
 };
 /** Somebody played them, `more` says what came of it. */
 const plays = (head, tests, more = {}) => change((now) => {
@@ -260,6 +260,21 @@ test("a test that the change brings merges with a red check only if somebody sho
   }
   plays(head, [LOOKS], { repeated: [of(NEW), of(OTHER)] });
   works("merge", "1");
+  assert(isMerged());
+});
+
+test("whoever merges with a red check reads which tests nobody tried, and none of these is a safety test that the change touches", () => {
+  trunk({ [LOOKS.file]: NOTHING, "journeys/a.rs": "// Guards room: x\n" });
+  const NEW = "journeys/a.rs it_is_new", one = { file: "journeys/a.rs", name: "it_waits", kind: "time" }, head = pull(), touched = { touched: "journeys/a.rs" };
+  const has = (left, here = { of: 10, failed: 0 }) => (redBy(head, [LOOKS], { brought: [NEW], left }), plays(head, [LOOKS], { repeated: [{ place: NEW, here }] }));
+  for (const kind of ["time", "untried"]) {
+    has([{ ...one, kind, ...touched }]);
+    staysRed(/Nobody tried these, so nobody knows whether they still hold:\n {2}`journeys\/a\.rs › it_waits`: .+\. It is a safety test for room in journeys\/a\.rs, which this change touches\n/);
+  }
+  has([], { of: 0, failed: 0, left: [{ ...one, name: "it_is_new", kind: "untried", why: "no systemd", ...touched }] });
+  staysRed(/Nobody tried these, [^]*it_is_new`: not tried on this computer, because it says: no systemd\. It is a safety test/);
+  has([one, { ...one, name: "it_dozes", kind: "ignored", ...touched }], { of: 0, failed: 0, left: [{ file: "journeys/b.rs", name: "it_is_new", kind: "untried", why: "no room" }] });
+  assert.match(works("merge", "1"), /\nThese were left out, so nobody knows whether they pass:\n {2}`journeys\/a\.rs › it_waits`: there was no time for it\n {2}`journeys\/a\.rs › it_dozes`: Rust ignores it\n {2}`journeys\/b\.rs › it_is_new`: not tried on this computer, because it says: no room\n/);
   assert(isMerged());
 });
 

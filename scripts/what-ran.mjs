@@ -28,8 +28,22 @@ export const ONLY_BY_CHANCE = "Red by chance only";
 
 /** The check in which a job of GitHub leaves which tests failed in a quick check. */
 export const FAILED = "Failed tests";
-/** The steps in which more is wrong than names of tests say, and those that never ran. A repeat never does once something failed, and on-trunk.mjs plays its tests. */
-export const unnamedIn = steps => steps.filter(one => one.is === "FAIL" && !one.isNamed || one.is === "not run" && !one.isRepeat).map(one => one.name);
+/**
+ * The steps in which more is wrong than names of tests say, those that never ran, for lack of time too, and those that skipped tests without a name. A repeat
+ * never runs once something failed, and on-trunk.mjs plays its tests.
+ */
+export const unnamedIn = (steps, late = []) => [...new Set([...steps.filter(one => one.is === "FAIL" && !one.isNamed || one.is === "not run" && !one.isRepeat || one.isSilent).map(one => one.name), ...late])];
+/** What a step of Node or Python skipped, with its reason, because its number alone tells nobody that a computer was too small. */
+export const skippedIn = said => [...said.matchAll(/^ *ok \d+ - (.+) # SKIP ?(.*)$|^skipped (.+?): (.+)$/gm)].map(([, test, why, other, its]) => ({ name: test ?? other, why: (why ?? its) || "it gave no reason" }));
+/** Whether such a step skipped more than it names. */
+export const hidesSkipped = said => count(said).skipped > skippedIn(said).length;
+/** Why a test can be left out of a check that counts all the same. on-trunk.mjs and merge.mjs name each of them, because a red check says it nowhere else. */
+export const LEFT = { time: "there was no time for it", untried: "not tried on this computer", absent: "not tried, because this computer has no such test", ignored: "Rust ignores it", skipped: "skipped" };
+/** What a test says stands in a comment, so it stays in its line and is nothing but text. */
+export const plain = (text, most = 200) => (text.length > most ? `${text.slice(0, most)}…` : text).replaceAll(/[\s`<>@|]+/g, " ").trim();
+const code = text => `\`${plain(text, 300)}\``;
+export const nameOf = ({ file, name, project }) => `${code(file ? `${file} › ${name}` : name)}${project ? ` (${plain(project)})` : ""}`;
+export const saysLeft = one => `${nameOf(one)}: ${LEFT[one.kind]}${one.why ? `, because it says: ${plain(one.why)}` : ""}`;
 /** What git log has to print for `mergesIn`. */
 export const MERGES = "%h%x00%s%x00%b%x01";
 /** The merges into `main` that this names, each with its pull request. */

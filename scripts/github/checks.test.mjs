@@ -241,11 +241,15 @@ test("the job leaves what failed by chance on next for merge.mjs, and lists what
 
 test("the list of what failed in a quick check says what no name of a test explains", () => {
   const some = many => Array.from({ length: many }, (_, at) => ({ file: "a.rs", name: `t${at}`, step: "Rust", first: "x".repeat(400), said: "long", load: {} }));
-  assert.deepEqual(failedIn({ again: some(1), unnamed: ["Web"], brought: ["b"] }, "x/7"), { page: "x/7", tests: [{ file: "a.rs", name: "t0", project: undefined, step: "Rust", first: `${"x".repeat(300)}…` }], unnamed: ["Web"], brought: ["b"] });
+  assert.deepEqual(failedIn({ again: some(1), unnamed: ["Web"], brought: ["b"] }, "x/7"), { page: "x/7", tests: [{ file: "a.rs", name: "t0", project: undefined, step: "Rust", first: `${"x".repeat(300)}…` }], unnamed: ["Web"], brought: ["b"], left: [] });
   const many = count => failedIn({ again: some(1), unnamed: [], brought: Array.from({ length: count }, (_, at) => `${at}`) }).unnamed;
   assert.deepEqual([many(MOST_REPEATED), many(MOST_REPEATED + 1)], [[], [`${MOST_REPEATED + 1} new and changed tests at once`]]);
   assert.deepEqual([failedIn({ again: some(10), unnamed: [] }).unnamed, failedIn({ again: some(11), unnamed: [] }).unnamed], [[], ["11 tests at once"]]);
-  assert.deepEqual(failedIn(undefined, "x/7"), { page: "x/7", tests: [], unnamed: ["a check that ended before it could name them"], brought: [] });
+  assert.deepEqual(failedIn(undefined, "x/7"), { page: "x/7", tests: [], unnamed: ["a check that ended before it could name them"], brought: [], left: [] });
+  // GitHub would refuse a longer text, and then nobody could read any of them.
+  const leftOut = count => Array.from({ length: count }, (_, at) => ({ file: "a.rs", name: `t${at} ${"x".repeat(80)}`, kind: "time" })), of = left => failedIn({ again: some(1), unnamed: [], left });
+  assert.deepEqual([of(leftOut(200)).left, of(leftOut(200)).unnamed], [leftOut(200), []]);
+  assert.deepEqual([of(leftOut(400)).left, of(leftOut(400)).unnamed], [[], ["400 tests left out at once"]]);
 });
 
 test("next gets the whole and a pull request the quick check, with all of an area that its text names", () => {
@@ -597,9 +601,9 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     assert.match(summary, /failed: one::breaks/);
     // It ended before it could say which tests these are.
     assert.equal(lists.length, 1);
-    assert.match(lists[0], /<!-- failed \{"page":"https:\/\/x\/a\/b\/actions\/runs\/7\/attempts\/2","tests":\[\],"unnamed":\["a check that ended before it could name them"\],"brought":\[\]\} -->/);
-    const named = await job(`cat <<'END'\n${quick([BAD])}\nEND\necho '{"unnamed":["Web"],"brought":["b"],"again":[{"file":"a.rs","name":"breaks","step":"Rust","first":"x"}]}' > "$TMPDIR/result.json"; exit 1`);
-    assert.match(named.lists.join(), /name=Failed tests\n[^]*<!-- failed \{"page":"[^"]+","tests":\[\{"file":"a\.rs","name":"breaks","step":"Rust","first":"x"\}\],"unnamed":\["Web"\],"brought":\["b"\]\} -->/);
+    assert.match(lists[0], /<!-- failed \{"page":"https:\/\/x\/a\/b\/actions\/runs\/7\/attempts\/2","tests":\[\],"unnamed":\["a check that ended before it could name them"\],"brought":\[\],"left":\[\]\} -->/);
+    const named = await job(`cat <<'END'\n${quick([BAD])}\nEND\necho '{"unnamed":["Web"],"brought":["b"],"left":[{"name":"c","kind":"time"}],"again":[{"file":"a.rs","name":"breaks","step":"Rust","first":"x"}]}' > "$TMPDIR/result.json"; exit 1`);
+    assert.match(named.lists.join(), /name=Failed tests\n[^]*<!-- failed \{"page":"[^"]+","tests":\[\{"file":"a\.rs","name":"breaks","step":"Rust","first":"x"\}\],"unnamed":\["Web"\],"brought":\["b"\],"left":\[\{"name":"c","kind":"time"\}\]\} -->/);
     // The runner takes no order from a test.
     assert.match(second.said, /^::stop-commands::(\S+)\n[\s\S]*\n::error::x\n[\s\S]*\n::\1::\n$/);
   });

@@ -6,7 +6,8 @@
 // --only takes the first file of a program, such as journeys/taps.rs, and maybe after a space a test in it, or all of a
 // module with module::*. --times runs each of them so often. --until is a time as Date.now() says it. After it no test begins,
 // and none that would end later by what it took the last time. Those of the first --only then come first, those of
-// the first <n> run anyway, and the end names the ones that found no time. --write puts down for each program which tests failed.
+// the first <n> run anyway, and the end names the ones that found no time. --write puts down for each program which tests failed,
+// and by name which ones passed without being tried, are no test here or are ignored.
 // --limit stops a test that hangs, which has failed then. Without it that is after 15 minutes.
 // --mac takes only those with the mark that on-a-mac.mjs explains, and fails if a mark fits no test of this computer.
 // --built reads what Cargo said on another computer, see github/parts.mjs, and then needs no Cargo here. --part runs one share of
@@ -95,7 +96,7 @@ const before = (() => {
   }
 })();
 
-const untried = [];
+const untried = [], asleep = [];
 const sourceOf = ({ target }) => relative(root, target.src_path);
 const programs = built.filter(one => one.profile.test && !flags.without.includes(one.target.name) && (only.size === 0 || only.has(sourceOf(one)))).map(({ executable, target, manifest_path }) => {
   const names = (...more) => ask(executable, ["--list", "--format", "terse", ...more]).split("\n")
@@ -106,7 +107,9 @@ const programs = built.filter(one => one.profile.test && !flags.without.includes
   const chosen = only.get(relative(root, target.src_path)) ?? [];
   // Also where all of the file was named beside them.
   const named = flags.only.map(one => one.split(" ")).filter(([source, name]) => name && source === sourceOf({ target })).map(([, name]) => name);
-  untried.push(...named.filter(one => !all.some(name => fits(name, one))).map(one => ({ program: target.name, source: sourceOf({ target }), name: one })));
+  const source = sourceOf({ target }), dozing = [...ignored];
+  untried.push(...named.filter(one => !all.some(name => fits(name, one))).map(one => ({ program: target.name, source, name: one, isIgnored: dozing.some(name => fits(name, one)) })));
+  asleep.push(...dozing.filter(name => chosen.length === 0 || chosen.some(one => fits(name, one))).map(name => ({ file: source, name, kind: "ignored" })));
   const tests = all.filter(name => (!marked || marked.has(name)) && (chosen.length === 0 || chosen.some(one => fits(name, one))));
   return { name: target.name, source: relative(root, target.src_path), executable, folder: dirname(manifest_path), tests, ignored: ignored.size, others: all.length - tests.length, missing: marked ? marked.missing(all) : [] };
 });
@@ -229,13 +232,20 @@ const isGood = !stopped && missing.length === 0 && failed.length === 0 && all.le
 console.log(`\ntest result: ${isGood ? "ok" : "FAILED"}. ${ran.length - failed.length} passed; ${failed.length} failed; ${ignored} ignored; 0 measured; ${others} filtered out; finished in ${((performance.now() - from) / 1000).toFixed(2)}s`);
 process.exitCode = isGood ? 0 : 1;
 if (flags.write) {
+  const saysNot = /Not tried: (.*)/g, lacking = Map.groupBy(ran.filter(test => test.passed && test.said.match(saysNot)), test => test.key);
+  /** What did not really run and is no failure, by name, for whoever merges although something else failed. */
+  const left = [
+    ...[...lacking.values()].map(its => ({ file: its[0].program.source, name: its[0].name, kind: "untried", why: [...new Set(its.flatMap(one => [...one.said.matchAll(saysNot)]).map(([, why]) => why.trim()))].join("; ") })),
+    ...untried.filter(one => !one.isIgnored).map(({ source, name }) => ({ file: source, name, kind: "absent" })),
+    ...empty.filter(one => one.ignored === 0).map(({ source }) => ({ file: source, name: "*", kind: "absent" })), ...asleep];
   const files = Object.fromEntries(programs.map(program => [program.source, {
     ran: ran.filter(test => test.program === program).length,
+    untried: ran.filter(test => test.program === program && test.passed && lacking.has(test.key)).length,
     wrong: failed.filter(test => test.program === program).length,
     failed: [...new Set(failed.filter(test => test.program === program).map(test => test.name))],
   }]));
   // Without `isWhole` nobody can say of those that did not fail that they passed.
-  writeFileSync(flags.write, JSON.stringify({ isWhole: !stopped && missing.length === 0, files, ...(flags.part && { share: { all: all.map(one => one.key), ran: [...new Set(ran.filter(test => !test.isCut).map(test => test.key))], late: late.map(test => test.key), untried: [...new Set(ran.filter(test => test.passed && /Not tried: /.test(test.said)).map(test => test.is))] } }), ...(end !== undefined && { late: late.map(({ program, name, rank }) => ({ source: program.source, name, rank })), untried: untried.map(({ source, name }) => ({ source, name })) }) }));
+  writeFileSync(flags.write, JSON.stringify({ isWhole: !stopped && missing.length === 0, files, left, ...(flags.part && { share: { all: all.map(one => one.key), ran: [...new Set(ran.filter(test => !test.isCut).map(test => test.key))], late: late.map(test => test.key), untried: [...new Set(ran.filter(test => test.passed && /Not tried: /.test(test.said)).map(test => test.is))] } }), ...(end !== undefined && { late: late.map(({ program, name, rank }) => ({ source: program.source, name, rank })), untried: untried.map(({ source, name }) => ({ source, name })) }) }));
 }
 
 if (!stopped) {

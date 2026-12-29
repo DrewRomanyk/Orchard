@@ -28,10 +28,10 @@ import { fileURLToPath } from "node:url";
 import { keyOf } from "./chance.mjs";
 import { CHANCE, overdue, putDown, readIssues } from "./chance-issues.mjs";
 import { commitFromHere, handedOn, refuse } from "./from-here.mjs";
-import { failedAt, notRepeated, notShown, playedFor } from "./on-trunk.mjs";
+import { failedAt, guardsLeft, leftIn, notRepeated, notShown, playedFor, readerAt, saysGuards } from "./on-trunk.mjs";
 import { AREAS, changesOf, safetyOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
-import { coveredBy, HIDDEN, last, lastLinux, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, whyFailed } from "./what-ran.mjs";
+import { coveredBy, HIDDEN, last, lastLinux, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, saysLeft, whyFailed } from "./what-ran.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard");
 /** So long others may still merge while main is red. */
@@ -169,27 +169,25 @@ function wasInTrunk(pull, check, areas) {
   const no = why => refuse(`The quick check of #${number} at ${short(head)} is not green: ${check.description}${why ? `\n${why}` : ""}`), failed = check.state === "failure" && failedAt(gh, head, check);
   if (!failed) no();
   if (failed.unnamed.length > 0 || failed.tests.length === 0) no(`More is wrong than the names of tests say: ${failed.unnamed.join(", ")}`);
-  const textAt = (commit, file) => {
-    try {
-      return git("show", `${commit}:${file}`);
-    } catch {
-      return "";
-    }
-  };
+  const textsOf = readerAt(git, head, ORIGINS);
   for (const test of failed.tests) {
     // Whoever takes its mark away in the same change gets nothing from that.
-    const texts = [head, ORIGINS].map(commit => textAt(commit, test.file)), [guards] = texts.map(text => safetyOf(test.file, text, test.name)).filter(Boolean);
+    const texts = textsOf(test.file), [guards] = texts.map(text => safetyOf(test.file, text, test.name)).filter(Boolean);
     if (texts.every(text => text === "")) no(`Nobody can read ${test.file}, where a test failed.`);
     if (guards) no(`${keyOf(test)} is a safety test for ${and(guards.words)}, which stops every merge, also if it fails on ${TRUNK}: ${guards.why}`);
   }
+  const untried = some => some.length > 0 && no(`Nobody tried these, so nobody knows whether they still hold:\n${some.map(one => `  ${saysGuards(one)}`).join("\n")}`);
+  untried(guardsLeft(failed.left, textsOf));
   if (areas.length > 0) no(`A change of ${and(areas)} needs a green one, whatever fails on ${TRUNK}.`);
   const played = playedFor(saidAt(pull), head), open = notShown(failed.tests, played), once = notRepeated(failed.brought, played), how = `This plays them: node scripts/on-trunk.mjs ${number}`;
   if (open.length > 0) no(`Nobody showed that this fails on ${TRUNK} too:\n${open.map(one => `  ${keyOf(one)}`).join("\n")}\n${how}`);
   if (once.length > 0) no(`The change brings these tests, and nobody showed that they pass each time:\n${once.map(one => `  ${one}`).join("\n")}\n${how}`);
+  const left = leftIn(failed.brought, played);
+  untried(guardsLeft(left, textsOf));
   if (!isBefore(played.trunk, ORIGINS)) no(`${short(played.trunk)}, where it was played, is no commit of ${TRUNK}.`);
   const later = git("rev-list", "--first-parent", `${played.trunk}..${ORIGINS}`).split("\n").filter(Boolean), good = [...later, played.trunk].find(at => lastLinux(statusesOf(at))?.description.startsWith(PASSED_THE_WHOLE));
   if (good) no(`${TRUNK} passed the whole at ${short(good)}, so what failed on ${short(played.trunk)} counts no longer. Check again.`);
-  return failed.tests;
+  return { tests: failed.tests, left: [...failed.left, ...left] };
 }
 
 function merge(number, flag, how) {
@@ -210,7 +208,7 @@ function merge(number, flag, how) {
   const statuses = statusesOf(head), check = lastLinux(statuses);
   if (!check) refuse(`Nobody has checked #${number} at ${short(head)}. This asks for it: gh pr edit ${number} --add-label check`);
   const isGreen = check.state === "success" && (check.description.startsWith(`Passed ${QUICK}`) || check.description.startsWith(PASSED_THE_WHOLE)), { areas, guarded } = strictnessOf(pull);
-  const ofTrunk = isGreen ? [] : wasInTrunk(pull, check, areas), missing = isGreen ? guarded.filter(one => !coveredBy(check).includes(one)) : [];
+  const { tests: ofTrunk, left } = isGreen ? { tests: [], left: [] } : wasInTrunk(pull, check, areas), missing = isGreen ? guarded.filter(one => !coveredBy(check).includes(one)) : [];
   if (missing.length > 0) refuse(`#${number} is strict, and its check did not run all that guards ${and(missing)}. Put the line "Strict: ${guarded.join(", ")}" into its text, then take the label "check" off and put it on again. A branch that is older than this rule takes in ${TRUNK} first.`);
   const reviews = reviewsIn(pull), unread = reviews.find(one => !one.commit), known = reviews.filter(one => one.commit), [open] = openIn(known, head);
   if (unread) refuse(`#${number} has a comment that is no review a script can read, so it may say no: "${unread.line.slice(0, 100)}". Whoever wrote it writes it as the top of merge.mjs says, or begins it with "Answer" if it says nothing against the merge.`);
@@ -231,6 +229,7 @@ function merge(number, flag, how) {
 
   const since = git("rev-list", "--count", "--no-merges", `${head}..${ORIGINS}`);
   if (ofTrunk.length > 0) console.log(`These fail on ${TRUNK} too, so they are not of this change:\n${ofTrunk.map(one => `  ${keyOf(one)}`).join("\n")}`);
+  if (left.length > 0) console.log(`These were left out, so nobody knows whether they pass:\n${left.map(one => `  ${saysLeft(one)}`).join("\n")}`);
   console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${mac && mac.at !== head ? ` The Mac's part passed at ${short(mac.at)}, and only ${TRUNK} came after that.` : ""}${since === "0" ? "" : ` ${TRUNK} got ${since} commits meanwhile, which nobody tested together with this.`}${red ? `\n${sayRed(red)}` : ""}`);
   if (red && how) gh("pr", "comment", number, "--body", `${sayRed(red)}. This merges all the same, because it repairs that, says whoever merges: ${how}`);
   gh("pr", "merge", number, "--merge", "--match-head-commit", head);

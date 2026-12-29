@@ -68,14 +68,17 @@ export function judge({ code, log, runs }) {
   return { state: "failure", title: byChance ? `${ONLY_BY_CHANCE}: ${byChance} passed in all tries` : `${verdict ? "Red, and real" : "Failed"}: ${names}`, text: [verdict, ...parts, left].filter(Boolean).join("\n\n") };
 }
 
-const MOST_FAILED = 10;
+const MOST_FAILED = 10, MOST_LEFT = 30_000;
 /** Which tests failed in a quick check, for on-trunk.mjs and merge.mjs. `unnamed` has all that no name of a test explains, and with that nothing here helps. */
 export function failedIn(put, page) {
   const tests = (put?.again ?? []).map(({ file, name, project, step, first }) => ({ file, name, project, step, first: first && cut(first, 300) }));
   const unnamed = put ? [...put.unnamed, ...(tests.length > MOST_FAILED ? [`${tests.length} tests at once`] : [])] : ["a check that ended before it could name them"];
   const brought = put?.brought ?? [];
   if (brought.length > MOST_REPEATED) unnamed.push(`${brought.length} new and changed tests at once`);
-  return { page, tests: tests.slice(0, MOST_FAILED), unnamed, brought: brought.slice(0, MOST_REPEATED) };
+  // GitHub takes 65535 letters in one text, and whoever merges has to see each of these.
+  const left = put?.left ?? [], isTooLong = Buffer.byteLength(hidden(left)) > MOST_LEFT;
+  if (isTooLong) unnamed.push(`${left.length} tests left out at once`);
+  return { page, tests: tests.slice(0, MOST_FAILED), unnamed, brought: brought.slice(0, MOST_REPEATED), left: isTooLong ? [] : left };
 }
 
 /** The page of this check. A second attempt has the same number and another result. */

@@ -37,11 +37,12 @@ import { split } from "./lane.mjs";
 import { nearest, touched } from "./nearest.mjs";
 import { EVERY_TIME, GUARDS_OF_PAGE, guardsOf, SLOW, testsOfHost } from "./quick.mjs";
 import { broughtBy, byHow, changedPageTests, changedRustTests, eachChanged, repeatsOfJoining, testsOfPages, worth } from "./repeat.mjs";
-import { testsWith } from "./rust-files.mjs";
+import { hasTests } from "./guards.mjs";
+import { modulesOf, testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, MACS_PART, needsNoTest, reaches, reachesAll, reachesProgram, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
 import { AREAS, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
-import { failedTests, ofFailed, saidBy, saysNoTest, unnamedIn } from "./what-ran.mjs";
+import { failedTests, hidesSkipped, ofFailed, saidBy, saysNoTest, skippedIn, unnamedIn } from "./what-ran.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 const ON_A_MAC = "mise exec -- node scripts/check.mjs --mac";
@@ -681,6 +682,7 @@ function run(one) {
     if (one.budget?.wants) late.push(...(readReport(one, report)?.late ?? []).map(({ source, name, rank }) => ({ step: one, file: source, name, rank: one.budget.wants[rank].rank })));
     look(one, report, (performance.now() - from) / 1000);
     if (one.is === "FAIL") one.tests = failedTests(said);
+    one.left = leftBy(one, report, said);
     if (flags.verbose) console.log(`\n== ${one.name}: ${one.command.join(" ")}\n${said}`);
     else if (one.is === "FAIL") console.log(`\n${one.name}: ${one.wrong}\n\n== ${one.name}: ${one.command.join(" ")}\n${short(one, said)}`);
     let test;
@@ -736,7 +738,7 @@ function readReport(one, file) {
   if (!existsSync(file)) return undefined;
   const said = JSON.parse(readFileSync(file, "utf8"));
   if (!one.isPlaywright) return said;
-  const files = {}, tests = [];
+  const files = {}, tests = [], left = [];
   let isCut = false;
   const look = (suite, above) => {
     for (const { title, ok, file, tests: runs = [] } of suite.specs ?? []) {
@@ -744,7 +746,8 @@ function readReport(one, file) {
       its.ran++;
       const name = [...above, title].join(" › ");
       if (!ok && !its.failed.includes(name)) its.failed.push(name);
-      for (const { projectName: project, status, expectedStatus, results } of runs) {
+      for (const { projectName: project, status, expectedStatus, results, annotations = [] } of runs) {
+        if (status === "skipped" && expectedStatus === "skipped") left.push({ file: path, name, project, kind: "skipped", why: annotations.find(one => ["skip", "fixme"].includes(one.type))?.description });
         // Playwright says "ok" of one that never began, because one before it failed.
         if (status === "skipped" && expectedStatus !== "skipped") isCut = true;
         if (["expected", "skipped"].includes(status) || tests.some(one => keyOf(one) === keyOf({ file: path, name }) && one.project === project)) continue;
@@ -755,8 +758,30 @@ function readReport(one, file) {
     for (const inner of suite.suites ?? []) look(inner, [...above, inner.title]);
   };
   for (const suite of said.suites) look(suite, []);
-  return { isWhole: said.errors.length === 0, files, tests, isCut };
+  return { isWhole: said.errors.length === 0, files, tests, isCut, left };
 }
+
+/** The file of this change in which such a test stands. Of a step that names no files it is any that the step can have run. Nothing if the change does not touch it. */
+function touchedBy(one, { file, name }) {
+  if (!file) return files.find(file => hasTests(file, now(file)) && (one.command.some(part => part.split("=").at(-1) === file || part.endsWith(".py") && file.endsWith(".py")) || one.name.startsWith("Browser: test:panel") && file.startsWith("web/tests/panel/")));
+  if (!file.endsWith(".rs")) return files.includes(file) ? file : undefined;
+  const its = [...modulesOf(cwd, join(cwd, file))].filter(([, { module }]) => module === "" || name.startsWith(`${module}::`)).toSorted(([, a], [, b]) => b.module.length - a.module.length)[0]?.[0];
+  return name === "*" ? [...modulesOf(cwd, join(cwd, file)).keys()].find(file => files.includes(file)) : files.includes(its) ? its : undefined;
+}
+const isOfRust = one => one.command.includes("scripts/rust-tests.mjs");
+/** The tests that a step left out and that are no failure, by name, each once. */
+function leftBy(one, report, said) {
+  const isRead = isOfRust(one) || one.isPlaywright;
+  one.isSilent = !isRead && hidesSkipped(said);
+  const its = [...isRead ? readReport(one, report)?.left ?? [] : skippedIn(said).map(({ name, why }) => ({ name, kind: /\bNOT TRIED\b/.test(why) ? "untried" : "skipped", why })),
+    ...isOfRust(one) ? [] : [...said.matchAll(/^Not tried: (.+)$/gm)].map(([, why]) => ({ name: "A part of it", kind: "untried", why }))];
+  return withTouched(its.map(({ why, ...test }) => ({ one, ...test, why: why && clean(why, 200) })));
+}
+const withTouched = some => [...new Map(some.map(({ one, ...test }) => ({ ...test, ...(!test.file && { name: `${one.name} › ${test.name}` }), touched: touchedBy(one, test) })).map(test => [JSON.stringify(test), test])).values()];
+/** What found no time to run even once. Of the repeats a red check has none anyway. */
+const lateOnce = () => late.filter(one => !one.step.last);
+/** All that this check left out by name. */
+const leftHere = () => [...steps.flatMap(one => one.left ?? []), ...withTouched(lateOnce().filter(one => one.test || one.name).map(({ step: one, test, file, name }) => ({ one, file: test?.file ?? file, name: test ? test.titles.join(" › ") : name, project: test?.project, kind: "time" })))];
 
 /** What somebody has to read. The rest is in a file, because an agent pays for each line that it sees. */
 function short(one, said) {
@@ -1004,7 +1029,7 @@ function write(what, failures) {
     failed: Object.fromEntries(steps.flatMap(one => [...one.failed ?? []])),
     // For on-trunk.mjs: what failed without the name of a test, what never ran, and every test that the change brings. Once something failed no repeat
     // runs, and nothing here says who was skipped, so it plays those itself.
-    unnamed: unnamedIn(steps.map(one => ({ ...one, isRepeat: Boolean(one.last) }))), brought: broughtHere(),
+    unnamed: unnamedIn(steps.map(one => ({ ...one, isRepeat: Boolean(one.last) })), lateOnce().filter(one => !one.test && !one.name).map(one => one.step.name)), brought: broughtHere(), left: leftHere(),
     notRun: steps.filter(one => one.is === "not run").flatMap(one => one.parts.map(part => part.name)),
     again: [...keptByChance, ...failures.map(({ title, said, first, ...one }) => ({ ...one, first: clean(first, 300), said: clean(said, 1500) }))],
   }));
@@ -1014,8 +1039,8 @@ function write(what, failures) {
 function tell(what) {
   writeFileSync(flags.tell, JSON.stringify({
     commit: head, since, part: flags.part, what, everyStep, guarded, leftOut, isStopped: Boolean(stopped),
-    steps: [...steps, ...dropped.map(one => ({ ...one, is: one.isEmpty ? "none" : "no time" }))].map(({ name, is, took, said = "", command, share, isPlaywright, all, last, failures = [], isNamed }) =>
-      ({ name, is, took, said, command: command.join(" "), share: share ?? (all && { all, ran: [] }), isRepeat: Boolean(last), isPlaywright, isNamed: Boolean(isNamed), failures: failures.map(({ file, name, project, step, first }) => ({ file, name, project, step, first: clean(first, 300) })) })),
+    steps: [...steps, ...dropped.map(one => ({ ...one, is: one.isEmpty ? "none" : "no time" }))].map(({ name, is, took, said = "", command, share, isPlaywright, all, last, failures = [], isNamed, left, isSilent }) =>
+      ({ name, is, took, said, command: command.join(" "), share: share ?? (all && { all, ran: [] }), isRepeat: Boolean(last), isPlaywright, isNamed: Boolean(isNamed), left, isSilent, failures: failures.map(({ file, name, project, step, first }) => ({ file, name, project, step, first: clean(first, 300) })) })),
     late: late.map(({ step, test, file, name }) => ({ step: step.name, key: test ? keyOfPage(test) : name && `${file} ${name}` })),
     repeated: brings, brought: broughtHere(),
   }));

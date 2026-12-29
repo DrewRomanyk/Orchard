@@ -10,6 +10,7 @@ import { after as atEnd, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gaps, partsOf } from "./github/parts.mjs";
 import { ALSO_ON_A_MAC } from "./on-a-mac.mjs";
+import { hidesSkipped, skippedIn } from "./what-ran.mjs";
 import { whatToCheck } from "./what-to-check.mjs";
 
 const here = fileURLToPath(new URL("../", import.meta.url));
@@ -913,6 +914,57 @@ test("a quick check puts down which tests failed, and what failed or never ran w
   } finally {
     git("checkout", "--quiet", ".");
     rmSync(put, { force: true });
+  }
+});
+
+test("a quick check that failed puts down by name what it left out, and in which file of the change that stands", () => {
+  const file = "journeys/one-tap.rs", far = "journeys/seven-steps.rs", put = `${root}-put.json`, GUARD = "web/tests/browser/decisions.spec.ts";
+  for (const one of [file, MAY, "web/src/screens/Home.tsx"]) appendFileSync(join(root, one), "\n");
+  const rust = { isWhole: true, files: { [file]: { ran: 2, wrong: 1, untried: 1, failed: ["it_breaks"] } }, late: [{ source: far, name: "it_waits", rank: 0 }, { source: file, name: "it_comes", rank: 0 }],
+    left: [{ file, name: "it_lacks", kind: "untried", why: "x".repeat(300) }, { file: far, name: "it_dozes", kind: "ignored" }, { file: far, name: "gone", kind: "absent" }] };
+  const page = pageReport([[MAY, "a (tap)", "expected"], [MAY, "b", "skipped"], [MAY, "b", "skipped"]]);
+  for (const { suites } of page.suites.slice(1)) Object.assign(suites[0].specs[0].tests[0], { expectedStatus: "skipped", annotations: [{ type: "skip", description: "Too small" }] });
+  const of = (more, ends) => {
+    rmSync(put, { force: true });
+    const { said } = runWith(more, [["Rust-the-nearest", 1, rust, "---- one-tap it_breaks stdout ----\npanicked at a.rs:1:1:\nleft\n"], ...ends], "--quick", "HEAD", "--write", put);
+    assert(existsSync(put), said);
+    return JSON.parse(readFileSync(put, "utf8"));
+  };
+  try {
+    const { left, unnamed } = of({}, [["check-repo", 0, undefined, "ok 3 - small # SKIP It is small\nskipped test_a (A.test_a): NOT TRIED: no tmux\n# skipped 1\n"], ["test:browser", 0, page]]);
+    const has = one => assert(left.some(other => JSON.stringify(other) === JSON.stringify(one)), `${JSON.stringify(one)}\n${JSON.stringify(left, null, 1)}`);
+    has({ file, name: "it_lacks", kind: "untried", why: `${"x".repeat(200)}…`, touched: file });
+    has({ file: far, name: "it_dozes", kind: "ignored" });
+    has({ file: far, name: "gone", kind: "absent" });
+    has({ file: far, name: "it_waits", kind: "time" });
+    has({ file, name: "it_comes", kind: "time", touched: file });
+    has({ name: "Repository › small", kind: "skipped", why: "It is small" });
+    has({ name: "Repository › test_a (A.test_a)", kind: "untried", why: "NOT TRIED: no tmux" });
+    has({ file: MAY, name: "group › b", project: "phone", kind: "skipped", why: "Too small", touched: MAY });
+    assert.equal(left.filter(one => one.name === "group › b").length, 1, "each once");
+    assert.deepEqual(unnamed, []);
+    // More was skipped than has a name, so nobody can say what.
+    assert.deepEqual(of({}, [["check-repo", 0, undefined, "ok 3 - small # SKIP It is small\n# skipped 2\n"]]).unnamed, ["Repository"]);
+    // A guard of the page that would need all of the time by itself.
+    const test = (file, title) => ({ file: file.slice("web/".length), title, project: "desktop", line: 1 }), lists = [test(MAY, "a (tap)"), test(GUARD, "a slow guard")];
+    const slow = of({ PROCESSORS: "10", lists, times: { "quick.json": { pages: { [`[desktop] ${GUARD} › a slow guard`]: 30_000 }, steps: {} } } }, []).left.filter(one => one.file === GUARD);
+    assert.deepEqual(slow, [{ file: GUARD, name: "a slow guard", project: "desktop", kind: "time" }]);
+  } finally {
+    git("checkout", "--quiet", ".");
+    rmSync(put, { force: true });
+  }
+});
+
+test("the unit tests of the page name each one that was skipped, with its reason", () => {
+  const [, text] = /^const NUMBERS = (`[^]*?`);$/m.exec(readFileSync(join(here, "web/scripts/check.mjs"), "utf8")), reporter = new Function(`return ${text}`)(), file = join(root, "skips.test.mjs");
+  writeFileSync(file, 'import { test } from "node:test";\ntest("runs", () => {});\ntest("one", { skip: "Too small" }, () => {});\ntest("group", async t => { await t.test("two", { skip: true }, () => {}); });\n');
+  try {
+    const { NODE_TEST_CONTEXT: _, ...env } = process.env, { stdout, status } = spawnSync(process.execPath, ["--test", "--test-reporter", "dot", "--test-reporter-destination", "stdout", "--test-reporter", reporter, "--test-reporter-destination", "stdout", file], { encoding: "utf8", env });
+    assert.equal(status, 0, stdout);
+    assert.deepEqual(skippedIn(stdout).toSorted((a, b) => a.name < b.name ? -1 : 1), [{ name: "one", why: "Too small" }, { name: "two", why: "it gave no reason" }]);
+    assert(!hidesSkipped(stdout), stdout);
+  } finally {
+    rmSync(file);
   }
 });
 

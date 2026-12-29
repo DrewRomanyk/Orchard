@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { commandFor, countIn, failedAt, isOfTrunk, notRepeated, notShown, playedFor, testAt } from "./on-trunk.mjs";
-import { FAILED, hidden } from "./what-ran.mjs";
+import { commandFor, countIn, failedAt, guardsLeft, inTable, isOfTrunk, leftIn, notRepeated, notShown, playedFor, saysGuards, saysPlayed, testAt } from "./on-trunk.mjs";
+import { FAILED, hidden, hidesSkipped, saysLeft, skippedIn } from "./what-ran.mjs";
 
 const RUST = { file: "journeys/a.rs", name: "it_breaks" }, PAGE = { file: "web/tests/browser/a.spec.ts", name: "a group › one (tap)", project: "phone" };
 const HEAD = "a".repeat(40);
@@ -32,6 +32,9 @@ test("a failure is of main only if it failed there at least as often, played as 
 test("a test that the change brings has to pass each of ten times, at exactly its place", () => {
   const played = { repeated: [["a", 10, 0], ["b", 30, 0], ["c", 10, 1], ["d", 9, 0], ["e", 0, 0]].map(([place, of, failed]) => ({ place, here: { of, failed } })) };
   assert.deepEqual(notRepeated(["a", "b", "c", "d", "e", "f"], played), ["c", "d", "e", "f"]);
+  // Of what this computer cannot try the comment says why. What it does not even have, skips or ignores was shown by nobody.
+  const left = (kind, of = 0, failed = 0) => notRepeated(["a"], { repeated: [{ place: "a", here: { of, failed, left: [{ file: "a.rs", name: "a", kind }] } }] }).length;
+  assert.deepEqual([left("untried"), left("untried", 20), left("untried", 0, 1), left("absent"), left("skipped"), left("ignored"), left("ignored", 10)], [0, 0, 1, 1, 1, 1, 0]);
   assert.deepEqual([notRepeated(["a"], undefined), notRepeated(["a"], { tests: [] }), notRepeated([], undefined)], [["a"], ["a"], []]);
   assert.deepEqual(testAt("tests/browser/a.spec.ts:12"), { file: "web/tests/browser/a.spec.ts", line: 12 });
   assert.deepEqual(testAt("tests/host/a.spec.ts"), { file: "web/tests/host/a.spec.ts", line: undefined });
@@ -41,12 +44,13 @@ test("a test that the change brings has to pass each of ten times, at exactly it
 });
 
 test("what failed is read from exactly the check that the status names, and what was played only for exactly this commit", () => {
-  const at = (...runs) => failedAt(() => JSON.stringify({ check_runs: runs }), HEAD, { target_url: "x/7" }), put = (tests, page = "x/7") => ({ page, tests, unnamed: [], brought: [] }), app = { slug: "github-actions" }, text = what => ({ text: `What it reads:\n\n${hidden(what, "failed")}` });
+  const at = (...runs) => failedAt(() => JSON.stringify({ check_runs: runs }), HEAD, { target_url: "x/7" }), put = (tests, page = "x/7") => ({ page, tests, unnamed: [], brought: [], left: [] }), app = { slug: "github-actions" }, text = what => ({ text: `What it reads:\n\n${hidden(what, "failed")}` });
   assert.deepEqual(at({ id: 1, app, output: text(put([RUST])) }, { id: 3, app, output: text(put([PAGE])) }, { id: 2, app, output: text(put([])) }), put([PAGE]));
   assert.deepEqual(at({ id: 1, app, output: text(put([RUST])) }, { id: 2, app, output: text(put([PAGE], "x/8")) }), put([RUST]), "the newer one is of another check");
   assert.equal(at({ id: 1, app, output: text(put([RUST], "x/8")) }), undefined);
-  assert.equal(failedAt(() => JSON.stringify({ check_runs: [{ id: 1, app, output: text(put([RUST], undefined)) }, { id: 2, app, output: text({ tests: [], unnamed: [], brought: [] }) }] }), HEAD, {}), undefined, "neither names a check");
-  assert.equal(at({ id: 1, app, output: text({ page: "x/7", tests: [], unnamed: [] }) }), undefined, "it does not say what was not repeated");
+  assert.equal(failedAt(() => JSON.stringify({ check_runs: [{ id: 1, app, output: text(put([RUST], undefined)) }, { id: 2, app, output: text({ tests: [], unnamed: [], brought: [], left: [] }) }] }), HEAD, {}), undefined, "neither names a check");
+  assert.equal(at({ id: 1, app, output: text({ page: "x/7", tests: [], unnamed: [], left: [] }) }), undefined, "it does not say what was not repeated");
+  assert.equal(at({ id: 1, app, output: text({ page: "x/7", tests: [], unnamed: [], brought: [] }) }), undefined, "nor this what was left out");
   assert.equal(at(), undefined);
   assert.equal(at({ id: 1, app, output: { text: null } }), undefined);
   assert.equal(at({ id: 1, app, output: { text: "no result" } }), undefined);
@@ -73,6 +77,37 @@ test("each test is played by exactly its name", () => {
   assert.equal(commandFor({ file: "scripts/a.test.mjs", name: "x" }, "report.json"), undefined);
 });
 
+test("a test that was not tried gives no number, but its name and why", () => {
+  const file = RUST.file, why = "no systemd", untried = { file, name: "x", kind: "untried", why }, of = (ran, its, left = []) => countIn({ isWhole: true, files: { [file]: { ran, wrong: 0, ...its } }, left }, RUST, "/x");
+  assert.deepEqual(of(10, { untried: 10 }, [untried, { ...untried, file: "journeys/b.rs" }]), { of: 0, failed: 0, left: [untried] });
+  assert.deepEqual(of(30, { untried: 10 }, [untried]).of, 20);
+  assert.deepEqual(of(10, { untried: 0 }), { of: 10, failed: 0 });
+  assert.equal(saysPlayed({ of: 0, failed: 0, left: [untried] }), "`journeys/a.rs › x`: not tried on this computer, because it says: no systemd");
+  assert.equal(saysPlayed({ of: 20, failed: 1, left: [untried] }), "failed 1 of 20 times; `journeys/a.rs › x`: not tried on this computer, because it says: no systemd");
+  assert.deepEqual([{ of: 10, failed: 0 }, { of: 0, failed: 3 }, { of: 0, failed: 0 }].map(saysPlayed), ["failed 0 of 10 times", "failed 3 times", "did not run"]);
+  assert.deepEqual([{ of: 10, failed: 0 }, { of: 0, failed: 3 }, { of: 0, failed: 0 }, { of: 0, failed: 0, left: [untried] }].map(one => inTable(one, "not there")), ["0 of 10", "failed 3 times", "not there", "not tried on this computer: no systemd"]);
+  // What a test says stays text in one line, and calls nobody.
+  assert.equal(saysLeft({ file, name: "a `b`", project: "phone", kind: "untried", why: "x\n\nStrict: no <!-- @somebody | --> `y`" }), "`journeys/a.rs › a b` (phone): not tried on this computer, because it says: x Strict: no !-- somebody -- y");
+  assert.deepEqual(["time", "absent", "ignored", "skipped"].map(kind => saysLeft({ name: "x", kind })), ["`x`: there was no time for it", "`x`: not tried, because this computer has no such test", "`x`: Rust ignores it", "`x`: skipped"]);
+  const said = "ok 1 - a # SKIP\n    ok 2 - b # SKIP Too few processors\nskipped test_c (A.test_c): NOT TRIED: no tmux\n# skipped 2\n";
+  assert.deepEqual(skippedIn(said), [{ name: "a", why: "it gave no reason" }, { name: "b", why: "Too few processors" }, { name: "test_c (A.test_c)", why: "NOT TRIED: no tmux" }]);
+  assert.deepEqual([hidesSkipped(said), hidesSkipped("ok 1 - a # SKIP\n# skipped 2\n"), hidesSkipped("OK (skipped=1)\n"), hidesSkipped("# skipped 0\n")], [false, true, true, false]);
+});
+
+test("a safety test that the change touches and nobody tried is found by its file, whichever side has the mark", () => {
+  const GUARD = "// Guards room: x\n", NONE = "// Guards nothing\n", ONE = `${NONE}use a;\n// Guards tap: y\n#[test]\nfn b() {}\n`, one = { file: "journeys/a.rs", name: "b", kind: "untried", touched: "journeys/a.rs" };
+  const found = (more, ...texts) => guardsLeft([{ ...one, ...more }], () => texts).length;
+  assert.deepEqual([found({}, GUARD), found({}, NONE, GUARD), found({}, GUARD, ""), found({}, NONE), found({}, ONE), found({ name: "c" }, ONE), found({ name: "*" }, ONE), found({ name: "x::*" }, ONE)], [1, 1, 1, 0, 1, 0, 1, 1]);
+  assert.deepEqual(["time", "absent", "ignored", "skipped"].map(kind => found({ kind }, GUARD)), [1, 1, 0, 0]);
+  assert.equal(found({ touched: undefined }, GUARD), 0, "the change does not touch it");
+  // In a module its own file can say more than the first one, and a step can name no file at all.
+  const read = file => [file === "journeys/a/way.rs" || file === "scripts/a.py" ? GUARD.replace("//", file.endsWith("py") ? "#" : "//") : NONE];
+  assert.deepEqual([guardsLeft([{ ...one, touched: "journeys/a/way.rs" }], read).length, guardsLeft([{ name: "Contracts › test_a", kind: "untried", touched: "scripts/a.py" }], read).length], [1, 1]);
+  assert.match(saysGuards(guardsLeft([one], () => [GUARD])[0]), /^`journeys\/a\.rs › b`: not tried on this computer\. It is a safety test for room in journeys\/a\.rs, which this change touches$/);
+  assert.deepEqual(leftIn(["a"], { repeated: [{ place: "a", here: { left: [one] } }, { place: "b", here: { left: [one] } }, { place: "a", here: {} }] }), [one]);
+  assert.deepEqual(leftIn(["a"], undefined), []);
+});
+
 test("only a report that has its end says how often a test failed", () => {
   assert.deepEqual(countIn({ isWhole: true, files: { [RUST.file]: { ran: 10, wrong: 3 } } }, RUST, "/x"), { of: 10, failed: 3 });
   assert.deepEqual(countIn({ isWhole: true, files: {} }, RUST, "/x"), { of: 0, failed: 0 });
@@ -86,7 +121,9 @@ test("only a report that has its end says how often a test failed", () => {
   // One that is skipped on each device is not hidden by the others.
   const asleep = structuredClone(said);
   asleep.suites[0].specs.push(spec("sleeps", ["phone", "skipped"], ["desktop", "skipped"]));
-  assert.deepEqual([countIn(asleep, { file: PAGE.file }, "/x"), countIn(asleep, { file: PAGE.file, line: 5 }, "/x"), countIn(asleep, PAGE, "/x")], [{ of: 0, failed: 4 }, { of: 1, failed: 1 }, { of: 3, failed: 2 }]);
+  const sleeps = { file: PAGE.file, name: "sleeps", kind: "skipped", why: "Too small" };
+  for (const one of asleep.suites[0].specs.at(-1).tests) one.annotations = [{ type: "issue" }, { type: "skip", description: "Too small" }];
+  assert.deepEqual([countIn(asleep, { file: PAGE.file }, "/x"), countIn(asleep, { file: PAGE.file, line: 5 }, "/x"), countIn(asleep, PAGE, "/x")], [{ of: 0, failed: 4, left: [sleeps] }, { of: 1, failed: 1 }, { of: 3, failed: 2 }]);
   // Nor by one of the same title in another group, or at another line, nor by one of the same loop. One that is meant for one device runs there.
   const [twin, line, loop, phone] = [["another group", "other", 5], ["a group", "one (tap)", 40], ["a group", "one (key)", 9], ["a group", "small", 5]].map(([group, title, line], at) => {
     const its = structuredClone(said);
@@ -154,7 +191,8 @@ function inside(use) {
       const [file, name] = args[args.indexOf("--only") + 1].split(" "), state = JSON.parse(fs.readFileSync("state")), commit = require("node:child_process").execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
       fs.appendFileSync(${JSON.stringify(join(root, "played"))}, commit + " " + name + "\\n");
       if (state === "broken") process.exit(1);
-      fs.writeFileSync(args[args.indexOf("--write") + 1], JSON.stringify({ isWhole: true, files: name in state ? { [file]: { ran: 10, wrong: state[name] } } : {} }));\n`, 0o755);
+      fs.writeFileSync(args[args.indexOf("--write") + 1], JSON.stringify({ isWhole: true, files: name in state ? { [file]: typeof state[name] === "string" ? { ran: 10, wrong: 0, untried: 10 } : { ran: 10, wrong: state[name], untried: 0 } } : {},
+        ...(!state.isOld && { left: typeof state[name] === "string" ? [{ file, name, kind: "untried", why: state[name] }] : [] }) }));\n`, 0o755);
     const run = (...args) => {
       const { GITHUB_TOKEN: _, ...env } = process.env;
       const { status, stdout, stderr } = spawnSync(process.execPath, ["scripts/on-trunk.mjs", ...args], { cwd: repo, encoding: "utf8", env: { ...env, HOME: home, GH_TOKEN: "secret", SSH_AUTH_SOCK: "secret", SOMETHING_NEW: "secret", CARGO_TARGET_DIR: "secret", ORCHARD_HAS_HEAVY_LOCK: "", PATH: [join(root, "bin"), process.env.PATH].join(delimiter) } });
@@ -166,7 +204,7 @@ function inside(use) {
   }
 }
 const push = git => git("push", "--quiet", "--force", "origin", "trunk:trunk", "HEAD:refs/heads/part");
-const failed = (names, { unnamed = [], brought = [] } = {}) => [{ id: 1, app: { slug: "github-actions" }, output: { text: `x\n\n${hidden({ page: "x/7", tests: names.map(name => ({ file: RUST.file, name })), unnamed, brought }, "failed")}` } }];
+const failed = (names, { unnamed = [], brought = [], left = [] } = {}) => [{ id: 1, app: { slug: "github-actions" }, output: { text: `x\n\n${hidden({ page: "x/7", tests: names.map(name => ({ file: RUST.file, name })), unnamed, brought, left }, "failed")}` } }];
 const RED = { context: "Linux", state: "failure", description: "Failed: Rust", target_url: "x/7" };
 
 test("it plays what failed on the newest commit of main and on the change, and writes both down", () => inside(({ git, commit, change, run, hub, read, home, write }) => {
@@ -217,11 +255,11 @@ test("it plays what the change brings and the check did not repeat, on the chang
   assert.deepEqual(read("played").trim().split("\n"), [`${trunk} old`, `${head} old`, `${head} fresh`]);
   const said = () => hub().said.at(-1);
   assert.deepEqual(playedFor([{ body: said() }], head).repeated, [{ place: at("fresh"), here: { of: 10, failed: 0 } }]);
-  assert.match(said(), /^- journeys\/a\.rs fresh failed 0 of 10 times$/m);
+  assert.match(said(), /^- journeys\/a\.rs fresh: failed 0 of 10 times$/m);
   change(now => now.runs = failed(["old"], { brought: [at("fresh"), at("shaky"), at("gone")] }));
   const { status, error } = run("7");
   assert.deepEqual([status, /Not every test that this change brings passed each time\./.test(error)], [1, true], error);
-  assert.match(said(), /shaky failed 1 of 10 times, and has to pass 10 of 10\n- journeys\/a\.rs gone failed 0 of 0 times, and has to pass/);
+  assert.match(said(), /shaky: failed 1 of 10 times, and has to pass 10 of 10\n- journeys\/a\.rs gone: did not run, and has to pass/);
   // Also if nothing failed on main, the new ones play on the change.
   change(now => now.runs = failed(["fresh"], { brought: [at("shaky")] }));
   assert.equal(run("7").status, 1);
@@ -230,6 +268,43 @@ test("it plays what the change brings and the check did not repeat, on the chang
   change(now => now.runs = failed(["old"], { brought: ["tests/panel/a.spec.ts:3"] }));
   assert.match(run("7").error, /^Nobody can play tests\/panel\/a\.spec\.ts:3 by itself/);
   assert.equal(hub().said.length, before);
+}));
+
+test("the comment names what nobody tried, and never says of it how often it failed", () => inside(({ git, commit, change, run, hub, read, write }) => {
+  const at = name => `${RUST.file} ${name}`, repo = git("rev-parse", "--show-toplevel"), guards = text => write(join(repo, RUST.file), `// Guards ${text}\n`);
+  guards("nothing");
+  const trunk = commit({ old: 4, asleep: "no systemd" });
+  git("checkout", "--quiet", "-b", "part");
+  let head = commit({ old: 4, asleep: 3, lacks: "no room", isOld: false });
+  const has = (names, more) => (push(git), change(now => Object.assign(now, { head, statuses: { [head]: [RED] }, runs: failed(names, more), said: [] })));
+  const left = [{ file: "journeys/b.rs", name: "it_waits", kind: "time" }, { file: "journeys/b.rs", name: "it_dozes", kind: "ignored" }, { name: "Contracts › test_a", kind: "skipped", why: "It is small" }];
+  has(["old"], { brought: [at("lacks")], left });
+  assert.equal(run("7").status, 0);
+  const [said] = hub().said;
+  assert.match(said, /^- journeys\/a\.rs lacks: `journeys\/a\.rs › lacks`: not tried on this computer, because it says: no room$/m);
+  assert.doesNotMatch(said, /lacks.* of 10|0 of 0/);
+  assert.match(said, /\n\nLeft out by the check itself, so nobody knows whether they pass:\n\n- `journeys\/b\.rs › it_waits`: there was no time for it\n- `journeys\/b\.rs › it_dozes`: Rust ignores it\n- `Contracts › test_a`: skipped, because it says: It is small\n\n<!-- /);
+  assert.deepEqual(playedFor([{ body: said }], head).repeated, [{ place: at("lacks"), here: { of: 0, failed: 0, left: [{ file: RUST.file, name: "lacks", kind: "untried", why: "no room", touched: RUST.file }] } }]);
+  // One that main could not try did not fail there.
+  has(["asleep"]);
+  assert.equal(run("7").status, 1);
+  assert.match(hub().said[0], /^\| journeys\/a\.rs › asleep \| not tried on this computer: no systemd \| not played \| this change \|$/m);
+  // Of a safety test that the change touches it is no answer that nobody tried it.
+  const before = read("played");
+  guards("room: x");
+  head = commit({ old: 4, lacks: "no room" });
+  has(["old"], { left: [{ file: RUST.file, name: "it_waits", kind: "time", touched: RUST.file }] });
+  assert.match(run("7").error, /^The check did not try these, so it stays red:\n {2}`journeys\/a\.rs › it_waits`: there was no time for it\. It is a safety test for room in /);
+  assert.deepEqual([read("played"), hub().said], [before, []], "nothing was played for it");
+  has(["old"], { brought: [at("lacks")] });
+  const { status, error } = run("7");
+  assert.deepEqual([status, /Nobody tried a safety test that this change touches\./.test(error)], [1, true], error);
+  assert.match(hub().said[0], /\nThe check stays red, because nobody tried these:\n\n- `journeys\/a\.rs › lacks`: not tried on this computer, because it says: no room\. It is a safety test for room /);
+  // The scripts of an older branch say nothing of that, and then it would look as if it had passed.
+  head = commit({ old: 4, lacks: "no room", isOld: true });
+  has(["old"], { brought: [at("lacks")] });
+  assert.match(run("7").error, new RegExp(`The scripts at ${head.slice(0, 7)} do not say which tests they could not try\\. The branch has to take in trunk\\.`));
+  assert.deepEqual([hub().said, trunk.length], [[], 40]);
 }));
 
 test("it starts nothing of somebody who may not write here, of no check that is red, nor where the packages are missing", () => inside(({ git, commit, change, run, hub, read, write }) => {
