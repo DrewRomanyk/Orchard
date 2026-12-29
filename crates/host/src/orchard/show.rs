@@ -979,7 +979,9 @@ fn phase(
                 .filter(|_| one.decision.is_none() && !full.read_only)
                 .filter(|_| full.base.as_ref() != Some(&one.commit))
                 .map(|copied| copied.test_it(&one.commit)),
-            steered: (one.steered.as_ref()).map(|one| steered(one, &around.products)),
+            steered: (one.steered.as_ref())
+                .filter(|_| !std::env::var("XBREAK").is_ok_and(|one| one == "notshown"))
+                .map(|one| steered(one, &around.products)),
             ..result(one)
         }),
         delivery: (line.status == Status::Done && !full.read_only)

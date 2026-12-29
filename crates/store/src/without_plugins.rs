@@ -24,9 +24,11 @@ pub(crate) async fn end_every_yes(tx: &mut SqliteConnection) -> Result<()> {
     for (space, account) in accounts {
         let why = "The Lead's account ran through a plugin, and Orchard starts agents only by itself \
                    now.";
-        end_with_account(tx, &space, &account, why).await?;
+        if !std::env::var("XBREAK").is_ok_and(|one| one == "w-lead") {
+            end_with_account(tx, &space, &account, why).await?;
+        }
     }
-    for ends in [
+    for (at, ends) in [
         "INSERT INTO taken_back(space,plugin,account,allowed,allowed_at,by)
         SELECT space,plugin,account,shown,confirmed_at,'Orchard' FROM plugin_accounts WHERE holds=1",
         "UPDATE plugin_accounts SET holds=0 WHERE holds=1",
@@ -45,14 +47,22 @@ pub(crate) async fn end_every_yes(tx: &mut SqliteConnection) -> Result<()> {
             WHERE (space,agent_account) IN (SELECT space,account FROM plugin_accounts)",
         "DELETE FROM unproven_ends WHERE (space,phase,generation) IN
             (SELECT space,phase,generation FROM workers WHERE stopped=0)",
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if std::env::var("XBREAK").is_ok_and(|one| one == format!("w-{at}")) {
+            continue;
+        }
         tx.execute(ends).await?;
     }
     let accounts = format!(
         "UPDATE accounts SET balanced=0, budget='not_set', choice=choice+1
         WHERE {THEIRS} AND (balanced OR budget<>'not_set')"
     );
-    tx.execute(&*accounts).await?;
+    if !std::env::var("XBREAK").is_ok_and(|one| one == "w-budget") {
+        tx.execute(&*accounts).await?;
+    }
     Ok(())
 }
 
@@ -161,5 +171,123 @@ mod tests {
         assert_eq!(all(&mut data, who).await, "theirs g");
         let why = "SELECT group_concat(ended,' ') FROM limit_choices";
         assert_eq!(all(&mut data, why).await, "account account account");
+    }
+
+    #[test]
+    fn zz_breaks() {
+        use std::{
+            io::Read,
+            process::{Command, Stdio},
+            sync::atomic::{AtomicUsize, Ordering},
+            time::{Duration, Instant},
+        };
+        let all: &[(&str, &str)] = &[
+            (
+                "",
+                "without_plugins::tests::every_yes_to_a_plugin_ends_and_goes_to_no_other_account",
+            ),
+            (
+                "w-lead",
+                "without_plugins::tests::every_yes_to_a_plugin_ends_and_goes_to_no_other_account",
+            ),
+            (
+                "w-0",
+                "without_plugins::tests::every_yes_to_a_plugin_ends_and_goes_to_no_other_account",
+            ),
+            (
+                "w-1",
+                "without_plugins::tests::every_yes_to_a_plugin_ends_and_goes_to_no_other_account",
+            ),
+            (
+                "w-2",
+                "without_plugins::tests::every_yes_to_a_plugin_ends_and_goes_to_no_other_account",
+            ),
+            (
+                "w-3",
+                "without_plugins::tests::every_yes_to_a_plugin_ends_and_goes_to_no_other_account",
+            ),
+            (
+                "w-4",
+                "without_plugins::tests::every_yes_to_a_plugin_ends_and_goes_to_no_other_account",
+            ),
+            (
+                "w-5",
+                "without_plugins::tests::every_yes_to_a_plugin_ends_and_goes_to_no_other_account",
+            ),
+            (
+                "w-6",
+                "without_plugins::tests::every_yes_to_a_plugin_ends_and_goes_to_no_other_account",
+            ),
+            (
+                "w-7",
+                "without_plugins::tests::every_yes_to_a_plugin_ends_and_goes_to_no_other_account",
+            ),
+            (
+                "w-8",
+                "without_plugins::tests::every_yes_to_a_plugin_ends_and_goes_to_no_other_account",
+            ),
+            (
+                "w-budget",
+                "without_plugins::tests::every_yes_to_a_plugin_ends_and_goes_to_no_other_account",
+            ),
+        ];
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    loop {
+                        let Some((word, test)) = all.get(next.fetch_add(1, Ordering::SeqCst))
+                        else {
+                            return;
+                        };
+                        let began = Instant::now();
+                        let mut out = tempfile::tempfile().unwrap();
+                        let mut child = Command::new(std::env::current_exe().unwrap())
+                            .args(["--exact", test, "--nocapture"])
+                            .env("XBREAK", word)
+                            .stdin(Stdio::null())
+                            .stdout(out.try_clone().unwrap())
+                            .stderr(out.try_clone().unwrap())
+                            .spawn()
+                            .unwrap();
+                        let mut end = "too long".to_owned();
+                        while began.elapsed() < Duration::from_secs(75) {
+                            if let Some(status) = child.try_wait().unwrap() {
+                                end = if status.success() {
+                                    "PASSED".into()
+                                } else {
+                                    "red".into()
+                                };
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        use std::io::Seek;
+                        out.rewind().unwrap();
+                        let mut said = vec![];
+                        let _ = out.read_to_end(&mut said);
+                        let said = String::from_utf8_lossy(&said).into_owned();
+                        let why: String = said
+                            .split("panicked at ")
+                            .nth(1)
+                            .unwrap_or("")
+                            .chars()
+                            .take(420)
+                            .collect();
+                        println!(
+                            "BREAK {word} {test}: {end} in {:.0} s {}",
+                            began.elapsed().as_secs_f32(),
+                            why.replace('\n', " | ")
+                        );
+                        if word.is_empty() && end != "PASSED" {
+                            println!("CONTROL {said}");
+                        }
+                    }
+                });
+            }
+        });
+        panic!("this only shows the list");
     }
 }

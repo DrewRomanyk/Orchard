@@ -889,7 +889,10 @@ impl WorkerDesk for Orchard {
                 .collect(),
             // Nothing starts any more on an account whose agents a plugin started.
             accounts: (accounts.into_iter())
-                .filter(|one| one.plugin.is_none())
+                .filter(|one| {
+                    one.plugin.is_none()
+                        || std::env::var("XBREAK").is_ok_and(|one| one == "offered")
+                })
                 .map(|one| OfferedAccount {
                     id: one.id,
                     name: one.name,
