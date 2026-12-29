@@ -20,7 +20,7 @@ use orchard_store::{
     Receiver, Refusal, Replaced, Running, Saving, StartsShown, Store, Tapped, ToGoOn, Until,
     WhyAsks, Worker,
 };
-use sqlx::Result;
+use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 use std::time::Duration;
 
 const NOW: NextAfterLimit = NextAfterLimit::GoesOn(0);
@@ -1414,5 +1414,68 @@ async fn a_budget_that_ran_out_starts_nothing_and_ends_nothing() -> Result<()> {
         desk.time_goes_by().await?;
         assert_eq!(desk.go_on().await?.len(), 1);
     }
+    Ok(())
+}
+
+/// It is off at first, and whatever the owner chose stays when the account changes.
+#[tokio::test]
+async fn the_rest_that_the_owner_keeps_is_theirs_alone() -> Result<()> {
+    let desk = Desk::open().await?;
+    desk.with_more_accounts().await?;
+    let kept = async || -> Result<Vec<Option<u8>>> {
+        let all = desk.store.accounts("home").await?;
+        let ids = ["codex", "google"];
+        let one = |id| all.iter().find(|one| one.id == id).unwrap().keeps;
+        Ok(ids.map(one).into())
+    };
+    assert_eq!(kept().await?, [None, None]);
+    let again = tap();
+    let keeps = |tap, keeps, was| desk.store.set_keeps(tap, "codex", keeps, was);
+    done(keeps(again, Some(20), None).await?);
+    assert_eq!(kept().await?, [Some(20), None], "only this one");
+    done(keeps(tap(), Some(30), Some(20)).await?);
+    // The first tap arrives twice, and an old page knows nothing of the second one.
+    let twice = keeps(again, Some(20), None).await?;
+    assert!(matches!(twice, Tapped::Repeat(_)));
+    let old = keeps(tap(), None, Some(20)).await?;
+    assert_eq!(old, Tapped::Refused(Refusal::Outdated));
+    let nobody = desk.store.set_keeps(tap(), "nobody", Some(20), None);
+    assert_eq!(nobody.await?, Tapped::Refused(Refusal::Missing));
+    assert_eq!(kept().await?, [Some(30), None]);
+    // It permits nothing, so nothing that ends a consent ends it.
+    desk.choose(Some(reset())).await?;
+    desk.by_hand("UPDATE accounts SET budget='not_set', balanced=0")
+        .await?;
+    assert_eq!(kept().await?, [Some(30), None]);
+    done(keeps(tap(), None, Some(30)).await?);
+    assert_eq!(kept().await?, [None, None]);
+    Ok(())
+}
+
+/// Number 69 had no such column. The rest of the account stays as it was.
+#[tokio::test]
+async fn an_account_from_before_keeps_nothing() -> Result<()> {
+    let mut desk = desk().await?;
+    done(desk.choose(Some(reset())).await?);
+    done(desk.store.set_keeps(tap(), "codex", Some(20), None).await?);
+    let known = async |desk: &Desk| -> Result<_> {
+        let all = desk.store.accounts("home").await?;
+        Ok(all.into_iter().find(|one| one.id == "codex").unwrap())
+    };
+    let mut before = known(&desk).await?;
+    assert_eq!(before.keeps.take(), Some(20));
+    let holds = before.at_limit.as_ref().map(|one| one.ended);
+    assert_eq!(holds, Some(None), "the choice holds");
+    // One of its own knows the tables as they are now.
+    let mut own = (SqliteConnectOptions::new().filename(&desk.file))
+        .connect()
+        .await?;
+    let older = "ALTER TABLE accounts DROP COLUMN keeps; PRAGMA user_version = 69;";
+    sqlx::raw_sql(older).execute(&mut own).await?;
+    own.close().await?;
+    desk.restart().await?;
+    assert_eq!(known(&desk).await?, before);
+    done(desk.store.set_keeps(tap(), "codex", Some(30), None).await?);
+    assert_eq!(known(&desk).await?.keeps, Some(30));
     Ok(())
 }

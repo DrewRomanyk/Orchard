@@ -43,6 +43,8 @@ pub struct Desk {
     pub calls: Mutex<Vec<String>>,
     /// While set, a change waits this long before it happens.
     pub slow: Mutex<Duration>,
+    /// Set by `hold_the_next`.
+    held: Mutex<Option<oneshot::Receiver<()>>>,
     /// While set, a change that happened waits this long before it answers.
     pub slow_reply: Mutex<Duration>,
     /// So many calls find the Host too busy before one is taken.
@@ -73,9 +75,21 @@ impl Desk {
         self.done.lock().unwrap().clone()
     }
 
+    /// The next change that arrives happens only once the answer of this is used or dropped, and the
+    /// ones after it do not wait for that. So no test has to be quicker than a fixed time.
+    pub fn hold_the_next(&self) -> oneshot::Sender<()> {
+        let (go, held) = oneshot::channel();
+        *self.held.lock().unwrap() = Some(held);
+        go
+    }
+
     async fn arrived(&self, call: &str) {
         let slow = *self.slow.lock().unwrap();
+        let held = self.held.lock().unwrap().take();
         self.calls.lock().unwrap().push(call.into());
+        if let Some(held) = held {
+            let _ = held.await;
+        }
         tokio::time::sleep(slow).await;
     }
 
@@ -263,6 +277,7 @@ impl OwnerDesk for Desk {
         show favorites() -> Vec<Favorite> = vec![samples::favorite()];
         show packs() -> Vec<Pack> = vec![samples::pack()];
         show bundles() -> Bundles = samples::bundles();
+        show workflow_uses() -> Vec<WorkflowUse> = vec![samples::workflow_use()];
         show plugins() -> Plugins = samples::plugins();
         show needs_person_in_space() -> Vec<NeedsPerson> = vec![samples::needs_person(KeptAction::Start)];
         show threads() -> Vec<Thread> = vec![samples::thread(LeadStatus::Idle)];
@@ -330,6 +345,7 @@ impl OwnerDesk for Desk {
         tap handle_news(HandleNews) -> Artifact = samples::artifact();
         tap set_starts(SetStarts) -> Account = samples::an_account();
         tap set_at_limit(SetAtLimit) -> Account = samples::an_account();
+        tap set_keeps(SetKeeps) -> Account = samples::an_account();
         tap set_favorite(SetFavorite) -> Vec<Favorite> = vec![samples::favorite()];
         tap accept_risk(AcceptRisk) -> Account = samples::an_account();
         tap accept_lost(AcceptLost) -> Account = samples::an_account();

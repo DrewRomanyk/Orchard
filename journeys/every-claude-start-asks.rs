@@ -1,0 +1,775 @@
+// Guards rights, tap: nothing begins on a Claude plan without the owner's own yes
+//! Nothing begins on somebody's Claude plan unless they said yes to that task or action, now or before.
+//! Decision 003 says why. The functions that can lead to a start are read from the code, so that a new one
+//! fails here until somebody says which kind it is. Another call inside one of them is not seen. Each way
+//! without a tap is played twice with the same steps: on a stand-in, where it starts, and on a plan with a
+//! played Claude Code, which writes down that it began.
+#![cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
+
+mod program;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod switch;
+
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::Path,
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use program::*;
+use serde_json::{Value, json};
+use switch::Outside;
+
+const CLAUDE: &str = "claude";
+/// What the same steps do on each account.
+const ACCOUNTS: [(&str, bool); 2] = [(STAND_IN, true), (CLAUDE, false)];
+const BUILD: &str = "Implement";
+/// Free on a disk with 500 GB, in millions of bytes.
+const PLENTY: u64 = 200_000;
+/// Too little for a start.
+const LITTLE: u64 = 5_000;
+
+/// Who said yes to what begins there.
+enum Way {
+    /// The owner taps, and the page names what it starts.
+    Tap,
+    /// The owner said yes before, to exactly this task.
+    Before,
+    /// Nobody did. The case here with this name shows that nothing begins on a Claude plan.
+    ByItself(&'static str),
+    /// It goes on with the run or the agent that has its yes. The case with this name shows that it is
+    /// that one.
+    Same(&'static str),
+    /// It begins nothing. It asks what may start, or does it for those here that call it.
+    Helps,
+    /// The demo plays the owner. Every agent there is a script, also on its Claude plan.
+    Demo,
+    /// Something else has the same name, and no agent starts there.
+    Unrelated,
+}
+use Way::*;
+
+const NEWS: Way = ByItself("news_that_an_agent_waited_for_starts_nothing");
+const LIMIT: Way = ByItself("the_end_of_a_limit_starts_nothing");
+const LEAD: Way = ByItself("a_question_starts_no_lead");
+const INTERRUPT: Way = Same("an_interrupt_lets_the_agent_that_the_owner_named_go_on_once");
+
+/// **Whoever adds a way to start says here who said yes to it.** One without a yes gets a case below.
+/// In the Host these begin a run or call what a tap of the owner calls, and in the store they make one or
+/// name who asks. The core refuses a Claude plan to everybody but the owner, so nothing else may call in
+/// their name.
+const WAYS: &[(&str, Way)] = &[
+    ("host/orchard/begin::begin_with_lead", Tap),
+    ("host/owner::routes", Tap),
+    ("host/orchard/owner::begin_with_lead", Tap),
+    ("host/orchard/owner::start_review", Tap),
+    ("host/orchard/owner::start_thread", Tap),
+    ("host/orchard/owner::write_in_thread", Tap),
+    ("host/orchard/owner::write_to_lead", Tap),
+    ("host/orchard/owner::start", Tap),
+    ("host/orchard/owner::resume", Tap),
+    ("host/orchard/owner::ask_lead", Tap),
+    ("host/orchard/owner::add_note", Tap),
+    ("host/orchard/reviews::begin_review", Tap),
+    ("host/orchard/threads::begin_thread", Tap),
+    ("host/orchard/threads::write_there", Tap),
+    ("host/orchard/threads::interrupt_there", Tap),
+    ("host/orchard/beforehand::hand_to", Before),
+    ("host/orchard/beforehand::continue_one", NEWS),
+    ("host/orchard/limits::go_on_one", LIMIT),
+    ("host/orchard/lead::try_wake_lead", LEAD),
+    ("host/orchard/interrupts::go_on", INTERRUPT),
+    (
+        "host/orchard/disk_room::goes_on_waiting",
+        Same("a_start_that_waits_for_room_is_the_one_that_the_owner_tapped"),
+    ),
+    ("host/orchard/runs::launch", Helps),
+    ("host/orchard/beforehand::start_what_is_approved", Helps),
+    ("host/orchard/demo/story::ask_lead", Demo),
+    ("host/orchard/demo/story::bring", Demo),
+    ("host/orchard/demo/story::go_on", Demo),
+    ("host/orchard/demo/story::start", Demo),
+    ("host/orchard/demo/story::talk", Demo),
+    ("host/orchard/demo/story::tell", Demo),
+    ("host/orchard/held_room::start_room", Unrelated),
+    ("host/orchard/mod::open", Unrelated),
+    ("host/orchard/previews::hold_preview", Unrelated),
+    (
+        "host/orchard/runs::a_refused_call_still_reached_orchard",
+        Unrelated,
+    ),
+    ("store/begin::begin_with_lead", Tap),
+    ("store/leads::ask_lead", Tap),
+    ("store/reviews::create_review", Tap),
+    ("store/talk::tell_lead", Tap),
+    ("store/threads::may_start", Tap),
+    ("store/threads::start_thread", Tap),
+    ("store/threads::tell_thread", Tap),
+    ("store/workers::resume", Tap),
+    ("store/workers::start_first", Tap),
+    ("store/beforehand::start_approved", Before),
+    ("store/artifact_links::continue_awaited", NEWS),
+    ("store/limits::go_on_after_limit", LIMIT),
+    ("store/leads::may_take", LEAD),
+    ("store/leads::start_lead", LEAD),
+    ("store/leads::start_or_not", LEAD),
+    ("store/interrupts::give", Tap),
+    ("store/interrupts::begin", INTERRUPT),
+    ("store/artifact_links::continues_when_allowed", Helps),
+    ("store/artifact_links::continues_when_it_goes_on", Helps),
+    ("store/artifact_links::take_news", Helps),
+    ("store/beforehand::add", Helps),
+    ("store/leads::next_run", Helps),
+    ("store/leads::start", Helps),
+    ("store/leads::start_no_lead", Helps),
+    ("store/leads::withdraw_refused", Helps),
+    ("store/limits::goes_on_after_pause", Helps),
+    ("store/needs_person::goes_on_then", Helps),
+    ("store/projects::dispatch", Helps),
+    ("store/projects::choose_lead", Helps),
+    ("store/read::phases", Helps),
+    ("store/workers::first_worker", Helps),
+    ("store/workers::follow", Helps),
+    ("store/workers::hand_over", Helps),
+    ("store/workers::replace", Helps),
+    ("store/action_rules::allowed", Unrelated),
+    ("store/talk::say", Unrelated),
+];
+
+/// The functions below this folder with such a line, each with the first one. Their names have the whole
+/// path, because several files have the same name.
+fn functions_with(name: &str, folder: &Path, words: &[&str], all: &mut BTreeMap<String, String>) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let file = path.file_stem().unwrap().to_str().unwrap();
+        if path.is_dir() {
+            functions_with(&format!("{name}/{file}"), &path, words, all);
+        }
+        if path.extension().is_none_or(|kind| kind != "rs") {
+            continue;
+        }
+        let code = fs::read_to_string(&path).unwrap();
+        let mut function = "";
+        for line in code.lines().map(str::trim_start) {
+            if line.starts_with("mod tests {") {
+                break;
+            }
+            let begins = line.split_once("fn ").filter(|(before, _)| {
+                let mut words = before.split_whitespace();
+                words.all(|word| word.starts_with("pub") || ["async", "const"].contains(&word))
+            });
+            if let Some((_, rest)) = begins {
+                function = rest.split(['(', '<']).next().unwrap();
+            } else if !line.starts_with("//") && words.iter().any(|word| line.contains(word)) {
+                let key = format!("{name}/{file}::{function}");
+                all.entry(key).or_insert_with(|| line.into());
+            }
+        }
+    }
+}
+
+#[test]
+fn every_way_to_start_is_known() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut found = BTreeMap::new();
+    let begins = [
+        ".launch(",
+        ".launch_with(",
+        // What the owner's taps call, here and in the store.
+        ".start(",
+        ".resume(",
+        ".ask_lead(",
+        ".write_to_lead(",
+        ".begin_with_lead(",
+        ".start_review(",
+        ".begin_review(",
+        ".create_review(",
+        ".start_thread(",
+        ".begin_thread(",
+        ".write_in_thread(",
+        ".write_there(",
+        ".interrupt_with_note(",
+        ".interrupt_lead(",
+        ".interrupt_thread(",
+        // What the store makes for nobody's tap.
+        ".start_approved(",
+        ".continue_awaited(",
+        ".go_on_after_limit(",
+        ".start_lead(",
+        ".start_interrupted(",
+        "store.replace(",
+    ];
+    functions_with("host", &source.join("host/src"), &begins, &mut found);
+    let makes = [
+        "insert_worker(",
+        "first_worker(",
+        "next_run(",
+        " follow(",
+        "hand_over(",
+        ".start(&mut tx",
+        ".start(tx",
+        "start_or_not(",
+        "Trigger::",
+        "Asker::",
+    ];
+    functions_with("store", &source.join("store/src"), &makes, &mut found);
+    let new = found
+        .iter()
+        .filter(|(way, _)| !WAYS.iter().any(|(known, _)| known == way));
+    let new: Vec<_> = new.collect();
+    assert!(
+        new.is_empty(),
+        "say in WAYS who said yes to these: {new:#?}"
+    );
+    let gone = WAYS.iter().filter(|(way, _)| !found.contains_key(*way));
+    let gone: Vec<_> = gone.map(|(way, _)| way).collect();
+    assert!(gone.is_empty(), "no start any more: {gone:#?}");
+    let here = include_str!("every-claude-start-asks.rs");
+    for (way, kind) in WAYS {
+        if let ByItself(case) | Same(case) = kind {
+            assert!(
+                here.contains(&format!("fn {case}()")),
+                "{way} has no {case}"
+            );
+        }
+    }
+}
+
+/// The two agents do the same: they say that they began, wait, and end as they are told. What an agent
+/// asks of Orchard this test asks for them.
+struct World {
+    outside: Outside,
+    host: Option<Orchard>,
+    project: String,
+}
+
+impl World {
+    fn new() -> Self {
+        let outside = Outside::at(Place::lasting());
+        let place = &outside.place;
+        let agent = place.path("agent.sh");
+        let [began, over] = ["began", "over"].map(|name| place.path(name));
+        let steps = format!(
+            "echo \"$1\" >> '{began}'\nuntil [ -e '{over}' ]; do sleep 0.05; done\nrm '{over}'\n",
+            began = began.display(),
+            over = over.display()
+        );
+        fs::write(&agent, steps).unwrap();
+        let claude = made_up(place, CLAUDE);
+        claude(&format!(
+            r#"here=$(dirname "$0")
+case "$*" in
+  auth*) exec cat "$here/who";;
+  *--input-format*) exit 1;; # It is asked for its models.
+esac
+echo '{{"type":"system","subtype":"init","model":"claude-opus-5-6","mcp_servers":[{{"name":"orchard","status":"connected"}}]}}'
+sh '{agent}' claude
+if [ -e "$here/limit" ]; then
+  echo "{{\"type\":\"rate_limit_event\",\"rate_limit_info\":{{\"status\":\"rejected\",\"resetsAt\":$(($(date +%s) + 3600))}}}}"
+  echo '{{"type":"result","subtype":"success","is_error":true,"result":"You have hit your limit"}}'
+  exit 1
+fi
+echo '{{"type":"result","subtype":"success","is_error":false,"result":"Done"}}'
+"#,
+            agent = agent.display()
+        ));
+        let mut world = Self {
+            outside,
+            host: None,
+            project: String::new(),
+        };
+        world.signs_in("anna");
+        world.free(PLENTY);
+        world.scripts("finish");
+        world.start();
+        // Everything that the owner can allow for an account is allowed.
+        for (account, _) in ACCOUNTS {
+            let budget = json!({ "budget": "no_limit", "was": "not_set" });
+            let path = format!("/api/accounts/{account}/budget");
+            world.host().tap(&path, &budget);
+        }
+        world.project = world.host().add_project_with(world.place(), &json!([]));
+        world
+    }
+
+    fn place(&self) -> &Place {
+        &self.outside.place
+    }
+
+    fn host(&self) -> &Orchard {
+        self.host.as_ref().unwrap()
+    }
+
+    fn start(&mut self) {
+        let disk = self.place().path("disk");
+        let limits = format!("{LIMITS}|look for room=100");
+        let (hold, _) = self.hold();
+        let variables = [
+            ("ORCHARD_HOLD_AT", &*hold),
+            ("ORCHARD_DISK", disk.to_str().unwrap()),
+            ("ORCHARD_LIMITS", &limits),
+        ];
+        let program = own(env!("CARGO_BIN_EXE_orchard"));
+        self.host = Some(Orchard::start_with(&program, self.place(), &variables));
+        self.is_asked();
+    }
+
+    /// Between the end of an interrupted agent and its next run. It holds nothing until it is put on.
+    fn hold(&self) -> (String, Hold) {
+        Hold::at(self.place(), "interrupt is due")
+    }
+
+    fn is_asked(&self) {
+        let shown = self.host().tap("/api/accounts/claude/ask", &json!({}));
+        assert_eq!(shown["account"]["available"], true, "{shown}");
+    }
+
+    fn again(&mut self) {
+        assert!(self.host.take().unwrap().stop().success());
+        self.start();
+    }
+
+    fn signs_in(&self, who: &str) {
+        let who = json!({
+            "loggedIn": true, "authMethod": "claude.ai", "email": format!("{who}@example.invalid"),
+            "orgId": "7",
+        });
+        fs::write(self.place().path("tools/who"), who.to_string()).unwrap();
+    }
+
+    /// Replaced at once, because Orchard can read it at any moment.
+    fn free(&self, millions: u64) {
+        let new = self.place().path("disk.new");
+        fs::write(&new, format!("{millions} 500000")).unwrap();
+        fs::rename(new, self.place().path("disk")).unwrap();
+    }
+
+    /// How every agent ends once it is told to: with `finish` or at its `limit`.
+    fn scripts(&self, end: &str) {
+        let agent = self.place().path("agent.sh");
+        let steps = format!("run sh {} {STAND_IN}\n{end}\n", agent.display());
+        for name in ["implement", "verify", "review", "lead"] {
+            self.place().script(name, &steps);
+        }
+        if end != "finish" {
+            fs::write(self.place().path("tools/limit"), "").unwrap();
+        }
+    }
+
+    /// The accounts on which an agent really began, in order.
+    fn began(&self) -> Vec<String> {
+        let began = fs::read_to_string(self.place().path("began")).unwrap_or_default();
+        began.lines().map(str::to_owned).collect()
+    }
+
+    fn until_began(&self, expected: &[&str]) {
+        let since = Instant::now();
+        while self.began().len() < expected.len() {
+            let runs =
+                "SELECT phase||' '||generation||' '||ifnull(ending,'')||' '||detail FROM runs";
+            assert!(
+                since.elapsed().as_secs() < 30,
+                "only {:?} began: {:#?}",
+                self.began(),
+                self.place().rows(runs)
+            );
+            sleep(Duration::from_millis(40));
+        }
+        assert_eq!(self.began(), expected);
+    }
+
+    /// The next agent that looks ends now.
+    fn ends(&self) {
+        let over = self.place().path("over");
+        fs::write(&over, "").unwrap();
+        let since = Instant::now();
+        while over.exists() {
+            assert!(since.elapsed().as_secs() < 30, "no agent ends");
+            sleep(Duration::from_millis(40));
+        }
+    }
+
+    fn task(&self, title: &str) -> String {
+        self.host().add_task(&self.project, title)
+    }
+
+    /// The owner's tap on Start.
+    fn starts(&self, task: &str, name: &str, account: &str) {
+        let is_ready = |phase: &Value| phase["baseCommit"].is_string();
+        let shown = self.host().until(task, name, is_ready);
+        let (path, mut body) = start(&shown, name);
+        self.host().choose(&mut body, account);
+        self.host().tap(&path, &body);
+    }
+
+    /// A call of the agent that works on this phase.
+    fn asks(&self, task: &str, name: &str, tool: &str, given: &Value) -> Value {
+        let shown = self.host().task(task);
+        call(self.place(), phase(&shown, name), tool, given).unwrap()
+    }
+
+    /// Its agent does its work, and the owner accepts it.
+    fn is_done(&self, task: &str, name: &str) {
+        self.asks(task, name, "get_brief", &json!({}));
+        let mut done = json!({ "summary": "Quiet at night", "gaps": [] });
+        if name == "Review" {
+            done["review"] = "clear".into();
+        }
+        self.asks(task, name, "finish_phase", &done);
+        self.ends();
+        self.host().until_status(task, name, "result");
+        self.host().accept(task, name, true);
+    }
+
+    /// Orchard looks at every change for what may start, each second and when it starts itself.
+    fn nothing_more_begins(&mut self, expected: &[&str], what: &str) {
+        for _ in 0..2 {
+            for _ in 0..3 {
+                self.task("Wakes it");
+                sleep(Duration::from_millis(500));
+                assert_eq!(self.began(), expected, "{what}");
+            }
+            self.again();
+        }
+        sleep(Duration::from_millis(1500));
+        assert_eq!(self.began(), expected, "{what}, in another Host");
+    }
+
+    /// The owner chooses what follows once this account is at its limit. Gives the answer.
+    fn at_limit(&self, account: &str, step: &str, onto: &str) -> (u16, Value) {
+        let host = self.host();
+        let choice = json!({
+            "requestId": new_id(), "number": 0, "holds": false,
+            "then": {
+                "step": step, "accountId": onto, "signedIn": host.signed_in(account),
+                "theirs": host.signed_in(onto),
+            },
+        });
+        let path = format!("/api/accounts/{account}/at-limit");
+        host.try_tap(&path, &choice).unwrap()
+    }
+
+    fn runs(&self) -> Option<i64> {
+        self.place().number("SELECT count(*) FROM runs")
+    }
+
+    /// On a stand-in the next agent began, and on a Claude plan nobody did.
+    fn is_next(&mut self, starts: bool, so_far: &[&str], account: &str, what: &str) {
+        match starts {
+            true => self.until_began(&[so_far, &[account]].concat()),
+            false => {
+                self.nothing_more_begins(so_far, what);
+                // Not even one that ended before its agent was there.
+                assert_eq!(self.runs(), i64::try_from(so_far.len()).ok(), "{what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn news_that_an_agent_waited_for_starts_nothing() {
+    for (account, starts) in ACCOUNTS {
+        let mut world = World::new();
+        switch::agree(world.host());
+        let task = world.task("Quiet hours");
+        world.starts(&task, BUILD, account);
+        world.until_began(&[account]);
+        world.asks(&task, BUILD, "get_brief", &json!({}));
+        let linked = json!({ "names": world.outside.file("new-menu"), "role": "The switch" });
+        let linked = world.asks(&task, BUILD, "link_artifact", &linked);
+        let on = json!([{
+            "artifact": linked["artifact"], "reading": linked["reading"], "events": ["turned_off"],
+        }]);
+        let wait = json!({ "note": "The next run looks why it was turned off.", "on": on });
+        world.asks(&task, BUILD, "wait_for", &wait);
+        world.ends();
+        world.host().until_status(&task, BUILD, "waits");
+
+        let off = |switch: &mut Value| switch["on"] = false.into();
+        world.outside.change("new-menu", off);
+        switch::look(world.host(), &json!({ "id": linked["artifact"] }));
+        // Orchard waits half a minute for more news.
+        for of in ["news_waits SET since=since", "artifact_news SET at=at"] {
+            world.place().sql(&format!("UPDATE {of}-30000"));
+        }
+        let came = |phase: &Value| {
+            phase["waitsFor"]["ended"].is_string() || phase["run"]["generation"] == 2
+        };
+        world.host().until(&task, BUILD, came);
+        world.is_next(starts, &[account], account, "the news came");
+        if !starts {
+            let needs_tap = |phase: &Value| phase["waitsFor"]["needsTap"].is_string();
+            world.host().until(&task, BUILD, needs_tap);
+        }
+    }
+}
+
+#[test]
+fn the_end_of_a_limit_starts_nothing() {
+    for (account, starts) in ACCOUNTS {
+        let mut world = World::new();
+        world.scripts("limit 3600");
+        let (status, said) = world.at_limit(account, "reset", account);
+        assert_eq!(status, if starts { 200 } else { 422 }, "{said}");
+        if !starts {
+            // Not even if the choice stands there with whoever is signed in, as another program could
+            // have left it. The owner can choose this account only as the backup of another one.
+            let (status, said) = world.at_limit(STAND_IN, "backup", CLAUDE);
+            assert_eq!(status, 200, "{said}");
+            world.place().sql(
+                "UPDATE limit_choices SET step='reset', account=onto, person=onto_person,
+                known_as=onto_known_as",
+            );
+        }
+        let task = world.task("Quiet hours");
+        world.starts(&task, BUILD, account);
+        world.until_began(&[account]);
+        world.asks(&task, BUILD, "get_brief", &json!({}));
+        world.ends();
+        let shown = world.host().until_status(&task, BUILD, "stopped");
+        let run = &phase(&shown, BUILD)["run"];
+        assert_eq!(run["atLimit"], true, "{run}");
+        world.place().sql(
+            "UPDATE runs SET limited_until=limited_until-7200,
+            ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-2 hours')",
+        );
+        world.is_next(starts, &[account], account, "the limit is over");
+        if !starts {
+            let taps = |phase: &Value| phase["afterLimit"]["next"] == "taps";
+            let shown = world.host().until(&task, BUILD, taps);
+            assert_eq!(phase(&shown, BUILD)["limitIsOver"], true);
+        }
+    }
+}
+
+/// The owner can name a Claude plan as the backup of another account. That puts a button at the work.
+#[test]
+fn a_backup_on_a_claude_plan_waits_for_a_tap() {
+    let mut world = World::new();
+    world.scripts("limit 3600");
+    let (status, said) = world.at_limit(STAND_IN, "backup", CLAUDE);
+    assert_eq!(status, 200, "{said}");
+    let task = world.task("Quiet hours");
+    world.starts(&task, BUILD, STAND_IN);
+    world.until_began(&[STAND_IN]);
+    world.asks(&task, BUILD, "get_brief", &json!({}));
+    world.ends();
+    let shown = world
+        .host()
+        .until(&task, BUILD, |phase| phase["afterLimit"].is_object());
+    let after = &phase(&shown, BUILD)["afterLimit"];
+    assert_eq!(
+        (&after["next"], &after["accountId"]),
+        (&json!("taps"), &json!(CLAUDE))
+    );
+    world.is_next(false, &[STAND_IN], CLAUDE, "a Claude plan is the backup");
+}
+
+#[test]
+fn a_question_starts_no_lead() {
+    for (account, starts) in ACCOUNTS {
+        let mut world = World::new();
+        let lead = json!({ "accountId": account, "startsItself": true });
+        let path = format!("/api/projects/{}/lead", world.project);
+        let shown = world.host().tap(&path, &lead);
+        assert_eq!(shown["lead"]["startsItself"], starts, "{shown}");
+        if !starts {
+            // Not even if the setting says so, as another program could have left it.
+            assert!(world.host.take().unwrap().stop().success());
+            world
+                .place()
+                .sql("UPDATE projects SET lead_starts_itself=1");
+            world.start();
+        }
+        let task = world.task("Quiet hours");
+        world.starts(&task, BUILD, STAND_IN);
+        world.until_began(&[STAND_IN]);
+        world.asks(&task, BUILD, "get_brief", &json!({}));
+        let asks = json!({
+            "kind": "clarification", "goal": "Test it", "situation": "One file.",
+            "ask": "Where do the cases go?", "blocking": true, "safeDefault": "Wait.",
+        });
+        world.asks(&task, BUILD, "request_help", &asks);
+        world.ends();
+        world.is_next(starts, &[STAND_IN], account, "a worker asked");
+        if !starts {
+            let shown = world.host().task(&task);
+            assert_eq!(open_question(&shown)["with"], "owner");
+        }
+    }
+}
+
+/// The one way in which something begins on a Claude plan without a tap at that moment: the owner named
+/// it before. Then it begins once, and what they did not name does not begin.
+#[test]
+fn a_yes_from_before_starts_what_it_names_and_nothing_else() {
+    let mut world = World::new();
+    let [task, other] = ["Quiet hours", "Alarms"].map(|title| world.task(title));
+    let shown = world
+        .host()
+        .until(&task, BUILD, |phase| phase["baseCommit"].is_string());
+    let (path, body) = by_itself(world.host(), &shown, CLAUDE, &[BUILD, "Verify"]);
+    world.host().tap(&path, &body);
+    world.until_began(&[CLAUDE]);
+    world.is_done(&task, BUILD);
+    world.until_began(&[CLAUDE; 2]);
+    world.is_done(&task, "Verify");
+    world.nothing_more_begins(&[CLAUDE; 2], "Review was not named");
+    assert_eq!(world.runs(), Some(2));
+    for (task, name) in [(&task, "Review"), (&other, BUILD)] {
+        assert_eq!(phase(&world.host().task(task), name)["status"], "ready");
+    }
+}
+
+/// Orchard was killed while an agent worked. What it left is no reason to begin another.
+#[test]
+fn a_run_that_was_lost_starts_no_other() {
+    let mut world = World::new();
+    let task = world.task("Quiet hours");
+    world.starts(&task, BUILD, CLAUDE);
+    world.until_began(&[CLAUDE]);
+    let host = world.host.take().unwrap();
+    host.signal("-KILL");
+    host.died();
+    world.start();
+    world.host().until_status(&task, BUILD, "stopped");
+    world.nothing_more_begins(&[CLAUDE], "the run was lost");
+    assert_eq!(world.runs(), Some(1));
+}
+
+/// A tap that waits for room on the disk can wait for hours, and through another Host. It is still a yes
+/// for that one run on that account, and only as long as nothing speaks against it.
+#[test]
+fn a_start_that_waits_for_room_is_the_one_that_the_owner_tapped() {
+    type Meanwhile = fn(&World, &str);
+    let nothing: Meanwhile = |_, _| {};
+    let cases: [(&str, Meanwhile); 5] = [
+        ("nothing", nothing),
+        ("the owner stopped it", |world, task| {
+            let shown = world.host().task(task);
+            let one = phase(&shown, BUILD);
+            let stop = json!({ "generation": one["run"]["generation"] });
+            let path = format!("/api/phases/{}/stop", text(&one["id"]));
+            world.host().tap(&path, &stop);
+        }),
+        ("the owner dropped the task", |world, task| {
+            let shown = world.host().task(task);
+            let path = format!("/api/tasks/{task}/drop");
+            world.host().tap(&path, &dropping(&shown));
+        }),
+        ("the owner approved another design", |world, task| {
+            let new = json!({ "text": format!("{DESIGN}\nMore.\n"), "after": 1 });
+            let shown = world.host().tap(&format!("/api/tasks/{task}/design"), &new);
+            let path = format!("/api/tasks/{task}/approve");
+            world.host().tap(&path, &approval(&shown));
+        }),
+        ("somebody else signed in", |world, _| world.signs_in("ben")),
+    ];
+    for (what, meanwhile) in cases {
+        let mut world = World::new();
+        let task = world.task("Quiet hours");
+        world.free(LITTLE);
+        world.starts(&task, BUILD, CLAUDE);
+        let waits = |task: &Value| task["phases"][0]["noRoom"].is_string();
+        let since = Instant::now();
+        while !waits(&world.host().task(&task)) {
+            assert!(since.elapsed().as_secs() < 30, "it does not wait");
+            sleep(Duration::from_millis(40));
+        }
+        meanwhile(&world, &task);
+        world.again();
+        world.free(PLENTY);
+        let mut expected: &[&str] = &[];
+        if what == "nothing" {
+            expected = &[CLAUDE];
+            world.until_began(expected);
+            world.is_done(&task, BUILD);
+        }
+        if what == "somebody else signed in" {
+            // It was refused, and did not only take too long to be seen here.
+            let refused = |phase: &Value| {
+                let said = phase["run"]["detail"].as_str().unwrap_or_default();
+                said.contains("Somebody else is signed in")
+            };
+            world.host().until(&task, BUILD, refused);
+        }
+        world.nothing_more_begins(expected, what);
+        assert_eq!(world.runs(), Some(1), "{what}");
+    }
+}
+
+/// The owner interrupts Claude and writes to it. That tap ends the run, and later, without another one, the
+/// same agent goes on. It is a yes for that agent once, and only as long as nothing speaks against it.
+#[test]
+fn an_interrupt_lets_the_agent_that_the_owner_named_go_on_once() {
+    type Meanwhile = fn(&World);
+    let nothing: Meanwhile = |_| {};
+    let cases: [(&str, Meanwhile, usize, i64); 3] = [
+        ("nothing", nothing, 2, 2),
+        (
+            "the owner paused the project",
+            |world| {
+                let path = format!("/api/projects/{}/pause", world.project);
+                world.host().tap(&path, &json!({ "newest": 0 }));
+            },
+            1,
+            1,
+        ),
+        // The run is there already when its tool says who pays now, and ends before an agent works.
+        (
+            "somebody else signed in",
+            |world| world.signs_in("ben"),
+            1,
+            2,
+        ),
+    ];
+    for (what, meanwhile, agents, runs) in cases {
+        let mut world = World::new();
+        let task = world.task("Quiet hours");
+        world.starts(&task, BUILD, CLAUDE);
+        world.until_began(&[CLAUDE]);
+        world.asks(&task, BUILD, "get_brief", &json!({}));
+        let (_, hold) = world.hold();
+        hold.on();
+        let (path, mut words) = note(&world.host().task(&task), BUILD, "Leave the alarm alone.");
+        words["interrupt"] = true.into();
+        words["requestId"] = new_id().into();
+        world.host().tap(&path, &words);
+        hold.until_there();
+        meanwhile(&world);
+        hold.go_on();
+        let expected = vec![CLAUDE; agents];
+        world.until_began(&expected);
+        match what {
+            "nothing" => {
+                let same = |phase: &Value| phase["run"]["agent"] == "The same agent goes on.";
+                world.host().until(&task, BUILD, same);
+                // The page that lost the answer sends the same tap again.
+                world.host().tap(&path, &words);
+                // It cannot end before it has read what the owner wrote.
+                let told = world.asks(&task, BUILD, "take_messages", &json!({}));
+                let told = told["messages"].as_array().unwrap();
+                assert!(text(&told[0]["text"]).contains("Leave the alarm alone."));
+                let read: Vec<_> = told.iter().map(|one| &one["id"]).collect();
+                let kept = json!({ "note": "Read it", "handled": read });
+                world.asks(&task, BUILD, "save_progress", &kept);
+                world.is_done(&task, BUILD);
+            }
+            "somebody else signed in" => {
+                let refused = |phase: &Value| {
+                    let said = phase["run"]["detail"].as_str().unwrap_or_default();
+                    phase["run"]["generation"] == 2 && said.contains("Somebody else is signed in")
+                };
+                world.host().until(&task, BUILD, refused);
+            }
+            _ => {
+                let over = |phase: &Value| phase["run"]["interrupted"]["goesOn"] == false;
+                world.host().until(&task, BUILD, over);
+            }
+        }
+        world.nothing_more_begins(&expected, what);
+        assert_eq!(world.runs(), Some(runs), "{what}");
+    }
+}

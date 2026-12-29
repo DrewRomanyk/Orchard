@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use orchard_core::{
     Budget as Spending, RunFor,
+    limit::counts_the_rest,
     needs_person::{Action, Level},
     rollout::percent,
 };
@@ -18,6 +19,9 @@ use super::{
     show::title_of,
 };
 use crate::types::*;
+
+/// Of the limit of its account, see [`orchard_core::limit::rest`].
+const ENOUGH_LEFT: &str = " once enough of its account's limit is left";
 
 pub(super) fn kept(one: &store::NeedsPerson) -> KeptForPerson {
     KeptForPerson {
@@ -116,6 +120,9 @@ impl Orchard {
             let when = match () {
                 () if start.away => " once it has its turn again",
                 () if start.paused => " once its project goes on",
+                () if !start.answers && self.waits_for_the_rest(&start.account).await? => {
+                    ENOUGH_LEFT
+                }
                 () => "",
             };
             let says = format!(
@@ -133,6 +140,7 @@ impl Orchard {
                 () if matches!(budget, Spending::NotSet | Spending::Spent) => {
                     " once you allow its account to spend"
                 }
+                () if self.waits_for_the_rest(&goes_on.account).await? => ENOUGH_LEFT,
                 () => "",
             };
             let says = format!(
@@ -146,6 +154,11 @@ impl Orchard {
                 () if limited.away => " once it has its turn again",
                 () if limited.paused => " once its project goes on",
                 () if limited.waits => " after the reset",
+                () if counts_the_rest(limited.step)
+                    && self.waits_for_the_rest(&limited.account).await? =>
+                {
+                    ENOUGH_LEFT
+                }
                 () => "",
             };
             let says = format!(
@@ -160,6 +173,11 @@ impl Orchard {
             all.push(one(&flag.task, says));
         }
         Ok(all)
+    }
+
+    async fn waits_for_the_rest(&self, account: &str) -> Reply<bool> {
+        let account = self.account(account).await?;
+        Ok(self.known_to_be_kept(&account).await?.is_some())
     }
 
     pub(super) async fn keep_for_person(

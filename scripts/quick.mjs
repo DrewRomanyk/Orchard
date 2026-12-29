@@ -11,7 +11,7 @@ export const GUARDS = {
     "recover-approval", "review-a-pull-request", "show-proof", "sign-in", "survive-handoff", "talk-in-a-thread", "told-once", "who-accepts", "worker-tools"],
   room: ["agent_room", "checks", "closed-room", "held-checks", "locks", "only_gateway", "port", "process", "programs", "project-settings", "room-on-the-disk", "run-in-a-room", "sandbox", "sandbox_linux", "second_mount", "try-a-result", "way_in"],
   accounts: ["adapters", "conversations", "only_gateway", "paid-by-use", "private-tools"],
-  start: ["after-a-limit", "always-needs-a-person", "at-a-limit", "first-things-first", "interrupt-an-agent", "interrupt-and-go-on", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "taken-up-again", "tries-again"],
+  start: ["after-a-limit", "always-needs-a-person", "at-a-limit", "every-claude-start-asks", "first-things-first", "interrupt-an-agent", "interrupt-and-go-on", "one-agent-per-phase", "one-tap", "pause-a-project", "same-agent", "start-a-thread", "taken-up-again", "tries-again"],
   data: ["as-a-service", "go-back", "killed-host", "room-on-the-disk"],
   outside: ["act-on-an-artifact", "act-only-once", "act-without-asking", "ask-to-open", "git", "merged-is-live", "right-repository"],
   kinds: ["act-on-an-artifact", "bring-in-a-kind", "extensions", "kinds", "make-a-kind-yours", "merged-is-live", "overrides", "packs"],
@@ -25,7 +25,7 @@ const isOfHost = file => /^crates\/(host|store)\//.test(file) && !file.endsWith(
 /** Guards that take five to eight minutes of work each, by the times of Athena on 2026-12-27. */
 export const SLOW = ["build-on-others", "let-a-bot-merge", "open-as-an-artifact", "seven-steps", "wait-for-others", "what-is-told"];
 /** Programs that guard nothing. One in no list here runs with whatever has guards, until somebody gives it a place. */
-export const OTHERS = ["ask-and-hear", "follow-an-artifact", "hear-of-a-task", "hear-the-outcome", "kinds-that-come-along", "long_answers", "name-a-project", "name-an-entry", "real", "real-omnigent", "self_check"];
+export const OTHERS = ["ask-and-hear", "follow-an-artifact", "hear-of-a-task", "hear-the-outcome", "kinds-that-come-along", "long_answers", "name-a-project", "name-an-entry", "real", "self_check"];
 
 const ALL = Object.keys(GUARDS);
 const HOST = names => new RegExp(`^crates/host/src/(orchard/)?(${names.join("|")})(\\.rs|/)`);

@@ -259,7 +259,7 @@ impl Trial {
                 commit: &next.commit,
                 name: &next.name,
             };
-            let attempt = store.start_check(on).await?.unwrap();
+            let attempt = store.start_check(on, &next.phase).await?.unwrap();
             store.end_check(on, attempt, state, "").await?;
         }
         Ok(())

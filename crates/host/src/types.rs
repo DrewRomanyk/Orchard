@@ -2209,6 +2209,8 @@ sent! {
         limit: UsageLimit,
         /// Absent for one that this Orchard was started without.
         at_limit: LimitChoice,
+        /// Absent as `at_limit` is.
+        keeps: KeepsRest,
         /// The plugin that starts its agents. `reach` is then to be read before each start, and not
         /// as a small note. Only what the owner approved or answered starts by itself.
         plugin: Id,
@@ -2231,6 +2233,16 @@ sent! {
         /// Present if the tool does not say who is signed in. The owner has to read it before
         /// anything starts on it, by a tap or by itself.
         runs_as: String,
+    }
+
+    /// How much of the account's limit the owner keeps for themselves. Below it nothing new starts by itself,
+    /// also not what they approved beforehand. What runs goes on, and their own taps still start something.
+    struct KeepsRest {
+        ;
+        /// Absent if they keep nothing. `SetKeeps` sends it back.
+        percent: u8,
+        /// Why they can keep nothing here, in a sentence.
+        locked: String,
     }
 
     /// What the owner chose for the moment when a run on a task ends at the limit of this account. Without
@@ -2589,6 +2601,15 @@ sent! {
         /// Whom the workflow suggests to accept its result. Absent if that is the owner. It
         /// counts only once the owner chose it for a project.
         accept: SuggestedAccept,
+    }
+
+    /// How many tasks that are not over use a workflow. One that no such task uses is left out.
+    struct WorkflowUse {
+        workflow: Id,
+        tasks: i64,
+        /// So many of them keep another text of it than a new task gets, because it changed since they
+        /// were made. A task never changes its own.
+        earlier: i64,
     }
 
     struct SuggestedAccept {
@@ -4237,6 +4258,14 @@ received! {
         holds: bool,
         /// Absent if the owner wants to be asked.
         then: Option<ThenAtLimit>,
+    }
+
+    struct SetKeeps {
+        request_id: RequestId,
+        /// From 1 to 99. Absent if the owner keeps nothing.
+        percent: Option<u8>,
+        /// `KeepsRest.percent` on screen before the change.
+        was: Option<u8>,
     }
 
     struct ThenAtLimit {

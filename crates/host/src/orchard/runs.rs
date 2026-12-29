@@ -2224,6 +2224,9 @@ pub fn left_out(left: &LeftOut) -> Vec<String> {
         Reason::NotAFile => "it is not an ordinary file",
         Reason::HoldsAPlace => "it is empty and read-only, as a sandbox leaves it for a while",
         Reason::Steers => "a Mac or Windows can take it for settings of Claude Code",
+        Reason::Stash => "edits that the agent put aside are still in there",
+        Reason::Branch => "it has commits that the saved files do not come from",
+        Reason::Commit => "the agent left it, and no branch has it",
     };
     let other = left.other.iter();
     other

@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS commands (
 
 -- `by_use` is only there if the account is paid by use, and is a mark of all its settings. With
 -- another one `balanced` ends, because the owner said it of the earlier settings. `choice` goes up
--- whenever `balanced` or `by_use` changes, so a tap that comes late never counts.
+-- whenever `balanced` or `by_use` changes, so a tap that comes late never counts. `keeps` is the percent of
+-- its limit below which nothing new starts by itself, or NULL. It permits nothing.
 CREATE TABLE IF NOT EXISTS accounts (
     space TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -70,6 +71,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     balanced INTEGER NOT NULL DEFAULT 0 CHECK (balanced IN (0, 1)),
     by_use TEXT CHECK (by_use IS NULL OR kind IN ('codex', 'claude')),
     choice INTEGER NOT NULL DEFAULT 0,
+    keeps INTEGER CHECK (keeps BETWEEN 1 AND 99),
     PRIMARY KEY (space, id)
 ) STRICT;
 
