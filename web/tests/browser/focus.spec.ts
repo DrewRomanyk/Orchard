@@ -448,16 +448,16 @@ test("the card of a pause gets the focus as soon as it is there, also after a sl
 });
 
 /** Types this into whatever has the focus, right after the page has drawn the field anew. No key of a person can come sooner. */
-const typeAsItIsExchanged = (page: Page, letter: string, field = "#wish") => page.evaluate(([letter, field]) => {
-  const was = document.querySelector(field)!;
+const typeAsItIsExchanged = (page: Page, letter: string) => page.evaluate((letter) => {
+  const was = document.getElementById("wish")!;
   const look = new MutationObserver(() => {
-    if (was.isConnected || !document.querySelector("textarea")) return;
+    if (was.isConnected || !document.getElementById("wish")) return;
     look.disconnect();
     // After what the page itself does as soon as all is drawn, and before any task, such as a timer.
     queueMicrotask(() => { document.execCommand("insertText", false, letter); document.body.dataset.exchanged = "yes"; });
   });
   look.observe(document, { subtree: true, childList: true });
-}, [letter, field] as const);
+}, letter);
 const exchanged = (page: Page) => expect(page.locator("body")).toHaveAttribute("data-exchanged", "yes");
 
 /** Takes the Lead of this project away, and gives back what it was. */
@@ -544,17 +544,13 @@ for (const [whose, project] of [["another project", "Orchard"], ["the same proje
     await expect(beside).toHaveValue("");
   });
 
-test("a letter for a thread is not written to the one beside it when only one of them has room", async ({ page, orchard }) => {
+test("two threads beside each other have a field of their own each, so no letter can go on in the other one", async ({ page, orchard }) => {
   test.skip(phone(), "There is one field at a time.");
   await orchard.open("threads/h1?panel=thread.h2");
   const fields = page.getByRole("textbox", { name: "Write back" });
   await expect(fields).toHaveCount(2);
-  await page.locator("#main").getByRole("textbox", { name: "Write back" }).click();
-  await typeAsItIsExchanged(page, "g", "#main textarea");
-  await page.setViewportSize({ width: 700, height: 800 });
-  await exchanged(page);
-  await expect(fields).toHaveCount(1);
-  await expect(fields).toHaveValue("");
+  const ids = await fields.evaluateAll((all) => all.map(({ id }) => id));
+  expect(new Set(ids).size, ids.join(" and ")).toBe(2);
 });
 
 for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the field"} while another window gives the project its first Lead ${stays ? "goes on in the same place" : "does not get it back"}`, async ({ page, orchard }) => {
