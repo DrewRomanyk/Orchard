@@ -21,7 +21,7 @@ const status = (context, state, minute = 10) => ({ context, state, description: 
 const run = (number, is = "passed", { minute = 20 + number, commit = "b", how = HOWS[0], ...more } = {}) => ({ run_number: number, is, isOurs: true, created_at: at(minute), display_title: titleOf({ commit, how, key: KEY }), html_url: `run/${number}`, ...more });
 /** One failure at `b` on one computer and a pass on the other, repeated at rest. The commits are a, b, c, and so on, in the order of `main`. */
 const hub = (more = {}) => ({
-  unread: () => [], reals: () => [], isEnded: () => false, triesOf: () => [at(10)], isAbout: () => true, failures: () => [record("b")], earlier: () => [], causesOf: () => [], hasPassedSince: () => false, isBefore: (one, other) => one <= other,
+  unread: () => [], reals: () => [], isEnded: () => false, hasPassedIn: () => false, triesOf: () => [at(10)], isAbout: () => true, failures: () => [record("b")], earlier: () => [], causesOf: () => [], hasPassedSince: () => false, isBefore: (one, other) => one <= other,
   statusesOf: () => [status("Linux", "failure"), status(AT_GITHUB, "success")], testsOf: () => [LINE], repeats: () => [run(1)], howItEnded: one => one.is, ...more,
 });
 /** One that failed again when a check tried it. */
@@ -132,6 +132,8 @@ test("a failure that was more than chance counts too, and one break counts once"
   assert.match(why({ ...next, isEnded: () => true }), HIDES);
   assert.match(why({ ...next, reals: () => [real("b"), nameless] }), HIDES);
   assert.match(why({ ...next, failures: () => [record("b", { by: AT_GITHUB })], reals: () => [nameless] }), HIDES);
+  assert.equal(why({ ...next, reals: () => [real("b"), nameless], hasPassedIn: (one, other) => one.commit === "a" && other.key === KEY }), "", "its log says that this one passed");
+  assert.match(why({ failures: () => [], reals: () => [{ ...nameless, commit: "b" }, nameless], isEnded: () => true, hasPassedIn: () => true }), HIDES, "two without a name say nothing about each other");
   // Whether the one with a name passed in between, wherever it stands.
   const isEnded = (one, other) => one.key === KEY && one.commit === "a" && other.commit === "b";
   assert.match(why({ ...next, isEnded }), HIDES);

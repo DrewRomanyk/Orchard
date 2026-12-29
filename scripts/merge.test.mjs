@@ -816,7 +816,7 @@ test("one break counts once, and it is over once the test passed on the same com
   course(undefined, [[a, true, RED], [a, true, RED]]);
   course(/^trunk is closed, .*It failed 2 times at this commit/m, [[a, true, RED], [a, false, GOOD], [a, true, RED]]);
   // Whoever starts a run again that was red by chance sees the second failure, also if only one of both left its record, or none.
-  const again = now => now.checks = [{ sha: a, output: { text: `\n\n<!-- again ${JSON.stringify([{ file: "journeys/one-tap.rs", name: "it_counts_once", step: "Rust: the tests", is: "held", by: "Linux", said: "---- one-tap it_counts_once stdout ----\nit broke" }])} -->` } }];
+  const AGAIN = `\n\n<!-- again ${JSON.stringify([{ file: "journeys/one-tap.rs", name: "it_counts_once", step: "Rust: the tests", is: "held", by: "Linux", said: "---- one-tap it_counts_once stdout ----\nit broke" }])} -->`, again = now => now.checks = [{ sha: a, output: { text: AGAIN } }];
   course(undefined, [[a, "by chance", RED], [a, false, GOOD, HUB]], again);
   for (const how of [again, now => now.checks = []]) course(/^trunk is closed, .*It failed 2 times at this commit/m, [[a, "by chance", RED], [a, "by chance", RED], [a, false, GOOD, HUB]], how);
   course(undefined, [[a, "by chance", RED], [a, "by chance", [page("quiet")]], [a, false, GOOD, HUB]], again);
@@ -840,6 +840,14 @@ test("one break counts once, and it is over once the test passed on the same com
   for (const last of [RED, ["FAIL  Rust: the tests"]]) course(NAMELESS, [[a, true, ["FAIL  Rust: the tests"]], [b, true, ["FAIL  Format", ...GOOD]], [c, true, last]]);
   course(undefined, [[a, true, ["FAIL  Rust: the tests"]], [b, true, ["FAIL  Format"]], [c, true, ["FAIL  Rust: the tests"]]]);
   course(undefined, [[a, true, ["FAIL  Rust: the tests"]], [b, true, ["FAIL  Format", "passed  Web  x"]], [c, true, RED]]);
+  // Each run without all names is asked, also a later one of the same break, and its log can say that this test passed there.
+  const PART = ["failed  Contracts  x", "1 of 2 named  Contracts"], recordAt = at => now => now.checks = [{ sha: at, output: { text: AGAIN } }];
+  course(NAMELESS, [[a, true, RED], [b, true, [...PART, ...GOOD]], [c, true, PART]]);
+  course(undefined, [[a, true, RED], [b, true, PART], [c, true, PART]]);
+  course(undefined, [[a, true, [...PART, ...GOOD]], [b, false, GOOD], [c, true, RED]]);
+  course(undefined, [[a, true, [...PART, ...GOOD]], [b, false, GOOD], [c, "by chance", RED], [c, false, GOOD, HUB]], recordAt(c));
+  course(NAMELESS, [[a, true, PART], [b, false, GOOD], [c, "by chance", RED], [c, false, GOOD, HUB]], recordAt(c));
+  course(undefined, [[a, "by chance", RED], [a, true, [...PART, ...GOOD]], [a, false, GOOD, HUB]], recordAt(a));
   course(undefined, [[a, true, ["FAIL  Rust: build the tests"]], [b, false, GOOD], [c, true, RED]]);
   course(undefined, [[a, true, [page("quiet")]], [b, false, GOOD], [c, true, [page("quiet")]]]);
   // On the other screen the same test failed by chance.
