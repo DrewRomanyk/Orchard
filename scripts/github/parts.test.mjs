@@ -176,7 +176,7 @@ test("what a test prints cannot make the whole look good", () => {
 
 test("a page that only others need is no reason for a build", () => {
   const { build, behind, alone } = partsOf({ steps: ["Web: build the page", "Repository", "Browser: test:browser"].map(name => ({ name, kind: kindOf(name), seconds: 0 })) });
-  assert.deepEqual([build, behind, alone], [[], [], ["small", "pages"]]);
+  assert.deepEqual([build, behind, alone], [[], [], ["pages", "small"]], "the longest first, because all of trunk does not begin at once");
 });
 
 test("the divided parts of two checks fit into the 20 jobs that GitHub gives at once, and the tests with a real Host are divided only for their repeats", () => {
