@@ -73,7 +73,7 @@ test("Enter after another account began to pay sends nothing until the owner has
  * Presses Enter in the words, or taps or presses a key on the button, in the very moment in which the page first says `says`, faster than anybody can read that. With
  * `words` it writes them first.
  */
-const sendAtOnce = (page: Page, says: string, { words, button: by }: { words?: string; button?: "tap" | "Enter" | " " } = {}) => page.evaluate(({ says, words, by }) => {
+const sendAtOnce = (page: Page, says: string, { words, button: by }: { words?: string; button?: "tap" | "Enter" | " " | "held" } = {}) => page.evaluate(({ says, words, by }) => {
   const look = new MutationObserver(() => {
     const fields = [...document.querySelectorAll<HTMLTextAreaElement>("[data-slot=words] textarea")];
     const field = fields.find((one) => one === document.activeElement) ?? fields[0];
@@ -95,9 +95,13 @@ const sendAtOnce = (page: Page, says: string, { words, button: by }: { words?: s
         } else if (by) {
           // What the browser makes of a key on a button.
           button.focus();
-          button.dispatchEvent(new KeyboardEvent("keydown", { key: by, bubbles: true, cancelable: true }));
-          button.click();
-          button.dispatchEvent(new KeyboardEvent("keyup", { key: by, bubbles: true }));
+          const key = by === "held" ? " " : by;
+          button.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+          // The space bar clicks as it goes up, and by then the button can take a key again.
+          setTimeout(() => {
+            button.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
+            button.click();
+          }, by === "held" ? 700 : 0);
         } else field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
       }, 30);
     }));
@@ -252,7 +256,7 @@ for (const [when, before] of [["while nothing was written yet", ""], ["with word
     await expect.poll(() => orchard.sent().length).toBe(1);
   });
 
-for (const [what, button] of [["a tap", "tap"], ["Enter on the button", "Enter"], ["the space bar on the button", " "]] as const)
+for (const [what, button] of [["a tap", "tap"], ["Enter on the button", "Enter"], ["the space bar on the button", " "], ["the space bar on the button, held for a while,", "held"]] as const)
   test(`${what} right after the Lead got another model sends nothing, and the page does not say that the button moved`, async ({ page, orchard }) => {
     const { mock } = orchard;
     const lead = mock.project("prj-pack").lead!;

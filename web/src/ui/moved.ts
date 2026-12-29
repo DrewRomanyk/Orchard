@@ -191,7 +191,8 @@ export function useMoved(button: RefObject<HTMLElement | null>, who?: string): M
     look.current(); // The tap can come before the next frame.
     return button.current?.dataset.moved !== undefined;
   };
-  const early = (by: "finger" | "key") => (by === "finger" ? moved() : button.current !== null && isNew(button.current));
+  // The focus stays on a button that changed, and most say themselves what they do now. One with `who` does not say whom it reaches.
+  const early = (by: "finger" | "key") => (by === "finger" ? moved() : who !== undefined && button.current !== null && isNew(button.current));
   return {
     press: (el, by, means) => { if (last) Object.assign(last, { button: el, stand: standOf(el), means, early: early(by) }); },
     isMeant: (el, by, means) => {
@@ -209,7 +210,7 @@ export function useMoved(button: RefObject<HTMLElement | null>, who?: string): M
 export interface Meant {
   /** Something went down on it. */
   press: (el: HTMLElement, by: "finger" | "key", means: string | undefined) => void;
-  /** Whether the click that is handled now began on it, and it stood there and did the same then. A key has no place, so there only what it did and said counts, and whether that was new. */
+  /** Whether the click that is handled now began on it, and it stood there and did the same then. A key has no place, so there only what it did and said counts, and with `who` whether that was new. */
   isMeant: (el: HTMLElement, by: "finger" | "key", means: string | undefined) => boolean;
 }
 
