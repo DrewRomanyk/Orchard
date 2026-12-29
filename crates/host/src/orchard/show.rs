@@ -1400,16 +1400,24 @@ pub fn message(message: &store::MessageView, designs: bool) -> Message {
         }
         DESIGN => (
             MessageKind::Design,
-            match designs {
-                true => format!(
+            match (designs, message.outdated) {
+                (true, false) => format!(
                     "The owner accepted another brief. Yes number {text} is the current one. No design is \
                      approved by that."
                 ),
-                false => {
+                (true, true) => format!(
+                    "The owner accepted another brief with yes number {text}, and a newer one since. Only \
+                     the newest counts. No design is approved by that."
+                ),
+                (false, false) => {
                     format!(
                         "The owner approved another version. Approval {text} is the current one."
                     )
                 }
+                (false, true) => format!(
+                    "The owner approved another version with approval {text}, and a newer one since. Only \
+                     the newest counts."
+                ),
             },
         ),
         QUESTION => (MessageKind::Question, text.clone()),
@@ -1449,11 +1457,12 @@ fn for_owner(message: &store::MessageView, designs: bool) -> Message {
         check,
         fate: message.fate.clone().map(fate),
         first: message.first.map(message_id),
-        outdated: message.outdated.then_some(true),
+        // The news of a yes says that itself.
+        outdated: (message.outdated && message.kind != DESIGN).then_some(true),
         has_it: message.has_it.then_some(true),
         ..self::message(
             &store::MessageView {
-                outdated: false,
+                outdated: message.outdated && message.kind == DESIGN,
                 ..message.clone()
             },
             designs,
@@ -3661,6 +3670,18 @@ mod tests {
         assert!(builder.ends_with("Approval 2 is the current one."));
         assert!(designer.starts_with("The owner accepted another brief. Yes number 2"));
         assert!(designer.ends_with("No design is approved by that."));
+        // Of two that nobody took yet, only the newest is the one that counts.
+        let followed = store::MessageView {
+            outdated: true,
+            ..another
+        };
+        for designs in [false, true] {
+            let old = message(&followed, designs).text;
+            assert!(old.contains("and a newer one since. Only the newest counts."));
+            assert!(!old.contains("current"), "{old}");
+            let shown = for_owner(&followed, designs);
+            assert_eq!((shown.text, shown.outdated), (old, None));
+        }
         // The owner reads their own words, so a page can compare them, and beside them that they are old.
         let shown = for_owner(&old(true), false);
         assert_eq!((&*shown.text, shown.outdated), ("Ring twice.", Some(true)));

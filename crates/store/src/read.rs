@@ -669,7 +669,7 @@ pub struct MessageView {
     /// The end of what that run printed, as long as no later run on that commit replaced it.
     pub output: String,
     /// A note from before the current approval, or before earlier work was reopened, that a worker
-    /// already marked as handled.
+    /// already marked as handled. Or the news of a yes that a newer one followed.
     pub outdated: bool,
     pub author: String,
     pub at: String,
@@ -2237,7 +2237,9 @@ const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AND EXISTS (
 /// printed is left out if another command ran under its name since.
 const WAITING: &str = concat!("SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at, ", note_fate!(), ",
     coalesce(o.consequence,'') AS consequence, coalesce(k.output,'') AS output,
-    iif(e.kind='check_changed',e.revision,'') AS ran_on, 0 AS outdated
+    iif(e.kind='check_changed',e.revision,'') AS ran_on,
+    e.kind='design' AND e.value<>(SELECT max(b.number) FROM step_yeses b
+        WHERE b.space=p.space AND b.phase=p.id) AS outdated
     FROM deliveries d JOIN events e ON e.space=d.space AND e.seq=d.seq
     LEFT JOIN answers a ON a.space=d.space AND a.request=e.artifact AND a.kind=e.kind
     LEFT JOIN responses o ON o.space=a.space AND o.id=a.response

@@ -456,7 +456,19 @@ async fn another_brief_ends_what_was_done_for_the_one_before() -> Result<()> {
     assert_eq!(done(work.accepts(tap(), &[]).await?).number, 2);
     let closed = store.request("home", &question[0]).await?.unwrap();
     assert_eq!(closed.state, orchard_core::question::State::Closed);
-    let handed = done(work.goes_on(DESIGN, 2).await?);
+
+    // One more before the agent goes on. It hears of both, and only the newest is the one that counts.
+    let news = async || -> Result<Vec<(String, bool)>> {
+        let waiting = &work.view().await?.phases[DESIGN].waiting;
+        let news = waiting.iter().filter(|one| one.kind == "design");
+        Ok(news.map(|one| (one.text.clone(), one.outdated)).collect())
+    };
+    assert_eq!(news().await?, [("2".into(), false)]);
+    done(store.revise(tap(), &work.task, "One more brief", 3).await?);
+    assert_eq!(news().await?, [("2".into(), false)]);
+    assert_eq!(done(work.accepts(tap(), &[]).await?).number, 3);
+    assert_eq!(news().await?, [("2".into(), true), ("3".into(), false)]);
+    let handed = done(work.goes_on(DESIGN, 3).await?);
     // What it wrote before was for another brief.
     store.lease(&handed.worker, order().policy).await?;
     assert_eq!(work.hands_in(&handed).await?, Finished::NoDesign);

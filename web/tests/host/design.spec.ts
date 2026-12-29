@@ -230,6 +230,9 @@ for (const goesOn of [true, false]) test(`the owner’s own design is saved once
 test("a design whose answer got lost is saved anew for the brief that the owner says it fits", async ({ page, context, orchard }) => {
   const other = await withNewerBrief(page, context, orchard);
   await losesTheAnswer(page);
+  // The second window was about to accept r3 while that design came.
+  await expect(dock(other).getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("the design, which has a newer version");
+  await button(other, "I read what changed").click();
   await acceptsLater(other);
   await expect(part(page, "Brief")).toContainText("r3, accepted by you");
   // The save before can still go out as it did, and that one is no design for r3.
