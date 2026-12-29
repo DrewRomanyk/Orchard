@@ -197,6 +197,7 @@ test("a thread that arrived without an answer is found also if its project has n
   await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
   await orchard.open("threads/h1/task?project=prj-pack");
   await expect(wish(page)).toHaveValue("");
+  await orchard.open("threads/h1");
   await expect(page.getByText(/^Handed to the Lead of Engineering pack at/)).toHaveCount(1);
 });
 
