@@ -986,8 +986,9 @@ impl Orchard {
             .collect()
     }
 
+    /// As on the page, once it is known which commit it starts at.
     pub fn start_phase(&self, task: &str, name: &str) -> Value {
-        let task = self.task(task);
+        let task = self.until(task, name, |phase| phase["baseCommit"].is_string());
         let (path, body) = start(&task, name);
         self.tap(&path, &body)
     }
