@@ -586,7 +586,8 @@ function itemsOf(one) {
   if (!part) return one.items = all;
   const keyOf = item => keyOfPage(item.test);
   Object.assign(one, { whole: all, all: all.map(keyOf) });
-  return one.items = share(all, part, { keyOf, secondsOf: item => secondsOfPage(keyOf(item), weights) });
+  // The repeat budget charges the same for every case. Loading one part with many short cases could leave some unplayed.
+  return one.items = share(all, part, { keyOf, secondsOf: item => one.repeats ? item.seconds : secondsOfPage(keyOf(item), weights) });
 }
 
 const sum = some => some.reduce((all, one) => all + one, 0);
