@@ -3,8 +3,12 @@
 #![cfg(target_os = "linux")]
 
 mod common;
+#[path = "only_gateway/first_program.rs"]
+mod first_program;
 #[path = "only_gateway/proxy.rs"]
 mod proxy;
+#[path = "only_gateway/way_out.rs"]
+mod way_out;
 
 use std::{
     env, fs,
@@ -69,6 +73,8 @@ struct Stage {
     /// What asked for Orchard's tools.
     asked: Arc<Mutex<Vec<String>>>,
     helper: GuardCommand,
+    /// Where Orchard itself listens.
+    host: u16,
 }
 
 /// Where the Host would listen. Whoever gets there anyway got around the tools.
@@ -87,6 +93,7 @@ impl Stage {
             _dir: dir,
             asked: Arc::default(),
             helper: helper(),
+            host: HOST,
         }
     }
 
@@ -114,7 +121,7 @@ impl Stage {
         };
         let asked = Arc::clone(&self.asked);
         let tools = Tools {
-            port: HOST,
+            port: self.host,
             take: Arc::new(move |mut one| {
                 let mut got = [0; 5];
                 one.read_exact(&mut got).unwrap();
@@ -135,6 +142,13 @@ impl Stage {
         let guard = OnlyGateway::guard(command(env!("CARGO_BIN_EXE_orchard-guard")));
         Waiting::start(&guard, &run.guard_record())?.go(&launch, reader)
     }
+}
+
+/// The guard of this run, by force.
+fn kill(run: &Run) {
+    let guard = run.recorded().group.to_string();
+    let killed = Command::new("/bin/kill").args(["-9", &guard]).status();
+    assert!(killed.unwrap().success());
 }
 
 fn ended(events: &Receiver<Event>) -> (Vec<String>, Ended) {
