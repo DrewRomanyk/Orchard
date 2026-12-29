@@ -2,8 +2,8 @@ import { TAKES } from "./takes.ts";
 
 /** Whoever slides further than this, in pixels, changed their mind. */
 const SLIPS = 8;
-/** What opens and closes a section. */
-const HEADING = "summary, [data-slot=collapsible-trigger]";
+/** What opens and closes a part of the page. A button that opens a menu, a list or a dialog says so, and is none. */
+const HEADING = "summary, button[aria-expanded]:not([aria-haspopup])";
 
 /** A click comes right after the press that it is for, in milliseconds. A press can also end without one, such as that of the right button. */
 const COMES = 500;
@@ -33,7 +33,10 @@ export function followSections(): void {
     clearTimeout(ends);
     holds(pressed !== undefined);
   }, true);
-  addEventListener("pointerup", () => { ends = setTimeout(holds, COMES, false); }, true);
+  addEventListener("pointerup", () => {
+    clearTimeout(ends);
+    ends = setTimeout(holds, COMES, false);
+  }, true);
   addEventListener("pointercancel", () => holds(false), true);
   // It was let go outside of the window.
   addEventListener("pointermove", ({ buttons }) => { if (!buttons) holds(false); }, true);
