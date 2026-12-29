@@ -1,56 +1,38 @@
 [
  {
   "file": "crates/store/src/schema.sql",
-  "line": 3367,
-  "old": "AND c.task = p.task AND c.line <> p.line",
-  "new": "AND c.line <> p.line"
- },
- {
-  "file": "crates/store/src/schema.sql",
-  "line": 3385,
-  "old": "AND c.task = p.task AND c.line <> p.line",
-  "new": "AND c.line <> p.line"
- },
- {
-  "file": "crates/store/src/schema.sql",
-  "line": 249,
-  "old": "old.line IS NOT NULL AND new.line IS NOT old.line",
-  "new": "old.line <> new.line"
- },
- {
-  "file": "crates/store/src/schema.sql",
-  "line": 1426,
-  "old": "WHEN new.phase IS NOT old.phase BEGIN",
-  "new": "WHEN 0 BEGIN"
- },
- {
-  "file": "crates/store/src/wishes.rs",
-  "line": 1163,
-  "old": "if kept.rows_affected() == 0 {",
-  "new": "if false && kept.rows_affected() == 0 {"
- },
- {
-  "file": "crates/store/src/results.rs",
-  "line": 573,
-  "old": " AND p.line IS l.line",
+  "line": 1759,
+  "old": "AND e.line IS p.line",
   "new": ""
  },
  {
-  "file": "crates/store/src/results.rs",
-  "line": 591,
-  "old": " AND l.line IS p.line",
+  "file": "crates/store/src/schema.sql",
+  "line": 1779,
+  "old": "AND q.line IS p.line",
   "new": ""
  },
  {
-  "file": "crates/store/src/wishes.rs",
-  "line": 515,
-  "old": "n.line=t.line",
-  "new": "n.task=t.task"
+  "file": "crates/store/src/holds.rs",
+  "line": 383,
+  "old": " AND NOT EXISTS (SELECT 1 FROM foreign_one)",
+  "new": ""
  },
  {
-  "file": "crates/store/src/wishes.rs",
-  "line": 583,
-  "old": "s.line=t.line",
-  "new": "s.task=t.task"
+  "file": "crates/store/src/holds.rs",
+  "line": 385,
+  "old": " AND NOT EXISTS (SELECT 1 FROM foreign_one)",
+  "new": ""
+ },
+ {
+  "file": "crates/store/src/holds.rs",
+  "line": 386,
+  "old": " AND NOT EXISTS (SELECT 1 FROM foreign_one)",
+  "new": ""
+ },
+ {
+  "file": "crates/store/src/drafted.rs",
+  "line": 25,
+  "old": "AND NOT (EXISTS",
+  "new": "AND NOT (0 AND EXISTS"
  }
 ]
