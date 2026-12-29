@@ -475,7 +475,12 @@ mod tests {
     /// The largest value that `schema` in the contract `root` allows, with `sign` bytes for each character.
     fn largest(root: &Value, schema: &Value, sign: usize) -> usize {
         if let Some(reference) = schema.get("$ref") {
-            return largest(root, Checker { root }.resolve(reference), sign);
+            // What stands beside it can be a smaller limit.
+            let mut found = Checker { root }.resolve(reference).clone();
+            for (keyword, rule) in fields(schema).filter(|(keyword, _)| *keyword != "$ref") {
+                found[keyword] = rule.clone();
+            }
+            return largest(root, &found, sign);
         }
         let limit = |keyword: &str| schema[keyword].as_u64().map(|limit| limit as usize);
         match schema["type"].as_str() {

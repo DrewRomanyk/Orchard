@@ -144,6 +144,17 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     });
     add("Optional", [vec![json(&optional())], parts].concat());
     add("OptionalAdvice", vec![json(&optional_advice())]);
+    let begun = Designing {
+        accepted: None,
+        design: None,
+        versions: vec![],
+        ..designing()
+    };
+    add("Designing", vec![json(&designing()), json(&begun)]);
+    add(
+        "DesignVersion",
+        designing().versions.iter().map(json).collect(),
+    );
     let alone = OffStep {
         part_of: None,
         ..off_step()
