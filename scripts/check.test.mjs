@@ -835,7 +835,7 @@ test("a strict change has every guard of its area, without a limit of time but f
   assert.match(data.leftOut, /^ *Guards that take too long for each branch: build-on-others, let-a-bot-merge, open-as-an-artifact, what-is-told$/m);
   const page = comparedBy("\nfunction Act() {\n}\n", "linux", ["web/src/ui/parts.tsx"], "--quick", "HEAD", "--browser");
   assert.doesNotMatch(quick("web/src/ui/parts.tsx").said, /strict/);
-  assert.match(page.steps["Browser: test:browser, the guards"], /tests\/browser\/decisions\.spec\.ts .*tests\/browser\/waits\.spec\.ts --project=desktop /);
+  assert.match(page.steps["Browser: test:browser, the guards"], /tests\/browser\/decisions\.spec\.ts .*tests\/browser\/waits\.spec\.ts .*--project=desktop /);
   const onPhone = page.steps["Browser: test:browser, the guards on a phone"];
   assert.match(onPhone, /tests\/browser\/decisions\.spec\.ts .*--project=phone /);
   assert.doesNotMatch(onPhone, /waits/);

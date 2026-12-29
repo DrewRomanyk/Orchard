@@ -202,6 +202,8 @@ test("the divided parts of two checks fit into the 20 jobs that GitHub gives at 
   const pages = (...names) => count("Browser: test:panel", PAGES, ...names).alone.length;
   assert.deepEqual([pages(), pages("Browser: test:host"), pages(RUST), pages(RUST, "Browser: test:host", "Browser: test:host, 10 times")], [5, 5, 5, 3]);
   assert.deepEqual(count("Browser: test:panel").alone, ["pages"], "nothing in it can be divided");
+  const steps = [{ name: PAGES, kind: "pages", seconds: 99_999 }];
+  assert.deepEqual([false, true].map(othersWait => partsOf({ steps, othersWait }).alone.length), [5, 3], "a check that waits goes before the other two");
 });
 
 test("every test belongs to exactly one share, in whatever order they come", () => {
@@ -336,7 +338,7 @@ test("the only actions are GitHub's own, each by its full commit, and nothing is
 });
 
 /** Runs one command of parts.mjs as a job does, with a played `gh`, and says what that was asked. */
-function asJob(command, { event, told = [], its = plan, here = new URL(".", import.meta.url), programs = {} }) {
+function asJob(command, { event, told = [], its = plan, here = new URL(".", import.meta.url), programs = {}, env = {} }) {
   const folder = mkdtempSync(path(tmpdir(), "parts-")), at = name => path(folder, name), read = name => existsSync(at(name)) ? readFileSync(at(name), "utf8") : "";
   try {
     mkdirSync(at("told"));
@@ -345,7 +347,7 @@ function asJob(command, { event, told = [], its = plan, here = new URL(".", impo
     writeFileSync(at("event.json"), JSON.stringify(event));
     if (command === "join" && its) writeFileSync(at("told/plan.json"), JSON.stringify({ ...its, began: Date.now() }));
     told.forEach((one, number) => writeFileSync(at(`told/${number}.json`), JSON.stringify(one)));
-    const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("parts.mjs", here)), command], { encoding: "utf8", env: { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA,
+    const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("parts.mjs", here)), command], { encoding: "utf8", env: { ...env, PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA,
       RUNNER_TEMP: folder, GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_PATH: at("event.json"), GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1" } });
     return { status, said: stdout + stderr, asked: read("asked").split("\n"), output: read("output"), summary: read("summary") };
   } finally {
@@ -493,6 +495,26 @@ test("a last job that cannot begin or breaks leaves no status behind that says t
   assert.match(last, /if: failure\(\) && steps\.join\.outputs\.said != 'yes' && env\.IS_FORK == 'false'\n/);
   assert.match(last, /-f context="\$CONTEXT" -f state=error /);
   assert(/-f description='(.+)'/.exec(last)[1].length <= 139);
+});
+
+test("a check takes more computers for the pages only if GitHub says that no other one waits, and all parts know that", () => {
+  const copy = mkdtempSync(path(tmpdir(), "planned-")), here = pathToFileURL(`${copy}/scripts/github/`);
+  try {
+    cpSync(new URL("..", import.meta.url), path(copy, "scripts"), { recursive: true });
+    writeFileSync(path(copy, "scripts/check.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync(process.argv.at(-1), ${JSON.stringify(JSON.stringify({ commit: SHA, steps: [{ name: PAGES, kind: "pages", seconds: 99_999 }] }))});`);
+    const parts = (env) => {
+      const its = asJob("plan", { event: pullOf(OWN), here, env, programs: { git: `echo ${OLD}` } });
+      assert.equal(its.status, 0, its.said);
+      return JSON.parse(/^alone=(.+)$/m.exec(its.output)[1]).length;
+    };
+    assert.deepEqual([parts({ OTHERS_WAIT: "no" }), parts({ OTHERS_WAIT: "yes" }), parts({ OTHERS_WAIT: "" }), parts({})], [5, 3, 3, 3]);
+  } finally {
+    rmSync(copy, { recursive: true });
+  }
+  const says = gh => asJob("others", { event: pullOf(OWN), programs: { gh } }).output, one = 'case "$*" in *workflows*) echo 1; echo 2 ;;';
+  assert.deepEqual([says(`${one} esac`), says(`${one} *runs/2/*) echo 9 ;; esac`), says("exit 1")], ["wait=no\n", "wait=yes\n", "wait=yes\n"]);
+  assert.match(stepsOf("plan").find(step => step.includes("parts.mjs others")), /\n {8}id: others\n/);
+  assert.match(stepsOf("plan").find(step => step.includes("parts.mjs plan")), /\n {10}OTHERS_WAIT: \$\{\{ steps\.others\.outputs\.wait \}\}\n/);
 });
 
 test("every part compares with the trunk that the plan saw", () => {
