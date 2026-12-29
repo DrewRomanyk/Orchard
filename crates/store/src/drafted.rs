@@ -15,16 +15,17 @@ use crate::{
 
 /// With this in a query, `a` is an artifact, and this says whether Orchard itself put a later commit
 /// there than the one that was read last, or is at it. Two pull requests can have the same commit, and what
-/// is known to be another one says nothing about one that Orchard sent too.
+/// went onto that of one change says nothing about one that is known to be of others. Addresses do not tell
+/// them apart, because one can be missing or from before the repository got another name.
 macro_rules! overtaken {
     () => {
         "EXISTS (SELECT 1 FROM sendings s JOIN sendings n ON n.space=s.space AND n.rowid>s.rowid
             AND (n.host, n.repository, n.onto)=(s.host, s.repository, coalesce(s.number, s.onto))
             AND n.commit_id<>s.commit_id AND (n.state='sending' OR n.branch_there<>'no')
             WHERE s.space=a.space AND s.commit_id=a.version
-            AND NOT (EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space=a.space AND c.artifact=a.id)
-                AND EXISTS (SELECT 1 FROM artifacts o WHERE o.space=s.space AND o.id=s.artifact
-                    AND o.id<>a.id AND lower(o.link) IS NOT lower(a.link))))"
+            AND (NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space=a.space AND c.artifact=a.id)
+                OR EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space=a.space AND c.artifact=a.id
+                    AND c.line=s.line)))"
     };
 }
 
