@@ -61,7 +61,7 @@ function again(what, more = 2) {
   }
 }
 
-/** What a branch is at GitHub now, which its pull request sometimes learns later. Git also names each branch whose name only ends like that, such as `a/refs/heads/main`. */
+/** What a branch is at GitHub now, which its pull request sometimes learns later. Git also names each branch whose name only ends like that, as `a/<the whole name>` does. */
 const headOf = branch => again(() => remote("ls-remote", "origin", `refs/heads/${branch}`)).split("\n").map(line => line.split("\t")).find(([, name]) => name === `refs/heads/${branch}`)?.[0] ?? "";
 const fetch = (...shas) => again(() => remote("fetch", "--quiet", "origin", `+refs/heads/${TRUNK}:${ORIGINS}`, ...shas));
 /** All that was ever said of a commit, the newest first. GitHub gives a hundred at once, and a no may stand behind them. */
