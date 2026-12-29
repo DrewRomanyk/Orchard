@@ -442,7 +442,11 @@ impl Orchard {
                 .collect(),
             news: self.store.news_for_owner(SPACE).await?,
             actions: self.store.open_actions(SPACE).await?,
-            rollouts: self.store.rollouts(SPACE).await?,
+            rollouts: {
+                let mut all = self.store.rollouts(SPACE).await?;
+                all.extend(self.store.rollouts_left_behind(SPACE).await?);
+                all
+            },
             outside: self.titles_of_artifacts().await?,
             chosen: Vec::new(),
             by_lead: BTreeMap::new(),

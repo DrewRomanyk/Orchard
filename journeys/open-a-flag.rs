@@ -8,11 +8,14 @@ mod shop;
 
 use std::{
     fs,
+    io::Write,
     path::Path,
+    process::{Command, Stdio},
     thread::sleep,
     time::{Duration, Instant},
 };
 
+use places::PLACE;
 use program::*;
 use serde_json::{Value, json};
 use shop::*;
@@ -611,6 +614,155 @@ fn an_open_flag_of_an_archived_project_is_told_and_holds_its_deletion() {
     assert_eq!(waits_for_owner(&host), [""; 0], "that can wait");
     let (status, says) = delete(&archived);
     assert_eq!(status, 200, "{says}");
+    host.stop();
+}
+
+/// Orchard is brought up to date, and the owner goes back with the real command. The older one is this one
+/// with another number.
+fn goes_back(shop: &Shop) {
+    let place = &shop.place;
+    let number = place.rows("SELECT CAST(user_version AS TEXT) FROM pragma_user_version");
+    let older = number[0].parse::<i64>().unwrap() - 1;
+    place.rows(&format!("PRAGMA user_version = {older}"));
+    shop.host().stop();
+    let mut asked = Command::new(own(env!("CARGO_BIN_EXE_orchard")))
+        .args(["go-back", "--data"])
+        .arg(place.data())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let typed = format!("{older}\n");
+    let _ = asked.stdin.take().unwrap().write_all(typed.as_bytes());
+    assert!(asked.wait().unwrap().success());
+}
+
+fn until_told(host: &Orchard, questions: usize) -> Vec<String> {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let told = waits_for_owner(host);
+        if told.len() == questions {
+            return told;
+        }
+        assert!(Instant::now() < end, "it stays so: {told:?}");
+        sleep(Duration::from_millis(50));
+    }
+}
+
+/// Going back ended the yes to each kind as well, so before this nobody can read the flag.
+fn agrees_to_kinds_again(shop: &Shop, host: &Orchard) {
+    let told = until_told(host, 1);
+    assert!(told[0].contains("Nobody can say who has it"), "{told:?}");
+    assert!(told[0].contains("an older Orchard ran in between"));
+    for kind in [FLAG, NUMBER, PLACE] {
+        agree(host, kind);
+    }
+    shop.passes(HOUR, 0.01);
+}
+
+/// Nobody watches it then, and the owner does not have to know that.
+#[test]
+fn a_flag_that_an_older_orchard_left_behind_waits_for_the_owner() {
+    for allows in [true, false] {
+        let shop = Shop::new();
+        let host = shop.host();
+        let task = shop.task(&host);
+        shop.link_all(&host, &task);
+        approve(&host, &task);
+        shop.merged(&task);
+        shop.passes(HOUR, 0.01);
+        until_share(&shop, &host, &task, 10);
+        host.stop();
+        goes_back(&shop);
+
+        let host = shop.host();
+        agrees_to_kinds_again(&shop, &host);
+        until_seen(&host, &task, |one| {
+            text(&one["now"]).contains("10% have it.")
+        });
+        let told = until_told(&host, 1);
+        shop.passes(2 * DAY, 0.01);
+        assert_eq!(until_told(&host, 1), told, "one question, and it stays");
+        assert_eq!(shop.flag(), (true, 10), "nothing moves it before the yes");
+        let left = rollout(&host, &task);
+        assert_eq!(
+            [&left["state"], &left["can"]],
+            [&json!("over"), &json!(["leave"])]
+        );
+        assert_eq!(left["now"], told[0]);
+        assert_eq!(
+            host.refused(&flag_path(&left), &tap_on(&left, "off")).0,
+            409
+        );
+        if allows {
+            let shown = host.task(&task);
+            let yes = json!({ "publication": 1, "revision": 1, "rollouts": read_plans(&shown) });
+            host.tap(&format!("/api/tasks/{task}/rollouts"), &yes);
+            assert_eq!(waits_for_owner(&host), [""; 0]);
+        } else {
+            let left = taps(&host, &left, "leave");
+            assert_eq!(left["rollouts"][0]["state"], "left");
+            assert_eq!(waits_for_owner(&host), [""; 0]);
+        }
+        // It does not come back, also not after the next start.
+        host.stop();
+        let host = shop.host();
+        shop.passes(DAY + HOUR, 0.01);
+        if allows {
+            let end = Instant::now() + Duration::from_secs(60);
+            while shop.flag() != (true, 100) {
+                assert!(Instant::now() < end, "{}", host.task(&task)["rollouts"]);
+                sleep(Duration::from_millis(50));
+            }
+        }
+        assert_eq!(waits_for_owner(&host), [""; 0]);
+        assert_eq!(shop.moves().len(), if allows { 2 } else { 1 });
+        host.stop();
+    }
+}
+
+/// It was off, so nothing is asked, until somebody opens it. Then its task or its project can be put away.
+#[test]
+fn a_flag_left_behind_is_told_once_it_is_open_and_also_after_its_task_was_dropped() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    approve(&host, &task);
+    until_state(&host, &task, "waits");
+    first_look_is_over(&shop);
+    host.stop();
+    goes_back(&shop);
+    let host = shop.host();
+    agrees_to_kinds_again(&shop, &host);
+    assert_eq!(until_told(&host, 0), [""; 0], "nobody has it");
+    opens_by_hand(&shop);
+    shop.passes(HOUR, 0.4);
+    let told = until_told(&host, 1);
+    assert!(told[0].contains("20% have it."), "{told:?}");
+    assert!(!told[0].contains("dropped"), "{told:?}");
+
+    let shown = host.task(&task);
+    host.tap(&format!("/api/tasks/{task}/drop"), &dropping(&shown));
+    let told = until_told(&host, 1);
+    assert!(told[0].contains("Its task was dropped."), "{told:?}");
+    let project = text(&shown["projectId"]).to_owned();
+    let path = format!("/api/projects/{project}/archive");
+    let card = host.get(&path);
+    let seen = json!({ "newest": card["newest"], "openTasks": card["openTasks"],
+        "stops": [], "pullRequests": [], "waitedForBy": [] });
+    let archived = host.tap(&path, &seen)[0].clone();
+    let told = until_told(&host, 1);
+    assert!(told[0].contains("Bring that back first."), "{told:?}");
+    assert!(told[0].contains("Its task was dropped."), "{told:?}");
+    let back = json!({ "pause": archived["pause"] });
+    host.tap(&format!("/api/projects/{project}/bring-back"), &back);
+
+    let left = taps(&host, &rollout(&host, &task), "leave");
+    assert_eq!(left["rollouts"][0]["state"], "left", "{left}");
+    assert_eq!(waits_for_owner(&host), [""; 0]);
+    assert_eq!(shop.flag(), (true, 20));
+    assert_eq!(shop.moves(), [""; 0]);
     host.stop();
 }
 

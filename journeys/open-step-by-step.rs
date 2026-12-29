@@ -354,7 +354,25 @@ impl Menu {
             with: &with,
             shows: &shows,
         };
-        self.desk.store.saw_flag("home", &id, look, Some(way)).await
+        let store = &self.desk.store;
+        store
+            .saw_flag("home", &id, (look, Some(way)), self.now)
+            .await
+    }
+
+    /// An older Orchard ran in between. As `copy.rs` does it.
+    async fn went_back(&self) -> Result<()> {
+        let ends =
+            "UPDATE rollouts SET ended='over', ended_by='Orchard', ended_at=?1 WHERE ended IS NULL";
+        let ends = sqlx::query(ends).bind(self.now);
+        ends.execute(&self.desk.raw).await?;
+        Ok(())
+    }
+
+    /// How many are looked at although their right ended, and whether this one asks.
+    async fn left_behind(&self) -> Result<(usize, bool)> {
+        let all = self.desk.store.rollouts_left_behind("home").await?;
+        Ok((all.len(), self.view().await?.unwatched))
     }
 
     async fn last_right(&self) -> Result<String> {
@@ -1556,7 +1574,8 @@ async fn what_holds_a_flag_holds_it_after_its_task_was_dropped() -> Result<()> {
 /// Going back to an older Orchard ends every right while people have the flag.
 #[tokio::test]
 async fn what_holds_a_flag_holds_it_after_an_older_orchard() -> Result<()> {
-    for holds in ["pause", "off", "lost", "a number"] {
+    let all = ["pause", "off", "lost", "a number"];
+    for (holds, looks) in all.map(|holds| [(holds, false), (holds, true)]).concat() {
         let mut menu = Menu::at_ten().await?;
         menu.now += DAY;
         match holds {
@@ -1573,12 +1592,13 @@ async fn what_holds_a_flag_holds_it_after_an_older_orchard() -> Result<()> {
             // It crossed its limit while nobody read it, and nobody knows since when.
             _ => menu.worst = 0.5,
         }
-        // As `copy.rs` does it.
-        let ends =
-            "UPDATE rollouts SET ended='over', ended_by='Orchard', ended_at=1 WHERE ended IS NULL";
-        sqlx::query(ends).execute(&menu.desk.raw).await?;
+        menu.went_back().await?;
         let read_to = menu.view().await?.at.read_to;
         menu.now += HOUR;
+        if looks {
+            assert!(menu.sees_who_has().await?);
+            assert_eq!(menu.left_behind().await?, (1, true), "{holds}");
+        }
         menu.approves_other_steps().await?;
         // Somebody had it all the while, so the numbers since then count.
         assert_eq!(menu.view().await?.at.read_to, read_to, "{holds}");
@@ -1591,6 +1611,103 @@ async fn what_holds_a_flag_holds_it_after_an_older_orchard() -> Result<()> {
         assert_eq!(menu.later(DAY).await?, says, "{holds}");
         assert_eq!(menu.wrote, wrote, "{holds}");
     }
+    Ok(())
+}
+
+/// Nobody watches it then, so the owner hears of it as long as somebody can have it.
+#[tokio::test]
+async fn a_flag_that_an_older_orchard_left_behind_asks_until_the_owner_answers() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.went_back().await?;
+    assert_eq!(menu.left_behind().await?, (1, false), "nobody looked since");
+    menu.now += HOUR;
+    assert!(menu.sees_who_has().await?, "the first look is news");
+    assert_eq!(menu.left_behind().await?, (1, true));
+    menu.now += HOUR;
+    assert!(!menu.sees_who_has().await?, "it is as it was");
+    menu.by_hand(0.0);
+    assert!(menu.sees_who_has().await?);
+    assert_eq!(menu.left_behind().await?, (1, false), "it is off");
+    menu.outside.share = None;
+    assert!(menu.sees_who_has().await?);
+    assert_eq!(menu.left_behind().await?, (1, true), "it can be open");
+    let old = menu.view().await?.shown;
+    menu.by_hand(20.0);
+    assert!(menu.sees_who_has().await?);
+
+    // Only the yes with its sentence lets anything move it again.
+    let shown = menu.view().await?.shown;
+    for wants in [
+        RolloutTap::Pause,
+        RolloutTap::Off,
+        RolloutTap::GoOn(&shown),
+        RolloutTap::Yes {
+            asks: "again 10%",
+            shown: &shown,
+        },
+        RolloutTap::Leave(&old),
+    ] {
+        let tapped = menu.taps(wants).await?;
+        assert_eq!(tapped, Tapped::Refused(Refusal::Outdated), "{wants:?}");
+    }
+    assert_eq!(menu.left_behind().await?, (1, true));
+    done(menu.leaves().await?);
+    let ended = menu.view().await?.ended.unwrap();
+    assert_eq!((ended.0, ended.2), (RolloutEnd::Left, menu.now));
+    assert_eq!(menu.left_behind().await?, (0, false));
+    menu.now += HOUR;
+    menu.sees_who_has().await?;
+    assert_eq!(menu.left_behind().await?, (0, false));
+    assert_eq!(menu.wrote, [10.0], "nothing moved it");
+
+    // One that the owner dropped knowingly is no such flag, and a new yes is an answer too.
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.tick().await?;
+    menu.is_dropped_for_a_while().await?;
+    menu.by_hand(10.0);
+    menu.now += HOUR;
+    menu.sees_who_has().await?;
+    assert_eq!(menu.left_behind().await?, (0, false));
+    let mut menu = Menu::at_ten().await?;
+    menu.went_back().await?;
+    menu.now += HOUR;
+    menu.sees_who_has().await?;
+    menu.approves_other_steps().await?;
+    assert_eq!(menu.left_behind().await?, (0, false));
+    assert_eq!(menu.tick().await?, watching(0, DAY));
+    Ok(())
+}
+
+/// Nobody had it when the right ended, and somebody else opened it since. What was measured before the next
+/// yes says nothing about whoever has it now, also after Orchard saw them.
+#[tokio::test]
+async fn a_look_at_a_flag_left_behind_makes_no_old_number_count() -> Result<()> {
+    for looks in 0..3 {
+        let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+        done(menu.approve(1, 1, 0, true).await?);
+        menu.tick().await?;
+        menu.went_back().await?;
+        menu.now += HOUR;
+        menu.by_hand(20.0);
+        for _ in 0..looks {
+            menu.now += HOUR;
+            menu.sees_who_has().await?;
+        }
+        menu.approves_other_steps().await?;
+        assert_eq!(menu.view().await?.at.read_to, menu.now, "{looks}");
+    }
+    Ok(())
+}
+
+/// The clock was set back, so the end of the right is in the future.
+#[tokio::test]
+async fn a_flag_left_behind_is_told_whatever_the_clock_says() -> Result<()> {
+    let mut menu = Menu::at_ten().await?;
+    menu.went_back().await?;
+    menu.now -= DAY;
+    assert!(menu.sees_who_has().await?);
+    assert_eq!(menu.left_behind().await?, (1, true));
     Ok(())
 }
 

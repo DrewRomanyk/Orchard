@@ -482,7 +482,7 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
             Why::Hold(Hold::TaskIsOver) => "Its task is over.".into(),
             Why::Hold(Hold::KindChanged) => {
                 "Its kind does something else for this flag than you agreed to, or cannot be used any \
-                 more. Agree to the kind or approve the brief again, or move the flag yourself."
+                 more. Agree to the kind, approve another version of the brief, or move the flag yourself."
                     .into()
             }
             Why::Hold(Hold::LinkEnded) => {
@@ -626,6 +626,9 @@ fn state(one: &RolloutView) -> RolloutState {
 }
 
 fn can(one: &RolloutView) -> Vec<RolloutDoes> {
+    if one.unwatched {
+        return vec![RolloutDoes::Leave];
+    }
     if one.ended.is_some() {
         return vec![];
     }
@@ -704,6 +707,7 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
     let state = state(one);
     let now = match (&said, state) {
         (Some((said, _)), _) => now_says(one, &numbers, said),
+        _ if one.unwatched => nobody_watches(one),
         (None, RolloutState::Done) => "All of its steps are over.".into(),
         (None, RolloutState::Left) => "You move this flag yourself now.".into(),
         (None, RolloutState::Replaced) => "You approved another brief.".into(),
@@ -759,8 +763,38 @@ pub(super) fn shown(one: &RolloutView, titles: &BTreeMap<String, String>) -> Rol
     }
 }
 
+/// For a flag that somebody can have although an older Orchard ended its right.
+fn nobody_watches(one: &RolloutView) -> String {
+    let who = one.seen.map_or_else(
+        || {
+            "Nobody can say who has it now, so somebody can. If its kind waits for your yes, agree to that \
+             first, and Orchard looks again."
+                .into()
+        },
+        |share| format!("{} have it.", percent(share)),
+    );
+    format!(
+        "Orchard does not watch the flag {} any more, because an older Orchard ran in between. {who} \
+         Until you say how it goes on, nobody looks at its numbers or turns it off.",
+        quoted(&one.flag_title)
+    )
+}
+
+/// The same for one of a task that was dropped, about which nothing else is told.
+pub(super) fn asks_although_dropped(one: &RolloutView) -> Option<String> {
+    one.unwatched.then(|| {
+        format!(
+            "{} Its task was dropped. Take that up again if Orchard shall move the flag, or move it yourself.",
+            nobody_watches(one)
+        )
+    })
+}
+
 /// What the owner reads in the Inbox, if this needs them.
 pub(super) fn asks_owner(one: &RolloutView, titles: &BTreeMap<String, String>) -> Option<String> {
+    if one.ended.is_some() {
+        return one.unwatched.then(|| nobody_watches(one));
+    }
     let (said, since) = one.stands.as_ref()?;
     let numbers = one.numbers.iter();
     let numbers: Vec<_> = numbers
@@ -785,8 +819,12 @@ pub(super) fn asks_although_put_away(
     one: &RolloutView,
     titles: &BTreeMap<String, String>,
     (task, project): (&str, &str),
+    is_dropped: bool,
 ) -> Option<String> {
-    let detail = asks_owner(one, titles).filter(|_| one.may_be_open)?;
+    let detail = match is_dropped {
+        true => asks_although_dropped(one),
+        false => asks_owner(one, titles).filter(|_| one.may_be_open),
+    }?;
     let (task, project) = (quoted(task), quoted(project));
     Some(format!(
         "Its task {task} is in the archived project {project}. Bring that back first. {detail}"
@@ -813,10 +851,26 @@ impl Orchard {
     /// Looks at each flag that is due, side by side, so that a slow source of one holds up no other.
     pub(super) async fn move_flags(&self) -> Reply<()> {
         let all = self.store.rollouts(SPACE).await?;
-        if all.is_empty() {
+        let behind = self.store.rollouts_left_behind(SPACE).await?;
+        if all.is_empty() && behind.is_empty() {
             return Ok(());
         }
         let (kinds, now) = (self.all_kinds().await?, self.clock());
+        for one in behind {
+            let every = match one.unwatched {
+                true => EVERY,
+                false => self.every_of(&kinds, &one.flag).await?.max(EVERY),
+            };
+            let ended = one.ended.as_ref().map_or(0, |(.., at)| *at);
+            // The first time at once, because the look before that was made before the older Orchard ran.
+            let is_due = one.at.asked_at <= ended || one.at.asked_at + every <= now;
+            if (is_due || one.at.asked_at > now) && lock(&self.moving).insert(one.id.clone()) {
+                self.spawn(|orchard| async move {
+                    orchard.look_at_left_behind(&one).await;
+                    lock(&orchard.moving).remove(&one.id);
+                });
+            }
+        }
         for one in all {
             let every = match one.may_be_open || one.at.off {
                 true => EVERY,
@@ -833,6 +887,16 @@ impl Orchard {
             }
         }
         Ok(())
+    }
+
+    /// Only looks. Without a right Orchard moves nothing.
+    async fn look_at_left_behind(&self, one: &RolloutView) {
+        let looked = async { self.see_who_has(&self.all_kinds().await?, one).await };
+        match looked.await {
+            Ok(true) => self.changed(),
+            Ok(false) => {}
+            Err(refusal) => eprintln!("Nobody could say who has a flag: {}", refusal.message),
+        }
     }
 
     async fn every_of(&self, all: &AllKinds, artifact: &str) -> Reply<i64> {
@@ -895,7 +959,8 @@ impl Orchard {
         let known = all.named(&there.kind);
         let way = known.and_then(|known| way(known, &there, &one.schedule).ok());
         let way = way.as_ref().map(Way::for_store);
-        Ok(self.store.saw_flag(SPACE, &one.id, look, way).await?)
+        let now = self.clock();
+        Ok((self.store.saw_flag(SPACE, &one.id, (look, way), now)).await?)
     }
 
     /// Which look it was. `None` if nobody could look.
@@ -1280,6 +1345,7 @@ mod tests {
             },
             seen: Some(share),
             may_be_open: share > 0.0,
+            unwatched: false,
             paused: false,
             shown: String::new(),
             stands: Some((said, 0)),
@@ -1321,6 +1387,30 @@ mod tests {
             one.may_be_open = true;
             assert!(asks(&one).is_some());
         }
+    }
+
+    /// Its right ended while people had it. The last thing it said is from before that.
+    #[test]
+    fn a_flag_that_an_older_orchard_left_behind_reaches_the_owner() {
+        let mut one = at(10.0, Next::Asks(Ask::NextStep(50.0)));
+        one.ended = Some((RolloutEnd::Over, Some("Orchard".into()), 1));
+        assert_eq!(asks(&one), None, "nobody looked yet, or it is off");
+        assert_eq!((can(&one), asks_although_dropped(&one)), (vec![], None));
+        one.unwatched = true;
+        let says = asks(&one).unwrap();
+        assert!(says.contains("does not watch the flag “menu” any more"));
+        assert!(says.contains("10% have it."), "{says}");
+        assert_eq!(
+            (page(&one).now, can(&one)),
+            (says, vec![RolloutDoes::Leave])
+        );
+        assert_eq!(page(&one).asks, None, "no yes to an old question");
+        assert!(asks_although_dropped(&one).unwrap().contains("dropped"));
+        let told = asks_although_put_away(&one, &BTreeMap::new(), ("A", "B"), true).unwrap();
+        assert!(told.contains("Bring that back first."), "{told}");
+        assert!(told.contains("Its task was dropped."), "{told}");
+        one.seen = None;
+        assert!(asks(&one).unwrap().contains("Nobody can say who has it"));
     }
 
     #[test]

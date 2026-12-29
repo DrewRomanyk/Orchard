@@ -129,6 +129,8 @@ pub struct RolloutView {
     pub seen: Option<f64>,
     /// Whether somebody can have it, whoever opened it. As long as that is so, its right does not end.
     pub may_be_open: bool,
+    /// An older Orchard ended its right, somebody can have it, and the owner did not say how it goes on.
+    pub unwatched: bool,
     pub paused: bool,
     /// See [`on_screen`].
     pub shown: String,
@@ -509,8 +511,10 @@ async fn flags_before(
         });
         let is_paused = row.try_get::<Option<i64>, _>("paused")?.is_some();
         let mut at = at_of(&row)?;
+        // Looks after the end change what was seen, and the first one keeps this in `read_to`.
         let nobody_had_it = at.share <= 0.0
             && last.is_none()
+            && !row.try_get::<bool, _>("looked_since")?
             && row.try_get::<Option<f64>, _>("seen")? == Some(0.0);
         if ended.is_some() && nobody_had_it {
             // Then what was measured since says nothing about whoever has it now.
@@ -790,6 +794,23 @@ macro_rules! can_be_open {
 }
 const CAN_BE_OPEN: &str = can_be_open!();
 
+/// Whether the right of `r` ended only because an older Orchard ran in between, and nobody gave or answered
+/// anything about its flag since. `copy.rs` ends it like that.
+macro_rules! left_behind {
+    () => {
+        "(r.ended='over' AND r.ended_by='Orchard' AND NOT EXISTS (SELECT 1 FROM rollouts n
+            WHERE n.space=r.space AND n.artifact=r.artifact AND n.rowid>r.rowid))"
+    };
+}
+const LEFT_BEHIND: &str = left_behind!();
+
+/// Whether Orchard looked at such a flag since. What it saw before says nothing about who has it now.
+macro_rules! looked_since {
+    () => {
+        "(coalesce(r.ended_by,'')='Orchard' AND r.asked_at>r.ended_at)"
+    };
+}
+
 /// The title of a flag there that somebody gets while Orchard watches it. Whoever ends a task asks this
 /// first, because after that nobody would watch.
 pub(crate) async fn watched(
@@ -994,7 +1015,13 @@ async fn last_move(
 const COLUMNS: &str = concat!(
     "SELECT r.*, t.project, a.title, ",
     can_be_open!(),
-    " AS may_be_open,
+    " AS may_be_open, ",
+    looked_since!(),
+    " AS looked_since, (",
+    left_behind!(),
+    " AND ",
+    looked_since!(),
+    " AND coalesce(r.seen,100)>0) AS unwatched,
         (SELECT max(m.number) FROM rollout_moves m WHERE m.space=r.space AND m.rollout=r.id) AS moved
     FROM rollouts r
     JOIN tasks t ON t.space=r.space AND t.id=r.task
@@ -1065,6 +1092,7 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
         at: at_of(row)?,
         seen: row.try_get("seen")?,
         may_be_open: row.try_get("may_be_open")?,
+        unwatched: row.try_get("unwatched")?,
         paused: row.try_get::<Option<i64>, _>("paused")?.is_some(),
         shown: on_screen(row)?,
         stands: stands.transpose()?,
@@ -1193,7 +1221,14 @@ impl Store {
             .await
     }
 
-    /// The same, and only those of there.
+    /// Those whose right only an older Orchard ended, also if nobody has the flag. They are looked at, or
+    /// nobody would hear that somebody has it.
+    pub async fn rollouts_left_behind(&self, space: &str) -> Result<Vec<RolloutView>> {
+        self.rollouts_where(space, &format!("{LEFT_BEHIND} AND ?2 IS NULL"), None)
+            .await
+    }
+
+    /// The same as [`Self::rollouts`], and only those of there.
     pub async fn rollouts_there(
         &self,
         space: &str,
@@ -1204,14 +1239,15 @@ impl Store {
             .await
     }
 
-    /// Who has the flag by a look that moves nothing, for a tap that would end its right. Says whether
-    /// that is another share than before. `look` is `None` if nobody could look.
+    /// Who has the flag by a look that moves nothing, for a tap that would end its right, or for one
+    /// [left behind](Self::rollouts_left_behind). Says whether that is news. `look` is `None` if nobody
+    /// could look.
     pub async fn saw_flag(
         &self,
         space: &str,
         rollout: &str,
-        look: Option<i64>,
-        way: Option<Way<'_>>,
+        (look, way): (Option<i64>, Option<Way<'_>>),
+        now: i64,
     ) -> Result<bool> {
         let mut tx = self.write().await?;
         let Some(row) = row(&mut tx, space, rollout).await? else {
@@ -1221,23 +1257,44 @@ impl Store {
         let Some(there) = there(&mut tx, space, flag, (look, way)).await? else {
             return Ok(false);
         };
-        let saw = sqlx::query(
-            "UPDATE rollouts SET seen=?3 WHERE space=?1 AND id=?2 AND ended IS NULL AND seen IS NOT ?3",
-        )
+        let is_news = row.try_get::<Option<f64>, _>("seen")? != there.share;
+        if row.try_get::<Option<&str>, _>("ended")?.is_none() {
+            sqlx::query("UPDATE rollouts SET seen=?3 WHERE space=?1 AND id=?2")
+                .bind(space)
+                .bind(rollout)
+                .bind(there.share)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            return Ok(is_news);
+        }
+        let is_first = !row.try_get::<bool, _>("looked_since")?;
+        let before = flags_before(&mut tx, space, row.try_get("task")?).await?;
+        let before = before.iter().find(|one| one.rollout == rollout);
+        let read_to = before.and_then(|before| before.at).map(|at| at.read_to);
+        // An end in the future is from before the clock was set back.
+        let saw = sqlx::query(&format!(
+            "UPDATE rollouts AS r SET seen=?3, asked_at=?4, ended_at=min(ended_at,?4-1),
+            read_to=coalesce(?5,read_to) WHERE space=?1 AND id=?2 AND {LEFT_BEHIND}"
+        ))
         .bind(space)
         .bind(rollout)
         .bind(there.share)
+        .bind(now)
+        .bind(read_to)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(saw.rows_affected() > 0)
+        Ok(saw.rows_affected() > 0 && (is_news || is_first))
     }
 
-    /// Those of the newest approval that has one, also if they ended.
+    /// Those of the newest approval that has one, also if they ended, and earlier ones that were left behind.
     pub async fn rollouts_of(&self, space: &str, task: &str) -> Result<Vec<RolloutView>> {
-        let which = "r.task=?2 AND r.publication=(SELECT max(publication) FROM rollouts
-            WHERE space=?1 AND task=?2)";
-        self.rollouts_where(space, which, Some(task)).await
+        let which = format!(
+            "r.task=?2 AND (r.publication=(SELECT max(publication) FROM rollouts
+            WHERE space=?1 AND task=?2) OR {LEFT_BEHIND})"
+        );
+        self.rollouts_where(space, &which, Some(task)).await
     }
 
     async fn rollouts_where(
@@ -1468,7 +1525,9 @@ impl Store {
         let Some(row) = row(&mut tx, space, id).await? else {
             return Ok(Refusal::Missing.into());
         };
-        if row.try_get::<Option<&str>, _>("ended")?.is_some() {
+        // The owner can say that they move a flag that was left behind. That is no right for anybody.
+        let answers = matches!(wants, RolloutTap::Leave(_)) && row.try_get("unwatched")?;
+        if !answers && row.try_get::<Option<&str>, _>("ended")?.is_some() {
             return Ok(Refusal::Outdated.into());
         }
         if let RolloutTap::GoOn(shown) | RolloutTap::Yes { shown, .. } | RolloutTap::Leave(shown) =

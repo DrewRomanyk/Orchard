@@ -14,7 +14,8 @@ words! {
     /// - `off`: Orchard turns it off, or tries that again.
     /// - `replaced`: another design was approved.
     /// - `left`: the owner moves the flag now.
-    /// - `over`: its task was dropped, or an older Orchard came back.
+    /// - `over`: its task was dropped, or an older Orchard came back. If `can` has `leave` then, somebody can
+    ///   have the flag, nobody watches it, and the owner did not say how it goes on.
     enum RolloutState { Waits, Opens, Stands, Asks, Off, Done, Replaced, Left, Over, }
     enum StepIs { Over, Now, Next, }
     /// `between` is not good, and not as bad as its limit.
