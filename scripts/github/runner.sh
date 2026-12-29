@@ -18,7 +18,7 @@
 #
 # To stop it for now: systemctl --user disable --now orchard-checks. To go on: systemctl --user enable --now orchard-checks
 set -euo pipefail
-repository=DrewRomanyk/Orchard
+repository=Zulbi-Labs/Orchard
 label=orchard-quick
 whole=orchard-whole
 # From the release at https://github.com/actions/runner/releases, which names the sum. Later the runner renews itself,
