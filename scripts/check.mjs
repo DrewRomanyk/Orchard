@@ -29,10 +29,10 @@ import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ALWAYS, CHANGED, costsOfRust, fitting, GUARD, keepTimes, keyOfPage, listPages, NEAREST, secondsLeft, shortestFirst, testList, testsInReport, timesOfPages, timesOfRust, UNTIMED } from "./budget.mjs";
-import { isDivided, kindOf, readPart, secondsOfRust, share, WEIGHTS } from "./divide.mjs";
+import { isDivided, kindOf, readPart, secondsOfRust, secondsOfStep, share, WEIGHTS } from "./divide.mjs";
 import { heldBy, judge as judgeFailures, keyOf, LIMITS, MOST_TRIED, touches, TRIES, verdict } from "./chance.mjs";
 import { brief, firstWrong } from "./first-wrong.mjs";
-import { buildOf, hasTest, markedPrograms, needsAMac, taggedRuns, unmarked } from "./on-a-mac.mjs";
+import { ALSO_ON_A_MAC, buildOf, hasTest, markedPrograms, needsAMac, taggedRuns, unmarked } from "./on-a-mac.mjs";
 import { split } from "./lane.mjs";
 import { nearest, touched } from "./nearest.mjs";
 import { EVERY_TIME, GUARDS_OF_PAGE, guardsOf, SLOW, testsOfHost } from "./quick.mjs";
@@ -87,6 +87,8 @@ const needOf = (files, needsAMac) => whatToCheck(files, uses, file => testsWith(
 const need = needOf(files, file => needsAMac(cwd, packages, file, [now(file), before(file)]));
 /** Whether this run has the Mac's part, by itself or beside what the changes need. */
 const withMac = flags.mac || isMac && flags.changed && need.mac.length > 0;
+/** Whether the change itself asks for the tests of merge.mjs, and not only the Mac's part. */
+const isJoinTouched = need.join;
 if (withMac) Object.assign(need, MACS_PART);
 const macWants = isBranch && need.mac.length > 0 && `Because of ${need.mac.slice(0, 5).join(", ")}${need.mac.length > 5 ? ` and ${need.mac.length - 5} more` : ""}`;
 /** The areas of strict.mjs that this quick check runs all of: by the files, and by what somebody said. */
@@ -183,7 +185,7 @@ const isBrief = true;
 step("Repository", [process.execPath, "scripts/check-repo.mjs"], { isBrief });
 step("Format", ["cargo", "fmt", "--all", "--", "--check"], { isBrief });
 if (flags.quick && !files.some(file => file.startsWith("scripts/"))) leftOut.push("The tests of the scripts that choose what runs");
-else step("Script: choice", [process.execPath, "--test", "scripts/budget.test.mjs", "scripts/first-wrong.test.mjs", "scripts/nearest.test.mjs", "scripts/on-a-mac.test.mjs", "scripts/repeat.test.mjs", "scripts/quick.test.mjs", "scripts/strict.test.mjs", "scripts/chance.test.mjs", "scripts/check.test.mjs"]);
+else step("Script: choice", [process.execPath, "--test", "scripts/budget.test.mjs", "scripts/first-wrong.test.mjs", "scripts/nearest.test.mjs", "scripts/on-a-mac.test.mjs", "scripts/repeat.test.mjs", "scripts/quick.test.mjs", "scripts/strict.test.mjs", "scripts/chance.test.mjs", ...(flags.mac ? [] : ["scripts/check.test.mjs"])]);
 
 // With half as many again it took 226 s and not 243 s on 16 cores, but some tests then came too late.
 const most = process.env.RUST_TEST_THREADS ? 3 * process.env.RUST_TEST_THREADS : isSplit ? countOf(othersOn) : long ? availableParallelism() : 9;
@@ -312,9 +314,17 @@ if (need.callers) step("Script: callers", [process.execPath, "--test", "scripts/
 else leftOut.push("The tests of scripts/callers.mjs");
 if (need.tidy) step("Script: tidy", [process.execPath, "--test", "scripts/tidy.test.mjs"]);
 else leftOut.push("The tests of scripts/tidy.mjs");
-if (need.join) step("Script: merge", [process.execPath, "--test", "scripts/merge.test.mjs", "scripts/lane.test.mjs", "scripts/github/parts.test.mjs", ...(isMac ? [] : ["scripts/github/checks.test.mjs"])]);
+if (need.join) step("Script: merge", [process.execPath, "--test", ...(withMac && !isJoinTouched ? [] : ["scripts/merge.test.mjs"]), "scripts/lane.test.mjs", "scripts/github/parts.test.mjs", ...(isMac ? [] : ["scripts/github/checks.test.mjs"])]);
 else leftOut.push("The tests of scripts/merge.mjs, lane.mjs and github");
 if (need.join && isMac) leftOut.push("The tests of scripts/github, which Linux runs");
+if (withMac) {
+  // These two start hundreds of programs, and took longer on a Mac than all marked tests of Rust.
+  const some = [...(flags.mac ? ["scripts/check.test.mjs"] : []), ...(isJoinTouched ? [] : ["scripts/merge.test.mjs"])];
+  if (some.length > 0) {
+    step("Script: what a Mac does otherwise", [process.execPath, "--test", `--test-name-pattern=${ALSO_ON_A_MAC.source}`, ...some]);
+    leftOut.push(`The tests of ${some.map(file => file.replace(".test", "")).join(" and ")} without the words "also on a Mac", which Linux runs`);
+  }
+}
 
 if (!flags.quick && need.page && !["orchard-host", "orchard-packs"].every(name => need.rust.includes(name))) {
   step("Rust: what reads the page", ["cargo", "test", "--locked", "--all-features", ...READS_THE_PAGE]);
@@ -1015,7 +1025,7 @@ if (flags.plan) {
   const secondsOf = one => one.budget?.wants ? sum(one.budget.wants.map(({ what }) => {
     const program = allPrograms.find(({ source }) => source === what.split(" ")[0])?.target;
     return what.includes(" ") ? what.endsWith("*") ? 30 : secondsOfRust(`${program} ${what.split(" ")[1]}`) : WEIGHTS.programs[program] ?? 30;
-  })) * (one.repeats ?? 1) : kindOf(one.name) !== "rust" ? WEIGHTS.steps[one.name] ?? 0 : sum(one.parts.map(({ program }) => WEIGHTS.programs[program?.target] ?? 0));
+  })) * (one.repeats ?? 1) : kindOf(one.name) !== "rust" ? secondsOfStep(one.name) : sum(one.parts.map(({ program }) => WEIGHTS.programs[program?.target] ?? 0));
   writeFileSync(flags.plan, JSON.stringify({ commit: head, since, guarded, testless, steps: everyStep.map(name => ({ name, kind: kindOf(name), seconds: secondsOf(steps.find(one => one.name === name)) })) }));
 } else if (flags.list) {
   for (const { name, command } of steps) console.log(`would run  ${name}: ${command.join(" ")}`);

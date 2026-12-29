@@ -69,18 +69,9 @@ pub fn halves(parent: &Path) -> Vec<Half> {
     let entries = fs::read_dir(parent).into_iter().flatten().flatten();
     let halves = entries.filter_map(|entry| {
         let name = entry.file_name();
-        let name = name.to_str()?.strip_prefix('.')?;
-        let (rest, end) = name.rsplit_once('.')?;
-        let removed = match end {
-            "old" => true,
-            "new" => false,
-            _ => return None,
-        };
-        let (of, number) = rest.rsplit_once('.')?;
-        let (maker, count) = number.split_once('-')?;
-        let is_number =
-            |text: &str| !text.is_empty() && text.bytes().all(|one| one.is_ascii_digit());
-        (!of.is_empty() && is_number(maker) && is_number(count)).then(|| Half {
+        let (of, removed) = half_of(name.to_str()?)?;
+        Some(Half {
+            of: of.into(),
             place: entry.path(),
             removed,
         })
@@ -88,7 +79,23 @@ pub fn halves(parent: &Path) -> Vec<Half> {
     halves.collect()
 }
 
+/// What a folder with this name is a half of, and whether that was moved away.
+pub(super) fn half_of(name: &str) -> Option<(&str, bool)> {
+    let (rest, end) = name.strip_prefix('.')?.rsplit_once('.')?;
+    let removed = match end {
+        "old" => true,
+        "new" => false,
+        _ => return None,
+    };
+    let (of, number) = rest.rsplit_once('.')?;
+    let (maker, count) = number.split_once('-')?;
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|one| one.is_ascii_digit());
+    (!of.is_empty() && is_number(maker) && is_number(count)).then_some((of, removed))
+}
+
 pub struct Half {
+    /// The name of what this is a half of.
+    pub of: String,
     pub place: PathBuf,
     /// It was moved away to be removed, so nobody uses it, whoever did that. The others may still be
     /// in the making.
@@ -244,6 +251,13 @@ mod tests {
         );
         symlink(dir.path().join("work"), dir.path().join("linked")).unwrap();
         assert!(halves(&dir.path().join("linked")).is_empty());
+
+        // Neither does the last removal of a folder take anything else that begins like one.
+        super::super::remove_what_moved(&at("p1-1")).unwrap();
+        assert!(!at(".p1-1.12-0.old").exists());
+        for stays in ["p1-1", ".p1-1.old", ".p1-1.x-3.old", ".p1-2.12-3.new"] {
+            assert!(at(stays).exists(), "{stays}");
+        }
     }
 
     #[test]

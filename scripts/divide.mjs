@@ -51,3 +51,5 @@ export const WEIGHTS = JSON.parse(readFileSync(new URL("weights.json", import.me
 /** What a test of Rust takes that is not among the long ones. */
 export const SHORT = 2;
 export const secondsOfRust = name => WEIGHTS.tests[name] ?? SHORT;
+/** What a step that is not Rust takes. The repeats of new tests are weighed like the tests themselves, because nobody knows more of them. */
+export const secondsOfStep = name => WEIGHTS.steps[name.replace(/, \d+ times$/, "")] ?? 0;
