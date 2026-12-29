@@ -54,7 +54,7 @@ const TABLE = [
   [/^journeys\//, { killed: true, contracts: true, rust: ["orchard-store", "orchard-host"] }],
 
   [/^scripts\/(check-contracts\.py(\.lock)?|bundle_\w+\.py)$/, { contracts: true }],
-  [/^scripts\/try(\.test)?\.mjs$/, { join: true }],
+  [/^scripts\/((try|failed-once)(\.test)?|repeat-at-rest)\.mjs$/, { join: true }],
   // The runners' own tests use these too.
   [/^scripts\/runner_\w+\.py$/, { contracts: true, runners: true }],
   [/^scripts\/tidy(\.test)?\.mjs$/, { tidy: true }],

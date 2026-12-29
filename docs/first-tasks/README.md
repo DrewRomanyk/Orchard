@@ -152,7 +152,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 |---|---|
 | strict, by its files or because somebody said so | `Strict review at …` in the first line and `Strict: data, rights, start` in the second, with those that it alters. Its quick check runs every test that guards these, without a limit of time. Of the scripts that decide what merges their own tests run anyway. |
 | strict for `start` | The Mac's part |
-| a repair, after `main` was red for more than an hour | `--repairs "<how>"`, and the commit where the fault began. Nothing else merges then. |
+| a repair, after `main` was red for more than an hour, or [a guarding test](#a-guarding-test-that-failed) closed it | `--repairs "<how>"`, and the commit where the fault began. Nothing else merges then. |
 
 - [`strict.mjs`](../../scripts/strict.mjs) says which files make a change strict. Who sees that one is and the files do not say so puts the line `Strict: rights` into the text of the pull request, then takes the label `check` off and puts it on again.
 - A pull request that has all of another open one of this repository in it waits for that one.
@@ -192,10 +192,28 @@ A whole check runs each test that failed again, in at least five copies at once,
 
 - **Each test has one issue for good,** with the label `chance`. A later failure is added there, and a closed one opens again. The last line of its text is for the scripts.
 - After two days without a repair each report lists it as late.
-- The check of `main` stays red, but one that is `Red by chance only` stops no merge. `node scripts/merge.mjs chance main` opens the issues of what it says.
+- The check of `main` stays red, but one that is `Red by chance only` stops no merge, unless [a guarding test](#a-guarding-test-that-failed) is among it. `node scripts/merge.mjs chance main` opens the issues of what it says.
 - Only tests of Rust and of the page run again. Another step that fails has no names of tests to try.
 - A test may fail by chance only if `MAY_BE_CHANCE` in [`chance.mjs`](../../scripts/chance.mjs) has its file. Those are ten files about looks and focus. A test about what a tap decides or starts, or about a stranger's text, goes into another file.
 - A test of Rust that hangs is stopped after 15 minutes and has failed.
+
+### A guarding test that failed
+
+A test guards something if [its file says so](../../scripts/guards.mjs). One that failed in a whole run of `main` closes merging at once, and only a repair merges. `node scripts/merge.mjs status` names the test and what is missing.
+
+| What happened | What opens merging again |
+|---|---|
+| It failed once and passed on the other computer at the same commit | 20 passes at rest, at GitHub. `status` prints the line that starts them. **One failure there closes,** and no later pass takes that back. |
+| It failed there again, or passed nowhere else | A change that names the cause, and then a whole green run with that change in it |
+| It failed at a second commit of `main` | A change that names the cause |
+| The whole run says `Red, and real` | A later pass of the same run |
+
+- **A change names the cause** with a line in its text: ``Cause of `<file> › <test>`: <what it was>``. It needs a strict review that has such a line too, with why that is proven. Mostly the change is also the repair. "Nobody found it" is no cause.
+- **Do not stop a run that repeats, and do not start it again.** If nobody can say what it found, that closes as well.
+- If the run says that a round of the whole file takes too long, start it once more with `--alone`.
+- It repeats only tests of Rust and of the page, and only at GitHub. What fails on a Mac, or does not play at GitHub, the keeper of `main` decides with the lead.
+- The test gets its issue all the same, with `node scripts/merge.mjs chance <commit>`.
+- A demo and the owner's own Orchard still need one commit on which everything passed.
 
 ### The lane
 

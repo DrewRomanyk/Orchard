@@ -1,0 +1,228 @@
+// Guards rights: what may merge after a guarding test failed once
+// node --test scripts/failed-once.test.mjs
+// The rule of failed-once.mjs with played answers of GitHub, and what repeats a test at rest. merge.test.mjs has both joined with merge.mjs.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { failedGuard, hasPassed, HOWS, howItEnded, isGuarding, saysCause, STEPS, TIMES, titleOf, whatCloses } from "./failed-once.mjs";
+import { hasFailed, MOST, readKey, roundOf, wrongWith } from "./repeat-at-rest.mjs";
+import { AT_GITHUB } from "./what-ran.mjs";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const FILE = "journeys/one-tap.rs", NAME = "it_counts_once", KEY = `${FILE} › ${NAME}`, STEP = "Rust: the tests";
+const record = (commit, more = {}) => ({ commit, file: FILE, name: NAME, step: STEP, said: `---- one-tap ${NAME} stdout ----\nit broke`, ...more });
+const LINE = `passed  ${STEP}  one-tap ${NAME}`;
+const at = minute => new Date(Date.UTC(2026, 11, 29, 0, minute)).toISOString();
+const status = (context, state, minute = 10) => ({ context, state, description: state === "success" ? "Passed the whole: 5 tests" : "Red by chance only: 1 test passed in all tries", created_at: at(minute) });
+const run = (number, is = "passed", { minute = 20 + number, commit = "b", how = HOWS[0], ...more } = {}) => ({ run_number: number, is, isOurs: true, created_at: at(minute), display_title: titleOf({ commit, how, key: KEY }), html_url: `run/${number}`, ...more });
+/** One failure at `b` on one computer and a pass on the other, repeated at rest. The commits are a, b, c, and so on, in the order of `main`. */
+const hub = (more = {}) => ({
+  failures: () => [record("b")], earlier: () => [], causesOf: () => [], hasPassedSince: () => false, isBefore: (one, other) => one <= other,
+  statusesOf: () => [status("Linux", "failure"), status(AT_GITHUB, "success")], testsOf: () => [LINE], repeats: () => [run(1)], howItEnded: one => one.is, ...more,
+});
+const why = more => whatCloses(hub(more)).map(one => `${one.key} at ${one.at}: ${one.why}`).join("\n");
+
+test("one failure stays open if it passed elsewhere and then each time at rest, and closes at once without that", () => {
+  assert.equal(why(), "");
+  assert.equal(why({ failures: () => [] }), "");
+  assert.equal(why({ repeats: () => [run(1, "passed", { how: HOWS[1] })] }), "", "the test alone, where the file takes too long");
+  // Nobody has to look for an hour first.
+  assert.equal(why({ repeats: () => [] }), `${KEY} at b: nobody has repeated it at rest yet. This does: node scripts/repeat-at-rest.mjs b "${KEY}"`);
+  for (const [name, statuses, says] of [
+    ["the other has not ended", [status("Linux", "failure")], /only one has a result/],
+    ["the other was cut", [status("Linux", "failure"), { ...status(AT_GITHUB, "error"), description: "No result" }], /only one has a result/],
+    ["the other passed with less than the whole", [status("Linux", "failure"), { ...status(AT_GITHUB, "success"), description: "Passed the quick check: 5 tests" }], /only one has a result/],
+    ["both failed", [status("Linux", "failure"), status(AT_GITHUB, "failure")], /has not passed on another computer$/],
+    ["the same one passed when it ran once more", [status("Linux", "success"), status("Linux", "failure")], /only one has a result/],
+    ["the other failed first", [status("Linux", "failure"), status(AT_GITHUB, "success"), status(AT_GITHUB, "failure")], /has not passed on another computer$/],
+  ]) assert.match(why({ statusesOf: () => statuses }), says, name);
+  assert.match(why({ testsOf: () => undefined }), /nobody can read which tests "Linux at GitHub" played/);
+  assert.match(why({ testsOf: () => [LINE.replace("passed", "skipped")] }), /is green there, but did not play this test/);
+  assert.match(why({ repeats: () => undefined }), /GitHub does not say/);
+});
+
+test("one failure at rest closes, whatever came before it or after it, and nothing hides one", () => {
+  for (const [name, runs, says] of [
+    ["a later pass", [run(2), run(1, "failed")], /failed again when it was repeated at rest: run\/1/],
+    ["an earlier pass", [run(2, "failed"), run(1)], /failed again/],
+    ["before it failed in the whole run", [run(2), run(1, "failed", { minute: 1 })], /failed again/],
+    ["one of the test alone", [run(2), run(1, "failed", { how: HOWS[1] })], /failed again/],
+    ["nobody knows how one ended", [run(2), run(1, "unknown")], /nobody can say how a repeat ended that was stopped: run\/1/],
+    ["it still runs", [run(1, "runs")], /is being repeated now: run\/1/],
+    ["it never played", [run(1, "not played")], /nobody has repeated it/],
+    ["a pass from before the failure", [run(1, "passed", { minute: 1 })], /nobody has repeated it/],
+    ["of another commit", [run(1, "passed", { commit: "a" })], /nobody has repeated it/],
+    ["of another test", [run(1, "passed", { display_title: titleOf({ commit: "b", how: HOWS[0], key: `${KEY}_too` }) })], /nobody has repeated it/],
+    ["of another workflow, branch or start", [run(1, "passed", { isOurs: false })], /nobody has repeated it/],
+    ["one between them is gone", [run(3), run(1, "passed", { commit: "x" })], /a run of repeat\.yml that came after it is gone/],
+    ["the first one after it is gone", [run(3), run(1, "passed", { minute: 1 })], /is gone/],
+    ["the very first one is gone", [run(2)], /is gone/],
+  ]) assert.match(why({ repeats: () => runs }), says, name);
+  assert.equal(why({ repeats: () => [run(5), run(4, "passed", { minute: 1 }), run(2, "passed", { minute: 0 })] }), "", "a gap from before the failure hides nothing of it");
+  assert.equal(why({ repeats: () => [run(2), run(1, "not played")] }), "", "one that a person stopped before anything failed");
+});
+
+test("a second failure closes until the cause is known, and that ends only what was before it", () => {
+  const two = { failures: () => [record("d"), record("b")] }, CAUSE = `Cause of ${KEY}: `;
+  assert.match(why(two), new RegExp(`at d: it failed at 2 commits, .*"${CAUSE}<what it was>"`));
+  assert.match(why({ earlier: () => ["a"] }), /failed at 2 commits/, "one that only the issue remembers");
+  assert.equal(why({ earlier: () => ["b"] }), "", "the same one");
+  assert.equal(why({ failures: () => [record("b", { project: "desktop" }), record("b", { project: "phone" })] }), "", "on both screens of one run is one");
+  assert.match(why({ failures: () => [record("b"), record("b", { name: "other" })], testsOf: () => [LINE] }), /other at b: .*did not play this test/, "each test for itself");
+  // The change with the cause came in as c, e or f.
+  const repeated = { ...two, repeats: () => [run(1, "passed", { commit: "d" })] };
+  assert.equal(why({ ...repeated, causesOf: () => ["e"] }), "");
+  assert.equal(why({ ...repeated, causesOf: () => ["c"] }), "", "the one after it is the first again, and needs the same as any other");
+  assert.match(why({ ...two, causesOf: () => ["c"], repeats: () => [] }), /at d: nobody has repeated it/);
+  assert.match(why({ failures: () => [record("d"), record("c"), record("b")], causesOf: () => ["b"] }), /failed at 2 commits/);
+  // One that was no chance also needs a green run with the repair in it.
+  const real = { repeats: () => [run(1, "failed")], causesOf: () => ["c"] };
+  assert.match(why(real), /its cause is known, and now the whole run that found it has to be green/);
+  for (const [more, isReal] of [[{ statusesOf: () => [status("Linux", "failure"), status(AT_GITHUB, "failure")] }, true], [{ testsOf: () => ["passed  Web  x"] }, true], [{ repeats: () => [] }, false], [{ statusesOf: () => [status("Linux", "failure")] }, false]])
+    assert.equal(why({ causesOf: () => ["c"], ...more }) !== "", isReal, "only what was more than chance, and not what is only missing");
+  assert.equal(why({ ...real, hasPassedSince: (failed, causes) => failed === "b" && causes[0] === "c" }), "");
+  assert.match(why({ failures: () => [], earlier: () => ["a", "b"] }), /^$/, "without a new one an old one closes nothing");
+  assert.match(why({ failures: () => [record("d")], earlier: () => ["b"], causesOf: at => at === KEY ? ["d"] : [] }), /^$/);
+});
+
+test("only a line of its own names the cause, and it has to say something", () => {
+  for (const text of [`Cause of ${KEY}: two taps met`, `Why\r\n- **Cause of \`${KEY}\`:** two taps met\r\n`, `## Cause of ${KEY}: two taps met`]) assert(saysCause(text, KEY), text);
+  for (const text of [undefined, "", `Cause of ${KEY}:`, `Cause of ${KEY}: `, `Cause of ${KEY}_too: two taps met`, `We looked for the Cause of ${KEY}: nothing`, `> Cause of ${KEY}: two taps met`, `Cause of ${NAME}: two taps met`]) assert(!saysCause(text, KEY), text);
+});
+
+test("whether it passed elsewhere is read by its whole name, step and screen", () => {
+  const page = { file: "web/tests/browser/menus.spec.ts", name: "a group › a key: 1:2 › x", step: "Browser: test:browser", project: "phone", said: "Error" };
+  const line = "passed  Browser: test:browser  [phone] › tests/browser/menus.spec.ts:14:3 › a group › a key: 1:2 › x";
+  assert(hasPassed([line], page));
+  for (const other of [line.replace("passed", "failed"), line.replace("[phone]", "[desktop]"), line.replace("menus.spec", "more-menus.spec"), `${line} too`, line.replace("test:browser", "test:host")]) assert(!hasPassed([other], page), other);
+  assert(hasPassed([LINE], record("b")));
+  for (const other of [`${LINE}_too`, LINE.replace("one-tap", "two-taps"), LINE.replace("passed", "not tried"), LINE.replace(STEP, "Rust: Orchard as a service")]) assert(!hasPassed([other], record("b")), other);
+  assert(!hasPassed([LINE], record("b", { said: "nothing" })), "nobody knows its program");
+});
+
+test("a test guards by the mark of its file, and what nobody can read may guard", () => {
+  const PAGE = "web/tests/browser/a.spec.ts", quiet = "// Guards nothing\ntest(\"a\", () => {});\n", loud = "// Guards tap: a tap counts once\ntest(\"a\", () => {});\n";
+  const is = (file, name, text) => isGuarding({ file, name }, text);
+  assert.deepEqual([is(PAGE, "a", quiet), is(PAGE, "a", loud), is(PAGE, "a", undefined), is(PAGE, "a", "test(\"a\", () => {});\n")], [false, true, true, true]);
+  assert.deepEqual([is("journeys/a.rs", "a", "// Guards nothing\n"), is("journeys/a.rs", "inner::a", "// Guards nothing\n")], [false, true]);
+  const text = file => file === "web/tests/browser/quiet.spec.ts" ? quiet : loud, fails = name => `failed  Browser: test:browser  [desktop] › tests/browser/${name}.spec.ts:1:1 › a`;
+  for (const [lines, isIt] of [[[fails("quiet")], false], [["FAIL  Format", "passed  Web  x"], false], [["FAIL  Format", fails("quiet")], false],
+    [[fails("quiet"), fails("loud")], true], [["failed  Script: merge  a"], true], [["failed  Rust: the tests  one a"], true], [["FAIL  Rust: the tests"], true], [["FAIL  Browser: test:browser"], true],
+    [[fails("quiet"), "1 of 2 named  Contracts"], true], [["passed  Web  x"], true], [[], true], [undefined, true]]) assert.equal(failedGuard(lines, text), isIt, String(lines));
+});
+
+const step = (name, conclusion) => ({ name, conclusion }), job = (measured, played, said) => ({ steps: [step("Tools", "success"), step(STEPS.measure, measured), step(STEPS.play, played), step(STEPS.say, said)] });
+const DONE = { status: "completed", conclusion: "success", run_attempt: 1 }, FAILED = { ...DONE, conclusion: "failure" }, STOPPED = { ...DONE, conclusion: "cancelled" };
+test("a run says by its steps how it ended, also if somebody stopped it or started it again", () => {
+  for (const [is, run, ...jobs] of [
+    ["passed", DONE, job("success", "success", "success")],
+    ["failed", FAILED, job("success", "failure", "failure")],
+    ["failed", FAILED, job("failure", "skipped", "failure")],
+    ["failed", STOPPED, job("success", "cancelled", "failure")],
+    ["failed", { ...DONE, run_attempt: 2 }, job("success", "failure", "failure"), job("success", "success", "success")],
+    ["failed", { ...DONE, status: "in_progress", conclusion: null }, job("success", "failure", null)],
+    ["runs", { ...DONE, status: "in_progress", conclusion: null }, job("success", null, null)],
+    ["runs", { ...DONE, status: "queued", conclusion: null }],
+    ["not played", FAILED, job("failure", "skipped", "success")],
+    ["not played", FAILED, job("skipped", "skipped", "skipped")],
+    ["not played", STOPPED, job("success", "cancelled", "success")],
+    ["not played", { ...DONE, run_attempt: 2 }, job("success", "cancelled", "success"), job("success", "success", "success")],
+    ["not played", { ...DONE, run_attempt: 2 }, job("skipped", "skipped", "skipped"), job("success", "success", "success")],
+    ["unknown", STOPPED, job("success", "cancelled", "cancelled")],
+    ["unknown", STOPPED, job("success", "cancelled", "skipped")],
+    ["unknown", { ...DONE, run_attempt: 2 }, job("success", "success", "success")],
+    ["unknown", DONE],
+  ]) assert.equal(howItEnded(run, jobs), is, JSON.stringify([run, jobs]));
+});
+
+test("a round counts only if everything passed and the test itself was among it", () => {
+  const rust = readKey(KEY, HOWS[0]), page = readKey("web/tests/browser/a.spec.ts › a group › it is", HOWS[0]);
+  const passed = `---- one-tap ${NAME} stdout ----\ntest ${NAME} ... ok\n---- one-tap other stdout ----\nNot tried: no Codex here\n\ntest result: ok. 2 passed; 0 failed; 0 ignored;\n`;
+  assert.equal(wrongWith({ code: 0, said: passed, what: rust }), undefined);
+  const shown = "  ✓  1 \x1b[2m[desktop] › tests/browser/a.spec.ts:3:1 › a group › it is\x1b[22m (1.2s)\n\n  1 passed (3.0s)\n";
+  assert.equal(wrongWith({ code: 0, said: shown, what: page }), undefined);
+  for (const [what, said, code = 0] of [[rust, passed, 101], [page, shown, 1], [rust, `Failed just now: one-tap other\n${passed}`], [page, `  ✘  2 [phone] › tests/browser/a.spec.ts:3:1 › a group › it is (1.2s)\n${shown}`], [page, shown.replace("  1 passed", "  1 failed\n  1 passed")]])
+    assert.equal(wrongWith({ code, said, what })?.hasFailed, true, said);
+  for (const [what, said] of [[rust, passed.replace(`one-tap ${NAME} stdout`, `one-tap ${NAME} ignored`)], [rust, passed.replace(`${NAME} ... ok`, "Not tried: no room here")], [rust, passed.replaceAll(NAME, `${NAME}_too`)], [page, shown.replace("✓", "-")], [page, shown.replace("it is", "it is too")], [page, "Nothing"]])
+    assert.deepEqual(wrongWith({ code: 0, said, what }), { why: "This computer did not play the test." }, said);
+  assert(!hasFailed(`Failed just now: one-tap a\n\nSIGINT stopped this. 3 never began. These still ran:\n    one-tap a\n`), "what only still ran when somebody stopped it");
+});
+
+test("it repeats the whole file, or by its name the test alone, and nothing that no check tries again", () => {
+  const packages = [{ name: "host", targets: [{ kind: ["test"], name: "one-tap", src_path: `/x/${FILE}` }] }];
+  assert.deepEqual(roundOf(readKey(KEY, HOWS[0]), packages).play[0].slice(1, 9), ["scripts/rust-tests.mjs", "--verbose", "--limit", "600", "--times", "1", "--only", FILE]);
+  assert(roundOf(readKey(KEY, HOWS[1]), packages).play[0].includes(`${FILE} ${NAME}`));
+  const page = how => roundOf(readKey("web/tests/browser/a.spec.ts › a group › it is", how)).play[0];
+  assert.deepEqual([page(HOWS[0]).some(one => one.startsWith("--grep")), page(HOWS[1]).includes("--grep=a group it is")], [false, true]);
+  for (const key of [undefined, "", FILE, "scripts/merge.test.mjs › a", "../x.rs › a", "journeys/a.rs › a; b"]) assert.throws(() => readKey(key, HOWS[1]), String(key));
+  assert.throws(() => readKey(KEY, "ten times"));
+});
+
+/** Plays a step of the workflow with a page test and a pnpm that says `said` for the round of this number. */
+function steps(how, said, slow = "") {
+  const folder = mkdtempSync(join(tmpdir(), "repeat-")), bin = join(folder, "bin"), rounds = join(folder, "rounds");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "$ORCHARD_PAGE_IS_BUILT $COMMIT$TEST$CI $*" >> "${folder}/asked"\ncase "$*" in *test:browser*) echo x >> "${rounds}"; ${slow}\ncase $(wc -l < "${rounds}" | tr -d ' ') in ${said} esac ;; esac\n`);
+  chmodSync(join(bin, "pnpm"), 0o755);
+  const env = { ...process.env, PATH: [bin, process.env.PATH].join(delimiter), RUNNER_TEMP: folder, CI: "true", COMMIT: "b", TEST: "web/tests/browser/a.spec.ts › it is", HOW: how };
+  const ends = ["--measure", "--play", "--say"].map(step => spawnSync(process.execPath, [join(ROOT, "scripts/repeat-at-rest.mjs"), step], { env, encoding: "utf8", cwd: folder }));
+  const read = name => existsSync(join(folder, name)) ? readFileSync(join(folder, name), "utf8").trim().split("\n") : [], all = { codes: ends.map(one => one.status), asked: read("asked"), rounds: read("rounds").length, said: ends.map(one => one.stdout + one.stderr) };
+  rmSync(folder, { recursive: true, force: true });
+  return all;
+}
+const GOOD = 'echo "  ✓  1 [desktop] › tests/browser/a.spec.ts:3:1 › it is (1ms)"; echo; echo "  1 passed (1.0s)"', BAD = 'echo "  ✘  1 [desktop] › tests/browser/a.spec.ts:3:1 › it is (1ms)"; echo; echo "  1) [desktop] › tests/browser/a.spec.ts:3:1 › it is ──"; echo; echo "    Error: it broke"; echo; echo "  1 failed"; exit 1';
+test("it plays the file once to measure it and then exactly 20 times, and ends at the first failure", () => {
+  const good = steps(HOWS[0], `*) ${GOOD} ;;`);
+  assert.deepEqual([good.codes, good.rounds], [[0, 0, 0], 1 + TIMES], good.said.join("\n"));
+  assert.equal(TIMES, 20);
+  assert.match(good.said[1], /^Passed 20 of 20\.$/m);
+  assert.deepEqual([good.asked.slice(0, 3).map(line => line.trim()), good.asked.filter(line => line.startsWith("1  ")).length], [["--dir web install --frozen-lockfile", "--dir web built", good.asked[2]], 1 + TIMES], "the page is built once, and no test gets what the job was asked");
+  for (const [nth, codes, rounds] of [[1, [1, 0, 1], 21], [7, [0, 1, 1], 7], [21, [0, 1, 1], 21]]) {
+    const { codes: its, rounds: played, said } = steps(HOWS[0], `${nth}) ${BAD} ;; *) ${GOOD} ;;`);
+    assert.deepEqual([its, played], [codes, rounds], said.join("\n"));
+    assert.match(said[2], /^It failed\.\nfailed: .*it is/m);
+  }
+  const died = steps(HOWS[0], `2) exit 3 ;; *) ${GOOD} ;;`);
+  assert.deepEqual([died.codes, died.rounds], [[0, 1, 1], 2], "one that says nothing has failed too");
+});
+
+test("the last step finds a failure in a round that somebody stopped, and nothing where none was", () => {
+  const folder = mkdtempSync(join(tmpdir(), "repeat-")), ends = (said) => {
+    writeFileSync(join(folder, "repeat.log"), said);
+    return spawnSync(process.execPath, [join(ROOT, "scripts/repeat-at-rest.mjs"), "--say"], { env: { ...process.env, RUNNER_TEMP: folder }, encoding: "utf8" }).status;
+  };
+  const shown = "  \u2713  1 [desktop] \u203a tests/browser/a.spec.ts:3:1 \u203a it is (1ms)\n";
+  assert.deepEqual([ends(shown), ends(`${shown}  \u2718  2 [phone] \u203a tests/browser/a.spec.ts:3:1 \u203a it is (1ms)\n`), ends("Failed just now: one-tap a\n"), ends("")], [0, 1, 1, 0]);
+  rmSync(folder, { recursive: true });
+});
+
+test("the test alone counts only if a round of its file takes too long", () => {
+  const { codes, said } = steps(HOWS[1], `*) ${GOOD} ;;`);
+  assert.deepEqual([codes[0], codes[2]], [1, 0], "so the run failed, and nothing in it did");
+  assert.match(said[0], /so the whole file has to be repeated and not the test alone\. Leave out --alone\.$/m);
+  assert(MOST * TIMES <= 30 * 60, "under half an hour");
+});
+
+const flow = readFileSync(join(ROOT, ".github/workflows/repeat.yml"), "utf8").replaceAll(/^ *#.*$/gm, "");
+test("the workflow can only read, begins only by hand from main, and says in its title what it repeats", () => {
+  assert.match(flow, /^on:\n {2}workflow_dispatch:\n/m);
+  assert.equal(flow.match(/^permissions:\n(?: {2}.*\n)+/m)[0], "permissions:\n  contents: read\n");
+  assert.equal(flow.match(/permissions:/g).length, 1);
+  assert.doesNotMatch(flow, /secrets\.|: write|\buses:|gh api|statuses|schedule:|pull_request|push:|continue-on-error|matrix/);
+  assert.match(flow, /^cache-mode: none$/m);
+  assert.match(flow, /^ {4}if: github\.ref == 'refs\/heads\/main'$/m);
+  assert.match(flow, /^ {4}runs-on: ubuntu-24\.04$/m);
+  const values = { commit: "b", how: HOWS[0], test: KEY };
+  assert.equal(/^run-name: "(.+)"$/m.exec(flow)[1].replaceAll(/\$\{\{ inputs\.(\w+) \}\}/g, (_, name) => values[name]), titleOf({ commit: "b", how: HOWS[0], key: KEY }));
+  assert.deepEqual(JSON.parse(/options: (\[.+\])$/m.exec(flow)[1]), HOWS);
+  const of = flow.slice(flow.indexOf("    steps:")), commands = [...of.matchAll(/^( +)run: (?:\|\n((?:\1 {2}.*\n|\s*\n)+)|(.+))/gm)].map(found => found[2] ?? found[3]);
+  assert.equal(commands.length, 5);
+  for (const one of commands) assert.doesNotMatch(one, /\$\{\{/);
+  for (const [name, flag] of [[STEPS.measure, "--measure"], [STEPS.play, "--play"], [STEPS.say, "--say"]]) assert.match(of, new RegExp(`- name: ${name}\\n(?: {8}(?:id|if): .+\\n)?\\s*(?: {8}if: .+\\n)? {8}run: exec mise exec -- node "\\$RUNNER_TEMP/own/scripts/repeat-at-rest\\.mjs" ${flag}\\n`));
+  assert.match(of, /- name: What came out\n {8}if: always\(\) && steps\.measure\.outcome != 'skipped'\n/);
+  assert.doesNotMatch(of.slice(0, of.indexOf("- name: What came out")), / if:/, "nothing before it runs after a failure");
+});
