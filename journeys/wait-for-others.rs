@@ -61,6 +61,51 @@ async fn a_list_says_what_was_waited_for_and_who_worked_last() -> Result<()> {
 }
 
 #[tokio::test]
+async fn a_changed_design_holds_start_and_continue_until_the_dependent_design_is_read_again()
+-> Result<()> {
+    let mut desk = Desk::open().await?;
+    let api = desk.ready("Return a list").await?;
+    let first = desk.task("Show the list").await?;
+    let again = desk.task("Count the list").await?;
+    for task in [&first, &again] {
+        let waits = [until(&api, Point::DesignApproved)];
+        done(desk.set(task, None, &waits).await?.unwrap());
+        desk.approve(task).await?;
+        assert_eq!(desk.phases(task).await?[0].1, Status::Ready);
+    }
+    let run = done(desk.start(&again, 0).await?).worker;
+    desk.store.fence(&run).await?;
+    desk.store.confirm_stopped(&run).await?;
+
+    done(
+        desk.store
+            .revise(tap(), &api, "Return one item instead", 1)
+            .await?,
+    );
+    let changed = orchard_store::Approve {
+        revision: 2,
+        newest: 2,
+        publication: 1,
+        plan: desk.plan(&api).await?.version,
+        closes: &[],
+        stops: &[],
+        outdates: &[],
+        left_out: None,
+        starts: None,
+        optional: &[],
+        rollouts: &[],
+    };
+    done(desk.store.approve(tap(), &api, changed).await?);
+    desk.restart().await?;
+    let refused = || Tapped::Refused(Refusal::PhaseBlocked(Blocker::ReadAgain));
+    assert_eq!(
+        [desk.start(&first, 0).await?, desk.start(&again, 0).await?],
+        [refused(), refused()]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_step_starts_only_once_all_it_waits_for_is_there() -> Result<()> {
     let mut desk = Desk::open().await?;
     let (older, install) = (
