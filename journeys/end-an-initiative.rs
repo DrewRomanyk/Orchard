@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cuts::{Cuts, cut_short};
 use desk::*;
 use orchard_core::{
+    Budget,
     artifact::{Values, Who},
     handoff::{Asker, Blocked},
     initiative::Standing,
@@ -1070,6 +1071,10 @@ const STILL: &[(&str, &str)] = &[
     ("choose_agent", "about a project"),
     ("lead_is_not_offered", "about the questions of other tasks"),
     ("set_budget", "about an account"),
+    (
+        "allow",
+        "about an account, and names nothing of a dropped task, see the next test",
+    ),
     ("set_favorite", "about an account"),
     ("set_balanced", "about an account"),
     ("set_starts", "about an account"),
@@ -1239,6 +1244,10 @@ const STILL: &[(&str, &str)] = &[
     ("move_on", "the drop ended what it would move"),
     ("may_still_move", "the drop ended what it would move"),
     ("tap_rollout", "the drop ended what it is about"),
+    (
+        "saw_flag",
+        "the drop ended what it is about, see `open-step-by-step`",
+    ),
 ];
 
 /// The names of the methods that write, read from the store itself.
@@ -1728,6 +1737,41 @@ async fn a_dropped_task_stands_still() -> Result<()> {
         ..choice
     };
     done(store.answer(tap(), &[mine], none).await?);
+    Ok(())
+}
+
+/// Allowing an account without a limit starts what only its budget held. A dropped task is no part of that:
+/// the page does not name it, and a tap from before the drop changes nothing.
+#[tokio::test]
+async fn allowing_an_account_names_nothing_of_a_dropped_task() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let none = store.set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit);
+    done(none.await?);
+    let (gone, stays) = (desk.ready("Gone").await?, desk.ready("Stays").await?);
+    for task in [&gone, &stays] {
+        done(desk.by_itself(task, &[0]).await?);
+    }
+    let named = async || -> Result<Vec<_>> {
+        let all = store.starts_when_allowed("home", "codex").await?;
+        Ok(all
+            .into_iter()
+            .map(|one| (one.phase, one.approval))
+            .collect())
+    };
+    let both = named().await?;
+    assert_eq!(both.len(), 2, "{both:?}");
+    desk.drop(&gone).await?;
+    let left = named().await?;
+    let of_stays = desk.phases(&stays).await?.remove(0).0;
+    assert!(
+        matches!(&*left, [(phase, _)] if *phase == of_stays),
+        "{left:?}"
+    );
+    let old = store.allow(tap(), "codex", Budget::NotSet, &both).await?;
+    assert_eq!(old, Tapped::Refused(Refusal::Outdated));
+    done(store.allow(tap(), "codex", Budget::NotSet, &left).await?);
     Ok(())
 }
 

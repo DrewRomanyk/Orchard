@@ -858,6 +858,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/projects/:id/feedback", "feedback x"),
     ("GET /api/projects/:id/proposals", "proposals x"),
     ("GET /api/projects/:id/pause", "pausing x"),
+    ("GET /api/accounts/:id/budget", "allowing x"),
     ("POST /api/projects/:id/pause", "Drew pause x 1"),
     ("POST /api/projects/:id/go-on", "Drew go_on x 1"),
     ("GET /api/projects/:id/archive", "archiving x"),
@@ -1058,6 +1059,7 @@ fn sample_of(answer: &str) -> Value {
     let one = match answer.trim_end_matches("[]") {
         "Inbox" => json!(samples::empty_inbox()),
         "Pausing" => json!(samples::pausing()),
+        "Allowing" => json!(samples::allowing()),
         "Archiving" => json!(samples::archiving()),
         "ArchivedProject" => json!(samples::archived_project()),
         "RunsNow" => json!(samples::runs_now(Some("t-1"))),
@@ -1149,7 +1151,7 @@ async fn every_route_does_its_own_work_for_the_owner() {
         // These have cases of their own.
         if about.ends_with("Session")
             || ["/api/events", "/api/evidence/:id"].contains(&path)
-            || path.ends_with("/budget")
+            || route == "POST /api/accounts/:id/budget"
         {
             continue;
         }

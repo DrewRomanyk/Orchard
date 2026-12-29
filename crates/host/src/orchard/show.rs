@@ -1839,15 +1839,33 @@ pub fn archived_project(one: store::ArchivedProject) -> ArchivedProject {
     }
 }
 
-/// `starts` and `goes_on` have the reason of each one that cannot start at once, and `goes_on` says of
-/// each whether it ended at a limit. `tasks` are all of the project.
+/// What starts and what goes on once the owner lets it, each with the reason if that is not at once.
+/// The second says of each whether it ended at a limit.
+type Starting = Vec<(store::ToStart, Option<String>)>;
+type GoingOn = Vec<(store::ToContinue, bool, Option<String>)>;
+
+/// `tasks` are all of the project.
 pub fn pausing(
     pause: &store::PauseView,
     running: Vec<store::AtWork>,
-    starts: Vec<(store::ToStart, Option<String>)>,
-    goes_on: Vec<(store::ToContinue, bool, Option<String>)>,
+    starts: Starting,
+    goes_on: GoingOn,
     tasks: &[store::TaskLine],
 ) -> Pausing {
+    let (starts, goes_on) = then(starts, goes_on, tasks);
+    Pausing {
+        newest: pause.number,
+        running: at_work(running, tasks, &[]),
+        starts,
+        goes_on,
+    }
+}
+
+pub fn then(
+    starts: Starting,
+    goes_on: GoingOn,
+    tasks: &[store::TaskLine],
+) -> (Vec<StartsThen>, Vec<GoesOnThen>) {
     let title = |id: &str| title_of(tasks, id);
     let name = |id: &str| {
         let mut phases = tasks.iter().flat_map(|task| &task.phases);
@@ -1875,12 +1893,7 @@ pub fn pausing(
             after_limit: after_limit.then_some(true),
             detail,
         });
-    Pausing {
-        newest: pause.number,
-        running: at_work(running, tasks, &[]),
-        starts: starts.collect(),
-        goes_on: goes_on.collect(),
-    }
+    (starts.collect(), goes_on.collect())
 }
 
 pub fn model(model: orchard_runner::Model) -> OfferedModel {
@@ -2106,6 +2119,17 @@ pub fn inbox(
     let mut items: Vec<_> = (tasks.clone())
         .flat_map(|task| about(task, &known.tasks, around))
         .collect();
+    for one in &around.rollouts {
+        let task = known.put_away.iter().find(|task| task.id == one.task);
+        let detail = task.and_then(|task| {
+            let names = (task.title.as_str(), task.project_name.as_str());
+            rollouts::asks_although_put_away(one, &around.outside, names)
+        });
+        items.extend(
+            task.zip(detail)
+                .map(|(task, detail)| flag_asks(task, one, detail)),
+        );
+    }
     // What they looked at stands with its task.
     items.retain(|item| {
         let request = item.request_id.as_ref();
@@ -2586,6 +2610,21 @@ fn item(task: &store::TaskSummary) -> InboxItem {
     }
 }
 
+fn flag_asks(task: &store::TaskSummary, one: &store::RolloutView, detail: String) -> InboxItem {
+    InboxItem {
+        id: format!("{}:rollout:{}", task.id, one.id),
+        section: Section::NeedsYou,
+        kind: InboxKind::Rollout,
+        title: match one.flag_title == task.title {
+            true => "Its flag stands still".into(),
+            false => format!("The flag {} stands still", one.flag_title),
+        },
+        detail,
+        at: moment(one.stands.as_ref().map_or(one.set_at, |(_, since)| *since)),
+        ..item(task)
+    }
+}
+
 fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around) -> Vec<InboxItem> {
     let approved = task.publication.as_ref().map(|p| p.revision);
     let mut items = Vec::new();
@@ -2663,21 +2702,9 @@ fn about(task: &store::TaskSummary, all: &[store::TaskSummary], around: &Around)
         });
     }
     for one in around.rollouts.iter().filter(|one| one.task == task.id) {
-        let Some(detail) = rollouts::asks_owner(one, &around.outside) else {
-            continue;
-        };
-        items.push(InboxItem {
-            id: format!("{}:rollout:{}", task.id, one.id),
-            section: Section::NeedsYou,
-            kind: InboxKind::Rollout,
-            title: match one.flag_title == task.title {
-                true => "Its flag stands still".into(),
-                false => format!("The flag {} stands still", one.flag_title),
-            },
-            detail,
-            at: moment(one.stands.as_ref().map_or(one.set_at, |(_, since)| *since)),
-            ..item(task)
-        });
+        items.extend(
+            rollouts::asks_owner(one, &around.outside).map(|detail| flag_asks(task, one, detail)),
+        );
     }
     for news in around.news.iter().filter(|news| news.task == task.id) {
         let Some((many, since)) = asks_for(news, task.plan.stage) else {

@@ -148,6 +148,8 @@ desk! {
         feedback(project: &str) -> Vec<Feedback>;
         /// What pausing the project or going on would be about now.
         pausing(project: &str) -> Pausing;
+        /// What allowing the account without a limit would let start now.
+        allowing(account: &str) -> Allowing;
         /// What archiving the project would be about now.
         archiving(project: &str) -> Archiving;
         /// Those that the owner can bring back, the newest first.

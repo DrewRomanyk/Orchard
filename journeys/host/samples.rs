@@ -904,6 +904,13 @@ pub fn pausing() -> Pausing {
     }
 }
 
+pub fn allowing() -> Allowing {
+    let Pausing {
+        starts, goes_on, ..
+    } = pausing();
+    Allowing { starts, goes_on }
+}
+
 pub fn archiving() -> Archiving {
     let other = |id: &str, title: &str| TaskTitle {
         task_id: s(id),
@@ -1871,7 +1878,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "SetBudget",
-            json!({"requestId": "1", "budget": "no_limit", "was": "left"}),
+            json!({"requestId": "1", "budget": "no_limit", "was": "left",
+            "starts": [{"phaseId": "p", "approval": 4}]}),
         ),
         (
             "SetAtLimit",
@@ -1976,7 +1984,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "ReadPlan",
-            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2", "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",false]"}),
+            json!({"says": "Orchard moves “menu” by itself.", "shown": "k1 k2", "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",2]"}),
         ),
         (
             "LetMove",
@@ -2671,7 +2679,7 @@ pub fn rollout_plan() -> RolloutPlan {
         )],
         clean_up: s("14 days after everyone has it"),
         shown: Some(s("k1 k2")),
-        before: Some(s("[\"o1\",\"left\",\"[4,2,0.0,true]\",false]")),
+        before: Some(s("[\"o1\",\"left\",\"[4,2,0.0,true]\",2]")),
         not_enough: Some(s("orders that were made have to be sent again")),
     }
 }

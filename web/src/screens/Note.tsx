@@ -16,7 +16,7 @@ export const takesNotes = (phase: Phase, task: Task) => task.stage !== "dropped"
 const noteKey = (phase: Phase) => `note ${phase.id}`;
 
 /** What went out last, and the messages that were here before it. It is `past` once the owner let go of these words while it was on its way. */
-interface Told { text: string; had: string[]; past?: boolean }
+interface Told { text: string; publication: number; had: string[]; past?: boolean }
 
 /**
  * The words of a note, what a tap rests on, and the tap. It `reaches` nobody without an approved design. While nobody knows
@@ -51,7 +51,9 @@ export function useNote(phase: Phase, task: Task) {
   const anew = useEffectEvent(over);
   useEffect(() => { if (isOld && !arrived) anew(); }, [isOld, arrived]);
   const set: typeof write = (next) => {
-    const moves = next.text?.trim() === "" || sent && sent.publication !== design?.number;
+    // The first try is among what was `sent` only once its answer is lost.
+    const under = sent ?? told;
+    const moves = next.text?.trim() === "" || under && under.publication !== design?.number;
     // What is on its way can still arrive, and only what the page remembers of it settles that.
     if (moves && sending) {
       if (told) tell({ ...told, past: true });
@@ -70,7 +72,7 @@ export function useNote(phase: Phase, task: Task) {
       text, publication: was.design.number, ...was.receiver, ...(was.outdates ? { outdates: was.outdates.id } : {}), ...(interrupts && { interrupt: true }),
     };
     if ("again" in was && told) tell({ ...told, past: false });
-    else tell({ text, had: [...phase.waiting, ...phase.takenUp].map(({ id, first = id }) => first) });
+    else tell({ text, publication: body.publication, had: [...phase.waiting, ...phase.takenUp].map(({ id, first = id }) => first) });
     await change.send<Task, NoteBody>(at, body, { say: body.interrupt ? `Interrupted. ${GOES_ON_SOON}` : "Note left for the worker", shows: paths.read.task(task.id), sent: key, done: over, refused: (why) => { if (why.error !== "signed_out") over(); }, ...(focus !== undefined && { focus }) });
     // They let go of an interrupt while it was on its way. If its answer is lost, the same words must not stop anyone again by themselves.
     if (body.interrupt && !host.isBusy(at) && host.draft<Told>(`${key} sent`)?.past) {

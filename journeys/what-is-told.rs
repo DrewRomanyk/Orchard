@@ -1717,7 +1717,8 @@ fn wrong(field: &str, right: Option<&Value>) -> Vec<Value> {
         return other.chain([before]).collect();
     }
     let Some(right) = right else {
-        return vec![one];
+        // The page names what would start as a list, and leaves it out if that is nothing.
+        return vec![if field == "starts" { json!([one]) } else { one }];
     };
     match right {
         // One more than there is holds nothing back.
