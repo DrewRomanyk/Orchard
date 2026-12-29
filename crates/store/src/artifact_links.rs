@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use orchard_core::{
     Budget, Disposition, Pace, RoutePolicy, RunFor, Trigger,
     artifact::{ARRIVED, How, IN_A_ROW, LEFT, ends_at, has_ended},
-    effective::OfKind,
     handoff::{Asker, Blocked},
     phase::Status,
 };
@@ -16,7 +15,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Store,
     artifact_actions::ActionWords,
-    artifacts::{ArtifactNewsView, NEWS_ROWS, news, place_of},
+    artifacts::{ArtifactNewsView, NEWS_ROWS, OfKind, news, place_of},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
     left_out::WENT_ON,
