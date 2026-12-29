@@ -1197,6 +1197,43 @@ async fn each_change_of_a_task_is_opened_once_for_itself() -> Result<()> {
     Ok(())
 }
 
+/// Two changes have the same files. The draft of one counts as its own accepted work, whether that is there
+/// before the draft or the owner goes on without the rest afterwards.
+#[tokio::test]
+async fn a_draft_stands_for_the_accepted_work_of_its_own_change() -> Result<()> {
+    for all_accepted in [true, false] {
+        let office = Office::open(Who::Owner).await?;
+        let (desk, store) = (&office.desk, &office.desk.store);
+        let task = office.drafts("A").await?;
+        desk.another_change(&task).await?;
+        let mut last = vec![];
+        for position in [0, 3] {
+            let handed = done(desk.start(&task, position).await?);
+            store.lease(&handed.worker, order().policy).await?;
+            let mut result = desk.propose_with(&handed, "one").await?;
+            if all_accepted {
+                done(desk.decide(store, tap(), &result).await?);
+                let rest = [position + 1, position + 2];
+                result = office.accepts_the_rest(&task, &rest, "one").await?;
+            }
+            last.push(result);
+        }
+        for number in [7, 8] {
+            let of = office.due(&task).await?.expect("it is due");
+            office.opens_as(&of, "one", number).await?;
+        }
+        if !all_accepted {
+            office.accepts(&task, &last[0]).await?;
+        }
+        let stand_for: Vec<String> =
+            sqlx::query_scalar("SELECT result FROM sendings ORDER BY line")
+                .fetch_all(&desk.raw)
+                .await?;
+        assert_eq!(stand_for, last, "all accepted: {all_accepted}");
+    }
+    Ok(())
+}
+
 /// Everything that is true of the first draft is asked again in the step that sends.
 #[tokio::test]
 async fn a_draft_that_was_chosen_goes_nowhere_once_its_right_is_gone() -> Result<()> {
@@ -1967,6 +2004,48 @@ async fn a_later_commit_for_one_change_leaves_the_yes_to_the_same_commit_of_anot
         .await?;
     let begun = office.begins(&task, &ids[1]).await?;
     assert!(matches!(begun, Allowed::Now { .. }), "{begun:?}");
+    Ok(())
+}
+
+/// Two kinds know one pull request, and one of them lost its address or has the new one of a repository that
+/// was renamed. What Orchard puts there is a later commit for both all the same.
+#[tokio::test]
+async fn a_later_commit_ends_the_yes_under_another_kind_wherever_that_says_it_is() -> Result<()> {
+    for renamed in [false, true] {
+        let (office, task, other) = with_a_rule().await?;
+        let raw = &office.desk.raw;
+        let (first, id) = office.has_a_draft(&task).await?;
+        let twice = office.adds(&other, OTHER_KIND, "seven", ADDRESS).await?;
+        let commit = match renamed {
+            true => {
+                office.repairs(&task, &first).await?;
+                "sent-2"
+            }
+            false => "sent",
+        };
+        office.reads(&twice, ADDRESS, commit, Some(false)).await?;
+        done(office.says_yes(&twice, commit).await?);
+        assert_eq!(office.acts().await?, [&*other], "renamed: {renamed}");
+        // Only the first commit still says where it was, because Orchard never linked that one.
+        for sql in [
+            "UPDATE sendings SET artifact=iif(onto IS NULL, NULL, ?1) WHERE ?2 IS NOT NULL",
+            "UPDATE artifacts SET link=?2 WHERE id=?1",
+        ] {
+            let sql = sqlx::query(sql).bind(&id).bind(renamed.then_some(RENAMED));
+            sql.execute(raw).await?;
+        }
+        assert_eq!(office.acts().await?, [&*other], "renamed: {renamed}");
+        sqlx::raw_sql(
+            "CREATE TEMP TABLE next AS SELECT * FROM sendings WHERE later IS NULL;
+            UPDATE next SET id='next', onto=7, number=NULL, commit_id='next', state='sending', stood=NULL,
+                request_there='no', branch_there='no';
+            UPDATE sendings SET later='next' WHERE later IS NULL;
+            INSERT INTO sendings SELECT * FROM next; DROP TABLE next;",
+        )
+        .execute(raw)
+        .await?;
+        office.nothing_acts(&format!("renamed: {renamed}")).await?;
+    }
     Ok(())
 }
 
