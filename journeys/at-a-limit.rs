@@ -15,8 +15,9 @@ use orchard_core::{
 };
 use orchard_store::{
     Asks, AtEnd, Ending, Handed, Interrupted, Interrupting, KnownAs, LimitChoiceView, NO_RESET,
-    Named, NewLimitChoice, NextAfterLimit, Now, Order, Reach, ReachedLimit, Receiver, Refusal,
-    Replaced, Running, Saving, StartsShown, Store, Tapped, ToGoOn, Until, WhyAsks, Worker,
+    Named, NewLimitChoice, NextAfterLimit, Now, Order, Over as After, Reach, ReachedLimit,
+    Receiver, Refusal, Replaced, Running, Saving, StartsShown, Store, Tapped, ToGoOn, Until,
+    WhyAsks, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 use std::time::Duration;
@@ -729,6 +730,18 @@ async fn it_steps_aside_only_once() -> Result<()> {
 
 /// The owner interrupts this agent, and the same one goes on with their words.
 async fn interrupted(desk: &Desk, agent: &Worker, who: &str) -> Result<Handed> {
+    let same = talks(desk, agent, who).await? == Agent::Same;
+    // The first one at the backup is new there. After that it is always the same.
+    assert_eq!(same, agent.generation > 2);
+    assert_eq!(done(told(desk, agent, who).await?), *agent);
+    (desk.store.end_run(agent, Ending::Stopped, "", None)).await?;
+    let handed = goes_on_after_words(desk, agent, who).await?.unwrap();
+    desk.store.runs_for(&handed.worker, who).await?;
+    Ok(handed)
+}
+
+/// It has read its brief, so it can go on in the same conversation.
+async fn talks(desk: &Desk, agent: &Worker, who: &str) -> Result<Agent> {
     let store = &desk.store;
     let same = Now {
         keeps: true,
@@ -736,10 +749,12 @@ async fn interrupted(desk: &Desk, agent: &Worker, who: &str) -> Result<Handed> {
         had: Some("best"),
     };
     let decided = store.decide_agent(agent, same, || false).await?.unwrap();
-    // The first one at the backup is new there. After that it is always the same.
-    assert_eq!(decided.agent == Agent::Same, agent.generation > 2);
     store.name_conversation(agent, "a talk").await?;
     store.read_its_brief(agent).await?;
+    Ok(decided.agent)
+}
+
+async fn told(desk: &Desk, agent: &Worker, who: &str) -> Result<Tapped<Worker>> {
     let at_work = Receiver {
         generation: agent.generation,
         working: true,
@@ -750,9 +765,18 @@ async fn interrupted(desk: &Desk, agent: &Worker, who: &str) -> Result<Handed> {
         signed_in: Some(who),
     };
     let words = "Stop, use the cache.";
+    let store = &desk.store;
     let told = store.interrupt_with_note(tap(), &agent.phase, words, 1, at_work, now);
-    assert_eq!(done(told.await?), *agent);
-    store.end_run(agent, Ending::Stopped, "", None).await?;
+    told.await
+}
+
+/// Its run has ended, and nothing of it is left.
+async fn goes_on_after_words(
+    desk: &Desk,
+    agent: &Worker,
+    who: &str,
+) -> Result<std::result::Result<Handed, After>> {
+    let store = &desk.store;
     store.confirm_stopped(agent).await?;
     store.set_aside(agent, None).await?;
     let now = Interrupted {
@@ -762,9 +786,69 @@ async fn interrupted(desk: &Desk, agent: &Worker, who: &str) -> Result<Handed> {
         edits: None,
         until: Until::after(Duration::from_secs(60)),
     };
-    let handed = store.start_interrupted(agent, now).await?.unwrap();
-    store.runs_for(&handed.worker, who).await?;
-    Ok(handed)
+    store.start_interrupted(agent, now).await
+}
+
+/// The limit of the account is why it works there, so only the one of its own model is in its way.
+#[tokio::test]
+async fn on_the_lighter_model_an_interrupt_goes_by_the_limit_of_that_model() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let light = async |name: &str| {
+        let task = desk.ready(name).await?;
+        let first = desk.starts_as(&task, "drew").await?;
+        desk.hits(&first, desk.soon().await?).await?;
+        Ok::<_, sqlx::Error>((task, desk.go_on().await?.remove(0)))
+    };
+    let limited = async || {
+        let all = desk.store.accounts("home").await?;
+        let own = all.into_iter().find(|one| one.id == "codex").unwrap();
+        Ok::<_, sqlx::Error>(own.limit.is_some())
+    };
+    let (task, mut handed) = light("One").await?;
+    for generation in [3, 4] {
+        assert!(limited().await?);
+        handed = interrupted(&desk, &handed.worker, "drew").await?;
+        assert_eq!(handed.worker.generation, generation);
+        let view = desk.store.task("home", &task).await?.unwrap().summary;
+        let run = view.phases[0].run.as_ref().unwrap();
+        assert_eq!((&*run.account, &run.asks), ("codex", &model(SMALL)));
+    }
+    desk.finish(&handed).await?;
+    assert!(limited().await?, "it says nothing about the first model");
+
+    // The same agent on the account's own model would meet the limit at once.
+    let (task, there) = light("Two").await?;
+    (desk.store.end_run(&there.worker, Ending::Stopped, "", None)).await?;
+    desk.store.confirm_stopped(&there.worker).await?;
+    desk.store.set_aside(&there.worker, None).await?;
+    let heavy = desk.starts_as(&task, "drew").await?;
+    talks(&desk, &heavy, "drew").await?;
+    assert_eq!(told(&desk, &heavy, "drew").await?, Refusal::AtLimit.into());
+
+    // It finds the limit of its model with its last words, and nobody tries that again.
+    let ((_, itself), (_, later), (_, other)) = (
+        light("Three").await?,
+        light("Four").await?,
+        light("Five").await?,
+    );
+    for one in [&itself, &later] {
+        talks(&desk, &one.worker, "drew").await?;
+        done(told(&desk, &one.worker, "drew").await?);
+    }
+    let soon = Some(desk.soon().await?);
+    (desk.store.end_run(&itself.worker, Ending::Failed, "", soon)).await?;
+    (desk.store.end_run(&later.worker, Ending::Stopped, "", None)).await?;
+    for one in [&itself, &later] {
+        let tried = goes_on_after_words(&desk, &one.worker, "drew").await?;
+        assert_eq!(tried, Err(After::Limit));
+    }
+    talks(&desk, &other.worker, "drew").await?;
+    assert_eq!(
+        told(&desk, &other.worker, "drew").await?,
+        Refusal::AtLimit.into()
+    );
+    Ok(())
 }
 
 #[tokio::test]

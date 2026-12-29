@@ -470,6 +470,38 @@ fn a_lighter_model_goes_on_at_once() {
     orchard.stop();
 }
 
+/// The account is at its limit all the time, and the model is not.
+#[test]
+fn the_owner_can_interrupt_an_agent_on_the_lighter_model() {
+    let place = Place::lasting();
+    signs_in(&place, "kim");
+    let orchard = Orchard::start(&place);
+    let project = settle_in(&place, &orchard);
+    let works = "call get_brief {}\ncall take_messages {}\nsay I am in the middle of it.\nhang\n";
+    let (first, last) = LIMITED.split_once("== run 2\n").unwrap();
+    let script = format!("{first}== run 2\n{works}== run 3\n{last}");
+    place.script("implement", &script);
+    choose(&orchard, "lighter", STAND_IN, Some("gpt-6-luna"));
+    let task = new_task(&orchard, &project, "Alarms");
+    orchard.start_phase(&task, "Implement");
+    let shown = orchard.until(&task, "Implement", |phase| {
+        phase["run"]["generation"] == 2 && orchard.log_text(phase).contains("in the middle of it")
+    });
+    assert!(account(&orchard, STAND_IN)["limit"].is_object());
+    let (path, mut words) = note(&shown, "Implement", "Leave the bells alone.");
+    words["interrupt"] = true.into();
+    orchard.tap(&path, &words);
+    let done = orchard.until_status(&task, "Implement", "result");
+    let part = phase(&done, "Implement");
+    assert_eq!(
+        (&part["run"]["generation"], &part["run"]["asks"]["model"]),
+        (&json!(3), &json!("gpt-6-luna"))
+    );
+    assert!(orchard.log_text(part).contains("Leave the bells alone."));
+    assert!(account(&orchard, STAND_IN)["limit"].is_object());
+    orchard.stop();
+}
+
 /// How a made-up Codex answers what Orchard asks its app server, from files beside it.
 const APP_SERVER: &str = "app-server) read -r one; echo '{\"id\":1,\"result\":{}}'; read -r two; \
     read -r ask; case $ask in *rateLimits*) cat \"$(dirname \"$0\")/meters\";; \
