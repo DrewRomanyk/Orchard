@@ -330,7 +330,7 @@ export const dock = (page: Page): Locator => page.locator("#dock");
 export const step = (page: Page, name: string): Locator => page.getByRole("list", { name: "The way of this task" }).getByRole("list", { name: /^Steps of / }).getByRole("listitem").filter({ hasText: new RegExp(`^${name}`) });
 
 /** A part of a task on its page. */
-export const part = (page: Page, name: "Design" | "Changes" | "Review" | "Rollout"): Locator => page.getByRole("region", { name, exact: true });
+export const part = (page: Page, name: "Brief" | "Changes" | "Review" | "Rollout"): Locator => page.getByRole("region", { name, exact: true });
 
 /** Opens what a step made, if it is folded, and gives it. */
 export async function made(page: Page, name: string): Promise<Locator> {
@@ -349,7 +349,7 @@ export async function madeAfter(tap: Locator, name: string): Promise<Locator> {
 }
 
 /** What stands beside the task, and on a phone in its place. */
-export const beside = (page: Page, name: "Thread" | "Changes" | "Checks" | "This task" | "Artifact" | "Design"): Locator =>
+export const beside = (page: Page, name: "Thread" | "Changes" | "Checks" | "This task" | "Artifact" | "Brief"): Locator =>
   page.getByRole("complementary", { name }).or(page.locator("#main").filter({ has: page.getByRole("heading", { level: 1, name: new RegExp(`^${name}`) }) }));
 
 /** What a task is at. */

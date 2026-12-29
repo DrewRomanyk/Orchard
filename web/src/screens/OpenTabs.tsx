@@ -106,7 +106,7 @@ function faceOf(link: string, { taskOf, accounts, work, here }: Around): Face {
     }
     case "design": {
       const { publication, edit } = task?.design ?? {};
-      return { name: "Design", more: task?.title, whole: `Design${whose}`, icon: plainIcon(Page), ...(task && SIGNS[needs((item) => item.kind === "approve_design" && item.taskId === task.id) ? "needs" : publication && !edit ? "done" : "waiting"]) };
+      return { name: "Brief", more: task?.title, whole: `Brief${whose}`, icon: plainIcon(Page), ...(task && SIGNS[needs((item) => item.kind === "approve_design" && item.taskId === task.id) ? "needs" : publication && !edit ? "done" : "waiting"]) };
     }
     case "artifact": {
       const [, id] = readOf(of.join("."));

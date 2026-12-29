@@ -357,7 +357,7 @@ fn a_connected_tool_reads_and_changes_nothing() {
     );
     let approve = need(&design);
     assert!(
-        text(&approve["what"]).contains("approve the design"),
+        text(&approve["what"]).contains("approve the brief"),
         "{approve}"
     );
     assert!(text(&approve["page"]).ends_with("show=design"), "{approve}");

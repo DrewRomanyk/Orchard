@@ -9,11 +9,11 @@ const KIND = { phase: "optional phase", step: "optional step" };
 const QUIET = "text-sm text-muted-foreground";
 
 /** What changed for `useShown`, where the workflow leaves something to the owner. */
-export const OPTIONAL_CHANGED = "the optional parts of this task, or what the design recommends for them";
+export const OPTIONAL_CHANGED = "the optional parts of this task, or what the brief recommends for them";
 
 export const OPTIONAL = "Optional parts of this task";
 
-const Advised = ({ of: { advice } }: { of: Optional }) => (advice ? <>The design recommends <b className="font-semibold">{advice.on ? "yes" : "no"}</b>: <Quote text={advice.why} /></> : null);
+const Advised = ({ of: { advice } }: { of: Optional }) => (advice ? <>The brief recommends <b className="font-semibold">{advice.on ? "yes" : "no"}</b>: <Quote text={advice.why} /></> : null);
 
 /** What the owner switches on with an approval, each with what it lets an agent do. */
 export function Switches({ of, steps, switched, approved, disabled = false, set }: {

@@ -22,7 +22,7 @@ test("what needs you is listed, and what is quiet is folded into one row that co
   await expect(nav.getByRole("link", { name: /^Home/ })).toHaveText("Home8");
   const project = nav.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Orchard", exact: true }) });
   await expect(project.getByRole("link")).toHaveText([
-    "Orchard", "Write the first-run guide, design to approve", "Keep long logs readable, ready to start",
+    "Orchard", "Write the first-run guide, brief to approve", "Keep long logs readable, ready to start",
     "Replay an approval after a restart, question",
     "Package skills without their drafts, stopped",
     // Its initiatives come after what belongs to none.

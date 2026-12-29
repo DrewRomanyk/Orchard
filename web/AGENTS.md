@@ -27,7 +27,7 @@ One worker plays the tests of `tests/browser` in one page after the other, becau
 
 ## The page of a task
 
-- It keeps one shape from the first question to the end: the timeline, what is asked, the design, the changes, the rollout. Nothing has to be opened to understand where the task stands. Only what has a bar of its own opens in the panel beside it.
+- It keeps one shape from the first question to the end: the timeline, what is asked, the brief, the changes, the rollout. Nothing has to be opened to understand where the task stands. Only what has a bar of its own opens in the panel beside it.
 - What is open in that panel are tabs. The address has the one that is seen, and the settings of this browser keep the others for each task or project ([`tabs.ts`](src/ui/tabs.ts)). A tab has one or two words, and all of its name in the title ([`OpenTabs.tsx`](src/screens/OpenTabs.tsx)). Escape and Back close the panel or go back a tab, and never lose one. The browser keeps the steps to a tab that was closed, so `passBy` in [`route.ts`](src/ui/route.ts) goes past them.
 - Nothing that the owner chooses there opens a window in the middle. A choice from a list is a `SearchMenu` on its button. What needs words is a `Thing` in [`OnTask.tsx`](src/screens/OnTask.tsx), beside the task. A yes that belongs to a button elsewhere is a `Question` on it.
 - Which steps make up a phase is said once, in `phasesOf` ([`phases.ts`](src/ui/phases.ts)). The workflow says it (`partOf`), and a flat list is one phase. Whose agent goes on with a step only the Host knows (`sameAgent`). Never work that out from `sharesAgent` or the last run.

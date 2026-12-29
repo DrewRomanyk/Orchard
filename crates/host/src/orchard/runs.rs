@@ -207,7 +207,7 @@ impl Why {
             Self::SaidAll => "",
             Self::Owner => "You stopped it.",
             Self::Interrupted => "You interrupted it.",
-            Self::NewDesign => "Stopped because a new design was approved.",
+            Self::NewDesign => "Stopped because a new brief was approved.",
             Self::LeadChanged => "Stopped because you turned the Lead off or changed its account.",
             Self::Dropped => "Stopped because you dropped its task.",
             Self::Paused => "Stopped because you paused its project.",

@@ -331,7 +331,7 @@ pub fn full_phase() -> Phase {
             outdated: Some(true),
             has_it: None,
         }],
-        blocked_by: Some(s("Its design is not approved.")),
+        blocked_by: Some(s("Its brief is not approved.")),
         starts_without: Some(WithoutMerge {
             says: s(
                 "“Alarms” is merged, but Verify starts from the work of Implement, which does not \
@@ -2659,7 +2659,7 @@ pub fn rollout_plan() -> RolloutPlan {
         steps: vec![rollout_step(None)],
         says: s("Orchard moves “menu” by itself: 10% for 1 day."),
         missing: vec![s(
-            "Link the number to this task. The design calls it /home/kim/errors.jsonl.",
+            "Link the number to this task. The schedule calls it /home/kim/errors.jsonl.",
         )],
         clean_up: s("14 days after everyone has it"),
         shown: Some(s("k1 k2")),
