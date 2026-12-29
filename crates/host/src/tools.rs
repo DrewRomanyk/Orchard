@@ -50,7 +50,7 @@ const EACH: &[Role] = &[
 const BOTH: &[Role] = &[Role::Worker, Role::Lead];
 /// The same and whoever works before anything is approved. Such a run may read, ask, save its progress
 /// and write the design. A tool that reaches anybody outside of Orchard never belongs here, whatever
-/// rule the owner made for it. See decision 021.
+/// rule the owner made for it. See decision 022.
 const ALSO_BEFORE: &[Role] = &[
     Role::Worker,
     Role::Designer,

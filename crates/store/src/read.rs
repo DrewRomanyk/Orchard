@@ -476,7 +476,7 @@ pub struct TaskView {
     pub optional: Vec<OptionalView>,
 }
 
-/// How far a task is with its design. See decision 021.
+/// How far a task is with its design. See decision 022.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Designing {
     /// The revision of the newest brief.

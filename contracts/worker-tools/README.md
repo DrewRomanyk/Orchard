@@ -25,7 +25,7 @@ The input of each tool that `orchard mcp` offers and that has no contract of its
 | [finish](finish.schema.json) | Lead, thread | yes |
 | [submit_feedback](../submit-feedback/README.md) | worker, designer, Lead | no |
 
-- **A designer has only the tools that name it.** It works before the owner approved anything, see [021](../../docs/decisions/021-design-phase.md). Whoever reviews its design has the same ones without `write_design`. A new tool is refused there until somebody adds it, so never add one that reaches anybody outside of Orchard.
+- **A designer has only the tools that name it.** It works before the owner approved anything, see [022](../../docs/decisions/022-design-phase.md). Whoever reviews its design has the same ones without `write_design`. A new tool is refused there until somebody adds it, so never add one that reaches anybody outside of Orchard.
 - No field names a sender, a recipient, a phase or a kind of authority. The Host takes those from the run's token. In a closed room the tools work for [one session](../runner/README.md#one-session-has-the-tools).
 - The schema that an agent sees is simpler than the contract, because model providers refuse references and conditions. The tool's description names the conditions, and the Host applies all of them. The [checker](../../crates/host/src/schema.rs) refuses a schema with a keyword that it does not know.
 - The listing omits `task` for a worker linking its own artifact and requires it for a Lead. Only workers see `onlyThisPhase`. Threads have no message IDs to mark in `finish`. The Host still reads the original fields.

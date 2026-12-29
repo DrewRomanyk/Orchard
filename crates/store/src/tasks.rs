@@ -48,7 +48,7 @@ pub struct NewPhase<'a> {
     pub part_of: Option<&'a str>,
     /// The agent of `part_of` does it, together with all others there that share it.
     pub shares_agent: bool,
-    /// It makes the design, so it begins with the yes to the brief. See decision 021.
+    /// It makes the design, so it begins with the yes to the brief. See decision 022.
     pub designs: bool,
     pub purpose: &'a str,
     /// What must be shown before it counts as finished.
