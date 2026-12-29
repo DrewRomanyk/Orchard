@@ -72,7 +72,9 @@ async function say() {
   const plans = files.filter(one => one.isPlan).map(one => one.has), told = files.filter(one => !one.isPlan).map(one => one.has), began = Math.min(...plans.map(one => one.began));
   const { state, says, bad, untried, log } = result({ plan: plans[0], told, commit, seconds: plans.length > 0 ? (Date.now() - began) / 1000 : 0 });
   const text = [says, ...(untried.length > 0 ? ["Not tried there. If the change touches what one of these is about, play it on an owner's Mac:", ...untried.map(one => `  ${one}`)] : []), `Commit ${commit}`].join("\n");
-  await quietly(() => console.log([cut(log, 200_000), ...bad.map(one => `== ${one.name}\n${whyFailed(one.said).text}\n`), text].join("\n")));
+  // What each step said is long, and its own job has all of it. What ran, what was left out and what failed always stands here.
+  const table = log.lastIndexOf("\nWhat ran: ");
+  await quietly(() => console.log([cut(log.slice(0, table), 200_000), log.slice(table), ...bad.map(one => `== ${one.name}\n${whyFailed(one.said).text}\n`), text].join("\n")));
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `~~~~~~~~\n${text}\n~~~~~~~~\n`);
   execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", "context=Mac", "-f", `state=${state}`, "-f", `description=${says}`,
     "-f", `target_url=${process.env.GITHUB_SERVER_URL}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`], { stdio: "inherit", timeout: 60_000 });

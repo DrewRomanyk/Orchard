@@ -1090,6 +1090,31 @@ test("a yes of GitHub's Macs counts only if mac.yml of trunk said it of this ver
   assert.match(works("merge", "1"), /^The Mac's part: Passed the Mac's part: 5 tests, 1 skipped, in 12 min, on GitHub's Macs$/m);
 });
 
+test("a yes of GitHub's Macs also counts at an older commit of a change and at trunk, by the run of that commit, also on a Mac", () => {
+  const runs = "crates/host/src/orchard/runs.rs", check = STRICT.replace("data", "start"), first = git("rev-parse", "origin/trunk"), byGitHub = (at, of = at) => {
+    change(now => now.runs = [{ id: 100, status: "completed", conclusion: "success", path: ".github/workflows/mac.yml", event: "workflow_dispatch", head_branch: "trunk", head_sha: first, display_title: `The Mac's part of ${of}` }]);
+    says(at, "success", "Passed the Mac's part: 5 tests, 1 skipped, in 12 min, on GitHub's Macs", { context: "Mac", creator: { type: "Bot" }, target_url: "https://github.com/a/b/actions/runs/100" });
+  };
+  // Trunk was red on a Mac, and only its own later yes ends that.
+  const second = trunk({ "b.txt": "b\n" }), isRed = new RegExp(`^trunk IS RED ON A MAC since ${first.slice(0, 7)} or before: Failed: process a_guard$`, "m"), newest = () => /passed everything, also the Mac's part: (\w+)/.exec(works("status"))?.[1];
+  says(first, "failure", "Failed: process a_guard", { context: "Mac" });
+  says(second, "success", "Passed the whole: 5 tests");
+  const before = hub();
+  byGitHub(second, first);
+  assert.equal(newest(), undefined);
+  assert.match(works("status"), isRed);
+  write(join(root, "hub.json"), JSON.stringify(before));
+  byGitHub(second);
+  assert.equal(newest(), second);
+  assert.doesNotMatch(works("status"), isRed);
+  const ran = pull({ [runs]: "// a\nfn a() {}\n" }, { onto: first, check, isRead: false }), last = merged(ran, second, undefined, check);
+  review(last, { kind: "Strict review", strict: "Strict: start" });
+  byGitHub(ran, last);
+  refuses(/the Mac's part did not pass at \w{7}: No result: GitHub does not show that/);
+  byGitHub(ran);
+  assert.match(works("merge", "1"), new RegExp(`The Mac's part passed at ${ran.slice(0, 7)}, and only trunk came after that\\.`));
+});
+
 test("what GitHub's check of trunk left there gets its issue", () => {
   const at = trunk({ "b.txt": "b\n" }), one = { commit: at, file: "journeys/go-back.rs", name: "goes back", step: "Rust: the tests", is: "held", why: "it is a safety test", tries: { of: 9, passed: 9 }, load: { then: 31, again: 9 }, first: "it broke", said: "it broke\nand more" };
   assert.match(works("chance", "trunk"), /^No test failed by chance at \w{7}\.$/m);

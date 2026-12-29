@@ -48,6 +48,12 @@ test("without any part, or with one that was cut, came twice, ran something else
   const lost = good();
   stepOf(lost, "rust:2/3").share.ran.pop();
   assert.match(says(lost)[1], /^No result: no part ran 1 of 10 tests of "Rust: the Mac's part", such as /);
+  // GitHub refuses a status with more letters, and then nobody would read why.
+  const long = good();
+  for (const { steps } of long) for (const { share } of steps) if (share) [share.all, share.ran] = [share.all, share.ran].map(tests => tests.map(one => `${one}${"_long".repeat(20)}`));
+  stepOf(long, "rust:2/3").share.ran.pop();
+  const [state, why] = says(long);
+  assert.deepEqual([state, why.length, why.endsWith("…, on GitHub's Macs")], ["error", 139, true], why);
 });
 
 test("a test that GitHub's Mac cannot try is named with the pass, so that somebody can play it elsewhere", () => {
@@ -174,7 +180,7 @@ test("the last job writes one status to exactly this commit, with its own addres
   // What failed stands at the end of the log, however much the others said.
   Object.assign(stepOf(red, "rust:3/3"), { said: `${"x".repeat(300_000)}\n${stepOf(red, "rust:3/3").said}` });
   stepOf(red, "rust:1/3").said = stepOf(red, "rust:1/3").said.replace("\n\nfailures", "\nleft is not right\n\nfailures");
-  assert.match(runs(["say"], { told: red }).stdout.slice(-2_000), /left is not right/);
+  assert.match(runs(["say"], { told: red }).stdout.slice(-3_000), /\nWhat ran: the Mac's part, [^]*\nFAIL .* {2}Rust: the Mac's part, 1 of 3\n[^]*left is not right/);
   // If GitHub did not take it, the next step of the workflow says so.
   const lost = runs(["say"], { told: good(), gh: "exit 1" });
   assert.deepEqual([lost.status, lost.output], [1, ""]);
