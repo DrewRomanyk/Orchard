@@ -411,12 +411,9 @@ const TESTS = {
     for (const action of ["answer", "call"]) assert.match((await act(slack, folder, version, action, { text: "@here ".repeat(2600) })).refused, /^The answer is too long/);
     const { calls, callsEverybody } = await import(join(folder, "words.mjs"));
     for (const part of ["a", "a.", "a-", "a@", "1_", "é", "https:", "@ ", "a.a/"]) {
-      // With half of that, GitHub's quick computers read even the slow pattern below in less than a second, so nobody noticed it there.
-      const text = part.repeat(48_000 / part.length);
-      const from = performance.now();
-      calls(text);
-      callsEverybody(text);
-      assert(performance.now() - from < 1000, `${part} takes ${performance.now() - from} ms`);
+      const text = part.repeat(240_000 / part.length);
+      // Only the limit ends the slow patterns below, on a quick computer too. Until then nothing else here gets an answer.
+      assert.doesNotThrow(() => vm.runInNewContext("calls(text); callsEverybody(text)", { calls, callsEverybody, text }, { timeout: 1000 }), part);
     }
     assert.deepEqual(changes(slack), []);
   },
