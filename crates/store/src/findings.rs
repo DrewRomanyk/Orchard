@@ -158,11 +158,12 @@ pub(crate) fn in_order(findings: &str) -> Result<Vec<Finding>> {
 }
 
 /// Which of these names no finding that this one may answer, or one twice, counted from 0. For a design
-/// that is any review of the task's designs. For a change it is only what the owner sent to it.
+/// that is any review of the task's designs. For a change it is only what was sent to `changes`, the step
+/// that answers.
 pub(crate) async fn unknown(
     tx: &mut SqliteConnection,
     (space, task): (&str, &str),
-    of_design: bool,
+    changes: Option<&str>,
     answered: &[FindingAnswer],
 ) -> Result<Option<usize>> {
     if answered.is_empty() {
@@ -172,15 +173,14 @@ pub(crate) async fn unknown(
         "SELECT r.id, f.key+1 FROM design_reviews v JOIN results r
             ON r.space=v.space AND r.phase=v.phase AND r.generation=v.generation,
             json_each(r.findings) f
-        WHERE ?3=1 AND v.space=?1 AND v.task=?2
+        WHERE ?3 IS NULL AND v.space=?1 AND v.task=?2
         UNION SELECT c.review, c.finding FROM finding_choices c
-            JOIN results r ON r.space=c.space AND r.id=c.review
-            JOIN phases p ON p.space=r.space AND p.id=r.phase
-        WHERE ?3=0 AND c.space=?1 AND p.task=?2 AND c.choice<>'set_aside'",
+            JOIN results a ON a.space=c.space AND a.id=c.after
+        WHERE c.space=?1 AND a.phase=?3 AND c.choice<>'set_aside'",
     )
     .bind(space)
     .bind(task)
-    .bind(of_design)
+    .bind(changes)
     .fetch_all(tx)
     .await?;
     let known: BTreeSet<_> = known.iter().map(|(id, at)| (id.as_str(), *at)).collect();

@@ -280,7 +280,7 @@ function Finding({ one: { number, finding, line }, review, way, at, code, as, le
   return (
     <li id={cardId(review, number)} tabIndex={-1} aria-label={`Finding ${number}`} className="scroll-my-24">
       <FindingCard finding={found} code={code} chosen={at === number}
-        lead={as === "beside" && line !== undefined ? <button type="button" className="link font-semibold" title="Show its line" onClick={() => leadTo(number, "code")}>#{number}</button> : <b>#{number}</b>}>
+        lead={as === "beside" && line !== undefined ? <button type="button" className="link font-semibold touch:min-h-touch touch:min-w-touch" title="Show its line" onClick={() => leadTo(number, "code")}>#{number}</button> : <b>#{number}</b>}>
         {chosen && chosen.words && <Said by={chosen.choice === "ask" ? "What you asked" : "What you wrote"}><p><Inert text={chosen.words} /></p></Said>}
         {answer && (
           <Said by={answer.became === "repaired" ? `${agent} says that ${short(answer.commit)} repairs it` : answer.became === "not_followed" ? `Why ${agent} did not follow it in ${short(answer.commit)}` : `What ${agent} answers`}><p><Prose text={answer.why} /></p></Said>

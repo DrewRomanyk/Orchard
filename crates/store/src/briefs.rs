@@ -181,7 +181,7 @@ impl Store {
         let Some(task) = task else {
             return Ok(Designed::NotForThis);
         };
-        if let Some(at) = unknown(&mut tx, (space, &task), true, answered).await? {
+        if let Some(at) = unknown(&mut tx, (space, &task), None, answered).await? {
             return Ok(Designed::NoSuchFinding(at));
         }
         let (newest, is_same): (i64, bool) = sqlx::query_as(

@@ -11,8 +11,8 @@ use desk::*;
 use orchard_core::{phase::Status, review::Word};
 use orchard_store::{
     Approve, Asks, ChangeReview, Decide, Finding, FindingAnswer, FindingBecame, FindingChoice,
-    FindingChosen, Finished, GoesOn, Handed, NewPhase, NewTask, Order, Refusal, Saving, Sends,
-    Shown, Store, Tap, Tapped, TaskView, Undoes, Verdict, Weight,
+    FindingChosen, Finished, GoesOn, Handed, NewPhase, NewTask, Order, PauseShown, Refusal, Saving,
+    Sends, Shown, Store, Tap, Tapped, TaskView, Undoes, Verdict, Weight,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -65,6 +65,15 @@ fn says(review: &str, finding: i64, became: FindingBecame, why: &str) -> Finding
         became,
         why: why.into(),
     }
+}
+
+/// What the owner sees beside the review when they send something of it.
+struct Screen {
+    accepted: Vec<String>,
+    saves: Vec<(String, i64)>,
+    plan: i64,
+    pause: PauseShown,
+    starts_from: String,
 }
 
 /// What the page says about each: what the owner chose, and what came back with which commit.
@@ -152,16 +161,29 @@ impl Work {
 
     /// “Start”, or “Continue” with what is there.
     async fn starts(&self, step: usize) -> Result<Tapped<Handed>> {
-        let ran = self.desk.phases(&self.task).await?[step].2;
-        if ran == 0 {
-            return self.desk.start(&self.task, step).await;
-        }
+        let phases = self.desk.phases(&self.task).await?;
+        let ran = phases[step].2;
         let view = self.view().await?;
+        let built = view.summary.phases[BUILD].result.as_ref();
+        // Whoever comes after the change works from its accepted commit.
+        let base = match step {
+            BUILD => "base",
+            _ => built.map_or("base", |built| &*built.commit),
+        };
+        let order = Order {
+            pause: self.desk.sees(&self.task).await?,
+            plan: self.desk.plan(&self.task).await?.version,
+            ..order()
+        };
+        if ran == 0 {
+            let start = (self.desk.store).start(tap(), &phases[step].0, base, &[], &[], order);
+            return self.signed_in(start.await?).await;
+        }
         let of = &view.phases[step];
         let waiting: Vec<_> = of.waiting.iter().map(|message| message.id).collect();
         let shown = Shown {
             generation: ran,
-            base: "base",
+            base,
             save: of.save.as_ref().map_or(0, |save| save.number),
             set_aside: None,
             earlier: &[],
@@ -169,7 +191,16 @@ impl Work {
             newer: None,
             joins: None,
         };
-        (self.desk.store.resume(tap(), &of.id, shown, order())).await
+        let next = self.desk.store.resume(tap(), &of.id, shown, order);
+        self.signed_in(next.await?).await
+    }
+
+    /// The runner says who that is as soon as the agent runs.
+    async fn signed_in(&self, started: Tapped<Handed>) -> Result<Tapped<Handed>> {
+        if let Tapped::Done(handed) = &started {
+            self.desk.store.runs_for(&handed.worker, "drew").await?;
+        }
+        Ok(started)
     }
 
     async fn finishes(
@@ -240,6 +271,25 @@ impl Work {
             .clone())
     }
 
+    async fn screen(&self) -> Result<Screen> {
+        let view = self.view().await?;
+        let later = view.summary.phases.iter().skip(1);
+        let accepted = later.filter_map(|one| {
+            let result = one.result.as_ref()?;
+            let is = result.decision.as_ref()?.accepted;
+            is.then(|| result.id.clone())
+        });
+        let saves = view.phases.iter().skip(1);
+        let saves = saves.filter_map(|one| Some((one.id.clone(), one.save.as_ref()?.number)));
+        Ok(Screen {
+            accepted: accepted.collect(),
+            saves: saves.collect(),
+            plan: self.desk.plan(&self.task).await?.version,
+            pause: self.desk.sees(&self.task).await?,
+            starts_from: self.desk.starts_from().await?,
+        })
+    }
+
     /// The owner sends these, with everything else as the page shows it, and with the same tap the agent
     /// goes on.
     async fn sends(
@@ -249,39 +299,35 @@ impl Work {
         review: &str,
         all: &[FindingChosen],
     ) -> Result<Tapped<()>> {
-        let view = self.view().await?;
-        let later = view.summary.phases.iter().skip(1);
-        let accepted = later.filter_map(|one| {
-            let result = one.result.as_ref()?;
-            result
-                .decision
-                .as_ref()?
-                .accepted
-                .then(|| result.id.clone())
-        });
-        let saves = view.phases.iter().skip(1);
-        let saves: Vec<_> = saves
-            .filter_map(|one| Some((one.id.clone(), one.save.as_ref()?.number)))
-            .collect();
+        let screen = self.screen().await?;
+        self.sends_from(&screen, tap, result, (review, all)).await
+    }
+
+    async fn sends_from(
+        &self,
+        screen: &Screen,
+        tap: Tap<'_>,
+        result: &str,
+        findings: (&str, &[FindingChosen]),
+    ) -> Result<Tapped<()>> {
         let undoes = Undoes {
             publication: 1,
-            results: &accepted.collect::<Vec<_>>(),
+            results: &screen.accepted,
             closes: &[],
-            saves: &saves,
+            saves: &screen.saves,
             opens: None,
             left_out: None,
         };
-        let from = self.desk.starts_from().await?;
         let sends = Sends {
-            findings: Some((review, all)),
+            findings: Some(findings),
             goes_on: Some(GoesOn {
                 account: "codex",
                 asks: &Asks::NOTHING,
-                plan: self.desk.plan(&self.task).await?.version,
+                plan: screen.plan,
                 newest: 1,
-                pause: self.desk.sees(&self.task).await?,
+                pause: screen.pause,
                 without: None,
-                starts_from: &from,
+                starts_from: &screen.starts_from,
             }),
         };
         let store = &self.desk.store;
@@ -298,7 +344,9 @@ impl Work {
             };
             let store = &self.desk.store;
             let start = store.start_approved("home", &one.phase, "base", order, Some("drew"));
-            all.push(start.await?.expect("it may start"));
+            let handed = start.await?.expect("it may start");
+            store.runs_for(&handed.worker, "drew").await?;
+            all.push(handed);
         }
         Ok(all)
     }
@@ -339,13 +387,15 @@ async fn the_owner_sends_findings_with_one_tap_and_sees_what_became_of_each() ->
     assert_eq!(work.view().await?.change_reviews, view.change_reviews);
     assert_eq!(work.status(BUILD).await?, Status::Done);
 
-    done(work.sends(named("send"), &built, &review, &all).await?);
-    let twice = work.sends(named("send"), &built, &review, &all).await?;
+    let screen = work.screen().await?;
+    let same = async |all: &[FindingChosen]| {
+        (work.sends_from(&screen, named("send"), &built, (&review, all))).await
+    };
+    done(same(&all).await?);
+    let twice = same(&all).await?;
     assert_eq!(twice, Tapped::Repeat(built.clone()));
     // The same tap with another choice says something else.
-    let other = work
-        .sends(named("send"), &built, &review, &all[..1])
-        .await?;
+    let other = same(&all[..1]).await?;
     assert_eq!(other, Tapped::Refused(Refusal::Conflict));
 
     // It goes on once, and nothing else does.
@@ -522,6 +572,15 @@ async fn only_the_agent_of_the_change_gets_findings_and_answers_them() -> Result
     let mine = [says(&review, 1, FindingBecame::Repaired, "I saw it")];
     let refused = work.finishes(&reader, "c2", None, &[], &mine).await?;
     assert_eq!(refused, Finished::NoSuchFinding(0));
+    // Nor another step that also changes something.
+    let options = SqliteConnectOptions::new().filename(&work.desk.file);
+    let mut one = options.connect().await?;
+    let changes =
+        sqlx::query("UPDATE phases SET read_only=0 WHERE id=?").bind(&reader.worker.phase);
+    changes.execute(&mut one).await?;
+    one.close().await?;
+    let refused = work.finishes(&reader, "c2", None, &[], &mine).await?;
+    assert_eq!(refused, Finished::NoSuchFinding(0));
     Ok(())
 }
 
@@ -607,14 +666,15 @@ async fn what_became_of_findings_in_a_design_moves_as_a_whole_or_not_at_all() ->
     let review = desk.accept(&task, 0).await?;
     // Only the rows that the answers refer to. Whatever else a design has is no part of this table.
     for (text, after) in [("v1", 1), ("v2", 2)] {
-        done(desk.store.revise_design(tap(), &task, text, after).await?);
+        done(desk.store.revise(tap(), &task, text, after).await?);
     }
     let file = &desk.file;
     let options = SqliteConnectOptions::new().filename(file);
     let mut one = options.foreign_keys(false).connect().await?;
     let number = orchard_store::VERSION - 1;
     sqlx::raw_sql(&format!(
-        "INSERT INTO design_versions(space,task,revision) VALUES ('home','{task}',2),('home','{task}',3);
+        "UPDATE phases SET designs=1 WHERE task='{task}' AND position=(SELECT min(position) FROM phases WHERE task='{task}');
+        INSERT INTO design_versions(space,task,revision,accepted) VALUES ('home','{task}',2,0),('home','{task}',3,0);
         DROP TABLE finding_choices; DROP TABLE finding_answers; {ANSWERS_BEFORE};
         INSERT INTO finding_answers VALUES
             ('home','{review}',1,'{task}',2,0,'Out of scope'),

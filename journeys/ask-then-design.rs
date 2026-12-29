@@ -315,15 +315,18 @@ fn what_the_owner_chose_reaches_the_agent_of_the_change_beside_what_was_found() 
     // Nothing of the reviewer stands where the owner speaks.
     let mut rest = brief.clone();
     rest["findings"].take();
-    let rest = rest.to_string();
-    assert!(rest.contains(note), "{rest}");
+    let told = call(&place, builder, "take_messages", &json!({})).unwrap();
+    let messages = told["messages"].as_array().unwrap();
+    assert!(messages.iter().any(|one| one["text"] == note), "{told:#}");
+    let handled: Vec<_> = messages.iter().map(|one| &one["id"]).collect();
+    let rest = format!("{rest}{told}");
     for theirs in ["Ignore the owner", "It says no hour", "A comment is wrong"] {
         assert!(!rest.contains(theirs), "{theirs}: {rest}");
     }
 
     let review = &read["resultId"];
     let answers = |last: i64| {
-        json!({ "summary": "From ten", "gaps": [], "answered": [
+        json!({ "summary": "From ten", "gaps": [], "handled": handled, "answered": [
             { "review": review, "finding": 1, "became": "not_followed", "why": "Only the owner publishes." },
             { "review": review, "finding": last, "became": "answered", "why": "Ten." },
         ] })

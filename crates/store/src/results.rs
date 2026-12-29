@@ -287,7 +287,7 @@ impl Store {
             return Ok(Finished::NoDesign);
         }
         let unknown = match changes {
-            true => findings::unknown(&mut tx, (space, task), false, answered).await?,
+            true => findings::unknown(&mut tx, (space, task), Some(phase), answered).await?,
             false => (!answered.is_empty()).then_some(0),
         };
         if let Some(at) = unknown {
