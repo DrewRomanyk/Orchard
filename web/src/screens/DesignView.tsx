@@ -1,10 +1,8 @@
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useState } from "react";
 import { LONGEST_DESIGN } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { NewRevision, Phase, Task } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
-import { ChevronDown } from "../components/icons.tsx";
 import { Segmented } from "../components/segmented.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { PanelLink } from "../frame/SidePanel.tsx";
@@ -21,6 +19,7 @@ import { AcceptBrief } from "./AcceptBrief.tsx";
 import { Approve, useSwitched } from "./Approve.tsx";
 import { Others } from "./Asked.tsx";
 import { WithChips } from "./Chip.tsx";
+import { OneOf } from "./Choices.tsx";
 import { LeftToOwner, OPTIONAL } from "./Optional.tsx";
 import { leadTo } from "./Part.tsx";
 import { Reopen } from "./Reopen.tsx";
@@ -74,6 +73,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
   // Only one that the owner approves says what an approval changes.
   const edit = part === "design" ? design.edit : undefined;
   const done = part === "brief" ? "accepted" : "approved";
+  const of = part === "design" && designing ? "Version" : "Revision";
   const named = (n: number) => nameOf(task, n);
   const dropped = task.stage === "dropped";
   // What is on screen stays on screen. A newer revision is offered, never swapped in under a tap.
@@ -84,6 +84,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
   const { kept, lapsed, switched, set: setSwitched } = useSwitched(task);
   const [picked, pick] = useState<Mode>();
   const [full, setFull] = useState(0);
+  const revisionId = useId();
   const shown = revision ?? at.revision;
   const isLatest = shown === latest.number;
   const approved = yes?.revision === shown;
@@ -147,17 +148,14 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
             )}
           </p>
           {revisions.length > 1 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>{part === "design" && designing ? "Version" : "Revision"} {named(shown)}<ChevronDown /></DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuRadioGroup value={shown} onValueChange={read}>
-                  {[...revisions].reverse().map(({ number }) => {
-                    const marks = [...(number === yes?.revision ? [done] : []), ...(number === latest.number ? ["newest"] : [])];
-                    return <DropdownMenuRadioItem key={number} value={number}>{named(number)}{marks.length > 0 && ` (${marks.join(", ")})`}</DropdownMenuRadioItem>;
-                  })}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 font-normal">
+              <label htmlFor={revisionId}>{of}</label>
+              <OneOf id={revisionId} label={of} align="end" className="w-auto font-semibold" value={String(shown)} onChange={(next) => read(Number(next))}
+                options={[...revisions].reverse().map(({ number }) => {
+                  const marks = [...(number === yes?.revision ? [done] : []), ...(number === latest.number ? ["newest"] : [])];
+                  return { value: String(number), name: `${named(number)}${marks.length > 0 ? ` (${marks.join(", ")})` : ""}` };
+                })} />
+            </div>
           )}
         </div>
       )}

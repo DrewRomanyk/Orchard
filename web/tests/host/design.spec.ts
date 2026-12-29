@@ -84,7 +84,7 @@ test("a design that is sent back comes again as v2, from the same agent, with wh
   await expect(part(page, "Design")).toContainText("v2, not approved yet");
   await part(page, "Design").getByRole("radio", { name: "What changed since v1" }).click();
   await expect(part(page, "Design").locator("ins")).toContainText("At nine it is quiet");
-  await part(page, "Design").getByRole("button", { name: "Version v2" }).click();
+  await part(page, "Design").getByRole("button", { name: /^Version: v2/ }).click();
   await tapRow(page.getByRole("menuitemradio", { name: "v1", exact: true }));
   await expect(part(page, "Design")).toContainText("v2 is the newest version");
 });
