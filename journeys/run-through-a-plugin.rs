@@ -617,7 +617,7 @@ fn a_build_and_a_plugin_that_moved_keep_what_is_theirs_and_say_what_is_not() {
     let moved = shop.place.path("moved");
     let program = moved.join("target/debug/orchard");
     fs::create_dir_all(program.parent().unwrap()).unwrap();
-    copy_program(&own(env!("CARGO_BIN_EXE_orchard")), &program);
+    written_program::copy_program(&own(env!("CARGO_BIN_EXE_orchard")), &program);
     for part in ["packs", "extensions"] {
         let from = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")

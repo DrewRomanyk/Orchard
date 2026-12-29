@@ -10,7 +10,7 @@ mod lasting;
 #[path = "../../crates/runner/tests/common/own_program.rs"]
 mod own_program;
 #[path = "../../crates/runner/tests/common/written_program.rs"]
-mod written_program;
+pub mod written_program;
 
 use std::{
     collections::BTreeMap,
@@ -34,7 +34,7 @@ use orchard_runner::{Toolbox, room::FULL};
 pub use own_program::own;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-pub use written_program::{copy_program, write_program};
+pub use written_program::write_program;
 
 pub const STAND_IN: &str = "stand-in";
 const PATIENCE: Duration = Duration::from_secs(30);

@@ -219,8 +219,7 @@ fn mise_starts_nothing_of_somebody_else() {
     let write = |folder: &Path| {
         fs::create_dir_all(folder.join("below")).unwrap();
         let node = folder.join("node");
-        fs::write(&node, format!("#!/bin/sh\ntouch {}/ran\n", home.display())).unwrap();
-        fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&node, &format!("#!/bin/sh\ntouch {}/ran\n", home.display()));
         let settings = format!(
             "[env]\nX = \"{{{{ exec(command='touch {home}/ran') }}}}\"\n_.path = ['{folder}']\n\
              [tasks.hello]\nrun = 'touch {home}/ran'\n",

@@ -18,7 +18,6 @@ use std::{
 use common::{
     few_processes,
     own_program::{self, own},
-    written_program::write_program,
 };
 use orchard_runner::{
     Adapter, Assignment, Codex, Ended, Ending, Event, Exit, Failure, GuardCommand, Launch,
@@ -1038,14 +1037,24 @@ fn a_test_keeps_its_program_when_cargo_replaces_it() {
 #[cfg(target_os = "linux")]
 fn a_program_that_a_test_wrote_starts_also_while_others_start() {
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    use common::written_program::write_program;
+
+    /// Also if this test fails, or the others would go on for ever.
+    struct Enough<'a>(&'a AtomicBool);
+    impl Drop for Enough<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("program");
     let text = format!("#!/bin/sh\nexit 0\n{}", "#".repeat(4 << 20));
-    let (path, enough) = (
-        "/none:".repeat(15_000) + "/usr/bin:/bin",
-        AtomicBool::new(false),
-    );
+    let path = "/none:".repeat(15_000) + "/usr/bin:/bin";
+    let enough = AtomicBool::new(false);
     std::thread::scope(|all| {
+        let _enough = Enough(&enough);
         for _ in 0..4 {
             all.spawn(|| {
                 while !enough.load(Ordering::Relaxed) {
@@ -1054,17 +1063,10 @@ fn a_program_that_a_test_wrote_starts_also_while_others_start() {
                 }
             });
         }
-        let started: Vec<_> = (0..20)
-            .map(|_| {
-                write_program(&program, &text);
-                Command::new(&program)
-                    .status()
-                    .map_err(|error| error.kind())
-            })
-            .collect();
-        enough.store(true, Ordering::Relaxed);
-        for one in started {
-            assert!(one.expect("it starts").success());
+        for _ in 0..20 {
+            write_program(&program, &text);
+            let started = Command::new(&program).status();
+            assert!(started.expect("it starts").success());
         }
     });
 }
