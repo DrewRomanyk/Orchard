@@ -1617,6 +1617,30 @@ impl Store {
             .map(|row| Ok((row.try_get("name")?, MessageView::from(row)?)))
             .collect()
     }
+
+    /// By the ID of each phase, what its agents heard from the owner or the Lead and what still counts under
+    /// the present approval, oldest first.
+    pub async fn told_there(
+        &self,
+        space: &str,
+        task: &str,
+    ) -> Result<BTreeMap<String, Vec<ToldThere>>> {
+        let mut tx = self.0.begin().await?;
+        by_phase(&mut tx, TOLD_THERE, (space, task), |row| {
+            Ok(ToldThere {
+                publication: row.try_get("publication")?,
+                said: MessageView::from(row)?,
+            })
+        })
+        .await
+    }
+}
+
+/// What was said to the agents of a step, and the approval that it is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToldThere {
+    pub publication: i64,
+    pub said: MessageView,
 }
 
 impl TaskLine {
@@ -2167,7 +2191,8 @@ const JOINED: &str = "SELECT j.*,
 macro_rules! said {
     () => {
         concat!(
-            "SELECT d.phase, p.name, d.id, e.kind, e.key, e.value, e.author, e.at, ",
+            "SELECT d.phase, p.name, d.id, e.kind, e.key, e.value, e.author, e.at,
+    coalesce(q.publication,cast(e.revision AS INTEGER)) AS publication, ",
             note_fate!(),
             ",
     coalesce(o.consequence,'') AS consequence, '' AS output, '' AS ran_on,
@@ -2212,6 +2237,16 @@ const TOLD_BEFORE: &str = concat!(
     "AND (d.state='done' OR d.state='leased' AND d.phase<>?2)
     AND p.shares_agent=1 AND p.id IN (SELECT step FROM one_agent WHERE space=?1 AND phase=?2)
     ORDER BY ",
+    place!(),
+    ") WHERE outdated=0"
+);
+
+/// The same for whoever works on a later step with an agent of its own, by step. What was said there can have
+/// changed what is right, and the design does not say so.
+const TOLD_THERE: &str = concat!(
+    "SELECT * FROM (",
+    said!(),
+    "AND p.task=?2 AND d.state IN ('done','leased') ORDER BY ",
     place!(),
     ") WHERE outdated=0"
 );

@@ -259,8 +259,8 @@ fn the_agent_of_a_phase_goes_on_with_its_next_step() {
 }
 
 /// It knows nothing of the first step but what Orchard kept, and hears that whole, with whose words they
-/// are, also if the first one never said that it heard them. A step with an agent of its own hears only
-/// results.
+/// are, also if the first one never said that it heard them. A step with an agent of its own hears it with
+/// the results.
 #[test]
 fn another_model_gets_a_new_agent_that_hears_what_the_first_one_was_told() {
     hears_what_the_first_one_was_told(WORKS);
@@ -287,6 +287,11 @@ fn hears_what_the_first_one_was_told(first: &str) {
     assert!(before.contains("The bells of the church stay."), "{before}");
     assert!(before.contains("\"phase\": \"Reproduce\""), "{before}");
     assert!(before.contains("\"kind\": \"note\""), "{before}");
+    assert_eq!(
+        log.matches("The bells of the church stay.").count(),
+        1,
+        "told once: {log}"
+    );
     // Nobody goes on with the first one any more.
     story.until_kept(1);
 
@@ -306,7 +311,15 @@ fn hears_what_the_first_one_was_told(first: &str) {
 
     let (_, log) = story.does(&orchard, OWN);
     assert!(!log.contains("toldBefore"), "{log}");
-    assert!(!log.contains("The bells of the church"), "{log}");
+    let (_, there) = log.split_once("\"earlier\"").expect("it hears results");
+    assert_eq!(there.matches("\"told\"").count(), 2, "{there}");
+    for note in [
+        "The bells of the church stay.",
+        "The clock too.",
+        "And the phone.",
+    ] {
+        assert_eq!(there.matches(note).count(), 1, "{note}: {there}");
+    }
     orchard.stop();
 }
 
