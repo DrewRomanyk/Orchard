@@ -13,6 +13,7 @@ use orchard_core::{
     point::Stage,
     question::Kind,
     review::Word,
+    wait,
 };
 use orchard_store::{
     AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, Designed, Ending, Finding,
@@ -849,6 +850,8 @@ async fn a_task_whose_design_the_owner_wrote_is_done_like_any_other() -> Result<
             .await?,
     );
     done(work.approves(tap(), 2).await?);
+    let at = desk.store.could_wait("home", &work.task).await?.unwrap();
+    assert_eq!(at.step, wait::Step::Phase(2));
     desk.accept(&work.task, BUILD).await?;
     let blocked = Status::Blocked(Blocker::OtherTask);
     assert_eq!(desk.phases(&waiter).await?[0].1, blocked);
@@ -875,6 +878,7 @@ async fn a_design_is_never_the_work_that_a_task_leaves() -> Result<()> {
     let left = store.accepted_commits("home", &work.desk.project).await?;
     assert!(left.is_empty(), "{left:?}");
     // So the owner cannot go on with it and without the rest either, even if that only reads.
+    done(work.approves(tap(), 2).await?);
     sqlx::query("UPDATE phases SET read_only=1")
         .execute(&work.desk.raw)
         .await?;

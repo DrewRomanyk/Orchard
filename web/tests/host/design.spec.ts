@@ -57,7 +57,7 @@ test("one agent asks, designs and is read, and only the yes to its design lets a
   await expect(part(page, "Design")).toContainText("Nobody said what a holiday is.");
   await expect(part(page, "Design")).toContainText("The review of v1: it found nothing to repair.");
   await expect(approve).toContainText(/Builds it:?/);
-  await expect(page.getByRole("link", { name: /Stand-in.*Conversation/ }), "one conversation, with whoever designed it").toHaveCount(1);
+  await expect(page.getByRole("link", { name: /Stand-in.*Thread/ }), "one conversation, with whoever designed it").toHaveCount(1);
   await audit(page);
 
   await page.goto(`${orchard.url}#/needs-you`);
@@ -66,7 +66,7 @@ test("one agent asks, designs and is read, and only the yes to its design lets a
   await button(page, "Approve the design and start Build").click();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
   await expect(part(page, "Design")).toContainText(/v1, approved by you/);
-  await expect(page.getByRole("link", { name: /Stand-in.*Conversation/ }), "and one with whoever built it").toHaveCount(2);
+  await expect(page.getByRole("link", { name: /Stand-in.*Thread/ }), "and one with whoever built it").toHaveCount(2);
   expect(taps(orchard, "/accept-brief")).toHaveLength(1);
   expect(taps(orchard, "/approve")).toHaveLength(1);
 });
@@ -138,8 +138,11 @@ test("without an agent that finishes, the owner writes the design and it is buil
   await expect(button(page, "Continue with Stand-in")).toBeVisible();
   await page.getByRole("button", { name: "write the design yourself" }).click();
   await page.getByRole("textbox", { name: "Design" }).fill(design("Mine"));
-  await page.reload();
-  await expect(page.getByRole("textbox", { name: "Design" }), "nothing of it is lost with the page").toHaveValue(design("Mine"));
+  const task = page.url();
+  await page.goto(`${orchard.url}#/needs-you`);
+  await expect(page.getByRole("table", { name: "Needs you" })).toBeVisible();
+  await page.goto(task);
+  await expect(page.getByRole("textbox", { name: "Design" }), "it waits while the owner looks elsewhere").toHaveValue(design("Mine"));
   await button(page, "Save as a new version").click();
   await expect(page.getByRole("region", { name: "Approve v1" })).toBeVisible(PLAYED);
   await expect(step(page, "Align")).toHaveText(/Left out|left out|done/);

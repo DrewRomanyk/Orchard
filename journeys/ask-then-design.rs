@@ -351,7 +351,6 @@ fn a_crash_loses_and_doubles_nothing() {
     orchard.stop();
 }
 
-/// The agent ends without a design, and the owner has every way on.
 /// The whole Host lets it go on by itself, as the owner chose for the limit of its account. Nothing is
 /// approved then, so it has to know the yes to the brief.
 #[test]
@@ -359,9 +358,10 @@ fn a_designer_goes_on_after_the_limit_of_its_account() {
     let (place, orchard, id) = begin(&format!(
         "== run 1\ncall get_brief {{}}\nlimit 3600\n== run 2\n{THEN_DESIGNS}"
     ));
+    let who = orchard.signed_in(STAND_IN);
     let choice = json!({
         "requestId": new_id(), "number": 0, "holds": false,
-        "then": { "step": "reset", "accountId": STAND_IN },
+        "then": { "step": "reset", "accountId": STAND_IN, "signedIn": who, "theirs": who },
     });
     orchard.tap("/api/accounts/stand-in/at-limit", &choice);
     let (path, body) = accept(&orchard, &orchard.task(&id), true);
@@ -383,6 +383,7 @@ fn a_designer_goes_on_after_the_limit_of_its_account() {
     orchard.stop();
 }
 
+/// The agent ends without a design, and the owner has every way on.
 #[test]
 fn a_designer_that_fails_leaves_the_owner_every_way_on() {
     let (place, orchard, id) = begin("call get_brief {}\ncrash 3");
