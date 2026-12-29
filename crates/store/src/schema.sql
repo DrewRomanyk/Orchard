@@ -780,11 +780,19 @@ CREATE TABLE IF NOT EXISTS drafts_known (
     PRIMARY KEY (space, mark)
 ) STRICT;
 
--- The same version later is not the one that the owner saw, because something else was there meanwhile.
+-- The same version later is not the one that the owner saw, because something else was there meanwhile. Another
+-- kind that has the same one may never look in that time, so its yes ends here too: by the address, or because
+-- Orchard sent the new commit on top of the one of the yes.
 CREATE TRIGGER IF NOT EXISTS draft_yes_of_other_version AFTER UPDATE OF version ON artifacts
 WHEN new.version <> old.version BEGIN
     UPDATE draft_yeses SET ended = 'changed'
-    WHERE space = new.space AND artifact = new.id AND ended IS NULL;
+    WHERE space = new.space AND ended IS NULL AND (artifact = new.id
+        OR version = old.version AND artifact IN (SELECT id FROM artifacts WHERE space = new.space
+            AND lower(link) IN (lower(old.link), lower(new.link)))
+        OR version IN (SELECT s.commit_id FROM sendings n JOIN sendings s ON s.space = n.space
+            AND s.rowid < n.rowid
+            AND (n.host, n.repository, n.onto) = (s.host, s.repository, coalesce(s.number, s.onto))
+            WHERE n.space = new.space AND n.commit_id = new.version));
 END;
 
 -- With each look, because one that was found can go out again. While it is on its way nothing is said about it.

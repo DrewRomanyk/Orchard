@@ -932,6 +932,27 @@ impl Office {
         Ok(second)
     }
 
+    /// The owner's own tap sends the accepted work as another commit. Gives the sending.
+    async fn sends_later(
+        &self,
+        task: &str,
+        result: &str,
+        (commit, parent, files): (&str, &str, &str),
+    ) -> Result<String> {
+        let store = &self.desk.store;
+        let now = store.task("home", task).await?.unwrap().sending.unwrap();
+        let new = NewSending {
+            commit: commit.into(),
+            parent: parent.into(),
+            draft: false,
+            ..a_draft(result, files, Some(7))
+        };
+        let on = (Some((&*now.id, now.tries)), None);
+        let sent = done(store.send(tap(), task, &new, on).await?).id;
+        assert_eq!(store.may_push("home", (&sent, 1)).await?, Ok(()));
+        Ok(sent)
+    }
+
     /// The same, and nobody hears whether it arrived. Gives the sending.
     async fn repairs_and_loses_the_answer(&self, task: &str, first: &str) -> Result<String> {
         self.send_back(first, "one").await?;
@@ -2886,5 +2907,130 @@ async fn what_a_look_found_counts_under_each_kind_that_reads_the_same_by_now() -
     office.reads(&elsewhere, EIGHT, "sent", Some(true)).await?;
     let ends = office.finishes(&id).await?;
     assert_eq!(ends, Tapped::Refused(Refusal::Outdated));
+    Ok(())
+}
+
+/// The owner said yes under two kinds, and then another commit was there for a while. Only one kind looked in
+/// that time, and both read the earlier commit after it.
+#[tokio::test]
+async fn another_commit_ends_the_yes_under_a_kind_that_never_saw_it() -> Result<()> {
+    // The commit that comes, where the first kind finds it, and where the other one reads before and after that.
+    let orders = [
+        (
+            "sent-2",
+            ADDRESS,
+            [ADDRESS, ADDRESS],
+            "a later one of Orchard",
+        ),
+        (
+            "sent-2",
+            RENAMED,
+            [ADDRESS, RENAMED],
+            "and the repository was renamed",
+        ),
+        (
+            "theirs",
+            ADDRESS,
+            [ADDRESS, ADDRESS],
+            "one of somebody else",
+        ),
+        (
+            "theirs",
+            RENAMED,
+            [ADDRESS, ADDRESS],
+            "and the other one missed the new name",
+        ),
+        (
+            "theirs",
+            RENAMED,
+            [RENAMED, RENAMED],
+            "and the other one knew the new name",
+        ),
+    ];
+    for (commit, finds_at, [before, after], order) in orders {
+        for arrived in [true, false] {
+            let (office, task, other) = with_a_rule().await?;
+            let (first, mine) = office.has_a_draft(&task).await?;
+            let twin = office.adds(&other, OTHER_KIND, "seven", ADDRESS).await?;
+            office.reads(&mine, ADDRESS, "sent", Some(false)).await?;
+            office.reads(&twin, before, "sent", Some(false)).await?;
+            office.send_back(&first, "one").await?;
+            let second = office.hands_in(&task, "two").await?;
+            office.accepts(&task, &second).await?;
+            for id in [&mine, &twin] {
+                done(office.says_yes(id, "sent").await?);
+            }
+            assert_eq!(office.acts().await?.len(), 2, "{order}: the owner said yes");
+            if commit == "sent-2" {
+                // In a step of its own, so the address says nothing about the commit.
+                office.reads(&mine, finds_at, "sent", Some(false)).await?;
+                let sent = office
+                    .sends_later(&task, &second, ("sent-2", "sent", "two"))
+                    .await?;
+                office.reads(&mine, finds_at, commit, Some(false)).await?;
+                match arrived {
+                    true => office.stands(&sent, Stood::Open, (true, false)).await?,
+                    // Orchard looks it up only after somebody took it out.
+                    false => office.loses(&sent, 1, Some(false)).await?,
+                }
+                office.reads(&mine, finds_at, commit, Some(false)).await?;
+            } else {
+                office.reads(&mine, finds_at, commit, Some(false)).await?;
+            }
+            office.reads(&mine, finds_at, "sent", Some(false)).await?;
+            office.reads(&twin, after, "sent", Some(false)).await?;
+            office
+                .nothing_acts(&format!("{order}, arrived {arrived}"))
+                .await?;
+            let begins = office.begins(&other, &twin).await?;
+            assert!(!matches!(begins, Allowed::Now { .. }), "{order}");
+            done(office.says_yes(&twin, "sent").await?);
+            assert_eq!(
+                office.acts().await?.len(),
+                1,
+                "{order}: they can say it again"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Another pull request can have the same commit for a while, and a kind can be late.
+#[tokio::test]
+async fn a_yes_stays_if_another_commit_says_nothing_about_it() -> Result<()> {
+    let (office, task, other) = with_a_rule().await?;
+    let (first, mine) = office.has_a_draft(&task).await?;
+    office.reads(&mine, ADDRESS, "sent", Some(false)).await?;
+    let eight = office.adds(&other, OTHER_KIND, "eight", EIGHT).await?;
+    office.reads(&eight, EIGHT, "sent", Some(false)).await?;
+    done(office.says_yes(&eight, "sent").await?);
+    office.reads(&mine, ADDRESS, "theirs", Some(false)).await?;
+    assert_eq!(office.acts().await?.len(), 1, "another address");
+
+    office.send_back(&first, "one").await?;
+    let second = office.hands_in(&task, "two").await?;
+    office.accepts(&task, &second).await?;
+    let sent = office
+        .sends_later(&task, &second, ("sent-2", "sent", "two"))
+        .await?;
+    office.stands(&sent, Stood::Open, (true, false)).await?;
+    office.reads(&mine, ADDRESS, "sent-2", Some(false)).await?;
+    office.takes_back(&task, &second).await?;
+    let third = office.hands_in(&task, "three").await?;
+    office.accepts(&task, &third).await?;
+    let sent = office
+        .sends_later(&task, &third, ("sent-3", "sent-2", "three"))
+        .await?;
+    office.stands(&sent, Stood::Open, (true, false)).await?;
+    office.reads(&mine, ADDRESS, "sent-3", Some(false)).await?;
+    done(office.says_yes(&mine, "sent-3").await?);
+    let before = office.acts().await?;
+    let late = office.adds(&other, OTHER_KIND, "seven", ADDRESS).await?;
+    office.reads(&late, ADDRESS, "sent-2", Some(false)).await?;
+    let after = office.acts().await?;
+    assert!(
+        before.contains(&task) && after.contains(&task),
+        "it is only late"
+    );
     Ok(())
 }

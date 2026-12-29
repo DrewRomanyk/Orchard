@@ -181,7 +181,7 @@ Decided on 2026-12-27 for now, and it can change later. A pull request that Orch
 1. **At a pull request that is a draft no rule of the owner acts,** whoever opened it. If nobody can read whether it is or was one, none acts either.
 2. **Orchard by itself only opens drafts,** adds commits only while it is still a draft, and never makes it ready.
 3. **“Make ready for review” is always the owner's own tap,** for exactly the commit on screen. It names the rules that act from then on.
-4. **That yes stays with the pull request,** not with a task, a project or a way of sending. Another commit there ends it, and so does work that the owner opens again, also if two kinds know the same pull request. The same address or the same commit says that they do.
+4. **That yes stays with the pull request,** not with a task, a project or a way of sending. Another commit there ends it, and so does work that the owner opens again, also if two kinds know the same pull request and only one of them looked. The same address or the same commit says that they do.
 5. **If something was a draft and has no such yes,** nothing acts there until the owner taps “Let my rules act”, also if somebody else made it ready at GitHub.
 
 **GitHub's own history says whether it was a draft.** We first trusted what Orchard remembers. Two reviews found six ways around that on 2026-12-28, all for one reason: Orchard can lose an answer, forget a project, or look too late. So [the kind](../../contracts/artifact/README.md#drafts) now says three things in each reading: whether it is a draft, whether it ever was one, and how often it became one again.
@@ -214,6 +214,7 @@ Decided on 2026-12-27 for now, and it can change later. A pull request that Orch
 - Whether “Make ready for review” happened, if its answer was lost. It stays the owner's yes to that commit until they say that it did not happen.
 - That two entries are one pull request, if two kinds write its address in different ways and read it at different commits. Opening the work again then ends the yes under one of them only.
 - That a commit was taken out again before any look found it, or if only a kind found it that writes the address in another way. The owner cannot say yes to the earlier one then, until another commit is there.
+- That a commit of somebody else was there and is gone again, if only another kind saw it that had not read the one of the yes before, or that writes the address in another way.
 - Whether the program of a kind tells the truth. The owner agrees to its files.
 - That something is a pull request, if its kind names no `draft` and gives no address, or one that does not look like GitHub's.
 
