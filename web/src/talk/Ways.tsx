@@ -72,7 +72,7 @@ export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, a
     const way = chosen ?? usual;
     // Only what tells the owner of the run makes it one that they know.
     const tell = (says: ReactNode) => { seen.set(key, run); return refuse(says); };
-    if (run === undefined && way !== "queue" && seen.get(key) !== undefined) return tell(<>No agent is at work here now, so nothing was sent. Send it as a new message if you want to.</>);
+    if (run === undefined && way !== "queue" && !(seen.has(key) && seen.get(key) === undefined)) return tell(<>No agent is at work here now, so nothing was sent. Send it as a new message if you want to.</>);
     const goes = (way: Way) => { say(undefined); refused.current = undefined; return way; };
     if (run === undefined) return goes("queue");
     const why = off(way);

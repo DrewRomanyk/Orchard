@@ -65,13 +65,19 @@ export function useNote(phase: Phase, task: Task) {
   /** The same words go out again as the very same tap, whoever is at work by now, and in the way that was chosen for them. */
   const again = sent?.publication === design?.number && sent?.text === text ? sent : undefined;
   const shown: Shown<NonNullable<typeof now.facts> | { again: typeof again & object }> = again ? { ...nothing, facts: { again } } : now;
-  const send = (was: NonNullable<typeof shown.facts>, { focus, interrupts = false }: { focus?: string[]; interrupts?: boolean } = {}) => {
+  const send = async (was: NonNullable<typeof shown.facts>, { focus, interrupts = false }: { focus?: string[]; interrupts?: boolean } = {}) => {
     const body = "again" in was ? was.again : {
       text, publication: was.design.number, ...was.receiver, ...(was.outdates ? { outdates: was.outdates.id } : {}), ...(interrupts && { interrupt: true }),
     };
     if ("again" in was && told) tell({ ...told, past: false });
     else tell({ text, had: [...phase.waiting, ...phase.takenUp].map(({ id, first = id }) => first) });
-    void change.send<Task, NoteBody>(at, body, { say: body.interrupt ? `Interrupted. ${GOES_ON_SOON}` : "Note left for the worker", shows: paths.read.task(task.id), sent: key, done: over, refused: (why) => { if (why.error !== "signed_out") over(); }, ...(focus !== undefined && { focus }) });
+    await change.send<Task, NoteBody>(at, body, { say: body.interrupt ? `Interrupted. ${GOES_ON_SOON}` : "Note left for the worker", shows: paths.read.task(task.id), sent: key, done: over, refused: (why) => { if (why.error !== "signed_out") over(); }, ...(focus !== undefined && { focus }) });
+    // They let go of an interrupt while it was on its way. If its answer is lost, the same words must not stop anyone again by themselves.
+    if (body.interrupt && !host.isBusy(at) && host.draft<Told>(`${key} sent`)?.past) {
+      over();
+      host.forget(at);
+      troubles.drop(at);
+    }
   };
   return { words, set, receiver, outdates, change, shown, send, again, reaches: design !== undefined };
 }
@@ -86,7 +92,7 @@ export function Note({ phase, task }: { phase: Phase; task: Task }) {
         {(ids) => <Textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
       {outdates && <Outdates />}
-      <Act change={change} shown={shown} off={!words.text.trim() ? "Write the note first." : again?.interrupt && "It is not known whether you interrupted the worker with these words. Send them again from its thread, or change them."} onAct={(was) => send(was)}>Leave this note</Act>
+      <Act change={change} shown={shown} off={!words.text.trim() ? "Write the note first." : again?.interrupt && "It is not known whether you interrupted the worker with these words. Send them again from its thread, or change them."} onAct={(was) => void send(was)}>Leave this note</Act>
     </>
   );
 }

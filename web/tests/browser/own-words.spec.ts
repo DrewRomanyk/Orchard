@@ -326,6 +326,25 @@ test("whoever usually interrupts is asked before their words start an agent, onc
   expect(taps(orchard).map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Leave that and look at the test", working: false })]);
 });
 
+test("whoever usually interrupts is asked too if the page was loaded again since and does not know whom they wrote to", async ({ page, orchard }) => {
+  const lead = orchard.mock.project("prj-orchard").lead!;
+  await usually(page, "interrupt");
+  await orchard.open("projects/prj-orchard/new-initiative");
+  const box = page.getByLabel("What do you want to reach?");
+  await box.fill("Calm nights");
+  await expect(send(page)).toHaveText("Interrupt");
+  lead.status = "idle";
+  await page.reload();
+  await expect(box).toHaveValue("Calm nights");
+  await expect(send(page)).toHaveText("Send");
+  await send(page).click();
+  await expect(page.getByText("No agent is at work here now, so nothing was sent.")).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
+  await page.waitForTimeout(500);
+  await send(page).click();
+  await expect.poll(() => orchard.sent().map(({ body }) => body)).toEqual([expect.objectContaining({ text: "Calm nights", working: false })]);
+});
+
 test("nobody knows for which run words were written in the window beside the conversation, so Interrupt asks first", async ({ page, orchard }) => {
   await orchard.open("tasks/t-pays");
   const window = await more(page, "Leave a note for the worker…");
@@ -961,6 +980,35 @@ test("words that the owner clears while their interrupt is on its way do not swa
   expect(second!.body.requestId).not.toBe(first!.body.requestId);
   expect(second!.body).toMatchObject({ interrupt: true, generation: phase.run!.generation });
   await expect(mine(page, "Look at the flag first")).toHaveCount(2);
+});
+
+test("words that the owner wrote anew after an interrupt that got lost go out in the usual way, and stop nobody", async ({ page, orchard }) => {
+  const box = await interrupts(page, orchard, "the agent of a task");
+  let lose = () => {};
+  const lost = new Promise<void>((resolve) => { lose = resolve; });
+  // The Host never hears of it.
+  await page.route("**/notes", async (route) => { await lost; await route.abort(); }, { times: 1 });
+  const first = page.waitForRequest("**/notes");
+  await interrupt(page);
+  expect((await first).postDataJSON()).toMatchObject({ interrupt: true });
+  await page.goto(`${orchard.url}#/tasks/t-pays`);
+  await page.goto(`${orchard.url}#/${PLACES["the agent of a task"].at}`);
+  await expect(box).toHaveValue("Look at the flag first");
+  const failed = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/notes"));
+  await box.fill("");
+  lose();
+  await failed;
+  await box.fill("Look at the flag first");
+  await expect(send(page)).toHaveText("Queue");
+  await expect(others(page)).toBeVisible();
+  await expect(page.getByText(/will not happen twice/)).toHaveCount(0);
+  await send(page).click();
+  await expect.poll(() => taps(orchard).length).toBe(1);
+  const { body } = taps(orchard)[0]!;
+  expect(body).toMatchObject({ text: "Look at the flag first" });
+  expect(body.interrupt).toBeUndefined();
+  expect(body.requestId).not.toBe((await first).postDataJSON().requestId);
+  await expect(tray(page)).toContainText("Look at the flag first");
 });
 
 test("words that the owner writes anew while the same ones are on their way stay when those arrive", async ({ page, orchard }) => {
