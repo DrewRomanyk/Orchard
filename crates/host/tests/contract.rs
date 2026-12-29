@@ -212,10 +212,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         asks: None,
         ..rollout_logs()
     };
-    add(
-        "RolloutLogs",
-        vec![json(&rollout_logs()), json(&as_usual)],
-    );
+    add("RolloutLogs", vec![json(&rollout_logs()), json(&as_usual)]);
     let wordless = LogReading {
         words: None,
         ..log_reading(LogsWere::Reads)

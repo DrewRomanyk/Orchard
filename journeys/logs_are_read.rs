@@ -117,7 +117,9 @@ fn only_a_clear_word_lets_the_flag_go_up_by_itself() {
     assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(2));
     host.stop();
     // What it read is nowhere.
-    keeps_nothing_of(&shop, "4242");
+    for part in ["kim@example.com", "paid with 4242", "GET /menu"] {
+        keeps_nothing_of(&shop, part);
+    }
 }
 
 /// Neither the database nor any other file of Orchard has these bytes.
@@ -132,8 +134,10 @@ fn keeps_nothing_of(shop: &Shop, words: &str) {
             } else if kind.is_file() {
                 let all = fs::read(one.path()).unwrap();
                 let mut parts = all.windows(words.len());
-                let there = parts.any(|part| part == words.as_bytes());
-                assert!(!there, "{} has it", one.path().display());
+                let there = parts.position(|part| part == words.as_bytes());
+                let around = there.map(|at| &all[at.saturating_sub(80)..all.len().min(at + 80)]);
+                let around = around.map(String::from_utf8_lossy);
+                assert_eq!(around, None, "{} has it", one.path().display());
             }
         }
     }
@@ -263,8 +267,15 @@ fn a_stop_while_somebody_reads_opens_nothing_by_itself() {
         assert_eq!(shop.flag(), (true, 10), "{point}");
         let clear = "SELECT count(*) FROM log_readings WHERE says='clear'";
         assert_eq!(shop.place.number(clear), Some(i64::from(known)), "{point}");
-        shop.passes(HOUR, 0.01);
+        // What it said counts for an hour.
+        shop.passes(HOUR / 2, 0.01);
         let host = shop.host();
+        if point == "start recorded" {
+            // Nobody knows what that one read, so a second one begins after a pause.
+            until_seen(&host, &task, |one| readings(one) == ["cannot_tell"]);
+            assert_eq!(shop.flag(), (true, 10), "{point}");
+            shop.passes(10 * MINUTE, 0.01);
+        }
         until_share(&shop, &host, &task, 50);
         let runs = shop.place.number("SELECT count(*) FROM runs").unwrap();
         let once = if point == "start recorded" { 2 } else { 1 };
@@ -272,4 +283,33 @@ fn a_stop_while_somebody_reads_opens_nothing_by_itself() {
         assert_eq!(shop.moves(), ["10.0 did", "50.0 did"], "{point}");
         host.stop();
     }
+}
+
+/// A part of the log is missing, so nobody could say that nothing is in it.
+#[test]
+fn a_log_with_a_gap_starts_nobody() {
+    let shop = Shop::new();
+    plays(&shop, &[&says("clear", "Nothing is new.")]);
+    let host = shop.host();
+    let (task, log) = with_logs(&shop, &host);
+    lets_go(&host, &task, &log, true);
+    host.tap(&format!("/api/tasks/{task}/approve"), &chosen(&host, &task));
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    host.stop();
+    shop.passes(DAY, 0.01);
+    let all = fs::read_to_string(shop.path("shop.log")).unwrap();
+    let all: Vec<_> = all.lines().collect();
+    let (start, end) = (&all[..all.len() - 20], &all[all.len() - 5..]);
+    let gap = [start, end].concat().join("\n") + "\n";
+    fs::write(shop.path("shop.log"), gap).unwrap();
+    let host = shop.host();
+    let one = until_seen(&host, &task, |one| readings(one) == ["cannot_tell"]);
+    let words = text(&one["logs"]["readings"][0]["words"]);
+    assert!(words.contains("is missing"), "{one}");
+    assert_eq!(one["logs"]["used"], 0);
+    assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(0));
+    assert_eq!(shop.flag(), (true, 10));
+    host.stop();
 }

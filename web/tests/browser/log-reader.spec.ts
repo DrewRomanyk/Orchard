@@ -29,28 +29,30 @@ test("a schedule with logs gets its yes once an agent is chosen that may have th
   await who.getByRole("button", { name: "Agent that reads the logs" }).click();
   const list = page.getByRole("dialog", { name: "Agent that reads the logs" });
   await expect(list).toContainText("It never starts without your tap");
-  await list.getByRole("option", { name: /Stand-in/ }).first().click();
+  await list.getByRole("button", { name: "Codex, GPT Small", exact: true }).click();
   await expect(yes).toBeDisabled();
-  await expect(yes).toHaveAccessibleDescription(/Off until Stand-in may have the log\./);
+  await expect(yes).toHaveAccessibleDescription(/Off until Codex may have the log\./);
   await expect(who).toContainText("sends the words of this log to the provider of its model");
   await audit(page);
-  await who.getByRole("button", { name: "Let Stand-in have this log" }).click();
-  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-guide/log-readers", body: { artifactId: "art-log", accountId: "acc-demo", yes: true } });
-  await expect(who).toContainText("Stand-in may have the words of this log already.");
+  await who.getByRole("button", { name: "Let Codex have this log" }).click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-guide/log-readers", body: { artifactId: "art-log", accountId: "acc-codex", yes: true } });
+  await expect(who).toContainText("Codex may have the words of this log already.");
   await yes.click();
-  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ rollouts: [{ shown: "k1 k2", reader: { accountId: "acc-demo" } }] });
-  await expect(flag(page)).toContainText("checkout.log read by Stand-in before each step");
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ rollouts: [{ shown: "k1 k2", reader: { accountId: "acc-codex", asks: { model: "gpt-small" } } }] });
+  await expect(flag(page)).toContainText("checkout.log read by Codex before each step");
 });
 
 test("a yes after the approval names the agent too, and whoever may have the log stands there first", async ({ page, orchard }) => {
   const { mock } = orchard;
   const task = mock.task("t-guide");
-  mock.plans(task, ["Link the log to this task."]);
+  mock.plansWithLogs(task, ["Link the log to this task."]);
   await orchard.open("tasks/t-guide");
   await (await startLater(page)).click();
+  const yes = part(page, "Rollout").getByRole("button", { name: "Let Orchard move it" });
+  await expect(yes).toBeDisabled();
   mock.plansWithLogs(task).agents.find(({ accountId }) => accountId === "acc-demo")!.getsThem = true;
   mock.changed([task.id], [task.projectId]);
-  const yes = part(page, "Rollout").getByRole("button", { name: "Let Orchard move it" });
+  // Nobody could read before, so an agent that is there now is no news.
   await expect(yes).toBeEnabled();
   // The owner takes the log back in another tab. Then somebody else would have to read.
   task.rolloutPlans!.plans[0]!.logs!.agents.forEach((one) => { one.getsThem = one.accountId === "acc-codex"; });

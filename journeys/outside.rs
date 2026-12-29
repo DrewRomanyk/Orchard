@@ -95,6 +95,7 @@ impl Letter {
             }),
             place: self.place.map(Into::into),
             measured: None,
+            logs: None,
         }
     }
 }

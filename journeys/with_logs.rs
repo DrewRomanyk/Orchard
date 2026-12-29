@@ -41,7 +41,9 @@ impl Menu {
     async fn with_logs() -> Result<Self> {
         let with = block(STEPS).replace("if a number", &format!("{LOG}if a number"));
         let mut menu = Self::designed(&design(&with)).await?;
-        let log = link(&menu.desk.store, "home", linked("shop.log", &menu.task)).await?;
+        let store = &menu.desk.store;
+        done(store.set_balanced(tap(), "codex", true, false).await?);
+        let log = link(store, "home", linked("shop.log", &menu.task)).await?;
         menu.logs = Some(Reading {
             artifact: log.artifact,
             agent: Agent {
@@ -135,8 +137,9 @@ async fn a_clear_word_before_each_step_lets_it_go_up() -> Result<()> {
     assert_eq!(standing.is_for, RunFor::Logs { rollout: id });
     assert!(standing.read_only && standing.automatic);
     assert_eq!(standing.asks.model.as_deref(), Some("small"));
-    assert!(store.admit(menu.reader(), "a hash").await?);
-    let admitted = store.admitted("a hash").await?;
+    let hash = "ab".repeat(32);
+    assert!(store.admit(menu.reader(), &hash).await?);
+    let admitted = store.admitted(&hash).await?;
     assert_eq!(admitted, Some((menu.reader().clone(), Role::Logs)));
     // Asking again starts nobody else, however often Orchard looks.
     assert_eq!(menu.later(60_000).await?, Next::Stands(Why::LogsAreRead));
@@ -437,12 +440,45 @@ async fn a_log_that_is_not_linked_any_more_holds_the_flag() -> Result<()> {
     let mut menu = Menu::reads().await?;
     assert!(menu.answers(Says::Clear, "Nothing new.").await?);
     let log = menu.logs.as_ref().unwrap().artifact.clone();
-    sqlx::query("DELETE FROM artifact_links WHERE artifact=?")
+    sqlx::query("UPDATE artifact_links SET ended=1 WHERE artifact=?")
         .bind(&log)
         .execute(&menu.desk.raw)
         .await?;
     let held = Next::Stands(Why::Hold(Hold::LinkEnded));
     assert_eq!(menu.tick().await?, held);
     assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
+/// Whoever still reads is stopped first, and then nothing is left of what it said.
+#[tokio::test]
+async fn a_deleted_project_leaves_nothing_of_its_logs() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    done(menu.taps(RolloutTap::Off).await?);
+    menu.tick().await?;
+    assert_eq!(menu.wrote, [10.0, 0.0]);
+    menu.is_archived().await?;
+    let still = Tapped::Refused(Refusal::StillRuns);
+    assert_eq!(menu.deletes().await?, still);
+    menu.is_gone().await?;
+    done(menu.deletes().await?);
+    // Its folders go after this.
+    let left = menu.desk.store.deletions("home").await?.remove(0);
+    assert_eq!(left.runs, [menu.reader().clone()]);
+    let raw = &menu.desk.raw;
+    for table in [
+        "rollouts",
+        "logs_go_to",
+        "log_readers",
+        "log_readings",
+        "phases",
+        "runs",
+    ] {
+        let count = format!("SELECT count(*) FROM {table}");
+        let count: i64 = sqlx::query_scalar(&count).fetch_one(raw).await?;
+        assert_eq!(count, 0, "{table}");
+    }
+    let broken = sqlx::query("PRAGMA foreign_key_check");
+    assert!(broken.fetch_all(raw).await?.is_empty());
     Ok(())
 }

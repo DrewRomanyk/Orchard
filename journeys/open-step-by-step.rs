@@ -580,6 +580,29 @@ impl Menu {
         sqlx::query_scalar(all).fetch_one(&self.desk.raw).await
     }
 
+    async fn is_archived(&self) -> Result<()> {
+        let (store, project) = (&self.desk.store, &self.desk.project);
+        let shown = store.archiving("home", project).await?;
+        let seen = SeenArchiving {
+            newest: shown.newest,
+            stops: &[],
+            open_tasks: shown.open_tasks,
+            pull_requests: &[],
+            waited_for_by: &[],
+        };
+        done(store.archive_project(tap(), project, seen).await?);
+        Ok(())
+    }
+
+    /// The archived project, with what the page shows of it now.
+    async fn deletes(&self) -> Result<Tapped<()>> {
+        let store = &self.desk.store;
+        let one = store.archived_projects("home").await?.remove(0);
+        store
+            .delete_project(tap(), &one.id, one.pause, &one.name, one.only_here, &[])
+            .await
+    }
+
     /// Ten of a hundred have it, and nothing was wrong until now.
     async fn at_ten() -> Result<Self> {
         let mut menu = Self::open().await?;
@@ -2380,24 +2403,11 @@ async fn a_project_with_an_open_flag_is_not_deleted() -> Result<()> {
     let mut menu = Menu::designed(&design(&block(STEPS))).await?;
     done(menu.approve(1, 1, 0, true).await?);
     menu.tick().await?;
-    let (store, project) = (&menu.desk.store, menu.desk.project.clone());
-    let shown = store.archiving("home", &project).await?;
-    let seen = SeenArchiving {
-        newest: shown.newest,
-        stops: &[],
-        open_tasks: shown.open_tasks,
-        pull_requests: &[],
-        waited_for_by: &[],
-    };
-    done(store.archive_project(tap(), &project, seen).await?);
+    menu.is_archived().await?;
     for (share, may) in [(30.0, false), (0.0, true)] {
         menu.by_hand(share);
         menu.sees_who_has().await?;
-        let store = &menu.desk.store;
-        let one = store.archived_projects("home").await?.remove(0);
-        let deleted = store
-            .delete_project(tap(), &one.id, one.pause, &one.name, one.only_here, &[])
-            .await?;
+        let deleted = menu.deletes().await?;
         match may {
             true => done(deleted),
             false => assert!(matches!(deleted, Tapped::Refused(Refusal::FlagIsOpen(_)))),

@@ -51,7 +51,8 @@ export function useLogReaders(task: Task, plans: RolloutPlan[], accounts: Accoun
   return {
     accounts, agents, takes: useAllTakes(agents, accounts), off: accounts || lacks.length === 0 ? lacks[0] : "Off until the accounts have loaded.",
     pick: (flag, agent) => choose({ ...chosen, [flag]: agent }), drop: () => choose(undefined),
-    news: (was, now) => plans.map(({ flag }, i) => (was[i]?.accountId !== now[i]?.accountId ? (chosen[flag] ? undefined : "which agent reads the logs") : takesChanged(was[i], now[i]))).find(Boolean),
+    // Without an agent there was no yes to give, so the first one is what the owner waits for.
+    news: (was, now) => plans.map(({ flag }, i) => (was[i] && was[i].accountId !== now[i]?.accountId ? (chosen[flag] ? undefined : "which agent reads the logs") : takesChanged(was[i], now[i]))).find(Boolean),
   };
 }
 

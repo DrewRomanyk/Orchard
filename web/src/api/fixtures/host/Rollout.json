@@ -62,6 +62,26 @@
     "cleanUp": "14 days after everyone has it",
     "flag": "menu",
     "id": "o-1",
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -115,6 +135,26 @@
     "cleanUp": "14 days after everyone has it",
     "flag": "menu",
     "id": "o-1",
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -168,6 +208,26 @@
     "cleanUp": "14 days after everyone has it",
     "flag": "menu",
     "id": "o-1",
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -221,6 +281,26 @@
     "cleanUp": "14 days after everyone has it",
     "flag": "menu",
     "id": "o-1",
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -274,6 +354,26 @@
     "cleanUp": "14 days after everyone has it",
     "flag": "menu",
     "id": "o-1",
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -327,6 +427,26 @@
     "cleanUp": "14 days after everyone has it",
     "flag": "menu",
     "id": "o-1",
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -380,6 +500,26 @@
     "cleanUp": "14 days after everyone has it",
     "flag": "menu",
     "id": "o-1",
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -433,6 +573,26 @@
     "cleanUp": "14 days after everyone has it",
     "flag": "menu",
     "id": "o-1",
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",
@@ -486,6 +646,26 @@
     "cleanUp": "14 days after everyone has it",
     "flag": "menu",
     "id": "o-1",
+    "logs": {
+      "accountId": "codex",
+      "artifactId": "a-4",
+      "asks": {
+        "effort": "high",
+        "model": "big"
+      },
+      "getsThem": true,
+      "most": 6,
+      "readings": [
+        {
+          "at": "2026-12-21T22:20:00Z",
+          "says": "found",
+          "share": "10%",
+          "words": "Many orders have no address."
+        }
+      ],
+      "title": "shop.log",
+      "used": 2
+    },
     "moves": [
       {
         "actionId": "x-1",

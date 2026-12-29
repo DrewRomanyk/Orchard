@@ -1542,12 +1542,14 @@ export class Mock {
     task.rolloutPlans = { plans: [{ flag, says, cleanUp, missing, ...(missing.length === 0 && { shown: "k1 k2" }), steps: steps.map(({ share, lasts }) => ({ share, lasts })) }] };
   }
 
-  /** The schedule of the design has logs too, and the owner let nobody have them yet. */
-  plansWithLogs(task: T.Task): T.PlanLogs {
-    this.plans(task);
+  /** The schedule of the design has logs too, and the owner let nobody have them yet. The Host names the log also while it is missing. */
+  plansWithLogs(task: T.Task, missing: string[] = []): T.PlanLogs {
+    this.plans(task, missing);
     const plan = task.rolloutPlans!.plans[0]!;
     plan.says += " Before each further step, the agent that you choose reads what “checkout.log” has since the step began.";
-    return plan.logs = { artifactId: "art-log", title: "checkout.log", agents: this.world.accounts.map(({ id, available, starts }) => ({ accountId: id, getsThem: false, ...(starts === "ask" ? { whyNot: "It never starts without your tap, and nobody taps before each step." } : !available && { whyNot: "It cannot start now." }) })) };
+    const logs: T.PlanLogs = { artifactId: "art-log", title: "checkout.log", agents: this.world.accounts.map(({ id, available, starts }) => ({ accountId: id, getsThem: false, ...(starts === "ask" ? { whyNot: "It never starts without your tap, and nobody taps before each step." } : !available && { whyNot: "It cannot start now." }) })) };
+    if (missing.length === 0) plan.logs = logs;
+    return logs;
   }
 
   #letLogsGo(task: T.Task, { artifactId, accountId, yes }: T.LetLogsGo): void {

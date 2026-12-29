@@ -2456,16 +2456,6 @@ export type LetDraft = {
   choice: number,
 };
 
-/** For a design that is approved already. `Approval.rollouts` does it with the approval. */
-export type LetMove = {
-  requestId: string,
-  /** Both of the approval on screen. It has to be the one of the newest version. */
-  publication: number,
-  revision: number,
-  /** Each flag of the design, in that order. */
-  rollouts: Array<ReadPlan>,
-};
-
 /**
  * Whether the provider of models of this account gets the words of this log. The yes counts for every
  * flag of the project until it is taken back, and an agent that reads it now is stopped with that.
@@ -2477,37 +2467,14 @@ export type LetLogsGo = {
   yes: boolean,
 };
 
-export type PlanLogs = {
-  artifactId: string,
-  title: string,
-  /** Each account, also one that cannot do it. */
-  agents: Array<LogAgent>,
-};
-
-export type LogAgent = {
-  accountId: string,
-  getsThem: boolean,
-  whyNot?: string,
-};
-
-export type RolloutLogs = {
-  artifactId: string,
-  title: string,
-  accountId: string,
-  used: number,
-  most: number,
-  getsThem: boolean,
-  readings: Array<LogReading>,
-  asks?: Asks,
-};
-
-export type LogsWere = "reads" | "clear" | "found" | "cannot_tell";
-
-export type LogReading = {
-  share: string,
-  says: LogsWere,
-  at: string,
-  words?: string,
+/** For a design that is approved already. `Approval.rollouts` does it with the approval. */
+export type LetMove = {
+  requestId: string,
+  /** Both of the approval on screen. It has to be the one of the newest version. */
+  publication: number,
+  revision: number,
+  /** Each flag of the design, in that order. */
+  rollouts: Array<ReadPlan>,
 };
 
 /** The owner's right counts for this task again, for what they accept or somebody asks for from now on. */
@@ -2570,6 +2537,14 @@ export type ListWaits = {
   message?: number,
 };
 
+export type LogAgent = {
+  accountId: string,
+  /** The owner lets its provider of models have the words of this log, see `LetLogsGo`. */
+  getsThem: boolean,
+  /** Why it cannot read them, whatever the owner lets it have. */
+  whyNot?: string,
+};
+
 /**
  * `room` is what the program in the closed room of a run printed. It is no agent. Most of it only
  * helps to find a fault, so it is no problem by itself.
@@ -2587,6 +2562,18 @@ export type LogLine = {
   goesOn?: boolean,
   step?: AgentStep,
 };
+
+export type LogReading = {
+  /** Who had the flag, such as "10%". */
+  share: string,
+  says: LogsWere,
+  at: string,
+  /** Those of the agent, who read what strangers wrote. Or why there was no answer. */
+  words?: string,
+};
+
+/** What an agent said of the logs of a step. `reads`: it reads them now. */
+export type LogsWere = "reads" | "clear" | "found" | "cannot_tell";
 
 export type LookAgain = {
   requestId: string,
@@ -3244,6 +3231,13 @@ export type PhaseWait = {
   needsTap?: string,
 };
 
+export type PlanLogs = {
+  artifactId: string,
+  title: string,
+  /** Each account, also one that cannot do it. */
+  agents: Array<LogAgent>,
+};
+
 /**
  * A program that starts agents, which the owner attached when they started Orchard. It runs only
  * after the owner saw all of this and agreed. If its version, a file in its folder, the command
@@ -3746,6 +3740,7 @@ export type ReadPlan = {
   says: string,
   shown: string,
   before?: string,
+  /** Who reads the logs, if the plan has `logs`. */
   reader?: Agent,
 };
 
@@ -4035,6 +4030,20 @@ export type RolloutAsks = {
  */
 export type RolloutDoes = "pause" | "go_on" | "yes" | "off" | "leave";
 
+/** The agent that reads a log before each further step. */
+export type RolloutLogs = {
+  artifactId: string,
+  title: string,
+  accountId: string,
+  /** How many agents started for it, and how many may. */
+  used: number,
+  most: number,
+  getsThem: boolean,
+  /** The newest one first. */
+  readings: Array<LogReading>,
+  asks?: Asks,
+};
+
 export type RolloutMove = {
   actionId: string,
   /** Such as "10% → 50%". */
@@ -4080,6 +4089,10 @@ export type RolloutPlan = {
   before?: string,
   /** What else has to happen after it is off, if that is not enough. */
   notEnough?: string,
+  /**
+   * Set if an agent reads a log before each further step, once that log is linked.
+   * `ReadPlan.reader` says which agent.
+   */
   logs?: PlanLogs,
 };
 
@@ -5905,6 +5918,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LinkArtifact: { wants: "Wanted", byItself: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind", step: "AgentStep" },
+  LogReading: { says: "LogsWere" },
+  LogsWere: ["reads", "clear", "found", "cannot_tell"],
   MarkKind: ["refreshed", "changed"],
   MayCreate: { choices: "CreateChoice", now: "MayCreateNow" },
   MayCreateNow: { who: "WhoMay" },
@@ -5936,6 +5951,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PhaseResult: { decision: "Decided", offer: "LeadOffer", testIt: "TestIt", review: "Reviewed", findings: "Finding", steered: "Steered" },
   PhaseStatus: ["blocked", "ready", "working", "asks", "stopped", "continue", "result", "done", "left_out", "waits"],
   PhaseWait: { on: "WaitsOn" },
+  PlanLogs: { agents: "LogAgent" },
   Plugin: { accounts: "PluginAccount" },
   PluginAccount: { room: "ClosedRoom" },
   Plugins: { refused: "Refused", missing: "MissingPlugin", attached: "Plugin" },
@@ -5958,6 +5974,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   PullRequest: { sends: "Sends", changes: "Changes", leaves: "LeftBranch", stays: "StaysThere", create: "KindAction", wish: "WishToSend", instead: "SendingShown" },
   Ran: { asks: "Asks", models: "Model" },
   Ranked: { level: "Priority", from: "PriorityFrom" },
+  ReadPlan: { reader: "Agent" },
   Refusal: { error: "Problem" },
   Refused: { what: "FolderKind" },
   RenewChecks: { checks: "CheckCommand", was: "CheckCommand" },
@@ -5970,10 +5987,11 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ReviewThen: { word: "ReviewWord" },
   ReviewWord: ["clear", "findings"],
   Reviewed: { word: "ReviewWord" },
-  Rollout: { state: "RolloutState", steps: "RolloutStep", numbers: "RolloutNumber", moves: "RolloutMove", can: "RolloutDoes", asks: "RolloutAsks" },
+  Rollout: { state: "RolloutState", steps: "RolloutStep", numbers: "RolloutNumber", moves: "RolloutMove", can: "RolloutDoes", asks: "RolloutAsks", logs: "RolloutLogs" },
   RolloutDoes: ["pause", "go_on", "yes", "off", "leave"],
+  RolloutLogs: { readings: "LogReading", asks: "Asks" },
   RolloutNumber: { is: "NumberIs" },
-  RolloutPlan: { steps: "RolloutStep" },
+  RolloutPlan: { steps: "RolloutStep", logs: "PlanLogs" },
   RolloutPlans: { plans: "RolloutPlan" },
   RolloutState: ["waits", "opens", "stands", "asks", "off", "done", "replaced", "left", "over"],
   RolloutStep: { is: "StepIs" },

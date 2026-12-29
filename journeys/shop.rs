@@ -113,8 +113,9 @@ impl Shop {
     }
 
     pub fn logs_at(&self, at: i64, words: &str) {
-        let file = OpenOptions::new().create(true).append(true);
-        let mut file = file.clone().open(self.path("shop.log")).unwrap();
+        let mut options = OpenOptions::new();
+        let options = options.create(true).append(true);
+        let mut file = options.open(self.path("shop.log")).unwrap();
         writeln!(file, "{} {words}", moment(at)).unwrap();
     }
 
@@ -207,10 +208,12 @@ pub fn rollout(host: &Orchard, task: &str) -> Value {
     host.task(task)["rollouts"][0].clone()
 }
 
-/// Until the file shows this share, and the page a rollout that goes on.
+/// Until the file shows this share, and the page a rollout that goes on. The time of a step begins only
+/// once Orchard has seen its move, so whoever turns the clock before that turns it for the step before.
 pub fn until_share(shop: &Shop, host: &Orchard, task: &str, share: i64) -> Value {
     until_seen(host, task, |one| {
-        shop.flag() == (true, share) && one["state"] == "opens"
+        let is_seen = one["moves"][0]["seen"] != false;
+        shop.flag() == (true, share) && one["state"] == "opens" && is_seen
     })
 }
 
