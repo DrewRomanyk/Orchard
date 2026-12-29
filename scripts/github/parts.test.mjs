@@ -314,8 +314,8 @@ test("a job in which tests run can write nothing and has no token beside them", 
 test("a stranger reaches none of the owner's computers, no secret and no command", () => {
   for (const [, on] of flow.matchAll(/runs-on: (.+)/g)) assert(on === "ubuntu-24.04", on);
   assert.equal(flow.match(/runs-on:/g).length, Object.keys(jobs).length);
-  assert.equal(flow.match(/timeout-minutes:/g).length, Object.keys(jobs).length);
-  assert.doesNotMatch(flow, /pull_request_target|workflow_run|issue_comment|workflow_dispatch|secrets|self-hosted|orchard-/);
+  for (const job of Object.values(jobs)) assert.equal(job.match(/^ {4}timeout-minutes:/gm)?.length, 1);
+  assert.doesNotMatch(flow, /pull_request_target|workflow_run\b|issue_comment|workflow_dispatch|secrets|self-hosted|orchard-/);
   assert.deepEqual([...flow.slice(0, flow.indexOf("\njobs:")).matchAll(/^ {2}(\w+):$/gm)].map(([, name]) => name).filter(name => name !== "run"), ["pull_request", "push"]);
   for (const [, on] of flow.matchAll(/^ {4}branches: \[(.+)\]$/gm)) assert.equal(on, TRUNK);
   // Every `run`, in one line or in a block.
@@ -363,6 +363,45 @@ test("a change of tools, manifests, image or flags loses the crates", () => {
   }
   assert.notEqual(key({}, "new feature"), key());
   for (const name of tools) assert.notEqual(key({}, "lock", tools.with(tools.indexOf(name), "other")), key());
+});
+
+test("the cache commands enforce the event and collect the actual inputs", () => {
+  const folder = mkdtempSync(path(tmpdir(), "registry-")), at = name => path(folder, name);
+  const run = (command, event, ref, changed = "") => spawnSync(process.execPath, [fileURLToPath(new URL("crates.mjs", import.meta.url)), command], {
+    cwd: folder, encoding: "utf8", env: { PATH: folder + ":/usr/bin:/bin", RUNNER_TEMP: folder, GITHUB_OUTPUT: at("output"), GITHUB_EVENT_NAME: event, GITHUB_REF: ref, CHANGED: changed },
+  });
+  const main = "refs/heads/main", pull = "refs/pull/1/merge", restore = changed => run("restore", "pull_request", pull, changed);
+  try {
+    for (const [command, event, ref] of [["save", "pull_request", main], ["save", "push", "refs/heads/other"], ["restore", "push", main]]) {
+      const result = run(command, event, ref);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /Only main supplies crates/);
+    }
+    for (const name of ["git", "cargo", "rustc", "cc", "ld"]) writeFileSync(at(name), `#!/bin/sh
+if [ "${name} $1" = "cargo metadata" ]; then
+  echo '{"packages":[{"id":"dep","name":"dep","source":"registry+example"}],"workspace_members":[],"resolve":{"nodes":[]}}'
+elif [ "${name}" = git ]; then
+  for file; do if [ "$CHANGED" = "$file" ]; then echo changed; fi; done
+elif [ "$CHANGED" = "${name} $*" ]; then echo changed
+fi
+`, { mode: 0o755 });
+    mkdirSync(at("target/debug/.fingerprint/dep-0123456789abcdef"), { recursive: true });
+    mkdirSync(at("target/debug/deps"));
+    const saved = run("save", "push", main);
+    assert.equal(saved.status, 0, saved.stderr);
+    assert.equal(readFileSync(at("output"), "utf8"), "saved=yes\n");
+    rmSync(at("target"), { recursive: true });
+    for (const changed of ["Cargo.lock", "Cargo.toml", "*/Cargo.toml", ".cargo", "mise.toml", "scripts/github/crates.mjs", ".github/workflows/github.yml", "rustc -vV", "cargo -V", "cc --version", "ld --version"]) {
+      const result = restore(changed);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /do not match/, changed);
+      assert(!existsSync(at("target")), changed);
+    }
+    assert.match(restore("journeys/sign-in.rs").stdout, /Restored registry crates/);
+    assert(existsSync(at("target/debug/.fingerprint/dep-0123456789abcdef")));
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test("only the registry's own units travel, even when a local library looks like one of them", () => {
