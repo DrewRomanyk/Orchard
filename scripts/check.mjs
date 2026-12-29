@@ -41,7 +41,7 @@ import { testsWith } from "./rust-files.mjs";
 import { changedFiles, EVERY_KIND, EVERY_SPEC, MACS_PART, needsNoTest, reaches, reachesAll, reachesProgram, READS_THE_PAGE, runsAnyway, whatToCheck } from "./what-to-check.mjs";
 import { AREAS, changesOf, guardsOfAreas, hostTestsOfAreas, insideOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
-import { failedTests, ofFailed, ONLY_AT_GITHUB, saidBy, saysNoTest } from "./what-ran.mjs";
+import { AGAIN, failedTests, ofFailed, ONLY_AT_GITHUB, saidBy, saysNoTest, WHOLE_FILE } from "./what-ran.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 const ON_A_MAC = "mise exec -- node scripts/check.mjs --mac";
@@ -140,8 +140,8 @@ function filesSince(given) {
       return undefined;
     }
   };
-  const base = given ?? [ORIGINS, TRUNK].find(known);
-  if (!base || !known(base)) refuse(`There is no commit ${base ?? `${ORIGINS} or ${TRUNK}`} to compare with. Name one after --${flags.quick ? "quick" : "changed"}.`);
+  const base = given ?? [ORIGINS, `refs/heads/${TRUNK}`].find(known);
+  if (!base || !known(base)) refuse(`There is no commit ${base ?? `origin/${TRUNK} or ${TRUNK}`} to compare with. Name one after --${flags.quick ? "quick" : "changed"}.`);
   try {
     since = ask("git", "merge-base", base, "HEAD").trim();
   } catch {
@@ -930,7 +930,7 @@ async function tryFile(test, one, limit) {
   const isGood = code === 0 && !isLate && passedAgain(one, test, report) === 1;
   if (!isGood) Object.assign(test.tries, { isFileWrong: true, why: isLate ? `Its whole file did not end within ${Math.floor(limit)} s` : "Its whole file failed when it ran in one process" });
   if (flags.verbose || !isGood) console.log(`\n== Its file: ${test.file}: ${command.join(" ")}\n${flags.verbose ? said : brief(said).text}`);
-  console.log(`${isGood ? "pass" : "FAIL"} ${seconds(from)}  Its whole file in one process: ${test.file}`);
+  console.log(`${isGood ? "pass" : "FAIL"} ${seconds(from)}  ${WHOLE_FILE}${test.file}`);
 }
 
 /** Runs one command of the tries, for so many seconds at most. */
@@ -980,7 +980,7 @@ async function tryOne(test, one, limit) {
     ...(!isGood && { why: isLate ? `It did not end within ${Math.floor(limit)} s` : passed === times ? `It ended with ${code}` : undefined }) };
   test.load.again = Math.round(Math.max(highest, loadavg()[0]));
   if (flags.verbose || !isGood) console.log(`\n== Again: ${keyOf(test)}: ${command.join(" ")}\n${flags.verbose ? said : brief(said).text}`);
-  console.log(`${isGood ? "pass" : "FAIL"} ${seconds(from)}  Again, ${test.tries.passed} of ${times} times: ${keyOf(test)}`);
+  console.log(`${isGood ? "pass" : "FAIL"} ${seconds(from)}  ${AGAIN}${test.tries.passed} of ${times} times: ${keyOf(test)}`);
 }
 
 /** How many of the tries passed, by their own report. One that did not run is none of them. */

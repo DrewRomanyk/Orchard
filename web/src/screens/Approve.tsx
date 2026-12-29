@@ -37,6 +37,8 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const plans = !again && revision === task.design.latest.number ? task.rolloutPlans?.plans ?? [] : [];
   const wrong = revision === task.design.latest.number ? task.rolloutPlans?.wrong : undefined;
   const moves = isReady(plans) && !alone;
+  // Without a yes for it nobody would watch such a flag any more, so the Host refuses that.
+  const watched = moves || again ? [] : task.rollouts.filter(({ can }) => can.includes("off"));
   const [switched = {}, setSwitched] = useSwitched(task.id);
   const steps = everyStep(task);
   const chosenFor = (optional = task.optional ?? []) => chosenOf(optional, switched, task.design.publication !== undefined, steps);
@@ -85,7 +87,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   }, [own, read, round]);
   // A step that was switched on in a phase that is off again is no news.
   const nothingNew = again && same(optional, chosenOf(task.optional ?? [], {}, true, steps));
-  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : wrong !== undefined ? "Off until the schedule of its flag can be read." : off || nothingNew && "Nothing is switched yet.";
+  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : wrong !== undefined ? "Off until the schedule of its flag can be read." : watched.length > 0 ? `Off until ${watched.length === 1 ? "that flag is" : "those flags are"} off, or yours.` : off || nothingNew && "Nothing is switched yet.";
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
@@ -121,26 +123,27 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
         </>
       )}
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
-      {back.length > 0 && <p>You went on without <Inert text={list(back)} />. That was for {again ? "your last approval" : "the design before this one"}, so approving brings {back.length === 1 ? "it" : "them"} back.</p>}
+      {back.length > 0 && <p>You went on without <Inert text={list(back)} />. That was for {again ? "your last approval" : "the brief before this one"}, so approving brings {back.length === 1 ? "it" : "them"} back.</p>}
       <Plan task={task} />
-      {wrong !== undefined && <p className="note"><b>Orchard cannot read the schedule of a flag in this design:</b> <Inert text={wrong} /></p>}
+      {wrong !== undefined && <p className="note"><b>Orchard cannot read the schedule of a flag in this brief:</b> <Inert text={wrong} /></p>}
       {plans.length > 0 && (
         <>
           <Plans plans={plans} />
           {isReady(plans) ? <Tick checked={!alone} onTick={(yes) => moveAlone(!yes)}>Let Orchard move {plans.length === 1 ? "this flag" : "these flags"} by {plans.length === 1 ? "this schedule" : "these schedules"}</Tick>
-            : <p className="text-sm text-muted-foreground">You can approve the design now and say yes to this later, under Rollout.</p>}
+            : watched.length === 0 && <p className="text-sm text-muted-foreground">You can approve the brief now and say yes to this later, under Rollout.</p>}
         </>
       )}
+      {watched.length > 0 && <p className="note"><b>Orchard still watches <Inert text={list(watched.map(({ flag }) => flag))} />, and somebody can have {watched.length === 1 ? "it" : "them"}.</b> After this approval nobody would. Turn {watched.length === 1 ? "it" : "them"} off or move {watched.length === 1 ? "it" : "them"} yourself first, under Rollout.</p>}
       {again && task.rollouts.some((one) => !isOver(one) && one.state !== "done") && <p>What you agreed to for {task.rollouts.length === 1 ? "the flag" : "its flags"} stays as it is. You can change that under Rollout.</p>}
       {projectUnread && <Unread />}
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} of={itself} />}
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched)} /></p>}
-      <Decide about={<span>Design r{revision}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} />}>
-        {again ? <Button variant="outline" onClick={again.leave}>Leave it as it is</Button> : write && <Button variant="outline" onClick={write}>Edit the design</Button>}
+      <Decide about={<span>Brief r{revision}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} />}>
+        {again ? <Button variant="outline" onClick={again.leave}>Leave it as it is</Button> : write && <Button variant="outline" onClick={write}>Edit the brief</Button>}
         {starts ? <Ways of={{ now: "Approve and start", later: "Approve, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}
       </Decide>
-      {refused && <p className="note"><b>The design is not approved yet.</b> Choose another agent, or approve it and start later.</p>}
+      {refused && <p className="note"><b>The brief is not approved yet.</b> Choose another agent, or approve it and start later.</p>}
     </section>
   );
 }

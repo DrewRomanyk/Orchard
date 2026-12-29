@@ -138,7 +138,7 @@ pub fn why_asks(why: WhyAsks) -> String {
         WhyAsks::Over(why) => return ended_because(why),
         WhyAsks::Wanted => "you wanted that",
         WhyAsks::Rule(why) => why.words(),
-        WhyAsks::Changed => "the design, the plan of the task or the work before it changed",
+        WhyAsks::Changed => "the brief, the plan of the task or the work before it changed",
     })
 }
 

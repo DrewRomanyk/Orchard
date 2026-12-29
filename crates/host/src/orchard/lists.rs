@@ -389,21 +389,21 @@ fn misfit(why: &Misfit, names: &Names) -> String {
         Unfit::NoSuchWorkflow => format!("“{its}” names a workflow that Orchard does not have."),
         Unfit::NoSuchPhase(name) => no_such_phase(its, name),
         Unfit::NoSuchOptional(part, name) => format!(
-            "The design of “{its}” says something about the optional {} {name}, which its workflow \
+            "The brief of “{its}” says something about the optional {} {name}, which its workflow \
              does not have.",
             called(*part)
         ),
         Unfit::AdvisedTwice(part, name) => format!(
-            "The design of “{its}” says twice whether it wants the {} {name}.",
+            "The brief of “{its}” says twice whether it wants the {} {name}.",
             called(*part)
         ),
         Unfit::NotAdvised(part, name) => format!(
-            "The design of “{its}” does not say whether it wants the {} {name}. The workflow leaves \
+            "The brief of “{its}” does not say whether it wants the {} {name}. The workflow leaves \
              that open. Say yes or no for it in `design.optional`, with a reason.",
             called(*part)
         ),
         Unfit::StartsOff(name) => {
-            format!("“{its}” should start {name} by itself, but its design does not want that one.")
+            format!("“{its}” should start {name} by itself, but its brief does not want that one.")
         }
         Unfit::NoSuchAccount => format!("“{its}” names an account that Orchard does not have."),
         Unfit::NoSuchInitiative => {
@@ -429,7 +429,7 @@ fn misfit(why: &Misfit, names: &Names) -> String {
         ),
         Unfit::EmptyTitle => format!("The task {} of this list has no title.", why.line),
         Unfit::DesignWaits(on) => format!(
-            "The design of “{its}” cannot be approved with this list, because designing still \
+            "The brief of “{its}” cannot be approved with this list, because writing it still \
              waits for “{}”. It has to stay a draft.",
             names.title(on)
         ),
@@ -446,7 +446,7 @@ fn misfit(why: &Misfit, names: &Names) -> String {
             format!("The waits of “{its}” do not fit. {words}")
         }
         Unfit::CannotStart => format!(
-            "“{its}” cannot start by itself, because the list does not have its design approved \
+            "“{its}” cannot start by itself, because the list does not have its brief approved \
              or names no phase."
         ),
         Unfit::LeftOut(on) => format!(

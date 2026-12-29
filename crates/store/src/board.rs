@@ -374,7 +374,7 @@ impl Known {
     /// A wait for a step that is off holds back whatever comes next, and that is what it says.
     fn name_of(&self, step: Step) -> &str {
         match step {
-            Step::Designing => "Designing",
+            Step::Designing => "Writing the brief",
             Step::Phase(number) => self.phase(number).map_or("Merging", |phase| &phase.name),
             Step::Merging => "Merging",
         }

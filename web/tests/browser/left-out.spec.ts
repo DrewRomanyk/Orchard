@@ -147,7 +147,7 @@ test("approving another design says that the phases come back", async ({ page, o
   Object.assign(task.design, { latest: next, edit: { closes: [], protectedSections: [], otherSections: ["More"] } });
   await orchard.open("tasks/t-index?show=design");
   const card = page.getByRole("region", { name: `Approve r${next.number}` });
-  await expect(card).toContainText("You went on without Review. That was for the design before this one, so approving brings it back.");
+  await expect(card).toContainText("You went on without Review. That was for the brief before this one, so approving brings it back.");
   await (await startLater(page)).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-index/approve", body: { leftOut: "left-1" } });
   await expect(page.getByRole("list", { name: "The way of this task" })).not.toContainText("left out");
@@ -205,6 +205,12 @@ test("a step with nothing but edits set aside never says that it saved nothing, 
   delete task.leftOut;
   orchard.mock.changed([task.id]);
   await expect(step).toContainText("ReviewSet aside");
-  await expect(step).toContainText("These edits are set aside as unfinished");
+  await expect(step).toContainText("These edits are set aside as unfinished, and no other worker gets them.");
   await expect(step).not.toContainText(/saved/i);
+
+  // The owner interrupted that worker, and its agent went on with them.
+  review.history[0]!.setAside!.takenBy = 2;
+  orchard.mock.changed([task.id]);
+  await expect(step).toContainText("These edits are set aside as unfinished. Worker 2 went on with the edits of worker 1.");
+  await expect(step).not.toContainText("no other worker");
 });

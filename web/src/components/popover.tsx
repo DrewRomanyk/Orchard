@@ -2,12 +2,12 @@ import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { cn } from "cn";
 import { useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { LeavesFocus } from "../ui/focus.ts";
+import { LeavesFocus, useGoesWithPage } from "../ui/focus.ts";
 import { popup } from "./popup.ts";
 
 type Styled<T> = Omit<T, "className"> & { className?: string };
 
-export const Popover = PopoverPrimitive.Root;
+export const Popover = (props: Omit<PopoverPrimitive.Root.Props, "actionsRef">) => <PopoverPrimitive.Root actionsRef={useGoesWithPage()} {...props} />;
 export const PopoverTrigger = PopoverPrimitive.Trigger;
 export const PopoverClose = PopoverPrimitive.Close;
 

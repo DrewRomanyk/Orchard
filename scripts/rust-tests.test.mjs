@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, relative } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { failedByThemselves, failedTests } from "./what-ran.mjs";
 
 let root, atMetadata, before;
 beforeEach(() => {
@@ -222,6 +223,7 @@ test("whoever stops it reads which ones still ran, and nothing of them goes on",
   assert.equal(status, 1);
   assert.match(said, /^so far\nIt still ran after [\d.]+ s, when SIGTERM came\.$/m);
   assert.match(said, /^SIGTERM stopped this\. 1 never began\. These still ran:\n {4}one hangs$/m);
+  assert.deepEqual([failedTests(said), failedByThemselves(said)], [["hangs"], []], "a signal is no failure of the test");
   assert.match(said, /^test result: FAILED\. 0 passed; 1 failed/m);
   assert.equal(JSON.parse(readFileSync(join(root, "report"), "utf8")).isWhole, false);
   // It has its signal by now, but on a busy computer it can need a moment to go. Left alone it says that it came to its end.

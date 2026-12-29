@@ -9,7 +9,7 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, Place, When, Wait } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
-import { count, modelWord, runWord } from "../ui/words.ts";
+import { afterInterrupt, count, modelWord, runWord } from "../ui/words.ts";
 import { standing } from "./acceptDraft.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
 import { MayGo, NotListed, PaidBy } from "./AgentLine.tsx";
@@ -77,7 +77,7 @@ function Current({ project, lead, accepts, may }: { project: Project; lead: Lead
       )}
       <More title="What it did and what it may do">{() => (
         <>
-          <p className="text-muted-foreground">It sees a worker’s question before you do, and answers a routine one or passes it to you. It cannot decide a design or give permission.</p>
+          <p className="text-muted-foreground">It sees a worker’s question before you do, and answers a routine one or passes it to you. It cannot approve a brief or give permission.</p>
           <Facts rows={[
             ["Now", <span className={lead.status === "working" ? "font-semibold text-working" : undefined}>{STATUS[lead.status]}</span>],
             ...(lead.had ? [["Since your last tap here", `It got ${count(lead.had, "question")}${may.length ? ` or ${lead.had === 1 ? "result" : "results"}` : ""}.`] as [string, ReactNode]] : []),
@@ -85,7 +85,7 @@ function Current({ project, lead, accepts, may }: { project: Project; lead: Lead
             ...(run ? [["Last run", <>
               {runWord(run)}, started <When at={run.startedAt} />{run.endedAt && <>, ended <When at={run.endedAt} /></>}
               {modelWord(run) && <>. <Inert text={modelWord(run)!} /></>}
-              {run.detail && <>. <Inert text={run.detail} /></>}
+              {run.detail && <>. <Inert text={run.detail} /></>}{run.interrupted && <> <Inert text={afterInterrupt(run)!} /></>}
             </>] as [string, ReactNode]] : []),
           ]} />
           <More title="The Lead’s notes">{() => <Notes id={project.id} />}</More>
