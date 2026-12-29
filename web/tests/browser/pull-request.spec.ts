@@ -1,5 +1,6 @@
 // Guards tap, leaves, data: what is sent stands there before the tap, and there is no second one
 import type { Locator, Page } from "@playwright/test";
+import { amid } from "./typing.ts";
 import type { ActsThen, PullRequest } from "../../src/api/types.ts";
 import { asItFades, audit, dock, doing, expect, more, NOTHING_SENT, type Orchard, presses, reads, rested, sidebar, standing, step, tapRow, test } from "./orchard.ts";
 
@@ -94,6 +95,31 @@ test("the form is pre-filled with quiet destination, shows warnings only when ne
   task.stage = "on_its_way";
   mock.changed([task.id], [task.projectId]);
   await expect(step(page, "Merged"), "nobody got there yet").toHaveText(/, later$/);
+});
+
+test("news in the middle of typing the pull request title leaves both edits on screen and in the request", async ({ page, orchard }) => {
+  const { comes, types } = await amid(page);
+  const task = accepted(orchard);
+  const part = await look(page, orchard);
+  const title = part.getByLabel("Title");
+  const text = part.getByLabel("Text", { exact: true });
+  const mine = { title: "One index for all journeys", text: "My own words" };
+  await expect(title).toHaveValue(task.title);
+  await title.selectText();
+  await comes("/api/tasks/t-index", () => orchard.mock.changed([task.id], [task.projectId]));
+  await types(mine.title);
+  expect.soft(await title.inputValue()).toBe(mine.title);
+  await text.fill(mine.text);
+
+  await page.goto(`${orchard.url}#/projects`);
+  await expect(part).toHaveCount(0);
+  await page.goBack();
+  await expect(text).toHaveValue(mine.text);
+  expect.soft(await title.inputValue()).toBe(mine.title);
+  expect(orchard.sent()).toEqual([]);
+  await part.getByRole("button", { name: "Open pull request" }).click();
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  expect(orchard.sent()[0]).toMatchObject({ path: PATH, body: mine });
 });
 
 function sends() {
