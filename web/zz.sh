@@ -2,7 +2,7 @@
 [ "$(uname -s) $(id -un)" = "Linux runner" ] || { echo "Only on a computer that GitHub throws away"; exit 9; }
 export PLAYWRIGHT_BROWSERS_PATH=0
 playwright install --with-deps webkit > /tmp/webkit.txt 2>&1 || { tail -20 /tmp/webkit.txt; exit 8; }
-says() { grep -E "^ +[0-9]+ (passed|failed|flaky|skipped|did not run)|SECTION|LINE|stands still|Expected:|Received:" | sed "s/^/$1 | /"; }
+says() { grep -E "^ +[0-9]+ (passed|failed|flaky|skipped|did not run)|SECTION|LINE|✘|Error:|Expected:|Received:" | sed "s/^/$1 | /"; }
 plays() {
   vite build > /tmp/build.txt 2>&1 || { tail /tmp/build.txt; exit 7; }
   playwright test tests/browser/artifacts.spec.ts -g "said right before it|larger while it opens" --repeat-each="$2" --reporter=list 2>&1 | says "$1 CHROME"
