@@ -136,6 +136,8 @@ impl Store {
         let mut tx = self.write().await?;
         let lead = Lead::read(&mut tx, space, project).await?;
         if lead.is_some_and(|lead| lead.last != LastRun::Working && !lead.goes_on) {
+            // First, because what the owner keeps for a person holds also once `why` is over.
+            hand_up_kept(&mut tx, space, project).await?;
             hand_up(&mut tx, space, project, Which::All, why).await?;
             tx.commit().await?;
         }

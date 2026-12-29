@@ -416,6 +416,35 @@ async fn a_question_goes_to_the_owner_where_no_lead_may_start() -> Result<()> {
     Ok(())
 }
 
+/// The Host found something else in the way too, such as little left of a limit. Ending that would change
+/// nothing for a question that is kept.
+#[tokio::test]
+async fn a_question_that_is_kept_says_so_whatever_else_stops_the_lead() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let lead = store.set_lead(tap(), &desk.project, Some("codex"), true, None, None);
+    done(lead.await?);
+    let initiative = desk.initiative().await?;
+    let strict = desk.ready("Strict").await?;
+    desk.moves(&strict, None, Some(&initiative)).await?;
+    let kept = desk.ask(&strict).await?;
+    let other = desk.ask(&desk.ready("Another").await?).await?;
+    let at = NeedsAt::Initiative(&initiative);
+    desk.keeps(at, Action::Start).await?;
+    let why = Skip::KeepsRest;
+    store
+        .lead_does_not_start("home", &desk.project, why)
+        .await?;
+    let says = "Starting an agent always needs a person in the initiative “Install in one step”.";
+    for (question, says) in [(kept, says), (other, why.words())] {
+        let asked = store.request("home", &question).await?.unwrap();
+        assert!(!asked.with_lead);
+        assert_eq!(asked.owner_because.as_deref(), Some(says));
+    }
+    Ok(())
+}
+
 /// Getting a Lead ready can take hours too, and only the task whose question it starts for is in the initiative.
 #[tokio::test]
 async fn a_lead_that_did_not_begin_yet_asks_again_for_the_initiative() -> Result<()> {
