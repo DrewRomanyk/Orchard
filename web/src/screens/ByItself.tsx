@@ -4,6 +4,7 @@ import type { Account, Agent, AskFirst, ByItself, Id, Phase, Project, StartByIts
 import { Tick } from "../components/choice.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Facts, More, When } from "../ui/parts.tsx";
+import { ofStep, stepIn } from "../ui/changes.ts";
 import { useShown } from "../ui/shown.ts";
 import { everyStep } from "../ui/optional.ts";
 import { lastOfAgent } from "../ui/phases.ts";
@@ -26,11 +27,11 @@ interface Chosen {
   tries: number;
 }
 
-const named = ({ id, name, run }: Phase) => ({ id, name, generation: run?.generation ?? 0 });
+const named = (task: Pick<Task, "changes">) => ({ id, name, run }: Phase) => ({ id, name: stepIn(task, { id, name }), generation: run?.generation ?? 0 });
 /** Only a phase without a worker so far can be let go later. One that designs is done without any where the owner wrote the design. */
-export const unstarted = (task: Pick<Task, "phaseDetails">) => task.phaseDetails.filter((p) => !p.run && p.status !== "done").map(named);
+export const unstarted = (task: Pick<Task, "phaseDetails" | "changes">) => task.phaseDetails.filter((p) => !p.run && p.status !== "done").map(named(task));
 /** With the approval of a design, also those that had one, which go on from their save, and those that it can switch on. */
-export const unfinished = (task: Task) => everyStep(task).flatMap((p) => ("after" in p ? [{ id: p.id, name: p.name, generation: p.generation }] : p.status !== "done" ? [named(p)] : []));
+export const unfinished = (task: Task) => everyStep(task).flatMap((p) => ("after" in p ? [{ id: p.id, name: stepIn(task, p), generation: p.generation }] : p.status !== "done" ? [named(task)(p)] : []));
 
 /** What each of these phases would start without, in the Host's words. */
 interface Without extends WithoutMerge { id: Id }
@@ -121,16 +122,21 @@ export function useStarting(view: Parameters<typeof useUsual>[0], phases = unfin
 export const canStart = (task: Task) => task.stage !== "dropped" && unstarted(task).length > 0;
 
 /** Who starts these phases by themselves, and what else the owner has to know before the tap. */
-export function Starting({ task, accounts, held, goesOn = false, all = task.phaseDetails, of: { chosen, agent, setTries } }: {
+export function Starting({ task, accounts, held, goesOn = false, all = task.phaseDetails, fresh = 0, of: { chosen, agent, setTries } }: {
   task: Task; accounts: Account[] | undefined; held: boolean; of: ReturnType<typeof useStarting>;
   /** The steps that the task has with this tap. */
   all?: Pick<Phase, "id" | "name" | "readOnly">[];
+  /** So many changes come with this tap, each with the same steps, and what is chosen here counts for them too. */
+  fresh?: number | undefined;
   /** The design stays, so an agent that worked on it can go on. */
   goesOn?: boolean;
 }) {
   const change = lastToChange(all);
   const steps = task.phaseDetails.filter(({ id }) => chosen.phaseIds.includes(id));
   const first = steps[0];
+  // Each change has as many tries as the owner says.
+  const each = new Set(steps.map(({ id }) => ofStep(task, id).change?.id)).size;
+  const runs = chosen.phaseIds.length + fresh * new Set(all.flatMap(({ id, name }) => (chosen.phaseIds.includes(id) ? [name] : []))).size + chosen.tries * (each + fresh);
   const asks = agent.takes?.asks;
   const account = accounts?.find(({ id }) => id === agent.accountId);
   /** The model that the agent of this step keeps, or that it is a new one. */
@@ -151,7 +157,7 @@ export function Starting({ task, accounts, held, goesOn = false, all = task.phas
           </Fragment>
         );
       })}
-      {chosen.phaseIds.length > 0 && <HowOften tries={chosen.tries} set={setTries} runs={chosen.phaseIds.length + chosen.tries} change={change && chosen.phaseIds.includes(change.id) ? [change.name] : []} />}
+      {chosen.phaseIds.length > 0 && <HowOften tries={chosen.tries} set={setTries} runs={runs} change={change && chosen.phaseIds.includes(change.id) ? [change.name] : []} each={each + fresh > 1 ? "change" : undefined} />}
       {held && <p className="note">Nothing starts before the project goes on.</p>}
       {without(task).filter(({ id }) => chosen.phaseIds.includes(id)).map(({ id, says, asksFirst }) => (
         <p key={id} className="note"><Inert text={says} />{asksFirst && " So it asks you first."}</p>

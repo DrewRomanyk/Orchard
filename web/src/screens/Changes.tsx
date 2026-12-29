@@ -4,11 +4,13 @@ import { Button } from "../components/button.tsx";
 import { ChevronRight, Outside, PullRequest as Pull } from "../components/icons.tsx";
 import { ROWS } from "../components/row.tsx";
 import { Inert } from "../text/Text.tsx";
+import { mergedSay, wholeOf, type OneChange } from "../ui/changes.ts";
 import { isReviewer, pullsOf } from "../ui/phases.ts";
 import { More, Quote } from "../ui/parts.tsx";
 import { useHandsOver } from "../ui/use.ts";
 import { isLast } from "../ui/way.ts";
 import { count, isRunning, short } from "../ui/words.ts";
+import { ChangeLines } from "./ChangeLines.tsx";
 import { FieldValue } from "./Artifact.tsx";
 import type { Opens } from "./Artifacts.tsx";
 import { Notes, Others } from "./Asked.tsx";
@@ -27,25 +29,43 @@ import { Tried } from "./Tries.tsx";
 
 export const CHANGES = "changes";
 
+interface Shows { view: TaskView; artifacts: Opens; bar: Phase | undefined; merges: boolean; free: boolean; named: Phase | undefined; asked: Phase | undefined }
+
+const madeIn = (task: Task, asked: Phase | undefined) => task.phaseDetails.filter((phase) => !phase.designs)
+  .filter((phase) => phase.result || phase.save || phase !== asked && (phase.waiting.length > 0 || task.requests.some(({ phaseId }) => phaseId === phase.id)));
+
+/** All that this task made. With several changes each has a line, and the work of the one that the page is about stands in its own. */
+export function Changes(of: Shows) {
+  const { view, artifacts, asked } = of;
+  const task: OneChange = view.task;
+  const { changesMerged } = wholeOf(task);
+  const pulls = pullsOf(wholeOf(task)).map((one) => <OutsideCard key={one.linkId} of={one} {...artifacts} />);
+  return (
+    <Part id={CHANGES} title={task.review ? "Review" : "Changes"} says={task.change ? changesMerged && mergedSay(changesMerged) : madeIn(task, asked).length === 0 && "Nothing yet"}>
+      {task.review && <Reviews of={task.review} projectId={task.projectId} />}
+      {task.change ? <><ChangeLines task={task}><Work {...of} pulls={null} /></ChangeLines>{pulls}</> : <Work {...of} pulls={pulls} />}
+    </Part>
+  );
+}
+
 /**
- * All that this task made, oldest first: what each step says about it, what Orchard ran on it and what a review found, and above
+ * What one change made, oldest first: what each step says about it, what Orchard ran on it and what a review found, and above
  * that the pull request. `bar` is the result that the bar at the bottom is about, `merges` is once only its merge is left, `named` the
  * step in the address, `free` says that nothing has that bar, and `asked` the one whose questions stand above.
  */
-export function Changes({ view, artifacts, bar, merges, free, named, asked }: { view: TaskView; artifacts: Opens; bar: Phase | undefined; merges: boolean; free: boolean; named: Phase | undefined; asked: Phase | undefined }) {
+function Work({ view, artifacts, bar, merges, free, named, asked, pulls }: Shows & { pulls: ReactNode }) {
   const { task } = view;
   const { pullRequest } = task;
   const sent = pullRequest?.state === "opened" ? pullRequest : undefined;
-  const made = task.phaseDetails.filter((phase) => !phase.designs).filter((phase) => phase.result || phase.save || phase !== asked && (phase.waiting.length > 0 || task.requests.some(({ phaseId }) => phaseId === phase.id)));
+  const made = madeIn(task, asked);
   const about = (named?.designs ? undefined : named) ?? made.at(-1) ?? task.phaseDetails.find((phase) => !phase.designs && phase.status !== "left_out");
   return (
-    <Part id={CHANGES} title={task.review ? "Review" : "Changes"} says={made.length === 0 && "Nothing yet"}>
-      {task.review && <Reviews of={task.review} projectId={task.projectId} />}
+    <>
       {sent && <There sent={sent} view={view} artifacts={artifacts} />}
       {/* While it is what the task is at, it stands above with the next tap. Later it only says what became of it. */}
       {pullRequest && (task.stage !== "on_its_way" || delivered(task) !== undefined && task.plan.merged.includes(delivered(task)!)) && <PullRequestPart task={task} project={view.project} quiet free={free} looking={undefined} look={() => undefined} next={undefined} asked={undefined} />}
-      {pullsOf(task).map((one) => <OutsideCard key={one.linkId} of={one} {...artifacts} />)}
-      {merges && <MergedYet key={task.id} task={task} />}
+      {pulls}
+      {merges && <MergedYet key={delivered(task)} task={task} />}
       {made.length === 0 && <p className="text-muted-foreground">{task.design.publication ? "What an agent makes stands here from its first save on." : `${task.designing ? "Building" : "Work"} begins after you approve the ${task.designing ? "design" : "brief"}.`}</p>}
       {made.length > 0 && (
         <ul className="grid list-none grid-cols-[minmax(0,1fr)] divide-y divide-border *:py-2 *:first:pt-0 *:last:pb-0">
@@ -57,7 +77,7 @@ export function Changes({ view, artifacts, bar, merges, free, named, asked }: { 
         </ul>
       )}
       {about && task.design.publication && <Details phase={about} view={view} />}
-    </Part>
+    </>
   );
 }
 

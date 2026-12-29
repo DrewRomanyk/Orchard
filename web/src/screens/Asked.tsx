@@ -16,6 +16,7 @@ import { PhaseWaits } from "./Artifact.tsx";
 import { TalkAbout } from "./Ask.tsx";
 import { useAsksThere } from "./AsksThere.tsx";
 import { Begin, Waiting } from "./Begin.tsx";
+import { OtherChanges } from "./ChangeLines.tsx";
 import { goesOnWithOlder, isHeld } from "./facts.ts";
 import { begins } from "./Next.tsx";
 import { FlagsAsk } from "./MovedFlag.tsx";
@@ -95,6 +96,7 @@ export function Asked({ view, at, phase, named, looking, look }: {
       {at === "ok" && !alone && <ReviewTextPart task={task} />}
       {above && newerIn(task) && !dropped && <p className="note">{goesOnWithOlder(task)} <button type="button" className="link" onClick={() => view.design()}>Read it</button></p>}
       {above && !dropped && <Wishes task={task} />}
+      {!dropped && !isText(at) && <OtherChanges task={task} />}
     </section>
   );
 }

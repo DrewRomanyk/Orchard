@@ -9,6 +9,7 @@ import { Glyph } from "../frame/Glyph.tsx";
 import { PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, Output, Quote, Wait, When } from "../ui/parts.tsx";
+import { ofStep } from "../ui/changes.ts";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useRead } from "../ui/use.ts";
@@ -44,11 +45,12 @@ export function MadePanel({ what, of }: { what: Made; of: string }) {
   return (
     <DockBeside>
       <Wait of={loaded} what="the task">
-        {(task) => {
+        {(whole) => {
+          const task = ofStep(whole, phaseId);
           const phase = task.phaseDetails.find(({ id }) => id === phaseId);
           return (
             <div className="@container flex min-h-full flex-col [--gutter:1rem]">
-              <PanelTitle name={`${NAMES[what]}: ${task.title}`}>{NAMES[what]}{phase && <span className="font-normal text-muted-foreground"> of <Inert text={phase.name} /></span>}</PanelTitle>
+              <PanelTitle name={`${NAMES[what]}: ${task.title}`}>{NAMES[what]}{phase && <span className="font-normal text-muted-foreground"> of <Inert text={phase.name} />{task.change && <>, <Inert text={task.change.title} /></>}</span>}</PanelTitle>
               <div className={`mx-auto grid w-full grid-cols-[minmax(0,1fr)] gap-4 px-(--gutter) pt-4 pb-10 ${what === "changes" ? "max-w-300" : "max-w-232"}`}>
                 {!phase ? <p>This step is not here any more.</p>
                   : what === "talk" ? <TalkOf phase={phase} task={task} accounts={accounts} />

@@ -5,6 +5,7 @@ import { Button } from "../components/button.tsx";
 import { Tick } from "../components/choice.tsx";
 import { Decide, Ways } from "../frame/Bar.tsx";
 import { Inert } from "../text/Text.tsx";
+import { ofChange, stepIn } from "../ui/changes.ts";
 import { nameOf, reviewOf, textAt } from "../ui/design.ts";
 import { Act } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
@@ -13,6 +14,7 @@ import { useChange, useDraft } from "../ui/use.ts";
 import { isSent } from "../ui/way.ts";
 import { accountName, count, list, stillTemplate } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
+import { NamedInDesign } from "./ChangeLines.tsx";
 import { Starting, starting, startingFacts, startingNames, unfinished, useStarting, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
 import { approved as approvedOf, designChanged, isHeld, LEFT_OUT, leftOut, olderOf, undecided } from "./facts.ts";
@@ -49,8 +51,11 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const name = nameOf(task, revision);
   const chosenFor = (optional = task.optional ?? []) => chosenOf(optional, switched, task.design.publication !== undefined, steps);
   const optional = chosenFor();
-  const on = steps.filter((step) => isOn(optional, step));
-  const phases = unfinished(task).filter(({ id }) => steps.some((step) => step.id === id));
+  const names = isNewest ? task.namesChanges : undefined;
+  // Nobody works any more on what this design takes out.
+  const out = new Set(names?.out.flatMap(({ id }) => task.changes?.find((one) => one.id === id)?.phaseIds ?? []));
+  const on = steps.filter((step) => isOn(optional, step) && !out.has(step.id));
+  const phases = unfinished(task).filter(({ id }) => !out.has(id) && steps.some((step) => step.id === id));
   const itself = useStarting(view, phases.filter(({ id }) => on.some((step) => step.id === id)));
   const known = commandsOf({ task, project, projectUnread });
   const drafts = useDrafts(project?.upstream && isSent(task) ? paths.read.mayDraft(task.id) : undefined);
@@ -66,9 +71,10 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     checks: publication && known?.commands,
     // The same revision again has no `edit`, and closes them too.
     closes: (edit?.closes ?? task.requests.filter((r) => r.state === "open").map((r) => r.id)).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
-    running: publication || designing ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
-    results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
-    leftOut: leftOut(task), optional: task.optional, found: reviewOf(task, revision)?.review,
+    running: publication || designing ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: stepIn(task, p), accountId: p.run!.accountId, generation: p.run!.generation })) : [],
+    results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: stepIn(task, p) }] : []; }) : [],
+    leftOut: leftOut(task), names,
+    skipped: (task.changes ?? []).filter(({ state }) => state !== "merged").flatMap(({ id }) => leftOut(ofChange(task, id)) ?? []), optional: task.optional, found: reviewOf(task, revision)?.review,
     drafts: drafts.facts,
     rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong,
   };
@@ -76,7 +82,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const [refused, setRefused] = useState(false);
   const { closes, running, results } = now;
   // One that this approval switches off does not come back.
-  const back = now.leftOut?.phases.filter((name) => on.some((step) => step.name === name)) ?? [];
+  const back = [...new Set([now.leftOut, ...now.skipped].flatMap((one) => one?.phases ?? []))].filter((name) => on.some((step) => step.name === name));
   const starts = itself.phases.length > 0;
   const begins = starts && !later;
   // The agent beside the tap is there at once, and does not take the place of a list under the finger.
@@ -84,7 +90,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, plan: "what this task waits for", sections: "which sections differ",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined, takes: () => undefined }),
-    closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, optional: OPTIONAL_CHANGED, found: "what the review found",
+    closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, skipped: LEFT_OUT, names: "what becomes of its changes", optional: OPTIONAL_CHANGED, found: "what the review found",
     drafts: draftsChanged,
     rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it",
   });
@@ -99,12 +105,13 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   }, [own, read, round]);
   // A step that was switched on in a phase that is off again is no news.
   const nothingNew = again && same(optional, chosenOf(task.optional ?? [], {}, true, steps));
-  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : wrong !== undefined ? "Off until the schedule of its flag can be read." : off || nothingNew && "Nothing is switched yet.";
+  const notYet = closes.some((r) => r.ask === undefined) ? "Off until every question it closes has loaded." : names?.wrong !== undefined ? "Off until the list of its changes can be read." : wrong !== undefined ? "Off until the schedule of its flag can be read." : off || nothingNew && "Nothing is switched yet.";
   const approve = (was: typeof now, startsItself?: ByItself) => {
     setRefused(false);
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
       revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
+      ...((was.names || was.skipped.length > 0) && { changes: { named: (was.names?.changes ?? []).map(({ name, id }) => ({ name, ...(id !== undefined && { id }) })), out: (was.names?.out ?? []).map(({ id }) => id), leftOut: was.skipped.map(({ id }) => id) } }),
       ...(startsItself && { startsItself }), ...(was.optional && { optional: chosenFor(was.optional) }), ...(moves && { rollouts: readPlans(was.rollouts) }), ...yesTo(was.drafts),
     }, {
       say: (now) => `Approved ${designing ? `design ${name}` : name}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,
@@ -138,6 +145,8 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
       )}
       {results.length > 0 && <p>The result of <Inert text={list(results.map((p) => p.name))} /> becomes outdated and can no longer be accepted.</p>}
       {back.length > 0 && <p>You went on without <Inert text={list(back)} />. That was for {again ? "your last approval" : `the ${word} before this one`}, so approving brings {back.length === 1 ? "it" : "them"} back.</p>}
+      {names?.wrong !== undefined && <p className="note"><b>Orchard cannot read the changes that this {word} names:</b> <Inert text={names.wrong} /></p>}
+      {names && names.wrong === undefined && !again && <NamedInDesign of={names} word={word} starts={begins} />}
       <Plan task={task} />
       {wrong !== undefined && <p className="note"><b>Orchard cannot read the schedule of a flag in this {word}:</b> <Inert text={wrong} /></p>}
       {plans.length > 0 && (
@@ -150,7 +159,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
       {again && task.rollouts.some((one) => !isOver(one) && one.state !== "done") && <p>What you agreed to for {task.rollouts.length === 1 ? "the flag" : "its flags"} stays as it is. You can change that under Rollout.</p>}
       {projectUnread && <Unread />}
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
-      {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} of={itself} />}
+      {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} fresh={names?.changes.filter(({ id }) => id === undefined).length} of={itself} />}
       <OpensDraft of={drafts} busy={change.busy} />
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched, word)} /></p>}
       <Decide about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} />}>

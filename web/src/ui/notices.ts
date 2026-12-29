@@ -31,6 +31,8 @@ export function placeOf(item: InboxItem): string {
   return href(["tasks", item.taskId], {
     phase: item.phaseId,
     question: item.requestId,
+    // A phase says it already.
+    change: item.phaseId === undefined ? item.changeId : undefined,
     show: item.kind === "approve_design" ? "design" : item.kind === "accept_brief" ? "brief" : item.kind === "rollout" ? "rollout" : undefined,
   });
 }

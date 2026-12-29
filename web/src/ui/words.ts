@@ -22,7 +22,7 @@ export const isFinished = ({ status }: { status: PhaseStatus }): boolean => stat
 /** What follows a word such as "accepted" for a task that the owner went on with. Nothing if they left out no phase. */
 export function withoutOf(phases: { name: string; status: PhaseStatus }[]): string {
   const left = phases.filter(({ status }) => status === "left_out");
-  return left.length ? `, without ${list(left.map(({ name }) => name))}` : "";
+  return left.length ? `, without ${list([...new Set(left.map(({ name }) => name))])}` : "";
 }
 
 /** What has to hold before the Lead can accept a result. */
@@ -257,10 +257,10 @@ export const count = (n: number, one: string, many = one + "s") => `${n} ${n ===
  * Beside a start: what a no leads to, and how many runs that can be. `change` names the phases whose checks count, and is
  * empty if none of them is part of this. With `each` it is about several tasks.
  */
-export function triesSay({ tries, runs, change, each = false }: { tries: number; runs: number; change: string[]; each?: boolean }): string {
+export function triesSay({ tries, runs, change, each }: { tries: number; runs: number; change: string[]; each?: "task" | "change" | undefined }): string {
   const when = change.length ? `If a check of ${change.join(" or ")} fails, or an agent ends without a result,` : "If an agent ends without a result,";
   if (tries === 0) return `${when} it waits for you`;
-  return `${when} Orchard sends the work back by itself, ${tries === 1 ? "once" : `${tries} times`} at most${each ? " in each task" : ""}. So up to ${runs} runs`;
+  return `${when} Orchard sends the work back by itself, ${tries === 1 ? "once" : `${tries} times`} at most${each ? ` in each ${each}` : ""}. So up to ${runs} runs`;
 }
 
 /** The phase whose checks count for this. An earlier one can leave a failing test on purpose. */

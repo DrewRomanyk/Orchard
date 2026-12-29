@@ -82,7 +82,7 @@ export function inWords(task: TaskSummary, state: State, about: InboxItem[]): st
   if (without && (state === "on_its_way" || state === "done")) return (state === "done" ? stateWord.done : "Accepted") + without;
   if (without && state === "to_open") return `Accepted${without}: ${stateWord.to_open.toLowerCase()}`;
   const word = state === "branch" || !inside[0] ? stateWord[state] : inside.every((phase) => phase.noRoom !== undefined) ? "Waiting for room on the disk" : phaseWord[inside[0].status];
-  return inside.length ? `${list(inside.map((phase) => phase.name))}: ${word.toLowerCase()}` : word;
+  return inside.length ? `${list([...new Set(inside.map((phase) => phase.name))])}: ${word.toLowerCase()}` : word;
 }
 
 /** The phases that the inbox says need the owner. */

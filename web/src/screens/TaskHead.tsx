@@ -4,6 +4,7 @@ import { Sign } from "../frame/Glyph.tsx";
 import { inWords, isQuiet, statesOf, unseenIn, type State } from "../frame/state.ts";
 import { Agent } from "../talk/Agent.tsx";
 import { Inert } from "../text/Text.tsx";
+import { mergedSay, type OneChange } from "../ui/changes.ts";
 import { Title } from "../ui/parts.tsx";
 import { TaskName } from "../ui/project.tsx";
 import { useRead } from "../ui/use.ts";
@@ -18,11 +19,11 @@ import type { TaskView } from "./Task.tsx";
 import { useHeldBy } from "./Waits.tsx";
 
 /** What the inbox says about this task. Nothing until it is here, because only it knows whether something needs the owner. */
-export function useStanding(task: Task): { about: NonNullable<ReturnType<typeof aboutOf>>; state: State } | undefined {
+export function useStanding(task: OneChange): { about: NonNullable<ReturnType<typeof aboutOf>>; state: State } | undefined {
   const about = aboutOf(task, useRead(paths.read.inbox).value?.items);
   return about && { about, state: statesOf([task], about).get(task.id)! };
 }
-const aboutOf = (task: Task, items: InboxItem[] | undefined) => items?.filter((item) => item.taskId === task.id);
+const aboutOf = (task: OneChange, items: InboxItem[] | undefined) => items?.filter((item) => item.taskId === task.id && (task.change === undefined || item.changeId === undefined || item.changeId === task.change.id));
 
 /** The step below says which phase that is about, unless there is more than one. */
 const wordOf = (task: Task, state: State, about: Parameters<typeof inWords>[2]) =>
@@ -54,6 +55,7 @@ export function Head({ task, accounts, beside = false }: { task: Task; accounts:
         {" "}
         <span data-slot="standing" className="contents">
           {now && <span className={now.state === "working" ? "text-working" : isQuiet(now.state) && now.state !== "waiting" && now.state !== "dropped" ? "text-done" : ""}><Sign state={now.state}><Inert text={wordOf(task, now.state, now.about)} />{unseen !== undefined && <CannotSee since={unseen} />}</Sign></span>}
+          {task.changesMerged && <span className="text-muted-foreground">{mergedSay(task.changesMerged)}</span>}
           {held > 0 && <span className="text-muted-foreground">Blocks {count(held, "task")}</span>}
           {/* On its own page the timeline says it. */}
           {beside && by && accounts && <span className="ml-auto text-muted-foreground">{account ? <Agent account={account} of={by} /> : <Inert text={by.accountId} />}</span>}

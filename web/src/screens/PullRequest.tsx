@@ -8,6 +8,7 @@ import { Textarea } from "../components/textarea.tsx";
 import { Decide } from "../frame/Bar.tsx";
 import { seen } from "../text/inert.ts";
 import { Doc, Inert, Said } from "../text/Text.tsx";
+import type { OneChange } from "../ui/changes.ts";
 import { toSettings } from "../ui/groups.ts";
 import { Act, Facts, Field, More, OldWords, When } from "../ui/parts.tsx";
 import { heard } from "../ui/points.ts";
@@ -108,9 +109,9 @@ interface Written { about: string; title?: string; text?: string; draft?: boolea
  * What would be sent, with what the owner changed about it. With `accepting` it is what this result would send once it is
  * accepted. Nothing is asked while `on` is false. `tested` is what they say that they tried themselves.
  */
-export function useProposal(task: Task, project: Project | undefined, { accepting, on = true, tested = "" }: { accepting?: string; on?: boolean; tested?: string } = {}) {
+export function useProposal(task: OneChange, project: Project | undefined, { accepting, on = true, tested = "" }: { accepting?: string; on?: boolean; tested?: string } = {}) {
   const host = useHost();
-  const path = on ? paths.read.pullRequest(task.id, accepting) : undefined;
+  const path = on ? paths.read.pullRequest(task.id, accepting, task.change?.id) : undefined;
   const { value: of, refusal } = useRead(path);
   const [asking, setAsking] = useState(false);
   const again = () => { if (!path || asking) return; setAsking(true); void host.again(path).finally(() => setAsking(false)); };
@@ -123,7 +124,7 @@ export function useProposal(task: Task, project: Project | undefined, { acceptin
     asked.current = rests;
     if (path) void host.again(path);
   }, [host, path, rests]);
-  const key = `send ${task.id}`;
+  const key = `send ${task.change?.id ?? task.id}`;
   const [kept, keep] = useDraft<Written>(key);
   if (!of) return { of, refusal, asking, again, key };
   const { sends, wish } = of;

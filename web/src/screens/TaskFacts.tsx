@@ -58,7 +58,7 @@ function About({ task, project, accounts }: { task: Task; project: Project | und
         ...row(initiative, "Initiative", () => <a href={href(["initiatives", initiative!.id])}><Inert text={initiative!.name} /></a>),
         ["Waits for", task.plan.waits.length === 0 ? "Nothing" : holds.length === 0 ? <WaitList task={task} /> : <ul className="list-none">{[...new Set(holds.map(({ on }) => on))].map((on) => <li key={on}><a href={href(["tasks", on])}><Inert text={others?.find((one) => one.id === on)?.title ?? "Another task"} /></a></li>)}</ul>],
         ...row(task.waitedForBy.length > 0, "Waiting for it", () => <OthersWait task={task} />),
-        ["Workflow", <Inert text={list(task.phaseDetails.map((one) => one.name))} />],
+        ["Workflow", <Inert text={list([...new Set(task.phaseDetails.map((one) => one.name))])} />],
         ...row(task.plan.flag, "Flag", () => <code><Inert text={task.plan.flag!} /></code>),
         ...row(task.cameFrom, "Thread", () => <FromThread from={task.cameFrom!} />),
         ...row(task.draftedBy, "First written by", () => <><Inert text={task.draftedBy!} />, a connected tool</>),

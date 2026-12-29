@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type * as T from "../src/api/types.ts";
 import { LONGEST_MESSAGE } from "../src/api/generated.ts";
 import { aboutSays } from "../src/screens/about.ts";
+import { ofChange, type OneChange } from "../src/ui/changes.ts";
 import { ownerSays } from "../src/ui/points.ts";
 import { seen } from "../src/text/inert.ts";
 import { actsMore, isFinished, withoutOf } from "../src/ui/words.ts";
@@ -11,6 +12,7 @@ import { onlyByTap, setAccepts } from "./accepts.ts";
 import { cannotWait, holding, impossible, invalid, MERGING, nameOf, placed, reads, sentence, stands, starts as startsWhen, startsWithout, stepOf, type Known, type Waits } from "./waits.ts";
 import { Artifacts } from "./artifacts.ts";
 import { Home } from "./home.ts";
+import { changeNow } from "./changes.ts";
 import { Parts } from "./optional.ts";
 import { evidenceFile } from "./proof.ts";
 import { Limits } from "./limits.ts";
@@ -628,7 +630,8 @@ export class Mock {
         });
       }
       for (const phase of task.phaseDetails) {
-        const at = { phaseId: phase.id };
+        const changeId = task.changes?.find(({ phaseIds }) => phaseIds.includes(phase.id))?.id;
+        const at = { phaseId: phase.id, ...(changeId !== undefined && { changeId }) };
         const name = `${phase.name}: ${task.title}`;
         const open = task.requests.find((r) => r.phaseId === phase.id && r.state === "open");
         if (phase.status === "asks" && open) {
@@ -661,20 +664,25 @@ export class Mock {
       for (const r of task.requests.filter((r) => r.answer?.kind === "interpretation" && !this.home.lookedAt.has(r.id))) {
         add({ section: "settled", kind: "lead_answered", phaseId: r.phaseId, requestId: r.id, title: r.ask, detail: r.answer!.label, at: r.answer!.at });
       }
-      const sent = task.pullRequest;
-      const merged = this.#merged(task).includes(this.#delivered(task) ?? "");
-      if (sent?.state === "half" && !sent.letBe && task.stage === "on_its_way" && !merged && (this.github !== "lost" || this.waitedLong)) {
-        add({ id: JSON.stringify(sent.shown), section: "needs_you", kind: "pull_request", detail: sent.problem!, at: sent.sentAt });
-      }
-      if (task.wish?.state === "asks" && !task.wish.allowed && task.stage === "on_its_way") {
-        const { id, problem = "", why, at } = task.wish;
-        add({ id, section: "needs_you", kind: "wish", detail: problem, at, ...(why !== undefined && { why }) });
+      // Each of several changes goes there by itself.
+      const parts: OneChange[] = task.changes ? this.#lines(task).filter(({ state }) => state === "accepted").map(({ id }) => ofChange({ ...task, changes: this.#lines(task) }, id)) : [task];
+      for (const part of parts) {
+        const { pullRequest: sent, wish, stage } = part;
+        const of = part.change ? { changeId: part.change.id } : {};
+        const merged = this.#merged(part).includes(this.#delivered(part) ?? "");
+        if (sent?.state === "half" && !sent.letBe && stage === "on_its_way" && !merged && (this.github !== "lost" || this.waitedLong)) {
+          add({ ...of, id: JSON.stringify(sent.shown), section: "needs_you", kind: "pull_request", detail: sent.problem!, at: sent.sentAt });
+        }
+        if (wish?.state === "asks" && !wish.allowed && stage === "on_its_way") {
+          const { id, problem = "", why, at } = wish;
+          add({ ...of, id, section: "needs_you", kind: "wish", detail: problem, at, ...(why !== undefined && { why }) });
+        }
+        const after = stage === "on_its_way" && !merged ? this.#afterYes(part) : undefined;
+        if (after) add({ ...of, ...(part.change && { id: `${part.change.id}:after` }), at: task.updatedAt, ...after });
       }
       for (const one of task.rollouts.filter(({ state }) => state === "asks")) {
         add({ id: `${task.id}:rollout:${one.id}`, section: "needs_you", kind: "rollout", title: `The flag ${one.flag} stands still`, detail: one.now, at: one.since ?? one.at });
       }
-      const after = task.stage === "on_its_way" && !merged ? this.#afterYes(task) : undefined;
-      if (after) add({ at: task.updatedAt, ...after });
       if (task.phaseDetails.every(isFinished)) {
         add({ section: "settled", kind: "done", detail: task.leftOut ? `It is accepted${withoutOf(task.phaseDetails)}.` : "Every phase is accepted.", at: task.updatedAt });
       }
@@ -1193,7 +1201,7 @@ export class Mock {
       if (!id) return this.#summaries(w.tasks);
       const task = this.task(id);
       if (!part) return this.#full(task);
-      if (part === "pull-request") return this.#proposed(task, query.get("result") ?? undefined);
+      if (part === "pull-request") return this.#proposed(this.#one(task, { change: query.get("change"), result: query.get("result") }), query.get("result") ?? undefined);
       if (part === "waits") return this.#couldWait(task);
       if (part === "review-text") return this.#reviewText(task);
       if (part === "may-draft") return this.#mayDraft(task.projectId, task);
@@ -1449,7 +1457,7 @@ export class Mock {
     let act: () => void;
     if (kind === "tasks") {
       task = this.task(id);
-      act = () => (part === "wish" ? (more === "put-away" ? this.#putAway(task, body) : more === "let-rule-count" ? this.#letRuleCount(task, body) : this.#decline(task, body)) : part === "pull-request" ? (more === "finish" ? this.#finish(task, body) : more === "leave" ? this.#leave(task, body) : this.#send(task, body)) : part === "leave-out" ? this.#leaveOut(task, body) : part === "bring-back" ? this.#bringBack(task, body) : part === "rollouts" ? this.#letMove(task, body) : part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "points" ? this.#say(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
+      act = () => (part === "wish" ? (more === "put-away" ? this.#putAway(task, body) : more === "let-rule-count" ? this.#letRuleCount(task, body) : this.#decline(task, body)) : part === "pull-request" ? (more === "finish" ? this.#finish(task, body) : more === "leave" ? this.#leave(task, body) : this.#send(this.#one(task, { result: (body as T.SendPullRequest).sends.resultId }), body)) : part === "leave-out" ? this.#leaveOut(task, body) : part === "bring-back" ? this.#bringBack(task, body) : part === "rollouts" ? this.#letMove(task, body) : part === "initiative" ? this.#move(task, body) : part === "waits" ? this.#setPlan(task, body) : part === "points" ? this.#say(task, body) : part === "drop" ? this.#drop(task, body) : part === "take-up" ? this.#takeUp(task, body) : part === "design" ? this.#newRevision(task, body)
         : part === "checks" ? this.#renewChecks(task, body) : part === "start-by-itself" ? this.#startLater(task, body) : part === "ask-first" ? this.#askFirst(task, body) : part === "end-drafts" ? this.#endDrafts(task, body)
         : part === "go-on" || part === "hold" ? this.#inPause(task, part === "go-on", body) : this.#approve(task, body));
     } else if (kind === "rollouts") {
@@ -1754,6 +1762,20 @@ export class Mock {
     const one = now.choices.find((one) => one.who === who && one.draft === draft && one.words === words && one.says === says && one.shown === shown);
     if (!one) throw outdated("What this allows has changed since.");
     this.#setRight(id, { ...one, number: ++this.#rightNumber, by: "Drew", at: iso() });
+  }
+
+  /** The changes of a task as they stand now. */
+  #lines = (task: T.Task): T.TaskChange[] => (task.changes ?? []).map((change) => changeNow(task, change, this.#merged(task)));
+
+  /** The task as if this were its only change. What becomes of its pull request there is kept with the change. */
+  #one(task: T.Task, of: { change?: string | null; result?: string | null }): T.Task {
+    const kept = task.changes?.find(({ id, phaseIds }) => id === of.change || task.phaseDetails.some((phase) => phaseIds.includes(phase.id) && phase.result?.id === of.result));
+    if (!kept) return task;
+    const one = ofChange({ ...task, changes: this.#lines(task) }, kept.id);
+    for (const name of ["pullRequest", "wish", "saidNo", "leftOut"] as const) {
+      Object.defineProperty(one, name, { enumerable: true, configurable: true, get: () => kept[name], set: (value) => { Object.assign(kept, { [name]: value }); } });
+    }
+    return Object.assign(one, { title: kept.title });
   }
 
   /** With `accepting`, for a result that waits, as if it was accepted. */
@@ -2478,6 +2500,9 @@ export class Mock {
       if (!all(task.phaseDetails.filter((p) => p.status === "result").map((p) => p.result!.id), body.outdates)) throw outdated("Another result waits for you than the page showed.");
     }
     if (body.leftOut !== task.leftOut?.id) throw outdated("Which phases you went on without has changed.");
+    const names = task.namesChanges;
+    const read = names && { named: names.changes.map(({ name, id }) => ({ name, ...(id !== undefined && { id }) })), out: names.out.map(({ id }) => id), leftOut: [] };
+    if (names?.wrong !== undefined || JSON.stringify(read) !== JSON.stringify(body.changes)) throw outdated("What the design makes of the changes is not what the page showed.");
     this.#sameDrafts(task.projectId, body.drafts, task);
     if (!this.parts.fits(task.optional, body.optional)) throw outdated("What this task can leave out has changed.");
     this.#backAgain(task);
@@ -3161,16 +3186,19 @@ export class Mock {
   #allTasks = (): T.Task[] => [...this.world.tasks, ...[...this.archived.values()].flatMap(({ tasks }) => tasks)];
   readonly names = new Names((error, message) => new Refused(error, message));
 
-  #summary({ id, projectId, title, workflow, updatedAt, stage, waits, followed: known, waitedForBy, onlyReads, initiativeId, phaseDetails, plan }: T.Task): T.TaskSummary {
+  #summary(task: T.Task): T.TaskSummary {
+    const { id, projectId, title, workflow, updatedAt, stage, waits, followed: known, waitedForBy, onlyReads, initiativeId, phaseDetails, plan } = task;
+    const changes = this.#lines(task).filter(({ state }) => state !== "out");
     const phases = phaseDetails.map(({ id, name, status }): T.PhaseLine => {
       const unseen = status === "working" ? this.unseen.get(id) : undefined;
       const noRoom = status === "working" ? this.noRoom.get(id) : undefined;
-      return { id, name, status, ...(unseen && { unseen: { since: unseen.since, why: unseen.why } }), ...(noRoom && { noRoom }) };
+      const change = task.changes?.find(({ phaseIds }) => phaseIds.includes(id));
+      return { id, name, status, ...(unseen && { unseen: { since: unseen.since, why: unseen.why } }), ...(noRoom && { noRoom }), ...(change && { changeId: change.id }) };
     });
     const agent = phaseDetails.findLast(({ run }) => run)?.run!.accountId;
     const followed = plan.waits.length ? [...new Set(plan.waits.map(({ on }) => on))].filter((on) => !waits.some((one) => one.on === on)).sort() : known;
     const shortName = this.names.shortName({ id, projectId }, this.world.tasks, this.#allProjects().find((one) => one.id === projectId));
-    return { id, shortName, projectId, title, workflow, updatedAt, stage, waits, followed, waitedForBy, onlyReads, ...(agent !== undefined && { agent }), ...(initiativeId !== undefined && { initiativeId }), priority: this.home.ofTask({ id, projectId, ...(initiativeId !== undefined && { initiativeId }) }), phases };
+    return { id, shortName, projectId, title, workflow, updatedAt, stage, waits, followed, waitedForBy, onlyReads, ...(task.changes && { changesMerged: { merged: changes.filter(({ state }) => state === "merged").length, of: changes.length } }), ...(agent !== undefined && { agent }), ...(initiativeId !== undefined && { initiativeId }), priority: this.home.ofTask({ id, projectId, ...(initiativeId !== undefined && { initiativeId }) }), phases };
   }
 
   /** The last change first, as the Host gives them. */
@@ -3183,7 +3211,7 @@ export class Mock {
     // Like the Host, each phase names every check that counts for its save, also one that did not run yet.
     const phaseDetails = task.phaseDetails.map((p) => ({ ...p, earlier: earlier(task, p), checks: p.save ? this.#required(p, task, p.save.commit) : [], ...(p.result && { result: this.#toTest(task, p, p.result) }) }));
     const design = { ...task.design, ...(!task.review && untouchedOf(this.#template((flow) => flow.name === task.workflow), task.design.latest.text)) };
-    return { ...task, ...this.#summary(task), design, plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, artifacts: this.artifacts.of(task.id), ...this.#says(task), ...this.#rest(task) };
+    return { ...task, ...this.#summary(task), design, plan: { ...task.plan, merged: this.#merged(task) }, phaseDetails, artifacts: this.artifacts.of(task.id), ...this.#says(task), ...(task.changes ? { changes: this.#lines(task) } : this.#rest(task)) };
   }
 
   #template(is: (flow: T.Workflow) => boolean): string {
