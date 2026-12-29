@@ -110,15 +110,15 @@ export function safetyOf(file, text, name) {
 }
 
 /** The lines that begin a test, and those that keep one from running. */
-const TEST = /^#\[(\w+::)?test\b|^(test|it)\(/, LEFT_OUT = /^#\[(ignore|cfg_attr\b.*\bignore|cfg\((?!test\)))|\b(test|it|describe)\.(skip|fixme|only|todo)\(|\b(skip|todo): /;
+const TEST = /^#\[(\w+::)?test\b|^(for \(.*\) )?(test|it)\(|^def test_/, LEFT_OUT = /^@(unittest\.)?(skip|expectedFailure)|\bself\.skipTest\(|^#\[(ignore|cfg_attr\b.*\bignore|cfg\((?!test\)))|\b(test|it|describe)\.(skip|fixme|only|todo)\(|\b(skip|todo): /;
 
 /** The areas that lost a mark in this file, or a test that a mark of theirs is about. */
 function lostIn(file, before, now, isGone) {
   if (!hasTests(file, before)) return [];
-  const [old, its] = [before, now].map(text => guardsIn(file, text)), count = (some, word) => some.tests.filter(one => one.words.includes(word)).length;
+  const [old, its] = [before, now].map(text => guardsIn(file, text)), has = (some, word, name) => some.tests.some(one => one.name === name && one.words.includes(word));
   // One that said nothing yet counts as all, and whoever says now what it guards takes nothing away but with "nothing".
-  const words = isGone || !old.all && its.all?.words.length === 0 ? whatGuards(file, before)?.words ?? [] : [...old.all?.words ?? [], ...old.tests.flatMap(one => one.words)]
-    .filter(word => its.all && !its.all.words.includes(word) && (old.all?.words.includes(word) || count(its, word) < count(old, word)));
+  const words = isGone || now === "" || !old.all && its.all?.words.length === 0 ? whatGuards(file, before)?.words ?? [] : [...old.all?.words ?? [], ...old.tests.flatMap(one => one.words)]
+    .filter(word => its.all && !its.all.words.includes(word) && (old.all?.words.includes(word) || old.tests.some(one => one.words.includes(word) && !has(its, word, one.name))));
   return AREAS.filter(area => words.some(word => AREA_OF[word] === area));
 }
 

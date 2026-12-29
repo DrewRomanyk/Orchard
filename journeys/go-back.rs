@@ -1,4 +1,4 @@
-// Guards data: an upgrade can be taken back without a loss
+// Guards rights, data: an upgrade can be taken back without a loss
 //! An upgrade changes the data for good, so Orchard keeps what was there before. The older Orchard is
 //! this one here, with data that has a smaller number.
 #![cfg_attr(on_a_mac_too, doc = "Copies and moves whole folders")]

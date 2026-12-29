@@ -1,4 +1,4 @@
-// Guards rights, tap: only the owner ends work, for what was on screen
+// Guards rights, tap, data: only the owner ends work, for what was on screen, all or nothing
 //! Only the owner ends work: they drop a task or complete an initiative, for exactly what was on
 //! screen, and it is over once every worker is confirmed stopped. Each case runs over real
 //! connections to one SQLite file. The Host, the repository and workers are stand-ins.

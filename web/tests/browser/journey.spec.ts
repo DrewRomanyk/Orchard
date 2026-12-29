@@ -1,4 +1,4 @@
-// Guards tap, rights, leaves: the whole way of the owner, and a worker's text stays text
+// Guards tap, rights, leaves, data: the whole way of the owner, a worker's text stays text, and nothing is done twice
 import type { Page } from "@playwright/test";
 import { audit, beside, dock, doing, expect, made, more, needsYou, newTask, picker, standing, startLater, step, takes, test } from "./orchard.ts";
 

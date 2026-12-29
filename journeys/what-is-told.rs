@@ -1,4 +1,4 @@
-// Guards tap, data: what the owner decides on is what happened
+// Guards rights, tap, data: what the owner decides on is what happened
 //! What a worker and the owner are told is what happened, also when it went wrong. Every case
 //! here was once a wrong word on the page or a missing one in a worker's messages.
 

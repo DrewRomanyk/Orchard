@@ -1,4 +1,4 @@
-// Guards tap: a tap at the place of Send never lands on Stop
+// Guards tap, data: a tap at the place of Send never lands on Stop, and what was sent is never asked for again
 import type { Page } from "@playwright/test";
 import { audit, expect, more, NOTHING_SENT, test, type Orchard } from "./orchard.ts";
 

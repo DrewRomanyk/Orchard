@@ -1,4 +1,4 @@
-// Guards rights: how often a run may start again by itself
+// Guards rights, tap, data: how often a run may start again by itself
 //! What fails goes back. The owner says once how often Orchard may try again. A check that failed, or an
 //! agent that ended without a result, then starts the next run by itself, and each try stays to be read.
 //! Everything else that ends a run, and everything that ends the yes, starts nothing. What a crash beside

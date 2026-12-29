@@ -1,4 +1,4 @@
-// Guards rights: a tool only leaves a draft
+// Guards rights, tap: a tool only leaves a draft
 import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { about as aboutTask, takes } from "../browser/orchard.ts";

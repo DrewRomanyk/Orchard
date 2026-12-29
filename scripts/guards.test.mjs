@@ -38,6 +38,7 @@ test("a mark above one test counts for that one, and only adds something", () =>
     assert.deepEqual(whatGuards(file, text.replace("nothing", "tap: x"), name), { words: ["tap", "data"], why: "x; once" });
   }
   // Nobody can tell which names a loop makes.
+  assert.deepEqual(guardsIn(page, `// ${mark} nothing\nconst a = 1;\n// ${mark} tap: x\nfor (const b of a) test(\`a \${b}\`, () => {});\n`).tests, [{ name: "a ${b}", words: ["tap"], why: "x" }]);
   assert.deepEqual(whatGuards(page, `// ${mark} nothing\nconst a = 1;\n// ${mark} tap: x\ntest(\`a \${b}\`, async () => {});\n`, "anything").words, ["tap"]);
 });
 
@@ -57,14 +58,16 @@ test("a mark that nobody would heed is refused", () => {
   for (const [file, sign] of [[page, "//"], [python, "#"]]) assert.match(guardsIn(file, `${sign} ${mark} tap: x\nimport a\n${sign} ${mark} data: x\nb = 1\n${TESTS[file]}`).wrong.join("\n"), /^line 3 has a mark for one test and stands above none$/, file);
   const folder = mkdtempSync(join(tmpdir(), "guards-"));
   try {
-    const files = { [rust]: `// ${mark} rigths: x\n${TESTS[rust]}`, [page]: TESTS[page], "journeys/helper.rs": "fn a() {}\n", "crates/core/src/a.rs": `// ${mark} data: x\n${TESTS[rust]}`, "crates/core/src/b.rs": TESTS[rust], "web/tests/unit/a.test.ts": `// ${mark} nothing\n${TESTS[page]}` };
+    const files = { [rust]: `// ${mark} rigths: x\n${TESTS[rust]}`, [page]: TESTS[page], "journeys/helper.rs": "fn a() {}\n", "crates/core/src/a.rs": `// ${mark} data: x\n${TESTS[rust]}`, "crates/core/src/b.rs": TESTS[rust], "web/tests/unit/a.test.ts": `// ${mark} nothing\n${TESTS[page]}`,
+      "crates/runner/tests/room/way.rs": TESTS[rust], "web/tests/unit/b.test.ts": "for (const one of all) test(`a ${one}`, () => {});\n", "extensions/a/tests/a.rs": TESTS[rust], "web/src/a.test.ts": TESTS[page], "runners/a/b.py": TESTS[python] };
     for (const [file, text] of Object.entries(files)) {
       mkdirSync(dirname(join(folder, file)), { recursive: true });
       writeFileSync(join(folder, file), text);
     }
     const wrong = wrongGuards(folder, Object.keys(files));
-    assert.equal(wrong.length, 4, wrong.join("\n"));
-    for (const why of [/^journeys\/a\.rs, line 1 is no mark/, /^journeys\/a\.rs does not say what it guards/, /^web\/tests\/browser\/a\.spec\.ts does not say what it guards\. At its top: \/\/ /, /^crates\/core\/src\/a\.rs has a mark that nobody reads there/]) assert(wrong.some(one => why.test(one)), `${why}`);
+    assert.equal(wrong.length, 9, wrong.join("\n"));
+    for (const why of [/^journeys\/a\.rs, line 1 is no mark/, /^journeys\/a\.rs does not say what it guards/, /^web\/tests\/browser\/a\.spec\.ts does not say what it guards\. At its top: \/\/ /, /^crates\/core\/src\/a\.rs has a mark that nobody reads there/,
+      /^crates\/runner\/tests\/room\/way\.rs does not say/, /^web\/tests\/unit\/b\.test\.ts does not say/, /^extensions\/a\/tests\/a\.rs has tests, and scripts\/guards\.mjs does not know its place/, /^web\/src\/a\.test\.ts has tests, and/, /^runners\/a\/b\.py has tests, and/]) assert(wrong.some(one => why.test(one)), `${why}`);
   } finally {
     rmSync(folder, { recursive: true });
   }

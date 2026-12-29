@@ -1,4 +1,4 @@
-// Guards nothing
+// Guards rights: an agent reads only the answer about its own task
 //! Merged is not live. A small kind of a stranger says what a place contains, and Orchard asks it about
 //! the merges of the linked tasks. A folder stands in for GitHub.
 

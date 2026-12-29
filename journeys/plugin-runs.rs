@@ -1,4 +1,4 @@
-// Guards data, rights: nobody takes the place of a run before its end is certain
+// Guards room, rights, tap, data: nobody takes the place of a run before its end is certain, nor starts on what nobody confirmed
 //! A Host died while a plugin looked after a run. The next one ends that run through the plugin,
 //! as `contracts/runner` says, and nobody takes its place before that is certain.
 //!

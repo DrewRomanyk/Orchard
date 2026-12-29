@@ -1,4 +1,4 @@
-// Guards nothing
+// Guards tap: what the owner is asked about says first who did what
 import type { Orchard } from "./orchard.ts";
 import { audit, dock, doing, expect, standing, step, test } from "./orchard.ts";
 

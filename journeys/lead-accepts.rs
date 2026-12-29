@@ -1,4 +1,4 @@
-// Guards rights: the Lead accepts only what the owner lets it
+// Guards rights, tap: the Lead accepts only what the owner lets it
 //! The owner lets the project's Lead accept results. It gets one tool: yes, or leave it to the owner.
 //! Each way around the owner that decision 012 names is tried here in the store.
 
