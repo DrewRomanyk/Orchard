@@ -102,6 +102,7 @@ fn who_gets_only_orchards_tools_can_use_no_other() {
         "clock__curr_time",
         "list_mcp_resource_templates",
         "list_mcp_resources",
+        "message_user__request_user_input",
         "read_mcp_resource",
     ];
     assert_eq!(inside, harmless, "its sandbox refuses the first");
