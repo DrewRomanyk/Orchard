@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import type { Thread } from "../../src/api/types.ts";
 import { sidebar, takes } from "../browser/orchard.ts";
 import { expect, type Orchard, test } from "./orchard.ts";
 
@@ -82,9 +83,13 @@ test("news arrives through the proxy as it happens, also after the stream broke"
   const row = nav.getByRole("link", { name: /^Why is it slow\?/ });
   // Threads at work are folded there, so the row itself comes only once the agent has finished, however long that takes.
   await expect(nav.getByRole("button", { name: /^Working/ }).or(row).first()).toBeVisible({ timeout: 5_000 });
-  await expect(other.getByRole("log").getByText("The cache is missing.")).toBeVisible();
-  await expect(other.getByRole("log").getByText(/^Working/)).toHaveCount(0);
-  await expect(row).toBeVisible({ timeout: 5_000 });
+  // Only the Host knows when that is. Both windows could hear of it equally late.
+  await expect.poll(async () => (await orchard.ask<Thread[]>("/api/threads")).map(({ place }) => place), { intervals: [100] }).toEqual(["yours"]);
+  await Promise.all([
+    expect(row).toBeVisible({ timeout: 5_000 }),
+    expect(other.getByRole("log").getByText("The cache is missing.")).toBeVisible({ timeout: 5_000 }),
+    expect(other.getByRole("log").getByText(/^Working/)).toHaveCount(0, { timeout: 5_000 }),
+  ]);
 
   const again = page.waitForRequest((request) => request.url().endsWith("/api/events"));
   // The other page loses its stream too, and until it is back it sends nothing.
