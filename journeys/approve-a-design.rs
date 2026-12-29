@@ -372,7 +372,9 @@ async fn nobody_builds_because_a_brief_was_accepted() -> Result<()> {
     done(work.accepts(tap(), &[]).await?);
     assert_eq!(work.status(DESIGN).await?, Status::Ready);
     assert_eq!(build().await?, no(NOT_APPROVED), "a brief is no design");
-    let as_if = work.desk.start(&work.task, BUILD).await?;
+    let step = work.id(BUILD).await?;
+    let store = &work.desk.store;
+    let as_if = store.start(tap(), &step, "base", &[], &[], order()).await?;
     let outdated = no(Refusal::Outdated);
     assert_eq!(as_if, outdated, "the number is of the other yes");
     work.is_never_built().await?;

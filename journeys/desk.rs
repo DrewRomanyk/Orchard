@@ -309,11 +309,7 @@ impl Desk {
         let phases = self.phases(task).await?;
         let view = self.store.task("home", task).await?.unwrap();
         let order = Order {
-            publication: view
-                .summary
-                .publication
-                .as_ref()
-                .map_or(0, |now| now.number),
+            publication: view.yes_for(position),
             pause: self.sees(task).await?,
             plan: self.plan(task).await?.version,
             ..order()
