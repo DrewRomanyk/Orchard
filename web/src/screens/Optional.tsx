@@ -21,7 +21,7 @@ export function Switches({ of, steps, switched, approved, disabled = false, set 
   /** Whether an approval already chose. Until then a switch stands at what the design recommends. */
   approved: boolean; disabled?: boolean; set: (next: Switched) => void;
 }) {
-  const id = useId();
+  window.count358?.("Optional"); const id = useId();
   return (
     <fieldset className="min-w-0">
       <legend className="mb-1.5 font-semibold">{OPTIONAL}</legend>

@@ -282,7 +282,7 @@ export function focusOn(id: string | readonly string[], host?: Host, was?: Eleme
   let before: Element | null | undefined;
   const tap = () => { before = document.activeElement; };
   addEventListener("pointerdown", tap, { capture: true, once: true });
-  void closed().then(() => {
+  void closed().then(async () => { if(Array.isArray(id) && window.wait358) { window.count358("waiting"); await window.wait358; window.count358("released"); }
     removeEventListener("pointerdown", tap, true);
     const now = document.activeElement;
     if (writesElsewhere(from) || (before !== undefined && now !== before && now !== document.body)) return;
