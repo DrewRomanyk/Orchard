@@ -2385,7 +2385,7 @@ async fn the_yes_names_what_agents_may_do_from_then_on() -> Result<()> {
         let named = async |whose: &[Who]| -> Result<Vec<_>> {
             let all = store.without_asking("home", at, (KIND, &kind), whose);
             let all = all.await?.into_iter();
-            Ok(all.map(|rule| (rule.action, rule.choice.who)).collect())
+            Ok(all.map(|(rule, _)| (rule.action, rule.choice.who)).collect())
         };
         let everybody = [Who::ByItself, Who::Lead, Who::Worker];
         let names = named(&everybody).await?;
