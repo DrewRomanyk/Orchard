@@ -88,7 +88,7 @@ interface Options {
 }
 
 const NOTHING: Loaded<never> = {};
-const SIGN_OUT = "sign-out";
+const SIGNED_IN_ELSEWHERE: Refusal = { error: "signed_out", message: "You signed in again in another tab, so you are still signed in. Try again." };
 /** So that a day of looking at results does not fill the memory. */
 const MOST_FILES = 40;
 
@@ -160,6 +160,8 @@ export class Host {
   #files = new Map<number, Promise<Blob | undefined>>();
   /** Changes on their way, by address. */
   #busy = new Set<string>();
+  /** The tap at "Sign out" that is on its way. */
+  #leaving: Promise<unknown> | undefined;
   /** Taps whose result is unknown. Repeating one sends the same ID. `sent` is the body as it was. */
   #unsure = new Map<string, { body: string; requestId: string; sent: object }>();
   /** How many changes the owner sent, and up to which of them everything on screen was loaded again. */
@@ -398,25 +400,42 @@ export class Host {
 
   /** It rests on nothing that is on screen. So it also counts while the page still loads, or waits for Orchard to come back. */
   async signOut(): Promise<Outcome<undefined>> {
-    if (this.#status.phase.kind !== "signed_in" || this.#busy.has(SIGN_OUT)) return { kind: "ignored" };
-    const life = this.#life;
-    this.#busy.add(SIGN_OUT);
+    if (this.#status.phase.kind !== "signed_in" || this.#leaving) return { kind: "ignored" };
+    const leaving = this.#signOut(this.#life);
+    this.#leaving = leaving;
+    const outcome = await leaving;
+    // Another tab can have signed out first.
+    return outcome.kind === "ignored" && this.status().phase.kind === "signed_out" ? { kind: "done", value: undefined } : outcome;
+  }
+
+  async #signOut(life: AbortController): Promise<Outcome<undefined>> {
+    const tried = new Set<string>();
     try {
-      const answer = await this.#inTime((signal) => this.#ask("DELETE", "/api/session", undefined, signal));
-      if (life === this.#life) {
+      // The cookie may belong to a newer session of another tab by now. With the old key the Host says "signed out", and that one would live on.
+      for (let key = this.#keep.read() ?? this.#key ?? ""; ; ) {
+        tried.add(key);
+        const answer = await this.#inTime((signal) => this.#ask("DELETE", "/api/session", undefined, signal, { "x-orchard-page-key": key }));
+        if (life !== this.#life) return { kind: "ignored" };
         if (!answer.ok && answer.status !== 401) return { kind: "refused", refusal: await refusalOf(answer) };
+        if (!answer.ok) {
+          const other = [this.#keep.read(), this.#key].find((one) => one !== undefined && !tried.has(one));
+          if (other !== undefined) {
+            key = other;
+            continue;
+          }
+          if (this.#awaits) return { kind: "refused", refusal: SIGNED_IN_ELSEWHERE };
+        }
+        this.#key = key;
         this.#leave();
+        return { kind: "done", value: undefined };
       }
     } catch {
-      if (life === this.#life) {
-        this.#lost();
-        return { kind: "unknown" };
-      }
+      if (life !== this.#life) return { kind: "ignored" };
+      this.#lost();
+      return { kind: "unknown" };
     } finally {
-      if (life === this.#life) this.#busy.delete(SIGN_OUT);
+      if (life === this.#life) this.#leaving = undefined;
     }
-    // Something else can have said it first, see `#end`.
-    return this.status().phase.kind === "signed_out" ? { kind: "done", value: undefined } : { kind: "ignored" };
   }
 
   /** The owner signed out here, so their words go, and every other tab hears of it. */
@@ -886,6 +905,7 @@ export class Host {
     const answer = await this.#ask("GET", "/api/session", undefined, signal, { "x-orchard-page-key": key ?? "" });
     if (!answer.ok && answer.status !== 401) throw new Error("No session answer");
     const session: Session = answer.ok ? ((await answer.json()) as Session) : { signedIn: false };
+    await this.#leaving; // Going into the newer session would take back that the owner signs out.
     if (life !== this.#life) return false;
     if (session.signedIn && key === this.#key) {
       this.#awaits = false;
@@ -908,8 +928,12 @@ export class Host {
   }
 
   #end(ended?: "itself" | "elsewhere"): void {
-    // What was still loading can hear it before the tap at "Sign out" has its answer.
-    if (ended === "itself" && this.#busy.has(SIGN_OUT)) return this.#leave();
+    if (ended === "itself" && this.#leaving) {
+      // What was still loading can hear it before the tap at "Sign out" has its answer. Ending here would take that request back.
+      const life = this.#life;
+      void this.#leaving.then(() => { if (life === this.#life) this.#end("itself"); });
+      return;
+    }
     const was = this.#key;
     // Only the tab that signs out does. Any other one can still read the old key after the next one came, and would drop that.
     if (!ended) this.#keep.drop(was);
@@ -935,6 +959,7 @@ export class Host {
     this.#key = undefined;
     this.#entries.clear();
     this.#busy.clear();
+    this.#leaving = undefined;
     this.#unsure.clear();
     this.#renewed = this.#changes;
     life.abort();

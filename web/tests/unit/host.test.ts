@@ -1246,13 +1246,82 @@ test("signing out counts while the page still loads", async () => {
 });
 
 test("signing out is the owner's own, also if what was loading hears of it first", async () => {
-  const { wire, host, isGone } = await loading();
+  const { wire, host, isGone, asked } = await loading();
   wire.held.add("DELETE /api/session");
   const out = host.signOut();
   wire.reads()[0]!.answer(401, { error: "signed_out", message: "Bye" });
   await settle();
-  isGone();
+  assert.equal(host.status().phase.kind, "signed_in", "ending here would take the request back");
+  asked()[0]!.answer(401, { error: "signed_out", message: "Bye" });
   assert.deepEqual(await out, { kind: "done", value: undefined });
+  isGone();
+});
+
+test("a page that heard that its session ended says so if the wish to sign out gets no answer", async () => {
+  const { wire, host, asked } = await loading();
+  wire.held.add("DELETE /api/session");
+  const out = host.signOut();
+  wire.reads()[0]!.answer(401, { error: "signed_out", message: "Bye" });
+  await settle();
+  asked()[0]!.drop();
+  await out;
+  await settle();
+  assert.deepEqual(host.status().phase, { kind: "signed_out", ended: "itself" });
+});
+
+test("signing out ends the session that another tab began meanwhile", async () => {
+  const { wire, host, isGone, asked } = await loading();
+  elsewhere(wire);
+  assert.deepEqual(await host.signOut(), { kind: "done", value: undefined });
+  assert.deepEqual(asked().map((one) => one.headers["x-orchard-page-key"]), ["another"]);
+  isGone();
+});
+
+test("signing out goes out again with the key that comes while it is on its way, and with its own if the kept one opens nothing", async () => {
+  for (const [first, next] of [["token", "another"], ["another", "token"]] as const) {
+    const { wire, host, isGone, asked } = await loading();
+    wire.held.add("DELETE /api/session");
+    wire.key = next;
+    if (first === "another") wire.keep.write("another");
+    const out = host.signOut();
+    if (first === "token") wire.keep.write("another");
+    wire.held.delete("DELETE /api/session");
+    asked()[0]!.answer(401, { error: "signed_out", message: "Bye" });
+    assert.deepEqual(await out, { kind: "done", value: undefined });
+    assert.deepEqual(asked().map((one) => one.headers["x-orchard-page-key"]), [first, next]);
+    wire.keep.drop("another"); // The one that opened nothing.
+    isGone();
+  }
+});
+
+test("a page that knows of a newer session and cannot read its key does not say that the owner is signed out", async () => {
+  const { wire, host, key, news, said, kind } = beside("token");
+  await host.open();
+  await settle();
+  wire.key = "another";
+  wire.held.add("GET /api/session");
+  await news();
+  const outcome = await host.signOut();
+  assert.equal(outcome.kind, "refused");
+  assert.match(outcome.kind === "refused" ? outcome.refusal.message : "", /still signed in/);
+  assert.deepEqual([kind(), said], ["signed_in", []]);
+  await key();
+  assert.equal((await host.signOut()).kind, "done");
+  assert.deepEqual([kind(), said, wire.keep.read()], ["signed_out", ["ended"], undefined]);
+});
+
+test("a page whose line comes back into a newer session does not take back that the owner signs out", async () => {
+  const { wire, host, isGone, asked } = await loading();
+  elsewhere(wire);
+  wire.held.add("DELETE /api/session");
+  const out = host.signOut();
+  wire.streams[0]!.drop();
+  await settle();
+  await settle();
+  assert.equal(wire.calls.at(-1)!.path, "/api/session");
+  asked()[0]!.answer(200);
+  assert.deepEqual(await out, { kind: "done", value: undefined });
+  await settle();
   isGone();
 });
 
@@ -1274,10 +1343,13 @@ test("signing out says that Orchard did not answer or why it refused, and the ne
   assert.equal(asked().length, 3);
 });
 
-test("a Host that takes the wish to sign out and stays silent counts as gone", async () => {
-  const { wire, host } = await open({ silence: 20 });
+test("a Host that takes the wish to sign out and stays silent counts as gone", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { wire, host } = await open();
   wire.held.add("DELETE /api/session");
-  assert.deepEqual(await host.signOut(), { kind: "unknown" });
+  const out = host.signOut();
+  t.mock.timers.tick(40_000);
+  assert.deepEqual(await out, { kind: "unknown" });
 });
 
 /** A tab in which the key that another one kept comes late. What it drops meanwhile is gone in all of them, as in a browser. */
