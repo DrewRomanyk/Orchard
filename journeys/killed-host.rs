@@ -9,8 +9,9 @@ mod program;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -41,6 +42,14 @@ enum Kind {
     Routine,
 }
 
+/// What a git held that ended with its Host.
+enum CutShort {
+    /// The name for what the first worker had not saved.
+    Aside,
+    /// The settings of the project's copy, which every start of the Host writes.
+    Settings,
+}
+
 /// One owner with one task, over as many lives of the Host as it takes.
 struct Story {
     place: Place,
@@ -50,6 +59,8 @@ struct Story {
     stops: bool,
     /// Git refuses to set the first worker's edits aside.
     locked: bool,
+    /// A git of the first Host was at work when that died.
+    cut_short: Option<CutShort>,
     task: String,
     lives: usize,
     starts: usize,
@@ -86,6 +97,7 @@ impl Story {
             kind,
             stops: false,
             locked: false,
+            cut_short: None,
             task: text(&task["id"]).into(),
             lives: 1,
             starts: 0,
@@ -118,6 +130,9 @@ impl Story {
     /// itself. A question that waited may start its Lead.
     fn restart(&mut self) {
         self.host.take().unwrap().died();
+        if let Some(at) = self.cut_short.take() {
+            self.leave_a_lock(at);
+        }
         let before = self.place.processes(&[]);
         let host = Self::start(&self.place);
         self.lives += 1;
@@ -472,12 +487,41 @@ impl Story {
         copies.next().unwrap().unwrap().path()
     }
 
-    /// Git cannot set the first worker's edits aside, so its folder has to be kept.
+    /// Git cannot set the first worker's edits aside, so its folder has to be kept. A folder has the name
+    /// that git needs for its lock. No git leaves that, so it is there after every death.
     fn lock_aside(&self, implement: &Value) {
         let aside = self.copy().join("refs/orchard/aside");
         let aside = aside.join(text(&implement["id"]));
-        fs::create_dir_all(&aside).unwrap();
-        fs::write(aside.join("1.lock"), "").unwrap();
+        fs::create_dir_all(aside.join("1.lock")).unwrap();
+    }
+
+    /// As the guard ends a git by force once its Host is gone.
+    fn leave_a_lock(&self, at: CutShort) {
+        let copy = self.copy();
+        let phase = self.place.rows("SELECT DISTINCT phase FROM runs").remove(0);
+        let name = format!("refs/orchard/aside/{phase}/1");
+        match at {
+            CutShort::Aside => {
+                let commit = git(&copy, &["rev-list", "--all", "--max-count=1"]);
+                let mut cut = Command::new("git")
+                    .args(["update-ref", "--stdin"])
+                    .current_dir(&copy)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let steps = format!("start\ncreate {name} {commit}\nprepare\n");
+                let mut asks = cut.stdin.take().unwrap();
+                asks.write_all(steps.as_bytes()).unwrap();
+                let mut says = BufReader::new(cut.stdout.take().unwrap()).lines();
+                assert!(says.any(|line| line.unwrap() == "prepare: ok"));
+                cut.kill().unwrap();
+                cut.wait().unwrap();
+                assert!(copy.join(name + ".lock").is_file());
+            }
+            // Git holds this one too shortly to be stopped there.
+            CutShort::Settings => fs::write(copy.join("config.lock"), "[core]\n").unwrap(),
+        }
     }
 
     fn until_tidy(&mut self) {
@@ -622,6 +666,29 @@ fn a_folder_that_has_to_be_kept_is_found_after_every_death() {
         story.locked = true;
         assert_eq!(story.play(), 1 + usize::from(point.is_some()), "{point:?}");
     }
+}
+
+/// Nobody else would ever take the lock away, and the edits would stay in a folder that the owner has to
+/// look for.
+#[test]
+fn edits_that_a_git_was_setting_aside_when_the_host_died_are_set_aside() {
+    goes_on_after(CutShort::Aside);
+}
+
+/// No phase of the project could go on.
+#[test]
+fn settings_that_a_git_was_writing_when_the_host_died_stop_no_project() {
+    goes_on_after(CutShort::Settings);
+}
+
+fn goes_on_after(cut_short: CutShort) {
+    let mut story = Story::new(Kind::Decision, Some("run stopped"));
+    story.cut_short = Some(cut_short);
+    // The owner's own git can be at work in their repository, so these stay, as all that is there.
+    for theirs in ["config.lock", "refs/heads/theirs.lock"] {
+        fs::write(story.place.repo().join(".git").join(theirs), "").unwrap();
+    }
+    assert_eq!(story.play(), 2);
 }
 
 /// A check failed, and Orchard sends the work back by itself. Counting that try and starting it are one

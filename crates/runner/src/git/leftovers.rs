@@ -137,6 +137,33 @@ pub fn sweep_copy(bare: &Path, older: Duration) -> usize {
         .count()
 }
 
+/// Removes the locks that a git which was ended by force left in a copy of Orchard's. Each says that a git is
+/// at work there, and nobody else takes it away, so that git would refuse the same step for good. Call this
+/// only while no git can be at work there, and never for a repository of the owner, whose own git may be.
+///
+/// No work is lost. What a git had not finished counts as not done, and Orchard does it again. No reference
+/// can have such a name. Returns how many went.
+pub fn sweep_locks(bare: &Path) -> usize {
+    let mut open = Vec::from_iter(is_folder(bare).then(|| bare.to_owned()));
+    let mut went = 0;
+    while let Some(folder) = open.pop() {
+        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let (place, kind) = (entry.path(), entry.file_type());
+            let is_in_refs = folder != bare || entry.file_name() == "refs";
+            match kind {
+                Ok(kind) if kind.is_dir() && is_in_refs => open.push(place),
+                Ok(kind)
+                    if kind.is_file() && place.extension().is_some_and(|end| end == "lock") =>
+                {
+                    went += usize::from(fs::remove_file(place).is_ok());
+                }
+                _ => {}
+            }
+        }
+    }
+    went
+}
+
 impl Project {
     /// Whether the owner's branches and tags hold every commit that is here, so that this copy can be
     /// made again without loss. One that merely lies there still can go with the next `git gc`, and one

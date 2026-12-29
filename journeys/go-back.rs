@@ -232,14 +232,14 @@ fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
     orchard.stop();
 }
 
-/// Git cannot save what the next run of this phase leaves, so its folder has to be kept as it is.
+/// Git cannot save what the next run of this phase leaves, so its folder has to be kept as it is. A folder
+/// has the name that git needs for its lock. No git leaves that, so no start of Orchard takes it away.
 fn lock_edits(place: &Place, implement: &Value, run: u32) -> PathBuf {
     let copy = fs::read_dir(place.data().join("private/projects")).unwrap();
     let copy = copy.map(|one| one.unwrap().path()).next().unwrap();
     let aside = copy.join("refs/orchard/aside").join(text(&implement["id"]));
-    fs::create_dir_all(&aside).unwrap();
     let lock = aside.join(format!("{run}.lock"));
-    fs::write(&lock, "").unwrap();
+    fs::create_dir_all(&lock).unwrap();
     lock
 }
 
@@ -257,7 +257,7 @@ fn keeps(orchard: &Orchard, place: &Place, task: &str, run: u32, file: &str) -> 
     });
     let kept = kept_by(orchard, task).pop().unwrap();
     assert_eq!(fs::read_to_string(kept.join(file)).unwrap().trim(), file);
-    fs::remove_file(lock).unwrap();
+    fs::remove_dir(lock).unwrap();
     kept
 }
 
@@ -413,7 +413,7 @@ fn what_a_run_left_without_an_end_is_found_after_going_back() {
         orchard.until(&task, PART, |_| work.join("Unsaved.txt").exists());
         let lock = lock_edits(&place, phase(&orchard.task(&task), PART), 1);
         if since != "moved" {
-            fs::remove_file(&lock).unwrap();
+            fs::remove_dir(&lock).unwrap();
         }
         orchard.signal("-KILL");
         orchard.died();
@@ -427,7 +427,7 @@ fn what_a_run_left_without_an_end_is_found_after_going_back() {
                 .unwrap(),
         }
         assert_eq!(work.exists(), since == "nothing");
-        let _ = fs::remove_file(&lock);
+        let _ = fs::remove_dir(&lock);
         if since == "saved, no list" {
             without_a_list(&place, number);
         }
@@ -645,7 +645,7 @@ fn work_that_one_copy_kept_and_another_one_saved_is_named() {
         has(&place.data().join("work/p3-1"), "Mine.txt");
 
         // The copy has the lock too.
-        fs::remove_file(place.data().join(lock)).unwrap();
+        fs::remove_dir(place.data().join(lock)).unwrap();
         let orchard = Orchard::start(&place);
         orchard.until(&task, PART, |one| one["run"]["setAside"]["files"] == 1);
         orchard.stop();
