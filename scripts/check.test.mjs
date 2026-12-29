@@ -606,18 +606,22 @@ test("what takes seconds begins first, and in a quick check the repeats begin la
 
 test("a quick check says that a change needs no test only if nothing that has tests reads its files, and all of its steps passed", () => {
   const first = head(), SAYS = /^No test is needed for this change, and each of its 2 steps passed\.$/m;
-  const runIn = (files, since, ends = []) => {
+  const runIn = (files, since, ends = [], more = {}) => {
     for (const file of files) appendFileSync(join(root, file), "\n");
     try {
-      return runWith({}, ends, "--quick", since);
+      return runWith(more, ends, "--quick", since);
     } finally {
       git("checkout", "--quiet", ".");
     }
   };
-  const of = (files, ends) => runIn(files, first, ends);
-  const words = of(["docs/handoff.md", "README.md"]);
-  assert.equal(words.status, 0, words.said);
-  assert.match(words.said, SAYS);
+  const of = (files, ends, more) => runIn(files, first, ends, more);
+  // The runner's checks have the lane's settings, and no page is built there for nothing.
+  for (const more of [{}, LANE]) {
+    const words = of(["docs/handoff.md", "README.md"], [], more);
+    assert.equal(words.status, 0, words.said);
+    assert.match(words.said, SAYS);
+    assert.deepEqual(words.began.filter(line => line.includes("web built")), []);
+  }
   for (const [name, files, ends] of [
     ["a step failed", ["docs/handoff.md"], [["check-repo", 1]]],
     ["the other step failed", ["docs/handoff.md"], [["cargo fmt", 1]]],
@@ -627,7 +631,8 @@ test("a quick check says that a change needs no test only if nothing that has te
     ["Rust reads this one", ["docs/decisions/005-join.md"]],
     ["and this one", ["docs/orchard.service"]],
     ["the scripts have tests", ["docs/handoff.md", "scripts/measure.py"]],
-  ]) assert.doesNotMatch(of(files, ends).said, /No test is needed/, name);
+  ]) for (const more of [{}, LANE]) assert.doesNotMatch(of(files, ends, more).said, /No test is needed/, name);
+  assert(of(["docs/first-tasks/README.md"], [], LANE).began.some(line => line.includes("web built")), "a step waits for the page");
   const none = of([]);
   assert.notEqual(none.status, 0, "nothing changed");
   assert.match(none.said, /^Nothing differs from /m);
