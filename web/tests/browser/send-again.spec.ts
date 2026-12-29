@@ -132,9 +132,9 @@ test("words that the owner takes for another brief stay, also if the same ones f
   mock.changed(["t-pays"]);
   await button(page, "Use it here").click();
   lose();
-  // The page sees that the first one arrived, so nothing is unknown any more.
-  await expect(button(page, "Leave this note")).not.toHaveAttribute("aria-busy", "true");
   await reads(page);
+  // Now only a tap on its way keeps it off. The page has seen that the first one arrived, so nothing is unknown any more.
+  await expect(button(page, "Leave this note")).toHaveAttribute("aria-disabled", "false", { timeout: 8_000 });
   await expect(page.getByText("will not happen twice")).toHaveCount(0);
   await expect(words).toHaveValue(NOTE);
   await sends(orchard, page, "Leave this note");
