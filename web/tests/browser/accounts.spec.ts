@@ -86,7 +86,7 @@ test("the tap that allows an account names the approved work that it starts, and
   await expect(claude).not.toContainText("as soon as you tap");
   approve("t-logs");
   await expect(claude).toContainText("One agent starts as soon as you tap, because you approved that before:");
-  await expect(claude).toContainText("Build of Keep long logs readable, on Claude Code, approved");
+  await expect(claude).toContainText("Build of Keep long logs readable, on Claude Code (Claude plan), approved");
   const allow = claude.getByRole("button", { name: "Allow without a limit and start 1 agent" });
   // It came while the page was open, so the tap means something else now.
   await expect(claude.getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("what starts then");
