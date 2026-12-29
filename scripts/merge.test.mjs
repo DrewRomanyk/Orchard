@@ -921,6 +921,34 @@ test("nobody's code runs or merges here who may not write here, and nothing of i
   works("merge", "1");
 });
 
+test("a Mac also runs an older state of main and says so exactly there, and no commit that main never was at, also on a Mac", () => {
+  const old = trunk({ "a.txt": "a\n" }), inner = commit({ "b.txt": "b\n" }, { onto: old, branch: "part" }), end = commit({ "b.txt": "c\n" }, { onto: inner, branch: "part" });
+  git("checkout", "--quiet", "--detach", old);
+  git("merge", "--quiet", "--no-ff", "-m", "Merge", end);
+  git("push", "--quiet", "origin", "HEAD:refs/heads/trunk");
+  const merged = git("rev-parse", "HEAD"), head = pull({ "d.txt": "d\n" }, { onto: merged }), fetched = join(repo, ".git/FETCH_HEAD");
+  // A copy that does not know yet what came since.
+  const forget = () => git("update-ref", "refs/remotes/origin/trunk", old);
+  forget();
+  macSays(MACS());
+  const before = hub().statuses;
+  for (const never of [inner, end, head, "0".repeat(40), "1".repeat(40)]) {
+    rmSync(fetched, { force: true });
+    assert.match(run("mac", never).error, new RegExp(`^trunk was never at ${never.slice(0, 7)}, so a Mac does not run it\\.`, "m"));
+    assert.doesNotMatch(existsSync(fetched) ? readFileSync(fetched, "utf8") : "", new RegExp(never), "it is not even fetched");
+  }
+  assert.match(run("mac", old.slice(0, 7)).error, /^Name the number of a pull request, trunk, or the whole ID of a commit of trunk\.$/m);
+  assert.deepEqual([hub().statuses, existsSync(join(root, "asked"))], [before, false], "nothing ran, and nothing says so");
+  assert.match(works("mac", old), new RegExp(`^trunk was at ${old.slice(0, 7)}\\. [^]*^Passed the Mac's part: 5 tests`, "m"));
+  assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: join(home, ".cache/orchard/mac"), encoding: "utf8" }).trim(), old);
+  assert.deepEqual([old, merged, head].map(at => ofMac(at).length), [2, 0, 0], "only this commit says what ran there");
+  forget();
+  assert.match(works("mac", merged), /^trunk was at /);
+  // The same rule as for any other: one that is red stays red.
+  says(old, "failure", "Failed: process a_guard", { context: "Mac" });
+  assert.match(run("mac", old).error, /^The Mac's part of \w{7} is red\. Failed: process a_guard$/m);
+});
+
 test("the commit that runs or merges is the one that GitHub named with its origin, also on a Mac", () => {
   const head = pull(), other = git("rev-parse", "origin/trunk");
   macSays(MACS());
