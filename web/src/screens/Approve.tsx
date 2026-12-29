@@ -7,7 +7,7 @@ import { Decide, Ways } from "../frame/Bar.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
-import { chosenOf, everyStep, isOn, type Switched } from "../ui/optional.ts";
+import { chosenOf, everyStep, isLapsed, isOn, switchingOf, type Switched, type Switching } from "../ui/optional.ts";
 import { useChange, useDraft } from "../ui/use.ts";
 import { accountName, count, list, stillTemplate } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
@@ -21,8 +21,16 @@ import { Follows } from "./TaskHead.tsx";
 
 const CHECKS = "the checks that count for this task";
 
-/** What the owner switched for the next approval and did not send yet. */
-export const useSwitched = (task: string) => useDraft<Switched>(`optional ${task}`);
+/**
+ * What the owner switched for the next approval and did not send yet. `switched` is what counts of it, and `kept` also has what
+ * an approval has ended since.
+ */
+export function useSwitched(task: Task) {
+  const [kept, keep] = useDraft<Switching>(switchingOf(task.id));
+  const lapsed = kept !== undefined && isLapsed(kept, task.design);
+  const set = (switched: Switched | undefined) => keep(switched && { switched, revision: task.design.latest.number, approval: approvedOf(task) });
+  return { kept, lapsed, switched: lapsed ? undefined : kept?.switched, set };
+}
 
 /**
  * The yes to a revision: what it brings about, who starts, and the button. One that is approved already can be approved `again`
@@ -39,7 +47,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const moves = isReady(plans) && !alone;
   // Without a yes for it nobody would watch such a flag any more, so the Host refuses that.
   const watched = moves || again ? [] : task.rollouts.filter(({ can }) => can.includes("off"));
-  const [switched = {}, setSwitched] = useSwitched(task.id);
+  const { kept, lapsed, switched = {}, set: setSwitched } = useSwitched(task);
   const steps = everyStep(task);
   const chosenFor = (optional = task.optional ?? []) => chosenOf(optional, switched, task.design.publication !== undefined, steps);
   const optional = chosenFor();
@@ -68,14 +76,19 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   const back = now.leftOut?.phases.filter((name) => on.some((step) => step.name === name)) ?? [];
   const starts = itself.phases.length > 0;
   const begins = starts && !later;
+  // What they switched rests on the brief of that moment. If that is another one now, they read this first, also after they were on another page.
+  const before = kept && (lapsed || kept.revision !== now.newest) ? { ...now, revision: kept.revision, publication: kept.approval } : undefined;
   // The agent beside the tap is there at once, and does not take the place of a list under the finger.
   const shown = useShown(known && (itself.sure || !begins) ? now : undefined, {
-    revision: "the revision", newest: "the newest revision", text: "the text", publication: designChanged, plan: "what this task waits for", sections: "which sections differ",
+    revision: (was) => `the revision, which was r${was} when you switched something here`, newest: "the newest revision", text: "the text",
+    publication: (was, now) => `${designChanged(was, now)}${lapsed ? ", so what you had switched here does not count any more" : ""}`, plan: "what this task waits for", sections: "which sections differ",
     // Where the project loads only later, its checks are news only if they are others than the ones that count.
     checks: (was) => (was || olderOf(task, project) ? CHECKS : undefined), ...startingNames(chosen, picked), ...(!begins && { agent: () => undefined, takes: () => undefined }),
     closes: "the open questions that this closes", running: "the work that this stops", results: "the results that this makes outdated", leftOut: LEFT_OUT, optional: OPTIONAL_CHANGED,
     rollouts: "what Orchard would do with a flag", wrong: "what Orchard reads of the flags in it",
-  });
+  }, before);
+  const hasRead = before !== undefined && shown.facts !== undefined && !shown.changed.length;
+  useLayoutEffect(() => { if (hasRead) setSwitched(lapsed ? undefined : switched); }, [hasRead]);
   // The owner's own tap just below is no news to them. Whatever else changed still is.
   const [taken, setTaken] = useState<CheckCommand[]>();
   const { changed, round, read } = shown;
@@ -109,7 +122,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   );
   return (
     <section aria-label={`Approve r${revision}`} id="approve" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">
-      {task.optional && <Switches of={task.optional} steps={steps} switched={switched} approved={publication !== undefined} disabled={change.busy} set={setSwitched} />}
+      {task.optional && <Switches of={task.optional} steps={steps} switched={switched} approved={publication !== undefined} disabled={change.busy || before !== undefined} set={setSwitched} />}
       {closes.length > 0 && (
         <>
           <p>Approving closes {count(closes.length, "open question")} about r{publication?.revision}, without an answer:</p>
@@ -139,7 +152,9 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
       <OlderChecks task={task} project={project} focus="approve" taken={setTaken} />
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} of={itself} />}
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched)} /></p>}
-      <Decide about={<span>Brief r{revision}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} />}>
+      <Decide about={<span>Brief r{revision}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} />}
+        // The list above can be out of sight, and what is stopped does not come back.
+        above={running.length > 0 && <p>This stops <Inert text={list(running.map((p) => p.name))} />, which {running.length === 1 ? "is" : "are"} running now.</p>}>
         {again ? <Button variant="outline" onClick={again.leave}>Leave it as it is</Button> : write && <Button variant="outline" onClick={write}>Edit the brief</Button>}
         {starts ? <Ways of={{ now: "Approve and start", later: "Approve, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}
       </Decide>

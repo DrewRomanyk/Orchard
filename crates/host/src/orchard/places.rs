@@ -315,7 +315,7 @@ pub fn is_trial(name: &str) -> bool {
 }
 
 /// Whether Orchard gives a copy of a repository this name, for a project or for a trial.
-fn is_copy(name: &str) -> bool {
+pub fn is_copy(name: &str) -> bool {
     let is_id = |id: &str| {
         let number = id.strip_prefix(|letter: char| letter.is_ascii_lowercase());
         number.is_some_and(|number| {
@@ -323,4 +323,10 @@ fn is_copy(name: &str) -> bool {
         })
     };
     is_trial(name) || name.strip_suffix(".git").is_some_and(is_id)
+}
+
+/// The same for what [`Places::read_by_threads`] gives.
+pub fn is_read_copy(name: &str) -> bool {
+    let hash = name.strip_suffix(".git").and_then(secret::from_hex);
+    hash.is_some_and(|hash| hash.len() == 32)
 }
