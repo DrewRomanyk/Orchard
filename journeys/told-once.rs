@@ -113,6 +113,8 @@ impl Desk {
             snapshot: "{}",
             phases: &[phase("build", false), phase("review", true)],
             initiative: None,
+            optional: &[],
+            advice: &[],
         };
         let task = done(one.create_task(tap(), task, None).await?);
         let shown = Approve {
@@ -125,6 +127,7 @@ impl Desk {
             outdates: &[],
             left_out: None,
             starts: None,
+            optional: &[],
             rollouts: &[],
         };
         done(one.approve(tap(), &task, shown).await?);

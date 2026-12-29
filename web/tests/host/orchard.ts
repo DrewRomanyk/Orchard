@@ -71,6 +71,17 @@ function empty(): { dir: string; repo: string } {
   return { dir, repo };
 }
 
+/**
+ * Taps, and the page never hears the answer. It ends only once the page lost it. Before that the Host may not have answered
+ * yet, and then nothing gets lost at all.
+ */
+export async function loses(page: Page, orchard: Orchard, path: string, tap: () => Promise<unknown>): Promise<void> {
+  const lost = page.waitForEvent("requestfailed", (one) => one.method() === "POST" && new URL(one.url()).pathname === path);
+  orchard.loseAnswers = path;
+  await Promise.all([lost, tap()]);
+  orchard.loseAnswers = false;
+}
+
 /** The Host as it runs, without the proxy. `dir` is the folder of this test, and a demo makes its own in there. */
 export interface Real { url: string; dir: string; repo: string; link: () => Promise<string>; script: (name: string, text: string) => void }
 
@@ -83,8 +94,10 @@ export interface Orchard extends Real, Omit<Proxy, "listen" | "close"> {
  * Each test gets its own Orchard, repository and data. `orchard` has a proxy in front of it, with which a test sees and breaks
  * what is between the page and the Host. With `prepared` it begins with what the demo's stand-ins did, with `demo` it is the demo as somebody starts it, and else empty. `start` is for a test that needs the real port, a certain one, or something before it.
  */
-export const test = base.extend<{ web: string; prepared: boolean; demo: boolean; start: (port?: number) => Promise<Real>; orchard: Orchard; wrong: string[] }>({
+export const test = base.extend<{ web: string; packs: string | undefined; prepared: boolean; demo: boolean; start: (port?: number) => Promise<Real>; orchard: Orchard; wrong: string[] }>({
   web: [DIST, { option: true }],
+  /** A folder with the owner's own packs. */
+  packs: [undefined, { option: true }],
   prepared: [false, { option: true }],
   demo: [false, { option: true }],
   wrong: [async ({ page }, use) => {
@@ -118,7 +131,7 @@ export const test = base.extend<{ web: string; prepared: boolean; demo: boolean;
     await proxy.close();
     if (proxy.ended) wrong.splice(0, wrong.length, ...wrong.filter((what) => !what.startsWith("401 ")));
   },
-  start: async ({ page, web, prepared, demo }, use) => {
+  start: async ({ page, web, packs, prepared, demo }, use) => {
     const played = () => { const dir = preparedDemo(ENV); return { dir, repo: join(dir, "ridgeline-web") }; };
     // The demo makes its folder in there.
     const bare = () => { const dir = realpathSync(mkdtempSync(join(tmpdir(), "orchard-browser-"))); return { dir, repo: "" }; };
@@ -126,7 +139,7 @@ export const test = base.extend<{ web: string; prepared: boolean; demo: boolean;
     const script = (name: string, text: string) => writeFileSync(join(dir, "scripts", `${name}.txt`), text);
     let stop = async () => {};
     const start = async (port = 0): Promise<Real> => {
-      const orchard = spawn(PROGRAM, ["serve", "--port", String(port), "--print-link", "--web", web, ...(demo ? ["--demo"] : ["--data", join(dir, "data"), "--stand-in", join(dir, "scripts")])], {
+      const orchard = spawn(PROGRAM, ["serve", "--port", String(port), "--print-link", "--web", web, ...(packs === undefined ? [] : ["--packs", packs]), ...(demo ? ["--demo"] : ["--data", join(dir, "data"), "--stand-in", join(dir, "scripts")])], {
         env: demo ? { ...ENV, TMPDIR: dir } : ENV,
         stdio: ["pipe", "pipe", "inherit"],
       });

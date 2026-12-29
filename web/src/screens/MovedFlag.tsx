@@ -179,7 +179,7 @@ export function LetMoves({ task, plans }: { task: Task; plans: RolloutPlan[] }) 
   const publication = approved(task);
   const read = readPlans(plans);
   const shown = useShown(publication && { publication: publication.number, revision: publication.revision, read }, {
-    publication: "the approval of the design", revision: "the approved revision", read: whatItDoes,
+    publication: "the approval of the brief", revision: "the approved revision", read: whatItDoes,
   });
   return (
     <>

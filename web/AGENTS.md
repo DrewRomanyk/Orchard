@@ -21,13 +21,13 @@ One worker plays the tests of `tests/browser` in one page after the other, becau
 - Only another account, or a newer message in a thread that is handed over, stops a tap that sends words to an agent. How its last run ended stands in the conversation ([017](../docs/decisions/017-threads.md#the-conversation)).
 - `Act` takes no tap for half a second after the page moved it, and none that began on something else or while it stood elsewhere or did something else ([`moved.ts`](src/ui/moved.ts)). A phone gives the tap to whatever is under the finger when it goes up. In browser tests `click` taps again, as a person would, and `page.mouse` and `presses` do not.
 - Text that the owner types belongs in `useDraft` or `useWords`, never in `useState`: each update of Orchard ends the sessions and loads the page again. Answers to a worker outlive that, in the storage of their tab ([`kept.ts`](src/api/kept.ts)).
-- A new task is a prompt to the Lead, and [`ToLead.tsx`](src/screens/ToLead.tsx) is its only field. A test that only needs a task asks the Host with `newTask`.
+- A new task and a new initiative are a prompt to the Lead, and [`ToLead.tsx`](src/screens/ToLead.tsx) is its only field. A test that only needs a task asks the Host with `newTask`.
 - Put a `Place` beside anything that can be refused.
 - What takes the focus by itself, such as a page or an answer, goes through [`focus.ts`](src/ui/focus.ts). Else the owner types into nothing. Only a tap moves it directly.
 
 ## The page of a task
 
-- It keeps one shape from the first question to the end: the timeline, what is asked, the design, the changes, the rollout. Nothing has to be opened to understand where the task stands. Only what has a bar of its own opens in the panel beside it.
+- It keeps one shape from the first question to the end: the timeline, what is asked, the brief, the changes, the rollout. Nothing has to be opened to understand where the task stands. Only what has a bar of its own opens in the panel beside it.
 - What is open in that panel are tabs. The address has the one that is seen, and the settings of this browser keep the others for each task or project ([`tabs.ts`](src/ui/tabs.ts)). A tab has one or two words, and all of its name in the title ([`OpenTabs.tsx`](src/screens/OpenTabs.tsx)). Escape and Back close the panel or go back a tab, and never lose one. The browser keeps the steps to a tab that was closed, so `passBy` in [`route.ts`](src/ui/route.ts) goes past them.
 - Nothing that the owner chooses there opens a window in the middle. A choice from a list is a `SearchMenu` on its button. What needs words is a `Thing` in [`OnTask.tsx`](src/screens/OnTask.tsx), beside the task. A yes that belongs to a button elsewhere is a `Question` on it.
 - Which steps make up a phase is said once, in `phasesOf` ([`phases.ts`](src/ui/phases.ts)). The workflow says it (`partOf`), and a flat list is one phase. Whose agent goes on with a step only the Host knows (`sameAgent`). Never work that out from `sharesAgent` or the last run.
@@ -70,7 +70,7 @@ A stranger's page in a closed frame ([`Panel.tsx`](src/screens/Panel.tsx), [the 
 
 - Nobody can see from outside whether a tap was in the frame. So `useTap` takes only one that cannot have been elsewhere, and everything else becomes a line that the owner may look at.
 - The frame's policy is [the Host's](../crates/host/src/panel/policy.txt), and the mock and the trial read the same file. Whoever changes it runs `test:panel`: Safari has no `connection-allowlist`, so holes that Chrome closes twice are open there.
-- In Safari a panel that never ends takes the page with it. So [`stuck.ts`](src/ui/stuck.ts) remembers which one was open. Besides that and the settings, only what the owner typed for a new task or began to answer is kept in the browser ([`kept.ts`](src/api/kept.ts)), until they send it, clear it or sign out.
+- In Safari a panel that never ends takes the page with it. So [`stuck.ts`](src/ui/stuck.ts) remembers which one was open. Besides that and the settings, only what the owner typed for a new task or initiative or began to answer is kept in the browser ([`kept.ts`](src/api/kept.ts)), until they send it, clear it or sign out.
 
 ## Tests against the real Host
 

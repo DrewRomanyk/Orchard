@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { test as base, expect, type Locator, type Page, type Route } from "@playwright/test";
+import { test as base, expect, type Locator, type Page, type Request, type Route } from "@playwright/test";
 import { Mock } from "../../mock/server.ts";
 import { serve } from "../../mock/serve.ts";
 
@@ -263,6 +263,35 @@ export async function reads(page: Page, path: string, change: () => void): Promi
 }
 
 /**
+ * Opens this address, where `there` shows, and from then on the accounts wait for `late`. Home asks for them too, and a page is connected only once
+ * all that it asked for is here. So this lets them through until then, and makes the page forget them somewhere else.
+ *
+ * The route is there before the page is. While Chrome begins to hold requests back, it seems that one can still go past, and
+ * Playwright then never tells of its answer: `reads` would wait for ever.
+ */
+export async function withoutAccounts(page: Page, orchard: Orchard, address: string, there: Locator, late: Promise<void>): Promise<void> {
+  let holds = false;
+  const onTheWay = new Set<Request>();
+  page.on("request", (one) => { if (one.url().endsWith("/api/accounts")) onTheWay.add(one); });
+  for (const end of ["requestfinished", "requestfailed"] as const) page.on(end as "requestfinished", (one) => { onTheWay.delete(one); });
+  await page.route("**/api/accounts", async (route) => { if (holds) await late; await route.continue(); });
+  await orchard.open(address);
+  await expect(there).toBeVisible();
+  await expect(page.getByText("Off until Orchard answers again.")).toHaveCount(0);
+  await page.goto(`${orchard.url}#/settings/appearance`);
+  await expect(page.getByRole("radio", { name: "Dark" })).toBeVisible();
+  // After this that has really left the page, so nothing asks for the accounts any more.
+  await reads(page, "/api/tasks", () => orchard.mock.changed());
+  // Those that it asked for before still arrive. With the next news the page forgets them, but not while they are on their way.
+  await expect.poll(() => onTheWay.size).toBe(0);
+  holds = true;
+  await reads(page, "/api/tasks", () => orchard.mock.changed());
+  const asked = page.waitForRequest("**/api/accounts");
+  await page.goto(`${orchard.url}#/${address}`);
+  await asked;
+}
+
+/**
  * Taps a row of an open menu. `click()` of Playwright can scroll the page before it taps, and then the menu moves away
  * between the press and the release, so that the tap is lost. The mouse alone scrolls nothing.
  */
@@ -361,7 +390,7 @@ export const dock = (page: Page): Locator => page.locator("#dock");
 export const step = (page: Page, name: string): Locator => page.getByRole("list", { name: "The way of this task" }).getByRole("list", { name: /^Steps of / }).getByRole("listitem").filter({ hasText: new RegExp(`^${name}`) });
 
 /** A part of a task on its page. */
-export const part = (page: Page, name: "Design" | "Changes" | "Review" | "Rollout"): Locator => page.getByRole("region", { name, exact: true });
+export const part = (page: Page, name: "Brief" | "Changes" | "Review" | "Rollout"): Locator => page.getByRole("region", { name, exact: true });
 
 /** Opens what a step made, if it is folded, and gives it. */
 export async function made(page: Page, name: string): Promise<Locator> {
@@ -380,7 +409,7 @@ export async function madeAfter(tap: Locator, name: string): Promise<Locator> {
 }
 
 /** What stands beside the task, and on a phone in its place. */
-export const beside = (page: Page, name: "Thread" | "Changes" | "Checks" | "This task" | "Artifact" | "Design"): Locator =>
+export const beside = (page: Page, name: "Thread" | "Changes" | "Checks" | "This task" | "Artifact" | "Brief"): Locator =>
   page.getByRole("complementary", { name }).or(page.locator("#main").filter({ has: page.getByRole("heading", { level: 1, name: new RegExp(`^${name}`) }) }));
 
 /** What a task is at. */
