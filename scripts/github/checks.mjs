@@ -13,19 +13,22 @@ import { fileURLToPath } from "node:url";
 import { NO_RESULT, REPLACED } from "../lane.mjs";
 import { CHANCE, overdue, readIssues } from "../chance-issues.mjs";
 import { AREAS, saidStrict } from "../strict.mjs";
-import { FAILED, GUARDED, hidden, last, MERGES, mergesIn, ONLY_BY_CHANCE, QUICK, read, REPEATED, sinceGood, whyFailed } from "../what-ran.mjs";
+import { ORIGINS, TRUNK } from "../trunk.mjs";
+import { FAILED, GUARDED, hidden, last, MERGES, mergesIn, NEEDS_NO_TEST, ONLY_BY_CHANCE, QUICK, read, REPEATED, sinceGood, whyFailed } from "../what-ran.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /** Each checkout builds some 6 GB, and cargo never throws away what is old. */
 const MOST_BUILT = 20;
 const FULL = 73;
 
-/** What runs for a push of `next` and for a pull request, which gets the quick check. A name of a branch is only ever one argument of a program, and of the text only the known words of strict.mjs go into one. */
+/** With what a change is compared: the branch that it goes into, which can be another than the scripts of the change itself mean. The workflow starts for no other than these two. */
+const basisOf = event => ["next", "main"].includes(event.pull_request?.base?.ref) ? `origin/${event.pull_request.base.ref}` : ORIGINS;
+/** What runs for a push of `main` and for a pull request, which gets the quick check. A name of a branch is only ever one argument of a program, and of the text only the known words of strict.mjs go into one. */
 export function choose(event) {
-  const branch = event.pull_request?.head.ref ?? "next";
+  const branch = event.pull_request?.head.ref ?? TRUNK, base = basisOf(event);
   if (!event.pull_request) return { branch, runs: "the whole", flags: ["--browser"], leaves: true };
   const strict = saidStrict(event.pull_request.body);
-  return { branch, runs: QUICK, flags: ["--quick", "origin/next", "--browser", ...(strict.length > 0 ? ["--strict", strict.join(",")] : [])] };
+  return { branch, runs: QUICK, flags: ["--quick", base, "--browser", ...(strict.length > 0 ? ["--strict", strict.join(",")] : [])] };
 }
 
 const cut = (text, most) => text.length <= most ? text : `${text.slice(0, most)}…`;
@@ -41,9 +44,11 @@ export function judge({ code, log, runs }) {
   // A test that prints the same words stands above this.
   const result = log.slice(Math.max(0, log.lastIndexOf("\nWhat ran: ")));
   const wrong = steps.filter(one => one.is === "FAIL"), notRun = steps.filter(one => one.is === "not run").map(one => one.name);
-  const left = [steps.length > 0 && `How long each step took:\n${steps.map(({ is, took, name }) => `${is.padEnd(7)} ${took.padStart(9)}  ${name}`).join("\n")}`, ...result.match(new RegExp("^(Repeated: |All that guards ).+$", "gm")) ?? [], leftOut && `Left out here:\n${leftOut}`].filter(Boolean).join("\n\n");
-  if (code === 0 && ran === runs && passed > 0 && failed === 0 && steps.every(one => one.is === "pass")) {
-    const mac = /^ +The Mac's part, which this change needs/m.test(leftOut) ? "The Mac's part matters here" : "Without the Mac's part", tests = `${passed} tests, ${skipped} skipped, in ${minutes} min`;
+  const left = [steps.length > 0 && `How long each step took:\n${steps.map(({ is, took, name }) => `${is.padEnd(7)} ${took.padStart(9)}  ${name}`).join("\n")}`, ...result.match(new RegExp("^(Repeated: |All that guards |No test is needed ).+$", "gm")) ?? [], leftOut && `Left out here:\n${leftOut}`].filter(Boolean).join("\n\n");
+  // No tests at all are right only if the quick check says so itself, and names as many steps as are here. Otherwise it lost what they said.
+  const needsNone = runs === QUICK && steps.length > 0 && passed + skipped === 0 && Number(NEEDS_NO_TEST.exec(result)?.[1]) === steps.length;
+  if (code === 0 && ran === runs && (passed > 0 || needsNone) && failed === 0 && steps.every(one => one.is === "pass")) {
+    const mac = /^ +The Mac's part, which this change needs/m.test(leftOut) ? "The Mac's part matters here" : "Without the Mac's part", tests = needsNone ? "0 tests, because this change needs none" : `${passed} tests, ${skipped} skipped, in ${minutes} min`;
     if (runs !== QUICK) return { state: "success", title: `Passed ${runs}: ${tests}. ${mac}`, text: left };
     // `hasRepeated` and `coveredBy` read these words up to the colon.
     const [, repeated, brought] = REPEATED.exec(result) ?? [];
@@ -63,12 +68,16 @@ export function judge({ code, log, runs }) {
 }
 
 const MOST_FAILED = 10;
-/** Which tests failed in a quick check, for on-next.mjs and merge.mjs. `unnamed` has all that no name of a test explains, and with that nothing here helps. */
+/** Which tests failed in a quick check, for on-trunk.mjs and merge.mjs. `unnamed` has all that no name of a test explains, and with that nothing here helps. */
 export function failedIn(put) {
   const tests = (put?.again ?? []).map(({ file, name, project, step, first }) => ({ file, name, project, step, first: first && cut(first, 300) }));
   const unnamed = put ? [...put.unnamed, ...(tests.length > MOST_FAILED ? [`${tests.length} tests at once`] : [])] : ["a check that ended before it could name them"];
   return { tests: tests.slice(0, MOST_FAILED), unnamed };
 }
+
+/** Leaves them at the commit, once its status is there. */
+export const leaveFailed = (repository, commit, failed) => execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${FAILED}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
+  "-f", `output[title]=${failed.tests.length} tests`, "-f", `output[summary]=Whether they fail on ${TRUNK} too: node scripts/on-trunk.mjs <number of the pull request>`, "-f", `output[text]=What it reads:\n\n${hidden(failed, "failed")}`], { stdio: "inherit", timeout: 60_000 });
 
 /** What a check said last on its way. A status takes no more than 140 letters. */
 export const soFar = log => cut(log.match(/^So far: .+$/gm)?.at(-1) ?? "", 139);
@@ -77,7 +86,7 @@ const outcome = () => join(process.env.RUNNER_TEMP, "outcome.json");
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 
 async function run() {
-  const chosen = choose(JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")));
+  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")), chosen = choose(event);
   const { branch, runs, flags, leaves } = chosen, { SHA: commit } = process.env, target = join(root, "target");
   if (git("rev-parse", "HEAD") !== commit) throw new Error("This copy is not at the commit to check.");
   if (existsSync(target) && Number(execFileSync("du", ["-s", "--block-size=1G", target], { encoding: "utf8" }).split("\t")[0]) > MOST_BUILT) rmSync(target, { recursive: true });
@@ -111,7 +120,7 @@ async function run() {
   const code = await new Promise((done, failed) => child.on("error", failed).on("close", done));
   clearInterval(tells);
   const put = existsSync(result) ? JSON.parse(readFileSync(result, "utf8")) : undefined;
-  if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", "origin/next", "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs }),
+  if (!isStopped) writeFileSync(outcome(), JSON.stringify({ commit, base: git("merge-base", basisOf(event), "HEAD"), ...judge({ code, log: readFileSync(log, "utf8"), runs }),
     again: leaves && put ? put.again.filter(one => one.is === "held") : [], failed: leaves ? undefined : failedIn(put) }));
   // Last, because nothing here says how the check ended. Tests leave folders that nobody may open. Only folders, because
   // a file can have a second name elsewhere. before-job.sh takes what still stays.
@@ -128,16 +137,16 @@ function late() {
   }
 }
 
-/** What came into `next` since it last passed the whole. Whoever made the change that broke it repairs it. */
+/** What came into `main` since it last passed the whole. Whoever made the change that broke it repairs it. */
 function merged(commit) {
   const ask = (...args) => execFileSync("gh", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
   try {
     const some = sinceGood(git, at => JSON.parse(ask("api", `repos/${process.env.GITHUB_REPOSITORY}/commits/${at}/statuses?per_page=100`)), commit);
-    if (!some) return ["", "None of the last 50 commits of next passed the whole, so nobody can name what came since."];
+    if (!some) return ["", `None of the last 50 commits of ${TRUNK} passed the whole, so nobody can name what came since.`];
     const its = some.length > 1 ? mergesIn(git("log", "--first-parent", `--format=${MERGES}`, `${some.at(-1)}..${commit}`)) : [];
-    return ["", `Merged since ${some.at(-1).slice(0, 7)}, the last commit that passed the whole:`, ...its.map(one => `  ${one.says}`), 'Which of them it is: node scripts/on-next.mjs since "<file> › <name of the test>"'];
+    return ["", `Merged since ${some.at(-1).slice(0, 7)}, the last commit that passed the whole:`, ...its.map(one => `  ${one.says}`), 'Which of them it is: node scripts/on-trunk.mjs since "<file> › <name of the test>"'];
   } catch {
-    return ["", "Nobody could read what was merged since next last passed the whole."];
+    return ["", `Nobody could read what was merged since ${TRUNK} last passed the whole.`];
   }
 }
 
@@ -150,9 +159,8 @@ function say() {
   // merge.mjs reads that, once somebody who may open an issue asks it to.
   if (again.length > 0) execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${CHANCE}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
     "-f", `output[title]=${again.length} failed and then passed each time`, "-f", `output[summary]=node scripts/merge.mjs chance ${commit}`, "-f", `output[text]=What it reads:\n\n${hidden(again, "again")}`], { stdio: "inherit", timeout: 60_000 });
-  if (failed && state === "failure") execFileSync("gh", ["api", `repos/${repository}/check-runs`, "--silent", "-f", `name=${FAILED}`, "-f", `head_sha=${commit}`, "-f", "conclusion=neutral",
-    "-f", `output[title]=${failed.tests.length} tests`, "-f", "output[summary]=Whether they fail on next too: node scripts/on-next.mjs <number of the pull request>", "-f", `output[text]=What it reads:\n\n${hidden(failed, "failed")}`], { stdio: "inherit", timeout: 60_000 });
-  const clean = [`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left next at ${base.slice(0, 7)}` : ""}.`, ...(process.env.GITHUB_EVENT_NAME === "push" && state === "failure" ? merged(commit) : []), "", cut(text, 30_000), ...late()].join("\n").replaceAll(homedir(), "~").trimEnd();
+  if (failed && state === "failure") leaveFailed(repository, commit, failed);
+  const clean = [`${title}.`, `Commit ${commit.slice(0, 7)}${base ? `, which left its base at ${base.slice(0, 7)}` : ""}.`, ...(process.env.GITHUB_EVENT_NAME === "push" && state === "failure" ? merged(commit) : []), "", cut(text, 30_000), ...late()].join("\n").replaceAll(homedir(), "~").trimEnd();
   // What a test says could look like an order to the runner. Until it hears this word, it takes none.
   const word = crypto.randomUUID();
   console.log(`::stop-commands::${word}\n${clean}\n::${word}::`);

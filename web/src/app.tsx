@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Host } from "./api/host.ts";
 import { read } from "./api/paths.ts";
 import { BarEnd } from "./frame/Bar.tsx";
@@ -16,7 +16,7 @@ import { Place } from "./ui/parts.tsx";
 import { go, NEW, promptAt, usePlace } from "./ui/route.ts";
 import { choose, useClock, useSettings } from "./ui/settings.ts";
 import { FRAME, Troubles } from "./ui/trouble.ts";
-import { focusOn, HostContext, VoiceContext, useRead, useStatus, useWide, type Voice } from "./ui/use.ts";
+import { focusOn, HostContext, VoiceContext, useHost, useRead, useStatus, useWide, type Voice } from "./ui/use.ts";
 import { countOnWindow } from "./ui/window.ts";
 
 /** `pages` is drawn anew for each session. */
@@ -181,9 +181,11 @@ function Offline() {
 /** The owner decides when, because what they are writing goes with this page. */
 function Old() {
   const { old, online } = useStatus();
+  const host = useHost();
+  const loses = useSyncExternalStore(host.subscribe, () => host.hasDrafts());
   return old && online ? (
     <div role="status" className="offline">
-      <b>Orchard was started again and this page is from before.</b> Send what you are writing or copy it, then{" "}
+      <b>Orchard was started again and this page is from before.</b> {loses ? "Send what you are writing or copy it, then" : "Nothing is lost if you"}{" "}
       <button type="button" className="link" onClick={() => location.reload()}>load the page again</button>.
     </div>
   ) : null;

@@ -1132,3 +1132,101 @@ fn what_is_sent_back_goes_on_once() {
     stays_with(&orchard, &project, &other, 1);
     orchard.stop();
 }
+
+const ASKS_THREE: &str = r#"
+call request_help {"kind": "clarification", "goal": "g", "situation": "s", "ask": "Which clock?", "blocking": true, "safeDefault": "Wait.", "moreQuestions": [{"kind": "clarification", "goal": "g", "situation": "s", "ask": "Which bell?", "blocking": true, "safeDefault": "Wait."}, {"kind": "clarification", "goal": "g", "situation": "s", "ask": "Which night?", "blocking": true, "safeDefault": "Wait."}]}
+finish
+"#;
+
+/// One tap for these questions of a task, with a note each.
+fn answers(task: &Value, asks: &[&str]) -> (String, Value) {
+    let all = task["requests"].as_array().unwrap();
+    let mut said = asks.iter().map(|ask| {
+        let one = all.iter().find(|one| one["ask"] == *ask).unwrap();
+        let (path, mut body) = answer(task, one);
+        body.as_object_mut().unwrap().remove("responseId");
+        body["note"] = format!("To “{ask}”: the first.").into();
+        (path, one["id"].clone(), body)
+    });
+    let (path, _, mut body) = said.next().unwrap();
+    let more = said.map(|(_, id, body)| {
+        json!({ "questionId": id, "version": body["version"], "publication": body["publication"], "note": body["note"] })
+    });
+    body["more"] = more.collect::<Vec<_>>().into();
+    body["requestId"] = new_id().into();
+    (path, body)
+}
+
+fn open(task: &Value) -> usize {
+    let requests = task["requests"].as_array().unwrap().iter();
+    requests.filter(|one| one["state"] == "open").count()
+}
+
+#[test]
+fn the_tap_that_answers_the_last_of_several_questions_lets_the_phase_go_on_once() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    place.script("implement", ASKS_THREE);
+    orchard.start_phase(&task, "Implement");
+    let asks = orchard.until_status(&task, "Implement", "asks");
+    assert_eq!((open(&asks), ran(&asks, "Implement")), (3, 1));
+    // The words of the agent end the run, so the script of the next one is there before any answer.
+    scripts(&place);
+
+    let line = |orchard: &Orchard| {
+        let inbox = orchard.get("/api/inbox");
+        let items = inbox["items"].as_array().unwrap().iter();
+        let mut its = items.filter(|item| item["taskId"] == *task && item["kind"] == "question");
+        let line = its
+            .next()
+            .map(|item| (item["title"].clone(), item["questions"].clone()));
+        assert!(its.next().is_none(), "one line for all of them");
+        line
+    };
+    assert_eq!(line(&orchard), Some(("Which clock?".into(), 3.into())));
+
+    // It cannot go on while a question is open, and then nothing of the tap counts.
+    let (path, mut early) = answers(&asks, &["Which bell?", "Which clock?"]);
+    early["continues"] = goes_on(&orchard, &asks, "Implement");
+    assert_eq!(orchard.refused(&path, &early).0, 409);
+    assert_eq!(open(&orchard.task(&task)), 3);
+    // One question that somebody answered meanwhile takes the others along.
+    let mut twice = early.clone();
+    twice.as_object_mut().unwrap().remove("continues");
+    twice["more"][0]["version"] = 7.into();
+    twice["requestId"] = new_id().into();
+    assert_eq!(orchard.refused(&path, &twice).0, 409);
+    assert_eq!(open(&orchard.task(&task)), 3);
+
+    let (path, some) = answers(&asks, &["Which bell?", "Which clock?"]);
+    let left = orchard.tap(&path, &some);
+    assert_eq!(
+        (open(&left), &left["phases"][0]["status"]),
+        (1, &json!("asks"))
+    );
+    assert_eq!(line(&orchard), Some(("Which night?".into(), Value::Null)));
+    stays_with(&orchard, &project, &task, 1);
+    orchard.stop();
+
+    // Orchard dies right after it wrote the last answer down, and the page sends the tap again.
+    let orchard = Orchard::start_and_die_at(&place, Some("answer recorded"));
+    let left = orchard.task(&task);
+    let (path, mut last) = answers(&left, &["Which night?"]);
+    last["continues"] = goes_on(&orchard, &left, "Implement");
+    assert_eq!(orchard.try_tap(&path, &last), None);
+    orchard.died();
+    let orchard = Orchard::start(&place);
+    let done = orchard.until_status(&task, "Implement", "result");
+    orchard.tap(&path, &last);
+    let heard = orchard.log_text(phase(&done, "Implement"));
+    for ask in ["Which clock?", "Which bell?", "Which night?"] {
+        assert!(
+            heard.contains(&format!("To “{ask}”: the first.")),
+            "{heard}"
+        );
+    }
+    stays_with(&orchard, &project, &task, 2);
+    orchard.stop();
+}

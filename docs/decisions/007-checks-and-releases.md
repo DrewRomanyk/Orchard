@@ -1,6 +1,6 @@
 # 007 · Checks without GitHub, and what may be released
 
-Accepted by Drew on 2026-12-22: no CI on GitHub, checks run with the agents, one runner looks after `main`, and a release is not simply the newest `main`. The details are the Lead's proposal. Nothing is built, see [issue 27](https://github.com/DrewRomanyk/Orchard/issues/27).
+Accepted by Drew on 2026-12-22: no CI on GitHub, checks run with the agents, one runner looks after `main`, and a release is not simply the newest `main`. The details are the Lead's proposal. Nothing is built, see issue old-27.
 
 **Why.** Checking every merge in full makes everybody wait for the slowest check. Checking nothing lets a broken `main` go unnoticed.
 
@@ -15,5 +15,7 @@ Accepted by Drew on 2026-12-22: no CI on GitHub, checks run with the agents, one
 A release is a version tag on a commit that `green` has reached, and only the owner sets it. An installed Orchard follows tags, or `green` for those who want each new thing early.
 
 **What this costs.** `main` can be broken for a while, and two changes that are fine alone can break together. If the runner's machine is off, `green` stands still, and the page has to say since when.
+
+**Changed since.** GitHub starts the checks since December 27, 2026, on computers of the owner ([005](005-join.md#github-starts-the-checks)). The branch `green` and releases are still not built.
 
 Look at this again when people outside the project send changes. Their code must never run on the owner's machine without a container and a tap.

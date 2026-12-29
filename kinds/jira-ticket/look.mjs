@@ -177,6 +177,8 @@ export async function look(base, id, settings, room) {
   const list = (all) => all.join(", ").slice(0, 2000) || "none";
   const open = blockers.filter(({ state }) => state !== "done");
   const data = {
+    account: mine.id,
+    postingName: mine.name === "somebody who is not shown" ? null : mine.name.slice(0, 200),
     moves: moves.map(({ name, step, to, needs }) => ({ name, step, state: stateOf(to), needs })).slice(0, 100),
     blockers: blockers.slice(0, 100),
     // In a long ticket it is older than the oldest entry that is still here.

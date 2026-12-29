@@ -1,5 +1,5 @@
 // A ticket in a file: {title, board, column, ready, agreed, version, comments}. With `makes`, which is {id, place}, a comment makes another ticket. Each question is a line in `asked.jsonl`.
-import { appendFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 const say = (line) => process.stdout.write(JSON.stringify(line) + "\n");
@@ -16,11 +16,14 @@ function look({ id, settings }) {
 
 function act({ artifact, action, input, operation, settings }) {
   const ticket = read(artifact.id);
+  if (ticket.refuse) return { refused: "Try later." };
   if (String(ticket.version) !== artifact.version) return { refused: "It changed." };
   if (action === "comment") ticket.comments.unshift({ id: operation, type: "comment", by: { name: "Me" }, text: input.text });
   if (action === "move") ticket.column = input.to === "open" ? "Open" : settings[`column_${input.to}`];
   if (action === "finish") ticket.column = settings.column_done;
-  writeFileSync(artifact.id, JSON.stringify(ticket));
+  // The test reads this file while it waits, and one that is written in place is empty for a moment.
+  writeFileSync(`${artifact.id}.new`, JSON.stringify(ticket));
+  renameSync(`${artifact.id}.new`, artifact.id);
   const made = action === "comment" && ticket.makes;
   return { did: { says: "It is done.", version: artifact.version, ...(made && { made: { title: "The next one", ...made } }) } };
 }

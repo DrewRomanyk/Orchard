@@ -39,6 +39,8 @@ SIZED = {
     "refs": lambda size: [f"r{n}" for n in range(size)],
     "options": lambda size: [{"label": f"{n}", "consequence": "c"} for n in range(size)],
     "findings": lambda size: [{"weight": "small", "text": f"{n}", "evidence": "e"} for n in range(size)],
+    "questions": lambda size: [{"kind": "clarification", "goal": "g", "situation": "s", "ask": f"{n}",
+                                "blocking": True, "safeDefault": "d"} for n in range(size)],
     "number": lambda size: size,
 }
 
@@ -171,6 +173,18 @@ class ContractTests(unittest.TestCase):
         for options in (decision["options"][:1], [decision["options"][0]] * 2):
             with self.subTest(options=options):
                 self.assertFalse(schema.is_valid({**decision, "options": options}))
+
+    def test_further_questions_follow_the_same_rules(self):
+        """The Host's own checker has the same cases."""
+        schema = validator("request-help")
+        decision, failure = load("request-help", "decision.json"), load("request-help", "failure.json")
+        more = {k: v for k, v in decision.items() if k not in ("textFormat", "presentation")}
+        both = {**failure, "moreQuestions": [more, failure]}
+        schema.validate(both)
+        for refused in (decision, both, *({k: v for k, v in more.items() if k != missing}
+                        for missing in ("subjectRevision", "recommendation", "options", "goal"))):
+            with self.subTest(refused=refused):
+                self.assertFalse(schema.is_valid({**decision, "moreQuestions": [refused]}))
 
     def test_permission_requires_both_revision_and_scope(self):
         schema = validator("request-help")

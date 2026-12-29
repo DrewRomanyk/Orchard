@@ -56,6 +56,7 @@ test("a project says which checks nobody has seen run, until they were tried", a
   await audit(page);
   await unfold(page);
   await page.getByRole("button", { name: "Try Lint <all>" }).click();
+  await expect(page.getByText("Being tried on")).toBeVisible();
   orchard.mock.endTrial("prj-orchard", { state: "fail", output: "No." });
   await expect(page.getByText("it failed")).toBeVisible();
   await expect(line).toHaveCount(0);

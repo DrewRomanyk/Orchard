@@ -314,13 +314,13 @@ async fn each_change_leaves_a_receipt_that_outlives_the_run() -> Result<()> {
 
     begin("5", "request_help", "{}").await?;
     let Asked::New(question) = (desk.one)
-        .ask(&worker, saving(1, "c2"), &asking(), OPEN)
+        .ask(&worker, saving(1, "c2"), &[asking()], OPEN)
         .await?
     else {
         panic!("not asked")
     };
     let asked = desk.made(&worker, "5").await?;
-    assert_eq!(asked.request, Some(question));
+    assert_eq!(asked.request.as_ref(), question.first());
     assert_eq!(asked.save, Some((2, "c2".into())));
     assert_eq!(desk.two.made(&worker, "3").await?, None);
 
@@ -396,12 +396,13 @@ async fn a_lead_hears_what_became_of_each_question() -> Result<()> {
             }
         };
         let after = desk.one.standing(&worker).await?.unwrap().after;
-        let Asked::New(question) = (desk.one)
-            .ask(&worker, saving(after, "c1"), &asking(), OPEN)
+        let Asked::New(mut asked) = (desk.one)
+            .ask(&worker, saving(after, "c1"), &[asking()], OPEN)
             .await?
         else {
             panic!("not asked")
         };
+        let question = asked.remove(0);
         let started = desk
             .one
             .start_lead("home", &desk.project, "empty", OPEN, Reach::HostOnly);
@@ -748,7 +749,7 @@ async fn an_account_is_at_its_limit_until_time_or_a_later_run_says_otherwise() -
             .await?,
     );
     let worker = desk.start(0, "base").await?;
-    one.ask(&worker, saving(0, "c1"), &asking(), OPEN).await?;
+    one.ask(&worker, saving(0, "c1"), &[asking()], OPEN).await?;
     let started = one.start_lead("home", project, "empty", OPEN, Reach::HostOnly);
     let LeadStarted::New(lead) = started.await? else {
         panic!("no Lead")

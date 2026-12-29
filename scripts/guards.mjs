@@ -10,11 +10,13 @@
 //   tap      what a tap of the owner decides
 //   data     what is kept, and that nothing happens twice
 //
-// Only scripts read it, and no reviewer has to remember it. merge.mjs lets no failure of a safety test through, and strict.mjs asks for a strict review if a
-// mark or such a test goes away. A mark above one test can only add to what its file guards. A file that says nothing counts as all of it, and the
-// repository check refuses it. Tests inside of crates/*/src need no mark: strict.mjs knows their files.
+// Only scripts read it, and no reviewer has to remember it. strict.mjs asks for a strict review
+// if a mark or such a test goes away. Which tests a strict check runs stands in quick.mjs and
+// strict.mjs, and no mark changes that. A mark above one test can only add to what its file guards.
+// A file that says nothing counts as all of it, and the repository check refuses it. Tests inside
+// of crates/*/src need no mark: strict.mjs knows their files.
 import { readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 
 export const WORDS = ["room", "leaves", "rights", "tap", "data"];
 /** The area of strict.mjs that a word belongs to. */
@@ -71,14 +73,4 @@ export function wrongGuards(root, files) {
     const { all, wrong } = guardsIn(file, text);
     return [...wrong.map(why => `${file}, ${why}`), ...(all ? [] : [`${file} does not say what it guards. At its top: ${file.endsWith(".py") ? "#" : "//"} Guards <${WORDS.join(", ")}>: <what>, or: Guards nothing`])];
   });
-}
-
-/** The programs of Rust tests whose mark belongs to one of these areas, and the files of tests against a real Host. */
-export function markedFor(root, files, areas) {
-  const its = files.filter(file => {
-    if (!/^(journeys|crates\/[^/]+\/tests|web\/tests\/host)\/[^/]+\.(rs|ts)$/.test(file)) return false;
-    const text = readFileSync(join(root, file), "utf8");
-    return hasTests(file, text) && whatGuards(file, text)?.words.some(word => areas.includes(AREA_OF[word]));
-  });
-  return { programs: its.filter(file => file.endsWith(".rs")).map(file => basename(file, ".rs")), host: its.filter(file => file.endsWith(".ts")) };
 }

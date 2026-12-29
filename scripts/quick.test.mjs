@@ -35,6 +35,11 @@ test("each file of Rust has guards, and one that nobody knows has all of them", 
   assert.deepEqual(guardsOf(["docs/handoff.md", "crates/host/README.md", "web/src/App.tsx"], known), []);
 });
 
+test("a page that programs of tests read has these", () => {
+  assert.deepEqual(guardsOf(["docs/decisions/005-join.md"], known), ["sign-in"]);
+  assert.deepEqual(guardsOf(["docs/orchard.service"], known), GUARDS.data.toSorted());
+});
+
 test("what touches the room, a right or somebody outside has the guards of that, and of each file its own", () => {
   const has = (file, ...names) => { for (const name of names) assert(guardsOf([file], known).includes(name), `${file} needs ${name}`); };
   has("crates/runner/src/lib.rs", "closed-room", "sandbox", "run-in-a-room", "only_gateway");

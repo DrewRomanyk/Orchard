@@ -43,7 +43,7 @@ The `orchard` program has a subcommand for each helper process: `limited`, `guar
 
 ## The runner contract
 
-`contract` holds the types and the trait of the [runner contract](../../contracts/runner/README.md). The Host uses them for plugins, not yet for the tools here ([issue 489](https://github.com/DrewRomanyk/Orchard/issues/489)).
+`contract` holds the types and the trait of the [runner contract](../../contracts/runner/README.md). The Host uses them for plugins, not yet for the tools here (old-489).
 
 - `Request::read` and `Answer::read` are the only way in for a line. `Talk` holds the rules between lines, and `Strict` puts it around any runner.
 - `NoAnswer` is a fault, and never an honest `unknown`.
@@ -132,7 +132,7 @@ Sources: [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-m
 Sources: [headless mode](https://antigravity.google/docs/cli/headless/), [sandbox](https://antigravity.google/docs/sandbox/), [permissions](https://antigravity.google/docs/permissions/), [MCP](https://antigravity.google/docs/mcp/), [customizations](https://antigravity.google/docs/customization-discovery/).
 
 - **It runs a project's own hooks and MCP servers without asking, outside its sandbox.** The adapter refuses a project that has them, and a worker cannot add them.
-- **It cannot leave out the owner's own MCP servers, plugins and hooks for one run,** also not disabled ones, which agy 1.6.4 still starts. The adapter is unavailable while there are any ([issue 473](https://github.com/DrewRomanyk/Orchard/issues/473)).
+- **It cannot leave out the owner's own MCP servers, plugins and hooks for one run,** also not disabled ones, which agy 1.6.4 still starts. The adapter is unavailable while there are any (old-473).
 - A hook of ours names the tools it may use and refuses every other. Antigravity takes a hook that cannot start, or takes over two minutes, for a yes. **The hook** does not see what a shell command writes. The sandbox stopped that for `.agents`, the only folder of its settings that was tested, and the next run refuses a copy that holds more there than rules and skills. On Linux the hook needs `/usr/bin/jq`.
 - An action that needs permission ends the run, and the tool still reports `SUCCESS`. The reader makes a failure of it.
 - `useG1Credits` is off, so it spends no credits when the plan is used up.
@@ -246,4 +246,4 @@ mise exec -- cargo test -p orchard-runner --test self_check as_the_host -- --ign
 
 `cargo test -p orchard-runner` needs Git and Node, on Linux also bubblewrap, `jq`, `ps` and `python3`, and no network or agent tool. [Samples](tests/samples/README.md) of tool output say whether they were recorded or written from documentation. `tests/real.rs`, `tests/self_check.rs` and one test in `tests/programs.rs` run only by hand. `tests/long_answers.rs` starts the real Codex where it is installed, with a server of its own in place of the model.
 
-Each package has a permissive license (MIT or Apache-2.0). `close_fds`, `rustix` and `signal-hook` do what the standard library cannot do without unsafe code.
+Each package has a permissive license: MIT or Apache-2.0, and `unicode-ident`, which only helps to build, also Unicode-3.0. `close_fds`, `rustix` and `signal-hook` do what the standard library cannot do without unsafe code.

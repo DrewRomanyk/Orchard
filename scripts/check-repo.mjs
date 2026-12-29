@@ -6,7 +6,8 @@ import { basename, dirname, join, posix, resolve } from "node:path";
 import { wrongGuards } from "./guards.mjs";
 import { markedPrograms, needsAMac, taggedRuns, wrongMarks } from "./on-a-mac.mjs";
 import { testsWith } from "./rust-files.mjs";
-import { changedFiles, EVERY_KIND, EVERY_SPEC, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
+import { ORIGINS, TRUNK } from "./trunk.mjs";
+import { changedFiles, EVERY_KIND, EVERY_SPEC, needsNoTest, READS_THE_PAGE, whatToCheck } from "./what-to-check.mjs";
 
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 
@@ -159,7 +160,7 @@ function checkChoice() {
   assert.ok(["jira-ticket", "pull-request"].every(name => EVERY_KIND.includes(name)));
   for (const [files, rust, others, specs, kinds = []] of [
     [[], [], []],
-    [["README.md", "docs/handoff.md", "web/AGENTS.md"], [], []],
+    [["README.md", "docs/handoff.md", "web/AGENTS.md", "crates/runner/tests/samples/README.md"], [], []],
     [["docs/decisions/005-join.md"], some("host"), []],
     [["crates/store/src/waits.rs"], some("host", "store"), []],
     [["crates/store/src/host.sql"], some("host", "store"), ["killed"]],
@@ -219,6 +220,18 @@ function checkChoice() {
       assert(reads || need.rust.includes(crate), `scripts/what-to-check.mjs leaves out ${crate}, but ${file} takes in ${taken}`);
     }
   }
+  // A page that code reads in another way has tests too. Without them its change would be green without a single one.
+  const pages = [];
+  for (const file of execFileSync("git", ["ls-files", "*.rs", "*.ts", "*.tsx", "*.mjs", "*.py"], { encoding: "utf8" }).split("\n").filter(file => file && existsSync(file))) {
+    // Orchard's scripts name pages for other reasons too.
+    const names = file.startsWith("scripts/") ? /\.\.\/(docs\/[\w./-]+)["'`]/g : /(?:["'`]|\.\.\/)(docs\/[\w./-]+)["'`]/g;
+    for (const [, page] of read(file).matchAll(names)) {
+      if (!existsSync(page)) continue;
+      pages.push(page);
+      assert(!needsNoTest(whatToCheck([page], uses)), `scripts/what-to-check.mjs says that ${page} needs no test, but ${file} reads it`);
+    }
+  }
+  assert(["docs/orchard.service", "docs/first-tasks/README.md"].every(page => pages.includes(page)), "Nobody reads a page any more, or this does not see it");
 }
 
 // A test without the mark runs only on Linux, so a wrong mark must not be ignored in silence.
@@ -283,8 +296,8 @@ function checkNumber() {
   const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
   let others = [];
   try {
-    others = [["the commit where this left next", git("merge-base", "origin/next", "HEAD").trim()], ["next", "origin/next"]].map(([at, commit]) => ({ at, ...of(file => git("show", `${commit}:${file}`)) }));
-  } catch { /* A copy inside of Orchard knows no next. */ }
+    others = [[`the commit where this left ${TRUNK}`, git("merge-base", ORIGINS, "HEAD").trim()], [TRUNK, ORIGINS]].map(([at, commit]) => ({ at, ...of(file => git("show", `${commit}:${file}`)) }));
+  } catch { /* A copy inside of Orchard knows no trunk. */ }
   assert.equal(wrongNumber(of(read), ...others), undefined);
 }
 

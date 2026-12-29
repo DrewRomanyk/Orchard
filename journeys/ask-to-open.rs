@@ -338,6 +338,7 @@ fn nothing_leaves_before_the_owner_accepted_or_after_they_sent_it_back() {
     let old = orchard.task(&task)["wish"].clone();
     assert_eq!((&old["state"], &old["id"]), (&json!("old"), &first["id"]));
     assert!(text(&old["problem"]).contains("sent back"), "{old}");
+    orchard.until_status(&task, "Implement", "continue");
     orchard.resume(&task, "Implement");
     orchard.until_status(&task, "Implement", "result");
     orchard.accept(&task, "Implement", true);
@@ -1522,6 +1523,7 @@ fn a_no_holds_for_the_task_and_not_only_for_its_files() {
                 let (path, mut back) = decide(&now, "Implement", "send_back");
                 back["note"] = "Quieter.".into();
                 orchard.tap(&path, &back);
+                orchard.until_status(&task, "Implement", "continue");
                 orchard.resume(&task, "Implement");
                 orchard.until_status(&task, "Implement", "result");
                 orchard.accept(&task, "Implement", true);
@@ -1572,6 +1574,7 @@ fn putting_away_what_is_out_of_date_decides_nothing() {
         (&said["wish"], &said["saidNo"]),
         (&Value::Null, &Value::Null)
     );
+    orchard.until_status(&task, "Implement", "continue");
     orchard.resume(&task, "Implement");
     orchard.until_status(&task, "Implement", "result");
     orchard.accept(&task, "Implement", true);

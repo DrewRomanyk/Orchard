@@ -38,7 +38,7 @@ const TABLE = [
   [/^packs\//, { contracts: true, pack: true, rust: ["orchard-packs"] }],
   [/^extensions\/.*\//, { contracts: true, killed: true, rust: ["orchard-packs", "orchard-runner"] }],
   // `check-repo.mjs` looks at every page, and it always runs.
-  [/^docs\/|^([^/]+\/)?[^/]+\.md$|^crates\/[^/]+\/[^/]+\.md$/, {}],
+  [/^docs\/|^([^/]+\/)?[^/]+\.md$|^crates\/[^/]+\/(tests\/samples\/)?[^/]+\.md$/, {}],
 
   // The page's mock reads the kinds as they are, in every test.
   [/^kinds\/([^/]+)/, ([, name]) => ({ contracts: true, web: true, kinds: [name], rust: ["orchard-packs"], browser: EVERY_SPEC })],
@@ -57,7 +57,7 @@ const TABLE = [
   // The runners' own tests use these too.
   [/^scripts\/runner_\w+\.py$/, { contracts: true, runners: true }],
   [/^scripts\/tidy(\.test)?\.mjs$/, { tidy: true }],
-  [/^scripts\/((merge|lane)(\.test)?\.mjs|chance-issues\.mjs|what-ran\.mjs|light|github\/.+)$|^\.github\//, { join: true }],
+  [/^scripts\/((merge|lane)(\.test)?\.mjs|chance-issues\.mjs|what-ran\.mjs|divide\.mjs|weights\.json|light|github\/.+)$|^\.github\//, { join: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],
   [/^scripts\/callers(\.test)?\.mjs$/, { callers: true }],
   // Its tests always run.
@@ -133,6 +133,9 @@ export function whatToCheck(files, uses, testsWith = () => [], needsAMac = () =>
   }
   return { ...need, kinds: [...need.kinds].sort(), rust: [...need.rust].sort(), browser: [...need.browser].sort() };
 }
+
+/** Whether nothing that has tests reads what changed. */
+export const needsNoTest = need => Object.values(need).every(one => Array.isArray(one) ? one.length === 0 : !one);
 
 /**
  * What a check after a repair goes by, see `check.mjs --after`. `--changed` may leave out what a change seldom breaks,

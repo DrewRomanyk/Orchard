@@ -4,13 +4,13 @@
     {
       "files": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",1],[\"b\",3]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
       "filesAfter": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",35],[\"b\",65]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
-      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "8962d7083fe9b66bcec23b5d81bb350c84f514148efc479e28682b5b186d0994"}, "input": {"variant": "a", "percent": 35}, "action": "advance", "operation": "op-1"},
-      "answers": [{"did": {"says": "The file has the requested setting.", "version": "0ea387b6ea351e3b31ab30a240098e8cca0a205db4dab1bb0d2c230a37aa9635"}}]
+      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "95ac7fe4c42e164bdb8b25a78cd8551312c65f1df9837a8616d41206ecf4aa2f"}, "input": {"variant": "a", "percent": 35}, "action": "advance", "operation": "op-1"},
+      "answers": [{"did": {"says": "The flag has the requested setting.", "version": "1a9a6ed92aadf79e69685703cc0709eca2d642747bb518a4a9c71f963f3694c5"}}]
     },
     {
       "filesAfter": {"flags.json": "{\"flags\":{\"menu\":{\"state\":\"ENABLED\",\"variants\":{\"a\":true,\"b\":false},\"defaultVariant\":\"b\",\"targeting\":{\"fractional\":[[\"a\",35],[\"b\",65]]}},\"other\":{\"state\":\"DISABLED\",\"variants\":{\"x\":1}}}}"},
-      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "8962d7083fe9b66bcec23b5d81bb350c84f514148efc479e28682b5b186d0994"}, "input": {"variant": "a", "percent": 35}, "action": "advance", "operation": "op-2"},
-      "answers": [{"refused": "The file has changed. Look again."}]
+      "ask": {"question": "act", "artifact": {"id": "{folder}/flags.json#menu", "version": "95ac7fe4c42e164bdb8b25a78cd8551312c65f1df9837a8616d41206ecf4aa2f"}, "input": {"variant": "a", "percent": 35}, "action": "advance", "operation": "op-2"},
+      "answers": [{"refused": "This flag has changed. Look again."}]
     }
   ]
 }

@@ -77,7 +77,7 @@ test("a file for which no test runs is named, also if its types are checked", ()
 });
 
 test("it ends with 0 only if something was checked and nothing of that is broken", () => {
-  for (const name of ["near", "nearest", "first-wrong", "rust-files", "what-to-check"]) cpSync(fileURLToPath(new URL(name + ".mjs", import.meta.url)), join(root, "scripts", name + ".mjs"));
+  for (const name of ["near", "nearest", "first-wrong", "rust-files", "trunk", "what-to-check"]) cpSync(fileURLToPath(new URL(name + ".mjs", import.meta.url)), join(root, "scripts", name + ".mjs"));
   write("web/tests/browser/a.spec.ts", "");
   write("kinds/README.md", "");
   write("bin/cargo", "#!/bin/sh\necho '{\"packages\": []}'\n");

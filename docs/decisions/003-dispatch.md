@@ -41,7 +41,7 @@ A restart of a dead session counts as a new worker, because the first process mi
 
 ### A Lead may start workers
 
-**Accepted on 2026-12-22. Not built, see [issue 8](https://github.com/DrewRomanyk/Orchard/issues/8).** A Lead that the owner started may start any workers for its project, also Claude workers on a Claude subscription. A project or an initiative limits how many tasks run at once.
+**Accepted on 2026-12-22. Not built, see issue old-8.** A Lead that the owner started may start any workers for its project, also Claude workers on a Claude subscription. A project or an initiative limits how many tasks run at once.
 
 Anthropic says that `claude -p` and third-party apps [draw from the limits of the plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). No page says whether a Claude session may start others through a separate tool. The remaining risk is Drew's choice. A comment from somebody else and an automatic restart still never start work on a Claude subscription.
 
@@ -66,7 +66,7 @@ A test looks at the installed programs: `cargo test -p orchard-runner --test rea
 
 ### What the owner approved beforehand
 
-**Accepted on 2026-12-23, see [issue 95](https://github.com/DrewRomanyk/Orchard/issues/95), and made the usual way on 2026-12-25** ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)). “Approve and start” accepts one revision and lets every phase of the task start by itself. “Start later” only accepts it. **Since 2026-12-26 the Lead's list of new tasks does the same with one tap,** for each design that the tap approves and also where the Lead suggested no start. “Accept, start later” starts nothing and pauses nothing. A design that is still a draft starts nothing, because approving it is a right of its own, and a list starts nothing without the owner's tap. This holds on every plan, also on a Claude subscription, because the owner asked for exactly this work.
+**Accepted on 2026-12-23, see issue old-95, and made the usual way on 2026-12-25** (old-566). “Approve and start” accepts one revision and lets every phase of the task start by itself. “Start later” only accepts it. **Since 2026-12-26 the Lead's list of new tasks does the same with one tap,** for each design that the tap approves and also where the Lead suggested no start. “Accept, start later” starts nothing and pauses nothing. A design that is still a draft starts nothing, because approving it is a right of its own, and a list starts nothing without the owner's tap. This holds on every plan, also on a Claude subscription, because the owner asked for exactly this work.
 
 - **It holds for** the phases, the account, the model and the effort that it names, once each, and for [the tries](#a-failed-check-goes-back) that stood beside it. It says which person is signed in, if the tool does. On a Claude subscription it needs that.
 - **It counts only for what was on screen:** the newest revision, the newest run of each phase, also a stopped one, the pause, the person and the branches that the project's work starts from. A page that could not read the project sends no such tap. The store compares all of it [at one place](../../crates/store/src/beforehand.rs), in the transaction of the tap. So a late tap from an old page brings nothing back.
@@ -112,6 +112,7 @@ The rule is in [`core`](../../crates/core/src/tries.rs), with a [journey](../../
 
 - **The answer is kept in any case.** If something is in the way, the page says what, and the phase goes on when that is gone.
 - **It counts only for what was on screen,** like an approval beforehand, and only for the run that asked. An answer to an older question is a message for whoever comes next.
+- **Of several questions that a run asked at once, the tap that answers the last open one is that right.** An earlier tap only records its answers, and the page says so. The Host refuses one that would let the phase go on while a question is open. If the Lead gives the last answer, nothing starts, and the owner taps Continue.
 - **It ends** like an approval beforehand, and also when another worker takes the phase or the owner reopens earlier work.
 - **It is for whom the asking run worked.** Where that has a mark now, such as a person, the settings of an account that is paid by use or a confirmed account of a plugin, and Orchard did not note it for that run, the owner taps Continue. That is so for every run from before data number 52, also after going back and updating again.
 - **It needs the merge that the phase waited for,** unless the page said that this one is missing. Then the answer was the owner's yes to that, and to no other one.
@@ -155,9 +156,9 @@ Before, every run started fresh. The price of going on is that an agent keeps it
 
 That tap is an owner's request, so it may start the Lead on the account chosen for it, also on a Claude subscription. The tap carries that account. A new task is such a message too, and the Lead answers it with a list of new tasks.
 
-**Where the page says so, changed on 2026-12-25:** the account and who pays stand under "Details" at the prompt for a new task. In front of its button stands only what costs money for each use, what the owner has to read before a start, and what is in the way. Before, all of it stood there each time, and the owner found it in the way ([issue 566](https://github.com/DrewRomanyk/Orchard/issues/566)). If one of these facts changes meanwhile, the tap still sends nothing before the owner read it.
+**Where the page says so, changed on 2026-12-25:** the account and who pays stand under "Details" at the prompt for a new task. In front of its button stands only what costs money for each use, what the owner has to read before a start, and what is in the way. Before, all of it stood there each time, and the owner found it in the way (old-566). If one of these facts changes meanwhile, the tap still sends nothing before the owner read it.
 
-- **The same tap can make what is missing, decided on 2026-12-27** ([issue 723](https://github.com/DrewRomanyk/Orchard/issues/723)). A new task is a prompt and nothing else, so the form for writing one is gone. In a project without a Lead the owner chooses its account and model at the prompt, and in a new project also the name and the folder. All of that and the start happen together or not at all, and only the account on screen starts. The folder of a new project gets a fresh git repository beside the other projects, at the path that stood on screen. It never takes the place of anything, nothing is made on GitHub, and if the tap is refused the folder goes again. A worker's question does not start this Lead before the owner allows it in the settings.
+- **The same tap can make what is missing, decided on 2026-12-27** (old-723). A new task is a prompt and nothing else, so the form for writing one is gone. In a project without a Lead the owner chooses its account and model at the prompt, and in a new project also the name and the folder. All of that and the start happen together or not at all, and only the account on screen starts. The folder of a new project gets a fresh git repository beside the other projects, at the path that stood on screen. It never takes the place of anything, nothing is made on GitHub, and if the tap is refused the folder goes again. A worker's question does not start this Lead before the owner allows it in the settings.
 - **The right to start belongs to the tap, never to the message.** If the Lead is at work, the message waits. If that run fails, the message stays and starts nothing, whatever happens later, and the page says that it waits for a tap.
 - **The same holds for a thread and for a note to the worker of a task.** Another wording for a message that waits, or taking it back, starts nothing either and gives no right. [What the owner can choose there](017-threads.md#words-to-an-agent-at-work).
 - **The conversation belongs to the project** and outlives every run. The next Lead gets the last 20 messages and every one without an answer.
@@ -167,7 +168,7 @@ That tap is an owner's request, so it may start the Lead on the account chosen f
 
 ### An account that is paid by use
 
-**Asked for in [issue 22](https://github.com/DrewRomanyk/Orchard/issues/22).** [Pay by use](../pay-by-use.md) says how to add one. It belongs to Claude Code or Codex and has the address of a gateway or the maker's own, its models, headers that are no secret, and a command that prints a fresh token.
+**Asked for in issue old-22.** [Pay by use](../pay-by-use.md) says how to add one. It belongs to Claude Code or Codex and has the address of a gateway or the maker's own, its models, headers that are no secret, and a command that prints a fresh token.
 
 - **Orchard keeps the command, never a token.** The Host runs it and hands the answer to a small helper of the run that asked. Otherwise the command would stand in a file or an argument of each run. The token is written nowhere, also not in the text of an error.
 - **Only a terminal adds one,** with `orchard account add`. Orchard runs that command as the owner, so nobody who only has the page may bring one in.
@@ -176,7 +177,7 @@ That tap is an owner's request, so it may start the Lead on the account chosen f
 - **The owner confirms where the address is:** on the internet, in their own network or on this computer. A name can be made to lead elsewhere. Whoever moves with a laptop makes two accounts.
 - **On Linux the tool reaches only that address,** through the [way out of a closed room](008-runner-contract.md). If a computer cannot build this, nothing starts, and there is no switch. What stays open are other programs on this computer, such as Docker or systemd, and that the gateway gets whatever the tool can read.
 - **On a Mac a test shows it and nothing enforces it.** macOS refuses a sandbox inside another one, and Codex starts one for each command. If Orchard's took its place, commands would reach the gateway too, which is worse. [The test](../../journeys/paid-by-use.rs) runs each real tool where every other address is a trap.
-- **A company's proxy is confirmed itself, with its place** ([issue 328](https://github.com/DrewRomanyk/Orchard/issues/328)), on Linux only. Behind it only the proxy knows where the gateway is, so the account keeps no place for it, and Orchard never looks up that name. The owner reads what the proxy's operator could do.
+- **A company's proxy is confirmed itself, with its place** (old-328), on Linux only. Behind it only the proxy knows where the gateway is, so the account keeps no place for it, and Orchard never looks up that name. The owner reads what the proxy's operator could do.
 - **Settings that an organization manages win over the account.** If they lead elsewhere or bring a token of their own, nothing starts, because somebody else would pay.
 - **The token of a Claude plan is refused.** Orchard knows it by its beginning, `sk-ant-oat`, and so also refuses a [workload token](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation) of the Claude API. It cannot see a gateway that itself uses a plan.
 
@@ -184,7 +185,7 @@ That tap is an owner's request, so it may start the Lead on the account chosen f
 
 ### An archived project
 
-**Changed 2026-12-25, see [issue 421](https://github.com/DrewRomanyk/Orchard/issues/421).** Archiving hides a project and stops its work. It is a pause that the same tap begins, so what may start is still asked in one place, and it comes back paused.
+**Changed 2026-12-25, see issue old-421.** Archiving hides a project and stops its work. It is a pause that the same tap begins, so what may start is still asked in one place, and it comes back paused.
 
 - **Nothing in it changes until it is back,** also not by an old page: `Touches` in the store refuses each tap, and a journey lists the few that stay possible.
 - **Archiving asks only about what cannot be undone:** a worker that stops, or a task of another project that waits. Otherwise one tap does it, with "Undo".
@@ -198,7 +199,7 @@ That tap is an owner's request, so it may start the Lead on the account chosen f
 
 ### A paused project
 
-**See [issue 111](https://github.com/DrewRomanyk/Orchard/issues/111).** In a paused project only the owner's own taps start anything. Everything that starts by itself waits, also after a restart, and nobody asks a tool in the background.
+**See issue old-111.** In a paused project only the owner's own taps start anything. Everything that starts by itself waits, also after a restart, and nobody asks a tool in the background.
 
 - **One place decides:** `RoutePolicy::evaluate`, and nobody can ask it without saying how that stands with a pause.
 - **Workers that run finish, or stop with the same tap.** Every question that no Lead took goes to the owner.
@@ -213,14 +214,14 @@ Three choices, with their reason:
 
 ### What the providers say
 
-Checked 2026-12-21 against the public pages. This is our reading, not legal advice.
+Checked 2026-12-28 against the public pages. This is our reading, not legal advice.
 
 | | Not allowed on a personal plan | Allowed or offered | Not settled |
 |---|---|---|---|
-| Anthropic | Making the account "available to anyone else". Access "through automated or non-human means" except with an API key "or where we otherwise explicitly permit it" ([consumer terms](https://www.anthropic.com/legal/consumer-terms), section 3). Third-party developers routing requests through plan credentials "on behalf of their users" ([legal page](https://code.claude.com/docs/en/legal-and-compliance)). | The unmodified Claude Code. A subscription token [for "CI pipelines and scripts"](https://code.claude.com/docs/en/authentication#generate-a-long-lived-token). Its own [auto-fix](https://code.claude.com/docs/en/claude-code-on-the-web#auto-fix-pull-requests), which answers review comments. [Channels](https://code.claude.com/docs/en/channels), a preview that pushes outside events into a local session. | Whether a separate local tool may start Claude Code when someone comments. Plan limits "assume ordinary, individual usage". |
-| OpenAI | Making the account "available to anyone else". Getting around rate limits ([terms](https://openai.com/policies/terms-of-use/)). The Codex app-server sign-in for "commercial or hosted services" ([app-server](https://learn.chatgpt.com/docs/app-server)). | Local and open-source apps on a person's plan, through [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source). Its own [tasks triggered by PR comments](https://learn.chatgpt.com/docs/automations). For CI it [recommends an API key](https://learn.chatgpt.com/docs/auth/ci-cd-auth). | Runs that a local app starts because someone else commented |
+| Anthropic | Making the account "available to anyone else" ([consumer terms](https://www.anthropic.com/legal/consumer-terms), section 2). Access "through automated or non-human means" except with an API key "or where we otherwise explicitly permit it" (section 3). Developers of products or services "should use API key authentication", and running Claude Code in them needs the commercial terms ([legal page](https://code.claude.com/docs/en/legal-and-compliance)). Third-party developers routing requests through plan credentials "on behalf of their users" (same page). | Signing in to the unmodified Claude Code with one's own subscription (same page). A subscription token [for "CI pipelines and scripts"](https://code.claude.com/docs/en/authentication#generate-a-long-lived-token). Its own [auto-fix](https://code.claude.com/docs/en/claude-code-on-the-web#auto-fix-pull-requests), which answers review comments. [Channels](https://code.claude.com/docs/en/channels), a preview that pushes outside events into a local session. | Whether a separate local tool such as Orchard may start Claude Code on a plan at all, and whether when someone comments. Plan limits "assume ordinary, individual usage". |
+| OpenAI | Making the account "available to anyone else". Getting around rate limits ([terms](https://openai.com/policies/terms-of-use/)). The Codex app-server sign-in for "commercial or hosted services" ([app-server](https://learn.chatgpt.com/docs/app-server)). | Local and open-source apps on a person's plan, through [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source). Those that already use the app-server sign-in may go on, but OpenAI recommends the move. Its own [tasks triggered by PR comments](https://learn.chatgpt.com/docs/automations). For CI it [recommends an API key](https://learn.chatgpt.com/docs/auth/ci-cd-auth), and rules out a copied plan sign-in for public or open-source repositories. | Runs that a local app starts because someone else commented |
 | Google | Antigravity sign-in tokens in other software, or as a raw model proxy. "Sharing, pooling, or reselling" a plan ([terms](https://antigravity.google/terms)). | The unmodified tool in headless mode, also when another harness calls it ([FAQ](https://antigravity.google/docs/faq)). So Orchard hands it a whole task. | Runs started by someone else's comment |
 
-Orchard must stay local or open source to use a ChatGPT plan this way. A paid or hosted Orchard needs OpenAI's approval first. An organization's own contract can differ from this table.
+Orchard must stay local or open source to use a ChatGPT plan this way. For a paid or hosted one, OpenAI asks to be contacted first. An organization's own contract can differ from this table.
 
 Look at this again before connecting a new kind of account, or if one of these pages changes. If a page becomes stricter, that account goes back to Ask me.

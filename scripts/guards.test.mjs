@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { MAY_BE_CHANCE } from "./chance.mjs";
-import { AREA_OF, guardsIn, hasTests, markedFor, whatGuards, WORDS, wrongGuards } from "./guards.mjs";
+import { AREA_OF, guardsIn, hasTests, whatGuards, WORDS, wrongGuards } from "./guards.mjs";
 import { AREAS } from "./strict.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url)), rust = "journeys/a.rs", page = "web/tests/browser/a.spec.ts", python = "runners/t3-code/trial/a.py";
@@ -64,7 +64,6 @@ test("a mark that nobody would heed is refused", () => {
     const wrong = wrongGuards(folder, Object.keys(files));
     assert.equal(wrong.length, 4, wrong.join("\n"));
     for (const why of [/^journeys\/a\.rs, line 1 is no mark/, /^journeys\/a\.rs does not say what it guards/, /^web\/tests\/browser\/a\.spec\.ts does not say what it guards\. At its top: \/\/ /, /^crates\/core\/src\/a\.rs has a mark that nobody reads there/]) assert(wrong.some(one => why.test(one)), `${why}`);
-    assert.deepEqual(markedFor(folder, Object.keys(files), ["rights"]), { programs: ["a"], host: [] }, "a mark that nobody knows says nothing");
   } finally {
     rmSync(folder, { recursive: true });
   }

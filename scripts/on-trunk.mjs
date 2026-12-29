@@ -1,29 +1,30 @@
-// Whether a failure comes from a change or was in next before it:
+// Whether a failure comes from a change or was in main before it:
 //
-//   node scripts/on-next.mjs <number>                    plays each test that failed in the quick check of this pull request on the newest next and
+//   node scripts/on-trunk.mjs <number>                   plays each test that failed in the quick check of this pull request on the newest main and
 //                                                        on its last commit, equally often, and writes both down there
-//   node scripts/on-next.mjs since "<file> › <name>"     says since which merge into next this test fails
+//   node scripts/on-trunk.mjs since "<file> › <name>"    says since which merge into main this test fails
 //
-// Only what it wrote down lets merge.mjs merge with a red quick check. A failing test is of the change until it failed on next too, and there at
+// Only what it wrote down lets merge.mjs merge with a red quick check. A failing test is of the change until it failed on main too, and there at
 // least as often. A safety test always stops the merge, see guards.mjs, so nobody needs this for one. It has a copy and a cache of its own,
-// ~/.cache/orchard/on-next, and waits for the lock for heavy jobs. docs/decisions/005-join.md has the reasons.
+// ~/.cache/orchard/on-trunk, and waits for the lock for heavy jobs. docs/decisions/005-join.md has the reasons.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { keyOf } from "./chance.mjs";
+import { ORIGINS, TRUNK } from "./trunk.mjs";
 import { FAILED, hidden, HIDDEN, MERGES, mergesIn, sinceGood } from "./what-ran.mjs";
 
-const cache = join(homedir(), ".cache/orchard"), copy = join(cache, "on-next");
+const cache = join(homedir(), ".cache/orchard"), copy = join(cache, "on-trunk");
 /** How often each test plays on either commit, and how many of those at once. One that fails now and then has to show it. */
 const TIMES = 10, AT_ONCE = 5;
 const short = sha => sha.slice(0, 7);
 
-/** What failed in the last quick check of a commit, as github/checks.mjs left it there. `unnamed` has the steps whose failure no test explains, and `waiting` those that never ran. */
+/** What failed in the last quick check of a commit, as GitHub's own job left it there. `unnamed` has the steps whose failure no test explains, and `waiting` those that never ran. */
 export function failedAt(gh, commit) {
   const { check_runs } = JSON.parse(gh("api", `repos/{owner}/{repo}/commits/${commit}/check-runs?check_name=${encodeURIComponent(FAILED)}&per_page=100`));
-  const text = check_runs.toSorted((a, b) => b.id - a.id)[0]?.output.text ?? "";
+  const text = check_runs.filter(one => one.app?.slug === "github-actions").toSorted((a, b) => b.id - a.id)[0]?.output.text ?? "";
   try {
     return JSON.parse(HIDDEN("failed").exec(text)[1]);
   } catch {
@@ -34,17 +35,17 @@ export function failedAt(gh, commit) {
 /** What was played for this commit last, by the comments of those who may write to the repository. */
 export const playedFor = (comments, head) => comments.flatMap(({ body }) => {
   try {
-    return [JSON.parse(HIDDEN("on-next").exec(`${body.replaceAll("\r", "")}`)[1])];
+    return [JSON.parse(HIDDEN("on-trunk").exec(body.replaceAll("\r", ""))[1])];
   } catch {
     return [];
   }
-}).findLast(one => one.head === head);
+}).findLast(one => one.head === head && /^[0-9a-f]{40}$/.test(one.trunk));
 
-/** Whether both numbers say that this failure was in next before the change. */
-export const isOfNext = ({ next, here } = {}) => next?.failed > 0 && next.of > 0 && here?.of === next.of && here.failed <= next.failed;
+/** Whether both numbers say that this failure was in `main` before the change. */
+export const isOfTrunk = ({ trunk, here } = {}) => trunk?.failed > 0 && trunk.of > 0 && here?.of === trunk.of && here.failed <= trunk.failed;
 const isSame = (one, other) => keyOf(one) === keyOf(other) && one.project === other.project;
-/** Of these tests the ones that nobody showed to fail on next too. */
-export const notShown = (tests, played) => tests.filter(test => !isOfNext(played?.tests.find(one => isSame(one, test))));
+/** Of these tests the ones that nobody showed to fail on `main` too. */
+export const notShown = (tests, played) => tests.filter(test => !isOfTrunk(played?.tests.find(one => isSame(one, test))));
 
 const exactly = text => text.replaceAll(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 /** The command that plays one test of the copy, with the file in which it says what came of it. */
@@ -56,7 +57,7 @@ export function commandFor({ file, name, project }, report, crateOf) {
   const [, folder] = /^web\/tests\/(browser|host)\//.exec(file) ?? [];
   if (!folder) return undefined;
   return ["pnpm", "--dir", "web", `test:${folder}`, file.slice("web/".length), ...(project ? [`--project=${project}`] : []), "--grep", ` ${exactly(name.replaceAll(" › ", " "))}( @\\S+)*$`,
-    "--repeat-each", String(TIMES), "--workers", String(AT_ONCE), "--output", "test-results/on-next", "--reporter", "list,json"];
+    "--repeat-each", String(TIMES), "--workers", String(AT_ONCE), "--output", "test-results/on-trunk", "--reporter", "list,json"];
 }
 
 /** How often the test ran and failed there, by its own report. Nothing if it says that something else went wrong too. */
@@ -80,7 +81,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const ask = (command, args, cwd = root) => execFileSync(command, args, { cwd, encoding: "utf8", timeout: 120_000, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] }).trim();
 const gh = (...args) => ask("gh", args), git = (...args) => ask("git", args), inCopy = (...args) => ask("git", args, copy);
 const fetch = (...shas) => git("-c", "url.https://github.com/.insteadOf=git@github.com:", "-c", "url.https://github.com/.insteadOf=ssh://git@github.com/", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
-  "fetch", "--quiet", "origin", "+refs/heads/next:refs/remotes/origin/next", ...shas);
+  "fetch", "--quiet", "origin", `+refs/heads/${TRUNK}:refs/remotes/${ORIGINS}`, ...shas);
 const statusesOf = commit => JSON.parse(gh("api", `repos/{owner}/{repo}/commits/${commit}/statuses?per_page=100`));
 const env = { ...process.env, CARGO_TARGET_DIR: join(copy, "target") };
 
@@ -92,7 +93,7 @@ function goTo(commit) {
   if (spawnSync("mise", ["exec", "--", "pnpm", "--dir", "web", "install", "--frozen-lockfile"], { cwd: copy, env, stdio: ["ignore", "ignore", "inherit"] }).status !== 0) refuse(`The packages of the page could not be installed at ${short(commit)}.`);
 }
 function play(test, commit) {
-  const report = join(copy, "target/on-next.json");
+  const report = join(copy, "target/on-trunk.json");
   mkdirSync(join(copy, "target"), { recursive: true });
   rmSync(report, { force: true });
   const command = commandFor(test, report, crate => /^name = "(.+)"$/m.exec(readFileSync(join(copy, "crates", crate, "Cargo.toml"), "utf8"))[1]);
@@ -109,30 +110,31 @@ function play(test, commit) {
 function compare(number) {
   const { headRefOid: head } = JSON.parse(gh("pr", "view", number, "--json", "headRefOid"));
   fetch(head);
-  const next = git("rev-parse", "origin/next"), failed = failedAt(gh, head) ?? refuse(`No quick check of ${short(head)} left the names of tests that failed.`);
+  const trunk = git("rev-parse", ORIGINS), failed = failedAt(gh, head) ?? refuse(`No quick check of ${short(head)} left the names of tests that failed.`);
   if (failed.unnamed.length > 0) refuse(`In ${failed.unnamed.join(", ")} more is wrong than the names of tests say, so this is of the change.`);
   if (failed.tests.length === 0) refuse(`No test failed at ${short(head)}.`);
-  goTo(next);
-  const tests = failed.tests.map(({ file, name, project }) => ({ file, name, project })).map(test => ({ ...test, next: play(test, next) })), some = tests.filter(test => test.next.failed > 0);
+  goTo(trunk);
+  const tests = failed.tests.map(({ file, name, project }) => ({ file, name, project })).map(test => ({ ...test, trunk: play(test, trunk) })), some = tests.filter(test => test.trunk.failed > 0);
   if (some.length > 0) goTo(head);
   for (const test of some) test.here = play(test, head);
-  const row = test => `| ${keyOf(test).replaceAll("|", "\\|")}${test.project ? ` (${test.project})` : ""} | ${test.next.of === 0 ? "not there" : `${test.next.failed} of ${test.next.of}`} | ${test.here ? `${test.here.failed} of ${test.here.of}` : "not played"} | ${isOfNext(test) ? "next" : "this change"} |`;
-  const says = ["Each test that failed in the quick check, played again:", "", `| Test | Failed on next, ${short(next)} | Failed here, ${short(head)} | Counts for |`, "|---|---|---|---|", ...tests.map(row)].join("\n");
-  gh("pr", "comment", number, "--body", `${says}\n\n${hidden({ head, next, tests }, "on-next")}`);
+  const row = test => `| ${keyOf(test).replaceAll("|", "\\|")}${test.project ? ` (${test.project})` : ""} | ${test.trunk.of === 0 ? "not there" : `${test.trunk.failed} of ${test.trunk.of}`} | ${test.here ? `${test.here.failed} of ${test.here.of}` : "not played"} | ${isOfTrunk(test) ? TRUNK : "this change"} |`;
+  // merge.mjs takes every comment that begins otherwise for a possible no.
+  const says = ["Answer: each test that failed in the quick check, played again:", "", `| Test | Failed on ${TRUNK}, ${short(trunk)} | Failed here, ${short(head)} | Counts for |`, "|---|---|---|---|", ...tests.map(row)].join("\n");
+  gh("pr", "comment", number, "--body", `${says}\n\n${hidden({ head, trunk, tests }, "on-trunk")}`);
   console.log(`\n${says}`);
-  if (tests.some(test => !isOfNext(test))) refuse("\nNot every failure was in next before.");
+  if (tests.some(test => !isOfTrunk(test))) refuse(`\nNot every failure was in ${TRUNK} before.`);
 }
 
 function since(key) {
   const [file, ...name] = (key ?? "").split(" › "), test = { file, name: name.join(" › ") };
   if (!test.name) refuse('Name the test as the check does: "<file> › <name>".');
   fetch();
-  const some = sinceGood(git, statusesOf, "origin/next") ?? refuse("None of the last 50 commits of next passed the whole, so nobody knows where to begin.");
+  const some = sinceGood(git, statusesOf, ORIGINS) ?? refuse(`None of the last 50 commits of ${TRUNK} passed the whole, so nobody knows where to begin.`);
   const fails = (commit) => {
     goTo(commit);
     return play(test, commit).failed > 0;
   };
-  if (some.length === 1 || !fails(some[0])) return console.log(`\nIt does not fail at the newest next, ${short(some[0])}.`);
+  if (some.length === 1 || !fails(some[0])) return console.log(`\nIt does not fail at the newest ${TRUNK}, ${short(some[0])}.`);
   // The last one is good and the first one bad.
   let [bad, good] = [0, some.length - 1];
   while (good - bad > 1) {
@@ -147,7 +149,7 @@ function since(key) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const given = process.argv.slice(2);
   try {
-    if (!/^\d+$/.test(given[0] ?? "") && given[0] !== "since") refuse('Usage: node scripts/on-next.mjs <number of a pull request> | since "<file> › <name>"');
+    if (!/^\d+$/.test(given[0] ?? "") && given[0] !== "since") refuse('Usage: node scripts/on-trunk.mjs <number of a pull request> | since "<file> › <name>"');
     if (process.env.ORCHARD_HAS_HEAVY_LOCK) given[0] === "since" ? since(given[1]) : compare(given[0]);
     else {
       mkdirSync(cache, { recursive: true });

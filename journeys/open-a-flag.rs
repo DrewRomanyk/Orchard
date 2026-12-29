@@ -192,6 +192,60 @@ fn the_yes_for_a_flag_can_come_later_and_hands_move_it_too() {
     host.stop();
 }
 
+/// As in most projects, both flags stand in one file. An open page shows the one that nobody touched.
+#[test]
+fn a_tap_on_one_flag_counts_after_orchard_moved_the_other_one_in_the_file() {
+    let shop = Shop::new();
+    let host = shop.host();
+    let task = shop.task(&host);
+    shop.link_all(&host, &task);
+    let banner = shop.link(&host, FLAG, "flags.json#banner", &task);
+    let page = |id: &str| host.get(&format!("/api/artifacts/{id}"));
+    let looks = |id: &str| host.tap(&format!("/api/artifacts/{id}/look"), &json!({}));
+    let shown = host.get("/api/kinds")["attached"].clone();
+    let mut shown = shown.as_array().unwrap().iter();
+    let shown = &shown.find(|kind| kind["id"] == FLAG).unwrap()["shown"];
+    let switch = |page: &Value, to: &str| {
+        json!({ "action": "switch", "version": page["version"], "reading": page["reading"],
+            "shown": shown, "input": [{ "name": "state", "value": to }] })
+    };
+    let act = |id: &str| format!("/api/artifacts/{id}/act");
+    approve(&host, &task);
+    let waits = until_state(&host, &task, "waits");
+    let menu = text(&waits["artifactId"]);
+    let (old_banner, old_menu) = (page(&banner), page(menu));
+
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+    looks(&banner);
+    let done = host.tap(&act(&banner), &switch(&old_banner, "on"));
+    assert_eq!(done["state"], "did", "{done}");
+    let file = || fs::read_to_string(shop.path("flags.json")).unwrap();
+    let all: Value = serde_json::from_str(&file()).unwrap();
+    assert_eq!(all["flags"]["banner"]["state"], "ENABLED", "{all}");
+    assert_eq!(shop.flag(), (true, 10));
+
+    // The one that moved is another one now, and so is one that somebody changed by hand.
+    assert_eq!(
+        host.refused(&act(menu), &switch(&old_menu, "off")).0,
+        409,
+        "it opened"
+    );
+    let old_banner = page(&banner);
+    fs::write(
+        shop.path("flags.json"),
+        file().replace(r#""a":1"#, r#""a":2"#),
+    )
+    .unwrap();
+    let done = host.tap(&act(&banner), &switch(&old_banner, "off"));
+    assert_eq!(done["state"], "refused", "{done}");
+    // The schedule goes on, whatever happens beside it.
+    shop.passes(DAY, 0.01);
+    until_share(&shop, &host, &task, 100);
+    host.stop();
+}
+
 /// An approval of the next design answers nothing for the flag, and says so before the tap.
 #[test]
 fn what_holds_a_flag_holds_it_after_the_next_approval_too() {

@@ -294,6 +294,8 @@ fn a_phase_without_the_merge_says_so_and_asks_the_owner_once_if_nobody_can_tell(
     let (path, mut back) = decide(&orchard.task(&doors), "Verify", "send_back");
     back["note"] = "Look again.".into();
     orchard.tap(&path, &back);
+    // A page says only now that the edits of the last run are not kept yet.
+    orchard.until_status(&doors, "Verify", "continue");
     orchard.resume(&doors, "Verify");
     ends("Verify", true);
     orchard.accept(&doors, "Verify", true);

@@ -6,6 +6,9 @@ import { AREAS } from "./strict.mjs";
 export const QUICK = "the quick check";
 /** The line of check.mjs that counts what it repeated of the tests that a change brings. */
 export const REPEATED = /^Repeated: (\d+) of (\d+) new and changed tests/m;
+/** What check.mjs says if nothing that has tests reads the files of a change, with the number of steps that it planned, and how one reads it. */
+export const saysNoTest = steps => `No test is needed for this change, and each of its ${steps} steps passed.`;
+export const NEEDS_NO_TEST = new RegExp(`^${saysNoTest("(\\d+)").replace(".", "\\.")}$`, "m");
 /** The line of check.mjs that names the areas of strict.mjs of which it ran every test, however long that took. */
 export const GUARDED = /^All that guards (.+) ran\.$/m;
 /** The same, from the status of a commit. */
@@ -16,24 +19,26 @@ export const coveredBy = ({ state, description }) => state !== "success" ? [] : 
  * so with only some of them says that before the colon. "only what the changes need" is older than 2026-12-28.
  */
 export const hasRepeated = (status) => status?.state === "success" && /^Passed (the quick check|only what the changes need)(, all of [a-z, ]+)?:/.test(status.description);
-/** Of `next` only the whole says that it is good. A branch whose head is a commit of it can pass there with less. */
+/** Of `main` only the whole says that it is good. A branch whose head is a commit of it can pass there with less. */
 export const PASSED_THE_WHOLE = "Passed the whole";
 /** The last result among the statuses of a commit, the newest first. Whoever checks it once more takes none away before that has one too. */
 export const lastLinux = statuses => statuses.find(one => one.context === "Linux" && ["success", "failure"].includes(one.state));
-/** How the status of `next` begins if each test that failed passed in all tries. Any other failure is real. */
+/** How the status of `main` begins if each test that failed passed in all tries. Any other failure is real. */
 export const ONLY_BY_CHANCE = "Red by chance only";
 
 /** The check in which a job of GitHub leaves which tests failed in a quick check. */
 export const FAILED = "Failed tests";
+/** The steps in which more is wrong than names of tests say, and those that never ran. A repeat never does once something failed. */
+export const unnamedIn = steps => steps.filter(one => one.is === "FAIL" && !one.isNamed || one.is === "not run" && !one.isRepeat).map(one => one.name);
 /** What git log has to print for `mergesIn`. */
 export const MERGES = "%h%x00%s%x00%b%x01";
-/** The merges into `next` that this names, each with its pull request. */
+/** The merges into `main` that this names, each with its pull request. */
 export const mergesIn = text => text.split("\u0001").map(one => one.trim()).filter(Boolean).map((one) => {
   const [sha, subject, body = ""] = one.split("\0"), number = /^Merge pull request #(\d+) /.exec(subject)?.[1];
   return { sha, number, says: number ? `#${number}, ${body.trim().split("\n")[0] || subject}, merged as ${sha}` : `${sha}, ${subject}` };
 });
 
-/** The commits of `next`, the newest first, down to the last one that passed the whole, which stands at the end. Nothing if none of these did. */
+/** The commits of `main`, the newest first, down to the last one that passed the whole, which stands at the end. Nothing if none of these did. */
 export function sinceGood(git, statusesOf, at) {
   const some = git("rev-list", "--first-parent", "-n", "50", at).split("\n"), good = some.findIndex(one => lastLinux(statusesOf(one))?.description.startsWith(PASSED_THE_WHOLE));
   return good < 0 ? undefined : some.slice(0, good + 1);
