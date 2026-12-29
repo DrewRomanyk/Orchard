@@ -34,9 +34,10 @@ function gitHub(path) {
   const [, sha] = /(\w{40})/.exec(what) ?? [];
   if (what.includes("/issues?")) now.issues.forEach(answer);
   else if (what.endsWith("/issues")) {
-    now.issues.push({ number: 100, title: fields.title, body: fields.body, state: "open", html_url: "https://example.test/issues/100" });
+    const number = 100 + now.issues.length;
+    now.issues.push({ number, title: fields.title, body: fields.body, state: "open", html_url: `https://example.test/issues/${number}` });
     answer(now.issues.at(-1));
-  } else if (what.includes("/check-runs?")) answer({ check_runs: now.checks.filter(one => one.sha === sha) });
+  } else if (what.includes("/check-runs?")) answer({ check_runs: now.checks.filter(one => one.sha === sha).slice(what.includes("&filter=all") ? 0 : -1) });
   else if (group === "api" && what.includes("/statuses/")) now.statuses.unshift({ sha, created_at: new Date().toISOString(), ...fields });
   else if (group === "api" && now.isSilent?.some(one => what.includes(one))) process.exit(1);
   else if (what === "graphql") {
@@ -667,6 +668,10 @@ test("what GitHub's check of trunk left there gets its issue", () => {
   change(now => now.checks.push({ sha: at, output: { text: `What it reads:\n\n<!-- again ${JSON.stringify([one])} -->` } }));
   assert.match(works("chance", at), /^journeys\/go-back\.rs › goes back: https:\/\/example\.test\/issues\/100$/m);
   assert.match(hub().issues[0].title, /^Fails by chance: journeys\/go-back\.rs/);
+  // The other one that runs the whole found something else at the same commit.
+  const two = trunk({ "c.txt": "c\n" }), left = ["reads", "focus"].map(name => ({ sha: two, output: { text: `What it reads:\n\n<!-- again ${JSON.stringify([{ ...one, commit: two, file: `web/tests/browser/${name}.spec.ts` }])} -->` } }));
+  change(now => now.checks.push(...left));
+  assert.deepEqual(works("chance", two).match(/\w+(?=\.spec\.ts › goes back: https)/g), ["reads", "focus"]);
   assert.match(run("chance", "abc").error, /^Name the whole ID/);
   assert.match(run().error, /^Usage: /);
 });

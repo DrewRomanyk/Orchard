@@ -311,7 +311,8 @@ async function mac(given) {
 function chance(given) {
   const commit = given === TRUNK ? headOf(TRUNK) : given;
   if (!/^[0-9a-f]{40}$/.test(commit ?? "")) refuse(`Name the whole ID of a commit, or ${TRUNK}.`);
-  const { check_runs } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/check-runs?check_name=${encodeURIComponent(CHANCE)}&per_page=100`)));
+  // Both that run the whole of `main` leave one with this name at the same commit, and of those GitHub may name only the newest unless asked for all.
+  const { check_runs } = JSON.parse(again(() => gh("api", `repos/{owner}/{repo}/commits/${commit}/check-runs?check_name=${encodeURIComponent(CHANCE)}&filter=all&per_page=100`)));
   const failures = check_runs.flatMap(({ output }) => JSON.parse(HIDDEN("again").exec(output?.text ?? "")?.[1] ?? "[]")), issues = readIssues(gh);
   for (const { key, url } of putDown(gh, issues, failures)) console.log(`${key}: ${url}`);
   if (failures.length === 0) console.log(`No test failed by chance at ${short(commit)}.`);
