@@ -6,11 +6,13 @@ mod files;
 mod folder;
 mod fresh;
 pub mod incoming;
+mod inside;
 mod leftovers;
 mod newer;
 mod owner;
 mod plain;
 mod publish;
+mod put_aside;
 mod sending;
 mod taken;
 mod unlock;
@@ -25,7 +27,6 @@ use std::{
 };
 
 pub use changes::{Becomes, ChangedName, Changes, FileChange};
-use files::EDITS_LEAVE;
 pub use files::{LeftOut, Misplaced, Named, NotRead, Reason, SAVES_LEAVE, has_room, read_file};
 pub(crate) use folder::empty_repository;
 pub use folder::{move_away, park, remove, remove_what_moved};
@@ -235,7 +236,7 @@ impl Project {
     /// replaces edits kept earlier: a later version is added on top of them.
     pub fn set_aside(&self, folder: &Path, last: &Commit, phase: &Name, run: u64) -> Result<Aside> {
         let reference = aside_reference(phase, run);
-        let now = self.snapshot(folder, last, EDITS_LEAVE)?;
+        let now = self.at_the_end(folder, last)?;
         let before = self.at(&reference)?;
         let saved = now.tree == self.tree(last)?;
         let commit = match before {
