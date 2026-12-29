@@ -270,6 +270,30 @@ async fn nothing_that_becomes_of_one_change_touches_another() -> Result<()> {
     Ok(())
 }
 
+/// The commit that the work on a change began at, also once the one before it is accepted.
+#[tokio::test]
+async fn each_change_has_a_beginning_of_its_own() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Alarms").await?;
+    desk.another_change(&task).await?;
+    for position in 0..3 {
+        desk.accept(&task, position).await?;
+    }
+    let facts = async || -> Result<(Option<String>, Option<String>)> {
+        let sql = "SELECT base, task_began FROM phase_facts WHERE task=? AND position=4";
+        let facts = sqlx::query_as(sql).bind(&task);
+        facts.fetch_one(&desk.raw).await
+    };
+    assert_eq!(
+        facts().await?,
+        (None, None),
+        "it builds on no accepted step"
+    );
+    done(desk.start_on(&task, 3, "later").await?);
+    assert_eq!(facts().await?, (None, Some("later".into())));
+    Ok(())
+}
+
 /// Opening a change again closes the questions of its own later steps, which the page named.
 #[tokio::test]
 async fn a_change_that_is_done_again_undoes_nothing_of_a_later_one() -> Result<()> {
