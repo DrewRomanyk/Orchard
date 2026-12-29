@@ -278,7 +278,8 @@ async fn nothing_that_becomes_of_one_change_touches_another() -> Result<()> {
     let status: Vec<_> = status.iter().map(|phase| phase.1).collect();
     let (over, out) = (Status::Done, Status::LeftOut);
     assert_eq!(status, [over, out, out, over, over, over]);
-    // What is still to do of the second one is not left out with that.
+    // What is still to do of the second one is not left out with that, and opening it again needs no word
+    // about the first one.
     let undoes = Undoes {
         publication: 1,
         ..Undoes::default()
@@ -288,7 +289,9 @@ async fn nothing_that_becomes_of_one_change_touches_another() -> Result<()> {
             .reopen(tap(), &whole[0].1, undoes, "Again")
             .await?,
     );
-    assert_ne!(desk.phases(&task).await?[5].1, out);
+    let now = desk.phases(&task).await?;
+    assert_eq!((now[1].1, now[2].1), (out, out));
+    assert_ne!(now[5].1, out);
     Ok(())
 }
 

@@ -14,7 +14,7 @@ use crate::{
     events::HostEvent,
     identities,
     initiatives::takes_no_more,
-    left_out::{ends, is_left_out},
+    left_out::{ends, left_out},
     lines,
     optional::{self, Advice, Choice, Optional},
     rollouts::{MayMove, begin, goes_on, moves},
@@ -354,8 +354,12 @@ impl Store {
                 Some(starts) => is_as_shown(&mut tx, space, task, starts).await?,
                 None => true,
             };
+        let without = match lines::first(&mut tx, space, task).await? {
+            Some(line) => left_out(&mut tx, space, &line).await?,
+            None => None,
+        };
         if !same
-            || !is_left_out(&mut tx, space, task, shown.left_out).await?
+            || without.as_ref().map(|now| &*now.id) != shown.left_out
             || !optional::fits(&mut tx, space, task, shown.optional).await?
             || (open, working, undecided) != (closes, stops, outdates)
         {

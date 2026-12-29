@@ -998,9 +998,12 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
     assert!(change.plan().await?.is_some(), "its own review");
 
     // Somebody puts the commit of the first change onto this pull request, which had another one. What is
-    // known about that is no yes here, and a no is one.
+    // known about that is no yes here, and a no is one. All of its reviews are on again, so they could count.
     change
-        .sql("UPDATE sendings SET commit_id='two', files='two' WHERE id='s-2'")
+        .sql(
+            "UPDATE left_out SET taken_back=2;
+            UPDATE sendings SET commit_id='two', files='two' WHERE id='s-2'",
+        )
         .await?;
     says(&change, "'clear'", &format!("NOT IN {of_other}")).await?;
     change
