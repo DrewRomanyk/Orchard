@@ -511,9 +511,13 @@ test("what was marked in the field stays marked when it is drawn anew", async ({
   await expect(wish).toBeFocused();
   await page.keyboard.type("Ring by day");
   for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+ArrowLeft");
+  const marked = () => wish.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd, el.selectionDirection]);
+  expect(await marked()).toEqual([8, 11, "backward"]);
   mock.project("prj-pack").lead = lead;
   mock.changed([], ["prj-pack"]);
   await expect(page.getByText("has no Lead yet")).toHaveCount(0);
+  // On some computers the next key would otherwise take from the other end of it.
+  expect(await marked()).toEqual([8, 11, "backward"]);
   await page.keyboard.press("Shift+ArrowLeft");
   await page.keyboard.type(" at night");
   await expect(wish).toHaveValue("Ring by at night");
