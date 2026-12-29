@@ -19,7 +19,7 @@ const EVERY = 30_000;
 /** After a push or a label GitHub needs a moment until a check begins. After so many looks none will. */
 const MOMENT = 10;
 /** The workflows that check a commit. Their mark can be green although nobody checked anything, so only the status counts that one leaves at the commit. */
-const isCheck = run => /^\.github\/workflows\/(check|github)\.yml$/.test(run.path);
+const isCheck = run => /^\.github\/workflows\/(github|main|loaded)\.yml$/.test(run.path);
 /** What such a status says, or nothing while it is open. */
 const ended = (at, { state, description, target_url } = {}) => ({ success: [0, `${at}: ${description}`], failure: [1, `${at}: ${description}\n${target_url ?? ""}`], error: [3, `${at}: ${description}`] }[state]);
 const statusesOf = (get, commit) => get(`repos/{owner}/{repo}/commits/${commit}/statuses?per_page=100`);

@@ -31,9 +31,11 @@ export const REPLACED = 75, NO_RESULT = 76;
 
 /**
  * Whole cores for the page tests, for everything else in the check, see check.mjs, and for whoever is not in the lane.
- * A small computer has too few for that, so there the lane only has its weight.
+ * A small computer has too few for that, so there the lane only has its weight. LANE_PROCESSORS says other ones, for the test that
+ * a job beside the lane keeps to its own, which has to run on such a computer too.
  */
 export function split(count = cpus().length) {
+  if (process.env.LANE_PROCESSORS) return JSON.parse(process.env.LANE_PROCESSORS);
   // Measured with 16: the page tests fill four to five, and the rest needs all it can get.
   const pages = 2 * Math.floor(count * 3 / 16), lane = count - 2;
   return count < 16 ? undefined : { pages: `0-${pages - 1}`, others: `${pages}-${lane - 1}`, lane: `0-${lane - 1}`, free: `${lane},${count - 1}` };

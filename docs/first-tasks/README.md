@@ -231,8 +231,8 @@ mise exec -- node scripts/try.mjs "scripts/merge.test.mjs nothing merges that is
 - **It is no check.** It writes nothing at the commit, and no merge counts it. Whatever it says, the change still needs its quick check.
 - Nobody has to ask GitHub how far it is. The script waits, until the next hour if everybody together asked GitHub too much, and ends with 0 if nothing failed, 1 if something did, 2 if the order was wrong and 3 without a result. It names the failed tests, and each name that fitted no test, which is no result. The whole log is in `~/.cache/orchard/tries`.
 - A test in Rust has to build first, each time from nothing. On 2026-12-28 a program of ten journeys took 4.1 minutes, of which 2 for the tools, 1.8 to build and 20 seconds to play. A file of the page five times took 1.2 minutes, and all tests of `merge.mjs` 1.8. None waited for a computer.
-- At most four run at once for everybody. None begins while the running checks may want all of GitHub's computers, and the youngest one ends if a job of a check has to wait. It then starts again by itself. The whole of `main` counts only with the computers that it has, because it holds its other jobs back on purpose. `node scripts/try.mjs --waits` says how many tries of a computer had to wait for checks, and how long.
-- What differs on a Mac, and what needs more than 4 processors, still needs your own computers.
+- [`places.mjs`](../../scripts/places.mjs) says how many run at once for everybody. None begins while the running checks and one more may want all of GitHub's computers, and the youngest one ends if a job of a check has to wait. It then starts again by itself. The whole of `main` counts only with the computers that it has, because it holds its other jobs back on purpose. `node scripts/try.mjs --waits` says how many tries of a computer had to wait for checks, and how long.
+- What differs on a Mac still needs your own computer.
 
 ### GitHub starts the checks
 
@@ -242,32 +242,29 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 
 | What | Gets on Linux |
 |---|---|
-| A push to a pull request into `main` | [The quick check](#the-quick-check), on a computer with the label `orchard-quick`. A newer push stops the older one. |
+| A push to a pull request into `main` | [The quick check](#the-quick-check), on [computers of GitHub](../decisions/005-join.md#github-starts-the-checks). A newer push stops the older one. |
 | A push to a draft | Nothing, and the status `Linux` stays open. The job `Not checked, because it is a draft` has a green mark all the same, so go by the status. `merge.mjs` refuses a head that nobody checked. With the label `check` it is treated like one that is finished: `gh pr edit <number> --add-label check`. Marking it as ready starts nothing, so set the label then too if nobody checked it yet. |
-| A merge into `main` | `check.mjs --browser`, on the one computer with the label `orchard-whole`. Of those that wait, only the newest runs. `scripts/github/runner.sh whole <computer>` gives the label to another one. Beside it [GitHub's own computers](../decisions/005-join.md#githubs-own-computers-check-pull-requests) run the same, once the repository is public, and write the status `Linux at GitHub`. |
+| A merge into `main` | `check.mjs --browser`, twice: "All of main" on quiet computers, with the status `Linux at GitHub`, and "All of main under load" on [busy ones](../decisions/005-join.md#two-whole-runs-of-main), with the status `Linux under load`. Every merge keeps both. Two commits play at a time, and the others wait in their order. |
 
-| The status `Linux` | Which means |
+| The status | Which means |
 |---|---|
 | success | Passed. With `repeated 12 of 40` it found no time to repeat the others, and with `all of data, rights` it ran every test that guards these. It names whether the Mac's part matters for the change, which never runs there. After a change that nothing with tests reads, such as one of documents, it says `0 tests, because this change needs none`. |
 | failure | Failed. `gh run view <run> --log-failed` shows which steps and tests, with the end of each. At `main` it begins with `Red, and real` or `Red by chance only`. |
 | error | No result: replaced or stopped. Neither a pass nor a failure. |
-| open, `So far: …` | It still runs, and says what failed first or that only the repeats are left. |
-| open, or none | Nobody checked it yet, or the runner refused it, was stopped, or lost it. The job `Check` says which. `gh pr checks` ends with 0 if a job was cancelled before it began, so go by the status. |
+| open, or none | It still runs, or nobody checked it yet, or its run was cancelled before it began. Its description and the run say which. `gh pr checks` ends with 0 if a job was cancelled before it began, so go by the status. |
 
-- One check runs at a time on each of the two computers, also with those that somebody starts by hand in the lane.
-- **Once the repository is public, a pull request is checked on [GitHub's own computers](../decisions/005-join.md#githubs-own-computers-check-pull-requests),** and the job `Result` says how it ended. Its log names a part that is missing. Each part has a job with its own log. The Mac's part still needs a Mac. Everything above stays true but for the computer.
+- **The job `Result` says how a check ended.** Its log names a part that is missing. Each part has a job with its own log. The Mac's part still needs a Mac.
   - To run one part by hand, for example the second of five with the tests in Rust: `mise exec -- node scripts/check.mjs --quick --browser --part rust:2/5 --tell <file>`. It counts as no check.
   - A pull request from a fork gets its result only in the log, and no status, so it cannot be merged. Read it, push it to a branch here and open a pull request from that.
   - A new step of `check.mjs` needs a place in [`divide.mjs`](../../scripts/divide.mjs), or every divided check stops.
-- **`main` is red if one of its two whole runs is,** and only a later pass of the same one ends that. `merge.mjs status` names which it is. "On GitHub's computers" means the run "GitHub's computers" of that commit: its job `Result` has the failed tests, and the job of the part has their whole output.
-- **Whether both played the same:** `mise exec -- node scripts/github/names.mjs <commit>` writes the tests of each run with how they ended into a file, and says what stands in only one of them. The sums in the status can match although the tests differ. `light` always differs, because GitHub's computers have too few processors. The tests of Orchard as a service are only there, and it says so without counting them.
-- To check again, take the label `check` off and put it on again, or start the run again at GitHub, with all of its jobs. Only the failed ones give no result on GitHub's own computers.
-- **Nothing starts if the branch conflicts with `main`,** or goes into a branch that `check.yml` does not name. That is GitHub's rule for the first. For a pull request that goes into `main` only later, set the label.
+- **`main` is red if one of its two whole runs is,** and only a later pass of the same one ends that. `merge.mjs status` names which it is, and lists what failed by chance and nobody repaired in time. The job `Whole / Result` of that run has the failed tests, and the job of the part has their whole output.
+- **Whether both played the same:** `mise exec -- node scripts/github/names.mjs <commit>` writes the tests of each run with how they ended into a file, and says what stands in only one of them. The sums in the status can match although the tests differ.
+- To check again, take the label `check` off and put it on again, or start the run again at GitHub, with all of its jobs. Only the failed ones give no result.
+- **Nothing starts if the branch conflicts with `main`,** or goes into a branch other than `main`. That is GitHub's rule for the first. A pull request that goes into `main` only later gets its check with the first push or label after that.
 - A branch without `scripts/github` has to take in `main` first.
-- The whole output of the last check is in `~/.local/share/orchard-checks/work/last-check.log` on the computer that ran it, until the next one begins there. The log at GitHub names that computer under "Set up job". Nobody but the owner's Mac reaches the server's, so go by `gh run view --log-failed`.
+- `gh run view <run> --log-failed` has the output of what failed, for 90 days.
 - **A page test that fails leaves its picture and its trace,** also if it then passes in the tries. The check says where:
-  - On the two computers they stay for a week in `~/.local/share/orchard-checks/work/failed-pages/<day>-<commit>-<run>`, all together with at most 2 GB. The oldest go first.
-  - On GitHub's computers they are files of the run for a week: `gh run download <run> --pattern 'failed-*'`. Everybody can read those, so nothing of a test against a real Host is kept there. No trace has the files that a test attaches. A new step with page tests is refused until [`failed-pages.mjs`](../../scripts/failed-pages.mjs) names it.
+  - They are files of the run for a week: `gh run download <run> --pattern 'failed-*'`. Everybody can read those, so nothing of a test against a real Host is kept there. No trace has the files that a test attaches. A new step with page tests is refused until [`failed-pages.mjs`](../../scripts/failed-pages.mjs) names it.
   - By hand they are in `web/test-results` until the next check. `pnpm --dir web exec playwright show-trace <trace.zip>` opens a trace.
 
 ### New tests run several times

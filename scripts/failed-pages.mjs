@@ -1,15 +1,13 @@
 // Keeps what Playwright leaves of a page test that failed: a picture, a trace and its words about the page. The next check empties
-// that folder, and a failure that comes once can only be explained with it. docs/first-tasks/README.md says where it is.
-//
-// On a computer of the owner it stays for a week beside the log of the last check, and at GitHub it becomes a file of the run. Everybody
-// can read that one, so nothing of a test against a real Host goes there: its trace has a key and the paths of the computer.
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+// that folder, and a failure that comes once can only be explained with it. It becomes a file of the run at GitHub, and everybody can read
+// that, so nothing of a test against a real Host goes there: its trace has a key and the paths of the computer.
+import { copyFileSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-const DAY = 86_400_000, MB = 1 << 20;
+/** As long as github.yml says. */
 export const DAYS = 7;
-/** Of one check, and of all that are kept on a computer. */
-export const MOST = { one: 300 * MB, all: 2048 * MB };
+/** Of one part of a check. */
+export const MOST = 300 << 20;
 
 /** The folders of steps whose tests see only played data: the page with a stand-in for the Host, and the closed frame. What nobody named here is refused. */
 const PLAYED = /^Browser-test-(browser|panel)(-|$)/;
@@ -26,11 +24,11 @@ function filesIn(folder, below = "") {
 const steps = folder => readdirSync(folder, { withFileTypes: true }).filter(one => one.isDirectory()).map(one => one.name).sort();
 
 /**
- * Copies what failed tests left from `web/test-results` to a folder. `isPublic` refuses what is not certain to be played data. The small files
+ * Copies what failed tests left from `web/test-results` to a folder. It refuses what is not certain to be played data. The small files
  * go first, so that a large trace leaves out no picture. Says how many files it took, how many found no room or could not be read, and which steps it refused.
  */
-export function take(from, to, { isPublic = false, most = MOST.one } = {}) {
-  const all = lstatSync(from, { throwIfNoEntry: false })?.isDirectory() ? steps(from) : [], refused = isPublic ? all.filter(one => !PLAYED.test(one)) : [];
+export function take(from, to, { most = MOST } = {}) {
+  const all = lstatSync(from, { throwIfNoEntry: false })?.isDirectory() ? steps(from) : [], refused = all.filter(one => !PLAYED.test(one));
   // What the tries after a failure leave is overwritten by the next one, so it is of no use.
   const files = all.filter(one => !refused.includes(one) && one !== "again").flatMap(step => filesIn(join(from, step)).filter(file => KINDS.some(kind => kind.test(file.split("/").at(-1)))).map(file => join(step, file)))
     .map(file => ({ file, size: lstatSync(join(from, file)).size })).sort((a, b) => a.size - b.size);
@@ -49,51 +47,6 @@ export function take(from, to, { isPublic = false, most = MOST.one } = {}) {
     taken++;
   }
   return { taken, without: files.length - taken, refused: refused.filter(step => filesIn(join(from, step)).length > 0) };
-}
-
-const NAME = /^(\d{4}-\d\d-\d\d)-[0-9a-f]{7}-\d+(-\d+)?$/, MARK = "kept-by-orchard";
-const sizeOf = folder => filesIn(folder).reduce((sum, file) => sum + lstatSync(join(folder, file)).size, 0);
-
-/** When a folder was kept, by its mark. A mark that nobody can read is older than all others. */
-function timeOf(mark) {
-  try {
-    return Number(readFileSync(mark, "utf8")) || 0;
-  } catch {
-    return 0;
-  }
-}
-/** The folders that `keep` made here, the newest first. Everything else beside them is somebody else's. The place itself can be a link to a larger disk. */
-const ownIn = home => (statSync(home, { throwIfNoEntry: false })?.isDirectory() ? steps(home) : []).filter(name => NAME.test(name) && lstatSync(join(home, name, MARK), { throwIfNoEntry: false })?.isFile())
-  .map(name => ({ folder: join(home, name), at: timeOf(join(home, name, MARK)) })).sort((a, b) => b.at - a.at);
-
-/** Takes away what is older than a week, and the oldest as long as all of it is too large. What nobody can remove keeps nothing else from it. */
-export function clear(home, { now = Date.now(), most = MOST.all } = {}) {
-  let size = 0;
-  // One of a clock that was ahead must not take the room of a new one.
-  for (const { folder, at } of ownIn(home).sort((a, b) => (a.at > now) - (b.at > now))) {
-    try {
-      size += sizeOf(folder);
-      if (!(now - at < DAYS * DAY) || size > most) rmSync(folder, { recursive: true });
-    } catch {
-      // The next check tries it again.
-    }
-  }
-}
-
-/** Keeps what failed tests left in a folder of its own, by day, commit, run and its attempt. Says the name of it, or nothing if there was nothing. */
-export function keep(from, home, { commit, run, now = Date.now(), one = MOST.one, all = MOST.all }) {
-  const name = `${new Date(now).toISOString().slice(0, 10)}-${commit.slice(0, 7)}-${run}`, folder = join(home, name);
-  if (!NAME.test(name)) throw new Error(`${name} is no name for a kept folder.`);
-  try {
-    // First the mark, so that one that was cut goes again too.
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, MARK), String(now));
-    const its = take(from, folder, { most: one });
-    if (its.taken === 0) rmSync(folder, { recursive: true });
-    return { ...its, name };
-  } finally {
-    clear(home, { now, most: all });
-  }
 }
 
 /** One line for whoever reads the check. */

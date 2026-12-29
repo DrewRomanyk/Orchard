@@ -1,4 +1,4 @@
-// Reads the output of check.mjs, for merge.mjs and for github/checks.mjs.
+// Reads the output of check.mjs, for merge.mjs and for the checks at GitHub.
 import { brief } from "./first-wrong.mjs";
 import { AREAS } from "./strict.mjs";
 
@@ -21,12 +21,10 @@ export const coveredBy = ({ state, description }) => state !== "success" ? [] : 
 export const hasRepeated = (status) => status?.state === "success" && /^Passed (the quick check|only what the changes need)(, all of [a-z, ]+)?:/.test(status.description);
 /** Of `main` only the whole says that it is good. A branch whose head is a commit of it can pass there with less. */
 export const PASSED_THE_WHOLE = "Passed the whole";
-/** The status of a whole run of `main` on GitHub's computers. It has a name of its own, so that it never replaces what the owner's computer said of the same commit. */
-export const AT_GITHUB = "Linux at GitHub";
+/** The statuses of the two whole runs of `main`. Neither is called `Linux`, which is what a check says of a pull request, or one could replace what the other said of the same commit. */
+export const AT_GITHUB = "Linux at GitHub", UNDER_LOAD = "Linux under load";
 /** Both that run the whole of `main`. */
-export const WHOLES = ["Linux", AT_GITHUB];
-/** The step of the tests that only a computer of GitHub plays, because they change the computer of whoever runs them. */
-export const ONLY_AT_GITHUB = "Rust: Orchard as a service";
+export const WHOLES = [AT_GITHUB, UNDER_LOAD];
 /** The last result among the statuses of a commit, the newest first. Whoever checks it once more takes none away before that has one too. */
 export const lastLinux = (statuses, context = "Linux") => statuses.find(one => one.context === context && ["success", "failure"].includes(one.state));
 /** How the status of `main` begins if each test that failed passed in all tries. Any other failure is real. */

@@ -293,7 +293,9 @@ test("light leaves their two places to older copies of it, and together they are
   letGo("old-three", "old-four");
 });
 
-test("light keeps to the processors that the lane leaves free, and only while a check runs", { skip: !split() && "Too few processors" }, async () => {
+test("light keeps to the processors that the lane leaves free, and only while a check runs", { skip: cpus().length < 4 && "Too few processors" }, async () => {
+  // A small computer gets no processors of its own for each side, so there somebody says which.
+  const few = { pages: "0", others: "1", lane: "0-1", free: "2,3" }, more = cpus().length < 16 ? { LANE_PROCESSORS: JSON.stringify(few) } : {}, { free } = split() ?? few;
   // From others than the free ones, because whoever runs these tests can be there already.
   const where = async () => {
     const one = start("taskset", ["-c", "0,1", LIGHT, "bash", "-c", "taskset -cp $$"], ROOMY);
@@ -301,9 +303,9 @@ test("light keeps to the processors that the lane leaves free, and only while a 
     return one.said.trim().split(" ").at(-1);
   };
   assert.equal(await where(), "0,1");
-  const one = lane("x", "a", "echo ran > $HOME/ran; until [ -e $HOME/go ]; do sleep 0.05; done");
+  const one = lane("x", "a", "echo ran > $HOME/ran; until [ -e $HOME/go ]; do sleep 0.05; done", more);
   await there("ran");
-  assert.equal(await where(), split().free);
+  assert.equal(await where(), free);
   one.child.kill("SIGKILL");
   await one.ends;
   // Nobody was left to clear away what says that a check runs.

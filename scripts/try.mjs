@@ -11,7 +11,7 @@
 //
 // Start it in the background and go on. It waits for a place, starts the try, waits for its end and then says in a few lines what failed.
 // It ends with 0 if nothing failed, 1 if something did, 2 if it was asked for something wrong and 3 without a result, also if only one of
-// several names fits no test. At most four run at once for everybody, and none begins or goes on where a check needs the computer.
+// several names fits no test. places.mjs says how many run at once for everybody, and none begins or goes on where a check needs the computer.
 // docs/decisions/005-join.md has the reasons.
 //
 //   node scripts/try.mjs --waits    how many tries of this computer had to wait for checks, and how long
@@ -25,6 +25,7 @@ import { parseArgs } from "node:util";
 import { askerOf, patientOf } from "./github/asks.mjs";
 import { logOf, plain } from "./github/logs.mjs";
 import { outside } from "./lane.mjs";
+import { KEPT_FREE, OF_A_CHECK, PLACES, TRIES } from "./places.mjs";
 import { TRUNK } from "./trunk.mjs";
 import { count, failedTests, last, whyFailed } from "./what-ran.mjs";
 
@@ -99,9 +100,10 @@ const namesIn = text => [...text.matchAll(/^ *(?:not )?ok \d+ - (.+?)(?: # (?:SK
 const TRIED = "TRIED ";
 /** On GitHub's computer: plays it and says in its last line how that ended. */
 async function play() {
+  if (!isPlace(process.env.PLACE)) refuse(`There are ${TRIES} places for tries, so none plays in "${process.env.PLACE}".`);
   const what = readWhat(JSON.parse(process.env.WHAT)), env = { ...outside(process.env), ORCHARD_HOST_IS_BUILT: "1" };
   // No test may have the job's token, nor words such as CI, which change what tools do.
-  delete env.WHAT; delete env.COMMIT;
+  delete env.WHAT; delete env.COMMIT; delete env.PLACE;
   const packages = what.kind === "rust" ? JSON.parse(execFileSync("cargo", ["metadata", "--format-version=1", "--locked", "--no-deps"], { encoding: "utf8", env, maxBuffer: 1 << 28 })).packages : [];
   const stages = Object.entries(commandsOf(what, packages)), took = {};
   // What a test says could look like an order to the runner. Until it hears this word, it takes none.
@@ -160,33 +162,32 @@ export function sayEnd(end, commit) {
   return { code: 0, text: `Nothing failed ${at}: ${all} tried${skipped > 0 ? `, ${skipped} skipped` : ""}. ${NO_CHECK}${left}` };
 }
 
-// The first is GitHub's number for everybody, the second how many a check had at once at most on 2026-12-28.
-export const PLACES = 20, OF_A_CHECK = 11, MOST = 4;
 /** After so many minutes GitHub cuts a try, as try.yml says. */
 export const LIMIT = 20;
-const isOf = name => run => run.path === `.github/workflows/${name}.yml` && run.status !== "completed";
+const isOf = (...names) => run => names.some(name => run.path === `.github/workflows/${name}.yml`) && run.status !== "completed";
 /** How many computers a check may still want. Which parts come after its build shows only once they are there. One without a build lists it as skipped. */
 export function wants(all) {
   const jobs = all.filter(one => one.conclusion !== "skipped"), parts = jobs.filter(one => !["Plan", "Build", "Result"].includes(one.name)), build = jobs.find(one => one.name === "Build");
   const isKnown = parts.some(one => /^(rust|host)/.test(one.name)) || !build && parts.length > 0;
   return isKnown ? jobs.filter(one => one.status !== "completed").length : OF_A_CHECK;
 }
-const placeOf = run => /in place ([1-4])$/.exec(run.display_title)?.[1];
+const EACH = Array.from({ length: TRIES }, (_, at) => String(at + 1)), isPlace = one => EACH.includes(one);
+const placeOf = run => /in place (\d+)$/.exec(run.display_title)?.[1];
 const isPlaying = job => job.status === "in_progress";
 /** Whether a job of a check waits for a computer, longer than each one does at first. */
 const isShort = (checks, now) => checks.flat().some(job => job.status === "queued" && now - Date.parse(job.created_at) > 20_000);
-/** Which place a new try may take, or why there is none. `checks` has the jobs of each check that runs, and `ofMain` how many computers a whole run of `main` has. */
+/** Which place a new try may take, or why there is none. Beside it a whole check has to find room, so that one that comes never waits. `checks` has the jobs of each check that runs, and `ofMain` how many computers a whole run of `main` has. */
 export function freePlace(runs, checks, ofMain = 0, now = Date.now()) {
   if (isShort(checks, now)) return { by: "checks", isFull: true, why: "a job of a check waits for a computer" };
-  const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), place = ["1", "2", "3", "4"].find(one => !taken.includes(one));
-  if (tries.length >= MOST || !place) return { by: "tries", why: `all ${MOST} places for tries are taken` };
+  const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), place = EACH.find(one => !taken.includes(one));
+  if (tries.length >= TRIES || !place) return { by: "tries", why: `all ${TRIES} places for tries are taken` };
   const need = checks.reduce((sum, jobs) => sum + wants(jobs), ofMain);
-  return need + tries.length < PLACES ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + tries.length >= PLACES, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""} may want ${need} of GitHub's ${PLACES} computers` };
+  return need + tries.length + KEPT_FREE < PLACES ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + tries.length >= PLACES, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""} may want ${need} of GitHub's ${PLACES} computers${KEPT_FREE > 0 ? `, and ${KEPT_FREE} stay free for the next check` : ""}` };
 }
 /** The youngest try, if it has to make room because a job of a check waits. After one that just went, that job needs a moment to take its place. */
 export function makesRoom(runs, checks, ofMain = 0, now = Date.now()) {
-  // Beside a single one there is room for all tries, so that one waits for something else.
-  if (checks.length + (ofMain > 0 ? 1 : 0) < 2 || !isShort(checks, now)) return undefined;
+  // Where there is room for all tries as well, a job waits for something else.
+  if (checks.length * OF_A_CHECK + ofMain + TRIES <= PLACES || !isShort(checks, now)) return undefined;
   if (runs.some(run => run.path === ".github/workflows/try.yml" && run.conclusion === "cancelled" && now - Date.parse(run.updated_at) < 60_000)) return undefined;
   return runs.filter(isOf("try")).toSorted((a, b) => b.id - a.id)[0]?.id;
 }
@@ -210,17 +211,17 @@ const get = path => hub().answered(its => its.get(path));
 const A = "repos/{owner}/{repo}/actions", RUNS = `${A}/runs?per_page=100&exclude_pull_requests=true`;
 /**
  * Who runs now, asked in one question of `answered`, and with `isWhole` the jobs of the checks too, which costs one more question for each.
- * `isTight` says whether somebody may have stopped a try to make room. A branch that is older than the rule about
- * `main` here does that for a second run of it that only waits, and stops the tries of everybody.
+ * `isTight` says whether somebody may have stopped a try to make room. A branch that is older than 2026-12-30
+ * counts with fewer places, and stops the tries of everybody sooner.
  */
 function look(its, isRunning, isWhole = true) {
   // Whoever wants a place or stops a try asks GitHub. For those that only wait for their end it is enough what one of them heard a moment ago.
   const get = path => its.get(path, { maxAge: isRunning ? EVERY : 0 });
   // The whole of `main` holds its own jobs back, so one that is "queued" lacks no computer. One that is "pending" waits for the run before it.
   const isMain = run => run.event === "push", isHeld = run => run.status === "pending";
-  const { workflow_runs: runs } = get(RUNS), open = runs.filter(isOf("github")), ofChecks = open.filter(run => !(isMain(run) && isHeld(run)));
-  // One check alone leaves room for all tries, so only a second one needs a look at its jobs.
-  const all = !isWhole || isRunning && ofChecks.length < 2 ? [] : ofChecks.map(run => ({ run, jobs: isHeld(run) ? [] : get(`${A}/runs/${run.id}/jobs?per_page=100`).jobs }));
+  const { workflow_runs: runs } = get(RUNS), open = runs.filter(isOf("github", "main", "loaded")), ofChecks = open.filter(run => !(isMain(run) && isHeld(run)));
+  // A few checks leave room for all tries, so only more of them need a look at their jobs. All of `main` never has more than one of them.
+  const all = !isWhole || isRunning && ofChecks.length * OF_A_CHECK + TRIES <= PLACES ? [] : ofChecks.map(run => ({ run, jobs: isHeld(run) ? [] : get(`${A}/runs/${run.id}/jobs?per_page=100`).jobs }));
   return { runs, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: open.length > 1 };
 }
 

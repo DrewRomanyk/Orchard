@@ -1,4 +1,4 @@
-// Compares by name what the two whole runs of a commit of `main` played: one on the owner's computer, one on GitHub's.
+// Compares by name what the two whole runs of a commit of `main` played, the quiet one and the one under load.
 //   node scripts/github/names.mjs <commit>
 //
 // Both leave a line for each test in the log of their job. This puts them into a file for each run, and says what stands in
@@ -8,7 +8,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logOf } from "./logs.mjs";
-import { AT_GITHUB, lastLinux, ONLY_AT_GITHUB, onlyIn, TEST, WHOLES } from "../what-ran.mjs";
+import { lastLinux, onlyIn, TEST, WHOLES } from "../what-ran.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url)), folder = join(root, "target/names"), [commit, ...more] = process.argv.slice(2);
 if (!/^[0-9a-f]{40}$/.test(commit ?? "") || more.length > 0) {
@@ -21,7 +21,7 @@ const statuses = JSON.parse(ask(`commits/${commit}/statuses?per_page=100`));
 const runs = WHOLES.map((context) => {
   const its = lastLinux(statuses, context), id = /\/actions\/runs\/(\d+)$/.exec(its?.target_url ?? "")?.[1];
   if (!id) throw new Error(`"${context}" has no result at this commit.`);
-  const job = JSON.parse(ask(`actions/runs/${id}/jobs?per_page=100`)).jobs.find(({ name }) => ["Check", "Result"].includes(name));
+  const job = JSON.parse(ask(`actions/runs/${id}/jobs?per_page=100`)).jobs.find(({ name }) => /(^| \/ )Result$/.test(name));
   const tests = logOf(gh, job.id).split("\n").flatMap(line => /^\S+ (.*?)\r?$/.exec(line)?.[1].startsWith(TEST) ? [line.trimEnd().slice(line.indexOf(TEST) + TEST.length)] : []);
   if (tests.length === 0) throw new Error(`The log of "${context}" names no test. Runs from before 2026-12-29 name none.`);
   const file = join(folder, `${commit.slice(0, 9)}-${context.replaceAll(" ", "-")}.txt`);
@@ -31,8 +31,7 @@ const runs = WHOLES.map((context) => {
   return { context, tests };
 });
 for (const [one, other] of [runs, runs.toReversed()]) {
-  const all = onlyIn(one.tests, other.tests), isIts = test => one.context === AT_GITHUB && test.split("  ")[1] === ONLY_AT_GITHUB, only = all.filter(test => !isIts(test));
-  if (only.length < all.length) console.log(`\n${all.length - only.length} of "${ONLY_AT_GITHUB}", which no other computer plays, do not count here.`);
+  const only = onlyIn(one.tests, other.tests);
   console.log(`\nOnly in "${one.context}": ${only.length}${only.map(test => `\n  ${test}`).join("")}`);
   if (only.length > 0) process.exitCode = 1;
 }

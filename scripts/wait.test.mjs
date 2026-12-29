@@ -85,12 +85,12 @@ test("nobody waits for good for a check that nobody runs", async () => {
 });
 
 test("a check that is about to begin is waited for, whatever an older one left at the commit", async () => {
-  const draft = linux("pending", "Not checked, because it is a draft.", 0), passed = linux("success", "Passed"), open = { ...runs("in_progress").workflow_runs[0], path: ".github/workflows/check.yml" };
+  const draft = linux("pending", "Not checked, because it is a draft.", 0), passed = linux("success", "Passed"), open = { ...runs("in_progress").workflow_runs[0], path: ".github/workflows/loaded.yml" };
   for (const [name, its, statuses] of [
     ["a draft that gets the label", [runs("completed"), runs("completed"), runs("queued", "completed"), runs("completed")], [[draft], [draft], [draft], [passed]]],
     ["a red one that is asked for again", [runs("queued", "completed"), runs("in_progress", "completed"), runs("completed")], [[linux("failure", "Red")], [linux("failure", "Red")], [passed]]],
     ["one that took the place of another", [runs("pending", "completed"), runs("completed")], [[linux("error", "No result: a newer one")], [passed]]],
-    ["on a computer of the owner", [{ workflow_runs: [open] }, runs("completed")], [[linux("failure", "Red")], [passed]]],
+    ["with all of main still open at this commit", [{ workflow_runs: [open] }, runs("completed")], [[linux("failure", "Red")], [passed]]],
   ]) {
     const { code, said } = await waits({ "/pulls/7": [pull(SHA)], ...at(SHA, its, statuses) }, "pull", "7");
     assert.deepEqual([code, said], [0, "#7 at aaaaaaa: Passed\n"], name);

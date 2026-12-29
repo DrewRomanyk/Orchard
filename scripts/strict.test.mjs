@@ -18,12 +18,12 @@ test("the files that hold the rules make a change strict, by what they decide", 
   for (const [file, is] of [
     ["crates/store/src/schema.sql", "data"], ["crates/store/src/host.sql", "data"], ["crates/store/src/lib.rs", "data"], ["crates/host/src/orchard/go_back.rs", "data"], ["crates/host/src/data.rs", "data"],
     ["crates/host/src/guard.rs", "rights"], ["crates/host/src/server.rs", "rights"], ["crates/host/src/panel.rs", "rights"], ["crates/host/src/tools.rs", "rights"], ["crates/host/src/orchard/who_may.rs", "rights"], ["crates/store/src/action_rules.rs", "rights"], ["crates/core/src/may_create.rs", "rights"],
-    ["web/src/ui/parts.tsx", "rights"], ["web/src/ui/moved.ts", "rights"], ["scripts/strict.mjs", "rights"], ["scripts/strict.test.mjs", "rights"], ["scripts/merge.mjs", "rights"], [".github/workflows/check.yml", "rights"],
+    ["web/src/ui/parts.tsx", "rights"], ["web/src/ui/moved.ts", "rights"], ["scripts/strict.mjs", "rights"], ["scripts/strict.test.mjs", "rights"], ["scripts/merge.mjs", "rights"], [".github/workflows/github.yml", "rights"],
     ["crates/host/src/orchard/runs.rs", "start"], ["crates/host/src/orchard/held_room.rs", "start"], ["crates/runner/src/sandbox/mac.rs", "start"], ["contracts/runner/plan.json", "start"], ["runners/t3-code/t3.mjs", "start"],
     ["crates/core/src/lib.rs", "start"], ["crates/core/src/handoff.rs", "start"], ["crates/core/src/phase.rs", "rights,start"], ["crates/core/src/question.rs", "rights"], ["crates/store/src/commands.rs", "rights"], ["crates/store/src/tasks.rs", "rights"], ["crates/store/src/results.rs", "rights"], ["crates/store/src/projects.rs", "rights,start"],
     ["crates/store/src/sendings.rs", "rights"], ["crates/store/src/lead_accepts.rs", "rights"], ["crates/host/src/orchard/sending.rs", "rights"], ["crates/host/src/orchard/reviews.rs", "rights"], ["crates/host/src/orchard/show.rs", "rights"], ["crates/host/src/schema.rs", "rights"], ["crates/host/src/run_file.rs", "rights"], ["contracts/worker-tools/finish.schema.json", "rights"],
     ["crates/host/src/worker.rs", "start"], ["crates/host/src/orchard/worker.rs", "start"], ["runners/t3-code/plugin.json", "start"], ["scripts/check.mjs", "rights"], ["scripts/quick.mjs", "rights"], ["scripts/what-ran.mjs", "rights"], ...["budget", "chance", "check-repo", "nearest", "rust-files", "rust-tests", "what-to-check"].map(name => [`scripts/${name}.mjs`, "rights"]), ["contracts/reader/read_plan.schema.json", "rights"], ["contracts/request-help/input.schema.json", "rights"], ["contracts/proposal/tasks.schema.json", "rights"], ["contracts/submit-feedback/input.schema.json", "rights"], ["contracts/pack/pack.schema.json", ""],
-    ["crates/host/src/orchard/checks.rs", "start"], ["crates/host/src/orchard/accounts.rs", "start"], ["crates/host/src/orchard/owner.rs", "rights,start"], ["crates/host/src/owner.rs", "rights"], ["scripts/github/checks.mjs", "rights"], ["scripts/github/before-job.sh", "rights"],
+    ["crates/host/src/orchard/checks.rs", "start"], ["crates/host/src/orchard/accounts.rs", "start"], ["crates/host/src/orchard/owner.rs", "rights,start"], ["crates/host/src/owner.rs", "rights"], ["scripts/github/checks.mjs", "rights"], ["scripts/github/ready.sh", "rights"], ["scripts/github/load.mjs", "rights"], ["scripts/places.mjs", "rights"],
     ["crates/runner/src/git/publish.rs", "rights"], ["crates/runner/src/git/command.rs", "rights,start"], ["crates/host/src/orchard/threads.rs", "rights,start"], ["crates/store/src/threads.rs", "rights,start"], ["crates/host/src/orchard/previews.rs", "start"], ["crates/host/src/orchard/previews/linux.rs", "start"], ["crates/host/src/orchard/merges.rs", "rights,start"], ["crates/host/src/orchard/mod.rs", "rights,start"],
     ["crates/store/src/requests.rs", "rights"], ["crates/store/src/proposals.rs", "rights,start"], ["crates/store/src/artifact_actions.rs", "rights"], ["crates/store/src/drafts.rs", "rights"], ["crates/store/src/host.rs", "rights,start"], ["crates/host/src/orchard/upstream.rs", "rights"], ["crates/host/src/orchard/brief.rs", "rights"], ["crates/store/src/read.rs", "rights,start"], ["crates/store/src/artifact_links.rs", "rights,start"], ["crates/store/src/archives.rs", "data,rights"], ["crates/packs/src/kind.rs", "rights"], ["crates/packs/src/runner.rs", "rights,start"],
     ["web/src/ui/shown.ts", "rights"], ["web/playwright.config.ts", "rights"], ["web/playwright.panel.config.ts", "rights"], ["web/vite.config.ts", ""], ["scripts/on-a-mac.mjs", "rights"], ["scripts/lane.mjs", "rights"], ["scripts/repeat.mjs", "rights"], ["kinds/deployment/kind.json", "rights"], ["kinds/deployment/look.mjs", "rights"], ["kinds/pull-request/act.mjs", "rights"], ["kinds/flag-file/main.py", "rights"], ["kinds/new/main.mjs", "rights"], ["kinds/jira-ticket/check.mjs", ""], ["kinds/jira-ticket/stand-in.mjs", ""], ["kinds/jira-ticket/panel.html", ""], ["kinds/jira-ticket/cases/a.json", ""], ["extensions/new/main.mjs", "rights"],
@@ -280,7 +280,7 @@ test("a comment or the name of a module decides nothing, and a picture or a new 
     assert.equal(areasOf(changesOf(its, "HEAD~1", "HEAD")).join(","), ALL);
     execFileSync("chmod", ["+x", join(its, "crates/host/src/guard.rs")]);
     assert.equal(now(), "rights", "a change without lines");
-    const flow = ".github/workflows/check.yml";
+    const flow = ".github/workflows/github.yml";
     write(flow, "on:\n  push:\n    a: b\n");
     git("add", ".");
     git("commit", "--quiet", "-m", "Once more");
@@ -319,7 +319,7 @@ test("a line with a reason behind its no counts as each area that it names, and 
 
 test("the guards of an area run for its files and for whoever asks, and not for a script, whose own tests run anyway", () => {
   const why = (...files) => whyStrict(files.map(file => ({ file, decides: true, testsGone: 0 })));
-  assert.deepEqual(toGuard(why("scripts/merge.mjs", ".github/workflows/check.yml"), []), []);
+  assert.deepEqual(toGuard(why("scripts/merge.mjs", ".github/workflows/github.yml"), []), []);
   assert.deepEqual(toGuard(why("scripts/merge.mjs"), ["rights"]), ["rights"]);
   assert.deepEqual(toGuard(why("scripts/merge.mjs", "crates/host/src/guard.rs", "crates/store/src/schema.sql"), []), ["data", "rights"]);
 });

@@ -1,0 +1,23 @@
+# Plays the whole of `main` after each merge once more beside main.yml, on computers that are busy with something else. A quiet computer
+# hides faults that a busy one shows, and the other way round. scripts/github/load.mjs has the load.
+name: All of main under load
+on:
+  push:
+    branches: [main]
+permissions:
+  # What the jobs of github.yml may ask for at most. Each of them takes less.
+  contents: read
+  statuses: write
+  checks: write
+  actions: read
+concurrency:
+  # Every merge keeps its own run, so that a fault shows at the commit that brought it. Two run at a time, and the others wait in the order of
+  # their commits. The digits stand for even and odd, because GitHub cannot reckon here. RUNS_OF_MAIN in scripts/places.mjs counts with two.
+  group: loaded-${{ (endsWith(github.run_number, '0') || endsWith(github.run_number, '2') || endsWith(github.run_number, '4') || endsWith(github.run_number, '6') || endsWith(github.run_number, '8')) && 'even' || 'odd' }}
+  queue: max
+jobs:
+  whole:
+    name: Whole
+    uses: ./.github/workflows/github.yml
+    with:
+      loaded: true

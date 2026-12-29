@@ -7,11 +7,14 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rea
 import { tmpdir } from "node:os";
 import { join as path, matchesGlob } from "node:path";
 import { test } from "node:test";
+import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share } from "../divide.mjs";
+import { DIVIDED_FOR, OF_A_CHECK, OF_A_MATRIX, PLACES, RUNS_OF_MAIN, UNDIVIDED } from "../places.mjs";
 import { TRUNK } from "../trunk.mjs";
-import { AT_GITHUB, coveredBy, hasRepeated, WHOLES } from "../what-ran.mjs";
-import { forCheck, gaps, PAGE, partsOf, result } from "./parts.mjs";
+import { AT_GITHUB, coveredBy, hasRepeated, UNDER_LOAD, WHOLES } from "../what-ran.mjs";
+import { LOAD, makeLoad } from "./load.mjs";
+import { forCheck, gaps, PAGE, partsOf, result, SECONDS } from "./parts.mjs";
 
 const SHA = "a".repeat(40), OLD = "b".repeat(40);
 const NAMES = ["Web: build the page", "Repository", "Format", "Rust: build the tests", "Rust: the nearest tests and the guards", "Browser: test:browser, the guards", "Browser: test:host",
@@ -193,17 +196,22 @@ test("a page that only others need is no reason for a build", () => {
   assert.deepEqual([build, behind, alone], [[], [], ["pages", "small"]], "the longest first, because all of trunk does not begin at once");
 });
 
-test("the divided parts of two checks fit into the 20 jobs that GitHub gives at once, and the tests with a real Host are divided only for their repeats", () => {
-  const count = (...names) => partsOf({ steps: names.map(name => ({ name, kind: kindOf(name), seconds: kindOf(name) === "rust" ? 99_999 : secondsOfStep(name) })) });
-  const { behind, alone } = count(RUST, AGAIN, "Browser: test:host", "Browser: test:host, 10 times", "Browser: test:browser", PAGES, "Browser: test:browser, 10 times");
-  assert.deepEqual([behind.length, alone.length], [7, 3]);
-  assert.deepEqual(count("Browser: test:host").behind, ["host"]);
-  // Without so much of Rust more computers take the pages.
-  const pages = (...names) => count("Browser: test:panel", PAGES, ...names).alone.length;
-  assert.deepEqual([pages(), pages("Browser: test:host"), pages(RUST), pages(RUST, "Browser: test:host", "Browser: test:host, 10 times")], [5, 5, 5, 3]);
-  assert.deepEqual(count("Browser: test:panel").alone, ["pages"], "nothing in it can be divided");
-  const steps = [{ name: PAGES, kind: "pages", seconds: 99_999 }];
-  assert.deepEqual([false, true].map(othersWait => partsOf({ steps, othersWait }).alone.length), [5, 3], "a check that waits goes before the other two");
+test("the parts of a check and of all of trunk stay within what places.mjs gives them, and the tests with a real Host are divided only for their repeats", () => {
+  const count = (more, ...names) => partsOf({ ...more, steps: names.map(name => ({ name, kind: kindOf(name), seconds: kindOf(name) === "rust" ? 99_999 : secondsOfStep(name) })) });
+  const ALL = [RUST, AGAIN, "Browser: test:host", "Browser: test:host, 10 times", "Browser: test:browser", PAGES, "Browser: test:browser, 10 times"];
+  for (const [more, most] of [[{}, DIVIDED_FOR.check], [{ isMain: true }, DIVIDED_FOR.main]]) {
+    const { behind, alone } = count(more, ...ALL);
+    assert.deepEqual([behind.filter(one => one.startsWith("rust")).length, behind.length + alone.length], [most.rust, most.all]);
+    // Without so much of Rust more computers take the pages.
+    const pages = (...names) => count(more, "Browser: test:panel", PAGES, "Browser: test:browser", ...names).alone.length;
+    assert.deepEqual([pages(), pages(RUST), pages(RUST, "Browser: test:host", "Browser: test:host, 10 times")], [most.pages, Math.min(most.pages, most.all - most.rust), most.all - most.rust - 2]);
+    const steps = [{ name: PAGES, kind: "pages", seconds: 99_999 }];
+    assert.deepEqual([false, true].map(othersWait => partsOf({ ...more, steps, othersWait }).alone.length), [most.pages, most.whileOthersWait], "a check that waits goes before the others");
+  }
+  assert.deepEqual(count({}, "Browser: test:host").behind, ["host"]);
+  assert.deepEqual(count({}, "Browser: test:panel").alone, ["pages"], "nothing in it can be divided");
+  // Whoever adds a kind of parts has to count it there, or a check takes more places than anybody knows.
+  assert.deepEqual([...Object.keys(SECONDS), "build", ...UNDIVIDED].sort(), PARTS.toSorted());
 });
 
 test("every test belongs to exactly one share, in whatever order they come", () => {
@@ -232,7 +240,7 @@ test("a test that this computer could not try takes away the word of its area, a
   assert.deepEqual(covers(after(told => stepOf(told, "small", "Repository").said += "\nskipped 'NOT TRIED: there is no /usr/bin/tmux'")), []);
   // It guards nothing by that table.
   assert.deepEqual(covers(after(untried("long_answers a_long_brief"))), strict.guarded);
-  // Nothing is missing here that the own computers would run: Safari's engine, and programs that only a Mac has tests in.
+  // Nothing is missing here that another Linux would run: Safari's engine, and programs that only a Mac has tests in.
   const same = ["Browser: test:panel. Not tried: Safari's engine", `${RUST}. Not tried: locks has no test that runs on this computer by itself.`, `${RUST}. Not tried: process hidden::mac::* is no test that runs on this computer by itself.`];
   assert.deepEqual(covers(after(told => told[1].leftOut.push(...same))), strict.guarded);
   // A slip in how that is written down would look like a test that was tried.
@@ -263,9 +271,8 @@ const anchored = Object.fromEntries([...flow.matchAll(/^ {6}- &(\w+)\n((?: {8}.*
 const stepsOf = job => jobs[job].slice(jobs[job].indexOf("    steps:\n")).split(/^ {6}- /m).slice(1).map(one => anchored[/^\*(\w+)/.exec(one)?.[1]] ?? one);
 const ifOf = job => /^ {4}if: (.+)$/m.exec(jobs[job])?.[1];
 
-test("one place switches all of it off while the repository is private", () => {
-  assert.equal(flow.match(/repository\.private/g).length, 1);
-  assert.equal(ifOf("plan"), "${{ !github.event.repository.private }}");
+test("every job waits for the plan, and one behind a job that was cut runs only if it asks for that", () => {
+  assert.equal(ifOf("plan"), undefined);
   for (const name of Object.keys(jobs).filter(one => one !== "plan")) {
     assert.match(jobs[name], /^ {4}needs: (plan|\[plan, .+\])$/m, name);
     // GitHub skips a job behind one that was skipped, unless its condition asks for more. `outputs` of a skipped job are empty.
@@ -279,27 +286,65 @@ test("the result waits for every job in which something runs", () => {
   assert.deepEqual(/^ {4}needs: \[(.+)\]$/m.exec(jobs.result)[1].split(", ").sort(), parts.sort());
 });
 
-test("exactly one of the two workflows checks a pull request, and a push gets both once the repository is public", () => {
-  const own = readFileSync(new URL("../../.github/workflows/check.yml", import.meta.url), "utf8");
-  const holds = (text, github) => new Function("github", "needs", "always", `return ${text.replace(/^\$\{\{ (.+) \}\}$/, "$1")}`)(github, { plan: { outputs: planned(github) } }, () => true);
-  const kindOfEvent = /^ {2}KIND: \$\{\{ (.+) \}\}$/m.exec(flow)[1].replaceAll("github.event.pull_request.labels.*.name", "[]").replaceAll(/(?<=[a-z_])\.(?=[a-z])/g, "?.").replace("contains(", "((all, one) => all.includes(one))(");
-  /** What `plan` says to the others. Nothing, if GitHub skips it. */
-  const planned = github => holdsPlan(github) ? { kind: new Function("github", `return ${kindOfEvent}`)(github) } : {};
-  const holdsPlan = github => new Function("github", `return ${ifOf("plan").replace(/^\$\{\{ (.+) \}\}$/, "$1")}`)(github);
-  for (const isPrivate of [true, false]) {
-    for (const event_name of ["push", "pull_request"]) {
-      const github = { event_name, event: { repository: { private: isPrivate }, ...(event_name === "pull_request" && { action: "opened", pull_request: { draft: false } }) } };
-      const here = new RegExp(`^ {2}${event_name}:$`, "m").test(flow) && holds(ifOf("result"), github), there = Boolean(holds(/^ {4}if: (.+)$/m.exec(own)[1], github));
-      assert.deepEqual([here, there], isPrivate ? [false, true] : [true, event_name === "push"], `${event_name}, private: ${isPrivate}`);
-    }
+/** What an expression of a workflow says, with GitHub's words given. A name that is not there says nothing. */
+const saysOf = (expression, { labels = [], ...given }) => new Function(...Object.keys(given), "labels", "contains", "endsWith", `return ${expression.replaceAll("github.event.pull_request.labels.*.name", "labels").replaceAll(/(?<=[a-z_])\.(?=[a-z])/g, "?.")}`)(
+  ...Object.values(given), labels, (all, one) => all.includes(one), (text, end) => String(text).endsWith(end));
+const [GROUP, CUTS, KIND, CONTEXT, LOADED] = [/^ {2}group: github-\$\{\{ (.+) \}\}$/m, /^ {2}cancel-in-progress: \$\{\{ (.+) \}\}$/m, /^ {2}KIND: \$\{\{ (.+) \}\}$/m, /^ {2}CONTEXT: \$\{\{ (.+) \}\}$/m, /^ {2}LOADED: \$\{\{ (.+) \}\}$/m].map(one => one.exec(flow)[1]);
+
+test("each push of a pull request and the label get one check, and nothing else gets or stops one", () => {
+  const NAME = /^ {4}name: \$\{\{ (.+) \}\}$/m.exec(jobs.plan)[1];
+  for (const [action, { draft = false, labels = [], label }, is, says] of [
+    ["opened", {}, "check", "Plan"], ["synchronize", {}, "check", "Plan"], ["labeled", { label: "check", labels: ["check"] }, "check", "Plan"],
+    ["opened", { draft: true }, "draft", "Not checked, because it is a draft"], ["synchronize", { draft: true, labels: ["other"] }, "draft", "Not checked, because it is a draft"],
+    ["labeled", { draft: true, label: "check", labels: ["check"] }, "check", "Plan"], ["synchronize", { draft: true, labels: ["check"] }, "check", "Plan"],
+    ["labeled", { label: "other", labels: ["other", "check"] }, "nothing", "Nothing new to check"], ["labeled", { draft: true, label: "other", labels: ["other"] }, "nothing", "Nothing new to check"],
+  ]) {
+    const github = { event_name: "pull_request", run_id: "own", event: { action, number: 7, ...(label && { label: { name: label } }), pull_request: { draft } } }, why = `${action} ${labels} ${draft}`;
+    assert.deepEqual([KIND, NAME, GROUP, CUTS].map(one => saysOf(one, { github, labels })), [is, says, is === "nothing" ? "own" : 7, true], why);
   }
-  // Groups count for the whole repository, and check.yml takes its own before GitHub skips its job.
-  assert.match(flow, /^ {2}group: github-\$\{\{ /m);
-  // Of trunk one goes on to its end, and only the newest waits. A pull request has a group of its own.
-  const [, group] = /^ {2}group: github-\$\{\{ (.+) \}\}$/m.exec(flow), [, cancels] = /^ {2}cancel-in-progress: \$\{\{ (.+) \}\}$/m.exec(flow);
-  const of = (text, github) => new Function("github", `return ${text}`)(github);
-  for (const [github, name, isCut] of [[{ event_name: "push", ref_name: TRUNK, event: {} }, TRUNK, false], [{ event_name: "pull_request", ref_name: "7/merge", run_id: 1, event: { action: "synchronize", number: 7 } }, 7, true]]) assert.deepEqual([of(group, github), of(cancels, github)], [name, isCut]);
-  assert.doesNotMatch(own, /^ {2}group: github-/m);
+});
+
+test("a job that has nothing to check says so, and fails if it cannot tell", () => {
+  const [, block] = /\n {8}run: \|\n((?: {10}.*\n)+)/.exec(stepsOf("plan").find(step => step.startsWith("name: Say what happens\n")));
+  const folder = mkdtempSync(path(tmpdir(), "says-")), at = name => path(folder, name);
+  try {
+    writeFileSync(at("step.sh"), block);
+    for (const [kind, there, isFork, code, said] of [
+      ["check", "", false, 0, /state=pending\n-f\ndescription=The check runs/], ["draft", "", false, 0, /state=pending\n-f\ndescription=Not checked, because it is a draft/],
+      ["nothing", "0", false, 0, /state=pending\n-f\ndescription=Not checked\./], ["nothing", "1", false, 0, /^$/], ["nothing", undefined, false, 1, /^$/], ["check", "", true, 0, /^$/],
+    ]) {
+      writeFileSync(at("said"), "");
+      writeFileSync(at("gh"), `#!/bin/sh\ncase "$2" in */status) ${there === undefined ? "exit 1" : `echo ${there}`} ;; *) printf '%s\\n' "$@" > "${at("said")}" ;; esac\n`, { mode: 0o755 });
+      // As GitHub starts it.
+      const { status } = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", at("step.sh")], { env: { PATH: `${folder}:/usr/bin:/bin`, KIND: kind, IS_FORK: String(isFork), CONTEXT: "Linux", SHA: "a", GITHUB_REPOSITORY: "a/b", GITHUB_OUTPUT: at("output") } });
+      assert.equal(status, code, `${kind} ${there}`);
+      assert.match(readFileSync(at("said"), "utf8"), said);
+    }
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+});
+
+test("each commit of trunk is played by two runs of their own, one of them under load, and no later one takes their place", () => {
+  const callers = ["main", "loaded"].map(name => readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8").replaceAll(/^ *#.*\n/gm, ""));
+  const groups = [], contexts = [];
+  for (const text of callers) {
+    assert.match(text, new RegExp(`^on:\n {2}push:\n {4}branches: \\[${TRUNK}\\]\npermissions:\n {2}contents: read\n {2}statuses: write\n {2}checks: write\n {2}actions: read\nconcurrency:\n {2}group: .+\n {2}queue: max\njobs:\n {2}whole:\n {4}name: Whole\n {4}uses: \\./\\.github/workflows/github\\.yml\n {4}with:\n {6}loaded: (true|false)\n$`, "m"));
+    // Two at a time, whatever number a run has.
+    const [, name, lane] = /^ {2}group: (.+)-\$\{\{ (.+) \}\}$/m.exec(text), its = Array.from({ length: 30 }, (_, at) => `${name}-${saysOf(lane, { github: { run_number: at + 1 } })}`);
+    assert(its.every((one, at) => one === its[at % 2]) && its[0] !== its[1], String(its));
+    groups.push(its[0], its[1]);
+    const github = { event_name: "push", ref_name: TRUNK, run_id: `${name} 1`, event: {} }, inputs = { loaded: /loaded: true$/m.test(text) };
+    contexts.push(saysOf(CONTEXT, { github, inputs }));
+    assert.equal(saysOf(LOADED, { github, inputs }), inputs.loaded ? "yes" : "no");
+    // The inner run has the group of nobody, because one that waits for its own caller would never begin.
+    assert.deepEqual([saysOf(GROUP, { github }), saysOf(CUTS, { github }), saysOf(KIND, { github })], [github.run_id, false, "check"]);
+  }
+  assert.equal(new Set(groups).size, RUNS_OF_MAIN, "places.mjs counts with so many at a time");
+  assert.deepEqual([contexts, new Set(["Linux", ...contexts]).size], [WHOLES, 3]);
+  // A pull request is never under load, whatever somebody says.
+  const github = { event_name: "pull_request" };
+  assert.deepEqual([{}, { loaded: true }].map(inputs => [CONTEXT, LOADED].map(one => saysOf(one, { github, inputs }))), [["Linux", "no"], ["Linux", "no"]]);
 });
 
 test("a job in which tests run can write nothing and has no token beside them", () => {
@@ -321,7 +366,7 @@ test("a stranger reaches none of the owner's computers, no secret and no command
   assert.equal(flow.match(/runs-on:/g).length, Object.keys(jobs).length);
   assert.equal(flow.match(/timeout-minutes:/g).length, Object.keys(jobs).length);
   assert.doesNotMatch(flow, /pull_request_target|workflow_run|issue_comment|workflow_dispatch|secrets|self-hosted|orchard-/);
-  assert.deepEqual([...flow.slice(0, flow.indexOf("\njobs:")).matchAll(/^ {2}(\w+):$/gm)].map(([, name]) => name).filter(name => name !== "run"), ["pull_request", "push"]);
+  assert.deepEqual([...flow.slice(0, flow.indexOf("\njobs:")).matchAll(/^ {2}(\w+):$/gm)].map(([, name]) => name).filter(name => name !== "run"), ["pull_request", "workflow_call"]);
   for (const [, on] of flow.matchAll(/^ {4}branches: \[(.+)\]$/gm)) assert.equal(on, TRUNK);
   // Every `run`, in one line or in a block.
   const commands = [...flow.matchAll(/^( *)(?:- )?run: (?:\|\n((?:\1 {2,}.*\n|\n)+)|(.+)\n)/gm)].map(([, , block, line]) => block ?? line);
@@ -389,16 +434,15 @@ test("the last job writes one status to the commit it checked, and it is what th
   assert.deepEqual([failed.status, failed.asked.includes("state=failure")], [1, true]);
 });
 
-test("all of trunk gets a status of its own name, so that it never replaces what the owner's computer said", () => {
-  const its = { ...plan, since: SHA, guarded: [] }, told = good(its).map(one => ({ ...one, since: SHA, what: "the whole", failures: [], unnamed: [] }));
-  const passed = asJob("join", { event: PUSH, told, its });
-  assert.deepEqual([passed.status, passed.asked.filter(one => /^(state|context)=/.test(one)), passed.output], [0, [`context=${AT_GITHUB}`, "state=success"], "said=yes\nchance=no\n"], passed.said);
-  // For names.mjs. The check of a pull request compares nothing.
-  assert.match(passed.said, /^Test: \w+ {2}Web/m);
+test("all of trunk gets a status of its own name for each of its two runs, and none of them is that of a pull request", () => {
+  const its = { ...plan, since: SHA, guarded: [], isMain: true }, told = good(its).map(one => ({ ...one, since: SHA, what: "the whole", failures: [], unnamed: [] }));
+  for (const [LOADED, context] of [["no", AT_GITHUB], ["yes", UNDER_LOAD]]) {
+    const passed = asJob("join", { event: PUSH, told, its, env: { LOADED } });
+    assert.deepEqual([passed.status, passed.asked.filter(one => /^(state|context)=/.test(one)), passed.output], [0, [`context=${context}`, "state=success"], "said=yes\nchance=no\n"], passed.said);
+    // For names.mjs. The check of a pull request compares nothing.
+    assert.match(passed.said, /^Test: \w+ {2}Web/m);
+  }
   assert.doesNotMatch(asJob("join", { event: pullOf(OWN), told: good() }).said, /^Test: /m);
-  assert.deepEqual([WHOLES, new Set(WHOLES).size], [["Linux", AT_GITHUB], 2]);
-  const [, name] = /^ {2}CONTEXT: \$\{\{ (.+) \}\}$/m.exec(flow);
-  assert.deepEqual(["push", "pull_request"].map(event_name => new Function("github", `return ${name}`)({ event_name })), [AT_GITHUB, "Linux"]);
   assert.equal(flow.match(/context=/g).length, flow.match(/-f context="\$CONTEXT" /g).length);
 
   const one = failed("test_1");
@@ -423,8 +467,10 @@ test("all of trunk waits only while a check of a pull request finds no computer,
   const { said } = asJob("wait", { event: PUSH, programs: { gh: `case "$*" in *workflows*) echo 1; echo 2 ;; *runs/2/*) kill $PPID; echo 9 ;; esac` } });
   assert.doesNotMatch(said, /begins/);
   assert.match(flow, /^ {8}if: github\.event_name == 'push'\n(?: {8}.*\n| {10}.*\n)*? {8}run: exec mise exec -- node scripts\/github\/parts\.mjs wait$/m);
-  const at = event_name => ["behind", "alone"].map(job => new Function("github", `return ${/^ {6}max-parallel: \$\{\{ (.+) \}\}$/m.exec(jobs[job])[1]}`)({ event_name })).reduce((all, one) => all + one);
-  assert.deepEqual([at("push"), at("pull_request")], [8, 40]);
+  // All runs of trunk together, with both matrices of each, leave room for a whole check.
+  assert(OF_A_MATRIX >= 1 && RUNS_OF_MAIN * 2 * OF_A_MATRIX + OF_A_CHECK <= PLACES, `${OF_A_MATRIX}`);
+  for (const job of ["behind", "alone"]) assert.match(jobs[job], /^ {6}max-parallel: \$\{\{ fromJSON\(needs\.plan\.outputs\.most\) \}\}$/m);
+  assert.match(jobs.plan, /^ {6}most: \$\{\{ steps\.plan\.outputs\.most \}\}$/m);
 });
 
 test("a fork gets no status and no green mark, and is told why", () => {
@@ -492,6 +538,39 @@ process.exit(${code});`);
   for (const line of ["if: always()", "continue-on-error: true", "path: ${{ runner.temp }}/failed", "if-no-files-found: ignore", "retention-days: 7"]) assert(step.includes(`${line}\n`), line);
 });
 
+test("under load a part plays beside programs that only count, which are gone when it ends, and neither the build nor a quiet part does", async () => {
+  const folder = realpathSync(mkdtempSync(path(tmpdir(), "parts-load-")));
+  try {
+    cpSync(new URL("../", import.meta.url), path(folder, "scripts"), { recursive: true });
+    // Whatever runs below the script that started this one, by what /proc and ps know of it.
+    writeFileSync(path(folder, "scripts/check.mjs"), `import { execFileSync } from "node:child_process"; import { writeFileSync } from "node:fs";
+const all = execFileSync("ps", ["-A", "-o", "pid=,ppid=,args="], { encoding: "utf8" }).split("\\n").map(line => /^ *(\\d+) +(\\d+) +(.*)$/.exec(line)).filter(one => one?.[2] === String(process.ppid) && / load \\d+$/.test(one[3]));
+writeFileSync("seen.json", JSON.stringify({ load: all.map(one => Number(one[1])), pages: process.env.ORCHARD_PAGES_AT_ONCE, threads: process.env.RUST_TEST_THREADS, loaded: process.env.LOADED }));
+process.exit(Number(process.env.ENDS));`);
+    const play = (LOADED, part, ENDS = "0") => {
+      const its = asJob("run", { event: PUSH, here: pathToFileURL(path(folder, "scripts/github/")), args: [part], env: { LOADED, ENDS, RUST_TEST_THREADS: "2" } });
+      return { ...its, ...JSON.parse(readFileSync(path(folder, "seen.json"), "utf8")) };
+    };
+    const isAlive = pid => { try { return process.kill(pid, 0); } catch { return false; } };
+    for (const ends of [0, 1]) {
+      const its = play("yes", "pages:1/5", String(ends));
+      assert.deepEqual([its.status, its.load.length, its.pages, its.threads], [ends, LOAD.busy, String(LOAD.pages), String(LOAD.threads)], its.said);
+      assert.match(its.said, new RegExp(`^Under load: ${LOAD.busy} programs`, "m"));
+      assert.deepEqual(its.load.filter(isAlive), [], "nothing of it stays");
+    }
+    for (const [loaded, part] of [["no", "pages:1/5"], ["", "rust:1/5"], ["yes", "build"]]) assert.deepEqual(play(loaded, part).load, [], part);
+    assert.deepEqual([play("no", "rust:1/5").pages, play("no", "rust:1/5").threads], [undefined, "2"]);
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+  // One whose script was killed ends by itself.
+  const script = spawnSync(process.execPath, ["-e", `import(${JSON.stringify(new URL("load.mjs", import.meta.url).href)}).then(({ makeLoad }) => { makeLoad(2); process.kill(process.pid, "SIGKILL"); })`]);
+  assert.equal(script.signal, "SIGKILL");
+  const left = () => spawnSync("ps", ["-A", "-o", "args="], { encoding: "utf8" }).stdout.split("\n").filter(one => one.endsWith(` load ${script.pid}`));
+  for (const end = Date.now() + 30_000; left().length > 0; await pause(100)) assert(Date.now() < end, String(left()));
+  await makeLoad(0)();
+});
+
 test("no part runs what was built from another commit", () => {
   const folder = realpathSync(mkdtempSync(path(tmpdir(), "parts-copy-")));
   try {
@@ -548,15 +627,16 @@ test("a check takes more computers for the pages only if GitHub says that no oth
   try {
     cpSync(new URL("..", import.meta.url), path(copy, "scripts"), { recursive: true });
     writeFileSync(path(copy, "scripts/check.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync(process.argv.at(-1), ${JSON.stringify(JSON.stringify(large))});`);
-    const parts = (env) => {
-      const its = asJob("plan", { event: pullOf(OWN), here, env, programs: { git: `echo ${OLD}` } });
+    const { check, main } = DIVIDED_FOR, parts = (env, event = pullOf(OWN)) => {
+      const isMain = event === PUSH, its = asJob("plan", { event, here, env, programs: { git: `echo ${OLD}` } });
       assert.equal(its.status, 0, its.said);
       // The last job counts them again, from what the plan put down.
-      const told = good({ ...large, othersWait: env.OTHERS_WAIT !== "no" }), joined = asJob("join", { event: pullOf(OWN), its: JSON.parse(its.kept), told });
+      assert.equal(/^most=(.+)$/m.exec(its.output)[1], String(isMain ? OF_A_MATRIX : PLACES));
+      const told = good({ ...large, isMain, othersWait: !isMain && env.OTHERS_WAIT !== "no" }), joined = asJob("join", { event: pullOf(OWN), its: JSON.parse(its.kept), told });
       assert.match(joined.asked.join("\n"), /state=success/, joined.said);
       return JSON.parse(/^alone=(.+)$/m.exec(its.output)[1]).filter(one => one.startsWith("pages")).length;
     };
-    assert.deepEqual([parts({ OTHERS_WAIT: "no" }), parts({ OTHERS_WAIT: "yes" }), parts({ OTHERS_WAIT: "" }), parts({})], [5, 3, 3, 3]);
+    assert.deepEqual([parts({ OTHERS_WAIT: "no" }), parts({ OTHERS_WAIT: "yes" }), parts({ OTHERS_WAIT: "" }), parts({}), parts({}, PUSH)], [check.pages, check.whileOthersWait, check.whileOthersWait, check.whileOthersWait, main.pages]);
   } finally {
     rmSync(copy, { recursive: true });
   }
@@ -576,7 +656,7 @@ test("every part compares with the trunk that the plan saw", () => {
     const its = spawnSync("bash", ["-e", "-o", "pipefail", "-c", `git() { echo "$*"; }\n${line}`], { env: { ...process.env, GITHUB_JOB: job, AT: at }, encoding: "utf8" });
     assert.deepEqual([its.status === 0 ? 0 : 1, its.stdout], [status, asked], `${job} with ${at}: ${its.stderr}`);
   }
-  assert.match(readFileSync(new URL("parts.mjs", import.meta.url), "utf8"), /Object\.entries\(\{ \.\.\.partsOf\(said\), trunk \}\)/);
+  assert.match(readFileSync(new URL("parts.mjs", import.meta.url), "utf8"), /Object\.entries\(\{ \.\.\.partsOf\(said\), trunk, /);
   for (const name of Object.keys(jobs)) assert.equal(stepsOf(name).filter(step => step === anchored.fetch).length, 1 - (name === "plan"), name);
 });
 

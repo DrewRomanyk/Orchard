@@ -171,7 +171,7 @@ const repeated = ({ file, tests, times }) => ({ name: `${[file, ...tests.map(one
  * within a side. The page is built once before both, because a Host reads its files while it starts. The page tests against
  * a real Host belong to neither: the side that is free first takes them, so that none stands idle while the other has work.
  */
-const { ORCHARD_PAGES_ON: pagesOn, ORCHARD_OTHERS_ON: othersOn, ORCHARD_IN_LANE: isInLane, ORCHARD_AT_GITHUB: _, ...outside } = process.env;
+const { ORCHARD_PAGES_ON: pagesOn, ORCHARD_OTHERS_ON: othersOn, ORCHARD_IN_LANE: isInLane, ORCHARD_AT_GITHUB: _, ORCHARD_PAGES_AT_ONCE: pagesAtOnce, ...outside } = process.env;
 const isSplit = Boolean(flags.browser && pagesOn && othersOn);
 const countOf = (range) => range.split("-").reduce((from, to) => to - from + 1);
 const isOfPages = one => one.isPlaywright && !one.name.startsWith("Browser: test:host") || one.name === "Web";
@@ -529,7 +529,7 @@ const seconds = (from) => ((performance.now() - from) / 1000).toFixed(1).padStar
 const started = performance.now();
 const running = new Set();
 
-/** The first line that says so counts, so that somebody can begin to repair it. github/checks.mjs reads it. */
+/** The first line that says so counts, so that somebody can begin to repair it. Whoever reads the log of a run looks for it. */
 let isTold = false;
 function tellFailure(name, test) {
   if (!isTold) console.log(`So far: ${name} failed${test ? `, first with ${test}` : ""}. The rest still runs.`);
@@ -538,8 +538,8 @@ function tellFailure(name, test) {
 /** What rust-tests.mjs and Playwright say of a test as soon as it has failed. */
 const FAILED_NOW = /^(?:Failed just now: | +(?:✘|x) +\d+ )(.+?)(?: \([\d.]+m?s\))?$/m;
 
-/** How many page tests play at once, on either side of a divided lane. Elsewhere Playwright takes half of the processors by itself. */
-const workers = isSplit ? Math.ceil(countOf(pagesOn) * 2 / 3) : undefined, playAtOnce = workers ?? Math.max(1, Math.floor(availableParallelism() / 2));
+/** How many page tests play at once, on either side of a divided lane or as github/load.mjs says. Elsewhere Playwright takes half of the processors by itself. */
+const workers = isSplit ? Math.ceil(countOf(pagesOn) * 2 / 3) : Number(pagesAtOnce) || undefined, playAtOnce = workers ?? Math.max(1, Math.floor(availableParallelism() / 2));
 
 /** Of a quick check: when Cargo had built the tests, and what found no time, with the step it belongs to. */
 let built;

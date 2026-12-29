@@ -1,39 +1,42 @@
-# Checks pull requests on GitHub's own computers, in parts that run at once, and the whole of `main` beside the owner's computer, which
-# check.yml starts. docs/decisions/005-join.md says why, and what a stranger can reach here. scripts/github/parts.mjs has all that decides something.
+# Checks pull requests on GitHub's own computers, in parts that run at once, and plays the whole of `main` twice, once for main.yml and once
+# under load for loaded.yml. docs/decisions/005-join.md says why, and what a stranger can reach here. scripts/github/parts.mjs has all that decides something.
 name: GitHub's computers
 on:
   pull_request:
     branches: [main]
     types: [opened, reopened, synchronize, labeled]
-  push:
-    branches: [main]
+  # For a push of `main`, whose event and commit are the same in here.
+  workflow_call:
+    inputs:
+      loaded:
+        description: Whether programs that only count make each computer busy while it tests
+        type: boolean
+        default: false
 # Only the jobs `plan`, `result` and `chance` may write, and only a status or, the last one, what failed by chance on `main`. GitHub takes that from a fork, whatever stands here.
 permissions:
   contents: read
 concurrency:
-  # Of `main` one runs at a time and goes on to its end. The newest that waits takes the place of an older one.
-  group: github-${{ github.event_name == 'push' && github.ref_name || github.event.action == 'labeled' && github.event.label.name != 'check' && github.run_id || github.event.number }}
+  # How many of `main` run at once is up to the two workflows that call this one. A group of the same name would wait for itself.
+  group: github-${{ github.event_name == 'push' && github.run_id || github.event.action == 'labeled' && github.event.label.name != 'check' && github.run_id || github.event.number }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 defaults:
   run:
     shell: bash
 env:
   SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-  # A name of its own for `main`, or it would replace what the owner's computer says of the same commit.
-  CONTEXT: ${{ github.event_name == 'push' && 'Linux at GitHub' || 'Linux' }}
+  # A name of its own for each run of `main`, or one would replace what the other says of the same commit.
+  CONTEXT: ${{ github.event_name != 'push' && 'Linux' || inputs.loaded && 'Linux under load' || 'Linux at GitHub' }}
+  LOADED: ${{ github.event_name == 'push' && inputs.loaded && 'yes' || 'no' }}
   KIND: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}
   IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
   # Nobody builds here a second time or reads a backtrace, and check.mjs starts nothing below 10 GB. Without both, what Cargo
   # builds takes 2 GB and not 6 or more (2026-12-28). No assertion and no limit of time depends on them.
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
-  # With the default of a small computer more tests would wait for each other than run.
+  # With the default of a small computer more tests would wait for each other than run. scripts/github/load.mjs has another number.
   RUST_TEST_THREADS: "2"
 jobs:
   plan:
-    # THE SWITCH. While the repository is private, check.yml checks pull requests on the owner's computers, and nothing here runs.
-    # Every other job waits for this one, and GitHub skips those with it.
-    if: ${{ !github.event.repository.private }}
     name: ${{ github.event.action == 'labeled' && github.event.label.name != 'check' && 'Nothing new to check' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'Not checked, because it is a draft' || 'Plan' }}
     runs-on: ubuntu-24.04
     # With the time in which all of `main` lets pull requests go first.
@@ -49,6 +52,7 @@ jobs:
       behind: ${{ steps.plan.outputs.behind }}
       alone: ${{ steps.plan.outputs.alone }}
       trunk: ${{ steps.plan.outputs.trunk }}
+      most: ${{ steps.plan.outputs.most }}
     steps:
       - name: Say what happens
         id: say
@@ -157,8 +161,8 @@ jobs:
     # In a run of `main` what failed is tried again, which may take 20 minutes, see chance.mjs.
     timeout-minutes: ${{ github.event_name == 'push' && 45 || 25 }}
     strategy:
-      # With those of the other matrix, `main` takes at most 8 of the 20 places, so that a check of a pull request always finds 10 beside it.
-      max-parallel: ${{ github.event_name == 'push' && 4 || 20 }}
+      # Of `main` only so many at once that a check of a pull request always finds room beside it, see scripts/places.mjs.
+      max-parallel: ${{ fromJSON(needs.plan.outputs.most) }}
       # One that failed hides no other.
       fail-fast: false
       matrix:
@@ -201,8 +205,8 @@ jobs:
     # In a run of `main` what failed is tried again, which may take 20 minutes, see chance.mjs.
     timeout-minutes: ${{ github.event_name == 'push' && 45 || 25 }}
     strategy:
-      # With those of the other matrix, `main` takes at most 8 of the 20 places, so that a check of a pull request always finds 10 beside it.
-      max-parallel: ${{ github.event_name == 'push' && 4 || 20 }}
+      # Of `main` only so many at once that a check of a pull request always finds room beside it, see scripts/places.mjs.
+      max-parallel: ${{ fromJSON(needs.plan.outputs.most) }}
       fail-fast: false
       matrix:
         part: ${{ fromJSON(needs.plan.outputs.alone) }}

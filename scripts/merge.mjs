@@ -32,7 +32,7 @@ import { fileURLToPath } from "node:url";
 import { CHANCE, overdue, putDown, readIssues } from "./chance-issues.mjs";
 import { AREAS, changesOf, saidStrict, strictLines, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
-import { coveredBy, failedByThemselves, failedSoFar, failedTests, HIDDEN, last, lastLinux, ofFailed, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, WHOLES, whyFailed } from "./what-ran.mjs";
+import { coveredBy, failedByThemselves, failedSoFar, failedTests, HIDDEN, last, lastLinux, ofFailed, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, UNDER_LOAD, WHOLES, whyFailed } from "./what-ran.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard");
 /** So long others may still merge while main is red. */
@@ -102,8 +102,8 @@ function trunkSoFar() {
 const endsRed = status => status.state === "success" || status.description.startsWith(ONLY_BY_CHANCE);
 
 /**
- * Since when `main` is really red, with the commit that began it, the longest first. Two run the whole of it: a computer of the owner and those
- * of GitHub. Each finds faults that the other does not, so only its own later pass ends what it said. A run that was cut ends nothing.
+ * Since when `main` is really red, with the commit that began it, the longest first. Two runs play the whole of it, one of them
+ * under load. Each finds faults that the other does not, so only its own later pass ends what it said. A run that was cut ends nothing.
  */
 function redTrunk({ commits, wholesOf } = trunkSoFar()) {
   let isKnown = false;
@@ -122,7 +122,7 @@ function redTrunk({ commits, wholesOf } = trunkSoFar()) {
   if (!isKnown) console.log(`Nobody knows whether ${TRUNK} is red: none of its last 50 commits has a result.`);
   return reds.filter(Boolean).toSorted((one, other) => other.minutes - one.minutes);
 }
-const sayRed = reds => reds.map(red => `${TRUNK} is red for ${red.minutes} minutes, since ${short(red.at)}${red.context === "Linux" ? "" : ", on GitHub's computers"}: ${red.says}`).join("\n");
+const sayRed = reds => reds.map(red => `${TRUNK} is red for ${red.minutes} minutes, since ${short(red.at)}${red.context === UNDER_LOAD ? ", under load" : ""}: ${red.says}`).join("\n");
 
 const FIRST = /^(strict )?review at ([0-9a-f]{40}) by ([^:]+): *(.+?)[ .]*$/i;
 /** All that was said at a pull request by those who may write to the repository, the oldest first. Nobody else can say yes. */
@@ -292,6 +292,16 @@ function merge(number, flag, how) {
   console.log(`#${number} is merged at ${short(head)}. GitHub now checks the whole of ${TRUNK}.`);
 }
 
+/** The tests that failed by chance and that nobody repaired in time, for whoever looks how `main` stands. */
+function lateNow() {
+  try {
+    const late = overdue(readIssues(gh));
+    return late.length > 0 ? [sayLate(late)] : [];
+  } catch {
+    return ["Nobody could read which tests failed by chance and wait for their repair."];
+  }
+}
+
 /** How `main` stands. */
 function sayTrunk() {
   const { commits, all, wholesOf } = trunkSoFar();
@@ -308,6 +318,7 @@ function sayTrunk() {
   });
   console.log(reds.length > 0 ? sayRed(reds) : `${TRUNK} is not red.`);
   console.log(good ? `The newest commit of ${TRUNK} that passed everything, also the Mac's part: ${good}` : `None of the last 50 commits of ${TRUNK} has passed everything, with the Mac's part.`);
+  for (const line of lateNow()) console.log(line);
 }
 
 function status(number) {
@@ -415,6 +426,7 @@ async function mac(given) {
   refuse(`${says}\n${HELPS}`);
 }
 
+const sayLate = late => `Failed by chance, and nobody repaired it in time:\n${late.map(one => `  ${one}`).join("\n")}`;
 /** What failed by chance on a commit, as GitHub's check of `main` left it there. */
 function chance(given) {
   const commit = given === TRUNK ? headOf(TRUNK) : given;
@@ -425,7 +437,7 @@ function chance(given) {
   for (const { key, url } of putDown(gh, issues, failures)) console.log(`${key}: ${url}`);
   if (failures.length === 0) console.log(`No test failed by chance at ${short(commit)}.`);
   const late = overdue(issues);
-  if (late.length > 0) console.log(`Nobody repaired in time:\n${late.map(one => `  ${one}`).join("\n")}`);
+  if (late.length > 0) console.log(sayLate(late));
 }
 
 const [what, ...given] = process.argv.slice(2), command = new Map(Object.entries({ status, merge, mac, chance })).get(what);
