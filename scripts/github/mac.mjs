@@ -7,11 +7,12 @@
 // A part that is missing, was cut or ran another commit is no pass, see `gaps`, and a red one names its tests, see macs-part.mjs.
 // docs/decisions/005-join.md has the reasons.
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join as path } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MACS, macsVerdict } from "../macs-part.mjs";
+import { hasRoom, MACS, macsVerdict } from "../macs-part.mjs";
+import { failedByThemselves, whyFailed } from "../what-ran.mjs";
 import { cut, forCheck, gaps, joined, quietly } from "./parts.mjs";
 
 const OTHERS = "others";
@@ -22,22 +23,24 @@ export const partsOf = (share, { steps }) => share === OTHERS ? [...new Set(step
 /** What stands behind each result, so that nobody takes it for one of the owner's Mac. */
 export const WHERE = ", on GitHub's Macs";
 
+/** Of a step that was cut nobody knows how it would have ended. But a test that failed before that did fail. */
+const withoutCut = one => !one.isStopped ? one : { ...one, steps: one.steps.map(step => step.is === "FAIL" && failedByThemselves(step.said).length === 0 ? { ...step, is: "not run" } : step) };
 /** How all of it ended, in the words of the owner's Mac. `told` has what each part put down. */
 export function result({ plan, told, commit, seconds }) {
-  if (!plan) return { state: "error", says: `No result: nobody planned it. If only some jobs were started again, start all of them${WHERE}`, bad: [], untried: [], log: "" };
+  if (!plan) return { state: "error", says: `No result: no Mac said anything${WHERE}`, bad: [], untried: [], log: "" };
   // The build stands once in it, and each Mac needs its own.
   const wanted = [...new Set(SHARES.flatMap(share => partsOf(share, plan)))], [wrong] = gaps({ plan, told, commit, wanted });
-  const its = told.filter(one => one.commit === commit), red = its.filter(one => one.steps.some(step => step.is === "FAIL")), log = joined({ plan, told: its, seconds, what: MACS });
-  // What failed in a part that nobody cut is a failure, also beside one that is missing.
-  const ended = macsVerdict(log, { code: red.length > 0 ? 1 : 0, cut: red.some(one => !one.isStopped) ? undefined : wrong, where: WHERE });
+  const its = told.filter(one => one.commit === commit).map(withoutCut), isRed = its.some(one => one.steps.some(step => step.is === "FAIL")), log = joined({ plan, told: its, seconds, what: MACS });
+  // What failed is a failure, also beside a part that is missing.
+  const ended = macsVerdict(log, { code: isRed ? 1 : 0, cut: isRed ? undefined : wrong, isFull: its.some(one => one.isFull), where: WHERE });
   // Such a test ends well and only says so. Its name also stands in the log, among what was left out.
   const untried = [...new Set(its.flatMap(one => one.steps).flatMap(one => one.share?.untried ?? []))];
   if (ended.state === "success" && untried.length > 0) ended.says += `. Not tried there: ${untried.length} of them`;
   return { ...ended, untried, log };
 }
 
-const { COMMIT: commit, RUNNER_TEMP: temporary = "", GITHUB_REPOSITORY: repository } = process.env, TOLD = path(temporary, "told"), PLAN = path(TOLD, "plan.json");
-const read = file => JSON.parse(readFileSync(file, "utf8"));
+const { COMMIT: commit, RUNNER_TEMP: temporary = "", GITHUB_REPOSITORY: repository } = process.env, TOLD = path(temporary, "told");
+const read = file => JSON.parse(readFileSync(file, "utf8")), named = (...words) => `${words.join("-").replaceAll(/\W/g, "-")}.json`;
 
 /** Runs check.mjs of the commit, in whose copy this stands. No test gets the job's token, nor words such as CI. */
 const check = (...args) => quietly(() => new Promise((done, failed) => {
@@ -48,22 +51,28 @@ const check = (...args) => quietly(() => new Promise((done, failed) => {
 async function play(share) {
   if (!SHARES.includes(share)) throw new Error(`The shares are ${SHARES.join(", ")}.`);
   mkdirSync(TOLD, { recursive: true });
-  const began = Date.now(), plan = share === OTHERS ? PLAN : path(temporary, "plan.json");
+  // Each tells the plan, because without one nobody could say what the others found.
+  const began = Date.now(), plan = path(TOLD, named("plan", share));
   if (await check("--plan", plan) !== 0) return process.exitCode = 1;
   writeFileSync(plan, JSON.stringify({ ...read(plan), began }));
   for (const part of partsOf(share, read(plan))) {
-    // The build of the first one speaks for all. If another one fails, its tests are missing.
-    const tell = path(part === "build" && share !== SHARES[0] ? temporary : TOLD, `${part.replaceAll(/\W/g, "-")}.json`);
-    if (await check("--verbose", "--part", part, "--tell", tell) !== 0) process.exitCode = 1;
-    if (part === "build" && process.exitCode) return;
+    // Right to its place, because GitHub ends this too if the time is over.
+    const isBuild = part === "build", tell = path(TOLD, named(part, ...(isBuild ? [share] : []))), isGood = await check("--verbose", "--part", part, "--tell", tell) === 0;
+    // The build of the first one speaks for all, but one that failed speaks for itself.
+    if (isBuild && isGood && share !== SHARES[0]) rmSync(tell);
+    if (isGood) continue;
+    process.exitCode = 1;
+    if (existsSync(tell) && !hasRoom(TOLD)) writeFileSync(tell, JSON.stringify({ ...read(tell), isFull: true }));
+    if (isBuild) return;
   }
 }
 
 async function say() {
-  const names = existsSync(TOLD) ? readdirSync(TOLD).filter(one => one.endsWith(".json") && one !== "plan.json") : [], plan = existsSync(PLAN) ? read(PLAN) : undefined;
-  const { state, says, untried, log } = result({ plan, told: names.map(name => read(path(TOLD, name))), commit, seconds: plan ? (Date.now() - plan.began) / 1000 : 0 });
+  const files = (existsSync(TOLD) ? readdirSync(TOLD) : []).map(name => ({ isPlan: name.startsWith("plan-"), has: read(path(TOLD, name)) }));
+  const plans = files.filter(one => one.isPlan).map(one => one.has), told = files.filter(one => !one.isPlan).map(one => one.has), began = Math.min(...plans.map(one => one.began));
+  const { state, says, bad, untried, log } = result({ plan: plans[0], told, commit, seconds: plans.length > 0 ? (Date.now() - began) / 1000 : 0 });
   const text = [says, ...(untried.length > 0 ? ["Not tried there. If the change touches what one of these is about, play it on an owner's Mac:", ...untried.map(one => `  ${one}`)] : []), `Commit ${commit}`].join("\n");
-  await quietly(() => console.log(`${cut(log, 200_000)}\n${text}`));
+  await quietly(() => console.log([cut(log, 200_000), ...bad.map(one => `== ${one.name}\n${whyFailed(one.said).text}\n`), text].join("\n")));
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `~~~~~~~~\n${text}\n~~~~~~~~\n`);
   execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", "context=Mac", "-f", `state=${state}`, "-f", `description=${says}`,
     "-f", `target_url=${process.env.GITHUB_SERVER_URL}/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}`], { stdio: "inherit", timeout: 60_000 });

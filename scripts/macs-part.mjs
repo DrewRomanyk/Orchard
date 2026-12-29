@@ -1,10 +1,13 @@
 // What the output of a Mac's part says about its commit, for merge.mjs on the owner's Mac and for github/mac.mjs on GitHub's.
+import { statfsSync } from "node:fs";
 import { homedir } from "node:os";
 import { failedByThemselves, failedSoFar, failedTests, last, ofFailed, read } from "./what-ran.mjs";
 
 export const MACS = "the Mac's part";
 /** What breaks a step without a word about the commit. Some tests play a full disk and say the same, so there has to be no room now either. */
 const NO_ROOM = /No space left on device|\bENOSPC\b|database or disk is full/, NO_NETWORK = /Could not resolve host|failed to download|Timeout was reached|error sending request|\b(ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ERR_PNPM_\w*FETCH\w*)\b/;
+/** Whether the disk has as much room as a step needs at least. */
+export const hasRoom = folder => (disk => disk.bavail * disk.bsize)(statfsSync(folder)) >= 2 ** 30;
 /** Cargo and pnpm warn of each try that fails, and go on. */
 const withoutWarnings = said => said.replaceAll(/^ *(warning: |\[?WARN\b).*$/gm, "");
 /**

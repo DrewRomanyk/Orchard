@@ -44,7 +44,7 @@ test("without any part, or with one that was cut, came twice, ran something else
     }
   }
   assert.equal(says(good(), { ...plan, commit: OLD })[0], "error");
-  assert.match(says(good(), null)[1], /^No result: nobody planned it\. If only some jobs were started again, start all of them, on GitHub's Macs$/);
+  assert.deepEqual(says([], null), ["error", "No result: no Mac said anything, on GitHub's Macs"]);
   const lost = good();
   stepOf(lost, "rust:2/3").share.ran.pop();
   assert.match(says(lost)[1], /^No result: no part ran 1 of 10 tests of "Rust: the Mac's part", such as /);
@@ -75,9 +75,31 @@ test("a red one names its test, also beside a part that is missing or was cut", 
   assert.deepEqual(says(cut), ["error", "No result: rust:2/3 was stopped, on GitHub's Macs"]);
   Object.assign(its.steps[0], FAILED);
   assert.equal(says(cut)[0], "failure");
+  // Beside it something of the network broke, and neither says anything of the commit.
+  const both = good(), lost = both.find(one => one.part === "rust:2/3");
+  lost.isStopped = true;
+  Object.assign(lost.steps[0], { is: "FAIL", said: "it was cut" });
+  Object.assign(stepOf(both, "lint"), { is: "FAIL", said: "error: failed to download `a`" });
+  assert.deepEqual(says(both), ["error", "No result: something did not arrive over the network, on GitHub's Macs"]);
+  // A step without tests that failed in a part of its own did fail.
+  Object.assign(stepOf(both, "lint"), { is: "FAIL", said: "error: it is wrong" });
+  assert.deepEqual(says(both), ["failure", "Failed: Rust: lint, on GitHub's Macs"]);
   // Whatever another commit had says nothing of this one.
   its.commit = OLD;
   assert.equal(says(cut)[0], "error");
+});
+
+test("a build that failed on any Mac is told, and one without room on the disk is no result", () => {
+  for (const at of [0, 1, 2]) {
+    const share = SHARES[at], told = good().filter(one => one.part !== share), build = { ...told.find(one => one.part === "build") };
+    build.steps = [{ ...build.steps[0], is: "FAIL", said: "error: it does not compile" }];
+    const its = at === 0 ? told.map(one => one.part === "build" ? build : one) : [...told, build];
+    assert.deepEqual(says(its), ["failure", "Failed: Rust: build the Mac's part, on GitHub's Macs"], share);
+    build.steps[0].said = "error: No space left on device (os error 28)";
+    assert.equal(says(its)[0], "failure", "some tests play a full disk");
+    build.isFull = true;
+    assert.deepEqual(says(its), ["error", "No result: the disk was full, on GitHub's Macs"], share);
+  }
 });
 
 test("the Macs of a change play all kinds of steps that there are, and each builds what it tests", () => {
@@ -121,7 +143,7 @@ function runs(args, { told = [], its = plan, check = "", gh = "", env = {} } = {
   const root = mkdtempSync(join(tmpdir(), "mac-")), at = name => join(root, name), read = name => existsSync(at(name)) ? readFileSync(at(name), "utf8") : "";
   try {
     for (const name of ["told", "bin", "scripts"]) mkdirSync(at(name));
-    if (its) writeFileSync(at("told/plan.json"), JSON.stringify(its));
+    if (its) writeFileSync(at("told/plan-others.json"), JSON.stringify(its));
     for (const one of told) writeFileSync(at(`told/${one.part.replaceAll(/\W/g, "-")}.json`), JSON.stringify(one));
     writeFileSync(at("bin/gh"), `#!/bin/sh\nfor one; do echo "$one"; done >> "${at("asked")}"\n${gh}\n`, { mode: 0o755 });
     writeFileSync(at("scripts/check.mjs"), `const fs = process.getBuiltinModule("node:fs"), args = process.argv.slice(2), value = flag => args[args.indexOf(flag) + 1];
@@ -131,7 +153,7 @@ else fs.writeFileSync(value("--tell"), JSON.stringify({ part: value("--part") })
 ${check}\n`);
     const { status, stdout, stderr } = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: root, encoding: "utf8", timeout: 60_000,
       env: { PATH: [at("bin"), process.env.PATH].join(delimiter), HOME: root, COMMIT: SHA, RUNNER_TEMP: root, GITHUB_REPOSITORY: "a/b", GITHUB_SERVER_URL: "https://github.test", GITHUB_RUN_ID: "100", GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GH_TOKEN: "secret", CI: "true", ...env } });
-    return { status, stdout, stderr, asked: read("asked").split("\n").slice(0, -1), output: read("output"), summary: read("summary"), told: readdirSync(at("told")).sort(), plan: read("told/plan.json") && JSON.parse(read("told/plan.json")),
+    return { status, stdout, stderr, asked: read("asked").split("\n").slice(0, -1), small: read("told/small.json") && JSON.parse(read("told/small.json")), output: read("output"), summary: read("summary"), told: readdirSync(at("told")).sort(), plan: read("told/plan-others.json") && JSON.parse(read("told/plan-others.json")),
       played: read("played").split("\n").filter(Boolean).map(line => JSON.parse(line)) };
   } finally {
     rmSync(root, { recursive: true });
@@ -148,7 +170,11 @@ test("the last job writes one status to exactly this commit, with its own addres
     const ended = runs(["say"], { told });
     assert.deepEqual([ended.status, ended.output, ended.asked[6]], [1, "said=yes\n", `state=${state}`]);
   }
-  assert.equal(runs(["say"], { told: good(), its: null }).asked[6], "state=error");
+  assert.equal(runs(["say"], { told: [], its: null }).asked[6], "state=error");
+  // What failed stands at the end of the log, however much the others said.
+  Object.assign(stepOf(red, "rust:3/3"), { said: `${"x".repeat(300_000)}\n${stepOf(red, "rust:3/3").said}` });
+  stepOf(red, "rust:1/3").said = stepOf(red, "rust:1/3").said.replace("\n\nfailures", "\nleft is not right\n\nfailures");
+  assert.match(runs(["say"], { told: red }).stdout.slice(-2_000), /left is not right/);
   // If GitHub did not take it, the next step of the workflow says so.
   const lost = runs(["say"], { told: good(), gh: "exit 1" });
   assert.deepEqual([lost.status, lost.output], [1, ""]);
@@ -156,11 +182,11 @@ test("the last job writes one status to exactly this commit, with its own addres
   for (const COMMIT of ["", "main", `${SHA}/x`]) assert.deepEqual([runs(["say"], { told: good(), env: { COMMIT } })].map(one => [one.status, one.asked]), [[1, []]]);
 });
 
-test("a Mac plays its share of the commit without the job's token, and tells one build and one plan", () => {
+test("a Mac plays its share of the commit without the job's token, and tells the plan and one build that is good", () => {
   const partsPlayed = one => one.played.slice(1).map(({ args }) => args[args.indexOf("--part") + 1]);
   const [first, second, , others] = SHARES.map(one => runs(["play", one], { its: null, env: { SHARE: one } }));
   assert.deepEqual([first, second, others].map(one => [one.status, partsPlayed(one), one.told]), [
-    [0, ["build", "rust:1/3"], ["build.json", "rust-1-3.json"]], [0, ["build", "rust:2/3"], ["rust-2-3.json"]], [0, ["small", "lint", "pages"], ["lint.json", "pages.json", "plan.json", "small.json"]]]);
+    [0, ["build", "rust:1/3"], ["build-rust-1-3.json", "plan-rust-1-3.json", "rust-1-3.json"]], [0, ["build", "rust:2/3"], ["plan-rust-2-3.json", "rust-2-3.json"]], [0, ["small", "lint", "pages"], ["lint.json", "pages.json", "plan-others.json", "small.json"]]]);
   assert(others.plan.began > plan.began);
   for (const { args, env } of [...first.played, ...others.played]) {
     assert(args.includes("--mac"));
@@ -168,6 +194,11 @@ test("a Mac plays its share of the commit without the job's token, and tells one
   }
   // What did not build is not tested, and a red share hides no other.
   const unbuilt = runs(["play", SHARES[0]], { its: null, check: 'if (value("--part") === "build") process.exitCode = 1;' }), red = runs(["play", "others"], { its: null, check: 'if (value("--part") === "small") process.exitCode = 1;' });
+  assert.deepEqual(runs(["play", SHARES[1]], { its: null, check: 'if (value("--part") === "build") process.exitCode = 1;' }).told, ["build-rust-2-3.json", "plan-rust-2-3.json"]);
+  // Where it ends the disk can be full, and only that Mac knows it.
+  const full = { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent('import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module"; fs.statfsSync = () => ({ bavail: 0, bsize: 1 }); syncBuiltinESMExports();')}` };
+  const fails = 'if (value("--part") === "small") process.exitCode = 1;', isFull = env => runs(["play", "others"], { its: null, check: fails, env }).small.isFull;
+  assert.deepEqual([isFull(full), isFull({})], [true, undefined]);
   assert.deepEqual([unbuilt, red].map(one => [one.status, partsPlayed(one)]), [[1, ["build"]], [1, ["small", "lint", "pages"]]]);
   assert.deepEqual([runs(["play", "rust:1/4"])].map(one => [one.status, one.played]), [[1, []]]);
 });

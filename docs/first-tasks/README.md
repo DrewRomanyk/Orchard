@@ -245,7 +245,7 @@ It works from any computer, returns at once and names the run. Several changes c
 | The status `Mac` names GitHub's Macs and says | Then |
 |---|---|
 | `Passed the Mac's part: …` | It counts for the merge as one from the owner's Mac. With "Not tried there" the end of the log names tests that only an owner's Mac proves. If the change touches what they are about, play the part there too, without `--at-github`. |
-| `Failed: …` | The commit stays red. The log of the run's job `Result` has all that each step said. To look at it by hand, run the test on a Mac of your own. |
+| `Failed: …` | The commit stays red. The end of the log of the run's job `Result` shows what failed, and the log of the part's own job all that it said. To look at it by hand, run the test on a Mac of your own. |
 | `No result: …` | Start it again with the same command. Do not start only the failed jobs again at GitHub, because that gives no result. |
 
 - `node scripts/wait.mjs run <number>` waits for its end without asking GitHub much. It says only whether the run ended well. The status at the commit says more.
