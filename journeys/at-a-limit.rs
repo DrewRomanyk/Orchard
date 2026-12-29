@@ -772,6 +772,8 @@ async fn a_claude_plan_as_the_backup_waits_for_a_tap() -> Result<()> {
         known: KnownAs::default(),
         at: 0,
         waits: false,
+        paused: false,
+        away: false,
     };
     let refused = desk.go_on_as(&wrong, BOTH).await?;
     assert_eq!(refused, Err(Refusal::Outdated));
