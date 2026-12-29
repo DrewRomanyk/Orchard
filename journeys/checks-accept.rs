@@ -654,6 +654,38 @@ async fn once_the_owner_stepped_in_the_next_result_is_theirs() -> Result<()> {
     Ok(())
 }
 
+/// Opening an earlier step again undoes the ones after it, also one whose result nobody decided yet.
+#[tokio::test]
+async fn once_the_owner_opened_an_earlier_step_again_the_later_one_is_theirs_too() -> Result<()> {
+    let trial = Trial::open().await?;
+    let (task, built) = trial.built(DESIGN, true).await?;
+    trial.check(CheckState::Pass).await?;
+    assert!(trial.look(&trial.one().await?, &nothing()).await?);
+    let (name, handed) = trial.starts().await?;
+    assert_eq!(name, "Verify");
+    trial.hands_in(&handed, &task, &[], None).await?;
+    let verify = &handed.worker.phase;
+    let (save, _) = (trial.store().latest_save("home", verify).await?).unwrap();
+    let undoes = Undoes {
+        publication: 1,
+        saves: &[(verify.clone(), save)],
+        ..Undoes::default()
+    };
+    let opened = (trial.store()).reopen(tap(), &built, undoes, "This is wrong");
+    done(opened.await?);
+
+    let why = "You opened this step or one before it again, or asked for changes.";
+    for (at, base) in [(BUILD, "base"), (VERIFY, "another")] {
+        let handed = done(trial.0.start_on(&task, at, base).await?);
+        trial.store().lease(&handed.worker, order().policy).await?;
+        let next = trial.hands_in(&handed, "another", &[], None).await?;
+        trial.check(CheckState::Pass).await?;
+        trial.owner_has(&next, &nothing(), why).await?;
+        trial.decide(&next, ACCEPT).await?;
+    }
+    Ok(())
+}
+
 /// Another task ran another command under the name of this check on the same commit. Nothing runs this one
 /// again by itself, so the owner hears of it.
 #[tokio::test]
