@@ -10,7 +10,7 @@ export interface Keep {
   drop(key: string | undefined): void;
   /** Whether the next page can read it. */
   works(): boolean;
-  /** Calls this once another tab kept a key and this one can read it. That can be after the other tab said that a session began. */
+  /** Calls this when another tab kept a key and this one can read it. That can be after the other tab said that a session began. */
   follow(comes: () => void): void;
 }
 

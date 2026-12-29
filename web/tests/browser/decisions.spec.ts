@@ -1504,9 +1504,11 @@ for (const how of ["the news comes before the key", "the news comes while the ta
       }, { times: 1 });
       await page.reload();
       await asked;
+      await page.evaluate(() => { new BroadcastChannel("orchard").onmessage = ({ data }) => { document.documentElement.dataset.heard = data; }; });
     }
     await other.goto(`${orchard.url}#code=${orchard.mock.code}`);
     await expect(other.locator("#main")).toBeVisible();
+    if (how !== "the news comes before the key") await expect(page.locator("html")).toHaveAttribute("data-heard", "began");
     answers();
     await expect(page.locator("#main")).toBeVisible();
     await other.close();
