@@ -885,17 +885,23 @@ test("a page that still asks who is signed in hears of a sign-in in another tab,
   assert.equal(wire.calls.at(-1)!.headers["x-orchard-page-key"], "token");
 });
 
-test("a page that still asks with the key of a session that ended goes on with the one that began meanwhile", async () => {
-  const { wire, host, key, news, holds, kind } = beside("old");
-  const answer = holds();
-  void host.open();
-  await settle();
-  await key();
-  await news();
-  await answer({ signedIn: true, owner: "Drew" });
-  assert.equal(kind(), "signed_in");
-  assert.equal(wire.calls.at(-1)!.headers["x-orchard-page-key"], "token");
-});
+for (const late of ["before the answer", "after it"] as const) {
+  test(`a page that still asks with the key of a session that ended goes on with the one that began meanwhile, its key ${late}`, async () => {
+    const { wire, host, key, news, holds, renewed, kind } = beside("old");
+    const answer = holds();
+    void host.open();
+    await settle();
+    await news();
+    if (late === "before the answer") await key();
+    await answer({ signedIn: true, owner: "Drew" });
+    if (late === "after it") {
+      assert.equal(kind(), "signed_out", "that answer was from before the news");
+      await key();
+    }
+    assert.deepEqual([kind(), renewed()], late === "after it" ? ["signed_out", 1] : ["signed_in", 0]);
+    assert.equal(wire.calls.at(-1)!.headers["x-orchard-page-key"], "token");
+  });
+}
 
 test("a page that waits for a Host that is away does not begin to ask a second time beside that", async () => {
   let goesOn = () => {};
@@ -934,24 +940,35 @@ for (const late of ["before the answer", "after it"] as const) {
   });
 }
 
-test("an old session that ends late does not end the new one, nor throw its key away", async () => {
-  const { wire, host, key, news, renewed, kind } = beside("token");
-  await host.open();
-  await settle();
-  host.setDraft("note", "half a sen");
-  wire.key = "another";
-  wire.streams[0]!.drop();
-  await settle();
-  await settle();
-  assert.equal(kind(), "signed_out");
-  await key();
-  await news("ended");
-  assert.equal(wire.keep.read(), "another");
-  await news();
-  assert.equal(renewed(), 1);
-});
+for (const how of ["once the news is there", "while it asks with its old key", "as its line comes back"] as const) {
+  test(`a page that finds the new session ${how} keeps its key when it hears late that the old one ended`, async () => {
+    const { wire, host, key, news, holds, renewed, kind } = beside("token");
+    await host.open();
+    await settle();
+    host.setDraft("note", "half a sen");
+    wire.key = "another";
+    if (how === "while it asks with its old key") {
+      const answer = holds();
+      wire.streams[0]!.drop();
+      await settle();
+      await key();
+      await answer({ signedIn: false });
+    } else {
+      if (how === "as its line comes back") wire.keep.write("another");
+      wire.streams[0]!.drop();
+      await settle();
+      await settle();
+      if (how === "once the news is there") await key();
+    }
+    assert.equal(kind(), how === "once the news is there" ? "signed_out" : "signed_in");
+    await news("ended");
+    assert.deepEqual([kind(), host.draft("note"), wire.keep.read()], ["signed_out", undefined, "another"]);
+    await news();
+    assert.equal(renewed(), 1);
+  });
+}
 
-for (const how of ["it ended again", "this page was in it"] as const) {
+for (const how of ["it ended again", "this page went into it", "this page was in it already"] as const) {
   test(`the news of a session counts for no later key if ${how}`, async () => {
     const { wire, host, key, news, renewed, kind } = beside(how === "it ended again" ? undefined : "token");
     await host.open();
@@ -961,7 +978,7 @@ for (const how of ["it ended again", "this page was in it"] as const) {
       await news("ended");
     } else {
       host.setDraft("note", "so that the page is not loaded again");
-      elsewhere(wire);
+      if (how === "this page went into it") elsewhere(wire);
       await news();
       await settle();
       assert.equal(kind(), "signed_in");
@@ -1004,6 +1021,7 @@ test("a code that is on its way is not cut off by a sign-in in another tab, and 
   await used({ signedIn: true, owner: "Drew" });
   assert.equal(other.wire.calls.filter(({ method, path }) => method === "GET" && path === "/api/session").length, 2);
   assert.equal(other.kind(), "signed_in");
+  assert.equal(other.wire.posts().length, 1, "a code works once, and the Host counts every other time as a wrong one");
 });
 
 test("the session that a link began is the one of this page, also if another tab signed in meanwhile", async () => {

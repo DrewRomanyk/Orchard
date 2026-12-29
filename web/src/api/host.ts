@@ -301,7 +301,10 @@ export class Host {
         if (session?.signedIn) {
           // First, because a page that loads again takes its key and every request with it.
           const own = code === undefined ? undefined : await this.#spend(code);
-          if (this.#asksAgain && !own) continue;
+          if (this.#asksAgain && !own) {
+            code = undefined; // It works once.
+            continue;
+          }
           this.#asks = false;
           this.#enter(own ?? session);
           return { kind: "done", value: session };
@@ -869,7 +872,10 @@ export class Host {
     if (!answer.ok && answer.status !== 401) throw new Error("No session answer");
     const session: Session = answer.ok ? ((await answer.json()) as Session) : { signedIn: false };
     if (life !== this.#life) return false;
-    if (session.signedIn && key === this.#key) return true;
+    if (session.signedIn && key === this.#key) {
+      this.#awaits = false;
+      return true;
+    }
     if (session.signedIn) this.#enter(session, key);
     else this.#end("itself");
     return false;
@@ -887,7 +893,8 @@ export class Host {
   }
 
   #end(ended?: "itself" | "elsewhere"): void {
-    this.#keep.drop(this.#key);
+    // The tab that signed out dropped it. By the time this one hears that, the key of the next session can be there.
+    if (ended !== "elsewhere") this.#keep.drop(this.#key);
     this.#clear();
     this.#old = true;
     this.#set({ phase: { kind: "signed_out", ...(ended && { ended }) }, online: true });
