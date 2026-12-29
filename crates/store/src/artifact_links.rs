@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
-    Disposition, Pace, RoutePolicy, RunFor, Trigger,
+    Budget, Disposition, Pace, RoutePolicy, RunFor, Trigger,
     artifact::{ARRIVED, How, IN_A_ROW, LEFT, ends_at, has_ended},
     handoff::{Asker, Blocked},
     phase::Status,
@@ -19,6 +19,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
     left_out::WENT_ON,
+    optional::SWITCHED_OFF,
     pauses::{For, pace},
     projects::{dispatch, stored_policy},
     read::limits,
@@ -623,6 +624,29 @@ impl Store {
         Ok(all)
     }
 
+    /// The phases that go on as soon as the owner allows this account without a limit, because only its
+    /// budget holds them. The page names them before that tap.
+    pub async fn continues_when_allowed(
+        &self,
+        space: &str,
+        account: &str,
+    ) -> Result<Vec<ToContinue>> {
+        let mut tx = self.0.begin().await?;
+        let Some(policy) = stored_policy(&mut tx, space, account).await? else {
+            return Ok(vec![]);
+        };
+        let goes_on = |budget| {
+            let then = RoutePolicy { budget, ..policy }.evaluate(Trigger::Awaited, Pace::Runs);
+            then == Disposition::EligibleForDispatch
+        };
+        if goes_on(policy.budget) || !goes_on(Budget::NoLimit) {
+            return Ok(vec![]);
+        }
+        let mut all = awaited(&mut tx, space, None).await?;
+        all.retain(|one| one.account == account);
+        Ok(all)
+    }
+
     /// Continue a phase, because its agent waited for news and that came. The account of the last
     /// run goes on, and its setting decides whether it may start by itself. See decision 003.
     pub async fn continue_awaited(
@@ -996,20 +1020,22 @@ async fn came_since(
 
 /// The owner put this work aside and takes it up again, which starts nothing. So no agent of the task goes on by
 /// itself for what it waited for, whether that came or not. The news stays for whoever comes next, also what
-/// nobody got while the phase was left out.
+/// nobody got while the phase was left out. With `only` it is about that phase of the task.
 pub(crate) async fn ends_waits(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
+    only: Option<&str>,
     why: &str,
 ) -> Result<()> {
     let waited: Vec<String> = sqlx::query_scalar(
         "SELECT w.for_events FROM phase_facts f JOIN news_waits w ON w.space=f.space AND w.phase=f.phase
             AND w.generation=f.generation
-        WHERE f.space=? AND f.task=? AND f.accepted=0",
+        WHERE f.space=?1 AND f.task=?2 AND f.accepted=0 AND (?3 IS NULL OR f.phase=?3)",
     )
     .bind(space)
     .bind(task)
+    .bind(only)
     .fetch_all(&mut *tx)
     .await?;
     for text in waited {
@@ -1031,13 +1057,14 @@ pub(crate) async fn ends_waits(
         "UPDATE news_waits SET by_news=0, why=?3,
             ended=coalesce(ended, CAST(round(unixepoch('subsec')*1000) AS INTEGER))
         WHERE space=?1 AND (ended IS NULL OR by_news=1)
-        AND phase IN (SELECT id FROM phases WHERE space=?1 AND task=?2)
+        AND phase IN (SELECT id FROM phases WHERE space=?1 AND task=?2 AND (?4 IS NULL OR id=?4))
         AND generation=(SELECT max(w.generation) FROM workers w
             WHERE w.space=?1 AND w.phase=news_waits.phase)",
     )
     .bind(space)
     .bind(task)
     .bind(why)
+    .bind(only)
     .execute(tx)
     .await?;
     Ok(())
@@ -1346,7 +1373,8 @@ async fn why_over(
 ) -> Result<Option<String>> {
     let facts = PhaseFacts::read(tx, space, &wait.phase).await?;
     match facts.map(|facts| facts.status) {
-        None | Some(Status::Done) => return Ok(Some("The phase is over.".into())),
+        None => return Ok(Some(SWITCHED_OFF.into())),
+        Some(Status::Done) => return Ok(Some("The phase is over.".into())),
         Some(Status::LeftOut) => return Ok(Some(WENT_ON.into())),
         Some(_) => {}
     }

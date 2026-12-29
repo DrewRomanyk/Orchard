@@ -413,6 +413,7 @@ impl Visitor {
             request_id: Self::tap(),
             budget: BudgetChoice::NoLimit,
             was: Budget::NotSet,
+            starts: None,
         };
         let done = self.orchard.set_budget(&self.owner, account, budget).await;
         done.map(drop)
@@ -686,6 +687,7 @@ impl Visitor {
             outdates: vec![],
             left_out: None,
             starts_itself: by_itself.then_some(first),
+            optional: None,
             rollouts: None,
         };
         let id = &task.summary.id;
@@ -883,6 +885,7 @@ impl Visitor {
                 thread: None,
                 about: None,
                 initiative: None,
+                new_initiative: None,
                 draft: None,
                 account_id: LEAD.into(),
                 signed_in: desk.tools.who(LEAD),

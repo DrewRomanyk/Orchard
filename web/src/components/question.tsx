@@ -1,7 +1,7 @@
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { cn } from "cn";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { closed, instead as title } from "../ui/focus.ts";
+import { closed, instead as title, useComesBack } from "../ui/focus.ts";
 import { Button } from "./button.tsx";
 import { Close } from "./icons.tsx";
 import { Popover, PopoverClose, PopoverContent } from "./popover.tsx";
@@ -40,6 +40,8 @@ export function Question({ open, close, instead, className, children }: { open: 
       stand(undefined);
     };
   }, [open]);
+  // It has no place then, so the popover does not know that it was open.
+  useComesBack(() => { if (open) close(); });
   // It fades out where it stood.
   const last = useRef(place);
   if (place) last.current = place;

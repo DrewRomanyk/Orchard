@@ -28,6 +28,17 @@ example/
 
 **A phase has one agent and one conversation.** Its first step begins it, and the agent goes on with each further one. Here one agent does Implement and Repair, and another one does Verify. For another agent from some step on, begin a new phase. Each step still needs its own start and its own yes to the result. [Decision 003](../../docs/decisions/003-dispatch.md#the-same-agent-goes-on) says when Orchard begins a new agent anyway, for example because the owner chose another model.
 
+**A phase or a step can be optional.** Then `optional` says in one sentence when it is worth having:
+
+```json
+{ "name": "Rollout", "optional": "When members get the change behind a feature flag.", "steps": [
+  { "name": "Watch", "purpose": "…", "readOnly": true, "skills": [], "proof": "…" },
+  { "name": "Log check", "optional": "When a change can fail without anybody seeing it.", "purpose": "…", "readOnly": true, "skills": [], "proof": "…" }
+] }
+```
+
+It is off for every task until the owner switches it on in the approval of the design, and that sentence never does. [Decision 003](../../docs/decisions/003-dispatch.md#optional-phases-and-steps) has the rules. While it is off, no agent gets it and nothing waits for it. An optional step inside an optional phase needs both. So that every choice leaves work that makes sense, a workflow needs a phase that is not optional, each phase a step that is not, and a review a change before it that is on whenever the review is. `accept` cannot ask for a review that could be off.
+
 What the names of a step's fields do not say:
 
 | Field | Meaning |
@@ -37,7 +48,7 @@ What the names of a step's fields do not say:
 | `readOnly` | True if the step reports findings and must not change files |
 | `skills` | Skills of this pack to read first |
 | `proof` | What must be shown before the step can end |
-| `earlierResults` | The earlier steps whose results the worker gets, of whatever phase. Left out, it gets all of them. `[]` gives it none. A step that goes on with the agent of its phase cannot leave out what this agent knows already. |
+| `earlierResults` | The earlier steps whose results the worker gets, of whatever phase. Left out, it gets all of them. `[]` gives it none. One that is off has none to give. A step that goes on with the agent of its phase cannot leave out what this agent knows already. |
 | `review` | This step is the [independent review](../../docs/decisions/012-who-decides.md#what-makes-a-review-independent) of what earlier ones changed. It always has an agent of its own, without `ownAgent`, and no step goes on from it. It has to be `readOnly` and come after one that may change files. Its result ends with [one word](../../docs/decisions/012-who-decides.md#the-word-of-a-review), `clear` or `findings`. |
 | `accept` | [Who should accept its result](#who-decides) |
 

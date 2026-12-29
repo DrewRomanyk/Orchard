@@ -18,7 +18,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 51 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test open-step-by-step --test ask-and-hear --test answer-once --test several-questions --test told-once --test one-conversation --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test taken-up-again --test archive-a-project --test name-a-project --test at-a-limit --test who-accepts --test lead-accepts --test talk-in-a-thread --test change-your-words` |
+| Rust tests, 52 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test open-step-by-step --test ask-and-hear --test answer-once --test several-questions --test told-once --test one-conversation --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test optional-phases --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test taken-up-again --test archive-a-project --test name-a-project --test at-a-limit --test who-accepts --test lead-accepts --test talk-in-a-thread --test change-your-words` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -66,6 +66,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `one-agent-per-phase` | The same |
 | `open-as-an-artifact` | The same, and Node |
 | `merged-is-live` | The same, and Node |
+| `review-loop` | The same, and Node |
 | `open-a-flag` | The same, with Node and Python |
 | `ask-to-open` | The same, and Node |
 | `show-proof` | The same, and Node |
@@ -74,7 +75,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `conversations` | A local port, and Codex. Without Codex it leaves out the one test that needs it. |
 | `real` | A real agent tool. Only started by hand. |
 | `real-omnigent` | Omnigent, Codex and a sandbox. Only started by hand. On macOS it is empty. |
-| `as-a-service` | A systemd that runs for you, where it makes units of its own. Only started by hand. On macOS it is empty. |
+| `as-a-service` | A systemd that runs for you, where it makes units of its own. So checks play it only on GitHub's computers, and you start it by hand. On macOS it is empty. |
 | `self_check` | The network, and to start a sandbox. Only started by hand. |
 
 The browser tests are left out too, because they need a browser and a local port.
@@ -102,7 +103,7 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 | What differs on a Mac | Its author, on a Mac | `mise exec -- node scripts/check.mjs --mac`. On a Mac `--changed` runs that part by itself where the change needs it, and on Linux it says so. |
 | A reviewed pull request | The keeper of `main` | [`node scripts/merge.mjs merge <number>`](#merge-a-change) |
 | Everything on a Mac, once a night | The Lead | `mise exec -- node scripts/check.mjs` |
-| The Mac's part of a pull request that alters how an agent starts, and of `main` | Whoever has a Mac | `mise exec -- node scripts/merge.mjs mac <number>`, or `mac main` |
+| The Mac's part of a pull request that alters how an agent starts, and of `main` | Whoever has a Mac | `mise exec -- node scripts/merge.mjs mac <number>`, `mac main`, or `mac <commit>` for an older state of `main` |
 | `main`, after each merge | [GitHub starts it](#github-starts-the-checks) | `mise exec -- node scripts/check.mjs --browser` |
 
 - **A test runs on Linux only, unless it says that a Mac has to run it too.** Decide by what it reaches: the sandbox, processes, ports, locks, files, git or Safari. When in doubt, mark it. [`on-a-mac.mjs`](../../scripts/on-a-mac.mjs) shows the marks. The repository check refuses one that nobody would heed, and tests without one beside code that differs by system.
@@ -129,9 +130,9 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 
 ### Merge a change
 
-[`merge.mjs`](../../scripts/merge.mjs) merges one pull request into `main` and refuses with one sentence that says what is missing. Run it in a copy that stands at `origin/main`. `status` shows what is in the way of each open one, and which commit of `main` passed everything.
+[`merge.mjs`](../../scripts/merge.mjs) merges one pull request into `main` and refuses with one sentence that says what is missing. Run it in a copy that stands at `origin/main`. `status` shows what is in the way of each open one, and which commit of `main` passed everything, among the last 50.
 
-`merge` and `mac` take only an open pull request from a branch of this repository, opened by somebody who may write to it. `mac` runs that code on your own computer. If GitHub does not answer, that is a no. Somebody else's work comes in on a branch of your own, once you have read it.
+`merge` and `mac` take only an open pull request from a branch of this repository, opened by somebody who may write to it. `mac` also takes `main` and each commit that `main` itself once was at, but none from inside a branch that was merged. Do not name one from before 2026-12-27: most have no Mac's part yet, and they leave files behind that stop the next run. `mac` runs that code on your own computer. If GitHub does not answer, that is a no. Somebody else's work comes in on a branch of your own, once you have read it.
 
 1. **The author** pushes. The quick check has to be green on exactly the last commit.
 2. **A reviewer** who did not write it reads it and leaves a comment that begins like this. In the second line they answer whether it alters what may start, who may do what or how data is kept, also by a test that asks for less:
@@ -140,6 +141,8 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
    Review at <the whole ID of the commit> by <who>: nothing open
    Strict: no
    ```
+
+   The second line has nothing but `no` or the areas, and the reasons stand below it. Each area that it names counts, also behind a "no". Afterwards `node scripts/merge.mjs status <number>` says if it was read as more than the files ask for.
 
    Any other end than "nothing open" stops the merge until the same reader says "nothing open" of that commit or a later one. So does every other comment, because it may say no. Begin yours with "Answer" if it says nothing against the merge.
 
@@ -156,7 +159,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 - A new file in `crates/` counts as all three, and afterwards by its place in that table.
 - **If your change made `main` red,** you repair it. If that takes long, take the change out of `main` first and bring it again later, with a new review and quick check.
 - **A failed quick check stops the merge,** whoever made the fault. Nothing passes yet because `main` has it too, and a failed test of the areas above never will.
-- A review and the Mac's part also count after `main` was merged in without a conflict. After anything else somebody reads the pull request again, and the Mac's part runs again. It also does once somebody pushed over the branch, so merge `main` and do not force. The quick check always has to be of the last commit.
+- A review and the Mac's part also count after `main` was merged in without a conflict. After anything else somebody reads the pull request again, and the Mac's part runs again. It also does once somebody pushed over the branch, so merge `main` and do not force. A commit on which a test failed in the Mac's part stays red: `mac` names the tests and does not run them again there. Only a commit with the repair helps, and the Mac's part has to pass there or later before the change merges, also if it needs none. If it says "No result", run it again. The quick check always has to be of the last commit.
 - **Data:** raise `VERSION` in `crates/store/src/lib.rs` with every change of the schema, with the name of the change behind it in the same line. If Git reports a conflict there, take in `main` and the next free number.
 - [The decision](../decisions/005-join.md#one-change-at-a-time) has the reasons and the price.
 
@@ -166,7 +169,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 
 1. the new and changed tests, each once, however long they take
 2. the others that stand nearest to the change, or in a changed file
-3. `right-repository`, `sign-in` and two files against a real Host with every change of the Host or the store, because these small ones found something again and again. The closed frame of a panel with every change that can reach it.
+3. `right-repository`, `sign-in` and two files against a real Host with every change of the Host or the store, because these small ones found something again and again. Tests against a real Host that expect words which the change altered on the page. The closed frame of a panel with every change that can reach it.
 4. the tests that guard what the change touches: rights, the closed room, accounts, saved data and whatever goes outside. Those programs come first that take the least.
 5. the new and changed tests [several times](#new-tests-run-several-times), if all else passed
 
@@ -228,7 +231,7 @@ mise exec -- node scripts/try.mjs "scripts/merge.test.mjs nothing merges that is
 - **It is no check.** It writes nothing at the commit, and no merge counts it. Whatever it says, the change still needs its quick check.
 - Nobody has to ask GitHub how far it is. The script waits, and ends with 0 if nothing failed, 1 if something did, 2 if the order was wrong and 3 without a result. It names the failed tests, and each name that fitted no test, which is no result. The whole log is in `~/.cache/orchard/tries`.
 - A test in Rust has to build first, each time from nothing. On 2026-12-28 a program of ten journeys took 4.1 minutes, of which 2 for the tools, 1.8 to build and 20 seconds to play. A file of the page five times took 1.2 minutes, and all tests of `merge.mjs` 1.8. None waited for a computer.
-- At most four run at once for everybody. None begins while the running checks may want all of GitHub's computers, and the youngest one ends if a job of a check has to wait. It then starts again by itself. `node scripts/try.mjs --waits` says how many tries of a computer had to wait for checks, and how long.
+- At most four run at once for everybody. None begins while the running checks may want all of GitHub's computers, and the youngest one ends if a job of a check has to wait. It then starts again by itself. The whole of `main` counts only with the computers that it has, because it holds its other jobs back on purpose. `node scripts/try.mjs --waits` says how many tries of a computer had to wait for checks, and how long.
 - What differs on a Mac, and what needs more than 4 processors, still needs your own computers.
 
 ### GitHub starts the checks
@@ -255,7 +258,7 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
   - A pull request from a fork gets its result only in the log, and no status, so it cannot be merged. Read it, push it to a branch here and open a pull request from that.
   - A new step of `check.mjs` needs a place in [`divide.mjs`](../../scripts/divide.mjs), or every divided check stops.
 - **`main` is red if one of its two whole runs is,** and only a later pass of the same one ends that. `merge.mjs status` names which it is. "On GitHub's computers" means the run "GitHub's computers" of that commit: its job `Result` has the failed tests, and the job of the part has their whole output.
-- **Whether both played the same:** `mise exec -- node scripts/github/names.mjs <commit>` writes the tests of each run with how they ended into a file, and says what stands in only one of them. The sums in the status can match although the tests differ. `light` always differs, because GitHub's computers have too few processors.
+- **Whether both played the same:** `mise exec -- node scripts/github/names.mjs <commit>` writes the tests of each run with how they ended into a file, and says what stands in only one of them. The sums in the status can match although the tests differ. `light` always differs, because GitHub's computers have too few processors. The tests of Orchard as a service are only there, and it says so without counting them.
 - To check again, take the label `check` off and put it on again, or start the run again at GitHub, with all of its jobs. Only the failed ones give no result on GitHub's own computers.
 - **Nothing starts if the branch conflicts with `main`,** or goes into a branch that `check.yml` does not name. That is GitHub's rule for the first. For a pull request that goes into `main` only later, set the label.
 - A branch without `scripts/github` has to take in `main` first.
