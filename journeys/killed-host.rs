@@ -1,3 +1,4 @@
+// Guards tap, data: nothing is lost or doubled wherever the Host dies
 //! The Host dies with SIGKILL wherever its database, git and an agent's process can disagree.
 //! After each restart the owner repeats the same tap and goes on until the phase is accepted.
 //! Then every message, edit, action and process is accounted for.
@@ -1490,7 +1491,7 @@ fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
     let shown = host.tap(&format!("/api/tasks/{task}/design"), &new);
     let path = format!("/api/tasks/{task}/approve");
     breaks_off(&path, &approval(&shown), Some(&other));
-    ended(&task, "Stopped because a new design was approved.");
+    ended(&task, "Stopped because a new brief was approved.");
 
     let (task, shown) = begin("Dropped");
     let path = format!("/api/tasks/{task}/drop");

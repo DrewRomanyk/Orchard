@@ -1,3 +1,4 @@
+// Guards rights, leaves: what a kind may say and do, and no secret gets out in its words
 //! The example of the contract, and what a kind must not say.
 #![cfg(unix)]
 

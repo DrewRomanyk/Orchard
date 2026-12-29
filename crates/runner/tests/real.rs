@@ -1,3 +1,4 @@
+// Guards room: a real tool keeps to its folder
 //! Starts a real agent tool, on the owner's plan. Never part of the checks. By hand:
 //!
 //! ```sh

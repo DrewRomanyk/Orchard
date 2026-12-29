@@ -1,3 +1,4 @@
+// Guards rights: the code to sign in is gone from the address
 import { beside, expect, needsYou, part, sidebar, step, test } from "./orchard.ts";
 
 // An address is a promise. Each of these has to open the same page for ever. `place` is the marked row of the sidebar.
@@ -8,14 +9,17 @@ const THREAD = "Why do people leave the first run?";
 /** In the sidebar it is a sign without a word. */
 const NEW_THREAD = "$";
 const ADDRESSES: Record<string, Address[]> = {
+  "from when a new initiative became a prompt": [
+    ["#/new-initiative", "New initiative", undefined],
+  ],
   "from when a new task could begin a new project": [
     ["#/new", "New task", undefined],
     ["#/drafts/1", "This draft is not here any more", undefined],
   ],
   "from when the panel got tabs": [
     ["#/tasks/t-pays?panel=artifact.t-pays.art-pull", PAYS, PAYS, "Pull request #482"],
-    ["#/tasks/t-pays?panel=design.t-pays", PAYS, PAYS, "Design"],
-    ["#/tasks/t-pays?panel=design.t-pays.1", PAYS, PAYS, "Design"],
+    ["#/tasks/t-pays?panel=design.t-pays", PAYS, PAYS, "Brief"],
+    ["#/tasks/t-pays?panel=design.t-pays.1", PAYS, PAYS, "Brief"],
   ],
   "from when an artifact stood beside its task or was a page of its own": [
     ["#/tasks/t-pays?artifact=art-pull", PAYS, PAYS, "Pull request #482"],
@@ -113,6 +117,8 @@ for (const [which, addresses] of Object.entries(ADDRESSES)) {
         const opens = async () => {
           await expect(page.locator("h1").filter({ visible: true })).toHaveText(test.info().project.name === "phone" ? panel ?? heading : heading);
           if (panel && test.info().project.name !== "phone") await expect(page.getByRole("complementary").getByRole("heading", { name: panel }).first()).toBeVisible();
+          // Whoever hears the page knows the panel by its name.
+          if (panel === "Brief" && test.info().project.name !== "phone") await expect(page.getByRole("complementary", { name: panel, exact: true })).toBeVisible();
           await expect((await sidebar(page)).locator("[aria-current]:not([href*='panel='])")).toHaveText(place ? [new RegExp(`^${place}`)] : []);
         };
         await page.goto(orchard.url + address);
@@ -249,7 +255,7 @@ test("a query before the # changes nothing", async ({ page, orchard }) => {
   await rightChanges();
 
   await page.goto(`${orchard.url}?via=test#/tasks/t-late?show=design`);
-  const design = part(page, "Design").locator("details").first();
+  const design = part(page, "Brief").locator("details").first();
   await expect(design).toHaveAttribute("open");
   await page.reload();
   await expect(design).toHaveAttribute("open");

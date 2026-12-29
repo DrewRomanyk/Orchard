@@ -24,6 +24,7 @@ use crate::{
     home::{self, Priorities, Step},
     identities::{self, Identity},
     initiatives::{asking, members},
+    interrupts::{EditsTo, InterruptView, interrupt},
     leads::Lead,
     left_out::{LeftOut, Rest, left_out, rest},
     limits::{AfterLimitView, LimitChoiceView, choices, view, views},
@@ -250,6 +251,10 @@ pub struct RunView {
     pub models: Option<Vec<Named>>,
     /// Whether the same agent goes on. `None` if nobody decided that, as for a Lead.
     pub agent: Option<NextAgent>,
+    /// The owner interrupted it, and no other run began with that.
+    pub interrupt: Option<InterruptView>,
+    /// Who gets what it had set aside. `None` if nobody does.
+    pub edits_to: Option<EditsTo>,
 }
 
 /// The name of a phase, and what was chosen for it on an account.
@@ -1536,6 +1541,8 @@ async fn lead(
         settled!(),
         " AS settled, ",
         models!(),
+        ", ",
+        interrupt!(),
         "
         FROM runs r JOIN workers w USING(space,phase,generation)
         WHERE space=? AND phase=? ORDER BY generation DESC LIMIT 1"
@@ -1649,6 +1656,7 @@ impl RunView {
         let ending: Option<&str> = row.try_get("ending")?;
         let reference: Option<String> = row.try_get("aside_ref")?;
         let files: Option<i64> = row.try_get("aside_files")?;
+        let (interrupt, edits_to) = InterruptView::from(row)?;
         Ok(Self {
             generation: row.try_get("generation")?,
             account: row.try_get("account")?,
@@ -1670,6 +1678,8 @@ impl RunView {
             asks: Asks::from(row)?,
             models: named(row.try_get("models")?)?,
             agent: conversations::agent(row)?,
+            interrupt,
+            edits_to,
         })
     }
 }
@@ -1831,6 +1841,8 @@ async fn phase_summaries(
         settled!(),
         " AS settled, ",
         models!(),
+        ", ",
+        interrupt!(),
         "
         FROM runs r JOIN workers w USING(space,phase,generation)
         JOIN phases p ON p.space=r.space AND p.id=r.phase
@@ -2066,6 +2078,8 @@ const RUNS: &str = concat!(
     settled!(),
     " AS settled, ",
     models!(),
+    ", ",
+    interrupt!(),
     "
     FROM runs r JOIN workers w USING(space,phase,generation)
     JOIN phases p ON p.space=r.space AND p.id=r.phase

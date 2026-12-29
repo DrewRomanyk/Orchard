@@ -1,3 +1,4 @@
+// Guards room: the Host tells the sessions in a closed room apart by this
 //! What Orchard relies on in the real Codex and Codex does not promise: a long brief reaches a model
 //! whole, each tool call names its session, and an agent that is to
 //! get Orchard's tools alone cannot use another. In place of the model stands

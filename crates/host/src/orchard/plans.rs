@@ -36,6 +36,15 @@ fn at_most<'a>(what: &str, text: &'a str, most: usize) -> Reply<&'a str> {
     }
 }
 
+/// Of an initiative that is made together with a message to the Lead.
+pub fn new_aim<'a>(new: &'a Option<NewAim>, there: &Option<String>) -> Reply<Option<Aim<'a>>> {
+    match new {
+        Some(_) if there.is_some() => Err(invalid("Name an initiative, or a new one. Not both.")),
+        Some(new) => aim(&new.name, &new.goal, &new.reached_when, &new.wanted_by).map(Some),
+        None => Ok(None),
+    }
+}
+
 pub fn aim<'a>(
     name: &'a str,
     goal: &'a str,
@@ -159,7 +168,7 @@ pub fn says<'a, Id: PartialEq>(
 /// What of a task waits. `phase` gives the name of one of its phases, counted from 1.
 pub fn step_name<'a>(step: Step, phase: impl Fn(u32) -> &'a str) -> &'a str {
     match step {
-        Step::Designing => "Designing",
+        Step::Designing => "Writing the brief",
         Step::Merging => "Merging",
         Step::Phase(place) => phase(place),
     }
@@ -269,7 +278,7 @@ pub fn impossible(why: &Impossible, own: &TaskLine, tasks: &[TaskLine]) -> Refus
 pub fn not_theirs(why: NotTheirs) -> Refusal {
     let words = match why {
         NotTheirs::OrchardKnows => {
-            "Orchard knows this itself. Approve the design or accept the result instead."
+            "Orchard knows this itself. Approve the brief or accept the result instead."
         }
         NotTheirs::NotAccepted => "There is no accepted result yet that this could be about.",
         NotTheirs::NothingToMerge => {

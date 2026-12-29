@@ -22,12 +22,11 @@ use super::{
     Orchard, Reply, SPACE,
     accounts::{Ask, pace_at},
     asks::{self, For},
-    beforehand::may_use,
     blocking, brief, bundles,
     drafts::with_draft,
     fault,
     first::{StartedBy, told},
-    found, lists, lock,
+    found, interrupts, lists, lock,
     merges::Attempt,
     newer::Together,
     nothing_here, optional, places, plans,
@@ -173,7 +172,7 @@ pub(super) fn refused(why: No) -> Refusal {
             "This work is merged, so the phases that it went on without cannot be brought back. \
              What is still to do needs another task.",
         ),
-        No::PhaseBlocked(Blocker::NotApproved) => (Problem::Blocked, "Approve the design first."),
+        No::PhaseBlocked(Blocker::NotApproved) => (Problem::Blocked, "Approve the brief first."),
         No::PhaseBlocked(Blocker::PreviousPhase) => {
             (Problem::Blocked, "Accept the phase before this one first.")
         }
@@ -182,10 +181,25 @@ pub(super) fn refused(why: No) -> Refusal {
         }
         No::PhaseBlocked(Blocker::ReadAgain) => (
             Problem::Blocked,
-            "Another design that this one builds on has changed. Read this one again first.",
+            "Another brief that this one builds on has changed. Read this one again first.",
         ),
         No::Answer(why) => return not_answered(why),
         No::Handoff(why) => (Problem::Blocked, show::blocked(why)),
+        No::AtLimit => (
+            Problem::Blocked,
+            "Its account has reached its limit for now, so it could not go on. It still works, and \
+             nothing was sent. Queue your words instead.",
+        ),
+        No::SomebodyElse => (
+            Problem::Blocked,
+            "Another person is signed in to its account now than when it began, or nobody can say who. So \
+             it could not go on. It still works, and nothing was sent. Queue your words instead.",
+        ),
+        No::NothingToGoOn => (
+            Problem::Blocked,
+            "It has only begun, or its thread is too long to go on. So it still works, and \
+             nothing was sent. Queue your words, or try this again in a moment.",
+        ),
         No::ChecksNotPassed => (
             Problem::Blocked,
             "Not every check has passed. Say that you accept it anyway, or wait.",
@@ -284,7 +298,7 @@ fn not_answered(why: Refused) -> Refusal {
     let (problem, words) = match why {
         Refused::Closed => (
             Problem::Outdated,
-            "This question is closed, because its design was approved again.",
+            "This question is closed, because its brief was approved again.",
         ),
         Refused::Answered => (Problem::Outdated, "This question is answered already."),
         Refused::Reworded => (
@@ -293,7 +307,7 @@ fn not_answered(why: Refused) -> Refusal {
         ),
         Refused::DesignChanged => (
             Problem::Outdated,
-            "The design was approved again since this was asked. Read the question again.",
+            "The brief was approved again since this was asked. Read the question again.",
         ),
         Refused::NotOffered => (
             Problem::Invalid,
@@ -705,7 +719,7 @@ impl Orchard {
         }
     }
 
-    async fn account_on_page(&self, id: &str) -> Reply<Account> {
+    pub(super) async fn account_on_page(&self, id: &str) -> Reply<Account> {
         let all = self.store.accounts(SPACE).await?;
         let found = all.iter().find(|account| account.id == id);
         Ok(self.show_account(found.ok_or_else(|| nothing_here("account"))?, &all))
@@ -1049,30 +1063,17 @@ impl OwnerDesk for Orchard {
         if view.pause.now.is_some() {
             for one in self.store.starts_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                // What is known already, in the order of the start itself. Nobody is asked.
-                let known = match may_use(&one, &account) {
-                    Ok(()) => self.is_known_to_have(&account, &one.asks).await,
-                    Err(why) => Err(why),
-                };
-                let why = known.err().map(|why| why.message);
-                let why = why.or_else(|| self.why_not_start(&account.id));
-                let why = why.or_else(|| self.why_not_as_approved(&one, &account));
+                let why = self.why_not_right_then(&one, &account).await;
                 starts.push((one, why));
             }
             for one in self.store.continues_when_it_goes_on(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = match self.is_known_to_have(&account, &one.asks).await {
-                    Ok(()) => self.why_not_start(&account.id),
-                    Err(why) => Some(why.message),
-                };
+                let why = self.why_no_agent(&account, &one.asks).await;
                 goes_on.push((one, false, why));
             }
             for one in self.store.goes_on_after_pause(SPACE, project).await? {
                 let account = self.account(&one.account).await?;
-                let why = match self.is_known_to_have(&account, &one.asks).await {
-                    Ok(()) => self.why_not_start(&account.id),
-                    Err(why) => Some(why.message),
-                };
+                let why = self.why_no_agent(&account, &one.asks).await;
                 let why = match one.waits {
                     true => {
                         let at = self.store.clock(one.at).await?;
@@ -1095,6 +1096,26 @@ impl OwnerDesk for Orchard {
         }
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;
         Ok(show::pausing(&view.pause, running, starts, goes_on, &tasks))
+    }
+
+    async fn allowing(&self, account: &str) -> Reply<Allowing> {
+        // As it is after that tap.
+        let account = store::AccountView {
+            budget: Spending::NoLimit,
+            ..self.account(account).await?
+        };
+        let (mut starts, mut goes_on) = (vec![], vec![]);
+        for one in self.store.starts_when_allowed(SPACE, &account.id).await? {
+            let why = self.why_not_right_then(&one, &account).await;
+            starts.push((one, why));
+        }
+        for one in (self.store.continues_when_allowed(SPACE, &account.id)).await? {
+            let why = self.why_no_agent(&account, &one.asks).await;
+            goes_on.push((one, false, why));
+        }
+        let tasks = self.store.task_lines(SPACE, None).await?;
+        let (starts, goes_on) = show::then(starts, goes_on, &tasks);
+        Ok(Allowing { starts, goes_on })
     }
 
     async fn archiving(&self, project: &str) -> Reply<Archiving> {
@@ -1931,11 +1952,20 @@ impl OwnerDesk for Orchard {
         } else if write.about.is_some() {
             let why = "Say what the Lead should know or do about that.";
             return Err(Refusal::new(Problem::Invalid, why));
-        } else if write.initiative.is_some() {
+        } else if write.initiative.is_some() || write.new_initiative.is_some() {
             let why = "Say what the Lead should do in the initiative.";
             return Err(Refusal::new(Problem::Invalid, why));
         }
+        let aim = plans::new_aim(&write.new_initiative, &write.initiative)?;
         let tap = tap(owner, &write.request_id);
+        let interrupted = match write.interrupt {
+            Some(true) if says.is_none() => return Err(interrupts::without_words()),
+            Some(true) => Some(self.lead_phase(project).await?),
+            _ => None,
+        };
+        if let Some(phase) = &interrupted {
+            self.can_interrupt(tap, phase).await?;
+        }
         // A Lead at work gets the message whatever its tool says now. Nothing starts.
         if !write.working && !self.store.was_made(tap).await? {
             self.ask_before_start(&write.account_id).await?;
@@ -1972,6 +2002,7 @@ impl OwnerDesk for Orchard {
                 newest: up_to.newest,
             }),
             initiative: write.initiative.as_deref(),
+            aim,
             draft: write.draft,
         });
         // What the Lead asks its tool for is its own setting, which the store reads.
@@ -1979,10 +2010,16 @@ impl OwnerDesk for Orchard {
             pause: pause_shown(write.pause, None),
             ..self.order(&account, 0, 0, &store::Asks::NOTHING)
         };
-        let wrote = (self.store).write_to_lead(tap, project, word, shown, &base, order);
-        if let Did::Now(Some(handed)) = did(wrote.await?)? {
-            fault::point("lead started");
-            self.launch(handed.worker, account.id, write.signed_in);
+        if let (Some(phase), Some(word)) = (&interrupted, word) {
+            let now = self.pays_now(phase).await?;
+            let done = (self.store).interrupt_lead(tap, project, word, shown, order, now.now());
+            self.end_interrupted(did(done.await?)?).await?;
+        } else {
+            let wrote = (self.store).write_to_lead(tap, project, word, shown, &base, order);
+            if let Did::Now(Some(handed)) = did(wrote.await?)? {
+                fault::point("lead started");
+                self.launch(handed.worker, account.id, write.signed_in);
+            }
         }
         self.changed();
         if write.draft.is_some() {
@@ -2146,9 +2183,9 @@ impl OwnerDesk for Orchard {
     async fn add_task(&self, owner: &str, project: &str, new: NewTask) -> Reply<Task> {
         needs_words("The title", &new.title)?;
         needs_words("The outcome", &new.outcome)?;
-        needs_words("The design", &new.design)?;
+        needs_words("The brief", &new.design)?;
         fits("The title", new.title.trim(), LONGEST_TITLE)?;
-        fits("The design", &new.design, LONGEST_DESIGN)?;
+        fits("The brief", &new.design, LONGEST_DESIGN)?;
         let began = match (new.draft, &new.thread) {
             (None, None) => None,
             (Some(draft), None) => Some(Began::Draft(draft)),
@@ -2211,10 +2248,10 @@ impl OwnerDesk for Orchard {
     }
 
     async fn edit_design(&self, owner: &str, task: &str, new: NewRevision) -> Reply<Task> {
-        needs_words("The design", &new.text)?;
+        needs_words("The brief", &new.text)?;
         let _turn = self.owner_turn.lock().await;
         let now = self.task_view(task).await?.text;
-        fits("The design", &new.text, most_for(&now))?;
+        fits("The brief", &new.text, most_for(&now))?;
         let tap = tap(owner, &new.request_id);
         did(self.store.revise(tap, task, &new.text, new.after).await?)?;
         self.changed();
@@ -2435,16 +2472,34 @@ impl OwnerDesk for Orchard {
     }
 
     async fn add_note(&self, owner: &str, phase: &str, note: Note) -> Reply<Task> {
+        let interrupts = note.interrupt == Some(true);
+        let tap = tap(owner, &note.request_id);
+        if interrupts {
+            self.can_interrupt(tap, phase).await?;
+        }
         let _turn = self.owner_turn.lock().await;
         let task = self.task_of(phase).await?;
-        let tap = tap(owner, &note.request_id);
         let receiver = Receiver {
             generation: note.generation,
             working: note.working,
             outdates: note.outdates.as_deref(),
         };
-        let done = (self.store).note(tap, phase, &note.text, note.publication, receiver);
-        did(done.await?)?;
+        let (text, publication) = (&*note.text, note.publication);
+        if interrupts {
+            let now = self.pays_now(phase).await?;
+            let done = (self.store).interrupt_with_note(
+                tap,
+                phase,
+                text,
+                publication,
+                receiver,
+                now.now(),
+            );
+            self.end_interrupted(did(done.await?)?).await?;
+        } else {
+            let done = self.store.note(tap, phase, text, publication, receiver);
+            did(done.await?)?;
+        }
         self.changed();
         self.full_task(&task).await
     }
@@ -2675,7 +2730,18 @@ impl OwnerDesk for Orchard {
             BudgetChoice::NoLimit => Spending::NoLimit,
         };
         let was = show::spending(set.was);
-        did(self.store.set_budget(tap, account, budget, was).await?)?;
+        let starts = set.starts.unwrap_or_default().into_iter();
+        let starts: Vec<_> = starts.map(|one| (one.phase_id, one.approval)).collect();
+        let done = match budget {
+            Spending::NoLimit => self.store.allow(tap, account, was, &starts).await?,
+            _ => self.store.set_budget(tap, account, budget, was).await?,
+        };
+        if matches!(done, Tapped::Refused(No::Outdated))
+            && self.account(account).await?.budget == was
+        {
+            return Err(outdated("What would start now has changed."));
+        }
+        did(done)?;
         self.changed();
         self.account_on_page(account).await
     }
@@ -3193,16 +3259,16 @@ mod tests {
     #[test]
     fn a_text_has_an_end_and_an_older_longer_one_can_still_be_corrected() {
         let long = "a".repeat(LONGEST_DESIGN);
-        assert!(fits("The design", &long, most_for("")).is_ok());
+        assert!(fits("The brief", &long, most_for("")).is_ok());
         let longer = format!("{long}bc");
-        let refusal = fits("The design", &longer, most_for(&long)).unwrap_err();
+        let refusal = fits("The brief", &longer, most_for(&long)).unwrap_err();
         assert_eq!(
             refusal.message,
-            "The design has 100002 characters. At most 100000 are possible."
+            "The brief has 100002 characters. At most 100000 are possible."
         );
         let older = format!("{long}bcd");
-        assert!(fits("The design", &longer, most_for(&older)).is_ok());
-        assert!(fits("The design", &older, most_for(&longer)).is_err());
+        assert!(fits("The brief", &longer, most_for(&older)).is_ok());
+        assert!(fits("The brief", &older, most_for(&longer)).is_err());
         // One sign, but two for a browser.
         assert!(fits("The title", "\u{1f600}", 1).is_err());
     }

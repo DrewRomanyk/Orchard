@@ -32,6 +32,7 @@ pub fn run() -> Run {
         set_aside: None,
         kept: None,
         closing: None,
+        interrupted: None,
         models: None,
     }
 }
@@ -62,6 +63,10 @@ pub fn ended(ending: Ending) -> Run {
         detail: Some(s("Usage limit reached until 23:08")),
         kept: Some(s("/Users/drew/Orchard/kept/p-1")),
         closing: Some(true),
+        interrupted: Some(Interrupted {
+            goes_on: false,
+            why: Some(s("You stopped it.")),
+        }),
         models: Some(vec![Model {
             name: s("gpt-6.3-astra"),
             answered: false,
@@ -69,6 +74,8 @@ pub fn ended(ending: Ending) -> Run {
         set_aside: Some(SetAside {
             reference: s("refs/orchard/aside/p/1"),
             files: 2,
+            goes_along: None,
+            taken_by: Some(2),
         }),
         ..run()
     }
@@ -324,7 +331,7 @@ pub fn full_phase() -> Phase {
             outdated: Some(true),
             has_it: None,
         }],
-        blocked_by: Some(s("Its design is not approved.")),
+        blocked_by: Some(s("Its brief is not approved.")),
         starts_without: Some(WithoutMerge {
             says: s(
                 "“Alarms” is merged, but Verify starts from the work of Implement, which does not \
@@ -897,6 +904,13 @@ pub fn pausing() -> Pausing {
     }
 }
 
+pub fn allowing() -> Allowing {
+    let Pausing {
+        starts, goes_on, ..
+    } = pausing();
+    Allowing { starts, goes_on }
+}
+
 pub fn archiving() -> Archiving {
     let other = |id: &str, title: &str| TaskTitle {
         task_id: s(id),
@@ -1363,7 +1377,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
             .then(|| limit_choice(available.then_some(LimitStep::Backup), available)),
         cannot: Cannot {
             steer: s("It takes no words while it works."),
-            interrupt: s("Orchard cannot do this yet."),
+            interrupt: (!available).then(|| s("Orchard cannot let this tool go on yet.")),
         },
         why: (!available).then(|| s("Usage limit reached until 09:30.")),
         limit: (!available).then(|| UsageLimit {
@@ -1819,7 +1833,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "WriteInThread",
             json!({"requestId": "1", "text": "And the import?", "accountId": "codex", "signedIn": "m1", "asks": asks(),
-            "generation": 2, "working": false, "newest": 4}),
+            "generation": 2, "working": false, "newest": 4, "interrupt": true}),
         ),
         (
             "SeeThread",
@@ -1864,7 +1878,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "SetBudget",
-            json!({"requestId": "1", "budget": "no_limit", "was": "left"}),
+            json!({"requestId": "1", "budget": "no_limit", "was": "left",
+            "starts": [{"phaseId": "p", "approval": 4}]}),
         ),
         (
             "SetAtLimit",
@@ -2168,7 +2183,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Note",
             json!({"requestId": "1", "text": "n", "publication": 1, "generation": 1,
-            "working": true, "outdates": "r"}),
+            "working": true, "outdates": "r", "interrupt": true}),
         ),
         (
             "ChangeWords",
@@ -2198,8 +2213,9 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "WriteToLead",
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
             "thread": {"threadId": "h1", "newest": 2}, "initiative": "i-1", "draft": 7,
+            "newInitiative": {"name": "n", "goal": "g", "reachedWhen": "r", "wantedBy": "2027-01-30"},
             "about": {"kind": "result", "taskId": "t-1", "id": "r-1", "says": "Result of Build: Alarms"},
-            "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1}),
+            "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1, "interrupt": true}),
         ),
         (
             "RefreshLead",
@@ -2656,7 +2672,7 @@ pub fn rollout_plan() -> RolloutPlan {
         steps: vec![rollout_step(None)],
         says: s("Orchard moves “menu” by itself: 10% for 1 day."),
         missing: vec![s(
-            "Link the number to this task. The design calls it /home/kim/errors.jsonl.",
+            "Link the number to this task. The schedule calls it /home/kim/errors.jsonl.",
         )],
         clean_up: s("14 days after everyone has it"),
         shown: Some(s("k1 k2")),

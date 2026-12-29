@@ -1,3 +1,4 @@
+// Guards rights, tap, data: an old pass never counts for a new command, also in data of an older version
 //! The owner corrects a project's checks while tasks are under way. Nothing changes under a
 //! task's feet, an old pass never counts for a new command, and accepted results stay as they were.
 
@@ -8,10 +9,7 @@ use orchard_core::{
     review::{Misfit, Word},
 };
 use orchard_store::*;
-use sqlx::{
-    ConnectOptions, Connection, Result,
-    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
-};
+use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
 const OPEN: RoutePolicy = RoutePolicy {
     route: ExecutionRoute::Managed {
@@ -63,10 +61,7 @@ impl Desk {
         let dir = tempfile::tempdir()?;
         let db = dir.path().join("orchard.db");
         let one = Store::open(&db).await?;
-        // A second connection could still know the tables from before the store changed them, and
-        // SQLite does not look again for `DROP COLUMN`.
-        let raw = SqlitePoolOptions::new().max_connections(1);
-        let raw = raw.connect(&format!("sqlite://{}", db.display())).await?;
+        let raw = sqlx::SqlitePool::connect(&format!("sqlite://{}", db.display())).await?;
         one.save_account("home", "codex", "Codex", AccountKind::Codex)
             .await?;
         let (new, was) = (Budget::NoLimit, Budget::NotSet);
@@ -746,7 +741,7 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
             .await?;
     let always = format!(r#"[["start","{phase}","base"],["codex",1,0],[[],[]]]"#);
     assert_eq!(stored, always, "as it was always stored");
-    let before = "DROP TRIGGER limit_choices_end;
+    let before = "DROP TRIGGER interrupts_lead_changed; DROP TRIGGER limit_choices_end;
         ALTER TABLE runs DROP COLUMN asked_model; ALTER TABLE runs DROP COLUMN asked_effort;
         ALTER TABLE beforehand DROP COLUMN asked_model; ALTER TABLE beforehand DROP COLUMN asked_effort;
         ALTER TABLE projects DROP COLUMN lead_model; ALTER TABLE projects DROP COLUMN lead_effort;

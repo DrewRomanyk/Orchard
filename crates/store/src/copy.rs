@@ -200,6 +200,11 @@ const ALLOWED: [Allowed; 18] = [
         columns: &["ended"],
         ends: "UPDATE beforehand SET ended='taken_back' WHERE ended IS NULL",
     },
+    Allowed {
+        table: "interrupts",
+        columns: &["started", "ended"],
+        ends: "UPDATE interrupts SET ended='gone_back' WHERE started IS NULL AND ended IS NULL",
+    },
     // Also those that open something new. What one of them began needs that it still counts.
     Allowed {
         table: "action_rules",
@@ -481,6 +486,10 @@ mod tests {
             "INSERT INTO beforehand(space,task,at,by,account,publication,revision,plan)
             VALUES ('s','t',1,'Drew','a',1,1,0)",
             "SELECT count(*) FROM beforehand WHERE ended IS NULL",
+        ),
+        (
+            "INSERT INTO interrupts(space,phase,generation,message,by) VALUES ('s','x',1,1,'Drew')",
+            "SELECT count(*) FROM interrupts WHERE ended IS NULL",
         ),
         (
             "INSERT INTO action_rules(space,project,number,kind,action,who,choice,says,digest,set_by,

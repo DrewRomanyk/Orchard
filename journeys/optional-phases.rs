@@ -1,16 +1,23 @@
+// Guards rights, tap, data: what is off never starts, a tap approves exactly the choice on screen, and no work is lost by it
 //! A workflow leaves a phase or a step to the owner. It is off until an approval switches it on, and what
 //! is off is not there for anybody. The Host and the workers are stand-ins.
 
 #[allow(dead_code)] // Each journey uses its own part of it.
 mod desk;
+#[allow(dead_code)] // Each journey uses its own part of it.
+mod outside;
+
+use std::collections::BTreeSet;
 
 use desk::*;
 use orchard_core::{phase::Status, point::Point, question::State, tries::Next, wait::Step};
 use orchard_store::{
     Advice, Approve, ByItself, CheckOn, CheckState, Chosen, Decide, Finished, Fixed, Handed,
     NewPhase, NewProject, NewSending, NewTask, NewWait, Optional, Order, Part, PauseShown,
-    Published, Saving, Shown, StartsShown, Tapped, Undoes, UpstreamView, Verdict,
+    Published, Refusal, Saving, Shown, StartsShown, Tapped, Undoes, UpstreamView, Verdict, Waiting,
+    WaitsFor,
 };
+use outside::Letter;
 use sqlx::Result;
 
 const ROLLOUT: (Part, &str) = (Part::Phase, "Rollout");
@@ -602,6 +609,126 @@ async fn a_step_that_is_on_again_goes_on_from_its_own_work() -> Result<()> {
     done(approves(&desk, &task, &chosen(true, false), None).await?);
     let (_, from) = begins(&desk, &task, "Switch it on").await?;
     assert_eq!(from, "half of it");
+    Ok(())
+}
+
+/// Its agent waited for news when the owner switched the step off. Switched on again, it asks them, whenever the
+/// news came, and the next agent reads it once. The kind says of "longer" that a task only observes it, so without
+/// the wait nobody would get it.
+#[tokio::test]
+async fn a_step_that_is_on_again_starts_no_agent_and_loses_no_news() -> Result<()> {
+    for event in ["signed", "longer"] {
+        for comes in ["before", "meanwhile", "afterwards"] {
+            println!("{event} {comes}");
+            let desk = Desk::open().await?;
+            let store = &desk.store;
+            done(store.set_balanced(tap(), "codex", true, false).await?);
+            let task = task(&desk, "Times").await?;
+            done(approves(&desk, &task, &chosen(true, false), None).await?);
+            let (build, _) = begins(&desk, &task, "Build").await?;
+            let step = id(&desk, &task, "Switch it on").await?;
+            let letter = outside::followed(store, "home", &step, &Letter::default()).await?;
+            ends(&desk, &build, "built", true).await?;
+            let (rollout, _) = begins(&desk, &task, "Switch it on").await?;
+            let run = rollout.worker;
+            let on = [WaitsFor {
+                artifact: letter.artifact.clone(),
+                reading: 1,
+                events: vec![event.into()],
+            }];
+            let saving = Saving {
+                after: rollout.after,
+                files: "half of it",
+                note: "",
+                handled: &[],
+            };
+            let began = store.wait_for(&run, saving, &on, 7, 1).await?;
+            assert_eq!(began, Waiting::Began);
+            store.confirm_stopped(&run).await?;
+            let news_comes = async || {
+                let now = Letter {
+                    signed: event == "signed",
+                    pages: i64::from(event == "longer"),
+                    ..Letter::default()
+                };
+                let news = outside::see(store, "home", &letter.artifact, 2, &now).await?;
+                assert_eq!(news, 1);
+                Ok::<_, sqlx::Error>(())
+            };
+            let kinds = BTreeSet::from(["letter".to_owned()]);
+            let host_looks = async || store.end_waits("home", &kinds, 60_000).await;
+
+            if comes == "before" {
+                news_comes().await?;
+                host_looks().await?;
+                assert_eq!(store.to_continue("home").await?.len(), 1, "it would go on");
+            }
+            done(approves(&desk, &task, &chosen(false, false), None).await?);
+            if comes == "meanwhile" {
+                news_comes().await?;
+                host_looks().await?;
+            }
+            assert_eq!(store.to_continue("home").await?, []);
+            done(approves(&desk, &task, &chosen(true, false), None).await?);
+            if comes == "afterwards" {
+                news_comes().await?;
+            }
+            host_looks().await?;
+            assert_eq!(store.to_continue("home").await?, []);
+            let went = store.continue_awaited(&run, order()).await?;
+            assert_eq!(went.unwrap_err(), Refusal::Outdated);
+            let wait = store.news_waits("home", Some(&task)).await?.remove(0);
+            let why = "You approved the brief without this phase meanwhile.";
+            assert_eq!(wait.why.as_deref(), Some(why));
+
+            let news = store.news_of_task("home", &task).await?.remove(0);
+            let waiting: Vec<_> = news.waiting.iter().map(|one| &*one.event).collect();
+            assert_eq!(waiting, [event]);
+            let (_, from) = begins(&desk, &task, "Switch it on").await?;
+            assert_eq!(from, "half of it");
+            let news = store.news_of_task("home", &task).await?.remove(0);
+            assert_eq!((news.waiting.len(), news.given.len()), (0, 1));
+        }
+    }
+    Ok(())
+}
+
+/// Only a step that was off asks again. One that was on all the time goes on as after every approval.
+#[tokio::test]
+async fn another_step_that_waits_goes_on_when_one_is_switched_on() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    done(store.set_balanced(tap(), "codex", true, false).await?);
+    let task = task(&desk, "Times").await?;
+    done(approves(&desk, &task, &chosen(false, false), None).await?);
+    let (build, _) = begins(&desk, &task, "Build").await?;
+    let step = &build.worker.phase;
+    let letter = outside::followed(store, "home", step, &Letter::default()).await?;
+    let on = [WaitsFor {
+        artifact: letter.artifact.clone(),
+        reading: 1,
+        events: vec!["signed".into()],
+    }];
+    let saving = Saving {
+        after: build.after,
+        files: "half of it",
+        note: "",
+        handled: &[],
+    };
+    let began = store.wait_for(&build.worker, saving, &on, 7, 1).await?;
+    assert_eq!(began, Waiting::Began);
+    store.confirm_stopped(&build.worker).await?;
+    done(approves(&desk, &task, &chosen(true, false), None).await?);
+    let signed = Letter {
+        signed: true,
+        ..Letter::default()
+    };
+    outside::see(store, "home", &letter.artifact, 2, &signed).await?;
+    let kinds = BTreeSet::from(["letter".to_owned()]);
+    store.end_waits("home", &kinds, 60_000).await?;
+    let ready = store.to_continue("home").await?;
+    let ready: Vec<_> = ready.iter().map(|one| &one.phase).collect();
+    assert_eq!(ready, [step]);
     Ok(())
 }
 

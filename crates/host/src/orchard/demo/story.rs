@@ -413,6 +413,7 @@ impl Visitor {
             request_id: Self::tap(),
             budget: BudgetChoice::NoLimit,
             was: Budget::NotSet,
+            starts: None,
         };
         let done = self.orchard.set_budget(&self.owner, account, budget).await;
         done.map(drop)
@@ -884,6 +885,7 @@ impl Visitor {
                 thread: None,
                 about: None,
                 initiative: None,
+                new_initiative: None,
                 draft: None,
                 account_id: LEAD.into(),
                 signed_in: desk.tools.who(LEAD),
@@ -895,6 +897,7 @@ impl Visitor {
                     .and_then(|one| one.marks.last())
                     .map(|mark| mark.n),
                 pause: None,
+                interrupt: None,
             };
             match desk.write_to_lead(&self.owner, project, write).await {
                 Err(refusal) if is_for_now(&refusal) => sleep(BETWEEN).await,
@@ -935,6 +938,7 @@ impl Visitor {
                         generation: before.run.generation,
                         working: false,
                         newest: before.newest,
+                        interrupt: None,
                     };
                     let id = &before.id;
                     desk.write_in_thread(owner, id, write).await?

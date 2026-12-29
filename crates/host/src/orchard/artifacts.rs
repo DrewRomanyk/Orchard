@@ -953,6 +953,9 @@ fn came(wait: &NewsWaitView, linked: &[TaskArtifact]) -> Vec<String> {
     all
 }
 
+const LOOK_AND_CONTINUE: &str =
+    "No agent starts by itself for it now. Look at the news, and continue the phase.";
+
 /// `starts` if an agent goes on by itself in a moment, or `stuck` says why it could not.
 fn shown_wait(
     wait: &NewsWaitView,
@@ -977,11 +980,11 @@ fn shown_wait(
         .as_ref()
         .and_then(|_| match (wait.why.is_some(), starts) {
             (false, true) => stuck,
-            (false, false) => Some(
-                "No agent starts by itself for it now. Look at the news, and continue the phase."
-                    .into(),
-            ),
-            (true, _) => Some("Continue the phase if it should go on without that.".into()),
+            (false, false) => Some(LOOK_AND_CONTINUE.into()),
+            (true, _) if came.is_empty() => {
+                Some("Continue the phase if it should go on without that.".into())
+            }
+            (true, _) => Some(LOOK_AND_CONTINUE.into()),
         });
     PhaseWait {
         on: on.collect(),

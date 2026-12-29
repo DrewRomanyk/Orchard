@@ -16,8 +16,10 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     initiatives::open_for,
-    left_out::{ends, is_left_out},
+    interrupts::{Interrupting, give},
+    left_out::{comes_back, ends},
     own_words::DECIDED,
+    pauses::For,
     read::HowToTry,
     requests::GoesOn,
     reviews::is_of_pull_request,
@@ -507,7 +509,7 @@ impl Store {
             return Ok(Refusal::Missing.into());
         };
         if !open_for(&mut tx, space, found.task(), undoes.opens).await?
-            || !is_left_out(&mut tx, space, found.task(), undoes.left_out).await?
+            || !comes_back(&mut tx, space, found.task(), undoes.left_out).await?
         {
             return Ok(Refusal::Outdated.into());
         }
@@ -594,8 +596,40 @@ impl Store {
         publication: i64,
         receiver: Receiver<'_>,
     ) -> Result<Tapped<()>> {
+        let told = self.tell_phase(tap, phase, text, publication, receiver, None);
+        Ok(told.await?.map(|_| ()))
+    }
+
+    /// The same, and the agent at work ends here and goes on once with these words, see
+    /// [`Store::start_interrupted`]. The Host still has to end its process, as with [`Store::stop`].
+    pub async fn interrupt_with_note(
+        &self,
+        tap: Tap<'_>,
+        phase: &str,
+        text: &str,
+        publication: i64,
+        receiver: Receiver<'_>,
+        interrupts: Interrupting<'_>,
+    ) -> Result<Tapped<Worker>> {
+        let told = self.tell_phase(tap, phase, text, publication, receiver, Some(interrupts));
+        Ok(told.await?.map(|stopped| stopped.expect("it was at work")))
+    }
+
+    async fn tell_phase(
+        &self,
+        tap: Tap<'_>,
+        phase: &str,
+        text: &str,
+        publication: i64,
+        receiver: Receiver<'_>,
+        interrupts: Option<Interrupting<'_>>,
+    ) -> Result<Tapped<Option<Worker>>> {
         let text = text.trim();
         let what = json(&("note", phase, text, publication, receiver));
+        let what = match interrupts {
+            None => what,
+            Some(_) => json(&(what, "interrupt")),
+        };
         let mut tx = self.write().await?;
         if let Some(earlier) = tap.earlier(&mut tx, &what, Touches::Phase(phase)).await? {
             return Ok(earlier.into());
@@ -619,11 +653,32 @@ impl Store {
         if text.is_empty() {
             return Ok(Refusal::NoteNeeded.into());
         }
+        if interrupts.is_some() && !receiver.working {
+            return Ok(Refusal::Outdated.into());
+        }
         tell_note(&mut tx, tap, phase, publication, (text, "")).await?;
+        let stopped = interrupts.map(|_| Worker {
+            space: tap.space.into(),
+            phase: phase.into(),
+            generation: receiver.generation,
+        });
+        if let (Some(worker), Some(now)) = (&stopped, interrupts) {
+            let message = sqlx::query_scalar(
+                "SELECT max(id) FROM deliveries WHERE space=? AND phase=? AND state='pending'",
+            )
+            .bind(tap.space)
+            .bind(phase)
+            .fetch_one(&mut *tx)
+            .await?;
+            let start = For::Phase(phase);
+            if let Err(why) = give(&mut tx, tap, worker, message, start, now).await? {
+                return Ok(why.into());
+            }
+        }
         tap.record(&mut tx, &what, phase, facts.is_for.project())
             .await?;
         tx.commit().await?;
-        Ok(Tapped::Done(()))
+        Ok(Tapped::Done(stopped))
     }
 
     /// A worker's claim about its latest save, with what it did and saw. Safe to repeat. The Host

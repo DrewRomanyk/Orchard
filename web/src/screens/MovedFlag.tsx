@@ -190,7 +190,7 @@ export function LetMoves({ task, plans, accounts }: { task: Task; plans: Rollout
   const read = readPlans(plans);
   const readers = useLogReaders(task, plans, accounts);
   const shown = useShown(publication && { publication: publication.number, revision: publication.revision, read, readers: readers.takes }, {
-    publication: "the approval of the design", revision: "the approved revision", read: whatItDoes, readers: readers.news,
+    publication: "the approval of the brief", revision: "the approved revision", read: whatItDoes, readers: readers.news,
   });
   return (
     <>

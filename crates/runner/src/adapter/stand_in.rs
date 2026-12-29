@@ -189,6 +189,10 @@ impl Reader for StandInReader {
         Answered::new("", &self.model.take()?)
     }
 
+    fn limit(&self) -> Option<Ending> {
+        self.repeats.as_ref()?.1.limit()
+    }
+
     fn end(&mut self, exit: Exit) -> Ending {
         if self.finished && exit.code == Some(0) {
             return Ending::Finished;

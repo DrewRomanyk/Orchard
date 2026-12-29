@@ -1,3 +1,4 @@
+// Guards rights, leaves: a program with the owner's cookie reads nothing
 import { createServer, request, type IncomingHttpHeaders, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test } from "./orchard.ts";

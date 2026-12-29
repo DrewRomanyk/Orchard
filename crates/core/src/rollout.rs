@@ -113,10 +113,7 @@ pub fn named(design: &str) -> Result<Vec<Schedule>, String> {
         .collect::<Result<_, _>>()?;
     let mut flags = BTreeSet::new();
     match all.iter().find(|one| !flags.insert(&*one.flag)) {
-        Some(twice) => Err(format!(
-            "The design has two schedules for “{}”.",
-            twice.flag
-        )),
+        Some(twice) => Err(format!("There are two schedules for “{}”.", twice.flag)),
         None => Ok(all),
     }
 }
@@ -138,7 +135,7 @@ fn blocks(design: &str) -> Result<Vec<String>, String> {
             None if line.trim_end() == BEGINS => open = Some(Vec::new()),
             None if looks_like_one(line) => {
                 return Err(format!(
-                    "A schedule begins with a line that is only “{BEGINS}”, and the design has “{}”.",
+                    "A schedule begins with a line that is only “{BEGINS}”, and this has “{}”.",
                     line.trim()
                 ));
             }
@@ -146,7 +143,7 @@ fn blocks(design: &str) -> Result<Vec<String>, String> {
         }
     }
     match open {
-        Some(_) => Err("The design has a schedule for a flag that does not end.".into()),
+        Some(_) => Err("The schedule for a flag does not end.".into()),
         None => Ok(all),
     }
 }

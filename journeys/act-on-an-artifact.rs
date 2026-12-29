@@ -1,3 +1,4 @@
+// Guards rights, tap, data: a kind runs and acts only after a yes, and once
 //! Something outside of Orchard through the real Host: a folder with a kind that a stranger wrote, the
 //! owner's yes to its files, a link to a task, its news, and an action with one tap.
 #![cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]
@@ -297,6 +298,11 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     assert_eq!(over["ended"], came, "{over}");
     assert!(over["needsTap"].is_string(), "{over}");
 
+    // The tap that allows the account lets it go on, so the page names it there.
+    let allows = host.get("/api/accounts/stand-in/budget");
+    assert_eq!(allows["starts"], json!([]), "{allows}");
+    assert_eq!(allows["goesOn"][0]["name"], "Implement", "{allows}");
+
     // In a paused project the page names it as soon as the end of the pause lets it go on.
     let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
     let paused = host.tap(&format!("{project}/pause"), &json!({ "newest": 0 }));
@@ -316,6 +322,85 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     assert_eq!(done["result"]["summary"], "It was turned off.", "{done}");
     let news = &host.task(&task)["artifacts"][0]["waiting"];
     assert_eq!(*news, json!([]), "it dealt with all of it");
+    host.stop();
+}
+
+/// The page says "Taken up again. Nothing has started.", and that stays so, also after Orchard died. The agent
+/// reads what it waited for once the owner lets it go on, and reads it once.
+#[test]
+fn an_agent_with_news_does_not_go_on_because_its_task_is_taken_up_again() {
+    let outside = Outside::new();
+    let over = outside.place.path("over");
+    let waits = format!("until [ -e '{}' ]; do sleep 0.05; done", over.display());
+    fs::write(outside.place.path("until-over.sh"), waits).unwrap();
+    let script = format!(
+        "write a.txt One\nrun sh {}\nfinish\n== run 2\ncall take_messages {{}}\nwrite b.txt Two\n\
+         call finish_phase {{\"summary\": \"It was turned off.\", \"gaps\": [], \"handled\": \"$ids\"}}\n\
+         finish\n",
+        outside.place.path("until-over.sh").display()
+    );
+    outside.place.script("implement", &script);
+    let host = Orchard::start(&outside.place);
+    // On this account agents start by themselves.
+    host.allow_spending();
+    let project = host.add_project(&outside.place);
+    let task = host.add_task(&project, "New menu");
+    agree(&host);
+    let artifact = link(&host, &outside, "new-menu", &task);
+    let run = host.start_phase(&task, "Implement");
+    let run = phase(&run, "Implement");
+    call(&outside.place, run, "get_brief", &json!({})).unwrap();
+    let on = json!({
+        "note": "The switch is built.",
+        "on": [{"artifact": artifact["id"], "reading": artifact["reading"], "events": ["turned_off"]}],
+    });
+    call(&outside.place, run, "wait_for", &on).unwrap();
+    fs::write(over, "").unwrap();
+    host.until_status(&task, "Implement", "waits");
+
+    let shown = host.task(&task);
+    host.tap(&format!("/api/tasks/{task}/drop"), &dropping(&shown));
+    outside.change("new-menu", |switch| switch["on"] = false.into());
+    look(&host, &artifact);
+    until("its wait ended", || {
+        let now = host.task(&task);
+        (phase(&now, "Implement")["waitsFor"]["ended"].is_string()).then_some(())
+    });
+    let up = json!({ "requestId": new_id(), "publication": 1 });
+    host.tap(&format!("/api/tasks/{task}/take-up"), &up);
+
+    // Orchard starts by itself what it may. So once another agent came and went, this one would be there.
+    let stays = |host: &Orchard, other: &str| {
+        let other = host.add_task(&project, other);
+        let (path, yes) = by_itself(host, &host.task(&other), STAND_IN, &["Implement"]);
+        host.tap(&path, &yes);
+        host.until(&other, "Implement", |phase| {
+            phase["run"].is_object() && phase["status"] != "working"
+        });
+        let now = host.task(&task);
+        let now = phase(&now, "Implement");
+        assert_eq!(now["run"]["generation"], 1, "nobody tapped: {now}");
+        assert_eq!(now["status"], "continue", "{now}");
+        let wait = &now["waitsFor"];
+        assert_eq!(wait["ended"], "You dropped the task meanwhile.", "{wait}");
+        let needs =
+            "No agent starts by itself for it now. Look at the news, and continue the phase.";
+        assert_eq!(wait["needsTap"], needs, "{wait}");
+    };
+    stays(&host, "Another");
+    host.signal("-KILL");
+    host.died();
+    let host = Orchard::start(&outside.place);
+    stays(&host, "One more");
+    let news = |host: &Orchard| host.task(&task)["artifacts"][0]["waiting"].clone();
+    assert_ne!(news(&host), json!([]), "it is not lost");
+
+    host.resume(&task, "Implement");
+    let done = host.until_status(&task, "Implement", "result");
+    let done = phase(&done, "Implement");
+    assert_eq!(done["result"]["summary"], "It was turned off.", "{done}");
+    assert_eq!(done["run"]["generation"], 2, "{done}");
+    assert_eq!(news(&host), json!([]), "it dealt with all of it");
     host.stop();
 }
 
