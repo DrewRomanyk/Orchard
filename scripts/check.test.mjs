@@ -872,9 +872,10 @@ test("a quick check puts down which tests failed, and what failed or never ran w
   const file = "journeys/one-tap.rs", put = `${root}-put.json`, STEP = "Rust: the nearest tests and the guards", rust = (more = {}) => ["rust-tests.mjs --at-once", 1, { isWhole: true, files: { [file]: { ran: 1, failed: ["it_breaks"] } }, share: { all: ["a"], ran: ["a"], late: [], untried: [] }, ...more }, "---- one-tap it_breaks stdout ----\npanicked at a.rs:1:1:\nleft\n"];
   // The second one found no time, so the report does not name it.
   for (const one of [file, "journeys/answer-once.rs"]) appendFileSync(join(root, one), "\n");
+  let lists;
   const of = (ends, ...args) => {
     rmSync(put, { force: true });
-    const { status, said } = runWith(args.includes("--part") ? { PROCESSORS: "4" } : {}, ends, "--quick", "HEAD", ...args, put);
+    const { status, said } = runWith({ ...(args.includes("--part") && { PROCESSORS: "4" }), lists }, ends, "--quick", "HEAD", ...args, put);
     assert.equal(status, 1, said);
     return JSON.parse(readFileSync(put, "utf8"));
   };
@@ -891,11 +892,24 @@ test("a quick check puts down which tests failed, and what failed or never ran w
     appendFileSync(join(root, "journeys/answer-once.rs"), "\n#[test]\nfn one_more() {}\n");
     const more = of([rust()], "--write");
     assert.deepEqual([more.unnamed, more.unrepeated], [[], ["journeys/answer-once.rs one_more"]]);
+    // Of a file in which all changed the list has the whole place, because it can have tests that nobody can read by themselves, and none of those is counted.
+    writeFileSync(join(root, "web/tests/browser/ask.spec.ts"), 'import { test } from "@playwright/test";\nfor (const how of [1, 2]) test(`new ${how}`, () => {});\n');
+    writeFileSync(join(root, "journeys/answer-once.rs"), "#[test]\nfn one_more() {}\n#[test]\nfn and_more() {}\nmany!(others);\n");
+    const whole2 = of([rust()], "--write");
+    assert.deepEqual([whole2.unnamed, whole2.unrepeated.toSorted()], [[], ["journeys/answer-once.rs *", "tests/browser/ask.spec.ts"]]);
+    assert.deepEqual(of([rust()], "--part", "rust:1/1", "--tell").unrepeated, ["journeys/answer-once.rs *"], "of what stands in this part");
+    // One that Rust ignores stands beside it, because playing the whole file says nothing about that one.
+    const again = { isWhole: true, files: { "journeys/answer-once.rs": { ran: 5, failed: ["one_more"] } }, late: [], untried: [{ source: "journeys/answer-once.rs", name: "and_more" }] };
+    assert.deepEqual(of([["--times 5", 1, again]], "--write").unrepeated.toSorted().slice(0, 2), ["journeys/answer-once.rs *", "journeys/answer-once.rs and_more"]);
+    git("checkout", "--quiet", "web/tests/browser/ask.spec.ts", "journeys/answer-once.rs");
     // Playwright says "ok" of a test that never began, because one before it failed.
     appendFileSync(join(root, MAY), "\n");
     const page = (...tests) => of([["test:browser", 1, pageReport([[MAY, "a (tap)", "unexpected"], ...tests])]], "--write");
     assert.deepEqual(names(page().again), [[MAY, "group › a (tap)", "Browser: test:browser"]]);
     assert.deepEqual([page([MAY, "another", "expected"]).unnamed, page([MAY, "another", "skipped"]).unnamed], [[], ["Browser: test:browser"]]);
+    // Nor does anybody know how one ended that was chosen and stands in no report.
+    lists = ["a (tap)", "another"].map((title, at) => ({ file: MAY.slice("web/".length), title, project: "phone", line: at + 1 }));
+    assert.deepEqual([page([MAY, "another", "expected"]).unnamed, page().unnamed], [[], ["Browser: test:browser"]]);
   } finally {
     git("checkout", "--quiet", ".");
     rmSync(put, { force: true });

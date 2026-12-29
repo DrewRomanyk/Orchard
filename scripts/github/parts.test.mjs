@@ -26,7 +26,7 @@ function good(its = plan) {
   const { build, behind, alone } = partsOf(its);
   return [...build, ...behind, ...alone].map((text) => {
     const part = readPart(text), names = NAMES.filter(name => kindOf(name) === part.kind && (part.at === 1 || isDivided(name)));
-    return { commit: SHA, since: OLD, part: text, what: "the quick check", everyStep: NAMES, guarded: its.guarded, leftOut: ["Contracts"], isStopped: false, late: [], repeated: { all: ["a", "b"], missed: [] },
+    return { commit: SHA, since: OLD, part: text, what: "the quick check", everyStep: NAMES, guarded: its.guarded, leftOut: ["Contracts"], isStopped: false, late: [], repeated: { all: ["a", "b"], missed: [] }, unrepeated: [],
       steps: names.map((name) => {
         const all = isDivided(name) ? TESTS : undefined, ran = all && share(all, part, { keyOf: one => one, secondsOf: () => 1 });
         return { name, is: "pass", took: "   1.0 s", command: "x", said: all ? said.rust(ran.length) : said.other, isRepeat: name === AGAIN, ...(all && { share: { all, ran, late: [], untried: [] } }) };
@@ -349,9 +349,9 @@ test("the tests that failed are named once, and whatever has no name of a test i
   };
   const fails = (step, ...failures) => Object.assign(step, { is: "FAIL", isNamed: true, failures });
   assert.deepEqual(of(at => (fails(at(RUST), one), fails(at(AGAIN), { ...one }), fails(at(PAGES), other, { ...other, project: "desktop" }))), { tests: [{ ...one, project: undefined }, other, { ...other, project: "desktop" }], page: "x/1", unnamed: [], unrepeated: [] });
-  const { unnamed, unrepeated } = of((at, told) => (fails(at(RUST), one), at(AGAIN).is = "not run", told[1].repeated.missed = ["b", "a"], told[2].repeated.missed = ["b"]));
+  const { unnamed, unrepeated } = of((at, told) => (fails(at(RUST), one), at(AGAIN).is = "not run", told[1].unrepeated = ["b", "a"], told[2].unrepeated = ["b"]));
   assert.deepEqual([unnamed, unrepeated], [[], ["b", "a"]], "a repeat never runs once something failed, and somebody else has to play its tests");
-  assert.deepEqual(of((at, told) => (fails(at(RUST), one), Object.assign(told[1], { commit: OLD }).repeated.missed = ["b"])).unrepeated, [], "of another commit");
+  assert.deepEqual(of((at, told) => (fails(at(RUST), one), Object.assign(told[1], { commit: OLD }).unrepeated = ["b"])).unrepeated, [], "of another commit");
   // A part that names all that failed still says which tests it ran.
   const lost = (at, told) => told.filter(its => its.steps.some(step => step.name === RUST)).at(-1).steps.find(step => step.name === RUST).share.ran.pop();
   assert.match(of((at, told) => (fails(at(RUST), one), lost(at, told))).unnamed.join(), /^no part ran 1 of 10 tests of "[^"]+", such as journeys\/a\.rs test_\d$/);

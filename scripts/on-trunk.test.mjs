@@ -36,7 +36,8 @@ test("a test that the change brings has to pass each of ten times, at exactly it
   assert.deepEqual(testAt("tests/browser/a.spec.ts:12"), { file: "web/tests/browser/a.spec.ts", line: 12 });
   assert.deepEqual(testAt("tests/host/a.spec.ts"), { file: "web/tests/host/a.spec.ts", line: undefined });
   assert.deepEqual(testAt("crates/core/src/lib.rs x::y"), { file: "crates/core/src/lib.rs", name: "x::y" });
-  for (const place of ["journeys/a.rs *", "journeys/a.rs", "scripts/a.test.mjs:3", "x tests/browser/a.spec.ts:1", "", "--config=x.spec.ts"]) assert.equal(testAt(place), undefined, place);
+  assert.deepEqual(["journeys/a.rs *", "crates/core/src/lib.rs x::y::*"].map(testAt), [{ file: "journeys/a.rs", name: "*" }, { file: "crates/core/src/lib.rs", name: "x::y::*" }]);
+  for (const place of ["journeys/a.rs", "journeys/a.rs a*", "tests/panel/a.spec.ts:1", "tests/browser/../a.spec.ts", "scripts/a.test.mjs:3", "x tests/browser/a.spec.ts:1", "", "--config=x.spec.ts"]) assert.equal(testAt(place), undefined, place);
 });
 
 test("what failed is read from exactly the check that the status names, and what was played only for exactly this commit", () => {
@@ -82,6 +83,15 @@ test("only a report that has its end says how often a test failed", () => {
   // By its place it counts on all devices, and a whole file with everything in it.
   assert.deepEqual([9, 5, 6].map(line => countIn(said, { file: PAGE.file, line }, "/x")), [{ of: 4, failed: 3 }, { of: 1, failed: 1 }, { of: 0, failed: 0 }]);
   assert.deepEqual([countIn(said, { file: PAGE.file }, "/x"), countIn(said, { file: "web/tests/browser/b.spec.ts" }, "/x")], [{ of: 5, failed: 4 }, { of: 0, failed: 0 }]);
+  // Where no browser begins, each test fails on every commit.
+  for (const message of ["Error: browserType.launch: Executable doesn't exist at /x", "Error: browserType.launchPersistentContext: Target closed"]) {
+    const none = structuredClone(said);
+    none.suites[0].suites[0].specs[0].tests[1].results = [{ errors: [{ message }] }];
+    assert.equal(countIn(none, PAGE, "/x"), undefined, message);
+  }
+  const other = structuredClone(said);
+  other.suites[0].suites[0].specs[0].tests[1].results = [{ errors: [{ message: "Error: it broke" }, {}] }];
+  assert.deepEqual(countIn(other, PAGE, "/x"), { of: 3, failed: 2 });
   assert.equal(countIn({ ...said, errors: ["x"] }, PAGE, "/x"), undefined);
 });
 
@@ -129,7 +139,7 @@ function inside(use) {
     // It stands in for the tests: each name fails as often as the commit says, and one that it does not know never ran.
     write(join(root, "bin/mise"), `#!${process.execPath}\nconst fs = require("node:fs"), args = process.argv.slice(2);
       fs.appendFileSync(${JSON.stringify(join(root, "env"))}, JSON.stringify(process.env) + "\\n");
-      if (args.includes("install")) process.exit(fs.existsSync(${JSON.stringify(join(root, "no-packages"))}) ? 1 : 0);
+      if (args.includes("install")) process.exit(fs.existsSync(${JSON.stringify(join(root, "no-"))} + (args.includes("playwright") ? "browser" : "packages")) ? 1 : 0);
       const [file, name] = args[args.indexOf("--only") + 1].split(" "), state = JSON.parse(fs.readFileSync("state")), commit = require("node:child_process").execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
       fs.appendFileSync(${JSON.stringify(join(root, "played"))}, commit + " " + name + "\\n");
       if (state === "broken") process.exit(1);
@@ -201,9 +211,13 @@ test("it plays what the change brings and the check did not repeat, on the chang
   const { status, error } = run("7");
   assert.deepEqual([status, /Not every test that this change brings passed each time\./.test(error)], [1, true], error);
   assert.match(said(), /shaky failed 1 of 10 times, and has to pass 10 of 10\n- journeys\/a\.rs gone failed 0 of 0 times, and has to pass/);
+  // Also if nothing failed on main, the new ones play on the change.
+  change(now => now.runs = failed(["fresh"], { unrepeated: [at("shaky")] }));
+  assert.equal(run("7").status, 1);
+  assert.deepEqual(read("played").trim().split("\n").slice(-2), [`${trunk} fresh`, `${head} shaky`]);
   const before = hub().said.length;
-  change(now => now.runs = failed(["old"], { unrepeated: [`${RUST.file} *`] }));
-  assert.match(run("7").error, /^Nobody can play journeys\/a\.rs \* by itself/);
+  change(now => now.runs = failed(["old"], { unrepeated: ["tests/panel/a.spec.ts:3"] }));
+  assert.match(run("7").error, /^Nobody can play tests\/panel\/a\.spec\.ts:3 by itself/);
   assert.equal(hub().said.length, before);
 }));
 
@@ -220,20 +234,26 @@ test("it starts nothing of somebody who may not write here, of no check that is 
   }
   assert.equal(read("env"), "", "nothing ran");
   has({});
-  write(join(git("rev-parse", "--show-toplevel"), "../no-packages"), "");
-  assert.match(run("7").error, /^The packages of the page could not be installed at \w{7}\./);
+  for (const what of ["browser", "packages"]) {
+    write(join(git("rev-parse", "--show-toplevel"), `../no-${what}`), "");
+    assert.match(run("7").error, new RegExp(`^The ${what} of the page could not be installed at \\w{7}\\.`));
+  }
   assert.deepEqual([read("played"), hub().said], ["", []]);
 }));
 
-test("what it starts gets no token of whoever starts it, and builds in a folder of its own", () => inside(({ git, commit, change, run, read, home }) => {
+test("what it starts gets no token of whoever starts it, and builds in a folder of its own", () => inside(({ git, commit, change, run, read, home, write }) => {
+  // Whatever somebody set for Git, no script of a branch runs with what they have.
+  write(join(git("rev-parse", "--show-toplevel"), "hooks/post-checkout"), `#!/bin/sh\nenv > "${home}-hook"\n`, 0o755);
+  git("config", "core.hooksPath", "hooks");
   commit({ old: 4 });
-  git("checkout", "--quiet", "-b", "part");
+  git("-c", "core.hooksPath=/dev/null", "checkout", "--quiet", "-b", "part");
   const head = commit({ old: 4, mine: 1 });
   push(git);
   change(now => Object.assign(now, { head, statuses: { [head]: [RED] }, runs: failed(["old"]) }));
   assert.equal(run("7").status, 0);
   const all = read("env").trim().split("\n").map(line => JSON.parse(line));
-  assert.equal(all.length, 4, "the packages and the test, twice");
+  assert(!existsSync(`${home}-hook`), "a hook ran");
+  assert.equal(all.length, 6, "the packages, the browser and the test, twice");
   for (const env of all) {
     assert.deepEqual(["GH_TOKEN", "SSH_AUTH_SOCK", "SOMETHING_NEW", "ORCHARD_HAS_HEAVY_LOCK"].filter(name => name in env), []);
     assert(!Object.values(env).includes("secret"));

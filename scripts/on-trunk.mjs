@@ -56,9 +56,9 @@ export const notShown = (tests, played) => tests.filter(test => !isOfTrunk(playe
 
 /** Of these places the ones whose tests nobody showed to pass each time on the change. */
 export const notRepeated = (places, played) => places.filter(place => !(played?.repeated ?? []).some(({ place: its, here }) => its === place && here.of >= TIMES && here.failed === 0));
-/** The test at a place, in the words of repeat.mjs. In TypeScript it has the number of its line, or it is a whole file. */
+/** The test at a place, in the words of repeat.mjs. A place can stand for a whole file, or in Rust for a module of it. */
 export function testAt(place) {
-  const [, spec, line] = /^(tests\/\S+\.spec\.ts)(?::(\d+))?$/.exec(place) ?? [], [, file, name] = /^(\S+\.rs) ([^*\s]+)$/.exec(place) ?? [];
+  const [, spec, line] = /^(tests\/(?:browser|host)\/[\w.-]+\.spec\.ts)(?::(\d+))?$/.exec(place) ?? [], [, file, name] = /^(\S+\.rs) ([\w:]+|(?:\w+::)*\*)$/.exec(place) ?? [];
   return spec ? { file: `web/${spec}`, line: line && Number(line) } : file && { file, name };
 }
 
@@ -75,7 +75,9 @@ export function commandFor({ file, name, project, line }, report, crateOf) {
     "--repeat-each", String(TIMES), "--workers", String(AT_ONCE), "--output", "test-results/on-trunk", "--reporter", "list,json"];
 }
 
-/** How often the test ran and failed there, by its own report. Nothing if it says that something else went wrong too. */
+/** What Playwright says if no browser began. Then a test fails on every commit, and that says nothing about one. */
+const NO_BROWSER = /browserType\.launch\w*:|Executable doesn't exist/;
+/** How often the test ran and failed there, by its own report. Nothing if it says that something else went wrong too, or if its browser never began. */
 export function countIn(said, test, root) {
   if (test.file.endsWith(".rs")) {
     const its = said.files[test.file];
@@ -88,12 +90,15 @@ export function countIn(said, test, root) {
     ...(suite.suites ?? []).flatMap(inner => look(inner, [...above, inner.title])),
   ];
   const its = said.suites.flatMap(suite => look(suite, [])).filter(({ projectName, status }) => (!test.project || projectName === test.project) && status !== "skipped");
+  if (its.some(({ results = [] }) => results.some(({ errors = [] }) => errors.some(({ message }) => NO_BROWSER.test(message))))) return undefined;
   return { of: its.length, failed: its.filter(({ status }) => status !== "expected").length };
 }
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const ask = (command, args, cwd = root) => execFileSync(command, args, { cwd, encoding: "utf8", timeout: 120_000, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] }).trim();
-const gh = (...args) => ask("gh", args), git = (...args) => ask("git", args), inCopy = (...args) => ask("git", args, copy);
+// Git may start no script of a branch, whatever somebody has set for theirs.
+const QUIET = ["-c", "core.hooksPath=/dev/null"];
+const gh = (...args) => ask("gh", args), git = (...args) => ask("git", [...QUIET, ...args]), inCopy = (...args) => ask("git", [...QUIET, ...args], copy);
 const fetch = (...shas) => git("-c", "url.https://github.com/.insteadOf=git@github.com:", "-c", "url.https://github.com/.insteadOf=ssh://git@github.com/", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
   "fetch", "--quiet", "origin", `+refs/heads/${TRUNK}:refs/remotes/${ORIGINS}`, ...shas);
 const statusesOf = commit => JSON.parse(gh("api", `repos/{owner}/{repo}/commits/${commit}/statuses?per_page=100`));
@@ -105,7 +110,10 @@ function goTo(commit) {
   if (!existsSync(copy)) git("worktree", "add", "--quiet", "--detach", copy, commit);
   if (inCopy("status", "--porcelain")) refuse(`Somebody changed files in ${copy}. Look at them first.`);
   inCopy("checkout", "--quiet", "--detach", commit);
-  if (spawnSync("mise", ["exec", "--", "pnpm", "--dir", "web", "install", "--frozen-lockfile"], { cwd: copy, env, stdio: ["ignore", "ignore", "inherit"] }).status !== 0) refuse(`The packages of the page could not be installed at ${short(commit)}.`);
+  // As github/checks.mjs does. Without its browser each test of the page would fail on both commits.
+  for (const [what, ...command] of [["packages", "install", "--frozen-lockfile"], ["browser", "exec", "playwright", "install", "chromium"]]) {
+    if (spawnSync("mise", ["exec", "--", "pnpm", "--dir", "web", ...command], { cwd: copy, env, stdio: ["ignore", "ignore", "inherit"] }).status !== 0) refuse(`The ${what} of the page could not be installed at ${short(commit)}.`);
+  }
 }
 function play(test, commit, says = keyOf(test)) {
   const report = join(copy, "target/on-trunk.json");
