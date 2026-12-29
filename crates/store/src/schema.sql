@@ -672,6 +672,8 @@ CREATE TABLE IF NOT EXISTS rollouts (
     -- What Orchard gave last, and what the last look read. Nobody could read it if that is NULL.
     share REAL NOT NULL CHECK (share BETWEEN 0 AND 100),
     seen REAL,
+    -- Whether that is what the design says, and not another variant. If it is not, nobody counts as having it.
+    as_agreed INTEGER NOT NULL DEFAULT 1 CHECK (as_agreed IN (0, 1)),
     since INTEGER NOT NULL,
     read_to INTEGER NOT NULL,
     is_off INTEGER NOT NULL DEFAULT 0 CHECK (is_off IN (0, 1)),
@@ -727,6 +729,9 @@ CREATE TABLE IF NOT EXISTS flag_ends (
     rollout TEXT NOT NULL,
     -- Since when everyone has it. NULL before that, and while somebody gets something else.
     since INTEGER,
+    -- What was read of the flag since somebody last asked about its end, as texts of its fields. It is written in
+    -- the step that keeps a reading, so nobody misses that somebody turned it back for a moment.
+    readings TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(readings)),
     -- When the owner let an agent take it out of the code, and the accepted result from before.
     begun INTEGER,
     begun_by TEXT,

@@ -23,7 +23,7 @@ pub enum Flag {
 }
 
 impl Flag {
-    fn everyone(self) -> bool {
+    pub fn everyone(self) -> bool {
         matches!(self, Self::There { share: Some(share), as_agreed: true } if is(share, 100.0))
     }
 }
@@ -102,8 +102,11 @@ pub struct Now<'a> {
     /// There is a design that nobody approved yet.
     pub newer_design: bool,
     pub code: Code,
-    /// One for each place that the task has. Without one the owner says it.
+    /// One for each place that the task has.
     pub places: &'a [Runs],
+    /// The owner confirmed that one of these is a place of the task. Without that the owner says that it
+    /// runs: what an agent linked can hold it, and is no yes.
+    pub confirmed: bool,
     /// The owner said that exactly this change runs.
     pub said: bool,
     pub reads: Reads,
@@ -219,7 +222,7 @@ pub fn next(given: &Now<'_>) -> Next {
     if let Some(stands) = not_live(given.places) {
         return Stands(stands);
     }
-    if given.places.is_empty() && !given.said {
+    if !given.confirmed && !given.said {
         return Asks(Ask::IsLive);
     }
     if flag == Flag::Gone {
@@ -300,6 +303,7 @@ mod tests {
             newer_design: false,
             code: Code::Merged,
             places,
+            confirmed: !places.is_empty(),
             said: false,
             reads: Reads::Times(0.0),
             others: &[],
@@ -434,6 +438,19 @@ mod tests {
             ..ready(&[])
         };
         assert_eq!(next(&said), Next::Asks(Ask::Delete));
+        // One that only an agent linked holds it and says no yes.
+        let linked = |runs: &'static [Runs]| Now {
+            confirmed: false,
+            ..ready(runs)
+        };
+        assert_eq!(next(&linked(&[Runs::Yes])), Next::Asks(Ask::IsLive));
+        let not = Next::Stands(Why::NotLive(0));
+        assert_eq!(next(&linked(&[Runs::No { before: false }])), not);
+        let said = Now {
+            said: true,
+            ..linked(&[Runs::Yes])
+        };
+        assert_eq!(next(&said), Next::Asks(Ask::Delete));
     }
 
     #[test]
@@ -481,6 +498,7 @@ mod tests {
         }
         let nowhere = Now {
             places: &[],
+            confirmed: false,
             ..gone(Code::Merged)
         };
         assert_eq!(next(&nowhere), Next::Asks(Ask::IsLive));

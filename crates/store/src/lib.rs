@@ -732,6 +732,12 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "undone_after",
             "INTEGER CHECK (undone_after >= generation)",
         ),
+        // Nobody looks at one again that ended, so what counted for it goes on counting.
+        (
+            "rollouts",
+            "as_agreed",
+            "INTEGER NOT NULL DEFAULT 1 CHECK (as_agreed IN (0, 1))",
+        ),
     ];
     // Read each table once under the same write lock as the changes. Even data with today's
     // version can lack individual columns.

@@ -104,6 +104,8 @@ pub struct EndPlace {
     pub runs: Runs,
     /// What its source says, or why nobody knows it.
     pub says: String,
+    /// By the owner, and not only an agent, it is a place of the task.
+    pub confirmed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,8 +156,10 @@ struct State {
     /// Everything that a tap rests on, but for the tries before.
     rests: String,
     view: EndView,
-    /// The accepted result of the change that takes it out, once that is merged.
-    result: Option<String>,
+    out: Out,
+    now: Flag,
+    /// What was read before this counts in [`State::since`].
+    is_read: bool,
     since: Option<i64>,
     /// No code asks for the flag any more.
     is_out: bool,
@@ -207,15 +211,43 @@ pub(crate) async fn everyone_has(
     Ok(())
 }
 
+/// How many readings wait for somebody who asks. Nobody does while its project is archived.
+const MOST_READINGS: i64 = 100;
+
+/// This is new in the flag. Whoever asks next about its end needs all that was there since the last time, or
+/// a flag that was turned back and on again would look as if everyone had it all the time.
+pub(crate) async fn was_read(
+    tx: &mut SqliteConnection,
+    (space, flag): (&str, &str),
+    fields: &str,
+) -> Result<()> {
+    // Of too many nobody knows what they were, so the days begin again.
+    sqlx::query(
+        "UPDATE flag_ends SET since=iif(json_array_length(readings)<?4,since,NULL),
+            readings=iif(json_array_length(readings)<?4,json_insert(readings,'$[#]',?3),'[]')
+        WHERE space=?1 AND over IS NULL AND begun IS NULL AND since IS NOT NULL
+        AND rollout IN (SELECT id FROM rollouts WHERE space=?1 AND artifact=?2)
+        AND NOT EXISTS (SELECT 1 FROM json_each(readings) o WHERE o.value=?3)",
+    )
+    .bind(space)
+    .bind(flag)
+    .bind(fields)
+    .bind(MOST_READINGS)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// For data from before there were ends. **A task that is done stays done,** and so does a dropped one:
-/// nobody expects anything of it any more. Every other one gets what its approved design says.
+/// nobody expects anything of it any more. Every other flag gets what its own newest design says, also if a
+/// later one was only about other flags.
 pub(crate) async fn from_before(tx: &mut SqliteConnection) -> Result<()> {
     let all: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
         "SELECT r.space, r.id, r.schedule, iif(r.ended='done',r.since,NULL) FROM rollouts r
         JOIN plans p ON p.space=r.space AND p.task=r.task
         WHERE p.done IS NULL AND (r.ended IS NULL OR r.ended='done')
         AND r.publication=(SELECT max(n.publication) FROM rollouts n
-            WHERE n.space=r.space AND n.task=r.task)
+            WHERE n.space=r.space AND n.task=r.task AND n.artifact=r.artifact)
         AND NOT EXISTS (SELECT 1 FROM drops d
             WHERE d.space=r.space AND d.task=r.task AND d.taken_up IS NULL)",
     )
@@ -277,8 +309,9 @@ const COLUMNS: &str = "SELECT e.*, r.task, r.artifact, r.place, r.schedule, r.en
         r.publication, a.theirs, a.version, a.fields, a.kept, a.gone,
         a.why IS NULL AND a.read_at IS NOT NULL AS readable,
         EXISTS (SELECT 1 FROM rollout_moves m JOIN rollouts o ON o.space=m.space AND o.id=m.rollout
+            JOIN artifact_actions x ON x.space=m.space AND x.id=m.action
             WHERE o.space=r.space AND o.task=r.task AND o.artifact=r.artifact AND m.becomes>0
-            AND m.seen_at IS NOT NULL) AS opened_here
+            AND m.seen_at IS NOT NULL AND x.state='did') AS opened_here
     FROM flag_ends e JOIN rollouts r ON r.space=e.space AND r.id=e.rollout
     JOIN artifacts a ON a.space=r.space AND a.id=r.artifact";
 
@@ -309,7 +342,11 @@ fn flag_of(row: &SqliteRow, looked: &EndLooked<'_>) -> Result<Flag> {
     if !row.try_get::<bool, _>("readable")? {
         return Ok(Flag::Unknown);
     }
-    let fields = values(row.try_get("fields")?)?;
+    there(way, row.try_get("fields")?)
+}
+
+fn there(way: Way<'_>, fields: &str) -> Result<Flag> {
+    let fields = values(fields)?;
     let share = way.share.now(&fields);
     Ok(Flag::There {
         share,
@@ -317,8 +354,82 @@ fn flag_of(row: &SqliteRow, looked: &EndLooked<'_>) -> Result<Flag> {
     })
 }
 
+/// Since when everyone has it, by everything that was read since somebody last asked.
+fn since(row: &SqliteRow, looked: &EndLooked<'_>, flag: Flag, now: i64) -> Result<Option<i64>> {
+    let mut since: Option<i64> = row.try_get("since")?;
+    if let Some(way) = looked.way {
+        let readings: Vec<String> = from_json(row.try_get("readings")?)?;
+        for fields in &readings {
+            // When exactly it was right again nobody needs to know, so that is now.
+            since = since.filter(|_| there(way, fields).is_ok_and(Flag::everyone));
+        }
+    }
+    Ok(rule::since(since, flag, now))
+}
+
+/// The change that takes a flag out of the code.
+struct Out {
+    /// Its commit once it is merged. Empty if nobody saw which.
+    commit: Option<String>,
+    /// Its accepted result.
+    result: Option<String>,
+    /// What the owner and the looks said until now is about this one.
+    is_same: bool,
+}
+
+impl Out {
+    async fn read(tx: &mut SqliteConnection, row: &SqliteRow, board: &Board) -> Result<Self> {
+        let (space, task): (&str, &str) = (row.try_get("space")?, row.try_get("task")?);
+        let begun: Option<i64> = row.try_get("begun")?;
+        let before = Self {
+            commit: row.try_get("merged")?,
+            result: row.try_get("result")?,
+            is_same: true,
+        };
+        if begun.is_none()
+            || before
+                .commit
+                .as_deref()
+                .is_some_and(|commit| !commit.is_empty())
+        {
+            return Ok(before);
+        }
+        let known = board.find(task).ok_or(Error::RowNotFound)?;
+        let words = known.words();
+        let work = known.task(&words);
+        // Beginning it took every accepted result back, so what is merged now is this change. Git can show
+        // that before its source says as which commit.
+        let (commit, result) = match merged(tx, space, task).await? {
+            Some(Merged::As(commit)) => (Some(commit), work.result.map(str::to_owned)),
+            Some(Merged::Elsewhere(result)) => (Some(String::new()), Some(result)),
+            // What was merged once stays so, also if the work goes on. But without a commit all of it rests on a
+            // word, and whoever gave that can take it back.
+            None => match &before.result {
+                Some(result) if !work.is_merged(result) => (None, None),
+                _ => return Ok(before),
+            },
+        };
+        Ok(Self {
+            is_same: before.result == result,
+            commit,
+            result,
+        })
+    }
+
+    fn said(&self, row: &SqliteRow) -> Result<bool> {
+        Ok(self.is_same && row.try_get("is_live")?)
+    }
+}
+
+/// The change runs at each of these. If the owner confirmed none, `said` is whether they said so.
+fn runs_at_all(places: &[EndPlace], said: bool) -> bool {
+    places.iter().all(|place| place.runs == Runs::Yes)
+        && (said || places.iter().any(|place| place.confirmed))
+}
+
 /// Where the change has to run: what the design names, and everything else of the task that can say
-/// whether it contains one. **A place that the task got since counts as well.**
+/// whether it contains one. **A place that the task got since counts as well,** also if only an agent said that
+/// it is one, because the old code can run there.
 async fn places(
     tx: &mut SqliteConnection,
     row: &SqliteRow,
@@ -329,11 +440,11 @@ async fn places(
     let (space, task): (&str, &str) = (row.try_get("space")?, row.try_get("task")?);
     let named: Option<&str> = row.try_get("place")?;
     let all = sqlx::query(
-        "SELECT a.id, a.title, a.contains, a.gone, a.why, a.kept, l.linked FROM artifacts a JOIN (
-            SELECT artifact, max(linked) AS linked, min(at) AS at FROM (
-                SELECT artifact, 1 AS linked, at FROM artifact_links WHERE space=?1 AND task=?2
-                    AND ended IS NULL AND confirmed=1 AND artifact<>?3
-                UNION ALL SELECT ?4, 0, -1 WHERE ?4 IS NOT NULL) GROUP BY artifact
+        "SELECT a.id, a.title, a.contains, a.gone, a.why, a.kept, l.linked, l.confirmed FROM artifacts a JOIN (
+            SELECT artifact, max(linked) AS linked, max(confirmed) AS confirmed, min(at) AS at FROM (
+                SELECT artifact, 1 AS linked, confirmed, at FROM artifact_links
+                    WHERE space=?1 AND task=?2 AND ended IS NULL AND artifact<>?3
+                UNION ALL SELECT ?4, 0, 0, -1 WHERE ?4 IS NOT NULL) GROUP BY artifact
         ) l ON l.artifact=a.id WHERE a.space=?1 AND (a.id=?4 OR a.contains IS NOT NULL
             OR a.id IN (SELECT value FROM json_each(?5))) ORDER BY l.at, a.id",
     )
@@ -378,6 +489,7 @@ async fn places(
             id,
             runs,
             says,
+            confirmed: one.try_get("confirmed")?,
         })
     };
     all.iter().map(read).collect()
@@ -435,11 +547,12 @@ async fn others(
             },
         });
     }
-    // Its design can still ask for a schedule, or its code asks for the flag without one. Also one that
-    // was dropped: its right is over then, and what was merged before is still there.
+    // Its design can still ask for a schedule, or its code asks for the flag without one. The word of an agent
+    // is enough, because this only holds the flag. Also one that was dropped: its right is over then, and what
+    // was merged before is still there.
     let linked: Vec<(String, String)> = sqlx::query_as(
         "SELECT l.id, t.title FROM artifact_links l JOIN tasks t ON t.space=l.space AND t.id=l.task
-        WHERE l.space=?1 AND l.artifact=?2 AND l.task<>?3 AND l.ended IS NULL AND l.confirmed=1
+        WHERE l.space=?1 AND l.artifact=?2 AND l.task<>?3 AND l.ended IS NULL
         AND NOT EXISTS (SELECT 1 FROM rollouts r WHERE r.space=l.space AND r.artifact=l.artifact
             AND r.task=l.task AND r.ended IS NOT 'over' AND r.rowid=(SELECT max(n.rowid) FROM rollouts n
                 WHERE n.space=r.space AND n.artifact=r.artifact AND n.task=r.task))
@@ -458,7 +571,8 @@ async fn others(
     Ok(all)
 }
 
-/// The change that takes the flag out of the code of this one runs everywhere.
+/// The change that takes the flag out of the code of this one runs everywhere, **by what is known now.** Nobody
+/// can have asked about its end since.
 async fn is_out(
     tx: &mut SqliteConnection,
     space: &str,
@@ -468,17 +582,15 @@ async fn is_out(
     let Some(row) = row(tx, space, rollout).await? else {
         return Ok(false);
     };
-    let merged: Option<&str> = row.try_get("merged")?;
+    let board = Board::read(tx, space).await?;
+    let out = Out::read(tx, &row, &board).await?;
     let ran: Vec<String> = from_json(row.try_get("ran")?)?;
-    let places = match merged {
+    let places = match out.commit.as_deref() {
         None => return Ok(false),
         Some("") => vec![],
         commit => places(tx, &row, looked, commit, &ran).await?,
     };
-    Ok(match places.is_empty() {
-        true => row.try_get("is_live")?,
-        false => places.iter().all(|place| place.runs == Runs::Yes),
-    })
+    Ok(runs_at_all(&places, out.said(&row)?))
 }
 
 /// The last try to delete this flag and the rollout that it was for, but for the one that is just being
@@ -609,27 +721,14 @@ async fn state(
         return Err(Error::Decode("a flag that stays has no end".into()));
     };
     let flag = flag_of(row, looked)?;
-    let since = rule::since(row.try_get("since")?, flag, now);
+    let since = since(row, looked, flag, now)?;
     let begun: Option<i64> = row.try_get("begun")?;
-    let mut commit: Option<String> = row.try_get("merged")?;
-    let mut result: Option<String> = row.try_get("result")?;
     let board = Board::read(tx, space).await?;
     let known = board.find(&task).ok_or(Error::RowNotFound)?;
     let words = known.words();
     let work_now = known.task(&words);
-    if begun.is_some() && commit.as_deref().is_none_or(str::is_empty) {
-        // Beginning it took every accepted result back, so what is merged now is this change. Git can show
-        // that before its source says as which commit.
-        match merged(tx, space, &task).await? {
-            Some(Merged::As(as_commit)) => {
-                (commit, result) = (Some(as_commit), work_now.result.map(str::to_owned));
-            }
-            Some(Merged::Elsewhere(of)) => (commit, result) = (Some(String::new()), Some(of)),
-            // What was merged once stays so.
-            None => {}
-        }
-    }
-    let code = match (begun, &commit) {
+    let out = Out::read(tx, row, &board).await?;
+    let code = match (begun, &out.commit) {
         (None, _) => {
             // Another flag that still opens waits for the change that is merged now.
             let opens: bool = sqlx::query_scalar(
@@ -658,7 +757,7 @@ async fn state(
     };
     let ran: Vec<String> = from_json(row.try_get("ran")?)?;
     // Of a merge that nobody saw no place can be asked.
-    let places = match commit.as_deref() {
+    let places = match out.commit.as_deref() {
         Some("") => vec![],
         commit => places(tx, row, looked, commit, &ran).await?,
     };
@@ -684,13 +783,11 @@ async fn state(
     .fetch_one(&mut *tx)
     .await?;
     let runs: Vec<_> = places.iter().map(|place| place.runs).collect();
-    let said: bool = row.try_get("is_live")?;
+    let said = out.said(row)?;
     // Only a clear no takes this back. A look that failed takes nothing away from anybody.
-    let runs_everywhere = match &*runs {
-        [] => said || row.try_get("is_out")?,
-        runs if runs.iter().any(|runs| matches!(runs, Runs::No { .. })) => false,
-        runs => runs.iter().all(|runs| *runs == Runs::Yes) || row.try_get("is_out")?,
-    };
+    let was_out = out.is_same && row.try_get("is_out")?;
+    let runs_everywhere = !runs.iter().any(|runs| matches!(runs, Runs::No { .. }))
+        && (was_out || runs_at_all(&places, said));
     let uses: Vec<_> = others.iter().map(|other| other.is).collect();
     // The place that the design names counts only while the task has it. Nothing else can stand in.
     let mut linked = vec![&*flag_id];
@@ -705,6 +802,7 @@ async fn state(
         newer_design,
         code,
         places: &runs,
+        confirmed: places.iter().any(|place| place.confirmed),
         said,
         reads,
         others: &uses,
@@ -718,6 +816,17 @@ async fn state(
             at: tried.at,
         }),
     });
+    // What was away and came back waits for a new tap, also if all else is as it was.
+    let away: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM drops WHERE space=t.space AND task=t.id),
+            (SELECT count(*) FROM archives r JOIN pauses p ON p.number=r.pause
+                WHERE p.space=t.space AND p.project=t.project)
+        FROM tasks t WHERE t.space=? AND t.id=?",
+    )
+    .bind(space)
+    .bind(&task)
+    .fetch_one(&mut *tx)
+    .await?;
     let names = match looked.names {
         Some(names) => names.map(<[String]>::to_vec),
         None => row
@@ -734,8 +843,8 @@ async fn state(
     let uses = others.iter();
     let uses = uses.map(|one| (&one.rollout, &one.title, format!("{:?}", one.is)));
     let rests = json(&(
-        (rollout, word(next), &version, format!("{flag:?}")),
-        (&commit, places_shown(&places), format!("{reads:?}")),
+        (rollout, word(next), &version, format!("{flag:?}"), away),
+        (&out.commit, places_shown(&places), format!("{reads:?}")),
         (&names, looked.deletes, opened_here),
         uses.collect::<Vec<_>>(),
         work.as_ref().map(|work| &work.shown),
@@ -758,7 +867,7 @@ async fn state(
             why: None,
             next: Some(next),
             begun,
-            merged: commit,
+            merged: out.commit.clone(),
             places,
             reads,
             others: others.into_iter().map(|other| other.title).collect(),
@@ -770,15 +879,17 @@ async fn state(
             may_keep: next.may_keep(code),
             shown,
         },
-        result,
+        out,
+        now: flag,
+        is_read: looked.way.is_some(),
         since,
         is_out: code == Code::Merged && runs_everywhere,
     })
 }
 
-fn places_shown(places: &[EndPlace]) -> Vec<(&str, String)> {
+fn places_shown(places: &[EndPlace]) -> Vec<(&str, String, bool)> {
     let all = places.iter();
-    all.map(|place| (&*place.id, format!("{:?}", place.runs)))
+    all.map(|place| (&*place.id, format!("{:?}", place.runs), place.confirmed))
         .collect()
 }
 
@@ -794,34 +905,40 @@ async fn keep(tx: &mut SqliteConnection, row: &SqliteRow, state: &State, now: i6
     let over = (state.next == Next::Over).then_some("gone");
     let kept = sqlx::query(
         "UPDATE flag_ends SET since=?3, merged=?4, result=?5, ran=?6, names=?7, shown=?8, over=?9,
-            over_at=iif(?9 IS NULL,NULL,?10), is_out=?11
+            over_at=iif(?9 IS NULL,NULL,?10), is_out=?11, is_live=iif(?12,is_live,0),
+            readings=iif(?13,'[]',readings)
         WHERE space=?1 AND rollout=?2 AND (since IS NOT ?3 OR merged IS NOT ?4 OR result IS NOT ?5
             OR ran<>?6 OR names IS NOT ?7 OR shown<>?8 OR over IS NOT ?9
-            OR is_out<>?11)",
+            OR is_out<>?11 OR ?13 AND readings<>'[]')",
     )
     .bind(space)
     .bind(rollout)
     .bind(state.since)
-    .bind(&state.view.merged)
-    .bind(&state.result)
+    .bind(&state.out.commit)
+    .bind(&state.out.result)
     .bind(json(&ran))
     .bind(state.view.names.as_ref().map(json))
     .bind(&state.view.shown)
     .bind(over)
     .bind(now)
     .bind(state.is_out)
+    .bind(state.out.is_same)
+    .bind(state.is_read)
     .execute(&mut *tx)
     .await?;
     // The flag of an ended rollout is still read for whoever waits for everyone to have it.
     let mut is_new = kept.rows_affected() > 0;
-    if let Some(share) = state.view.share {
-        let seen =
-            sqlx::query("UPDATE rollouts SET seen=?3 WHERE space=?1 AND id=?2 AND seen IS NOT ?3")
-                .bind(space)
-                .bind(rollout)
-                .bind(share)
-                .execute(&mut *tx)
-                .await?;
+    if let Flag::There { share, as_agreed } = state.now {
+        let seen = sqlx::query(
+            "UPDATE rollouts SET seen=?3, as_agreed=?4 WHERE space=?1 AND id=?2
+                AND (seen IS NOT ?3 OR as_agreed<>?4)",
+        )
+        .bind(space)
+        .bind(rollout)
+        .bind(share)
+        .bind(as_agreed)
+        .execute(&mut *tx)
+        .await?;
         is_new |= seen.rows_affected() > 0;
     }
     if state.view.is_gone {

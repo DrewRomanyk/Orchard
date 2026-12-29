@@ -79,6 +79,7 @@ fn flags() -> OfKind {
             field("on", Type::YesNo),
             field("share", Type::Number),
             field("reads", Type::Number),
+            field("variant", Type::Text),
         ],
         acts: ["roll_out", "turn_off"]
             .map(|name| (name.into(), outside::as_the_kind_has_it(name, DIGEST)))
@@ -99,12 +100,23 @@ fn words() -> ActionWords {
     }
 }
 
+/// What people get by the design.
+fn with() -> (Values, BTreeMap<String, String>) {
+    let variant = || "variant".to_owned();
+    (
+        [(variant(), Value::Text("new".into()))].into(),
+        [(variant(), variant())].into(),
+    )
+}
+
 /// One flag outside. Its version counts everything that anybody wrote.
 #[derive(Clone, Debug)]
 struct Flag {
     id: String,
     rollout: String,
     share: f64,
+    /// What those get who have it.
+    variant: &'static str,
     version: i64,
     is_there: bool,
     answers: bool,
@@ -155,6 +167,7 @@ impl Shop {
                 id: linked(name).await?,
                 rollout: String::new(),
                 share: 0.0,
+                variant: "new",
                 version: 1,
                 is_there: true,
                 answers: true,
@@ -352,6 +365,7 @@ impl Shop {
         let mut fields = vec![
             ("on", Value::YesNo(flag.share > 0.0)),
             ("share", Value::Number(flag.share)),
+            ("variant", Value::Text(flag.variant.into())),
         ];
         fields.extend(self.reads.map(|reads| ("reads", Value::Number(reads))));
         let look = look(name, flag.version.to_string(), fields, None);
@@ -386,49 +400,61 @@ impl Shop {
 
     /// The flag goes to everyone by its schedule.
     async fn opens(&mut self, name: &'static str) -> Result<()> {
+        self.opens_as(name, ActionState::Did).await
+    }
+
+    /// Its source shows it for everyone, and the program that should do that ended like this.
+    async fn opens_as(&mut self, name: &'static str, ended: ActionState) -> Result<()> {
         for _ in 0..8 {
-            let rollout = self.flags[name].rollout.clone();
-            let one = self.desk.store.rollout("home", &rollout).await?.unwrap();
-            if one.ended.is_some() {
-                return Ok(());
-            }
-            let flag = self.look_at_flag(name).await?;
-            let place = AtPlace::Looked(self.look_at_place("production").await?);
-            let numbers = [Some(Measured {
-                highest: 0.01,
-                lowest: 0.0,
-                samples: 800.0,
-                from: one.at.read_to,
-                until: self.now,
-            })];
-            let (share, with, shows) = (by_share(), Values::new(), BTreeMap::new());
-            let looked = Looked {
-                rollout: &rollout,
-                turn: one.turn,
-                flag: Some(flag),
-                place,
-                measured: Some(&numbers),
-                way: Some(Way {
-                    share: &share,
-                    with: &with,
-                    shows: &shows,
-                }),
-                kind: &flags(),
-                digest: DIGEST,
-                operation: &outside::request(),
-                words: &|_, given, _| Ok((given.clone(), words())),
-            };
-            let moved = self.desk.store.move_on("home", looked, self.now).await?;
-            if let FlagMove::Now { id, .. } = moved {
-                let flag = self.flags.get_mut(name).unwrap();
-                flag.share = EVERYONE;
-                flag.version += 1;
-                self.ended(&id, ActionState::Did).await?;
-            } else {
-                self.now += HOUR;
+            match self.steps(name).await? {
+                None => return Ok(()),
+                Some(FlagMove::Now { id, .. }) => {
+                    let flag = self.flags.get_mut(name).unwrap();
+                    flag.share = EVERYONE;
+                    flag.version += 1;
+                    self.ended(&id, ended).await?;
+                }
+                Some(_) => self.now += HOUR,
             }
         }
         panic!("it did not open")
+    }
+
+    /// The Host looks at everything and asks for the next step of its schedule. `None` if all are over.
+    async fn steps(&self, name: &str) -> Result<Option<FlagMove>> {
+        let rollout = &self.flags[name].rollout;
+        let store = &self.desk.store;
+        let one = store.rollout("home", rollout).await?.unwrap();
+        if one.ended.is_some() {
+            return Ok(None);
+        }
+        let flag = self.look_at_flag(name).await?;
+        let place = AtPlace::Looked(self.look_at_place("production").await?);
+        let numbers = [Some(Measured {
+            highest: 0.01,
+            lowest: 0.0,
+            samples: 800.0,
+            from: one.at.read_to,
+            until: self.now,
+        })];
+        let (share, (with, shows)) = (by_share(), with());
+        let looked = Looked {
+            rollout,
+            turn: one.turn,
+            flag: Some(flag),
+            place,
+            measured: Some(&numbers),
+            way: Some(Way {
+                share: &share,
+                with: &with,
+                shows: &shows,
+            }),
+            kind: &flags(),
+            digest: DIGEST,
+            operation: &outside::request(),
+            words: &|_, given, _| Ok((given.clone(), words())),
+        };
+        Ok(Some(store.move_on("home", looked, self.now).await?))
     }
 
     /// All of its steps are over, because everyone had the flag before.
@@ -477,7 +503,7 @@ impl Shop {
         fresh: Option<&BTreeMap<String, i64>>,
         call: impl AsyncFnOnce(EndLooked<'_>) -> Result<T>,
     ) -> Result<T> {
-        let (share, with, shows) = (by_share(), Values::new(), BTreeMap::new());
+        let (share, (with, shows)) = (by_share(), with());
         let places: Vec<_> = self.places.values().map(|(id, _)| id.clone()).collect();
         call(EndLooked {
             way: Some(Way {
@@ -594,6 +620,43 @@ impl Shop {
         self.runs("production", &commit, Contains::Yes).await?;
         assert_eq!(self.says(name).await?, Next::Asks(Ask::Delete));
         Ok(commit)
+    }
+
+    /// An agent links it to this task, and the owner did not confirm that. Gives the artifact.
+    async fn agent_links(&self, theirs: &str, task: &str) -> Result<String> {
+        let id = in_task(&self.desk, theirs, task).await?;
+        let only_said =
+            "UPDATE artifact_links SET confirmed=0, by='agent' WHERE task=? AND artifact=?";
+        let link = sqlx::query(only_said).bind(task).bind(&id);
+        assert_eq!(link.execute(&self.desk.raw).await?.rows_affected(), 1);
+        Ok(id)
+    }
+
+    /// It is accepted, and the owner says that it is merged. Orchard does not know as which commit.
+    async fn merges_unseen(&self) -> Result<String> {
+        let result = self.desk.accept_all(&self.task).await?;
+        let sent = self.opened(&result).await?;
+        self.owner_says_merged(true).await?;
+        Ok(sent)
+    }
+
+    async fn owner_says_merged(&self, is_merged: bool) -> Result<()> {
+        let said = self.desk.say(&self.task, Point::Merged, is_merged).await?;
+        done(said.unwrap());
+        Ok(())
+    }
+
+    /// Its source says now as which commit this was merged.
+    async fn seen_as(&self, sent: &str, commit: &str) -> Result<()> {
+        let is_merged = SendingState::Opened {
+            number: 1,
+            as_sent: true,
+            draft: false,
+            stood: Stood::Merged,
+            merged_as: Some(commit.to_owned()),
+            by_us: true,
+        };
+        self.desk.store.stands("home", sent, &is_merged).await
     }
 
     /// The tap that deletes it. Nothing happened outside yet.
@@ -1199,6 +1262,34 @@ async fn a_flag_that_orchard_did_not_open_is_not_deleted_here() -> Result<()> {
     Ok(())
 }
 
+/// The source refused it, and somebody else gave the flag to everyone in that moment.
+#[tokio::test]
+async fn a_flag_is_opened_here_only_if_its_program_did_it() -> Result<()> {
+    let not_here = [
+        ActionState::Refused,
+        ActionState::Outdated,
+        ActionState::Unsure,
+    ];
+    for ended in not_here {
+        let mut shop = Shop::designed(MENU, DAYS).await?;
+        shop.opens_as("menu", ended).await?;
+        let commit = shop.is_taken_out("menu").await?;
+        shop.runs("production", &commit, Contains::Yes).await?;
+        let there = Next::Asks(Ask::DeleteThere);
+        assert_eq!(shop.says("menu").await?, there, "{ended:?}");
+        refused(&shop.tapped("menu", "delete").await?, "somebody else did");
+        if ended == ActionState::Unsure {
+            // The owner found out that it did.
+            let id = "SELECT action FROM rollout_moves";
+            let id: String = sqlx::query_scalar(id).fetch_one(&shop.desk.raw).await?;
+            let store = &shop.desk.store;
+            done(store.settle_action(tap(), &id, true, shop.now).await?);
+            assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+        }
+    }
+    Ok(())
+}
+
 /// Its program did it, and nobody heard of it.
 #[tokio::test]
 async fn a_lost_answer_is_looked_up_and_nothing_is_deleted_twice() -> Result<()> {
@@ -1368,6 +1459,135 @@ async fn somebody_who_turns_it_back_stops_its_days() -> Result<()> {
     Ok(())
 }
 
+/// Somebody turned it back and on again, and each was read before anybody asked about its end. Orchard can
+/// also have ended in between.
+#[tokio::test]
+async fn a_flag_that_was_back_between_two_looks_begins_its_days_again() -> Result<()> {
+    let turns: [(&str, f64, &str); 3] = [
+        ("half of the people", 50.0, "new"),
+        ("the wrong variant", EVERYONE, "other"),
+        ("nobody", 0.0, "new"),
+    ];
+    for (what, share, variant) in turns {
+        let mut shop = Shop::everyone_has(MENU).await?;
+        shop.later(13 * DAY).await?;
+        shop.now += 2 * DAY;
+        for (share, variant) in [(share, variant), (EVERYONE, "new")] {
+            let flag = shop.flags.get_mut("menu").unwrap();
+            (flag.share, flag.variant) = (share, variant);
+            flag.version += 1;
+            shop.look_at_flag("menu").await?;
+        }
+        shop.desk.restart().await?;
+        let Some(Next::Stands(Why::Waits(until))) = shop.view("menu").await?.next else {
+            panic!("{what}: its days begin again")
+        };
+        assert_eq!(until, shop.now + 14 * DAY, "{what}");
+        refused(&shop.tapped("menu", "take out").await?, what);
+        // It was said once and is not said again.
+        let since = shop.now;
+        shop.later(DAY).await?;
+        let waits = Next::Stands(Why::Waits(since + 14 * DAY));
+        assert_eq!(shop.says("menu").await?, waits, "{what}");
+        shop.later(13 * DAY).await?;
+        assert_eq!(shop.says("menu").await?, Next::Asks(Ask::TakeOut));
+    }
+    // What says nothing about who has it begins nothing again, however often it changes.
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.later(13 * DAY).await?;
+    shop.now += 2 * DAY;
+    for reads in 0..5 {
+        shop.reads = Some(f64::from(reads));
+        shop.look_at_flag("menu").await?;
+    }
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::TakeOut));
+    // Nobody asked for so long that not every reading was kept.
+    for reads in 0..=101 {
+        shop.reads = Some(f64::from(reads));
+        shop.look_at_flag("menu").await?;
+    }
+    let again = Next::Stands(Why::Waits(shop.now + 14 * DAY));
+    assert_eq!(shop.says("menu").await?, again);
+    Ok(())
+}
+
+/// People get something else, also if everyone gets it.
+#[tokio::test]
+async fn the_wrong_variant_lets_nobody_go_on() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let other = shop.desk.task("Next menu").await?;
+    let waits = [until(&shop.task, Point::FlagEveryone)];
+    done(shop.desk.set(&other, None, &waits).await?.unwrap());
+    let goes_on = async |shop: &Shop| {
+        shop.ticks().await?;
+        let plan = shop.desk.plan(&other).await?;
+        Ok::<_, sqlx::Error>(plan.waits[0].reads == orchard_core::point::Reading::Reached)
+    };
+    assert!(goes_on(&shop).await?);
+    for (share, variant, goes) in [
+        (0.0, "new", false),
+        (EVERYONE, "other", false),
+        (0.0, "other", false),
+        (EVERYONE, "new", true),
+        (EVERYONE, "other", false),
+    ] {
+        let flag = shop.flags.get_mut("menu").unwrap();
+        (flag.share, flag.variant) = (share, variant);
+        assert_eq!(goes_on(&shop).await?, goes, "{share}% of {variant}");
+    }
+    Ok(())
+}
+
+/// The same while Orchard still opens it, whoever looked.
+#[tokio::test]
+async fn the_wrong_variant_lets_nobody_go_on_while_it_opens() -> Result<()> {
+    let mut shop = Shop::designed(MENU, DAYS).await?;
+    let other = shop.desk.task("Next menu").await?;
+    let waits = [until(&shop.task, Point::FlagEveryone)];
+    done(shop.desk.set(&other, None, &waits).await?.unwrap());
+    let goes_on = async |shop: &Shop| {
+        let store = &shop.desk.store;
+        store
+            .report_flags("home", &shop.flags["menu"].rollout)
+            .await?;
+        let plan = shop.desk.plan(&other).await?;
+        Ok::<_, sqlx::Error>(plan.waits[0].reads == orchard_core::point::Reading::Reached)
+    };
+    let Some(FlagMove::Now { id, .. }) = shop.steps("menu").await? else {
+        panic!("it opens")
+    };
+    let flag = shop.flags.get_mut("menu").unwrap();
+    (flag.share, flag.version, flag.variant) = (EVERYONE, 2, "other");
+    shop.ended(&id, ActionState::Did).await?;
+    shop.steps("menu").await?;
+    assert!(!goes_on(&shop).await?, "they get the other variant");
+    shop.flags.get_mut("menu").unwrap().variant = "new";
+    shop.steps("menu").await?;
+    assert!(goes_on(&shop).await?);
+
+    // A look before a tap that moves nothing.
+    shop.flags.get_mut("menu").unwrap().variant = "other";
+    let look = shop.look_at_flag("menu").await?;
+    let (share, (with, shows)) = (by_share(), with());
+    let way = Way {
+        share: &share,
+        with: &with,
+        shows: &shows,
+    };
+    let rollout = shop.flags["menu"].rollout.clone();
+    let store = &shop.desk.store;
+    let saw = store.saw_flag("home", &rollout, Some(look), Some(way));
+    assert!(!saw.await?, "it is the same share");
+    assert!(!goes_on(&shop).await?, "that look says it as well");
+
+    // The owner approved the design again, and nobody looked since.
+    let design = format!("# Another menu\n\n{}", block("menu", DAYS));
+    done(store.revise(tap(), &shop.task, &design, 1).await?);
+    shop.approve(2, 1, MENU, DAYS).await?;
+    assert!(!goes_on(&shop).await?, "nobody read what they get");
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_owner_keeps_a_flag_with_a_reason() -> Result<()> {
     let shop = Shop::everyone_has(MENU).await?;
@@ -1427,11 +1647,7 @@ async fn a_merge_that_nobody_saw_is_live_when_the_owner_says_so() -> Result<()> 
     let mut shop = Shop::everyone_has(MENU).await?;
     shop.later(14 * DAY).await?;
     done(shop.tapped("menu", "take out").await?);
-    let result = shop.desk.accept_all(&shop.task).await?;
-    let sent = shop.opened(&result).await?;
-    assert_eq!(shop.asks_about().await?, 1, "it is open");
-    let merged = shop.desk.say(&shop.task, Point::Merged, true).await?;
-    done(merged.unwrap());
+    let sent = shop.merges_unseen().await?;
     assert_eq!(shop.says("menu").await?, Next::Asks(Ask::IsLive));
     refused(&shop.tapped("menu", "delete").await?, "nobody said it");
     done(shop.tapped("menu", "is live").await?);
@@ -1440,15 +1656,7 @@ async fn a_merge_that_nobody_saw_is_live_when_the_owner_says_so() -> Result<()> 
     // somebody said.
     assert_eq!(shop.asks_about().await?, 1, "nobody knows the commit yet");
     let commit = "c".repeat(40);
-    let is_merged = SendingState::Opened {
-        number: 1,
-        as_sent: true,
-        draft: false,
-        stood: Stood::Merged,
-        merged_as: Some(commit.clone()),
-        by_us: true,
-    };
-    shop.desk.store.stands("home", &sent, &is_merged).await?;
+    shop.seen_as(&sent, &commit).await?;
     assert_eq!(shop.asks_about().await?, 0, "there is nothing left to ask");
     let unknown = Next::Stands(Why::CannotTellLive(0));
     assert_eq!(shop.says("menu").await?, unknown);
@@ -1457,6 +1665,43 @@ async fn a_merge_that_nobody_saw_is_live_when_the_owner_says_so() -> Result<()> 
     refused(&shop.tapped("menu", "delete").await?, "it does not run");
     shop.runs("production", &commit, Contains::Yes).await?;
     assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+    Ok(())
+}
+
+/// The owner was wrong about it, and says so before or after a look.
+#[tokio::test]
+async fn a_merge_that_the_owner_takes_back_is_live_no_more() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.later(14 * DAY).await?;
+    done(shop.tapped("menu", "take out").await?);
+    shop.merges_unseen().await?;
+    done(shop.tapped("menu", "is live").await?);
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+    let shown = shop.view("menu").await?.shown;
+    shop.owner_says_merged(false).await?;
+    let leaves = Next::Stands(Why::Leaves);
+    assert_eq!(shop.view("menu").await?.next, Some(leaves), "at once");
+    let tapped = shop.taps(tap(), ("menu", &shown), "delete").await?;
+    refused(&tapped, "it is not merged");
+    assert_eq!(shop.says("menu").await?, leaves);
+    // What was said of the first merge says nothing about another one.
+    shop.owner_says_merged(true).await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::IsLive));
+    done(shop.tapped("menu", "is live").await?);
+
+    // Work that goes on after it takes nothing back: that change is merged all the same.
+    shop.desk.take_back(&shop.task).await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+    // Another result is another change, also if nobody looked in between.
+    let looks = shop.view("menu").await?.merged;
+    assert_eq!(looks.as_deref(), Some(""));
+    shop.desk.accept_all(&shop.task).await?;
+    shop.owner_says_merged(true).await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::IsLive));
+    let is_out = "SELECT is_out FROM flag_ends";
+    let is_out: bool = sqlx::query_scalar(is_out).fetch_one(&shop.desk.raw).await?;
+    assert!(!is_out, "nobody knows whether that one runs");
+    assert_eq!(shop.tries().await?, 0);
     Ok(())
 }
 
@@ -1520,6 +1765,8 @@ async fn what_changes_after_the_tap_still_holds_the_program_back() -> Result<()>
     let changes = [
         "nothing",
         "the project is archived",
+        "the project was archived and is back",
+        "the task was dropped and is back",
         "it does not run there any more",
         "nobody can tell any more whether it runs",
         "its place is not linked any more",
@@ -1543,6 +1790,17 @@ async fn what_changes_after_the_tap_still_holds_the_program_back() -> Result<()>
         match change {
             "nothing" => {}
             "the project is archived" => shop.archive().await?,
+            // Whatever comes back waits for a tap of its own.
+            "the project was archived and is back" => {
+                shop.archive().await?;
+                let (store, project) = (&shop.desk.store, &shop.desk.project);
+                let pause = store.archived_projects("home").await?[0].pause;
+                done(store.bring_project_back(tap(), project, pause).await?);
+            }
+            "the task was dropped and is back" => {
+                shop.desk.drop(&shop.task).await?;
+                shop.desk.take_up(&shop.task).await?;
+            }
             "it does not run there any more" => {
                 shop.runs("production", &commit, Contains::No).await?;
             }
@@ -1673,6 +1931,90 @@ async fn a_flag_that_was_kept_after_its_code_was_gone_holds_nobody_back() -> Res
     Ok(())
 }
 
+/// The other change was merged without a commit that anybody saw, and the owner said that it runs. Then its
+/// source names the commit, and a place says no.
+#[tokio::test]
+async fn what_is_known_of_another_task_counts_before_anybody_asks_about_that_one() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.is_ready("menu").await?;
+    let first = shop.another_task().await?;
+    shop.merges().await?;
+    shop.everyone_has_it_already().await?;
+    shop.later(14 * DAY).await?;
+    done(shop.tapped("menu", "take out").await?);
+    let sent = shop.merges_unseen().await?;
+    done(shop.tapped("menu", "is live").await?);
+    shop.ticks().await?;
+    let second = shop.turns_to(first);
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+    let begun = shop.begins("menu").await?;
+
+    let commit = "d".repeat(40);
+    shop.seen_as(&sent, &commit).await?;
+    let waits = Next::Stands(Why::OtherTask(0));
+    assert!(!shop.may_delete(&begun).await?, "nobody asked that place");
+    shop.runs("production", &commit, Contains::No).await?;
+    assert!(!shop.may_delete(&begun).await?, "the old code runs there");
+    shop.ended(&begun.action, ActionState::Refused).await?;
+    assert_eq!(shop.says("menu").await?, waits);
+    refused(&shop.tapped("menu", "delete").await?, "the old code runs");
+    shop.runs("production", &commit, Contains::Yes).await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+
+    // If only an agent said that this is a place of the other one, its yes is none either.
+    let by_agent = "UPDATE rollouts SET place=NULL WHERE id=?1;
+        UPDATE flag_ends SET is_live=0 WHERE rollout=?1";
+    for part in by_agent.split(';') {
+        let part = sqlx::query(part).bind(&second.1);
+        part.execute(&shop.desk.raw).await?;
+    }
+    shop.agent_links("production", &second.0).await?;
+    assert_eq!(shop.says("menu").await?, waits);
+    Ok(())
+}
+
+/// What an agent linked holds it like every other link, because the old code can run there. It never says yes
+/// in place of the owner.
+#[tokio::test]
+async fn a_link_that_nobody_confirmed_holds_it_and_opens_nothing() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    let commit = shop.is_ready("menu").await?;
+    let shown = shop.view("menu").await?.shown;
+    let staging = shop.agent_links("staging", &shop.task).await?;
+    let told = [(commit.clone(), Contains::No)].into();
+    shop.places.insert("staging", (staging.clone(), told));
+    let tapped = shop.taps(tap(), ("menu", &shown), "delete").await?;
+    refused(&tapped, "it does not run there");
+    assert_eq!(shop.says("menu").await?, Next::Stands(Why::NotLive(1)));
+    shop.runs("staging", &commit, Contains::Yes).await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+
+    // An agent links the flag to another task.
+    let other = new_task(&shop.desk, "# The next menu").await?;
+    shop.agent_links("menu", &other).await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::LinkedTask(0)));
+    refused(&shop.tapped("menu", "delete").await?, "it may need it");
+    shop.unlinks(&other).await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+
+    // Without a place that the owner confirmed only the owner says that it runs.
+    let only = "UPDATE rollouts SET place=NULL WHERE id=?";
+    let only = sqlx::query(only).bind(&shop.flags["menu"].rollout);
+    only.execute(&shop.desk.raw).await?;
+    shop.takes_from(&shop.task, &shop.places["production"].0)
+        .await?;
+    shop.places.remove("production");
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::IsLive));
+    refused(&shop.tapped("menu", "delete").await?, "an agent said it");
+    done(shop.tapped("menu", "is live").await?);
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+    shop.runs("staging", &commit, Contains::No).await?;
+    let back = Next::Stands(Why::TakenBack(0));
+    assert_eq!(shop.says("menu").await?, back, "a no counts all the same");
+    assert_eq!(shop.tries().await?, 0);
+    Ok(())
+}
+
 /// No design that was approved says a word about the flag there, and its code can still ask for it.
 #[tokio::test]
 async fn a_flag_that_is_only_linked_to_another_task_is_not_deleted() -> Result<()> {
@@ -1781,6 +2123,20 @@ async fn what_was_done_before_stays_done() -> Result<()> {
     // The step from before says since when everyone has it.
     open.later(14 * DAY).await?;
     assert_eq!(open.says("menu").await?, Next::Asks(Ask::TakeOut));
+
+    // Another design came for one of two flags. Each has the end that its own newest design says, as it has
+    // today.
+    let mut two = Shop::everyone_has(&["menu", "prices"]).await?;
+    let design = format!("# Other prices\n\n{}", block("prices", DAYS));
+    let store = &two.desk.store;
+    done(store.revise(tap(), &two.task, &design, 1).await?);
+    two.approve(2, 1, &["prices"], DAYS).await?;
+    let today = ends(&two).await?;
+    let both = two.flags.values().map(|flag| flag.rollout.clone());
+    assert_eq!(today, both.collect());
+    sqlx::raw_sql(forget).execute(&two.desk.raw).await?;
+    two.desk.restart().await?;
+    assert_eq!(ends(&two).await?, today);
 
     // Nobody expects anything of a dropped one.
     let mut dropped = Shop::everyone_has(MENU).await?;

@@ -655,9 +655,10 @@ pub(crate) async fn begin(
         let id = new_id(tx, "o").await?;
         sqlx::query(
             "INSERT INTO rollouts(space,id,task,publication,newest,artifact,place,numbers,schedule,
-                says,digest,set_by,set_at,seen,share,since,read_to,asked_at,is_off,off_by_owner,paused)
+                says,digest,set_by,set_at,seen,share,since,read_to,asked_at,is_off,off_by_owner,paused,
+                as_agreed)
             SELECT ?1,?2,?3,?4,max(number),?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,
-                iif(?20,0,NULL) FROM revisions WHERE space=?1 AND task=?3",
+                iif(?20,0,NULL),0 FROM revisions WHERE space=?1 AND task=?3",
         )
         .bind(space)
         .bind(&id)
@@ -1133,7 +1134,8 @@ async fn there(
 }
 
 /// Who gets the flags of the task of this one, for whoever waits for that. It counts as long as
-/// Orchard watches them. Of a flag that no code asks for any more everyone has the new way, also if
+/// Orchard watches them. Who has something else than the design says does not have it, and nobody knows then
+/// who does. Of a flag that no code asks for any more everyone has the new way, also if
 /// somebody turned it off at its source since.
 pub(crate) async fn report_flags(
     tx: &mut SqliteConnection,
@@ -1145,7 +1147,7 @@ pub(crate) async fn report_flags(
     };
     let (task, project): (String, String) = (of.try_get("task")?, of.try_get("project")?);
     let all: Vec<(Option<f64>, bool)> = sqlx::query_as(
-        "SELECT iif(e.is_out IS 1,100.0,r.seen), r.ended IS NULL OR r.ended='done' FROM rollouts r
+        "SELECT iif(e.is_out IS 1,100.0,iif(r.as_agreed OR r.seen<=0,r.seen,NULL)), r.ended IS NULL OR r.ended='done' FROM rollouts r
         LEFT JOIN flag_ends e ON e.space=r.space AND e.rollout=r.id
         WHERE r.space=?1 AND r.task=?2 AND r.publication=(SELECT max(publication) FROM rollouts
             WHERE space=?1 AND task=?2)",
@@ -1244,16 +1246,18 @@ impl Store {
         let Some(there) = there(&mut tx, space, flag, (look, way)).await? else {
             return Ok(false);
         };
-        let saw = sqlx::query(
-            "UPDATE rollouts SET seen=?3 WHERE space=?1 AND id=?2 AND ended IS NULL AND seen IS NOT ?3",
-        )
-        .bind(space)
-        .bind(rollout)
-        .bind(there.share)
-        .execute(&mut *tx)
-        .await?;
+        if row.try_get::<Option<&str>, _>("ended")?.is_some() {
+            return Ok(false);
+        }
+        sqlx::query("UPDATE rollouts SET seen=?3, as_agreed=?4 WHERE space=?1 AND id=?2")
+            .bind(space)
+            .bind(rollout)
+            .bind(there.share)
+            .bind(there.as_agreed)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
-        Ok(saw.rows_affected() > 0)
+        Ok(row.try_get::<Option<f64>, _>("seen")? != there.share)
     }
 
     /// Those of the newest approval that has one, also if they ended, and each whose flag still has to
@@ -1352,7 +1356,7 @@ impl Store {
         sqlx::query(
             "UPDATE rollouts SET share=?3, since=?4, read_to=?5, is_off=?6, next=?7, asked_at=?8,
             stands=?9, stands_since=?10, measured=?11, turn=turn+1, ended=?12,
-            ended_at=iif(?12 IS NULL,NULL,?8), seen=?13 WHERE space=?1 AND id=?2",
+            ended_at=iif(?12 IS NULL,NULL,?8), seen=?13, as_agreed=?14 WHERE space=?1 AND id=?2",
         )
         .bind(space)
         .bind(looked.rollout)
@@ -1367,6 +1371,7 @@ impl Store {
         .bind(measured_json(looked.measured.unwrap_or_default()))
         .bind(done)
         .bind(there.share)
+        .bind(there.as_agreed)
         .execute(&mut *tx)
         .await?;
         if done.is_some() {
