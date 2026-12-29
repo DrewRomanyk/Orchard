@@ -68,7 +68,16 @@ impl Work {
         optional: &[Optional],
         advice: &[Advice],
     ) -> Result<Self> {
-        let desk = Desk::open().await?;
+        Self::beside(Desk::open().await?, steps, optional, advice).await
+    }
+
+    /// Another task beside those that are there.
+    async fn beside(
+        desk: Desk,
+        steps: &[(&str, bool, bool)],
+        optional: &[Optional],
+        advice: &[Advice],
+    ) -> Result<Self> {
         let step = |&(name, designs, review)| NewPhase {
             name,
             purpose: "",
@@ -823,15 +832,49 @@ fn found(weight: Weight, text: &str) -> Finding {
 
 /// A review is about one version. What its findings became is the word of whoever designs, and it stands
 /// with the version that they wrote then.
+/// The place of the step that reviews, where there is one, and all of the steps then.
+const REVIEW: usize = 1;
+const REVIEWED: [(&str, bool, bool); 3] = [
+    ("Draft the design", true, false),
+    ("Review the design", true, true),
+    ("Implement", false, false),
+];
+
+/// An agent designed for the first brief, and a reviewer found something. Gives the review.
+async fn reviewed() -> Result<(Work, String)> {
+    let work = Work::of(&REVIEWED, &[], &[]).await?;
+    done(work.accepts(tap(), &[]).await?);
+    let designer = done(work.desk.start(&work.task, DESIGN).await?);
+    work.designs(&designer, 1, "v1").await?;
+    work.hands_in(&designer).await?;
+    let reviewer = done(work.desk.start(&work.task, REVIEW).await?);
+    let all = [found(Weight::Blocks, "The wrong thing")];
+    let Finished::Proposed(review) = work.finds(&reviewer, &all).await? else {
+        panic!("not handed in")
+    };
+    Ok((work, review))
+}
+
+#[tokio::test]
+async fn a_review_for_the_brief_before_says_nothing_about_a_newer_design() -> Result<()> {
+    let (work, _) = reviewed().await?;
+    let store = &work.desk.store;
+    done(store.revise(tap(), &work.task, "Another brief", 2).await?);
+    done(work.accepts(tap(), &[]).await?);
+    let again = done(work.goes_on(DESIGN, 2).await?);
+    assert_eq!(work.designs(&again, 3, "For it").await?, Designed::Saved(4));
+    work.hands_in(&again).await?;
+    // So the review is a step like any other, and none that the owner can go without.
+    assert_eq!(work.view().await?.summary.review_again(), None);
+    done(work.goes_on(REVIEW, 2).await?);
+    Ok(())
+}
+
 #[tokio::test]
 async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Result<()> {
-    const REVIEW: usize = 1;
-    let steps = [
-        ("Draft the design", true, false),
-        ("Review the design", true, true),
-        ("Implement", false, false),
-    ];
-    let work = Work::of(&steps, &[], &[]).await?;
+    // Another task has a finding with the same number.
+    let (other, elsewhere) = reviewed().await?;
+    let work = Work::beside(other.desk, &REVIEWED, &[], &[]).await?;
     let store = &work.desk.store;
     done(work.accepts(tap(), &[]).await?);
     let designer = done(work.desk.start(&work.task, DESIGN).await?);
@@ -876,7 +919,7 @@ async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Resu
         why: why.into(),
     };
     let elsewhere = FindingAnswer {
-        review: "r-of-another-task".into(),
+        review: elsewhere,
         ..says(1, true, "Done")
     };
     for (wrong, at) in [
