@@ -5,6 +5,21 @@ import type { ChosenOptional, OffStep, Optional, Phase, Task } from "../api/type
 /** What the owner switched on the page so far. */
 export type Switched = Record<string, boolean>;
 
+/** The same with the brief that was on screen then. A switch is part of the approval that comes next, and of no later one. */
+export interface Switching {
+  switched: Switched;
+  /** The newest revision then. */
+  revision: number;
+  /** The approval that counted then, or none. */
+  approval: { number: number; revision: number } | undefined;
+}
+
+/** Where the draft of these switches is kept. */
+export const switchingOf = (task: string): string => `optional ${task}`;
+
+/** Whether the brief was approved since. Then nothing of it counts, or it would be a wish to approve once more that nobody has. */
+export const isLapsed = (kept: Switching, { publication }: Task["design"]): boolean => kept.approval?.number !== publication?.number;
+
 interface Step { name: string; partOf?: string }
 
 export const keyOf = ({ part, name }: Pick<Optional, "part" | "name">): string => `${part} ${name}`;
