@@ -8,7 +8,7 @@ import { useShown } from "../ui/shown.ts";
 import { everyStep } from "../ui/optional.ts";
 import { lastOfAgent } from "../ui/phases.ts";
 import { useChange, useRead } from "../ui/use.ts";
-import { accountName, lastToChange, whatItDoes } from "../ui/words.ts";
+import { accountName, isFinished, lastToChange, whatItDoes } from "../ui/words.ts";
 import { isSameAgent } from "../talk/models.ts";
 import { Stuck } from "./Limit.tsx";
 import { AgentLine, IfNew, NextAgent, useAgent } from "./AgentLine.tsx";
@@ -27,8 +27,8 @@ interface Chosen {
 }
 
 const named = ({ id, name, run }: Phase) => ({ id, name, generation: run?.generation ?? 0 });
-/** Only a phase without a worker so far can be let go later. One that designs is done without any where the owner wrote the design. */
-export const unstarted = (task: Pick<Task, "phaseDetails">) => task.phaseDetails.filter((p) => !p.run && p.status !== "done").map(named);
+/** Only a phase without a worker so far can be let go later. Some are over without any: what designs where the owner wrote the design, and what they went on without. */
+export const unstarted = (task: Pick<Task, "phaseDetails">) => task.phaseDetails.filter((p) => !p.run && !isFinished(p)).map(named);
 /** With the approval of a design, also those that had one, which go on from their save, and those that it can switch on. */
 export const unfinished = (task: Task) => everyStep(task).flatMap((p) => ("after" in p ? [{ id: p.id, name: p.name, generation: p.generation }] : p.status !== "done" ? [named(p)] : []));
 
