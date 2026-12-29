@@ -19,7 +19,7 @@ use crate::{
     board::{Board, Ends, New, settle},
     commands::{Refusal, Tap, Tapped, Touches},
     contained,
-    left_out::{OPENED, back_to_earlier, left_out},
+    left_out::{back_to_earlier, left_out},
     results::{Later, Proposal, later, open_later},
     rollouts::{Merged, Way, are_linked, merged, report_flags},
     tasks::project_of,
@@ -1013,9 +1013,10 @@ impl Store {
                     let known = board.find(task).ok_or(Error::RowNotFound)?;
                     known.counted().map(str::to_owned)
                 };
-                // This goes back to earlier work as [`Store::reopen`] does, so no later agent goes on by itself.
+                // What the owner had left out comes back with this, and as with [`Store::reopen`] nobody of it
+                // goes on by itself.
                 let left = left_out(&mut tx, space, task).await?.map(|left| left.id);
-                back_to_earlier(&mut tx, space, task, (left.as_deref(), Some(OPENED))).await?;
+                back_to_earlier(&mut tx, space, task, (left.as_deref(), None)).await?;
                 // First, so that the points of the task go on reading what they read before.
                 sqlx::query(
                     "UPDATE flag_ends SET begun=?, begun_by=?, was=? WHERE space=? AND rollout=?",
