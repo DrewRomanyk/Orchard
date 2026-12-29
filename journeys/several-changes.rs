@@ -418,7 +418,7 @@ async fn no_step_and_no_pull_request_is_of_a_change_of_another_task() -> Result<
     // Nor does what is there go to another one later, not even within its task.
     let of_second = desk.phases(&task).await?.remove(3).0;
     let foreign = desk.accept(&other, 0).await?;
-    for wrong in ["NULL".to_owned(), format!("'{other}-1'"), second] {
+    for wrong in ["NULL".to_owned(), format!("'{other}-1'"), second.clone()] {
         for table in ["phases", "sendings", "create_wishes"] {
             let sql = format!("UPDATE {table} SET line={wrong} WHERE id='x'");
             let refused = sqlx::query(&sql).execute(&desk.raw).await.unwrap_err();
