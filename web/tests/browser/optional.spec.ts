@@ -464,6 +464,10 @@ test("one Rollout holds the workflow steps and then the flag's steps", async ({ 
   await rollout.click();
   await expect(part(page, "Rollout").getByRole("listitem")).toHaveText([/^On for some people:/, /^On for everyone:/]);
   await expect(part(page, "Rollout").getByRole("heading", { name: "Rollout" })).toBeFocused();
+
+  orchard.mock.rolls(task, { state: "asks", now: "Nobody can say who gets the flag now, so it stands still.", can: ["pause", "off", "leave"] });
+  await expect(steps).toHaveText([/^Switch it on,/, /^Log check,/, /^Your OK,/, /^Merged,/, /^10%,/, /^50%,/, /^100%,/]);
+  await expect(way(page).getByRole("listitem").filter({ has: page.getByRole("link", { name: "Rollout" }) })).toContainText("Needs you");
 });
 
 test("another choice leaves the flag as the owner had it, and asks nothing about it", async ({ page, orchard }) => {
