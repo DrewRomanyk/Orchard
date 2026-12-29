@@ -69,7 +69,7 @@ The review of a change also says `inside`, or `outside` with each part that the 
 - **One among several is enough.** If any review of the commit says outside, a later or another `inside` changes nothing until there is another commit or approval. If one that counts did not say, that is unknown. The same step can still say it when it runs again.
 - **A review only claims it.** The owner sees the parts in the reviewer's words beside the result, with who said it, and Orchard compares nothing itself. No review widens a design. If the owner accepts the result, the design stays as it is.
 - **It is asked only about an approved design.** The review of a design comes before there is one, and nobody approved one for [somebody else's pull request](016-review-of-others.md). A result that nobody reviewed yet, such as that of Implement, is not held up by this, because [accepting comes before the review](#012--who-decides-at-a-checkpoint).
-- **A review from before Orchard asked is unknown.** One that is with the Lead then goes to the owner as soon as the Lead says yes, and later results of the same commit do too, until the review ran again.
+- **A review from before Orchard asked is unknown.** If it is with the Lead during that update, the Lead's yes is refused and the owner has it. The results of later steps on the same commit go to the owner too, unless the review ran again.
 - **The [text proposed for a pull request](014-publishing.md) leaves these parts out,** because they say what the owner approved and nothing is missing.
 
 ### What becomes of a finding in a change
