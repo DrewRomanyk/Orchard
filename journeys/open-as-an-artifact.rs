@@ -322,8 +322,11 @@ fn stops(point: &str, kind_dies: bool) {
     let orchard = Orchard::start_as(&desk.place, Some(waited));
     let sent = ended(&orchard, &task, 1);
     if sent["state"] == "half" {
-        orchard.get(&path);
+        // The question finds it itself if Orchard has not looked yet, and then nothing is to send.
+        let (status, said) = orchard.try_get(&path).expect("Orchard answers");
         let sent = orchard.task(&task)["pullRequest"].clone();
+        let is_there = sent["state"] == "opened" && status == 422;
+        assert!(status == 200 || is_there, "{point}: {status} {said} {sent}");
         if sent["state"] == "half" {
             let shown = json!({ "shown": sent["shown"], "byItself": sent["becomes"]["byItself"] });
             orchard.tap(&format!("{path}/finish"), &shown);
