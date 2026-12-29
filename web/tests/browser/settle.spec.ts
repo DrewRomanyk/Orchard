@@ -78,6 +78,7 @@ for (const [where, by] of [["the bar", "a finger or the mouse"], ["the bar", "th
     expect(orchard.mock.thread("h1").away).toEqual({ newest: 2, until: undefined });
     await expect(page.getByText(SETTLED)).toBeVisible();
     // The next tap means what it says.
+    await stood(page);
     await menu();
     await one("Take it back").click();
     await expect(page.getByText(SETTLED)).toHaveCount(0);
@@ -85,6 +86,64 @@ for (const [where, by] of [["the bar", "a finger or the mouse"], ["the bar", "th
     await expect(page.getByText(CHANGED)).toHaveCount(0);
   });
 }
+
+test("a double tap settles a thread once, and a tap right after it was settled elsewhere does not take it back", async ({ page, orchard }) => {
+  await orchard.open("threads/h1");
+  await stood(page);
+  const at = await middle(tool(page, "Settle"));
+  /** The sign and its word are not equally wide, but both buttons are there. */
+  const taps = async () => { const lift = await presses(page, at); await lift(); };
+  await taps();
+  await expect(tool(page, "Take it back")).toBeVisible();
+  expect(await tool(page, "Take it back").evaluate((el, { x, y }) => el.contains(document.elementFromPoint(x, y)), at)).toBe(true);
+  await taps();
+  await expect(page.getByRole("alert")).toContainText(CHANGED);
+  expect(awayOf(orchard).map(({ away }) => away)).toEqual([true]);
+  await stood(page);
+  await tool(page, "Take it back").click();
+  await expect(tool(page, "Settle")).toBeVisible();
+  await stood(page);
+  elsewhere(orchard);
+  await expect(tool(page, "Take it back")).toBeVisible();
+  await taps();
+  await expect(page.getByRole("alert")).toContainText(CHANGED);
+  expect(awayOf(orchard).map(({ away }) => away)).toEqual([true, false]);
+  await expect(page.getByText(SETTLED)).toBeVisible();
+});
+
+test("an answer that comes while the owner holds a key on \"Settle\" does not go out of sight with it", async ({ page, orchard }) => {
+  await orchard.open("threads/h1");
+  await stood(page);
+  await tool(page, "Settle").focus();
+  await page.keyboard.down(" ");
+  orchard.mock.agentReplies("h1", "Or not at all.");
+  await expect(page.getByRole("log").getByText("Or not at all.")).toBeVisible();
+  // By now a new tap would be meant for it too.
+  await stood(page);
+  await page.keyboard.up(" ");
+  await expect(page.getByRole("alert")).toContainText(CHANGED);
+  expect(awayOf(orchard)).toEqual([]);
+  await expect(page.getByText(SETTLED)).toHaveCount(0);
+});
+
+test("a click that comes with the press of another button does not take a thread back", async ({ page, orchard }) => {
+  await orchard.open("threads/h1");
+  await expect(tool(page, "Settle")).toBeVisible();
+  // In Safari the click of a finger has another pointer and time than its press. On a busy page it can come after a later press.
+  const does = (name: "Settle" | "Take it back" | "Snooze" | "Snoozed", ...kinds: string[]) => tool(page, name).evaluate((el, kinds) => {
+    for (const kind of kinds) el.dispatchEvent(kind === "click" ? new MouseEvent(kind, { bubbles: true, cancelable: true, detail: 1 }) : new PointerEvent(kind, { bubbles: true, pointerId: 77 }));
+  }, kinds);
+  await does("Settle", "pointerdown", "pointerup");
+  elsewhere(orchard);
+  await expect(tool(page, "Take it back")).toBeVisible();
+  await stood(page);
+  await does("Snooze", "pointerdown", "pointerup");
+  await does("Take it back", "click");
+  await expect(page.getByRole("alert")).toContainText(CHANGED);
+  expect(awayOf(orchard)).toEqual([]);
+  await does("Take it back", "pointerdown", "pointerup", "click");
+  await expect(page.getByText(SETTLED)).toHaveCount(0);
+});
 
 test("a finger on a time to snooze until does not take back what was snoozed elsewhere meanwhile", async ({ page, orchard }) => {
   await orchard.open("threads/h1");

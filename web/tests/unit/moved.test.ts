@@ -452,10 +452,13 @@ test("what follows from a tap knows whether it began before a moment, and a scre
     assert.equal(isBefore(time), false, `the ${by} is over`);
   }
   // A busy page hears of it late.
-  down("finger", null, element, { timeStamp: time - 300 });
-  up("finger");
-  click(1);
-  assert.equal(isBefore(time - 200), true, "it counts from when it went down, not from when the page heard of it");
+  for (const by of ["finger", "key"] as const) {
+    down(by, null, element, { timeStamp: time - 300 });
+    up(by);
+    click(by === "finger" ? 1 : 0);
+    assert.equal(isBefore(time - 200), true, `the ${by} counts from when it went down, not from when the page heard of it`);
+    t.mock.timers.tick(1000);
+  }
   // Two went up before the first click comes, and for that one the menu makes the click of its row.
   const [first, second] = [{ pointerId: 1, timeStamp: time }, { pointerId: 2, timeStamp: time + 400 }];
   for (const one of [first, second]) down("finger", null, element, one);

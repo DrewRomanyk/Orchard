@@ -98,7 +98,7 @@ export function tapsLikeAPerson(page: Page): void {
   for (const kind of ["click", "dblclick"] as const) {
     const tap = its[kind];
     its[kind] = async function (this: Locator, options) {
-      const told = () => this.page().getByText(/ had just moved.*, so nothing was sent\.$/).count();
+      const told = () => this.page().getByText(/ had just (moved|changed).*, so nothing was sent\.$/).count();
       const before = await told();
       await tap.call(this, options);
       while (await told() > before) {

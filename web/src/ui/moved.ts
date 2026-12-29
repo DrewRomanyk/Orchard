@@ -3,7 +3,7 @@ import type { Host } from "../api/host.ts";
 import { useHost } from "./use.ts";
 
 /** How long a button that the page moved takes no tap, in milliseconds. A finger on its way arrives by then. */
-const SETTLES = 500;
+export const SETTLES = 500;
 /** Less than this, in pixels, puts no other button under a finger. */
 const NEAR = 8;
 
