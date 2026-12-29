@@ -22,7 +22,7 @@ What is left of it stands under [Open](handoff.md#open). Added to it: one whole 
 ### Version 7: one machine, used for real, and open to private setups
 
 - **Real use on one machine:** each built-in tool finishes a real task on Linux. The data can be backed up and brought back, with everything paused. Projects, tasks and their history can be brought in from another tool. Orchard keeps what each run used, and a budget can stop it. There is a native app.
-- **More ways to work, each within what the owner approved:** Orchard starts more tools by itself. A step can run on another account and model than the rest of its task, and several reviewers can look at the same commit side by side. The owner can let an agent use helpers of its own, or work without the sandbox.
+- **More ways to work, each within what the owner approved:** Orchard can run agents with more tools. A step can run on another account and model than the rest of its task, and several reviewers can look at the same commit side by side. The owner can let an agent use helpers of its own, or work without the sandbox.
 - **Private setups:** a [bundle](../contracts/bundle/README.md) brings artifact types and extensions, but nothing that runs agents, and one story tests such a setup as a whole. Changes and flags can live in other systems, a step can wait for something outside, and a task can begin in a channel or a queue. A reading says what it is based on and when it was taken.
 - **Ready for the next stage:** it is decided how other machines join. The Lead can plan work and start workers.
 
@@ -37,7 +37,7 @@ These stages are cut into versions while version 7 is designed. Only the issues 
 
 ## Decided, so that nobody has to ask again
 
-- Orchard runs agents only by itself. No plugin starts them, and another tool is added to Orchard itself.
+- Only Orchard itself starts agents, never a plugin. Another tool is added to Orchard itself.
 - Nothing runs on a Claude plan unless the owner approved it for that task or action. A Lead alone never starts it. One yes may name several tasks, if it says for each that it runs on that plan ([decision 003](decisions/003-dispatch.md#a-lead-may-start-workers)).
 - The Host belongs on a machine that stays awake. Nothing is built for a Host on a computer that sleeps.
 - SSH is one way to another machine. It is not the only one, and not the one to design for.
