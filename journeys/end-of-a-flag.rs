@@ -863,7 +863,11 @@ async fn the_same_design_approved_again_leaves_the_end_as_it_is() -> Result<()> 
     assert_eq!(shop.says("menu").await?, Next::Asks(Ask::TakeOut));
     let tapped = shop.taps(tap(), ("menu", &before.shown), "take out");
     refused(&tapped.await?, "the page is from before that yes");
+    done(shop.tapped("menu", "take out").await?);
+
+    let mut shop = Shop::everyone_has(MENU).await?;
     shop.is_ready("menu").await?;
+    shop.approve(1, 1, &[], DAYS).await?;
     let begun = shop.begins("menu").await?;
     shop.deletes("menu", &begun).await?;
     shop.ended(&begun.action, ActionState::Did).await?;

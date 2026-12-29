@@ -776,8 +776,11 @@ fn is_out_of_the_code(shop: &Shop, host: &Orchard, task: &str) -> String {
     shop.passes(DAY, 0.01);
     seen("100%");
     shop.passes(DAY, 0.01);
-    let waits = until_end(host, task, "The schedule leaves it there for 14 days.");
-    assert_eq!(waits["state"], "done", "{waits}");
+    // The card is made of two reads, and the last step can end between them.
+    until_seen(host, task, |one| {
+        let says = text(&one["end"]["now"]);
+        one["state"] == "done" && says.contains("The schedule leaves it there for 14 days.")
+    });
     assert_ne!(host.task(task)["stage"], "done", "its flag is still there");
     assert_eq!(waits_for_owner(host), [""; 0]);
     shop.waits(EVERY_DAY);
