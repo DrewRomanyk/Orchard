@@ -52,7 +52,7 @@ On 2026-12-27 Orchard's own tests ran with both steps on the same Ubuntu with an
 | 1 | It runs `unshare` in a room, which stays refused, for your tools too |
 | 1 | It was too slow for that kernel, whatever the profile |
 
-More than 30 others build the same rooms without that and are not among those that failed, also those where a room reaches its server and an agent closes in its own commands. **Nobody has tried yet** whether a real tool works in such a room on Ubuntu's own kernel. If one does not start there, or starts and then cannot do its work, please add what Orchard says to [issue 81](https://github.com/DrewRomanyk/Orchard/issues/81), with the lines of `sudo journalctl -k --no-hostname --grep DENIED` that name `bwrap`. They can name your programs and folders, so read them first.
+More than 30 others build the same rooms without that and are not among those that failed, also those where a room reaches its server and an agent closes in its own commands. **Nobody has tried yet** whether a real tool works in such a room on Ubuntu's own kernel. If one does not start there, or starts and then cannot do its work, please add what Orchard says to [issue 81](https://github.com/Zulbi-Labs/Orchard/issues/81), with the lines of `sudo journalctl -k --no-hostname --grep DENIED` that name `bwrap`. They can name your programs and folders, so read them first.
 
 ## 2. Get Orchard and build it
 
