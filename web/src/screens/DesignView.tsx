@@ -51,7 +51,7 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
   const { latest, publication, edit } = design;
   const dropped = task.stage === "dropped";
   // What is on screen stays on screen. A newer revision is offered, never swapped in under a tap.
-  const [at, setAt] = useState<Reading>({ opened: latest.number, revision: latest.number });
+  window.count358?.("DesignView"); const [at, setAt] = useState<Reading>({ opened: latest.number, revision: latest.number });
   const { opened } = at;
   const [draft, setDraft] = useDraft<Draft>(`design ${task.id}`);
   const { kept, lapsed, switched, set: setSwitched } = useSwitched(task);
@@ -85,7 +85,7 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
   // The owner's own approval chose just that, and is no news to them.
   const missed = lapsed && !same(chosen(kept!.switched), chosen({}));
   const isOver = lapsed && approved && !missed;
-  useEffect(() => { if (isOver) setSwitched(undefined); }, [isOver]);
+  useEffect(() => { if (isOver) window.count358?.("isOver"); if (isOver) setSwitched(undefined); }, [isOver]);
 
   if (draft && revision === undefined && bar) {
     return <Editor task={task} draft={draft} setDraft={setDraft} saved={read} view={view} />;

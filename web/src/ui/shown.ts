@@ -69,7 +69,7 @@ export function useShown<T extends object>(now: T | undefined, names: Names<T>, 
     if (!changed.length && !held.changed.length && (held.news !== undefined || !same(facts, now))) next = { ...held, facts: now, latest: now, ...(held.news !== undefined && { news, began }) };
     else next = { facts, latest: now, changed: changed.length ? changed : held.changed, round: held.round + 1 };
   }
-  if (next !== held) hold(next);
+  if (next !== held) { window.count358?.("hold"); hold(next); }
   const read = useCallback((round: number) => {
     hold((h) => (h && h.round === round ? { ...h, facts: h.latest, changed: [] } : h));
   }, []);
