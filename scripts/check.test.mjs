@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after as atEnd, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { isPlayed } from "./failed-pages.mjs";
 import { gaps, partsOf, result } from "./github/parts.mjs";
 import { ALSO_ON_A_MAC } from "./on-a-mac.mjs";
 import { whatToCheck } from "./what-to-check.mjs";
@@ -195,6 +196,11 @@ function runWith({ times = {}, lists, ...more }, ends, ...args) {
   assert(isQuick || existsSync(result), stdout + stderr);
   const began = readFileSync(log, "utf8").trim().split("\n");
   rmSync(log);
+  // At GitHub nobody finds the pictures of a step that failed-pages.mjs does not know. What is marked for a Mac never runs there.
+  for (const line of began.filter(one => !one.includes("--grep @mac"))) {
+    const [, folder = "again"] = / test:(?:browser|panel) .*--output test-results\/([\w-]+)/.exec(line) ?? [];
+    assert(folder === "again" || isPlayed(folder), `failed-pages.mjs names no step ${folder}`);
+  }
   const { passed, ...written } = isQuick ? {} : JSON.parse(readFileSync(result, "utf8"));
   rmSync(plan);
   rmSync(result, { force: true });

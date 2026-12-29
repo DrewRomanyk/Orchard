@@ -256,6 +256,7 @@ impl Orchard {
     async fn is_paused_since(&self, worker: &Worker) -> bool {
         match self.store.begins_now(worker).await {
             Ok(Begins::Paused) => {
+                fault::point("ended by the pause");
                 self.forget_wait(worker);
                 return true;
             }
@@ -292,7 +293,6 @@ impl Orchard {
         };
         // Nobody could make room for it meanwhile, so this was not its time.
         if self.is_paused_since(worker).await {
-            self.remember_end(worker, End::told(Why::Paused));
             return false;
         }
         if self.outside.get().is_some() {
