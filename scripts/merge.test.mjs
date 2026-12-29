@@ -854,28 +854,35 @@ test("one break counts once, and it is over once the test passed on the same com
   course(undefined, [[a, true, ALL], [b, true, ALL], [c, true, ALL]]);
   course(undefined, BOTH);
   course(NAMELESS, [...BOTH, [c, false, GOOD], [c, true, ALL, HUB]]);
-  // Only what passed in between, and neither of both names, can have failed twice.
+  // Two such runs hide the same test only in a step that can hide one in both. If that step passed in between, it is another break.
+  const LAST = "FAIL  Rust: the tests", FORMAT = "FAIL  Format", KIND = "Kind: deployment", x = "passed  Contracts  x";
   course(NAMELESS, [[a, true, PART], [b, true, ALL], [c, true, PART]]);
   course(undefined, [[a, true, PART], [b, true, ALL], [c, true, ALL]]);
   course(undefined, [[a, true, ALL], [b, true, ALL], [c, true, PART]]);
-  course(undefined, [[a, true, [...PART, ...of("skipped")]], [b, true, [...PART, ...GOOD]], [c, true, PART]]);
+  course(NAMELESS, [[a, true, ["FAIL  Contracts", x]], [b, true, [FORMAT, x]], [c, true, ["FAIL  Contracts", x]]]);
+  for (const line of [`pass  ${KIND}`, `1 of 2 named  ${KIND}`]) course(NAMELESS, [[a, true, [`FAIL  ${KIND}`]], [b, true, [FORMAT, line]], [c, true, [`FAIL  ${KIND}`]]]);
+  for (const line of [`not run  ${KIND}`, "passed  Web  x"]) course(undefined, [[a, true, [`FAIL  ${KIND}`, "passed  Web  x"]], [b, true, [FORMAT, line]], [c, true, [`FAIL  ${KIND}`]]]);
+  for (const isRed of [true, false]) course(undefined, [[a, true, ["FAIL  Contracts", `pass  ${KIND}`]], [b, isRed, [...isRed ? [FORMAT] : [], x, `pass  ${KIND}`]], [c, true, [`FAIL  ${KIND}`, x]]]);
+  // One that has another name by now is a step of which neither says anything, and so is each step of a log that nobody can read.
+  course(NAMELESS, [[a, true, ["FAIL  Contracts"]], [b, true, [FORMAT, "1 of 2 named  Contracts of today"]], [c, true, ["FAIL  Contracts"]]]);
+  for (const lines of [[], [x]]) course(NAMELESS, [[a, true, []], [b, false, lines], [c, true, []]]);
+  course(NAMELESS, [[a, true, []], [b, false, []], [c, true, ["FAIL  Contracts"]]]);
+  // If it is red there too, only one that passed there and that neither names can have failed twice.
+  course(NAMELESS, [[a, true, [LAST]], [b, true, [LAST, ...GOOD]], [c, true, [LAST]]]);
+  for (const [one, other] of [[[], GOOD], [GOOD, []], [of("skipped"), []], [[], of("not tried")]]) course(undefined, [[a, true, [LAST, ...one]], [b, true, [LAST, ...GOOD]], [c, true, [LAST, ...other]]]);
   // Also of two that are not the first of their break: this one passed in the first, and can have failed in the second and in the last.
-  course(NAMELESS, [[a, true, [...PART, ...GOOD]], [b, true, PART], [c, true, [...PART, ...GOOD]], [end, true, PART]]);
-  // One can have passed in between without a name, if that step lacks names in both. What always lacks names ends nothing.
-  const GAP = "1 of 2 named  Contracts", SAFARI = "3 of 5 named  Browser: test:panel";
-  course(NAMELESS, [[a, true, PART], [b, true, ["FAIL  Format", GAP]], [c, true, PART]]);
-  course(NAMELESS, [[a, true, ["FAIL  Kind: deployment"]], [b, true, ["FAIL  Format", "pass  Kind: deployment"]], [c, true, ["FAIL  Kind: deployment"]]]);
-  course(undefined, [a, b, c].map(at => [at, true, [...PART, SAFARI]]));
-  course(undefined, [[a, true, ["FAIL  Contracts"]], [b, true, ["FAIL  Format", GAP]], [c, true, ["FAIL  Kind: deployment"]]]);
-  course(TWICE, [[a, true, RED], [b, true, ["FAIL  Format", "1 of 2 named  Rust: the tests"]], [c, true, RED]]);
-  course(undefined, [[a, true, RED], [b, true, ["FAIL  Format", GAP]], [c, true, RED]]);
+  course(NAMELESS, [[a, true, [LAST, ...GOOD]], [b, true, [LAST]], [c, true, [LAST, ...GOOD]], [end, true, [LAST]]]);
   // A page test that only moved is the same one.
-  course(undefined, [a, b, c].map((at, nth) => [at, true, [...PART, page("quiet").replace("failed", "passed").replace(":2:1", `:${nth + 2}:1`)]]));
+  course(undefined, [a, b, c].map((at, nth) => [at, true, ["FAIL  Browser: test:browser", page("quiet").replace("failed", "passed").replace(":2:1", `:${nth + 2}:1`)]]));
+  // One with a name passed there too if its step did without all names, and cannot have failed where its step lacks none.
+  course(TWICE, [[a, true, RED], [b, true, [FORMAT, "1 of 2 named  Rust: the tests"]], [c, true, RED]]);
+  course(undefined, [[a, true, RED], [b, true, [FORMAT, "1 of 2 named  Contracts"]], [c, true, RED]]);
+  course(undefined, [[a, true, [...PART, "passed  Rust: the tests  one-tap it_is_older"]], [b, false, GOOD], [c, "by chance", RED], [c, false, GOOD, HUB]], recordAt(c));
   // What such a run names as failed counts by itself.
   course(undefined, [[a, true, [...PART, ...RED]], [b, true, [...PART, ...RED]]]);
   const on = (is, screen) => page("loud", screen).replace("failed", is);
-  course(NAMELESS, [[a, true, [...PART, on("passed", "phone")]], [b, false, GOOD], [c, true, [page("loud")]]]);
-  course(undefined, [[a, true, [...PART, on("passed", "phone"), on("passed", "desktop")]], [b, false, GOOD], [c, true, [page("loud")]]]);
+  course(NAMELESS, [[a, true, ["FAIL  Browser: test:browser", on("passed", "phone")]], [b, false, GOOD], [c, true, [page("loud")]]]);
+  course(undefined, [[a, true, ["FAIL  Browser: test:browser", on("passed", "phone"), on("passed", "desktop")]], [b, false, GOOD], [c, true, [page("loud")]]]);
   course(undefined, [[a, true, ["FAIL  Rust: build the tests"]], [b, false, GOOD], [c, true, RED]]);
   course(undefined, [[a, true, [page("quiet")]], [b, false, GOOD], [c, true, [page("quiet")]]]);
   // On the other screen the same test failed by chance.

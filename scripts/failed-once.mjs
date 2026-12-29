@@ -72,8 +72,11 @@ const namelessIn = tests => tests.flatMap((line) => {
   return step && !["build", "lint"].includes(kindThen(step)) && !/^(Repository|Skill pack)$/.test(step) && isRed(tests, step) ? [step] : [];
 });
 export const hasNameless = tests => namelessIn(tests).length > 0;
-/** Whether this step passed there and does not name all its tests. */
-const isGreenWithoutNames = (tests, step) => !isRed(tests, step) && tests.some(line => /^(?:pass|\d+ of \d+ named) {2}(.+)$/.exec(line)?.[1] === step);
+const stepOf = line => /^(?:\w+|not \w+|\d+ of \d+ named) {2}(.+?)(?: {2}|$)/.exec(line)?.[1];
+/** Whether a test of this step can have failed in a red run whose log does not say so: it lacks names there, or nobody can read anything of it. */
+const canHide = (tests, step) => !tests || namelessIn(tests).includes(step) || !tests.some(line => stepOf(line) === step);
+/** Whether this step passed there. With `isNameless` only if it does not name all its tests. */
+const isGreen = (tests, step, isNameless = false) => !isRed(tests, step) && tests.some(line => stepOf(line) === step && (isNameless ? /^(pass|\d+ of \d+ named) / : /^(pass|passed|\d+ of \d+ named) /).test(line));
 /** Whether something that guards failed in a whole run. `textOf` gives the text of a file. */
 export function failedGuard(tests, textOf) {
   // A step that failed without a test that failed, or did not name them all, may hide one.
@@ -95,15 +98,16 @@ export function hasPassed(tests, one) {
 /** The screens on which a test of the page plays, as web/playwright.config.ts says. */
 export const screensOf = ({ file, name }) => file.endsWith("/notices.spec.ts") || name.includes("a change during the tap (keyboard)") ? ["desktop"] : PROJECTS;
 /**
- * Whether a red log that does not name all that failed still names this test, however it ended. Then it hides nothing of it, because one that it
- * names as failed counts by itself. One of the page counts as one on all screens, so each needs a line.
+ * Whether a red log that does not name all that failed still says enough of this test: nothing is missing in its step, or it names the test,
+ * however that ended. Then it hides nothing of it, because one that it names as failed counts by itself. One of the page counts as one on all
+ * screens, so each needs a line.
  */
 export function isNamed(tests, one) {
-  const all = tests.map(line => line.replace(/^(skipped|failed|not tried) {2}/, "passed  "));
-  if (!one.file?.startsWith("web/")) return hasPassed(all, one);
   // This file also plays in Safari's engine, whose lines nobody reads.
-  const isInSafari = one.file.endsWith("/artifacts.spec.ts") && tests.some(line => /^(FAIL|\d+ of \d+ named) {2}Browser: test:panel/.test(line));
-  return !isInSafari && screensOf(one).every(project => hasPassed(all, { ...one, project }));
+  if (one.file?.endsWith("/artifacts.spec.ts") && namelessIn(tests).some(step => step.startsWith("Browser: test:panel"))) return false;
+  if (one.step && !canHide(tests, one.step)) return true;
+  const all = tests.map(line => line.replace(/^(skipped|failed|not tried) {2}/, "passed  "));
+  return one.file?.startsWith("web/") ? screensOf(one).every(project => hasPassed(all, { ...one, project })) : hasPassed(all, one);
 }
 
 /** How a repeat ended. `jobs` has one for each of its attempts, because one that is started again would hide what the first one found. */
@@ -310,14 +314,15 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     return all.map(run => ({ ...run, isOurs: run.event === "workflow_dispatch" && run.path === PATH && run.head_branch === TRUNK && states.has(run.head_sha) }));
   });
   /**
-   * Of two runs without all names nobody knows the test. It can only be one that passed here and that neither of them names, or one without a name
-   * in a step that lacks names in both. A test of the page is the same on another line of its file.
+   * Of two runs without all names nobody knows the test. It can only be of a step that can hide one in both. That passed here if the step or all did,
+   * or else if one of its tests did that neither of them names. A test of the page is the same on another line of its file.
    */
-  const hasPassedThere = (tests, older, later) => {
-    if (older.name) return hasPassed(tests, older) || isGreenWithoutNames(tests, older.step);
-    const logs = [older, later].map(one => readTests(one.status, one.commit)), nameOf = line => line.replace(/^(\w+|not tried) {2}/, "").replace(/:\d+:\d+(?= › )/, "");
-    const known = new Set(logs.flatMap(log => log ?? []).map(nameOf));
-    return tests.some(line => line.startsWith("passed  ") && !known.has(nameOf(line))) || logs.flatMap(log => namelessIn(log ?? [])).some(step => logs.every(log => !log || namelessIn(log).includes(step)) && isGreenWithoutNames(tests, step));
+  const hasPassedThere = (tests, older, later, isAllGreen) => {
+    if (older.name) return isAllGreen || hasPassed(tests, older) || isGreen(tests, older.step, true);
+    const logs = [older, later].map(one => readTests(one.status, one.commit)), lines = logs.flatMap(log => log ?? []), nameOf = line => line.replace(/^(\w+|not tried) {2}/, "").replace(/:\d+:\d+(?= › )/, "");
+    const known = new Set(lines.map(nameOf)), steps = new Set([...tests, ...lines].map(stepOf));
+    if (isAllGreen && steps.size === 0) return true;
+    return [...steps].some(step => logs.every(log => canHide(log, step)) && (isAllGreen || isGreen(tests, step) || tests.some(line => line.startsWith(`passed  ${step}  `) && !known.has(nameOf(line)))));
   };
   const ended = new Map();
   return {
@@ -329,8 +334,8 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     /** Whether the test passed on the same computer between a real failure and a later one. The run can be red because of something else. */
     isEnded: (older, later) => records().is.said.some(({ oid, results }) => isBefore(older.commit, oid) && isBefore(oid, later.commit) && results.some((one) => {
       if (one.context !== older.by || oid === older.commit && one.created_at <= older.created_at || oid === later.commit && one.created_at >= later.created_at) return false;
-      if (one.state !== "failure") return one.state === "success" && one.description?.startsWith(PASSED_THE_WHOLE);
-      return one.description?.startsWith(ONLY_BY_CHANCE) || hasPassedThere(readTests(one, oid) ?? [], older, later);
+      const isAllGreen = Boolean(one.description?.startsWith(one.state === "failure" ? ONLY_BY_CHANCE : PASSED_THE_WHOLE));
+      return (isAllGreen || one.state === "failure") && hasPassedThere(readTests(one, oid) ?? [], older, later, isAllGreen);
     })),
     /** Whether the log of a real failure without a name still names this test. */
     isNamedIn: ({ commit, status }, one) => isNamed(readTests(status, commit) ?? [], one),
