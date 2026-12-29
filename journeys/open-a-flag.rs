@@ -635,8 +635,6 @@ fn goes_back(shop: &Shop) {
     let typed = format!("{older}\n");
     let _ = asked.stdin.take().unwrap().write_all(typed.as_bytes());
     assert!(asked.wait().unwrap().success());
-    // The command goes by the real clock, and the looks before it by the one that the test turned.
-    place.rows("UPDATE rollouts SET ended_at=max(ended_at,asked_at) WHERE ended_by='Orchard'");
 }
 
 fn until_told(host: &Orchard, questions: usize) -> Vec<String> {

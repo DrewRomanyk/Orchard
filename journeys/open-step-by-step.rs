@@ -362,8 +362,8 @@ impl Menu {
 
     /// An older Orchard ran in between. As `copy.rs` does it.
     async fn went_back(&self) -> Result<()> {
-        let ends =
-            "UPDATE rollouts SET ended='over', ended_by='Orchard', ended_at=?1 WHERE ended IS NULL";
+        let ends = "UPDATE rollouts SET ended='over', ended_by='Orchard', ended_at=max(?1,asked_at)
+            WHERE ended IS NULL";
         let ends = sqlx::query(ends).bind(self.now);
         ends.execute(&self.desk.raw).await?;
         Ok(())
@@ -1817,6 +1817,23 @@ async fn a_flag_left_behind_is_shown_beside_those_of_a_newer_approval() -> Resul
     let all = store.rollouts_of("home", &menu.task).await?;
     let all: Vec<_> = (all.iter().map(|one| (&*one.flag, one.publication))).collect();
     assert_eq!(all, [(&*flag, 1), (&*strip, 2)]);
+    Ok(())
+}
+
+/// The clock was set right between the last look and going back. That look is still none after the end.
+#[tokio::test]
+async fn a_look_before_going_back_is_no_later_one_after_the_clock_was_set_back() -> Result<()> {
+    let mut menu = Menu::designed(&design(&block(STEPS))).await?;
+    done(menu.approve(1, 1, 0, true).await?);
+    menu.now += HOUR;
+    menu.tick().await?;
+    menu.now -= HOUR / 2;
+    menu.went_back().await?;
+    menu.now += HOUR;
+    menu.by_hand(20.0);
+    menu.sees_who_has().await?;
+    menu.approves_other_steps().await?;
+    assert_eq!(menu.view().await?.at.read_to, menu.now);
     Ok(())
 }
 

@@ -212,12 +212,13 @@ const ALLOWED: [Allowed; 18] = [
         ends: "UPDATE action_rules SET ended_by='Orchard',
             ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
     },
-    // What was moved since is only in the newer data.
+    // What was moved since is only in the newer data. No look from before may count as one after the end,
+    // also if the clock was set back since that look.
     Allowed {
         table: "rollouts",
         columns: &["ended", "ended_by", "ended_at"],
         ends: "UPDATE rollouts SET ended='over', ended_by='Orchard',
-            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended IS NULL",
+            ended_at=max(CAST(unixepoch('subsec')*1000 AS INTEGER),asked_at) WHERE ended IS NULL",
     },
     // It can have a rule in it, and that would count again with the next yes to the kind.
     Allowed {
