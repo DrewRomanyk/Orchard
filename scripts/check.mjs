@@ -62,6 +62,11 @@ if (positionals.length > (isBranch ? 1 : 0) || flags.changed && flags.quick || f
   console.error("Usage: node scripts/check.mjs [--changed [base] | --quick [base] [--strict <areas>]] [--browser] [--list] [--verbose], or on a Mac: node scripts/check.mjs --mac [--list] [--verbose]\nWith --mac, or with --browser for all of it, also --after <file>, --write <file>, --joint, --known <file> and --repeated <file>\nWith --mac or with --browser, but not with --changed, also --plan <file>, or --part <part> --tell <file>");
   process.exit(2);
 }
+/** These tests make units in the systemd of whoever runs them. github/parts.mjs says if that is a computer which GitHub throws away. */
+if (part?.kind === "service" && process.env.ORCHARD_AT_GITHUB !== "1") {
+  console.error("Only a computer that GitHub throws away plays Orchard as a service as a part of a check, because its tests make units in the systemd of whoever runs them.");
+  process.exit(2);
+}
 const isMac = process.platform === "darwin";
 if (flags.mac && !isMac) {
   console.error("Only a Mac can run the Mac's part.");
@@ -165,7 +170,7 @@ const repeated = ({ file, tests, times }) => ({ name: `${[file, ...tests.map(one
  * within a side. The page is built once before both, because a Host reads its files while it starts. The page tests against
  * a real Host belong to neither: the side that is free first takes them, so that none stands idle while the other has work.
  */
-const { ORCHARD_PAGES_ON: pagesOn, ORCHARD_OTHERS_ON: othersOn, ORCHARD_IN_LANE: isInLane, ...outside } = process.env;
+const { ORCHARD_PAGES_ON: pagesOn, ORCHARD_OTHERS_ON: othersOn, ORCHARD_IN_LANE: isInLane, ORCHARD_AT_GITHUB: _, ...outside } = process.env;
 const isSplit = Boolean(flags.browser && pagesOn && othersOn);
 const countOf = (range) => range.split("-").reduce((from, to) => to - from + 1);
 const isOfPages = one => one.isPlaywright && !one.name.startsWith("Browser: test:host") || one.name === "Web";
@@ -226,13 +231,17 @@ const repeatRust = (after, which) => {
 /** What --only needs for the tests of Rust that this branch changed, each by itself and then the files of which all did. */
 const changedOfRust = () => [...repeats.rust.flatMap(one => one.each).toSorted(byHow).map(({ place, how }) => ({ what: place, how })), ...repeats.rust.flatMap(one => one.tests).filter(what => what.endsWith("*")).map(what => ({ what }))];
 /**
- * Orchard as systemd runs it. These tests make units of whoever runs them, so of all checks only a divided one plays them, which runs on
- * computers that GitHub throws away. There a missing systemd is a failure, because the job exists for nothing else.
+ * Orchard as systemd runs it. Only a divided check has a part for it, and that begins only on a computer that GitHub throws away. There a
+ * missing systemd is a failure, because the job exists for nothing else.
  */
-const SERVICE = ONLY_AT_GITHUB, service = allPrograms.find(one => one.target === "as-a-service"), isThrownAway = Boolean(flags.plan || part) && !flags.mac;
+const SERVICE = ONLY_AT_GITHUB, service = allPrograms.find(one => one.target === "as-a-service"), isInParts = Boolean(flags.plan || part) && !flags.mac;
 const playService = which => step(SERVICE, rustTests(SERVICE, "--by-hand", "--only", service.source, "--", ...which), { after: ["Rust: build the tests"], parts: programParts([service]) });
-const leaveService = () => leftOut.push("Orchard as a service, which only GitHub's computers play. By hand on Linux, where it makes units of your own systemd:",
-  "  mise exec -- cargo test --locked -p orchard-host --test as-a-service -- --ignored");
+let isServiceLeft = false;
+const leaveService = () => {
+  isServiceLeft = true;
+  leftOut.push("Orchard as a service, which only GitHub's computers play. By hand on Linux, where it makes units of your own systemd:",
+    "  mise exec -- cargo test --locked -p orchard-host --test as-a-service -- --ignored");
+};
 const saysRepeats = some => some.map(({ file, tests, times }) => `  ${times} times ${file}: ${tests.map(one => one.replace(/^[^ ]+ /, "")).join(", ")}`);
 if (flags.quick) {
   // Cargo does one of these after the other anyway, and types are what is wrong most often.
@@ -251,18 +260,18 @@ if (flags.quick) {
     ...sourcesOf(shortestFirst(guards.filter(name => !EVERY_TIME.includes(name)))).map(what => ({ what, rank: GUARD }))].filter((one, at, all) => all.findIndex(({ what }) => what === one.what) === at);
   const some = wants.map(one => one.what);
   const isServed = needsTheService(files, guards, file => testsWith(cwd, packages, file));
-  const programs = allPrograms.filter(one => some.some(what => what.split(" ")[0] === one.source) || isServed && isThrownAway && one === service), which = ["--workspace", ...buildOf(programs), "--all-features"];
+  const programs = allPrograms.filter(one => some.some(what => what.split(" ")[0] === one.source) || isServed && isInParts && one === service), which = ["--workspace", ...buildOf(programs), "--all-features"];
   if (programs.length > 0) {
     step("Rust: build the tests", ["cargo", "test", "--no-run", "--locked", ...which]);
     const after = ["Rust: build the tests"], name = "Rust: the nearest tests and the guards";
     step(name, rustTests(name, ...some.flatMap(one => ["--only", one]), "--", ...which), { after, parts: programParts(programs), budget: { wants } });
-    if (isServed && isThrownAway) playService(which);
+    if (isServed && isInParts) playService(which);
     repeatRust(after, which);
   }
-  if (isServed && !isThrownAway) leaveService();
+  if (isServed && !isInParts) leaveService();
   if (need.unknown.some(file => file.startsWith("scripts/")) || files.includes("scripts/rust-files.mjs")) step("Script: Rust tests", [process.execPath, "--test", "scripts/rust-tests.test.mjs"]);
   else leftOut.push("The tests of scripts/rust-tests.mjs");
-  const parts = programs.filter(({ source }) => !some.includes(source)).map(one => one.kind === "test" ? one.target : one.crate);
+  const parts = programs.filter(one => !some.includes(one.source) && one !== service).map(one => one.kind === "test" ? one.target : one.crate);
   if (parts.length > 0) leftOut.push(`Of ${[...new Set(parts)].join(", ")} all but the nearest tests`);
   const others = [...new Set(allPrograms.filter(one => !programs.includes(one)).map(one => one.kind === "test" ? one.target : one.crate))];
   const slow = SLOW.filter(name => others.includes(name));
@@ -280,7 +289,7 @@ if (!flags.quick && (need.rust.length > 0 || need.tests.length > 0)) {
   step("Rust: the tests", rustTests("Rust: the tests", ...(need.killed ? [] : ["--without", "killed-host"]), "--", ...which), {
     after, parts: programParts(allPrograms), only: parts => rustTests("Rust: the tests", ...chosenPrograms(parts), "--", ...which),
   });
-  if (isThrownAway) playService(which);
+  if (isInParts) playService(which);
   else if (reachesProgram(need, service)) leaveService();
   repeatRust(after, which);
   step("Script: Rust tests", [process.execPath, "--test", "scripts/rust-tests.test.mjs"]);
@@ -654,7 +663,9 @@ function sayLate() {
   ]), all = new Set([...placesOf(brought), ...missed]);
   brings = { all: [...all], missed: [...missed] };
   if (all.size > 0) console.log(`\nRepeated: ${all.size - missed.size} of ${all.size} new and changed tests${missed.size > 0 ? `. Not repeated: ${some([...missed])}` : ""}`);
-  if (guarded.length > 0) console.log(`\nAll that guards ${guarded.join(", ")} ran.`);
+  const notAll = guarded.filter(area => isServiceLeft && guardsOfAreas([area]).includes(service.target)), ranAll = guarded.filter(area => !notAll.includes(area));
+  if (ranAll.length > 0) console.log(`\nAll that guards ${ranAll.join(", ")} ran.`);
+  if (notAll.length > 0) console.log(`\nNot all that guards ${notAll.join(", ")} can run here.`);
 }
 
 /** On the processors of its side, if the lane gave each its own. */

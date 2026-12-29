@@ -13,7 +13,7 @@ import { whatToCheck } from "./what-to-check.mjs";
 
 const here = fileURLToPath(new URL("../", import.meta.url));
 // These tests run inside a check themselves, whose settings are not theirs.
-const { ORCHARD_PAGES_ON: _1, ORCHARD_OTHERS_ON: _2, ORCHARD_PAGE_IS_BUILT: _3, RUST_TEST_THREADS: _4, ORCHARD_IN_LANE: _5, CARGO_BUILD_JOBS: _6, CARGO_TARGET_DIR: _7, CARGO_BUILD_BUILD_DIR: _8, ...own } = process.env;
+const { ORCHARD_PAGES_ON: _1, ORCHARD_OTHERS_ON: _2, ORCHARD_PAGE_IS_BUILT: _3, RUST_TEST_THREADS: _4, ORCHARD_IN_LANE: _5, CARGO_BUILD_JOBS: _6, CARGO_TARGET_DIR: _7, CARGO_BUILD_BUILD_DIR: _8, ORCHARD_AT_GITHUB: _9, ...own } = process.env;
 let root;
 const git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: root, encoding: "utf8", stdio: "pipe" });
 
@@ -180,7 +180,7 @@ function runWith({ times = {}, lists, ...more }, ends, ...args) {
     cp.spawn = (command, args, options) => {
       const line = [command, ...args].join(" ");
       const [, code = 0, report, says = ""] = plan.find(([part]) => line.includes(part)) ?? [];
-      fs.appendFileSync(${JSON.stringify(log)}, line + (options.env.ORCHARD_PAGE_IS_BUILT ? " [built]" : "") + (line.includes("cargo test --no-run") ? " [jobs " + (options.env.CARGO_BUILD_JOBS ?? "all") + "]" : "") + "\\n");
+      fs.appendFileSync(${JSON.stringify(log)}, line + (options.env.ORCHARD_PAGE_IS_BUILT ? " [built]" : "") + (options.env.ORCHARD_AT_GITHUB ? " [knows where]" : "") + (line.includes("cargo test --no-run") ? " [jobs " + (options.env.CARGO_BUILD_JOBS ?? "all") + "]" : "") + "\\n");
       const file = options.env.PLAYWRIGHT_JSON_OUTPUT_FILE ?? line.match(/ --write (\\S+)/)?.[1];
       if (report) fs.writeFileSync(file, JSON.stringify(report));
       else if (process.env.LISTS && / test:(browser|host)( |$)/.test(line)) fs.writeFileSync(file, JSON.stringify(plays(args)));
@@ -829,7 +829,11 @@ test("a strict change has every guard of its area, without a limit of time but f
     assert.doesNotMatch(line("Rust-the-nearest"), / --until /);
     const [, until] = / --until (\d+)/.exec(line("--times 5"));
     assert((until - Date.now()) / 1000 < 575, "the repeats have a limit");
-    assert.match(said, /^All that guards data ran\.$/m);
+    // Orchard as a service guards the data too, and nobody plays that here.
+    assert.match(said, /^Not all that guards data can run here\.$/m);
+    assert.doesNotMatch(said, /^All that guards/m);
+    const two = runWith({ times }, [], "--quick", first, "--strict", "rights");
+    assert.match(two.said, /^All that guards rights ran\.\n\nNot all that guards data can run here\.$/m);
     const failed = runWith({ times }, [["Rust-the-nearest", 1]], "--quick", first);
     assert.equal(failed.status, 1);
     // The scripts have no guards, so nobody says that those ran.
@@ -1000,10 +1004,15 @@ test("a divided check plays Orchard as a service for what can break it, and any 
     }
   };
   try {
-    for (const file of ["docs/orchard.service", "journeys/as-a-service.rs", "journeys/program/mod.rs", "crates/runner/src/guard.rs", "crates/runner/src/guard/own.rs", "crates/runner/src/below.rs", "crates/runner/src/group.rs", "crates/host/src/worker.rs"]) assert(has(file), file);
-    for (const file of ["docs/handoff.md", "journeys/answer-once.rs", "crates/runner/src/limits.rs", "crates/host/src/show.rs", "web/src/screens/Home.tsx"]) assert(!has(file), file);
+    for (const file of ["docs/orchard.service", "journeys/as-a-service.rs", "journeys/program/mod.rs", "crates/runner/src/guard.rs", "crates/runner/src/guard/own.rs", "crates/runner/src/below.rs", "crates/runner/src/group.rs", "crates/runner/src/leash/linux.rs", "crates/runner/src/limits.rs", "scripts/github/ready.sh", "crates/host/src/worker.rs"]) assert(has(file), file);
+    for (const file of ["docs/handoff.md", "journeys/answer-once.rs", "crates/runner/src/port.rs", "crates/host/src/show.rs", "web/src/screens/Home.tsx"]) assert(!has(file), file);
     assert(has("crates/host/src/show.rs", "--strict", "data"), "it is among all that guards the data");
+    appendFileSync(join(root, "crates/runner/src/guard.rs"), "\n");
+    const { status, said } = runWith({}, [], "--quick", "HEAD", "--part", "lint", "--tell", plan);
+    assert.equal(status, 0, said);
+    assert.doesNotMatch(JSON.parse(readFileSync(plan, "utf8")).leftOut.join("\n"), /as-a-service all but|Orchard as a service/, "all of it runs");
   } finally {
+    git("checkout", "--quiet", ".");
     rmSync(plan, { force: true });
   }
   const here = quick("crates/runner/src/guard.rs");
@@ -1015,7 +1024,7 @@ test("a divided check plays Orchard as a service for what can break it, and any 
 test("the parts of all of trunk run together exactly what one computer runs, and each tries its own failures again", () => {
   const page = (folder, name, line, project) => ({ file: `tests/${folder}/${name}.spec.ts`, title: `${name} ${line}`, line, project }), names = everything().map(name => /browser\/(.*)\.spec/.exec(name)?.[1]).filter(Boolean);
   const lists = [...names.flatMap(name => ["desktop", "phone"].flatMap(project => [1, 2, 3].map(line => page("browser", name, line, project)))), ...[1, 2].map(line => page("host", "thread", line, "desktop"))];
-  const programs = everything().filter(name => name.endsWith(".rs")), all = ["a", "b", "c", "d"], tell = root + "-tell.json", more = { PROCESSORS: "4", RUST_TEST_THREADS: "2", lists };
+  const programs = everything().filter(name => name.endsWith(".rs")), all = ["a", "b", "c", "d"], tell = root + "-tell.json", more = { PROCESSORS: "4", RUST_TEST_THREADS: "2", lists, ORCHARD_AT_GITHUB: "1" };
   const rust = (at, wrong = []) => ["rust-tests.mjs --at-once", wrong.length > 0 ? 1 : 0, { ...rustReport(programs.map(file => [file, file === HELD ? wrong : []])), share: { all, ran: all.filter((_, one) => one % 2 === at - 1), late: [], untried: [] } }];
   const SERVICE = "journeys/as-a-service.rs", partOf = (part, ...ends) => {
     const its = runWith(more, [...ends, part === "service" ? ["rust-tests.mjs --at-once", 0, rustReport([[SERVICE]])] : rust(Number(/:(\d)/.exec(part)?.[1] ?? 1))], "--part", part, "--tell", tell);
@@ -1045,6 +1054,9 @@ test("the parts of all of trunk run together exactly what one computer runs, and
     }
 
     // Only the parts play Orchard as a service, and the whole one names it.
+    const { status, stderr } = spawnSync(process.execPath, ["scripts/check.mjs", "--browser", "--part", "service", "--tell", tell], { cwd: root, encoding: "utf8", env: { ...own, HOME: root + "-home" } });
+    assert.deepEqual([status, /^Only a computer that GitHub throws away plays Orchard as a service/.test(stderr)], [2, true]);
+    assert(!began.some(line => line.includes("[knows where]")), "no test hears that");
     const [service, ...others] = began.filter(line => / --by-hand /.test(line) && !line.startsWith("ended: "));
     assert.deepEqual([others, / --by-hand --only journeys\/as-a-service\.rs -- /.test(service), service.includes(" --part ")], [[], true, false]);
     assert.match(service, / --built \S+\/target\/check\/built\.json --write /);

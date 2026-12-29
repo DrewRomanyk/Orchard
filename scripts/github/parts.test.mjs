@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share } from "../divide.mjs";
 import { TRUNK } from "../trunk.mjs";
 import { AT_GITHUB, coveredBy, hasRepeated, WHOLES } from "../what-ran.mjs";
-import { gaps, PAGE, partsOf, result } from "./parts.mjs";
+import { forCheck, gaps, PAGE, partsOf, result } from "./parts.mjs";
 
 const SHA = "a".repeat(40), OLD = "b".repeat(40);
 const NAMES = ["Web: build the page", "Repository", "Format", "Rust: build the tests", "Rust: the nearest tests and the guards", "Browser: test:browser, the guards", "Browser: test:host",
@@ -511,6 +511,12 @@ test("only the part of Orchard as a service gets a systemd of its own, behind th
   const ready = readFileSync(new URL("ready.sh", import.meta.url), "utf8"), begins = 'if [ "${2:-}" = service ]; then\n';
   assert.equal(ready.split(/enable-linger|systemctl/).length, 3);
   assert(ready.indexOf(begins) > 0 && ready.indexOf(begins) < ready.search(/enable-linger|systemctl/));
+});
+
+test("only a computer that GitHub throws away is called one, and check.mjs gets no other word of the job", () => {
+  const job = { HOME: "/x", CI: "true", GITHUB_TOKEN: "secret", GH_TOKEN: "secret", RUNNER_TEMP: "/tmp" };
+  assert.deepEqual(forCheck({ ...job, RUNNER_ENVIRONMENT: "github-hosted" }), { HOME: "/x", ORCHARD_AT_GITHUB: "1" });
+  for (const is of [{}, { RUNNER_ENVIRONMENT: "self-hosted" }]) assert.deepEqual(forCheck({ ...job, ...is }), { HOME: "/x" });
 });
 
 test("ready.sh changes no computer that stays", () => {
