@@ -19,6 +19,8 @@
                 "body": "<img src=x onerror=alert(1)>",
                 "state": "OPEN",
                 "isDraft": false,
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
                 "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
                 "headRefName": "</script><script>alert(2)</script>",
@@ -150,6 +152,8 @@
             "fields": {
               "state": "open",
               "draft": false,
+              "was_draft": false,
+              "drafts_again": 0,
               "checks": "failed",
               "checks_ended_well": false,
               "not_passed": "<svg onload=alert(3)>",

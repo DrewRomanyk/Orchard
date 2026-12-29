@@ -23,7 +23,7 @@ interface Manifest extends Pick<T.Kind, "version" | "title" | "icon" | "descript
   name: string; place?: T.KindPlace; parts?: T.KindParts; command: string[]; token?: string[]; contains?: boolean; moments?: string[]; creates?: Pick<T.KindAction, "title" | "says" | "changes" | "risk" | "seenByOthers" | "canBeUndone"> & { input: Pick<T.KindInput, "name" | "title" | "type">[] };
   fields: (Pick<T.KindField, "name" | "title" | "type"> & { values?: string[]; valueTitles?: Record<string, string>; tones?: Record<string, T.Tone> })[];
   steps?: Step[];
-  draft?: { field: string; ends: string };
+  draft?: { field: string; ever: string; again: string; ends: string };
   entries?: T.KindEntry[];
   events: T.KindEvent[];
   actions?: (Omit<T.KindAction, "input" | "suggests" | "always" | "possibleIf" | "canAsk" | "later" | keyof typeof PLAIN> & { canAsk?: boolean; choices?: T.KindChoice[]; later?: { minutes?: number }; input: (Omit<T.KindInput, "values" | "valueTitles" | "optional" | "entries"> & { values?: string[]; valueTitles?: Record<string, string>; optional?: boolean; entries?: string[] })[]; suggests?: T.Condition[]; always?: T.Condition[]; possibleIf?: T.Condition[]; sets?: string[] })[];
@@ -80,7 +80,8 @@ const TONES = Object.fromEntries(OWN.map((name) => [manifest(name).name, Object.
 /** The fields of a reading, in the order and with the words of its kind. */
 const reading = (kindId: string, values: Record<string, string | number | boolean | undefined>): T.ArtifactField[] =>
   [...kinds(), own("deployment")].find(({ id }) => id === kindId)!.fields.map(({ name, title, type, valueTitles }) => {
-    const value = values[name];
+    const draft = DRAFTS[kindId];
+    const value = values[name] ?? (name === draft?.ever ? values[draft.field] : name === draft?.again ? 0 : undefined);
     const valueTitle = valueTitles[String(value)];
     const tone = TONES[kindId]?.[name]?.[String(value)];
     return { name, title, type, ...(value !== undefined && { value }), ...(valueTitle !== undefined && { valueTitle }), ...(tone && { tone }) };
@@ -324,13 +325,16 @@ export class Artifacts {
     return { unknown: there === undefined, underWay: now("in_queue") === true || now("auto_merge") === true, ...(one.held && { own: one.held }), ...(there === true && { there: String(now("held_by") ?? "") }) };
   }
 
+  /** How often it became a draft again. */
+  #again = (one: Kept): number => Number(one.fields.find(({ name }) => name === DRAFTS[one.kindId]?.again)?.value ?? 0);
+
   rests = (id: string): boolean => this.#drafted(this.get(id)) !== undefined;
 
-  /** What can happen by itself there once the owner says yes to it, for every task that it belongs to. */
+  /** What can happen there without another tap once the owner says yes to it, for every task that it belongs to. */
   #thenAfterDraft(one: Kept): T.ActsThen[] {
     const kind = this.kind(one.kindId);
-    const all = one.links.filter(({ confirmed }) => confirmed).flatMap(({ taskId }) => this.#then(taskId, kind, this.#places(kind, one), one));
-    return all.filter(({ action, shown }, at) => all.findIndex((each) => each.action === action && each.shown === shown) === at);
+    const all = one.links.filter(({ confirmed }) => confirmed).flatMap(({ taskId }) => (["by_itself", "lead", "worker"] as const).flatMap((whose) => this.#then(taskId, kind, this.#places(kind, one), one, undefined, whose)));
+    return all.filter(({ action, shown, who }, at) => all.findIndex((each) => each.action === action && each.shown === shown && each.who === who) === at);
   }
 
   shown(id: string): T.Artifact {
@@ -369,7 +373,7 @@ export class Artifacts {
     });
     const byItself = this.#thenThere(one);
     const waits = drafted === "still" || (drafted === "unapproved" && rules.some(({ who }) => who !== "owner"));
-    return { ...rest, links, ...(byItself.length && { byItself }), ...(waits && { afterDraft: { still: drafted === "still", byItself: this.#thenAfterDraft(one) } }), asks, steps, unseen, rules, can: actions.map((action) => (stops !== undefined && action.name === "merge" ? { ...action, rests: stops } : action)), ...(hold && { hold }), kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
+    return { ...rest, links, ...(byItself.length && { byItself }), ...(waits && { afterDraft: { still: drafted === "still", again: this.#again(one), byItself: this.#thenAfterDraft(one) } }), asks, steps, unseen, rules, can: actions.map((action) => (stops !== undefined && action.name === "merge" ? { ...action, rests: stops } : action)), ...(hold && { hold }), kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
   }
 
   #panelOf = (kind: string): string | undefined => this.files.get(kind) ?? (PANELS[kind] === undefined ? undefined : file(PANELS[kind]));
@@ -421,13 +425,13 @@ export class Artifacts {
     return all.filter(({ action, shown }, at) => all.findIndex((each) => each.action === action && each.shown === shown) === at);
   }
 
-  #then(taskId: string, { id: kindId }: T.Kind, all: Pick<ReturnType<typeof differentAt>, "actions" | "who">[], there?: Kept, project = this.#projectOf(taskId)): T.ActsThen[] {
+  #then(taskId: string, { id: kindId }: T.Kind, all: Pick<ReturnType<typeof differentAt>, "actions" | "who">[], there?: Kept, project = this.#projectOf(taskId), whose: T.WhoMay = "by_itself"): T.ActsThen[] {
     const { rules } = this.rules(project);
     const acts = all.flatMap(({ actions, who }) => actions.filter(({ name }) => {
       const rule = counting(rules, { action: name, kindId, artifactId: there?.id ?? "", taskId })?.rule ?? who.get(name);
-      return rule?.who === "by_itself" && name !== DRAFTS[kindId]?.ends;
+      return rule?.who === whose && name !== DRAFTS[kindId]?.ends;
     }));
-    const found = new Map(acts.map(({ name, title, shown }) => [`${name} ${shown}`, { action: name, title, shown }]));
+    const found = new Map(acts.map(({ name, title, shown }) => [`${name} ${shown}`, { action: name, title, shown, ...(whose !== "by_itself" && { who: whose }) }]));
     return [...found.values()].sort((a, b) => a.title.localeCompare(b.title));
   }
 
@@ -486,6 +490,7 @@ export class Artifacts {
   happens(id: string, event: string, fields: Record<string, string | number | boolean> = {}, more: { entry?: T.ArtifactEntry; data?: object; version?: string } = {}): void {
     const one = this.get(id);
     const says = this.kind(one.kindId).events.find(({ name }) => name === event)?.says ?? event;
+    const again = this.#again(one);
     one.fields = one.fields.map(({ tone, ...field }) => {
       const value = fields[field.name];
       if (value === undefined) return { ...field, ...(tone && { tone }) };
@@ -498,6 +503,7 @@ export class Artifacts {
       one.version = more.version;
       delete one.yes;
     }
+    if (this.#again(one) > again) delete one.yes;
     if (this.#drafted(one) === "still") one.wasDraft = true;
     one.reading += 1;
     one.readAt = at(0);
@@ -744,8 +750,8 @@ export class Artifacts {
     }
     else if (part === "hold") one.held ??= { number: ++this.#number, by: this.owner, at: at(0) };
     else if (part === "after-draft") {
-      const { version, byItself } = body as T.YesAfterDraft;
-      if (version !== (one.version ?? "") || this.#drafted(one) !== "unapproved") throw this.#refuse("outdated", "It has changed since the page showed it.");
+      const { version, again, byItself } = body as T.YesAfterDraft;
+      if (version !== (one.version ?? "") || again !== this.#again(one) || this.#drafted(one) !== "unapproved") throw this.#refuse("outdated", "It has changed since the page showed it.");
       this.read(byItself, this.#thenAfterDraft(one));
       one.yes = version;
       this.#fire(one);

@@ -1864,7 +1864,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "YesAfterDraft",
-            json!({"requestId": "1", "version": "9c1d", "byItself": [acts_then()]}),
+            json!({"requestId": "1", "version": "9c1d", "again": 1, "byItself": [acts_then()]}),
         ),
         ("HoldMerge", json!({"requestId": "1"})),
         ("EndHold", json!({"requestId": "1", "number": 7})),
@@ -3163,6 +3163,7 @@ fn merges() -> ActsThen {
         title: s("Merge"),
         shown: s("c04d"),
         asks: Some(true),
+        who: None,
     }
 }
 
@@ -3172,6 +3173,7 @@ pub fn acts_then() -> ActsThen {
         title: s("Change the switch"),
         shown: s("3f9a"),
         asks: None,
+        who: None,
     }
 }
 
@@ -3267,7 +3269,14 @@ pub fn artifact() -> Artifact {
         by_itself: Some(vec![acts_then()]),
         after_draft: Some(AfterDraft {
             still: true,
-            by_itself: vec![acts_then()],
+            again: 1,
+            by_itself: vec![
+                acts_then(),
+                ActsThen {
+                    who: Some(WhoMay::Lead),
+                    ..merges()
+                },
+            ],
         }),
         hold: Some(MergeHold {
             unknown: false,

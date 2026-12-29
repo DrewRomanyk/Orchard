@@ -112,7 +112,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/artifacts/:id/seen` | | `newest`, which only ever goes up |
 | `POST /api/artifacts/:id/look` | | |
 | `POST /api/artifacts/:id/place` | `place` `byItself` | |
-| `POST /api/artifacts/:id/after-draft` | `version` `byItself` | |
+| `POST /api/artifacts/:id/after-draft` | `version` `again` `byItself` | |
 | `POST /api/artifacts/:id/act` | `version` `reading` `shown` `proposal` `againOf` `retryOf` | `action` `input`, and `byItself`, which is compared only if the action ends a draft |
 | `POST /api/actions/:id/decline` | | |
 | `POST /api/actions/:id/settle` | | `happened` |

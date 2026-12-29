@@ -63,6 +63,8 @@
                     { "label": { "name": "status: On-Hold" }, "actor": { "login": "kim" } }
                   ]
                 },
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": {
@@ -135,6 +137,8 @@
             "fields": {
               "state": "open",
               "draft": false,
+              "was_draft": false,
+              "drafts_again": 0,
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
@@ -273,6 +277,8 @@
                 "mergeQueueEntry": null,
                 "labels": { "totalCount": 2, "nodes": [{ "name": "DoNotMerge" }, { "name": "dnm" }] },
                 "labeled": { "nodes": [{ "label": { "name": "DoNotMerge" }, "actor": null }] },
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": {
@@ -345,6 +351,8 @@
             "fields": {
               "state": "open",
               "draft": false,
+              "was_draft": false,
+              "drafts_again": 0,
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
@@ -483,6 +491,8 @@
                 "mergeQueueEntry": null,
                 "labels": { "totalCount": 2, "nodes": [{ "name": "threshold" }, { "name": "household" }] },
                 "labeled": { "nodes": [] },
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": {
@@ -555,6 +565,8 @@
             "fields": {
               "state": "open",
               "draft": false,
+              "was_draft": false,
+              "drafts_again": 0,
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
@@ -693,6 +705,8 @@
                 "mergeQueueEntry": null,
                 "labels": { "totalCount": 101, "nodes": [{ "name": "menu" }] },
                 "labeled": { "nodes": [] },
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": {
@@ -765,6 +779,8 @@
             "fields": {
               "state": "open",
               "draft": false,
+              "was_draft": false,
+              "drafts_again": 0,
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
@@ -903,6 +919,8 @@
                 "mergeQueueEntry": null,
                 "labels": { "totalCount": 101, "nodes": [{ "name": "hold" }] },
                 "labeled": { "nodes": [] },
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": {
@@ -975,6 +993,8 @@
             "fields": {
               "state": "open",
               "draft": false,
+              "was_draft": false,
+              "drafts_again": 0,
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
@@ -1113,6 +1133,8 @@
                 "mergeQueueEntry": null,
                 "labels": null,
                 "labeled": { "nodes": [] },
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": {
@@ -1186,6 +1208,8 @@
             "fields": {
               "state": "open",
               "draft": false,
+              "was_draft": false,
+              "drafts_again": 0,
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
@@ -1319,6 +1343,8 @@
                 "mergeQueueEntry": null,
                 "labels": { "totalCount": 1, "nodes": [{ "name": "hold" }] },
                 "labeled": { "nodes": [] },
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": {
@@ -1391,6 +1417,8 @@
             "fields": {
               "state": "open",
               "draft": false,
+              "was_draft": false,
+              "drafts_again": 0,
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
@@ -1524,6 +1552,8 @@
                 "mergeQueueEntry": null,
                 "labels": { "totalCount": 1, "nodes": [{ "name": "Wait for the kitchen!" }] },
                 "labeled": { "nodes": [] },
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": {
@@ -1596,6 +1626,8 @@
             "fields": {
               "state": "open",
               "draft": false,
+              "was_draft": false,
+              "drafts_again": 0,
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
@@ -1729,6 +1761,8 @@
                 "mergeQueueEntry": null,
                 "labels": { "totalCount": 1, "nodes": [{ "name": "🛑 kitchen" }] },
                 "labeled": { "nodes": [] },
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": {
@@ -1801,6 +1835,8 @@
             "fields": {
               "state": "open",
               "draft": false,
+              "was_draft": false,
+              "drafts_again": 0,
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,
@@ -1934,6 +1970,8 @@
                 "mergeQueueEntry": null,
                 "labels": { "totalCount": 1, "nodes": [{ "name": "hold" }] },
                 "labeled": { "nodes": [] },
+                "readied": { "filteredCount": 0 },
+                "redrafted": { "filteredCount": 0 },
                 "reviewRequests": { "totalCount": 0, "nodes": [] },
                 "comments": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
                 "reviews": {
@@ -2006,6 +2044,8 @@
             "fields": {
               "state": "open",
               "draft": false,
+              "was_draft": false,
+              "drafts_again": 0,
               "checks": "none",
               "checks_ended_well": false,
               "not_passed": null,

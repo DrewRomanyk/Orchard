@@ -390,6 +390,8 @@ struct KindFile {
 #[serde(deny_unknown_fields)]
 struct DraftFile {
     field: String,
+    ever: String,
+    again: String,
     ends: String,
 }
 
@@ -781,16 +783,11 @@ impl Kind {
         let merge = file.merge.map(|one| merge(one, &fields)).transpose()?;
         let share = file.share.map(|one| by_share(one, &fields, &actions));
         let share = share.transpose()?;
-        // A schedule moves a share by itself, and only the owner ends a draft.
-        let ends = draft.as_ref().map(|draft| &draft.ends);
-        let by_schedule = share.as_ref().map(|share| [&share.set, &share.off]);
-        ensure(
-            !by_schedule
-                .into_iter()
-                .flatten()
-                .any(|one| Some(one) == ends),
-            || "the action that ends a draft cannot also give or take a share".into(),
-        )?;
+        ensure(draft.is_none() || share.is_none(), || {
+            "a kind cannot have both draft and share: a schedule moves a share by itself, and nothing \
+             acts by itself at a draft"
+                .into()
+        })?;
         let taken = actions.iter().any(|one| one.name == CREATE);
         ensure(file.creates.is_none() || !taken, || {
             format!("a kind with creates cannot have an action with the name {CREATE}")
@@ -2066,10 +2063,19 @@ fn setting(file: SettingFile) -> Result<(Input, Value), String> {
 }
 
 fn draft(file: DraftFile, fields: &[Titled], actions: &[KindAction]) -> Result<DraftOf, String> {
-    let mut fields = fields.iter().map(|one| &one.field);
-    let known = fields.any(|one| one.name == file.field && one.of == Type::YesNo);
-    ensure(known, || {
-        "draft names a field that is not there, or that is no yes_no".into()
+    let is = |name: &String, of| {
+        let mut fields = fields.iter().map(|one| &one.field);
+        fields.any(|one| one.name == *name && one.of == of)
+    };
+    ensure(
+        is(&file.field, Type::YesNo) && is(&file.ever, Type::YesNo),
+        || "draft names a field that is not there, or that is no yes_no".into(),
+    )?;
+    ensure(file.ever != file.field, || {
+        "draft names the same field for now and for ever".into()
+    })?;
+    ensure(is(&file.again, Type::Number), || {
+        "draft.again names a field that is not there, or that is no number".into()
     })?;
     let ends = |one: &KindAction| one.name == file.ends && one.sets.contains(&file.field);
     ensure(actions.iter().any(ends), || {
@@ -2077,6 +2083,8 @@ fn draft(file: DraftFile, fields: &[Titled], actions: &[KindAction]) -> Result<D
     })?;
     Ok(DraftOf {
         field: file.field,
+        ever: file.ever,
+        again: file.again,
         ends: file.ends,
     })
 }

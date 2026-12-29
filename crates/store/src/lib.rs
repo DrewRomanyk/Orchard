@@ -636,6 +636,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "artifact",
             "TEXT CHECK (artifact IS NULL OR (project IS NULL AND action = 'merge'))",
         ),
+        ("artifacts", "drafted_again", "INTEGER NOT NULL DEFAULT 0"),
         ("sendings", "merge", "INTEGER"),
         (
             "artifact_actions",

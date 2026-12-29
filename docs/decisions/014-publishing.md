@@ -178,13 +178,23 @@ Agreed with the owner on 2026-12-26 for [one task, many changes](../proposals/ma
 
 Decided on 2026-12-27 for now, and it can change later. A pull request that Orchard opens before anybody accepted its work must not be merged by a rule from another day. We first held the link back until the work was accepted. That was wrong as often as Orchard did not recognize the draft: after a lost answer, under another name of the repository, or with a clock that went back, the rule acted. So it is the other way round now, and what Orchard does not recognize stays still:
 
-1. **At a pull request that is a draft no rule of the owner acts,** whoever opened it. If nobody can read whether it is one, none acts either.
+1. **At a pull request that is a draft no rule of the owner acts,** whoever opened it. If nobody can read whether it is or was one, none acts either.
 2. **Orchard by itself only opens drafts,** adds commits only while it is still a draft, and never makes it ready.
 3. **“Make ready for review” is always the owner's own tap,** for exactly the commit on screen. It names the rules that act from then on, and which of them ask first because it needs a person there. If one asks no more, the owner reads the list again.
-4. **That yes stays with the pull request,** not with a task, a project or a way of sending. Another commit there ends it, and so does work that the owner opens again.
+4. **That yes stays with the pull request,** not with a task, a project or a way of sending. Another commit there ends it, and so does work that the owner opens again, also if two kinds know the same pull request.
 5. **If something was a draft and has no such yes,** nothing acts there until the owner taps “Let my rules act”, also if somebody else made it ready at GitHub.
 
-- **The mark is written when Orchard begins to open a draft,** before anybody read it. No deleted project, lost answer, new name or clock takes it away. After a project is deleted only a hash is left of it.
+**GitHub's own history says whether it was a draft.** We first trusted what Orchard remembers. Two reviews found six ways around that on 2026-12-28, all for one reason: Orchard can lose an answer, forget a project, or look too late. So [the kind](../../contracts/artifact/README.md#drafts) now says three things in each reading: whether it is a draft, whether it ever was one, and how often it became one again.
+
+- **It is the count of the whole history, or it is unknown.** Then nothing acts, and the page says why. A number that is smaller than before is unknown too.
+- **The yes counts for one commit and one such number.** If somebody makes it a draft and ready again between two looks, the number is higher, and the yes is over.
+- **It is read right before each action, together with commit, base and checks.** A few seconds are left between that look and the merge, and nobody can close those from here: GitHub compares the commit once more, but not the history.
+- **At the address of a pull request a kind without `draft` lets no rule act.** A pull request that never was a draft needs no yes.
+- **What Orchard remembers is the second line.** The mark is written when it begins to open a draft, before anybody read it. After a project is deleted only a hash is left of it.
+- **The yes also names what the Lead and the worker may do from then on,** and not only what happens by itself. Whoever read an older sentence is asked again.
+- **It names the rules of exactly the tasks that have the pull request.** If another one has it by the moment of the tap, the owner reads the list again.
+- **A repair and the tap that ends the draft wait for each other.** While “Make ready for review” is at work, Orchard sends no commit there by itself, and while one is on its way, the tap is refused. Whether it still is a draft is asked once more right before the push, because the looks before it can take minutes.
+- **No schedule moves a share at a draft,** so a kind cannot have both.
 - **The yes keeps who gave it, for which commit, what they read and which action it came with.** Only a tap of the owner counts today. One yes that makes ready and merges, and a right that needs no tap, can be added there. Neither is built.
 - **An old choice does not vanish.** One that acts at drafts, or one for “Make ready for review”, stays in sight, rests, and says why in one sentence. It is no yes.
 
@@ -194,12 +204,16 @@ Decided on 2026-12-27 for now, and it can change later. A pull request that Orch
 - Nobody can let “Make ready for review” happen by itself any more, also not at a draft of their own.
 - The yes does not ask whether the work was accepted. The page of the task says that beside it.
 - While nobody knows whether Orchard opened a draft, each pull request of that repository that nobody read before counts as that draft. So an ordinary one can need one yes too many.
+- If the number of times ever falls, nothing acts there by itself any more until it is as high again. The owner still merges with a tap.
+- A GitHub that does not know these entries of the history cannot be read by this kind at all. We only tried github.com.
 
 **What it cannot know:**
 
-- That a pull request was a draft, if Orchard did not open it and somebody made it ready before Orchard read it once.
-- That it is Orchard's own draft, if three things come together: the answer to the opening got lost, the repository got another name, and somebody else put a commit on it before the first look.
-- That one is a draft under a kind that names no [`draft`](../../contracts/artifact/README.md#drafts), if that kind also knows it under another address than GitHub's.
+- Whether GitHub's history is right. Nobody can take an entry out of it, as far as we know.
+- What GitHub does by itself. If somebody turned on its own automatic merge, that is no rule of Orchard, and the sentence beside the tap does not name it.
+- Whether “Make ready for review” happened, if its answer was lost. It stays the owner's yes to that commit until they say that it did not happen.
+- Whether the program of a kind tells the truth. The owner agrees to its files.
+- That something is a pull request, if its kind names no `draft` and gives no address, or one that does not look like GitHub's.
 
 ## A part of Orchard, or a kind of artifact?
 

@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
     artifact::{
-        ByShare, Choice, Contained, DraftOf, Event, Field, GAP, GONE, How, Known, Look, News,
-        OF_CHANGES, Value, Values,
+        ByShare, Choice, Contained, DraftKept, DraftOf, Event, Field, GAP, GONE, How, Known, Look,
+        News, OF_CHANGES, Value, Values,
     },
     delivery::NEWS,
     effective::Where,
@@ -21,7 +21,7 @@ use crate::{
     artifact_actions::{ActionBy, ActionView, ActionWords, actions_of},
     artifact_links::{self, Link, LinkView, UNREADABLE},
     contained::{self, STILL_WANTED},
-    drafted::{HAS_YES, ReadAs, keep_drafted},
+    drafted::{HAS_YES, ReadAs, keep_drafted, kept_of},
     holds::read_hold,
     overrides::BY_ITSELF,
     requests_outside::{self, AskedNews, ComesLater, parts_json},
@@ -78,6 +78,11 @@ pub struct CanAct {
 impl OfKind {
     pub(crate) fn later(&self, action: &str) -> Option<&ComesLater> {
         self.acts.get(action)?.later.as_ref()
+    }
+
+    /// Whether this action of the kind ends a draft, so only the owner's own tap does it.
+    pub(crate) fn ends_draft(&self, runs: &str) -> bool {
+        (self.draft.as_ref()).is_some_and(|draft| draft.ends == runs)
     }
 }
 
@@ -155,10 +160,8 @@ pub struct ArtifactView {
     /// Whether it contains the changes of the tasks that it is linked to. `None` if its kind cannot tell. If the
     /// last look could not read it, nobody can tell.
     pub contains: Option<Vec<Contained>>,
-    /// It is or was a draft, as far as Orchard ever knew.
-    pub was_draft: bool,
-    /// The owner said yes to exactly this version after that.
-    pub draft_yes: bool,
+    /// What Orchard keeps about whether it is or was a draft.
+    pub draft: DraftKept,
     /// Actions that wait for the owner.
     pub asks: i64,
     pub links: Vec<LinkView>,
@@ -902,8 +905,7 @@ async fn views(
             began_again: row.try_get("began_again")?,
             unseen: row.try_get("unseen")?,
             asks: row.try_get("asks")?,
-            was_draft: row.try_get("was_draft")?,
-            draft_yes: row.try_get("draft_yes")?,
+            draft: kept_of(row)?,
             place: place_of(row)?,
         })
     };

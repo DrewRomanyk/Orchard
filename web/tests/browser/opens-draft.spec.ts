@@ -1,3 +1,4 @@
+// Guards rights, tap: what the owner reads before they allow a draft or end one, and that nothing else acts there
 import type { Page } from "@playwright/test";
 import { about, audit, dock, expect, startLater, test, type Orchard } from "./orchard.ts";
 
@@ -100,8 +101,8 @@ const COMMENTS = "Write a comment can then happen by itself, by your rule, also 
 const question = (page: Page) => page.getByRole("dialog");
 const rested = (page: Page) => page.getByRole("region", { name: "It was a draft" });
 /** The owner lets something happen by itself at each open pull request of the project. */
-const lets = ({ mock: { artifacts } }: Orchard, action: string, input: object[] = []) =>
-  artifacts.change(["projects", "prj-orchard", "rules"], { kindId: PULL, action, who: "by_itself", conditions: [{ field: "state", is: "open" }], input, number: 0, shown: artifacts.kind(PULL).shown } as never, "prj-orchard");
+const lets = ({ mock: { artifacts } }: Orchard, action: string, input: object[] = [], who = "by_itself") =>
+  artifacts.change(["projects", "prj-orchard", "rules"], { kindId: PULL, action, who, conditions: [{ field: "state", is: "open" }], input, number: artifacts.rules("prj-orchard").rules.find((one) => one.kindId === PULL && one.action === action)?.number ?? 0, shown: artifacts.kind(PULL).shown } as never, "prj-orchard");
 const thanks = [{ name: "text", is: "Thank you." }];
 
 /** Its draft is there, and the owner looks at it. */
@@ -172,9 +173,32 @@ test("if somebody else ends the draft, the owner's yes counts for one commit alo
   expect(orchard.sent().at(-1)).toMatchObject({ path: `/api/artifacts/${encodeURIComponent(id)}/after-draft`, body: { version: second, byItself: [{ action: "comment" }] } });
   expect(acted()).toEqual([`comment ${second}`]);
 
+  // Somebody made it a draft again and ended that, and no look saw it.
+  artifacts.happens(id, "pushed", { drafts_again: 1 });
+  await expect(rested(page)).toBeVisible();
+  await yes.click();
+  await expect(rested(page)).toHaveCount(0);
+  expect(orchard.sent().at(-1)).toMatchObject({ body: { version: second, again: 1 } });
+
   artifacts.happens(id, "pushed", {}, { version: third! });
   await expect(rested(page)).toBeVisible();
   expect(acted()).toEqual([`comment ${second}`]);
+});
+
+test("the yes after a draft names what the Lead may do from then on", async ({ page, orchard }) => {
+  lets(orchard, "close", [], "lead");
+  const { id } = await drafted(page, orchard);
+  orchard.mock.artifacts.happens(id, "pushed", { draft: false });
+  await expect(rested(page)).toContainText("The Lead can then do this without asking you: Close without a merge.");
+  await audit(page);
+  lets(orchard, "close");
+  const yes = rested(page).getByRole("button", { name: "Let my rules act" });
+  await expect(rested(page)).toContainText("Changed while you were here: what your rules do by themselves.");
+  await expect(yes).toBeDisabled();
+  await rested(page).getByRole("button", { name: "I read what changed" }).click();
+  await yes.click();
+  await expect(rested(page)).toHaveCount(0);
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ byItself: [{ action: "close" }] });
 });
 
 test("nobody is asked after a draft if no rule waits for it", async ({ page, orchard }) => {

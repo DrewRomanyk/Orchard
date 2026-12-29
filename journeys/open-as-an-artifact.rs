@@ -320,7 +320,12 @@ fn stops(point: &str, kind_dies: bool) {
     let waited = ("ORCHARD_WAITED", waited.to_str().unwrap());
     let orchard = Orchard::start_as(&desk.place, Some(waited));
     let sent = ended(&orchard, &task, 1);
-    if sent["state"] == "half" {
+    if desk.github.join("opened").exists() {
+        // Nobody asks for it here, because Orchard has to look it up by itself.
+        until("Orchard found what was opened", || {
+            orchard.task(&task)["pullRequest"]["state"] == "opened"
+        });
+    } else if sent["state"] == "half" {
         orchard.get(&path);
         let sent = orchard.task(&task)["pullRequest"].clone();
         if sent["state"] == "half" {

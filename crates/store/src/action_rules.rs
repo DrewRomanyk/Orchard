@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use orchard_core::{
     artifact::{
-        Asker, Choice, Condition, Drafted, Field, Grounds, Limit, No, Of, Reading, Standing, Test,
-        Value, Values, Who,
+        Asker, Choice, Condition, DraftKept, Drafted, Field, Grounds, Limit, No, Of, Reading,
+        Standing, Test, Value, Values, Who,
     },
     effective::Again,
     merging::Merging,
@@ -19,9 +19,9 @@ use sqlx::{Error, Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Store, Worker,
     artifact_actions::{ActionBy, ActionWords, done_since},
-    artifacts::{CanAct, OfKind, to_json, value_of, values, values_json},
+    artifacts::{OfKind, to_json, value_of, values, values_json},
     commands::{Refusal, Tap, Tapped, Touches},
-    drafted::HAS_YES,
+    drafted::{HAS_YES, kept_of},
     holds::{merges, merging, stops_tap, was_held},
     leads::may_act,
     needs_person::{About, NeedsPerson, held},
@@ -385,8 +385,7 @@ struct Now {
     /// Without any field if nobody could read it the last time, because then nobody knows them.
     reading: Reading,
     readable: bool,
-    was_draft: bool,
-    draft_yes: bool,
+    draft: DraftKept,
 }
 
 impl Store {
@@ -655,14 +654,15 @@ impl Store {
         Ok(all)
     }
 
-    /// The rules that let something happen by itself for a project or task, at an artifact or where none is yet.
-    /// `kind` is as it is at that place. With each one what keeps it for a person there now. Whether anything
-    /// else holds it back is another question.
-    pub async fn by_itself_at(
+    /// What these may do for a project or task without asking the owner, at an artifact or where none is yet.
+    /// `kind` is as it is at that place. With each one what keeps it for a person there now, so it asks all
+    /// the same. Whether anything else holds it back is another question.
+    pub async fn without_asking(
         &self,
         space: &str,
         at: RulesFor<'_>,
         kind: (&str, &OfKind),
+        whose: &[Who],
     ) -> Result<Vec<(RuleView, Option<NeedsPerson>)>> {
         let (name, of_kind) = kind;
         let mut tx = self.0.begin().await?;
@@ -676,10 +676,10 @@ impl Store {
             }
         };
         let mut all = Vec::new();
-        let ends =
-            |act: &CanAct| (of_kind.draft.as_ref()).is_some_and(|draft| draft.ends == act.runs);
         let acts = of_kind.acts.iter();
-        for (action, act) in acts.filter(|(_, act)| !act.may_differ && !ends(act)) {
+        for (action, act) in
+            acts.filter(|(_, act)| !act.may_differ && !of_kind.ends_draft(&act.runs))
+        {
             let place = Place {
                 space,
                 project: &project,
@@ -688,11 +688,15 @@ impl Store {
                 action,
             };
             let rule = counts(&mut tx, place, name, of_kind).await?;
-            let rule =
-                rule.filter(|rule| rule.choice.who == Who::ByItself && rule.digest == act.digest);
-            let Some(rule) = rule else {
+            let Some(rule) =
+                rule.filter(|rule| whose.contains(&rule.choice.who) && rule.digest == act.digest)
+            else {
                 continue;
             };
+            // Opening accepted work again ends each yes to it, and nothing else that comes back does.
+            if rule.choice.who != Who::ByItself && is_accepted(&mut tx, space, task).await? {
+                continue;
+            }
             let about = match at {
                 RulesFor::Project(project) => About::Project(project),
                 RulesFor::Task(task, artifact) => About::Artifact {
@@ -907,6 +911,7 @@ impl Store {
                 Err(NotNow::Rule(No::Merging(_))) => {
                     "Exactly this commit is not checked and reviewed any more."
                 }
+                Err(NotNow::Rule(No::OnlyOwner)) => "Only you can end a draft.",
                 Err(NotNow::Held(_)) => "Another request is in the way.",
                 _ => "The rule, approval or work changed before it could be sent.",
             };
@@ -1601,9 +1606,10 @@ async fn is_over(tx: &mut SqliteConnection, space: &str, task: &str, who: Who) -
     {
         return Ok(true);
     }
-    if who == Who::ByItself {
-        return Ok(false);
-    }
+    Ok(who != Who::ByItself && is_accepted(tx, space, task).await?)
+}
+
+async fn is_accepted(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<bool> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM task_results WHERE space=? AND task=?)")
         .bind(space)
         .bind(task)
@@ -1614,7 +1620,7 @@ async fn is_over(tx: &mut SqliteConnection, space: &str, task: &str, who: Who) -
 async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<Option<Now>> {
     let row = sqlx::query(&format!(
         "SELECT kind, kept, version, fields, (gone=0 AND why IS NULL AND read_at IS NOT NULL) AS readable,
-            was_draft, {HAS_YES} AS draft_yes
+            link, was_draft, drafted_again, {HAS_YES} AS draft_yes
         FROM artifacts a WHERE space=? AND id=?"
     ))
     .bind(space)
@@ -1626,8 +1632,7 @@ async fn known(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result
     Ok(Some(Now {
         kind: row.try_get("kind")?,
         look: row.try_get("kept")?,
-        was_draft: row.try_get("was_draft")?,
-        draft_yes: row.try_get("draft_yes")?,
+        draft: kept_of(&row)?,
         reading: Reading {
             version: row.try_get("version")?,
             fields: match readable {
@@ -1732,12 +1737,8 @@ async fn standing(
         last,
         at_work: at_work.is_some(),
         confirmed,
-        drafted: Drafted::of(
-            kind.draft.as_ref(),
-            &there.reading.fields,
-            there.was_draft,
-            there.draft_yes,
-        ),
+        ends_draft: (kind.acts.get(action)).is_some_and(|act| kind.ends_draft(&act.runs)),
+        drafted: Drafted::of(kind.draft.as_ref(), &there.reading.fields, there.draft),
         merging: merging(
             tx,
             (space, artifact),

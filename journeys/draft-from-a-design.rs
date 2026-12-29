@@ -1,3 +1,4 @@
+// Guards leaves, rights, tap, data: a draft opens only by the yes to its design, says who can read it, and opens once
 //! With the approval of a design the owner lets Orchard open the work as a draft. It opens once, as soon as
 //! the work is handed in, and repairs go onto it. Nothing else follows from that yes, and whatever ends it
 //! or speaks against it leaves the rest to their own tap. A folder stands in for GitHub.
@@ -279,7 +280,7 @@ fn a_choice_that_acts_by_itself_waits_until_the_owner_says_yes_after_the_draft()
     assert!(rests().contains("draft"));
     let path = format!("/api/artifacts/{id}/after-draft");
     let yes = |more: Value| {
-        let mut body = json!({ "version": shown()["version"], "byItself": names });
+        let mut body = json!({ "version": shown()["version"], "again": 0, "byItself": names });
         body.as_object_mut()
             .unwrap()
             .extend(more.as_object().unwrap().clone());
@@ -294,6 +295,7 @@ fn a_choice_that_acts_by_itself_waits_until_the_owner_says_yes_after_the_draft()
     assert_eq!(shown()["afterDraft"]["still"], false);
     for (wrong, why) in [
         (json!({ "version": "older" }), "another commit"),
+        (json!({ "again": 1 }), "it was a draft more often"),
         (json!({ "byItself": [] }), "nobody read what acts then"),
     ] {
         assert_eq!(orchard.refused(&path, &yes(wrong)).0, 409, "{why}");
@@ -380,7 +382,7 @@ fn the_yes_after_a_draft_promises_nothing_that_needs_a_person() {
     let now = orchard.tap(&format!("/api/artifacts/{id}/look"), &json!({}));
     assert_eq!(now["afterDraft"]["still"], false, "{now:#}");
     needs_no_person(&orchard, &project, &number);
-    let yes = |names: &Value| json!({ "version": now["version"], "byItself": names });
+    let yes = |names: &Value| json!({ "version": now["version"], "again": 0, "byItself": names });
     let path = format!("/api/artifacts/{id}/after-draft");
     assert_eq!(orchard.refused(&path, &yes(&read)).0, 409);
     assert_eq!(desk.merges(), 0);
@@ -791,4 +793,24 @@ fn accepting_while_it_leaves_sends_nothing_else() {
     let sent = desk.is_there_once(&orchard, &task);
     assert_eq!(sent["resultId"], json!(accepted(&orchard.task(&task))));
     assert_eq!(desk.asked("create").len(), 1);
+}
+
+/// Between Orchard's look at the draft and the push there are more looks, which can take minutes.
+#[test]
+fn no_repair_goes_onto_one_that_became_ready_before_the_push() {
+    let (desk, orchard, project, hold) = held("create pushes");
+    let task = drafts(&orchard, &project, "Alarms");
+    let first = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+    send_back(&orchard, &task, "Quieter.");
+    hold.on();
+    orchard.resume(&task, "Implement");
+    result(&orchard, &task);
+    hold.until_there();
+    at_github(&desk, |one| one["draft"] = false.into());
+    hold.go_on();
+    until("the task says why", || {
+        let now = orchard.task(&task).to_string();
+        now.contains("is no draft any more, and nobody accepted this commit yet")
+    });
+    assert_eq!(desk.head(text(&first["branch"])), first["commit"]);
 }

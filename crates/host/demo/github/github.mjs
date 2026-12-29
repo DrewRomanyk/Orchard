@@ -138,7 +138,7 @@ function forTheKind(pull) {
   const sum = (what) => changed.reduce((all, one) => all + one[what], 0);
   const required = pull.checks.filter(({ isRequired }) => isRequired).map(({ name }) => ({ context: name, app: null }));
   return {
-    id: idOf(pull), number: pull.number, title: pull.title, url, state: pull.state, isDraft: pull.isDraft, headRefOid: oid, headRefName: pull.head, baseRefName: pull.base, isCrossRepository: Boolean(pull.fork),
+    id: idOf(pull), number: pull.number, title: pull.title, url, state: pull.state, isDraft: pull.isDraft, readied: { filteredCount: pull.readied ?? 0 }, redrafted: { filteredCount: 0 }, headRefOid: oid, headRefName: pull.head, baseRefName: pull.base, isCrossRepository: Boolean(pull.fork),
     body: pull.body, createdAt: minutes(0, pull.began), additions: sum("additions"), deletions: sum("deletions"), changedFiles: changed.length, mergeable: "MERGEABLE", mergeStateStatus: merges, isInMergeQueue: false, isMergeQueueEnabled: false,
     reviewDecision: wanted ? "CHANGES_REQUESTED" : approved ? "APPROVED" : pull.needsReview ? "REVIEW_REQUIRED" : null,
     author: actor(pull.by), headRepositoryOwner: { login: (pull.fork ?? pull.repository).split("/")[0] },
@@ -168,7 +168,8 @@ export async function graphql(_host, query, { id, owner, name, number }) {
   if (query.startsWith("mutation")) {
     alone(() => {
       const now = read();
-      now.pulls.find((one) => idOf(one) === id).isDraft = false;
+      const one = now.pulls.find((one) => idOf(one) === id);
+      Object.assign(one, { isDraft: false, readied: (one.readied ?? 0) + 1 });
       write(now);
     });
     return { hidden };

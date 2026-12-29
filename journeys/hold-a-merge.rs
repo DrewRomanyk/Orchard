@@ -234,6 +234,7 @@ impl Change {
             proposal: None,
             again_of: None,
             names: &[],
+            tasks: &[],
             retry_of: None,
         };
         self.desk.store.begin_action(tap(), new, 9).await

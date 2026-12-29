@@ -1,3 +1,4 @@
+// Guards rights, tap: a rule acts after a draft only by the owner's yes to what is there
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,11 +13,11 @@ function attach(dir: string): (change?: object) => { percent: number; draft: boo
   const folder = join(dir, "data/kinds/switch-file");
   for (const one of [join(dir, "data/kinds"), folder]) mkdirSync(one, { mode: 0o700, recursive: true });
   const kind = JSON.parse(readFileSync(join(EXAMPLE, "kind.json"), "utf8")) as { fields: object[]; actions: object[] };
-  kind.fields.push({ name: "draft", title: "Draft", type: "yes_no" });
+  kind.fields.push({ name: "draft", title: "Draft", type: "yes_no" }, { name: "ever", title: "Ever a draft", type: "yes_no" }, { name: "again", title: "Times a draft again", type: "number" });
   kind.actions.unshift({ name: "ready", title: "Make it ready", says: "It is no draft any more.", input: [], changes: "It is ready.", protects: "Nothing.", possibleIf: [{ field: "draft", is: true }], sets: ["draft"], seenByOthers: true, canBeUndone: true });
-  writeFileSync(join(folder, "kind.json"), JSON.stringify({ ...kind, draft: { field: "draft", ends: "ready" } }));
+  writeFileSync(join(folder, "kind.json"), JSON.stringify({ ...kind, draft: { field: "draft", ever: "ever", again: "again", ends: "ready" } }));
   const swaps = [
-    ["last, ...own }", "last, draft = false, ...own }"], ["return { all, own", "return { all, draft, own"], ["const { own, test", "const { draft, own, test"], ["fields: { ", "fields: { draft, "], ["Object.entries(own)", "Object.entries({ ...own, percent: 0 })"],
+    ["last, ...own }", "last, draft = false, ...own }"], ["return { all, own", "return { all, draft, own"], ["const { own, test", "const { draft, own, test"], ["fields: { ", "fields: { draft, ever: true, again: 0, "], ["Object.entries(own)", "Object.entries({ ...own, percent: 0 })"],
     ["percent: input.percent, last", "...(asked.action === \"ready\" ? { draft: false } : input), last"],
   ] as const;
   writeFileSync(join(folder, "main.mjs"), swaps.reduce((text, [was, is]) => {
