@@ -24,7 +24,11 @@ function standOf(el: HTMLElement): Stand | undefined {
 }
 
 /** The page got too short to stay where it was scrolled to. So the browser scrolled, and not the owner. */
-const isShorter = ({ scrolled }: Stand) => scrolled.some(([around, top]) => top > around.scrollHeight - around.clientHeight + 1);
+const isShorter = ({ scrolled }: Stand) => scrolled.some(([around, top]) => {
+  // A phone can hide its address bar. Then more of the page is in sight than the page itself says.
+  const sees = around === document.documentElement ? Math.max(around.clientHeight, innerHeight) : around.clientHeight;
+  return top > around.scrollHeight - sees + 1;
+});
 
 /** Scrolling changes only where it is on the screen. What the browser scrolls to keep the view still changes only the other. */
 const hasMoved = (was: Stand, now: Stand) =>
@@ -154,9 +158,9 @@ export function useMoved(button: RefObject<HTMLElement | null>): Meant {
   const host = useHost();
   const before = useRef<Stand>(undefined);
   const rest = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const look = useRef(() => {
+  const look = useRef((ends = true) => {
     const [was, el] = [before.current, button.current];
-    before.current = undefined;
+    if (ends) before.current = undefined;
     const now = was && el && standOf(el);
     if (!now || !hasMoved(was, now)) return;
     clearTimeout(rest.current);
@@ -184,10 +188,12 @@ export function useMoved(button: RefObject<HTMLElement | null>): Meant {
   useEffect(() => {
     let frame = 0;
     const leave = host.subscribe(() => {
+      // More news can come before that frame, and hide what the first did: a page that got shorter can get longer again.
+      if (before.current) look.current(false);
       if (owns || before.current || !button.current) return;
       before.current = standOf(button.current);
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(look.current);
+      frame = requestAnimationFrame(() => look.current());
     });
     return () => {
       leave();
