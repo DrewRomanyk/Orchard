@@ -562,7 +562,7 @@ test("an order whose answer was lost goes to the same place again, where GitHub 
 
 test("a pause in the middle of a look begins it again, before anybody takes a place or stops a try", async () => {
   // Place 1 was free when it asked who runs, and no more once GitHub said what the check needs.
-  const begins = await tries({ breaks: { "/runs/1/jobs": 1 }, runs: [{ ...check(1), jobs: [job("Build")] }, tried(900, 1, "completed")], then: [{ 900: { status: "in_progress" } }, {}, {}, { 102: DONE }], log: logOf(END) }, "journeys/a.rs");
+  const begins = await tries({ places: "21", breaks: { "/runs/1/jobs": 1 }, runs: [{ ...check(1), jobs: [job("Build")] }, tried(900, 1, "completed")], then: [{ 900: { status: "in_progress" } }, {}, {}, { 102: DONE }], log: logOf(END) }, "journeys/a.rs");
   assert.equal(begins.code, 0, begins.said);
   assert.deepEqual(placesIn(begins.asked), ["2"]);
   // A job of the first check lacked a computer, and has it once GitHub says what the second one needs.
