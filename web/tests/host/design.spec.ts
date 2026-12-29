@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { audit, dock, needsYou, step, tapRow } from "../browser/orchard.ts";
-import { expect, plays, test, toTask, type Orchard } from "./orchard.ts";
+import { acceptsEach, expect, plays, test, toTask, type Orchard } from "./orchard.ts";
 
 // Several runs follow each other here, and a busy computer takes its time for that.
 test.describe.configure({ timeout: 180_000 });
@@ -63,6 +63,7 @@ test("one agent asks, designs and is read, and only the yes to its design lets a
   await page.goto(`${orchard.url}#/needs-you`);
   await needsYou(page, 1);
   await page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Quiet hours" }).getByRole("link", { name: /Quiet hours/ }).click();
+  await acceptsEach(page);
   await button(page, "Approve the design and start Build").click();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
   await expect(part(page, "Design")).toContainText(/v1, approved by you/);
@@ -127,6 +128,7 @@ test("what a review found goes back to the same agent, which repairs it as v2 or
   await part(page, "Design").getByRole("link", { name: "Have v2 reviewed" }).click();
   await button(page, "Continue with Stand-in").click();
   await expect(page.getByRole("region", { name: "Review of v2" })).toContainText("this can be built as it stands", PLAYED);
+  await acceptsEach(page);
   await button(page, "Approve the design and start Build").click();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
 });
@@ -149,6 +151,7 @@ test("without an agent that finishes, the owner writes the design and it is buil
   await button(page, "Save as a new version").click();
   await expect(page.getByRole("region", { name: "Approve v1" })).toBeVisible(PLAYED);
   await expect(step(page, "Align")).toHaveText(/Left out|left out|done/);
+  await acceptsEach(page);
   await button(page, "Approve the design and start Build").click();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
 });

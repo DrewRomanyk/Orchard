@@ -170,6 +170,9 @@ export const CHECK = 'echo "The notes say: $(cat notes.md)"\ngrep -q right notes
 /** What the stand-in plays in each run of a step. */
 export const plays = (orchard: Orchard, step: string, runs: string[]) => orchard.script(step, runs.map((run, i) => `== run ${i + 1}\n${run}`).join("\n"));
 
+/** Before the owner starts the work: each step waits for them, also if every check passes. */
+export const acceptsEach = (page: Page) => page.getByRole("checkbox", { name: "Accept a step by itself if every check passes" }).uncheck();
+
 /** A new task whose only check passes on the word "right", and the page on which its design waits. */
 export async function toApprove(page: Page, orchard: Orchard, runs: string[], check = CHECK) {
   plays(orchard, "implement", runs);
