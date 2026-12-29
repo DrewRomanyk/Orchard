@@ -1937,6 +1937,18 @@ for (const [name, one] of Object.entries(COMES)) {
   });
 }
 
+for (const [name, one] of Object.entries(COMES)) {
+  test(`what a refused tap says moves no button, also where letters are wide: ${name}`, async ({ page, orchard }) => {
+    // Letters take more room on Linux, and on a Mac nobody would notice.
+    if (process.platform === "darwin") await page.addInitScript(() => addEventListener("DOMContentLoaded", () => { document.body.style.letterSpacing = "1px"; }));
+    const { x, y } = await comes(page, orchard, one);
+    const before = await accept(page).boundingBox();
+    await page.mouse.click(x, y);
+    await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+    expect(await accept(page).boundingBox()).toEqual(before);
+  });
+}
+
 /** Where "Accept" will be: where the button stands already, or it happens once and is taken back. */
 async function whereItComes(page: Page, o: Orchard, one: (typeof COMES)[string]): Promise<{ x: number; y: number }> {
   if (one.was !== undefined) {

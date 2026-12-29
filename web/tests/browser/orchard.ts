@@ -47,7 +47,7 @@ export const testComponents = base.extend<{ url: string }>({
 });
 
 /** What a button says that took no tap because the page had just moved or changed it, or because the tap began on something else. */
-export const NOTHING_SENT = "The page had just moved or changed this button, so nothing was sent.";
+export const NOTHING_SENT = "The page had just changed here, so nothing was sent.";
 
 /**
  * Waits until the page lets a button take a tap again, and no longer than for anything else here. Playwright by itself looks
@@ -98,7 +98,7 @@ export function tapsLikeAPerson(page: Page): void {
   for (const kind of ["click", "dblclick"] as const) {
     const tap = its[kind];
     its[kind] = async function (this: Locator, options) {
-      const told = () => this.page().getByText(/ had just moved.*, so nothing was sent\.$/).count();
+      const told = () => this.page().getByText(/ had just (moved|changed).*, so nothing was sent\.$/).count();
       const before = await told();
       await tap.call(this, options);
       while (await told() > before) {
