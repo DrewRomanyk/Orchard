@@ -229,16 +229,21 @@ pub(crate) fn ends(shown: Option<&str>) -> String {
     shown.map_or_else(String::new, |id| json(&("ends", id)))
 }
 
-/// Whether what the owner saw is what counts now. For a tap that ends it.
+/// Whether what the owner saw is what counts now for the change that this step builds. For a tap that
+/// ends it.
 pub(crate) async fn is_left_out(
     tx: &mut SqliteConnection,
     space: &str,
-    task: &str,
+    phase: &str,
     shown: Option<&str>,
 ) -> Result<bool> {
-    let now = match lines::first(tx, space, task).await? {
-        Some(line) => left_out(tx, space, &line).await?,
-        None => None,
-    };
-    Ok(now.as_ref().map(|now| &*now.id) == shown)
+    let now: Option<String> = sqlx::query_scalar(
+        "SELECT o.id FROM left_out_now o JOIN phases p ON p.space=o.space AND p.line=o.line
+        WHERE p.space=? AND p.id=?",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_optional(tx)
+    .await?;
+    Ok(now.as_deref() == shown)
 }

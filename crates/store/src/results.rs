@@ -528,7 +528,7 @@ impl Store {
             return Ok(Refusal::Missing.into());
         };
         if !open_for(&mut tx, space, found.task(), undoes.opens).await?
-            || !is_left_out(&mut tx, space, found.task(), undoes.left_out).await?
+            || !is_left_out(&mut tx, space, &found.phase, undoes.left_out).await?
         {
             return Ok(Refusal::Outdated.into());
         }
