@@ -92,9 +92,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: exec mise exec -- node scripts/github/parts.mjs wait
+      # In a step of its own, because no step in which check.mjs or a test of the change runs has a token.
+      - name: Ask whether another check waits
+        id: others
+        if: env.KIND == 'check' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: exec mise exec -- node scripts/github/parts.mjs others
       - name: Plan
         id: plan
         if: env.KIND == 'check'
+        env:
+          OTHERS_WAIT: ${{ steps.others.outputs.wait }}
         run: exec mise exec -- node scripts/github/parts.mjs plan
       - name: Keep the plan
         if: env.KIND == 'check'

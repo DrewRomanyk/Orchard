@@ -6,6 +6,7 @@
 //   node scripts/github/parts.mjs unpack
 //   node scripts/github/parts.mjs join          the result of all, written to the commit as the status `Linux`, or `Linux at GitHub` for all of `main`
 //   node scripts/github/parts.mjs wait          before all of `main` begins: waits while a check of a pull request finds no computer
+//   node scripts/github/parts.mjs others        before a plan: whether another check waits for a computer, so that this one takes fewer
 //   node scripts/github/parts.mjs chance        leaves what failed by chance for merge.mjs, as checks.mjs does
 //
 // Only `join` may say that a check passed. It goes by the plan: a part that is missing, was cut or ran another commit is no
@@ -30,14 +31,17 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 /**
  * Seconds of tests that one job takes, and how many jobs a kind may have. All pull requests share 20 jobs, and each spends a minute on
  * its tools. One check has at most 10 of these at once, so those of two checks fit. The short jobs beside them can still wait.
+ * The pages get up to 5 of them if Rust and the tests with a real Host need fewer, but no more than 3 while another check waits for a computer.
  */
-export const DIVIDED = { rust: { seconds: 1500, most: 5 }, pages: { seconds: 700, most: 3 }, host: { seconds: 1000, most: 2 } };
+export const DIVIDED = { rust: { seconds: 1500, most: 5 }, host: { seconds: 1000, most: 2 }, pages: { seconds: 700, most: 5 } }, AT_ONCE = 10, WHILE_OTHERS_WAIT = 3;
 
-/** The parts that a plan of check.mjs needs, those behind the build by themselves. */
-export function partsOf({ steps }) {
-  const all = [...Map.groupBy(steps, one => one.kind)].flatMap(([kind, its]) => {
-    const { seconds, most } = DIVIDED[kind] ?? { seconds: Infinity, most: 1 };
-    const of = its.some(one => isDivided(one.name)) ? Math.min(most, Math.max(1, Math.ceil(its.reduce((sum, one) => sum + one.seconds, 0) / seconds))) : 1;
+/** The parts that a plan of check.mjs needs, those behind the build by themselves. `othersWait` says whether another check had no computer when this one was planned. */
+export function partsOf({ steps, othersWait = false }) {
+  const kinds = Map.groupBy(steps, one => one.kind);
+  const partsFor = (kind, most) => (kinds.get(kind) ?? []).some(one => isDivided(one.name)) ? Math.min(most, Math.max(1, Math.ceil(kinds.get(kind).reduce((sum, one) => sum + one.seconds, 0) / DIVIDED[kind].seconds))) : 1;
+  const [rust, host] = ["rust", "host"].map(kind => kinds.has(kind) ? partsFor(kind, DIVIDED[kind].most) : 0), forPages = Math.min(othersWait ? WHILE_OTHERS_WAIT : DIVIDED.pages.most, AT_ONCE - rust - host);
+  const all = [...kinds].flatMap(([kind, its]) => {
+    const of = kind in DIVIDED ? partsFor(kind, kind === "pages" ? forPages : DIVIDED[kind].most) : 1;
     // The page alone is no reason for a build: whoever needs it builds it, see check.mjs.
     if (kind === "build" && its.every(one => one.name === "Web: build the page")) return [];
     return Array.from({ length: of }, (_, at) => ({ kind, at: at + 1, of }));
@@ -174,7 +178,8 @@ async function plan() {
   mkdirSync(TOLD, { recursive: true });
   const code = await check("--plan", PLAN);
   if (code !== 0) return process.exitCode = code;
-  const said = { ...JSON.parse(readFileSync(PLAN, "utf8")), began: Date.now() };
+  // Nobody asks for the whole of the trunk, which goes behind all others anyway.
+  const said = { ...JSON.parse(readFileSync(PLAN, "utf8")), began: Date.now(), othersWait: process.env.OTHERS_WAIT !== "no" };
   writeFileSync(PLAN, JSON.stringify(said));
   // The trunk as it is now, for all parts, because it can move until they begin.
   const trunk = execFileSync("git", ["rev-parse", ORIGINS], { cwd: root, encoding: "utf8" }).trim();
@@ -259,6 +264,16 @@ const waiting = () => {
   return ask("workflows/github.yml/runs?event=pull_request&per_page=50", '.workflow_runs[] | select(.status != "completed") | .id')
     .filter(id => ask(`runs/${id}/jobs?per_page=100`, '.jobs[] | select(.status == "queued") | .id').length > 0).length;
 };
+/** For `plan`, which has no right to ask. */
+function others() {
+  let says = "yes";
+  try {
+    says = waiting() > 0 ? "yes" : "no";
+  } catch {
+    console.log("GitHub does not say who waits, so this takes few computers.");
+  }
+  appendFileSync(process.env.GITHUB_OUTPUT, `wait=${says}\n`);
+}
 /** GitHub gives places in the order of asking. So whoever can wait has to do that before it asks. */
 async function wait() {
   for (const end = Date.now() + POLITE * 60_000; Date.now() < end; await pause(30_000)) {
@@ -275,7 +290,7 @@ async function wait() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [name, ...more] = process.argv.slice(2), what = { plan, run, pack, unpack, join, wait, chance }[name];
-  if (!what || more.length !== (name === "run" ? 1 : 0)) throw new Error("Usage: node scripts/github/parts.mjs plan | run <part> | pack | unpack | join | wait | chance");
+  const [name, ...more] = process.argv.slice(2), what = { plan, run, pack, unpack, join, wait, others, chance }[name];
+  if (!what || more.length !== (name === "run" ? 1 : 0)) throw new Error("Usage: node scripts/github/parts.mjs plan | run <part> | pack | unpack | join | wait | others | chance");
   await what(...more);
 }
