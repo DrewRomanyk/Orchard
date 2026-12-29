@@ -148,7 +148,7 @@ pub fn why_asks(why: WhyAsks) -> String {
         WhyAsks::Over(why) => return ended_because(why),
         WhyAsks::Wanted => "you wanted that",
         WhyAsks::Rule(why) => why.words(),
-        WhyAsks::Changed => "the brief, the plan of the task or the work before it changed",
+        WhyAsks::Changed => "what you approved, the plan of the task or the work before it changed",
     })
 }
 
@@ -493,5 +493,18 @@ impl Orchard {
         lock(&self.stuck).remove(&one.phase);
         self.changed();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_approval_can_change_only_the_optional_parts() {
+        assert_eq!(
+            why_asks(WhyAsks::Changed),
+            "Orchard asks you, because what you approved, the plan of the task or the work before it changed."
+        );
     }
 }
