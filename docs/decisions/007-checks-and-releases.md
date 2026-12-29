@@ -16,4 +16,6 @@ A release is a version tag on a commit that `green` has reached, and only the ow
 
 **What this costs.** `main` can be broken for a while, and two changes that are fine alone can break together. If the runner's machine is off, `green` stands still, and the page has to say since when.
 
+**Changed since.** GitHub starts the checks since December 27, 2026, on computers of the owner ([005](005-join.md#github-starts-the-checks)). The branch `green` and releases are still not built.
+
 Look at this again when people outside the project send changes. Their code must never run on the owner's machine without a container and a tap.

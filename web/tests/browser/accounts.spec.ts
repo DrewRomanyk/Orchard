@@ -252,6 +252,8 @@ test("nothing on the page waits while a tool hangs over what is left, also with 
   const card = page.getByRole("region", { name: "Start Build" });
   await expect(card).toBeVisible();
   await expect(card.getByText(/left on|% left/)).toHaveCount(0);
+  // The other tab opened in front, and Chrome draws one behind only about once a second. A person taps only the one in front.
+  await page.bringToFront();
   await takes(card, /Codex/);
   left.set("acc-codex", { limits: [{ name: "Weekly", left: 12 }] });
   orchard.mock.changed();
