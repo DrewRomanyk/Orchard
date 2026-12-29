@@ -1,5 +1,5 @@
 import { eventReader } from "./events.ts";
-import { ANSWER, keptNowhere, NEW_TASK, taskOf, WISH_IN, type Kept, type Whose, type Written } from "./kept.ts";
+import { ANSWER, isTap, keptNowhere, NEW_TASK, taskOf, WISH_IN, type Kept, type Whose, type Written } from "./kept.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
 import type { Command, LogLine, Refusal, Session } from "./types.ts";
@@ -236,8 +236,16 @@ export class Host {
       const written = { value, session: whose?.session, at: this.#now().getTime() };
       this.#drafts.set(key, written);
       if (whose) kept?.write(whose, key, written);
-      // Another window can have made room since. The words alone would come back without their project and what was chosen for it.
-      if (whose && kept) for (const [other, written] of this.#drafts) if (other !== key && taskOf(other) === taskOf(key)) kept.write(whose, other, written);
+      // Another window can have made room since, or takes away what it wrote for the same project. The words alone would come back
+      // without what was chosen for them. A tap of another window is over when that one says so.
+      if (whose && kept) for (const [other, was] of this.#drafts) {
+        if (other === key || taskOf(other) !== taskOf(key)) continue;
+        // Only words claim the rest. Whoever just looks at another project locks nobody out of what they are writing.
+        if ((key !== taskOf(key) || isTap(other)) && kept.holds(whose, other, was.value)) continue;
+        const again = { ...written, value: was.value };
+        this.#drafts.set(other, again);
+        kept.write(whose, other, again);
+      }
     }
     this.#tell();
   }

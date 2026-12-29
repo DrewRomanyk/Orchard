@@ -1142,6 +1142,34 @@ test("a demo that the owner tries in another window leaves what is kept of the r
   assert.deepEqual([here.draft("new task"), here.draft("answer q-1")], ["Private.", "Private."]);
 });
 
+test("what one window sends leaves what was chosen for the words that another one wrote since, and brings back no tap", async () => {
+  const { hosts: [here], shared, another } = await twoWindows();
+  const sent = { "new task": "Paint", "new task in": "prj-1", "new task start": { name: "Tower" }, "new task begun": { requestId: "tap-1" } };
+  for (const [key, value] of Object.entries(sent)) here.setDraft(key, value);
+  const there = another();
+  await there.open();
+  await settled();
+  there.setDraft("new task", "Paint the bells");
+  for (const key of Object.keys(sent)) here.setDraft(key, undefined);
+  const left = () => Object.fromEntries([...keptIn(() => shared).read({ owner: "Drew", demo: false })].map(([key, { value }]) => [key, value]));
+  const others = { ...sent, "new task": "Paint the bells" } as Partial<typeof sent>;
+  delete others["new task begun"];
+  assert.deepEqual(left(), others);
+  there.setDraft("new task", "Paint the bells");
+  assert.deepEqual(left(), others);
+});
+
+test("a window that only looks at another project keeps nobody from writing on", async () => {
+  const { hosts: [here], another } = await twoWindows();
+  here.setDraft("new task", "Paint");
+  const there = another();
+  await there.open();
+  await settled();
+  there.setDraft("new task in", "prj-2");
+  here.setDraft("new task", "Paint the bells");
+  assert.equal(here.hasDrafts(), false);
+});
+
 test("what another window threw away does not come back when this one writes something else", async () => {
   const { hosts: [here], shared, another } = await twoWindows();
   here.setDraft("new task", "Thrown away.");
@@ -1176,12 +1204,13 @@ test("once another window made room, the next letter keeps the whole task, also 
     host.setDraft("new task", project);
     host.setDraft("new task in", project);
     host.setDraft("new task start", { name: project });
+    host.setDraft("new task begun", project);
   }
-  for (const key of ["new task", "new task in", "new task start"]) here.setDraft(key, undefined);
+  for (const key of ["new task", "new task in", "new task start", "new task begun"]) here.setDraft(key, undefined);
   assert.equal(shared.all.size, 0);
   there.setDraft("new task", "prj-2!");
   const found = keptIn(() => shared).read({ owner: "Drew", demo: false });
-  assert.deepEqual(new Map([...found].map(([key, { value }]) => [key, value])), new Map<string, unknown>([["new task", "prj-2!"], ["new task in", "prj-2"], ["new task start", { name: "prj-2" }]]));
+  assert.deepEqual(new Map([...found].map(([key, { value }]) => [key, value])), new Map<string, unknown>([["new task", "prj-2!"], ["new task in", "prj-2"], ["new task start", { name: "prj-2" }], ["new task begun", "prj-2"]]));
   assert.equal(there.hasDrafts(), false);
 });
 

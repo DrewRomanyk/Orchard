@@ -28,6 +28,7 @@ export const NEW_TASK = "new task";
 export const WISH_IN = `${NEW_TASK} in`;
 /** What belongs to one task: its words, where it is for, what was chosen for it and the tap that sent it. */
 export const taskOf = (key: string): string => key.replace(/ (in|start|sent|begun)$/, "");
+export const isTap = (key: string): boolean => / (sent|begun)$/.test(key);
 
 /** What the names of the answers to workers begin with. */
 export const ANSWER = "answer ";
