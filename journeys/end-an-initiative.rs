@@ -1168,7 +1168,7 @@ const STILL: &[(&str, &str)] = &[
         "only says that a conversation is removed",
     ),
     ("reach", "how the last worker ended"),
-    ("start_check", "a check that began before"),
+    ("start_check", "refused, see change-checks.rs"),
     ("end_check", "a check that began before"),
     ("record_given", "a branch that was on its way"),
     ("agree_to_kind", "about a kind of artifact"),
