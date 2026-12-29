@@ -374,11 +374,18 @@ test("a change of what starts an agent also needs the Mac's part", () => {
   refuses(/^#1 can alter how an agent starts, and no Mac ran its part at \w{7}\. On a Mac: node scripts\/merge\.mjs mac 1$/m);
   says(git("rev-parse", "origin/trunk"), "success", "Passed the Mac's part: 5 tests", { context: "Mac" });
   refuses(/no Mac ran its part/);
-  says(head, "failure", "Failed: Rust: the Mac's part", { context: "Mac" });
-  refuses(/the Mac's part did not pass at \w{7}: Failed: Rust/);
+  says(head, "error", "No result: somebody stopped it", { context: "Mac" });
+  refuses(/the Mac's part did not pass at \w{7}: No result: .*\. On a Mac: node scripts\/merge\.mjs mac 1$/m);
   says(head, "success", "Passed the whole: 5 tests", { context: "Mac" });
   refuses(/the Mac's part did not pass at/);
-  says(head, "success", "Passed the Mac's part: 5 tests, 1 skipped, in 22 min", { context: "Mac" });
+  const none = hub(), PASSED = ["success", "Passed the Mac's part: 5 tests, 1 skipped, in 22 min"], RED = ["failure", "Failed: Rust: the Mac's part"];
+  // Whichever came first, the red one counts.
+  for (const both of [[RED, PASSED], [PASSED, RED], [RED, PASSED, PASSED]]) {
+    for (const [state, words] of both) says(head, state, words, { context: "Mac" });
+    refuses(/the Mac's part did not pass at \w{7}: Failed: Rust: the Mac's part\. What helps is a commit that has the repair, and not another run of this one\.$/m);
+    write(join(root, "hub.json"), JSON.stringify(none));
+  }
+  says(head, ...PASSED, { context: "Mac" });
   says(head, "pending", "The Mac's part runs", { context: "Mac" });
   works("merge", "1");
 });
@@ -412,10 +419,13 @@ test("the Mac's part counts after trunk was merged in without a conflict, and af
   refuses(none);
   // Trunk came in twice.
   const last = again(clean, git("rev-parse", "origin/trunk"), undefined, check);
-  // A later no counts, and one that only runs is none.
+  // A later no counts, also if a second run passed there, and one that only runs is none.
+  const unread = hub();
   ofMac(clean, "failure", "Failed: Rust: the Mac's part");
   refuses(new RegExp(`the Mac's part did not pass at ${clean.slice(0, 7)}: Failed: Rust`));
   ofMac(clean, "success", PASSED);
+  refuses(new RegExp(`the Mac's part did not pass at ${clean.slice(0, 7)}: Failed: Rust`));
+  write(join(root, "hub.json"), JSON.stringify(unread));
   ofMac(last, "error", "No result: somebody stopped it");
   refuses(new RegExp(`the Mac's part did not pass at ${last.slice(0, 7)}: No result`));
   change(now => now.statuses = now.statuses.filter(one => one.context !== "Mac" || one.sha === ran));
@@ -425,7 +435,7 @@ test("the Mac's part counts after trunk was merged in without a conflict, and af
     const before = hub();
     change(how);
     refuses(none);
-    ofMac(last, "failure", "Failed: Rust: the Mac's part");
+    ofMac(last, "error", "No result: somebody stopped it");
     refuses(/the Mac's part did not pass at/);
     ofMac(last, "success", PASSED);
     assert.doesNotMatch(works("merge", "1"), /only trunk came after that/);
@@ -435,6 +445,10 @@ test("the Mac's part counts after trunk was merged in without a conflict, and af
   const few = hub();
   ofMac(last, "failure", "Failed: Rust: the Mac's part");
   change(now => now.statuses.unshift(...Array.from({ length: 99 }, () => ({ sha: last, context: "Other", state: "success", description: "", created_at: ago(0) })), now.statuses.find(one => one.sha === last && one.context === "Linux")));
+  refuses(none);
+  // Also behind a yes that it does give.
+  change(now => now.statuses.splice(0, 1));
+  ofMac(last, "success", PASSED);
   refuses(none);
   write(join(root, "hub.json"), JSON.stringify(few));
   // A conflict that somebody solved needs a new one, whatever they made of it.
@@ -509,6 +523,23 @@ test("status says how trunk stands and what is in the way of each pull request",
   assert.match(out, /^#1 Part\n {2}\w{7}: Passed the quick check: .*\n {2}strict: data\n {2}conflicts with trunk in shared\.txt$/m);
 });
 
+test("status begins with a red Mac's part of trunk until a later commit has passed it", () => {
+  const first = git("rev-parse", "origin/trunk"), ofMac = (at, state, words) => says(at, state, words, { context: "Mac" });
+  says(first, "success", "Passed the whole: 5 tests");
+  ofMac(first, "failure", "Failed: process a_guard and 2 more");
+  ofMac(first, "success", "Passed the Mac's part: 5 tests");
+  const red = new RegExp(`^trunk IS RED ON A MAC since ${first.slice(0, 7)} or before: Failed: process a_guard and 2 more\\nThat stops no merge by itself\\. If one of these tests guards something, let nothing merge but its repair\\.\\n\\n`);
+  assert.match(works("status"), red);
+  assert.match(works("status"), /^None of the last 50/m, "a second run made nothing green");
+  // One that waits or broke says nothing.
+  const next = trunk({ "b.txt": "b\n" });
+  ofMac(next, "error", "No result: the disk was full");
+  ofMac(next, "pending", "The Mac's part runs");
+  assert.match(works("status"), red);
+  ofMac(next, "success", "Passed the Mac's part: 5 tests");
+  assert.doesNotMatch(works("status"), /ON A MAC/);
+});
+
 const MACS = (is = "pass") => `\n== Rust: the Mac's part: x\ntest result: ok. 5 passed; 0 failed; 1 ignored; 0 measured\n\n${is}   60.0 s  Rust: the Mac's part\n\nWhat ran: the Mac's part, 1320.0 s:\n${is.padEnd(7)}${is === "not run" ? "          " : "    60.0 s"}  Rust: the Mac's part\n`;
 /** Stand-ins for the lock and for check.mjs, which only a Mac has like that. */
 function macSays(text, more = "") {
@@ -526,11 +557,15 @@ test("the Mac's part runs on exactly the last commit, and only a whole pass is o
   const folder = join(home, ".cache/orchard/mac");
   assert.match(readFileSync(join(root, "asked"), "utf8"), new RegExp(`^${folder}/target exec -- node scripts/check\\.mjs --mac --verbose$`, "m"));
   assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: folder, encoding: "utf8" }).trim(), head);
-  for (const [text, more, says_] of [[MACS("FAIL"), "exit 1", "failure Failed: Rust: the Mac's part"], [MACS("not run"), "", "failure Failed: Rust: the Mac's part"], [MACS(), "exit 3", "failure Failed: it ended with 3, and no step says why"], ["", "", "failure Failed: it ended with 0, and no step says why"],
-    [MACS().replace("What ran: the Mac's part", "What ran: the quick check"), "", "failure Failed: it ended with 0, and no step says why"], [MACS().replace("5 passed", "0 passed"), "", "failure Failed: it ended with 0, and no step says why"], [MACS().replace("0 failed", "1 failed"), "", "failure Failed: it ended with 0, and no step says why"], [MACS(), "echo x > new.txt", "error No result: somebody changed files in ~/.cache/orchard/mac"]]) {
+  const clean = hub(), NONE = (code) => `error No result: it ended with ${code}, and no step says why`;
+  for (const [text, more, says_] of [[MACS("FAIL"), "exit 1", "failure Failed: Rust: the Mac's part"], [MACS("once"), "", "failure Failed: Rust: the Mac's part"], [MACS("not run"), "", NONE(0)], [MACS(), "exit 3", NONE(3)], ["", "", NONE(0)],
+    [MACS().replace("What ran: the Mac's part", "What ran: the quick check"), "", NONE(0)], [MACS().replace("5 passed", "0 passed"), "", NONE(0)], [MACS().replace("0 failed", "1 failed"), "", "failure Failed: 1 of its tests, and no step says which"], [MACS(), "echo x > new.txt", "error No result: somebody changed files in ~/.cache/orchard/mac"]]) {
     macSays(text, more);
-    assert.equal(run("mac", "1").code, 1);
+    const { code, error } = run("mac", "1");
+    assert.equal(code, 1);
     assert.equal(ofMac(head)[0], says_);
+    assert.match(error, says_.startsWith("error") ? /\. It may run again at the same commit\.$/m : /^What helps is a commit that has the repair, and not another run of this one\.$/m);
+    write(join(root, "hub.json"), JSON.stringify(clean));
     rmSync(join(folder, "new.txt"), { force: true });
   }
   // The copy stays, and takes what trunk has now.
@@ -539,6 +574,35 @@ test("the Mac's part runs on exactly the last commit, and only a whole pass is o
   works("mac", "trunk");
   assert.match(ofMac(now)[0], /^success /);
   assert.match(run("mac", "x").error, /^Name the number/);
+});
+
+test("a Mac's part that is red names its tests, and does not run again at that commit, also on a Mac", () => {
+  const head = pull(), red = (...names) => MACS("FAIL").replace("test result: ok", `The longest: 1 s\n\nfailures:\n${names.map(name => `    ${name}\n`).join("")}\ntest result: ok`), clean = hub();
+  const says_ = (text) => {
+    write(join(root, "hub.json"), JSON.stringify(clean));
+    macSays(text, "exit 1");
+    assert.equal(run("mac", "1").code, 1);
+    return ofMac(head)[0];
+  };
+  assert.equal(says_(red("process a_guard", "locks b")), "failure Failed: process a_guard, locks b");
+  const asked = readFileSync(join(root, "asked"), "utf8"), all = ofMac(head);
+  assert.match(run("mac", "1").error, /^The Mac's part of \w{7} is red\. Failed: process a_guard, locks b\nWhat helps is a commit that has the repair, and not another run of this one\.$/m);
+  assert.deepEqual([readFileSync(join(root, "asked"), "utf8"), ofMac(head)], [asked, all], "nothing ran, and nothing was said");
+  const many = says_(red(...Array.from({ length: 30 }, (_, at) => `process test_number_${at}`)));
+  assert.match(many, /^failure Failed: process test_number_0, .* and \d+ more$/);
+  assert.equal(many.match(/test_number/g).length + Number(/(\d+) more$/.exec(many)[1]), 30);
+  assert.match(says_(red("process " + "x".repeat(200), "locks b")), /^failure Failed: process x+… and 1 more$/);
+});
+
+test("a full disk is no result, and a test that only plays one and fails is red, also on a Mac", () => {
+  const head = pull(), before = hub(), text = MACS("FAIL").replace("test result: ok", "error: No space left on device (os error 28)\ntest result: ok");
+  for (const [free, text_, says_] of [[0, text, "error No result: the disk was full"], [2 ** 31, text, "failure Failed: Rust: the Mac's part"], [0, MACS("FAIL"), "failure Failed: Rust: the Mac's part"]]) {
+    write(join(root, "hub.json"), JSON.stringify(before));
+    macSays(text_, "exit 1");
+    const room = `data:text/javascript,import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module"; fs.statfsSync = () => ({ bavail: ${free}, bsize: 1 }); syncBuiltinESMExports();`;
+    assert.equal(spawnSync(process.execPath, [...AS_A_MAC, "--import", room, "scripts/merge.mjs", "mac", "1"], { cwd: repo, env: env() }).status, 1);
+    assert.equal(ofMac(head)[0], says_);
+  }
 });
 
 test("nobody's code runs or merges here who may not write here, and nothing of it is fetched, also on a Mac", () => {
