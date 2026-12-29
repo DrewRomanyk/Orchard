@@ -142,6 +142,39 @@
       { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read.", "ownAgent": false }
     ] }
   ] } },
+  { "why": "an optional phase without a word on when it is worth having", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." },
+    { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read.", "optional": true }
+  ] } },
+  { "why": "an optional step that is null instead of absent", "file": "workflow.json", "change": { "phases": [
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." },
+      { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read.", "optional": null }
+    ] }
+  ] } },
+  { "why": "an optional phase that switches itself on", "file": "workflow.json", "change": { "phases": [
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." }
+    ] },
+    { "name": "Look", "optional": "When it is live.", "on": true, "steps": [
+      { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read." }
+    ] }
+  ] } },
+  { "why": "an optional step that says itself that its phase is optional", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." },
+    { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read.", "phaseOptional": "When it is live." }
+  ] } },
+  { "why": "a workflow with nothing but optional phases", "file": "workflow.json", "change": { "phases": [
+    { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists.", "optional": "When it is worth it." }
+  ] } },
+  { "why": "a phase with nothing but optional steps", "file": "workflow.json", "change": { "phases": [
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." }
+    ] },
+    { "name": "Look", "steps": [
+      { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read.", "optional": "When it is live." }
+    ] }
+  ] } },
   { "why": "an own agent that is named", "file": "workflow.json", "change": { "phases": [
     { "name": "Build", "steps": [
       { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It exists." },

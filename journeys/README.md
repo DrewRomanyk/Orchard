@@ -59,6 +59,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Recover my approval after losing a reply | [`recover-approval`](recover-approval.rs) |
 | Decide once, on exactly what I saw, while agents and a Lead work | [`answer-once`](answer-once.rs) |
 | Answer several questions of one agent, together or one after the other | [`several-questions`](several-questions.rs), with the data of an older Orchard |
+| Leave out a phase that this task does not need, and switch it on only by my approval | [`optional-phases`](optional-phases.rs) |
 | Repeat a worker's call without doing it twice | [`told-once`](told-once.rs) |
 | Let one run at a time have a conversation, and only one that may go on with it | [`one-conversation`](one-conversation.rs) |
 | Keep my work going when a worker dies | [`survive-handoff`](survive-handoff.rs) |
@@ -72,6 +73,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Let the Lead accept results, and stay the one who decides | [`who-accepts`](who-accepts.rs) for the setting, [`lead-accepts`](lead-accepts.rs) for each answer |
 | Say no or change a right while somebody asks for a pull request | [`a-right-to-open`](a-right-to-open.rs) |
 | End work for good, and only for what I saw | [`end-an-initiative`](end-an-initiative.rs) |
+| Take up again what I had put aside, and start its agent myself | [`taken-up-again`](taken-up-again.rs), and with programs in [`act-on-an-artifact`](act-on-an-artifact.rs) |
 | Pause a project, and let only chosen tasks go on | [`pause-a-project`](pause-a-project.rs) |
 | Write to an agent at work, and change my words or take them back until it has them | [`change-your-words`](change-your-words.rs), and [in a browser](../web/tests/host/own-words.spec.ts) |
 | Talk with an agent about something that is no task yet | [`talk-in-a-thread`](talk-in-a-thread.rs) |

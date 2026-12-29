@@ -1,3 +1,4 @@
+// Guards room: a check cannot lock what has to go
 //! Folders that a program locked with flags or access lists, on macOS. The sandbox for checks
 //! forbids both, so none of this can pass inside Orchard.
 #![cfg(target_os = "macos")]
