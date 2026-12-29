@@ -301,7 +301,8 @@ async fn nothing_that_becomes_of_one_change_touches_another() -> Result<()> {
     let status: Vec<_> = status.iter().map(|phase| phase.1).collect();
     let (over, out) = (Status::Done, Status::LeftOut);
     assert_eq!(status, [over, out, out, over, over, over]);
-    // What is still to do of the second one is not left out with that.
+    // What is still to do of the second one is not left out with that, and opening it again needs no word
+    // about the first one.
     let undoes = Undoes {
         publication: 1,
         ..Undoes::default()
@@ -311,7 +312,9 @@ async fn nothing_that_becomes_of_one_change_touches_another() -> Result<()> {
             .reopen(tap(), &whole[0].1, undoes, "Again")
             .await?,
     );
-    assert_ne!(desk.phases(&task).await?[5].1, out);
+    let now = desk.phases(&task).await?;
+    assert_eq!((now[1].1, now[2].1), (out, out));
+    assert_ne!(now[5].1, out);
     Ok(())
 }
 
@@ -1133,7 +1136,7 @@ async fn what_was_accepted_without_its_last_steps_stays_so_once_nobody_works_on_
     let has = async || -> Result<Vec<Option<String>>> {
         // The page of a change that is out has none, so this asks what a merge counts for.
         let sql = "SELECT (SELECT r.result FROM task_results r WHERE r.line=l.id)
-            FROM lines l WHERE l.task=? ORDER BY l.number";
+            FROM lines l WHERE l.task=? ORDER BY l.id";
         sqlx::query_scalar(sql)
             .bind(&task)
             .fetch_all(&desk.raw)
@@ -1145,11 +1148,11 @@ async fn what_was_accepted_without_its_last_steps_stays_so_once_nobody_works_on_
         told(&desk, &task).await?,
         ["1 data merged", "3 page", "2 watch out"]
     );
-    let both = [Some(results[0].clone()), None, Some(results[1].clone())];
+    let both = [Some(results[0].clone()), Some(results[1].clone()), None];
     assert_eq!(has().await?, both);
     // Only what is merged is left in the design, and that needs no yes again.
     approved(&desk, &task, &[("data", "nothing")]).await?;
-    assert_eq!(has().await?, [both[0].clone(), both[2].clone(), None]);
+    assert_eq!(has().await?, both);
     let left = "SELECT id FROM left_out_now WHERE line=?1||'-2'";
     let left: String = sqlx::query_scalar(left)
         .bind(&task)

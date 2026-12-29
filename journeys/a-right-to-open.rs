@@ -1974,7 +1974,13 @@ async fn a_later_commit_for_one_change_leaves_the_yes_to_the_same_commit_of_anot
     let eight = "https://github.com/tide/timer/pull/8";
     office.reads(&ids[1], eight, "sent-7", Some(false)).await?;
     done(office.says_yes(&ids[1], "sent-7").await?);
-    assert_eq!(office.acts().await?, [&*task, &*task]);
+    // Somebody else opened this one with the same commit, so nobody can tell whether the next one is for it.
+    let nine = "https://github.com/tide/timer/pull/9";
+    let theirs = office.adds(&task, KIND, "9", nine).await?;
+    office.reads(&theirs, nine, "sent-7", Some(true)).await?;
+    office.reads(&theirs, nine, "sent-7", Some(false)).await?;
+    done(office.says_yes(&theirs, "sent-7").await?);
+    assert_eq!(office.acts().await?, [&*task, &*task, &*task]);
     sqlx::raw_sql(
         "CREATE TEMP TABLE later AS SELECT * FROM sendings WHERE number=7;
         UPDATE later SET id='later', onto=7, number=NULL, commit_id='next', state='sending', stood=NULL,
@@ -1985,6 +1991,10 @@ async fn a_later_commit_for_one_change_leaves_the_yes_to_the_same_commit_of_anot
     .execute(&desk.raw)
     .await?;
     assert_eq!(office.acts().await?, [&*task]);
+    // Also while Orchard has not linked what it sent, because its address says which one that is.
+    sqlx::query("UPDATE sendings SET artifact=NULL WHERE number=8")
+        .execute(&desk.raw)
+        .await?;
     let begun = office.begins(&task, &ids[1]).await?;
     assert!(matches!(begun, Allowed::Now { .. }), "{begun:?}");
     Ok(())

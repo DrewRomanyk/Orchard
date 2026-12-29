@@ -1018,13 +1018,36 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
     assert!(change.plan().await?.is_some(), "its own review");
 
     // Somebody puts the commit of the first change onto this pull request, which had another one. What is
-    // known about that is no yes here, and a no is one.
+    // known about that is no yes here, and a no is one. All of its reviews are on again, so they could count.
     change
-        .sql("UPDATE sendings SET commit_id='two', files='two' WHERE id='s-2'")
+        .sql(
+            "UPDATE left_out SET taken_back=2;
+            UPDATE sendings SET commit_id='two', files='two' WHERE id='s-2'",
+        )
         .await?;
     says(&change, "'clear'", &format!("NOT IN {of_other}")).await?;
     change
         .rests_as(Merging::Unchecked, "of another change")
+        .await?;
+    // If its source has the checks, neither a review of the other change nor the owner's yes to that is one.
+    change.kind = kind();
+    let unread = but(its, "approvals", Some(Value::Number(0.0)));
+    change.reads(&unread).await?;
+    change
+        .rests_as(Merging::Unreviewed, "a review of another change")
+        .await?;
+    let by_owner = "UPDATE phases SET review=0; UPDATE result_decisions
+        SET role='owner', permission='own_tap', setting=NULL, generation=NULL";
+    change.sql(by_owner).await?;
+    change
+        .rests_as(Merging::Unreviewed, "a yes to another change")
+        .await?;
+    // Its address says of which change it is, also before Orchard links what it sent.
+    change
+        .sql("UPDATE sendings SET artifact=NULL WHERE id='s-2'")
+        .await?;
+    change
+        .rests_as(Merging::Unreviewed, "not linked yet")
         .await?;
     says(&change, "'findings'", &format!("NOT IN {of_other}")).await?;
     change
