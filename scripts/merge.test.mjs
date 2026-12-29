@@ -1094,6 +1094,9 @@ test("a yes of GitHub's Macs counts only if mac.yml of trunk said it of this ver
   refuses(/^#1 is red on a Mac, because the Mac's part did not pass at \w{7}: Failed: process a_guard, on GitHub's Macs\./m);
   // A no that a later answer lacks was still said.
   change(now => now.forgets = true);
+  const forgets = hub();
+  assert.match(works("status", "1"), /^ {2}red on a Mac at /m);
+  write(join(root, "hub.json"), JSON.stringify(forgets));
   refuses(/^#1 is red on a Mac, because the Mac's part did not pass at \w{7}: Failed: process a_guard, on GitHub's Macs\./m);
   write(join(root, "hub.json"), JSON.stringify(before));
   assert.match(works("status", "1"), new RegExp(`^ {2}on a Mac at ${head.slice(0, 7)}: Passed the Mac's part: 5 tests, 1 skipped, in 12 min, on GitHub's Macs$`, "m"));

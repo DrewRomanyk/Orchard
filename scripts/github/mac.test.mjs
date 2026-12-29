@@ -109,15 +109,6 @@ test("a red one names its test, also beside a part that is missing or was cut", 
   assert.equal(says(cut)[0], "error");
 });
 
-test("each test that may leave something out there still exists, and only these ask whether the protection is off", () => {
-  const its = new Map(["journeys/killed-host.rs", "journeys/run-through-a-plugin.rs", "crates/runner/tests/process/hidden.rs"].map(file => [file, readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")]));
-  for (const one of UNPROTECTED) {
-    const [program, name] = one.split(" "), text = its.get(program === "process" ? "crates/runner/tests/process/hidden.rs" : `journeys/${program}.rs`);
-    assert.match(text, new RegExp(`#\\[(tokio::)?test[^]{0,200}?\\bfn ${name.replace("hidden::", "")}\\(`), one);
-  }
-  assert(readFileSync(new URL("../../crates/runner/tests/common/protection.rs", import.meta.url), "utf8").includes(`println!("${WITHOUT}");`));
-});
-
 test("what a test failed with counts also if its Mac ended before the part could say how it went", () => {
   const LINE = `So far: ${RUST} failed, first with process a_guard. The rest still runs.`, begun = [{ commit: SHA, part: "rust:2/3", line: LINE }], without = good().filter(one => one.part !== "rust:2/3");
   const ends = (told, soFar) => (({ state, says }) => [state, says])(end(told, plan, soFar)), RED = ["failure", "Failed: process a_guard, on GitHub's Macs"];
@@ -225,7 +216,12 @@ test("a Mac puts down the first test that failed while the part still runs, but 
   assert.match(one.stdout, /The rest still runs\.\nsaw it true\n/, "and all that the part says still stands in the log");
   const quick = line => `if (value("--part") === "small") { console.log(${JSON.stringify(line)}); process.exitCode = 1; }`;
   assert.equal(runs(["play", "others"], { its: null, check: quick(LINE), env: changed("fs", "it.statfsSync = () => ({ bavail: 0, bsize: 1 })") }).begun, "");
+  // check.mjs does not name a test of a script there, but its step said which one it was. What its later steps say changes nothing.
+  const ended = (name, said) => `\n== ${name}: x\n${said}\nFAIL    1.0 s  ${name}\nSo far: ${name} failed. The rest still runs.`;
+  const both = `${ended("Script: a", "not ok 1 - it holds\n  ---\n  type: 'test'\n  ...\n# fail 1")}\n${ended("Script: b", "not ok 1 - another\n  ---\n  type: 'test'\n  ...\n# fail 1")}`;
+  assert.equal(runs(["play", "others"], { its: null, check: quick(both) }).begun.line, "So far: Script: a failed, first with it holds. The rest still runs.");
   // A step without a test can have broken by whatever ended the Mac.
+  assert.equal(runs(["play", "others"], { its: null, check: quick(ended("Format", "x.rs is wrong")) }).begun, "");
   assert.equal(runs(["play", "others"], { its: null, check: quick("So far: Format failed. The rest still runs.") }).begun, "");
 });
 

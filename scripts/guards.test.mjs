@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { MAY_BE_CHANCE } from "./chance.mjs";
 import { AREA_OF, guardsIn, hasTests, whatGuards, WORDS, wrongGuards } from "./guards.mjs";
+import { UNPROTECTED, WITHOUT } from "./github/mac.mjs";
 import { AREAS } from "./strict.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url)), rust = "journeys/a.rs", page = "web/tests/browser/a.spec.ts", python = "runners/t3-code/trial/a.py";
@@ -83,4 +84,14 @@ test("every file of tests here has its mark, and what may fail by chance guards 
   for (const file of MAY_BE_CHANCE) assert.equal(whatGuards(file, read(file)), undefined, file);
   for (const file of ["web/tests/panel/closed-frame.spec.ts", "journeys/who-accepts.rs", "crates/runner/tests/sandbox.rs", "journeys/go-back.rs", "web/tests/unit/moved.test.ts"]) assert(whatGuards(file, read(file)), file);
   for (const word of WORDS) assert(AREAS.includes(AREA_OF[word]), word);
+});
+
+// Here, because the tests of scripts/github do not run for a change of Rust.
+test("each test that may leave something out on GitHub's Macs still exists, with that reason", () => {
+  const its = new Map(["journeys/killed-host.rs", "journeys/run-through-a-plugin.rs", "crates/runner/tests/process/hidden.rs"].map(file => [file, readFileSync(new URL(`../${file}`, import.meta.url), "utf8")]));
+  for (const one of UNPROTECTED) {
+    const [program, name] = one.split(" "), text = its.get(program === "process" ? "crates/runner/tests/process/hidden.rs" : `journeys/${program}.rs`);
+    assert.match(text, new RegExp(`#\\[(tokio::)?test[^]{0,200}?\\bfn ${name.replace("hidden::", "")}\\(`), one);
+  }
+  assert(readFileSync(new URL("../crates/runner/tests/common/protection.rs", import.meta.url), "utf8").includes(`println!("${WITHOUT}");`));
 });

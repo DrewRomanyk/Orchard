@@ -14,7 +14,7 @@ import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { hasRoom, MACS, macsVerdict, whyBroke } from "../macs-part.mjs";
-import { whyFailed } from "../what-ran.mjs";
+import { failedByThemselves, failedSoFar, whyFailed } from "../what-ran.mjs";
 import { cut, forCheck, gaps, joined, quietly } from "./parts.mjs";
 
 const OTHERS = "others";
@@ -72,8 +72,14 @@ function whole(file) {
     return [];
   }
 }
-/** What check.mjs says as soon as a test has failed, while the rest still runs. */
-const SO_FAR = /^So far: .+ failed, first with .+\. The rest still runs\.$/m;
+/** What check.mjs says as soon as a test of Rust or of a page has failed, while the rest still runs. */
+const SO_FAR = /^So far: .+ failed, first with .+\. The rest still runs\.$/;
+/** The same of the step that this line says has failed. Tests in other languages are named only in what their step said, so all of it is needed. */
+function firstOf(lines) {
+  if (!/^FAIL .{8,9} {2}\S/.test(lines.at(-1))) return;
+  const [named] = failedSoFar(`\n${lines.join("\n")}\n`).steps.flatMap(({ name, said }) => failedByThemselves(said).slice(0, 1).map(test => `So far: ${name} failed, first with ${test}. The rest still runs.`));
+  return named;
+}
 /** Runs check.mjs of the commit, in whose copy this stands, and hands `heard` each line at once. No test gets the job's token, nor words such as CI. */
 const check = (args, heard = () => {}) => quietly(() => new Promise((done, failed) => {
   const env = { ...forCheck(process.env), ORCHARD_IN_LANE: "1", PLAYWRIGHT_BROWSERS_PATH: path(homedir(), "Library/Caches/ms-playwright") };
@@ -93,8 +99,10 @@ async function play(share) {
     // Right to its place, because GitHub ends this too if the time is over.
     const isBuild = part === "build", tell = path(TOLD, named(part, ...(isBuild ? [share] : [])));
     // At once, because this Mac can end before the part writes its result, and what failed by then did fail. On a full disk nobody knows that.
-    const isGood = await check(["--verbose", "--part", part, "--tell", tell], (line) => {
-      if (SO_FAR.test(line) && hasRoom(TOLD)) writeFileSync(path(TOLD, named("so-far", part)), JSON.stringify({ commit, part, line }));
+    const lines = [], isGood = await check(["--verbose", "--part", part, "--tell", tell], (said) => {
+      lines.push(said);
+      const line = SO_FAR.test(said) ? said : firstOf(lines);
+      if (line && hasRoom(TOLD)) writeFileSync(path(TOLD, named("so-far", part)), JSON.stringify({ commit, part, line }));
     }) === 0;
     // The build of the first one speaks for all, but one that failed speaks for itself.
     if (isBuild && isGood && share !== SHARES[0]) rmSync(tell);
