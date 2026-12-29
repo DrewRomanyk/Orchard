@@ -425,7 +425,7 @@
           }
         }
       ],
-      "events": []
+      "events": ["labels_changed"]
     },
     {
       "ask": {
@@ -635,7 +635,7 @@
           }
         }
       ],
-      "events": []
+      "events": ["labels_changed"]
     },
     {
       "ask": {
@@ -845,7 +845,7 @@
           }
         }
       ],
-      "events": []
+      "events": ["labels_changed"]
     },
     {
       "ask": {
@@ -1055,7 +1055,7 @@
           }
         }
       ],
-      "events": []
+      "events": ["labels_changed"]
     },
     {
       "ask": {
@@ -1676,7 +1676,7 @@
           }
         }
       ],
-      "events": []
+      "events": ["labels_changed"]
     },
     {
       "ask": {
@@ -1881,7 +1881,7 @@
           }
         }
       ],
-      "events": []
+      "events": ["labels_changed"]
     },
     {
       "ask": {
@@ -2086,7 +2086,7 @@
           }
         }
       ],
-      "events": []
+      "events": ["labels_changed"]
     },
     {
       "ask": {

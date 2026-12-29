@@ -1560,10 +1560,17 @@ async fn ask_owner(
     now: i64,
 ) -> Result<()> {
     let id = new_id(tx, "x").await?;
+    let name: String = sqlx::query_scalar("SELECT kind FROM artifacts WHERE space=? AND id=?")
+        .bind(space)
+        .bind(wanted.what.artifact)
+        .fetch_one(&mut *tx)
+        .await?;
+    let does = what_it_is((&name, wanted.kind), wanted.what.action, &input).into_iter();
+    let does: Vec<_> = does.map(Action::name).collect();
     sqlx::query(
         "INSERT INTO artifact_actions(space,id,artifact,action,input,version,digest,words,state,by,
-            task,at,why,reading,kept)
-        SELECT ?1,?2,id,?4,?5,?6,?7,?8,'asks','rule',?9,?10,?11,reading,1 FROM artifacts
+            task,at,why,reading,kept,does)
+        SELECT ?1,?2,id,?4,?5,?6,?7,?8,'asks','rule',?9,?10,?11,reading,1,?12 FROM artifacts
         WHERE space=?1 AND id=?3",
     )
     .bind(space)
@@ -1577,6 +1584,7 @@ async fn ask_owner(
     .bind(wanted.what.task)
     .bind(now)
     .bind(why)
+    .bind(json(&does))
     .execute(tx)
     .await?;
     Ok(())

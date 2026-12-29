@@ -162,7 +162,7 @@ impl Change {
 
     /// Nobody could read it this time.
     async fn cannot_read(&self) -> Result<()> {
-        let sql = "UPDATE artifacts SET why='No answer.', fails=fails+1 WHERE id=?";
+        let sql = "UPDATE artifacts SET why='No answer.', why_since=1 WHERE id=?";
         let done = sqlx::query(sql).bind(&self.id).execute(&self.desk.raw);
         assert_eq!(done.await?.rows_affected(), 1);
         Ok(())
@@ -264,9 +264,9 @@ impl Change {
         let result = self.desk.accept_all(&self.task).await?;
         let sql =
             "INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,
-                parent,files,author,title,text,credit,at,sent_by,commit_id,state)
+                parent,files,author,title,text,credit,at,sent_by,commit_id,state,number)
             SELECT space,'s-1',?2,id,'github','github.com','tide/timer',0,'main','orchard/x','base',
-                files,'Kim','Alarms','','',1,'drew',?3,'opened' FROM results WHERE id=?1";
+                files,'Kim','Alarms','','',1,'drew',?3,'opened',7 FROM results WHERE id=?1";
         let done = sqlx::query(sql).bind(&result).bind(&self.task).bind(commit);
         assert_eq!(done.execute(&self.desk.raw).await?.rows_affected(), 1);
         Ok(result)
@@ -455,7 +455,7 @@ async fn a_hold_in_the_last_moment_still_stops_it() -> Result<()> {
         change.hold().await?;
         let why = store.send_prepared("home", &plan, 9).await?.unwrap_err();
         assert!(why.contains("holds this merge"), "{why}");
-        let began = "SELECT count(*) FROM artifact_actions";
+        let began = "SELECT count(*) FROM artifact_actions WHERE state='running'";
         let began: i64 = sqlx::query_scalar(began)
             .fetch_one(&change.desk.raw)
             .await?;
@@ -505,9 +505,10 @@ async fn what_merges_by_itself_was_checked_and_reviewed_and_nobody_is_against_it
         change.rests_as(why, &when).await?;
     }
     // The owner sees what is missing, and their tap is theirs.
-    let id = done(change.taps(MERGE).await?);
-    let sql = format!("DELETE FROM artifact_actions WHERE id='{id}'");
-    change.sql(&sql).await?;
+    done(change.taps(MERGE).await?);
+    let change = Change::open().await?;
+    change.reads(&but(good("one"), "green", None)).await?;
+    change.rests_as(Merging::Unchecked, "not yet").await?;
     change.reads(&but(good("one"), "green", Some(yes))).await?;
     goes(change.by_rule().await?);
     Ok(())

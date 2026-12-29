@@ -740,7 +740,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     task_gone INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1)),
     -- It went to the owner because a person has to do it, so nothing but their tap does it.
     kept INTEGER NOT NULL DEFAULT 0 CHECK (kept IN (0, 1)),
-    -- Which of the actions that the owner can keep for a person an agent proposed. Empty if nobody knows.
+    -- Which of the actions that the owner can keep for a person this one that waits for them is. Empty if
+    -- nobody knows.
     does TEXT CHECK (json_valid(does)),
     PRIMARY KEY (space, id),
     CHECK (state IN ('asks', 'declined', 'outdated') OR (operation IS NOT NULL AND decided_by IS NOT NULL)),

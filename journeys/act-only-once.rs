@@ -13,8 +13,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use cuts::cut_short;
 use desk::*;
 use orchard_core::{
-    artifact::{Asker, Choice, Condition, How, IN_A_ROW, Limit, No, Of, Test, Value, Values, Who},
+    artifact::{
+        Asker, Choice, Condition, Field, How, IN_A_ROW, Limit, No, Of, Test, Type, Value, Values,
+        Who,
+    },
     effective::{Later, Place, Where},
+    merging::MergeOf,
     needs_person::{Action, Level},
 };
 use orchard_store::{
@@ -445,6 +449,27 @@ async fn what_merges_by_another_way_needs_a_person_too() -> Result<()> {
             });
         }
         post.kind.acts.insert(post.does.into(), act);
+        // It is free, checked and reviewed, so only the person is missing.
+        let good = |name: &str, test| Condition {
+            of: Of::Field(name.into()),
+            test,
+        };
+        post.kind.fields.push(Field {
+            name: "on_hold".into(),
+            of: Type::YesNo,
+            per_version: false,
+        });
+        post.kind.merge = Some(MergeOf {
+            hold: "on_hold".into(),
+            checked: vec![good("pages", Test::AtLeast(0.0))],
+            reviewed: vec![good("signed", Test::Is(Value::YesNo(true)))],
+            ..MergeOf::default()
+        });
+        let mut look = signed(1).look();
+        let free = ("on_hold".into(), Value::YesNo(false));
+        look.reading.fields.extend([free]);
+        let at = ("home", &*post.ids.artifact);
+        outside::see_as(&post.desk.store, at, 1, &post.kind, &look).await?;
         post.let_act(Who::ByItself).await?;
         let store = &post.desk.store;
         let kept = store.always_needs_person(tap(), NeedsAt::Space, Action::Merge);
