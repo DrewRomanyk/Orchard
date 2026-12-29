@@ -37,7 +37,7 @@ It works the same if you reach Orchard [through SSH](start-on-linux.md#4-open-it
 
 ## A newer Orchard
 
-**If you used Orchard's plugin for T3 Code or Omnigent, do this before the `git pull`.** It takes both plugins away, because [Orchard starts agents only by itself](https://github.com/DrewRomanyk/Orchard/issues/285), and nothing else can end what they left.
+**If you used Orchard's plugin for T3 Code or Omnigent, do this before the `git pull`.** It takes both plugins away, because [Orchard starts agents only by itself](https://github.com/Zulbi-Labs/Orchard/issues/285), and nothing else can end what they left.
 
 1. **Stop what still works through them,** in tasks, with a project's Lead and in threads. The plugin for T3 Code can never prove that an agent has ended, also after a run that went well. So press "Accept that for" with the name of the account on the Agents and plans page, if you did not do so before. If Orchard asks you to look for an agent, do that in T3 Code or Omnigent, and then say so on that page.
 2. **See that nothing is left.** Stop Orchard and start it without `--runner` for their folder. If the Agents and plans page says after some seconds that an agent may still be working, start Orchard with `--runner` once more and go back to step 1. If not, leave it out for good, also in a service.
