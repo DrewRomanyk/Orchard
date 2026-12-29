@@ -447,15 +447,14 @@ test("the card of a pause gets the focus as soon as it is there, also after a sl
   await expect(page.locator("#paused")).toBeFocused();
 });
 
-/** Types this into whatever has the focus, as soon as the page draws the field anew and before it does anything else. */
+/** Types this into whatever has the focus, right after the page has drawn the field anew. No key of a person can come sooner. */
 const typeAsItIsExchanged = (page: Page, letter: string) => page.evaluate((letter) => {
   const was = document.getElementById("wish")!;
-  const { port1, port2 } = new MessageChannel();
-  port1.onmessage = () => { document.execCommand("insertText", false, letter); document.body.dataset.exchanged = "yes"; };
   const look = new MutationObserver(() => {
     if (was.isConnected || !document.getElementById("wish")) return;
     look.disconnect();
-    port2.postMessage("");
+    // After what the page itself does as soon as all is drawn, and before any task, such as a timer.
+    queueMicrotask(() => { document.execCommand("insertText", false, letter); document.body.dataset.exchanged = "yes"; });
   });
   look.observe(document, { subtree: true, childList: true });
 }, letter);
