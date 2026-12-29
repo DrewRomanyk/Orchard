@@ -136,7 +136,7 @@ test("Escape leaves the panel open for whoever writes on the page or has somethi
   test.skip(phone(), "There is no room beside a page.");
   await orchard.open("projects/prj-orchard/new-initiative?panel=lead.prj-orchard");
   await expect(field(page)).toBeVisible();
-  await page.getByLabel("Name", { exact: true }).fill("Quiet hours");
+  await page.getByLabel("Name of the initiative").fill("Quiet hours");
   await page.keyboard.press("Escape");
   await expect(panel(page)).toBeVisible();
   await newThings(page);
@@ -147,7 +147,7 @@ test("Escape leaves the panel open for whoever writes on the page or has somethi
   await field(page).fill("Not at night");
   await page.keyboard.press("Escape");
   await expect(panel(page)).toHaveCount(0);
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Quiet hours");
+  await expect(page.getByLabel("Name of the initiative")).toHaveValue("Quiet hours");
   await page.goForward();
   await page.goto(`${orchard.url}#/projects/prj-orchard/new-initiative?panel=lead.prj-orchard`);
   await expect(field(page)).toHaveValue("Not at night");
