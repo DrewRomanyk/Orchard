@@ -1,4 +1,4 @@
-// Guards data: what began with a private folder stays when that is gone
+// Guards rights, data: what began with a private folder stays when that is gone, and nobody else gets it
 //! Somebody keeps their own way of working in a private folder and attaches it to an unchanged
 //! Orchard. The folder can break or go away. What they began with it stays.
 

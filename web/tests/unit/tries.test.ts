@@ -1,4 +1,4 @@
-// Guards nothing
+// Guards tap: how often a run starts again stands there before the yes
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { lastToChange, triesSay } from "../../src/ui/words.ts";

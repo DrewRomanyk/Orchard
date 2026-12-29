@@ -1,4 +1,4 @@
-// Guards nothing
+// Guards tap: when a merge is the button that helps next
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { createElement } from "react";

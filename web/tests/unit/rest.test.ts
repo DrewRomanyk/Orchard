@@ -1,4 +1,4 @@
-// Guards nothing
+// Guards rights: an address with an odd ID cannot leave its place
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";

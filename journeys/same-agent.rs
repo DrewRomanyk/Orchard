@@ -1,4 +1,4 @@
-// Guards rights: when an agent may go on in its conversation
+// Guards rights, tap, data: when an agent may go on in its conversation, and that its brief is never lost
 //! The same agent goes on in its own conversation wherever that is safe, and a new one takes over
 //! wherever it is not. The owner reads which of the two it was, and why.
 

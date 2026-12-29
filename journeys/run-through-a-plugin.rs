@@ -1,4 +1,4 @@
-// Guards rights, data: a plugin starts only on a confirmed account
+// Guards rights, tap, data: a plugin starts only on a confirmed account
 //! A plugin runs the agent: the owner confirms its account, starts a phase on it, and the work
 //! comes back through Orchard's tools as from any other agent.
 //!

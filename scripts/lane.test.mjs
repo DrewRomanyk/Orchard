@@ -1,4 +1,4 @@
-// Guards nothing
+// Guards rights, data: a check that was cut off is no pass, and a killed one leaves nothing that runs
 // node --test scripts/lane.test.mjs
 // What lane.mjs and light do with short jobs, in a home of their own, so never in the lane or the places that others use.
 import assert from "node:assert/strict";

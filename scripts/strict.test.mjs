@@ -117,6 +117,7 @@ test("whoever takes a mark away is strict in its area, and whoever adds one or s
   });
   for (const [before, now, is] of [
     [`// Guards nothing\nuse b;\n${one}`, `// Guards nothing${body}`, "data"], [`// Guards data: x\nuse b;\n${one}`, `// Guards data: x${body}`, ""], [`// Guards nothing\nuse b;\n${one}`, `// Guards nothing\nuse b;\n${one}${one.replace("a()", "b()")}`, ""],
+    [`// Guards nothing\nuse b;\n${one}#[test]\nfn b() {}\n`, `// Guards nothing\nuse b;\n${one.replace("a()", "b()")}#[test]\nfn a() {}\n`, "data"],
     [`// Guards nothing\nuse b;\n${one}`, "// Guards nothing\n", "data"], [`// Guards nothing${body}`, "// Guards nothing\n", ""], [`// Guards tap: x\nuse b;\n${one}`, "", "data,rights"], [body, "", ALL],
   ]) folder({ "journeys/a.rs": before }, (its) => {
     its.write("journeys/a.rs", now);
@@ -125,6 +126,23 @@ test("whoever takes a mark away is strict in its area, and whoever adds one or s
   folder({ "journeys/helper.rs": "// Guards data: x\nfn a() {}\n" }, (its) => {
     its.write("journeys/helper.rs", "fn a() {}\n");
     assert.equal(its.now(), "", "it has no tests");
+  });
+});
+
+test("a test of Python, one in a folder below and one that a loop makes on its line are missed as well", () => {
+  const python = "# Guards room: x\nimport a\nclass A:\n    def test_a(self):\n        pass\n    def test_b(self):\n        pass\n", loop = "// Guards tap: x\nimport a;\nfor (const one of all) test(`a ${one}`, () => {});\n";
+  for (const [file, before, now, is] of [
+    ...["", python.replace(/ {4}def test_b[^]*/, ""), python.replace("def test_b", "def b"), python.replace("    def test_b", "    @unittest.skip('x')\n    def test_b"), python.replace("    def test_b", "    @skipIf(a, 'x')\n    def test_b"), python.replace("    def test_b", "    @unittest.expectedFailure\n    def test_b"),
+      python.replace(/pass\n$/, "self.skipTest('x')\n")].map(text => ["runners/a/trial/cases.py", python, text, "start"]),
+    ["runners/a/trial/cases.py", python, `${python}    def test_c(self):\n        pass\n`, ""], ["runners/a/trial/cases.py", python, python.replace("pass", "a.b()"), ""],
+    ["crates/runner/tests/room/way.rs", "// Guards room: x\nuse b;\n#[test]\nfn a() {}\n", "", "start"], ["web/tests/unit/a.test.ts", loop, "// Guards tap: x\nimport a;\n", "rights"], ["web/tests/unit/a.test.ts", loop, loop.replace("test(", "test.skip("), "rights"],
+  ]) folder({ [file]: before }, (its) => {
+    its.write(file, now);
+    assert.equal(its.now(), is, `${file}: ${now}`);
+    if (now === "") {
+      rmSync(join(its.its, file));
+      assert.equal(its.now(), is, `${file} is gone`);
+    }
   });
 });
 

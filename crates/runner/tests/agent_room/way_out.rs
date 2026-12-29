@@ -1,3 +1,4 @@
+// Guards room: a room reaches the servers that were confirmed and nothing else
 //! What a room can reach: tried from inside, with servers of this test as all that is outside.
 
 use std::{

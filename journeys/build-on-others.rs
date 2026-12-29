@@ -1,4 +1,4 @@
-// Guards rights: no phase starts before what it waits for
+// Guards rights, tap, data: no phase starts before what it waits for, and no work is lost on the way
 //! One task builds on another one, from waiting to a complete initiative. The real program, git and
 //! the owner's repository. The agents follow scripts, and the owner merges by hand, as they would.
 

@@ -1,4 +1,4 @@
-// Guards nothing
+// Guards tap: what still has the words of the template stands beside the yes
 import type { Page } from "@playwright/test";
 import { audit, expect, newTask, startLater, test, type Orchard } from "./orchard.ts";
 

@@ -1,4 +1,4 @@
-# Guards rights: what every contract refuses
+# Guards rights, room, leaves: what every contract refuses
 # /// script
 # requires-python = ">=3.11"
 # dependencies = ["jsonschema==4.25.1"]

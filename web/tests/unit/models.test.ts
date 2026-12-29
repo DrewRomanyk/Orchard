@@ -1,4 +1,4 @@
-// Guards nothing
+// Guards tap: which model a tap asks for
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { defaultOf, exactName, goesOnAs, inFull, isGone, isSameAgent, isShort, listed, modelName, type LastRun, modelOf, nextAs, realName, takesDefault } from "../../src/talk/models.ts";

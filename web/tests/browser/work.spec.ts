@@ -1,4 +1,4 @@
-// Guards tap: what a tap drops, completes and stops
+// Guards tap, data: what a tap drops, completes and stops, and no words are lost
 import { many } from "../../mock/many.ts";
 import { newTasks } from "../../mock/story.ts";
 import { related } from "../../mock/related.ts";

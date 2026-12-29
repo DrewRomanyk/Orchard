@@ -22,11 +22,13 @@ export const WORDS = ["room", "leaves", "rights", "tap", "data"];
 /** The area of strict.mjs that a word belongs to. */
 export const AREA_OF = { room: "start", leaves: "rights", rights: "rights", tap: "rights", data: "data" };
 
-const FILES = /^(journeys\/[^/]+\.rs|crates\/[^/]+\/tests\/[^/]+\.rs|web\/tests\/(browser|host|panel)\/.*\.spec\.ts|web\/tests\/unit\/.*\.test\.tsx?|scripts\/.*\.test\.mjs|(scripts|runners\/[^/]+\/trial)\/.*\.(py|mjs))$/;
+const FILES = /^(journeys\/.+\.rs|crates\/[^/]+\/tests\/.+\.rs|web\/tests\/(browser|host|panel)\/.*\.spec\.ts|web\/tests\/unit\/.*\.test\.tsx?|scripts\/.*\.test\.mjs|(scripts|runners\/[^/]+\/trial)\/.*\.(py|mjs))$/;
+/** Tests inside of the code, which strict.mjs knows by their file. */
+const INSIDE = /^crates\/[^/]+\/src\//;
 /** The line that begins a test, with its name. */
-const TEST = { rs: /^\s*(?:pub )?(?:async )?fn (\w+)/, py: /^\s*def (test_\w+)/, other: /^\s*(?:test|it)(?:\.\w+)?\(\s*(?:(["'`])(.*?)\1)?/ };
+const TEST = { rs: /^\s*(?:pub )?(?:async )?fn (\w+)/, py: /^\s*def (test_\w+)/, other: /^\s*(?:for \(.*\) )?(?:test|it)(?:\.\w+)?\(\s*(?:(["'`])(.*?)\1)?/ };
 const endOf = file => /\.(rs|py)$/.exec(file)?.[1] ?? "other";
-const HAS_TEST = { rs: /^\s*#\[(tokio::)?test\b/m, py: /^\s+def test_/m, other: /^\s*(test|it)(\.\w+)?\(/m };
+const HAS_TEST = { rs: /^\s*#\[(tokio::)?test\b/m, py: /^\s+def test_/m, other: /^\s*(for \(.*\) )?(test|it)(\.\w+)?\(/m };
 /** Whether this is a file of tests that needs a mark, and not one that helps others. */
 export const hasTests = (file, text) => FILES.test(file) && HAS_TEST[endOf(file)].test(text);
 
@@ -65,11 +67,15 @@ export function whatGuards(file, text, name) {
   return some.length === 0 ? undefined : { words: WORDS.filter(word => some.some(one => one.words.includes(word))), why: [...new Set(some.map(one => one.why))].join("; ") };
 }
 
-/** Every mark that nobody would heed, and every file of tests without one. */
+/** Every mark that nobody would heed, and every file of tests without one or at a place that nobody looks at. */
 export function wrongGuards(root, files) {
   return files.flatMap((file) => {
     const text = readFileSync(join(root, file), "utf8");
-    if (!hasTests(file, text)) return FILES.test(file) || !/\.(rs|ts|tsx|mjs|py)$/.test(file) ? [] : text.split("\n").filter(line => MARK.test(line)).map(line => `${file} has a mark that nobody reads there: ${line.trim()}`);
+    if (!hasTests(file, text)) {
+      if (FILES.test(file) || !/\.(rs|ts|tsx|mjs|py)$/.test(file)) return [];
+      const unread = text.split("\n").filter(line => MARK.test(line)).map(line => `${file} has a mark that nobody reads there: ${line.trim()}`);
+      return [...unread, ...(HAS_TEST[endOf(file)].test(text) && !INSIDE.test(file) ? [`${file} has tests, and scripts/guards.mjs does not know its place. Name it in FILES there`] : [])];
+    }
     const { all, wrong } = guardsIn(file, text);
     return [...wrong.map(why => `${file}, ${why}`), ...(all ? [] : [`${file} does not say what it guards. At its top: ${file.endsWith(".py") ? "#" : "//"} Guards <${WORDS.join(", ")}>: <what>, or: Guards nothing`])];
   });
