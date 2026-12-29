@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use orchard_core::{
     artifact::{ByShare, Contains, Measured, Value, Values},
+    needs_person::Action,
     point::{Point, Reading, Source},
     rollout::{
         Ask, At, Crossed, Ended, Hold, Live, Next, Now, Off, Schedule, Tried, Why, is, may_be_open,
@@ -19,9 +20,10 @@ use crate::{
     action_rules::Sent,
     artifact_actions::{ActionBy, ActionState},
     artifacts::{OfKind, values, values_json},
-    board::Board,
+    board::{Board, tick},
     commands::{Refusal, Tap, Tapped, Touches},
     contained,
+    needs_person::{self, About, NeedsPerson},
     tasks::project_of,
     values::{from_json, json, new_id},
     waits::{By, NewWait, Plan, set},
@@ -72,6 +74,9 @@ pub struct FlagBefore {
     /// The last move, as long as nobody knows what came of it. "Off" twice is off, so of that only one
     /// whose program runs now.
     pub tried: Option<Tried>,
+    /// Its next step waited for the owner because a person opens flags there. An approval is no answer to
+    /// that.
+    pub waited: bool,
     /// The ID of that right.
     pub rollout: String,
 }
@@ -135,6 +140,8 @@ pub struct RolloutView {
     pub measured: Vec<Option<Measured>>,
     /// The newest one first.
     pub moves: Vec<MoveView>,
+    /// The owner keeps its steps for a person. Turning it off after a crossed limit needs none.
+    pub needs: Option<NeedsPerson>,
 }
 
 impl RolloutView {
@@ -272,13 +279,14 @@ struct Stands {
     says: Option<String>,
 }
 
-const HOLDS: [(Hold, &str); 6] = [
+const HOLDS: [(Hold, &str); 7] = [
     (Hold::Owner, "paused"),
     (Hold::Project, "project_paused"),
     (Hold::NewerDesign, "newer_design"),
     (Hold::TaskIsOver, "task_is_over"),
     (Hold::KindChanged, "kind_changed"),
     (Hold::LinkEnded, "link_ended"),
+    (Hold::NeedsPerson, "needs_person"),
 ];
 
 fn stored(said: &Next) -> Stands {
@@ -538,6 +546,7 @@ async fn flags_before(
             off_by_owner: !is_over && row.try_get("off_by_owner")?,
             at: (!is_over).then_some(at),
             tried,
+            waited: !is_over && waited_for(&row)?.is_some(),
             rollout: id,
         });
     }
@@ -667,12 +676,16 @@ pub(crate) async fn begin(
             || At::given(one.share, one.now),
             |before| before.begins(one.share, one.now),
         );
+        let waits = before.is_some_and(|before| before.waited);
+        let step = schedule.after(at.share).filter(|_| waits);
+        let waits = step.map(|step| step.share);
         let id = new_id(tx, "o").await?;
         sqlx::query(
             "INSERT INTO rollouts(space,id,task,publication,newest,artifact,place,numbers,schedule,
-                says,digest,set_by,set_at,seen,share,since,read_to,asked_at,is_off,off_by_owner,paused)
+                says,digest,set_by,set_at,seen,share,since,read_to,asked_at,is_off,off_by_owner,paused,
+                waited_for)
             SELECT ?1,?2,?3,?4,max(number),?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,
-                iif(?20,0,NULL) FROM revisions WHERE space=?1 AND task=?3",
+                iif(?20,0,NULL),?21 FROM revisions WHERE space=?1 AND task=?3",
         )
         .bind(space)
         .bind(&id)
@@ -694,6 +707,7 @@ pub(crate) async fn begin(
         .bind(at.off)
         .bind(before.is_some_and(|before| before.off_by_owner))
         .bind(before.is_some_and(|before| before.paused))
+        .bind(waits)
         .execute(&mut *tx)
         .await?;
         if let Some(before) = before.filter(|before| before.tried.is_some()) {
@@ -965,8 +979,112 @@ async fn held(tx: &mut SqliteConnection, row: &SqliteRow, digest: &str) -> Resul
     if !are_linked(tx, space, task, &parts).await? {
         return Ok(Some(Hold::LinkEnded));
     }
-    let is_other = row.try_get::<&str, _>("digest")? != digest;
-    Ok(is_other.then_some(Hold::KindChanged))
+    if row.try_get::<&str, _>("digest")? != digest {
+        return Ok(Some(Hold::KindChanged));
+    }
+    // This comes last, because it does not stand still for it.
+    Ok(needs(tx, row).await?.map(|_| Hold::NeedsPerson))
+}
+
+/// What keeps the next step of this one for a person.
+async fn needs(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<Option<NeedsPerson>> {
+    needs_since(tx, row, None).await
+}
+
+/// The same, without what the owner said before this yes of theirs.
+async fn needs_since(
+    tx: &mut SqliteConnection,
+    row: &SqliteRow,
+    yes: Option<i64>,
+) -> Result<Option<NeedsPerson>> {
+    let about = About::Artifact {
+        artifact: row.try_get("artifact")?,
+        task: row.try_get("task")?,
+    };
+    needs_person::held_since(tx, row.try_get("space")?, Action::Flag, about, yes).await
+}
+
+/// When the owner said yes to the next step, if that was not used yet.
+fn yes_of(row: &SqliteRow) -> Result<Option<i64>> {
+    let at: Option<i64> = row.try_get("next_turn")?;
+    // A yes from before that was written down is older than every setting.
+    Ok((row.try_get::<bool, _>("next")?).then_some(at.unwrap_or(0)))
+}
+
+/// Whether the owner let the next step come, and no setting is newer than that.
+async fn has_yes(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<bool> {
+    let Some(yes) = yes_of(row)? else {
+        return Ok(false);
+    };
+    Ok(needs_since(tx, row, Some(yes)).await?.is_none())
+}
+
+/// A rollout with a step that waited for the owner only because a person opens flags there, whatever else
+/// is in its way now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WaitingFlag {
+    pub rollout: String,
+    pub task: String,
+    pub flag: String,
+    pub title: String,
+    /// How many percent would get it.
+    pub to: f64,
+    /// When the owner said yes to that step, if they did. Only a newer setting holds it.
+    pub yes: Option<i64>,
+}
+
+/// The next step, if that is the one that waited.
+fn waited_for(row: &SqliteRow) -> Result<Option<f64>> {
+    let Some(waited) = row.try_get::<Option<f64>, _>("waited_for")? else {
+        return Ok(None);
+    };
+    // Without a number the design itself asks before each step but the first.
+    let schedule = schedule_of(row.try_get("schedule")?)?;
+    let share = at_of(row)?.share;
+    let goes = !schedule.watch.is_empty() || share <= 0.0;
+    let next = schedule.after(share).map(|step| step.share);
+    Ok(next.filter(|to| goes && is(*to, waited)))
+}
+
+pub(crate) async fn waiting(tx: &mut SqliteConnection, space: &str) -> Result<Vec<WaitingFlag>> {
+    let rows = sqlx::query(&format!(
+        "{COLUMNS} WHERE r.space=? AND r.ended IS NULL AND r.paused IS NULL AND r.is_off=0
+        AND r.waited_for IS NOT NULL ORDER BY r.rowid"
+    ))
+    .bind(space)
+    .fetch_all(tx)
+    .await?;
+    let mut all = Vec::new();
+    for row in &rows {
+        if let Some(to) = waited_for(row)? {
+            all.push(WaitingFlag {
+                rollout: row.try_get("id")?,
+                task: row.try_get("task")?,
+                flag: row.try_get("artifact")?,
+                title: row.try_get("title")?,
+                to,
+                yes: yes_of(row)?,
+            });
+        }
+    }
+    Ok(all)
+}
+
+/// The owner did not let these go on, so they stand still until the owner says so at each.
+pub(crate) async fn pause_these(
+    tx: &mut SqliteConnection,
+    space: &str,
+    these: &[&str],
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE rollouts SET paused=turn+1, turn=turn+1 WHERE space=? AND ended IS NULL
+        AND paused IS NULL AND id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(space)
+    .bind(json(&these))
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// The last move that no reading has shown yet, with its number.
@@ -1021,7 +1139,7 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
     .bind(space)
     .bind(&id)
     .bind(MOST_MOVES)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
     let moves = moves.iter().map(|one| {
         let why = read(one.try_get("why")?)?;
@@ -1050,7 +1168,11 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
     };
     let stands: Option<&str> = row.try_get("stands")?;
     let stands = stands.map(|text| Ok::<_, Error>((read(text)?, row.try_get("stands_since")?)));
+    let needs = needs(tx, row).await?;
+    let mut at = at_of(row)?;
+    at.next = has_yes(tx, row).await?;
     Ok(RolloutView {
+        needs,
         id,
         task: row.try_get("task")?,
         project: row.try_get("project")?,
@@ -1066,7 +1188,7 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
         set_at: row.try_get("set_at")?,
         ended,
         turn: row.try_get("turn")?,
-        at: at_of(row)?,
+        at,
         seen: row.try_get("seen")?,
         paused: row.try_get::<Option<i64>, _>("paused")?.is_some(),
         shown: on_screen(row)?,
@@ -1240,9 +1362,13 @@ impl Store {
             live = Live::CannotTell("Nobody could look there now.".into());
         }
         let last = last_move(&mut tx, space, looked.rollout).await?;
+        let mut stood = at_of(&row)?;
+        // A setting that is newer than the yes takes it away.
+        let lost = stood.next && !has_yes(&mut tx, &row).await?;
+        stood.next &= !lost;
         let given = Now {
             now,
-            at: at_of(&row)?,
+            at: stood,
             share: there.share,
             as_agreed: there.as_agreed,
             live: &live,
@@ -1286,10 +1412,16 @@ impl Store {
             _ => now,
         };
         let done = matches!(said, Next::Done).then_some("done");
+        let waits = match said {
+            Next::Asks(Ask::NextStep(to)) if given.hold == Some(Hold::NeedsPerson) => Some(to),
+            _ if lost => schedule.after(at.share).map(|step| step.share),
+            _ => None,
+        };
         sqlx::query(
             "UPDATE rollouts SET share=?3, since=?4, read_to=?5, is_off=?6, next=?7, asked_at=?8,
             stands=?9, stands_since=?10, measured=?11, turn=turn+1, ended=?12,
-            ended_at=iif(?12 IS NULL,NULL,?8), seen=?13 WHERE space=?1 AND id=?2",
+            ended_at=iif(?12 IS NULL,NULL,?8), seen=?13, waited_for=coalesce(?14,waited_for)
+            WHERE space=?1 AND id=?2",
         )
         .bind(space)
         .bind(looked.rollout)
@@ -1304,6 +1436,7 @@ impl Store {
         .bind(measured_json(looked.measured.unwrap_or_default()))
         .bind(done)
         .bind(there.share)
+        .bind(waits)
         .execute(&mut *tx)
         .await?;
         let moved = match &said {
@@ -1353,7 +1486,23 @@ impl Store {
             // A step of the right before is none of this one.
             let goes = to <= 0.0
                 || number > 0
-                    && !row.try_get::<bool, _>("is_off")? && held(tx, &row, &digest).await?.is_none();
+                    && !row.try_get::<bool, _>("is_off")?
+                    && match held(tx, &row, &digest).await? {
+                        None => true,
+                        // The owner tapped for exactly this step.
+                        Some(Hold::NeedsPerson) if has_yes(tx, &row).await? => true,
+                        // No look has seen that yet, and the owner can end it before the next one.
+                        Some(Hold::NeedsPerson) => {
+                            sqlx::query("UPDATE rollouts SET waited_for=? WHERE space=? AND id=?")
+                                .bind(to)
+                                .bind(space)
+                                .bind(row.try_get::<&str, _>("id")?)
+                                .execute(&mut *tx)
+                                .await?;
+                            false
+                        }
+                        Some(_) => false,
+                    };
             if goes {
                 sqlx::query("UPDATE artifact_actions SET decided_at=? WHERE space=? AND id=?")
                     .bind(now)
@@ -1482,16 +1631,21 @@ impl Store {
                 }
                 if !matches!(asked, Ask::NextStep(_)) {
                     close_last(&mut tx, (space, id)).await?;
-                    // What was not read yet can still cross a limit.
-                    (at.since, at.next) = (now, false);
+                    // What was not read yet can still cross a limit. Beginning again names its first step.
+                    (at.since, at.next) = (now, matches!(asked, Ask::Again(_)));
                 }
                 paused = None;
             }
         }
+        let yes = match (at.next, wants) {
+            (true, RolloutTap::Yes { .. }) => Some(tick(&mut tx).await?),
+            _ => None,
+        };
         sqlx::query(
             "UPDATE rollouts SET share=?3, since=?4, read_to=?5, is_off=?6, next=?7, paused=?8,
             is_live=?9, ended=?10, ended_by=iif(?10 IS NULL,NULL,?11),
-            ended_at=iif(?10 IS NULL,NULL,?12), off_by_owner=?13, turn=turn+1 WHERE space=?1 AND id=?2",
+            ended_at=iif(?10 IS NULL,NULL,?12), off_by_owner=?13, turn=turn+1,
+            next_turn=coalesce(?14,next_turn) WHERE space=?1 AND id=?2",
         )
         .bind(space)
         .bind(id)
@@ -1506,6 +1660,7 @@ impl Store {
         .bind(tap.owner)
         .bind(now)
         .bind(by_owner)
+        .bind(yes)
         .execute(&mut *tx)
         .await?;
         let task: String = row.try_get("task")?;

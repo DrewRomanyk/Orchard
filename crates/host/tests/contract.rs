@@ -165,12 +165,26 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         ..off_step()
     };
     add("OffStep", vec![json(&off_step()), json(&alone)]);
+    let free = NeedsPerson {
+        here: None,
+        above: None,
+        ..needs_person(KeptAction::Start)
+    };
+    let mut kept = vec![json(&free)];
+    kept.extend(all(KeptAction::ALL, |one| json(&needs_person(one))));
+    add("NeedsPerson", kept);
+    add(
+        "KeptForPerson",
+        all(KeptAt::ALL, |level| json(&kept_for_person(level))),
+    );
+    add("WouldGoOn", vec![json(&would_go_on())]);
     let quiet = Rollout {
         share: None,
         was: None,
         since: None,
         asks: None,
         not_enough: None,
+        kept: None,
         ..rollout(RolloutState::Waits)
     };
     let states = all(RolloutState::ALL, |state| json(&rollout(state)));
@@ -777,6 +791,7 @@ fn things_outside() -> Vec<(&'static str, Vec<Value>)> {
         when: None,
         again: None,
         rests: None,
+        kept: None,
         ..action_rule()
     };
     let nobody_yet = MayCreate {
@@ -886,6 +901,7 @@ const PARTS: &[&str] = &[
     "FixedInput",
     "InputLimit",
     "InputValue",
+    "KeptHere",
     "KindAction",
     "KindChoice",
     "KindEntry",
@@ -1062,6 +1078,9 @@ fn the_host_reads_what_the_client_sends() {
             "GoOn" => reads::<GoOn>(name, &body, required),
             "SeenStart" => reads::<SeenStart>(name, &body, required),
             "InPause" => reads::<InPause>(name, &body, required),
+            "AlwaysNeedsPerson" => reads::<AlwaysNeedsPerson>(name, &body, required),
+            "NeedsNoPerson" => reads::<NeedsNoPerson>(name, &body, required),
+            "ThenShown" => reads::<ThenShown>(name, &body, required),
             "Start" => reads::<Start>(name, &body, required),
             "Continue" => reads::<Continue>(name, &body, required),
             "Reopen" => reads::<Reopen>(name, &body, required),

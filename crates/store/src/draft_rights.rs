@@ -10,9 +10,10 @@ use sqlx::{Result, Row, SqliteConnection};
 use crate::{
     Store,
     commands::{Refusal, Tap, Tapped, Touches},
+    needs_person::{self, NeedsPerson},
     tasks::project_of,
     values::{from_json, json},
-    wishes::{CreateRule, Gives, Stops, StoredBound, ToCreate},
+    wishes::{self, CreateRule, Gives, Stops, StoredBound, ToCreate},
 };
 
 /// What the owner says yes to beside the design: the place, the kind that opens one there with the digest
@@ -133,20 +134,67 @@ pub(crate) async fn due(
     ))
     .bind(space)
     .bind(task)
-    .fetch_all(tx)
+    .fetch_all(&mut *tx)
     .await?;
-    let one = |row: &sqlx::sqlite::SqliteRow| {
+    let mut all = Vec::new();
+    for row in &rows {
+        let (task, result): (String, String) = (row.try_get("task")?, row.try_get("result")?);
         let one = ToCreate {
             project: row.try_get("project")?,
-            task: row.try_get("task")?,
-            result: row.try_get("result")?,
+            needs: needs(tx, space, (&task, &result)).await?,
+            task,
+            result,
             rule: Gives::Design(row.try_get("number")?),
             wish: None,
             is_new: true,
         };
-        Ok((one, row.try_get("files")?))
-    };
-    rows.iter().map(one).collect()
+        all.push((one, row.try_get("files")?));
+    }
+    Ok(all)
+}
+
+/// What keeps a draft of this result for a person: a setting of now, or one that ended when the result was
+/// there already. The owner lets nothing go by ending it.
+pub(crate) async fn needs(
+    tx: &mut SqliteConnection,
+    space: &str,
+    (task, result): (&str, &str),
+) -> Result<Option<NeedsPerson>> {
+    if let Some(now) = wishes::needs(tx, space, task).await? {
+        return Ok(Some(now));
+    }
+    let before: Option<i64> =
+        sqlx::query_scalar("SELECT draft_kept_by FROM results WHERE space=? AND id=?")
+            .bind(space)
+            .bind(result)
+            .fetch_optional(&mut *tx)
+            .await?
+            .flatten();
+    match before {
+        Some(number) => needs_person::numbered(tx, space, number).await,
+        None => Ok(None),
+    }
+}
+
+/// The setting with this number does not hold these tasks any more. What is handed in already stays with
+/// the owner, also if the Host never came to it.
+pub(crate) async fn keep(
+    tx: &mut SqliteConnection,
+    space: &str,
+    number: i64,
+    tasks: &[String],
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE results SET draft_kept_by=?1 WHERE space=?2 AND draft_kept_by IS NULL
+        AND phase IN (SELECT p.id FROM phases p JOIN draft_rights a ON a.space=p.space AND a.task=p.task
+            WHERE p.space=?2 AND p.task IN (SELECT value FROM json_each(?3)))",
+    )
+    .bind(number)
+    .bind(space)
+    .bind(json(&tasks))
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// Why this one does nothing now, or `None` if it counts.

@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { cn } from "cn";
 import * as paths from "../api/paths.ts";
 import type { Project } from "../api/types.ts";
@@ -13,20 +13,21 @@ import { Inert, OneLine } from "../text/Text.tsx";
 import { toSettings } from "../ui/groups.ts";
 import { Summary, Title, Wait } from "../ui/parts.tsx";
 import { ProjectLine, ProjectName } from "../ui/project.tsx";
-import { href, NEW, promptAt } from "../ui/route.ts";
+import { cameBack, href, NEW, promptAt } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { askToNotify, sendTest, usePermission } from "../ui/teller.ts";
-import { useHost, useRead, useStatus } from "../ui/use.ts";
+import { focusOn, useHost, useRead, useStatus } from "../ui/use.ts";
 import { clock, stateWord, usualHours } from "../ui/words.ts";
 import { AccountsSection } from "./Accounts.tsx";
 import { ArchivedProjects } from "./Archived.tsx";
 import { ConnectedToolsSection } from "./ConnectedTools.tsx";
 import { Size } from "./Files.tsx";
 import { KindsSection } from "./Kinds.tsx";
+import { NEEDS_PERSON, NeedsPersonGroup } from "./NeedsPerson.tsx";
 import { PacksSection } from "./Packs.tsx";
 import { Wrong } from "./Wrong.tsx";
 
-export type Section = "appearance" | "notifications" | "accounts" | "connected-tools" | "packs" | "kinds" | "projects";
+export type Section = "appearance" | "notifications" | "accounts" | "connected-tools" | "packs" | "kinds" | "person" | "projects";
 
 const SECTIONS: { label: string; to: string; section: Section }[] = [
   { label: "Appearance", to: href(["settings", "appearance"]), section: "appearance" },
@@ -35,6 +36,7 @@ const SECTIONS: { label: string; to: string; section: Section }[] = [
   { label: "Connected tools", to: href(["connected-tools"]), section: "connected-tools" },
   { label: "Workflows", to: href(["packs"]), section: "packs" },
   { label: "Artifact types", to: href(["kinds"]), section: "kinds" },
+  { label: NEEDS_PERSON, to: href(["settings", "person"]), section: "person" },
   { label: "Projects", to: href(["settings", "projects"]), section: "projects" },
 ];
 
@@ -269,10 +271,16 @@ function Projects() {
   );
 }
 
+function PersonSection({ params }: { params: URLSearchParams }) {
+  const at = params.get("at");
+  useEffect(() => { if (at !== null && !cameBack()) focusOn(at); }, [at]);
+  return <NeedsPersonGroup at={{ space: true }} named />;
+}
+
 const PAGES: Record<Section, [title: string, page: (of: { params: URLSearchParams }) => ReactNode]> = {
   appearance: ["Appearance", Appearance], notifications: ["Notifications", Notifications],
   accounts: ["Agents and plans", AccountsSection], packs: ["Workflows", PacksSection],
-  "connected-tools": ["Connected tools", ConnectedToolsSection], kinds: ["Artifact types", KindsSection], projects: ["Projects", Projects],
+  "connected-tools": ["Connected tools", ConnectedToolsSection], kinds: ["Artifact types", KindsSection], person: [NEEDS_PERSON, PersonSection], projects: ["Projects", Projects],
 };
 
 const HEADING = "font-sans text-xl font-bold tracking-tight";

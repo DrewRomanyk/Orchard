@@ -8,8 +8,10 @@ use std::{os::unix::process::ExitStatusExt, path::Path, slice};
 
 use desk::*;
 use orchard_core::{
+    handoff::Blocked,
     limit::Step,
     may_create::Bound,
+    needs_person::Action,
     phase::{Blocker, Status},
     point::Stage,
     question::Kind,
@@ -18,8 +20,8 @@ use orchard_core::{
 };
 use orchard_store::{
     AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, Designed, DraftRight, Ending,
-    Finding, FindingAnswer, Finished, Handed, KnownAs, MayMove, NewLimitChoice, NewPhase, NewTask,
-    NextAfterLimit, Optional, Order, Part, PauseShown, Published, Refusal, Saving, Shown,
+    Finding, FindingAnswer, Finished, Handed, KnownAs, MayMove, NeedsAt, NewLimitChoice, NewPhase,
+    NewTask, NextAfterLimit, Optional, Order, Part, PauseShown, Published, Refusal, Saving, Shown,
     StartsByItself, StartsShown, Store, Tap, Tapped, TaskView, Undoes, Weight, WhyAsks, Wording,
     Worker,
 };
@@ -466,6 +468,48 @@ async fn one_yes_to_a_brief_starts_one_agent() -> Result<()> {
             .number,
         1
     );
+    Ok(())
+}
+
+/// The yes to a brief starts nobody where a person has to, also if the owner says that only after it.
+#[tokio::test]
+async fn a_designer_rests_where_a_person_starts_agents() -> Result<()> {
+    for before in [true, false] {
+        let work = Work::new().await?;
+        let store = &work.desk.store;
+        let keeps = async || {
+            let here = NeedsAt::Project(&work.desk.project);
+            done(
+                store
+                    .always_needs_person(tap(), here, Action::Start)
+                    .await?,
+            );
+            Result::Ok(())
+        };
+        if before {
+            keeps().await?;
+        }
+        let designer = work.id(DESIGN).await?;
+        done(work.accepts(tap(), &[(designer.clone(), 0)]).await?);
+        if !before {
+            assert_eq!(work.desk.store.to_start("home").await?[0].needs, None);
+            keeps().await?;
+        }
+        let resting = store.to_start("home").await?;
+        let [rests] = &resting[..] else {
+            panic!("{resting:?}")
+        };
+        assert!(rests.needs.is_some(), "kept before the yes: {before}");
+        let start = store.start_approved("home", &designer, "base", order(), Some("drew"));
+        let held = Refusal::Handoff(Blocked::NeedsPerson);
+        assert_eq!(
+            start.await?.err(),
+            Some(held),
+            "kept before the yes: {before}"
+        );
+        // The owner's own tap still does.
+        done(work.begins(DESIGN).await?);
+    }
     Ok(())
 }
 

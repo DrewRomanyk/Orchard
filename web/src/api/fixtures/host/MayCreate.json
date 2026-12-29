@@ -13,6 +13,12 @@
       "at": "2026-12-21T22:20:00Z",
       "by": "Kim",
       "draft": true,
+      "kept": {
+        "action": "merge",
+        "id": "pr-1",
+        "level": "project",
+        "says": "Merging a pull request always needs a person in “Shop”."
+      },
       "number": 2,
       "rests": "This project is paused.",
       "says": "If the worker of a task asks for it, Orchard opens its pull request.",

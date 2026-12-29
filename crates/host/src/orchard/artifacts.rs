@@ -805,6 +805,9 @@ impl Orchard {
             data: whole.artifact.data.clone(),
             panel: known.and_then(|known| self.panel_at(known)),
             began_again_at: whole.artifact.began_again.map(moment),
+            kept: (self.store.kept_at_artifact(SPACE, id).await?.iter())
+                .map(super::needs_person::kept)
+                .collect(),
         })
     }
 

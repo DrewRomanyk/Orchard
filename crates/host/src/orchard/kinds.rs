@@ -279,11 +279,7 @@ impl Known {
             });
             let act = CanAct {
                 digest: self.shown(&one),
-                fixed: one
-                    .fixed
-                    .iter()
-                    .map(|(input, _)| input.name.clone())
-                    .collect(),
+                fixed: said_by_owner(&one),
                 later: one.later.clone().map(|later| ComesLater {
                     later,
                     holds: one.stands_in_for.is_some() || one.tells_asked,
@@ -314,6 +310,7 @@ impl Known {
                 .collect(),
             acts: acts.collect(),
             settings: here.settings,
+            share: self.kind.share.clone(),
             over: self.different.as_ref().map_or(0, |one| one.view.number),
         }
     }
@@ -452,6 +449,14 @@ const UNSURE: &str = "Nobody knows for sure where this is, and at some places yo
                       another one than you would want here.";
 
 /// Each folder in here that says that it is a kind.
+/// The inputs that nobody else says, because the owner fixed them.
+pub(super) fn said_by_owner(action: &Effective) -> Values {
+    let fixed = action.fixed.iter();
+    fixed
+        .map(|(input, value)| (input.name.clone(), value.clone()))
+        .collect()
+}
+
 fn inside(folder: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     let mut all: Vec<_> = entries.map(|entry| entry.path()).collect();

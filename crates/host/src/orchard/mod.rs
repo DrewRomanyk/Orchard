@@ -41,6 +41,7 @@ mod may_create;
 mod merges;
 mod moments;
 mod named_entries;
+mod needs_person;
 mod newer;
 mod optional;
 mod owner;

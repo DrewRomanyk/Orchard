@@ -60,6 +60,8 @@ One rule in [core](../../crates/core/src/rollout.rs) decides, and it gets everyt
 | Somebody else moved the flag, or it gives another variant | Stands still and asks. A crossed limit still turns it off, also if the first step had not come yet. |
 | The owner paused it, the project is paused, or a newer version of the design is there | Stands still. A crossed limit still turns it off. |
 
+**Where a person opens every flag** ([021](021-needs-a-person.md)), it goes on looking and asks before each step. Off still happens by itself.
+
 **Turning off needs less than going up.** It is the direction that harms nobody more, and the owner agreed to it with the schedule. So a pause and a move by hand do not stop it. If it does not work, it is tried again and again, and from the second try on it stands in the Inbox.
 
 **A yes is for the question that was shown.** The same question gets another ID if something happened in between, such as a second crossed limit or another merge.

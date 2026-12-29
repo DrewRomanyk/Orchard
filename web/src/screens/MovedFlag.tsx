@@ -13,6 +13,7 @@ import { KindIcon } from "./Artifact.tsx";
 import { tapped, type Opens } from "./Artifacts.tsx";
 import { approved } from "./facts.ts";
 import { useStanding } from "./TaskHead.tsx";
+import { Why } from "./NeedsPerson.tsx";
 
 const CARD = "grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border px-4 py-2.5";
 const headingOf = (id: string) => `flag-${id}`;
@@ -60,7 +61,7 @@ export function MovedFlag({ task, of, chosen, open, to }: { task: Task; of: Roll
         {!gone && <span className="shrink-0 text-sm">{state === "done" ? <span className="flex items-center gap-1"><Check className="size-4 text-done" />Done</span> : share === undefined ? "Not known who has it" : <>{share} have it{was && `, was ${was}`}</>}</span>}
       </div>
       {!gone && <Steps steps={steps} flag={flag} still={state !== "opens"} />}
-      <p><Inert text={now} />{since && <span className="text-sm text-muted-foreground"> Since <When at={since} />.</span>}</p>
+      <p><Why text={now} kept={of.kept && [of.kept]} />{since && <span className="text-sm text-muted-foreground"> Since <When at={since} />.</span>}</p>
       {numbers.length > 0 && !over && (
         <ul aria-label="Numbers" className="grid list-none gap-1 text-sm">
           {numbers.map((one) => (
@@ -128,7 +129,7 @@ function FlagAsks({ task, of, lead }: { task: Task; of: Rollout; lead: () => voi
   return (
     <div role="group" aria-label={`Flag ${flag}`} className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
       <p className="font-semibold"><Sign state="rollout">The flag <Inert text={flag} /> waits for you</Sign></p>
-      <p><Inert text={now} /></p>
+      <p><Why text={now} kept={of.kept && [of.kept]} /></p>
       {notEnough && <NotEnough why={notEnough} />}
       {!asks?.yes && <p>It goes on by itself once that is over. {can.includes("leave") && LEAVES}</p>}
       <div className="flex flex-wrap items-start gap-2">

@@ -526,6 +526,9 @@ pub enum Hold {
     /// Another version of the kind can do something else with the same words.
     KindChanged,
     LinkEnded,
+    /// The owner said that a person always opens flags here. So it does not stand still: it goes on
+    /// looking, and asks them before each step.
+    NeedsPerson,
 }
 
 /// The last move, until a reading says what came of it.
@@ -628,7 +631,7 @@ pub enum Why {
 pub enum Ask {
     /// Whether this merged change runs where it has to.
     IsLive(String),
-    /// The time of the step is over, and the design names no number.
+    /// The time of the step is over, and the design names no number or a person has to open it.
     NextStep(f64),
     /// It is off, and going up again begins with this step.
     Again(f64),
@@ -736,11 +739,16 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
             }
         }
     }
+    let asks_first = given.hold == Some(Hold::NeedsPerson);
+    let up = |at: At, share| match asks_first && !at.next {
+        true => (at, Next::Asks(Ask::NextStep(share))),
+        false => (at, Next::Up(share)),
+    };
     // What stands still has no time that counts. A crossed limit was looked at above.
     let ask = match () {
         () if at.off || !is(share, at.share) => Some(Next::Asks(Ask::MovedByHand(share))),
         () if !given.as_agreed && share > SAME => Some(Next::Asks(Ask::ChangedByHand)),
-        () => given.hold.map(|hold| Next::Stands(Why::Hold(hold))),
+        () => (given.hold.filter(|_| !asks_first)).map(|hold| Next::Stands(Why::Hold(hold))),
     };
     let ask = ask.or_else(|| match given.live {
         Live::Yes => None,
@@ -754,14 +762,18 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
     }
     if at.share <= SAME {
         let first = schedule.steps.first().map_or(0.0, |step| step.share);
-        return (at, Next::Up(first));
+        return up(at, first);
     }
     if went_back {
         return (at, Next::Stands(Why::ClockWentBack));
     }
     let (at, over) = match time_over(schedule, given, at) {
         Ok(found) => found,
-        Err((at, why)) => return (at, Next::Stands(why)),
+        Err((mut at, why)) => {
+            // A yes was for how it was then.
+            at.next &= !(asks_first && matches!(why, Why::NotGood(_) | Why::Gap(_)));
+            return (at, Next::Stands(why));
+        }
     };
     let of = schedule.lasts(at.share);
     if over < of {
@@ -780,7 +792,7 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
         Some(step) if schedule.watch.is_empty() && !at.next => {
             (at, Next::Asks(Ask::NextStep(step.share)))
         }
-        Some(step) => (at, Next::Up(step.share)),
+        Some(step) => up(at, step.share),
     }
 }
 

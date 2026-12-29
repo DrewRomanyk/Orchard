@@ -5,10 +5,11 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use orchard_core::{
     artifact::{
-        Asker, Choice, Condition as OfCore, Drafted, IN_A_ROW, Limit, Needs, Of, Reach, Standing,
-        Test, Value, Values, Who, condition_says, needs, says,
+        Asker, Choice, Condition as OfCore, Drafted, IN_A_ROW, Limit, Needs, No, Of, Reach,
+        Standing, Test, Value, Values, Who, condition_says, needs, says,
     },
     effective::{Again as OfCoreAgain, Place, Where},
+    needs_person::{Action, Does},
     request::in_the_way,
 };
 use orchard_packs::CREATE;
@@ -23,9 +24,9 @@ use super::{
     acting::{Asked, Last, account_of, can_happen, operation, words},
     artifacts::LookAs,
     fault,
-    kinds::{AllKinds, Known, number, scalar, value},
+    kinds::{AllKinds, Known, number, said_by_owner, scalar, value},
     kinds_different::from_you,
-    nothing_here,
+    needs_person, nothing_here,
     owner::{did, outdated, tap},
     runs::now,
     show::moment,
@@ -33,12 +34,15 @@ use super::{
 use crate::types::*;
 
 /// Whether the owner read everything that can happen by itself now. One that ended since is no reason to
-/// refuse, but another one is, and also the same one if it does something else now.
+/// refuse, but another one is, and also the same one if it does something else now, or asks no more.
 pub(super) fn has_read(shown: Option<&[ActsThen]>, now: &[ActsThen]) -> bool {
     let shown = shown.unwrap_or_default();
     (now.iter()).all(|now| {
         let mut shown = shown.iter();
-        shown.any(|one| (&one.action, &one.shown) == (&now.action, &now.shown))
+        shown.any(|one| {
+            let same = (&one.action, &one.shown) == (&now.action, &now.shown);
+            same && (one.asks.is_none() || now.asks.is_some())
+        })
     })
 }
 
@@ -71,6 +75,7 @@ impl Orchard {
     pub(super) async fn show_rules(&self, project: &str) -> Reply<Rules> {
         let all = self.all_kinds().await?;
         let paused = self.project_view(project).await?.pause.now.is_some();
+        let kept = self.kept_in(project).await?;
         let there = self.store.rules(SPACE, project).await?;
         let artifacts = self.store.artifacts(SPACE).await?;
         let mut everywhere: Vec<_> = all.known.iter().flat_map(Self::everywhere).collect();
@@ -81,7 +86,7 @@ impl Orchard {
             !of_project.any(|rule| rule.kind == one.kind_id && rule.action == one.action)
         });
         let rules = there.into_iter();
-        let rules = rules.map(|rule| shown(&all, &artifacts, rule, paused));
+        let rules = rules.map(|rule| shown(&all, &artifacts, rule, paused, &kept));
         Ok(Rules {
             rules: rules.collect(),
             everywhere,
@@ -252,6 +257,7 @@ impl Orchard {
                 rule,
                 standing,
                 fields,
+                needs: person,
                 ..
             } = one;
             // One counts once, also if the artifact is linked to two tasks.
@@ -293,6 +299,7 @@ impl Orchard {
                 } else {
                     rests(&rule.choice, standing)
                 },
+                kept: person.as_ref().map(needs_person::kept),
                 who: who(rule.choice.who),
                 project_id: rule.project,
                 number: rule.number,
@@ -315,12 +322,13 @@ impl Orchard {
         for place in places {
             let of_kind = known.of_kind_in(place);
             let here = (self.store).by_itself_at(SPACE, at, (&known.kind.name, &of_kind));
-            for rule in here.await? {
+            for (rule, needs) in here.await? {
                 let title = known.action_in(place, &rule.action).map(|one| one.title);
                 all.push(ActsThen {
                     title: title.unwrap_or_default(),
                     action: rule.action,
                     shown: rule.digest,
+                    asks: needs.map(|_| true),
                 });
             }
         }
@@ -510,7 +518,8 @@ impl Orchard {
 
     async fn act_by_rules_at(&self, id: &str) -> Reply<()> {
         if !self.store.acts_by_itself(SPACE).await? {
-            return Ok(());
+            // Nobody has to say no to what no rule wants any more.
+            return self.ask_no_more(id, &[]).await;
         }
         let Some(there) = self.store.artifact(SPACE, id).await? else {
             return Ok(());
@@ -520,10 +529,11 @@ impl Orchard {
             .named(&there.artifact.kind)
             .filter(|known| known.may_run())
         else {
-            return Ok(());
+            return self.ask_no_more(id, &[]).await;
         };
         let of_kind = known.of_kind(&there.artifact);
         let here = self.store.rules_here(SPACE, id, &of_kind, now()).await?;
+        let mut wanted = vec![];
         for one in here {
             let choice = &one.rule.choice;
             let act = of_kind.acts.get(&one.rule.action);
@@ -541,19 +551,41 @@ impl Orchard {
                 {
                     self.changed();
                 }
+                // A tap still works in a paused project, so the question stays there.
+                // And one look that could not read it says nothing about what the rule waits for.
+                let unknown = there.artifact.why.is_some() && !there.artifact.gone;
+                if one.asked_owner && (unknown || matches!(no, Some(No::Paused))) {
+                    wanted.push(one.rule.action.clone());
+                }
+                continue;
+            }
+            wanted.push(one.rule.action.clone());
+            if one.asked_owner {
                 continue;
             }
             // Whatever changes it through Orchard comes before this look, or after the action.
             let turn = self.artifacts.turn(id).await;
             let look = self.look_with(&turn, &all, id).await?;
             fault::point("looked for a rule");
-            let wanted = ToActFor {
+            let to_act = ToActFor {
                 artifact: id,
                 action: &one.rule.action,
                 task: &one.task,
                 draft: None,
             };
-            self.act_as_allowed(known, wanted, look, turn).await?;
+            self.act_as_allowed(known, to_act, look, turn).await?;
+        }
+        self.ask_no_more(id, &wanted).await
+    }
+
+    /// Takes back what a rule asked the owner for, except for these actions, which it still wants.
+    async fn ask_no_more(&self, artifact: &str, wanted: &[String]) -> Reply<()> {
+        if self
+            .store
+            .ask_no_more(SPACE, artifact, wanted, now())
+            .await?
+        {
+            self.changed();
         }
         Ok(())
     }
@@ -697,9 +729,10 @@ const UNPLACED: &str = "Nobody knows for sure where this is, and at some places 
 const PAUSED: &str = "The project is paused.";
 const ONLY_YOU: &str = "Only you can do this now, because your rules act there from then on.";
 
-/// What the owner read, for what is kept with their yes.
+/// What the owner read that happens without them, for what is kept with their yes.
 pub(super) fn titles(shown: Option<&[ActsThen]>) -> Vec<String> {
     let shown = shown.unwrap_or_default().iter();
+    let shown = shown.filter(|one| one.asks.is_none());
     shown.map(|one| one.title.clone()).collect()
 }
 
@@ -765,6 +798,7 @@ fn shown(
     artifacts: &[store::ArtifactView],
     rule: RuleView,
     paused: bool,
+    kept: &BTreeMap<Action, KeptForPerson>,
 ) -> ActionRule {
     let known = all.named(&rule.kind);
     let there = |id: &String| artifacts.iter().find(|one| one.id == *id);
@@ -821,7 +855,6 @@ fn shown(
         })
     };
     ActionRule {
-        title: action.map_or_else(|| rule.action.clone(), |action| action.title),
         who: who(choice.who),
         conditions: (choice.conditions.iter())
             .map(super::kinds::condition)
@@ -834,6 +867,18 @@ fn shown(
             minutes: again.minutes,
         }),
         rests: rests.filter(|_| !is_owner).map(Into::into),
+        kept: (action.as_ref().filter(|_| !is_owner)).and_then(|action| {
+            let does = Does {
+                kind: &rule.kind,
+                name: &action.name,
+                runs: &action.runs,
+                later: action.later.as_ref(),
+                share: known.and_then(|known| known.kind.share.as_ref()),
+                said: [&said_by_owner(action), &choice.says_already()],
+            };
+            does.all().iter().find_map(|one| kept.get(one)).cloned()
+        }),
+        title: action.map_or_else(|| rule.action.clone(), |action| action.title),
         kind_id: rule.kind,
         action: rule.action,
         says: rule.says,
@@ -896,4 +941,25 @@ fn limits(given: &[InputLimit]) -> Reply<BTreeMap<String, Limit>> {
         }
     }
     Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_asks_first_is_no_yes_to_the_same_by_itself() {
+        let one = |asks| ActsThen {
+            action: "merge".into(),
+            title: "Merge".into(),
+            shown: "k1".into(),
+            asks,
+        };
+        let (acts, asks) = ([one(None)], [one(Some(true))]);
+        assert!(has_read(Some(&acts), &acts) && has_read(Some(&asks), &asks));
+        assert!(has_read(Some(&acts), &asks), "less is no news");
+        assert!(!has_read(Some(&asks), &acts));
+        assert_eq!(titles(Some(&acts)), ["Merge"]);
+        assert!(titles(Some(&asks)).is_empty(), "nobody said yes to it");
+    }
 }

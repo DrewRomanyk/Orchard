@@ -17,8 +17,8 @@ use orchard_core::{
 use orchard_store::{
     Approve, Asked, Asking, Began, ByItself, Decide, DraftRight, Dropping, Finished, Handed,
     Impossible, NewPhase, NewProject, NewTask, NewWait, Order, PauseShown, Plan, PlanView,
-    ProjectView, Reach, Report, Saving, Says, Shown, StartsByItself, StartsShown, Store, Taken,
-    TakingUp, Tap, Tapped, Undoes, Verdict, Wording, Worker,
+    ProjectView, Reach, Report, Saving, Says, SeenArchiving, Shown, StartsByItself, StartsShown,
+    Store, Taken, TakingUp, Tap, Tapped, Undoes, Verdict, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -522,6 +522,27 @@ impl Desk {
             note: "Not worth it",
         };
         Ok(done(self.store.drop_task(tap(), task, shown).await?))
+    }
+
+    pub async fn goes_to_the_archive(&self) -> Result<()> {
+        let shown = self.store.archiving("home", &self.project).await?;
+        let seen = SeenArchiving {
+            newest: shown.newest,
+            open_tasks: shown.open_tasks,
+            ..SeenArchiving::default()
+        };
+        let archived = self.store.archive_project(tap(), &self.project, seen);
+        done(archived.await?);
+        Ok(())
+    }
+
+    /// The project comes back, and is paused.
+    pub async fn comes_back(&self) -> Result<()> {
+        let archived = self.store.archived_projects("home").await?;
+        let one = archived.iter().find(|one| one.id == self.project).unwrap();
+        let back = (self.store).bring_project_back(tap(), &one.id, one.pause);
+        done(back.await?);
+        Ok(())
     }
 
     pub async fn take_up(&self, task: &str) -> Result<()> {

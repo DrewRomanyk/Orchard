@@ -37,6 +37,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 - One small chip for a ticket, a pull request, a task or a thread that Orchard knows, with the same menu everywhere
 - A deployment as an artifact that says which changes it contains
 - [A flag that opens step by step](decisions/020-rollout.md) by the schedule in the design. So far only with files as the flag and its numbers.
+- "Always needs a person" for the space, a project or an initiative, by action. Whatever was allowed before then waits for a tap ([021](decisions/021-needs-a-person.md)).
 
 ## Not proven
 

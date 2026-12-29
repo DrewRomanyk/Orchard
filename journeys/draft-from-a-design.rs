@@ -305,6 +305,89 @@ fn a_choice_that_acts_by_itself_waits_until_the_owner_says_yes_after_the_draft()
     until("the choice acts", || desk.merges() == 1);
 }
 
+/// From now on this needs a person in the project. Gives the number of that.
+fn keeps_for_a_person(orchard: &Orchard, project: &str, action: &str) -> Value {
+    let here = format!("/api/projects/{project}/needs-person");
+    let all = orchard.tap(&here, &json!({ "action": action }));
+    let mut all = all.as_array().unwrap().iter();
+    let one = all.find(|one| one["action"] == action).unwrap();
+    one["here"]["number"].clone()
+}
+
+fn needs_no_person(orchard: &Orchard, project: &str, number: &Value) {
+    let end = format!("/api/projects/{project}/needs-person/end");
+    orchard.tap(&end, &json!({ "number": number, "shown": [], "lets": [] }));
+}
+
+/// The yes to the design does not go around that, neither for the first draft nor for a repair. The page
+/// says so before the tap and at the task, and nobody asks the owner about work that they did not accept.
+#[test]
+fn where_pushing_needs_a_person_nothing_of_it_leaves() {
+    const SAYS: &str = "Pushing a commit always needs a person";
+    let (desk, orchard, project) = begun(Orchard::start);
+    let open = drafts(&orchard, &project, "Alarms");
+    let sent = has(&desk, &orchard, &open, &hands_in(&orchard, &open));
+    let next = drafts(&orchard, &project, "Bells");
+    let number = keeps_for_a_person(&orchard, &project, "push");
+
+    again(&orchard, &open, "Quieter.");
+    hands_in(&orchard, &next);
+    for task in [&open, &next] {
+        waits(&orchard, task, SAYS);
+        assert_eq!(orchard.task(task)["wish"]["state"], "waits");
+    }
+    keeps(&desk, &orchard, &open, &sent);
+
+    let late = orchard.draft_task(&project, "Clocks", SMALL_CHANGE, DESIGN);
+    let may = orchard.get(&may_draft(&late));
+    assert!(text(&may["kept"]["says"]).contains(SAYS), "{may:#}");
+    let read = yes(&orchard, &late);
+    needs_no_person(&orchard, &project, &number);
+    // Those words would let it happen now, and the page said that they do not.
+    assert_eq!(orchard.refused(&approve(&late), &read).0, 409);
+    let now = orchard.tap(&approve(&late), &yes(&orchard, &late));
+    assert!(now["drafts"]["says"].is_string(), "{now:#}");
+
+    // Ending it lets nothing go that waited.
+    keeps(&desk, &orchard, &open, &sent);
+    assert_eq!(orchard.task(&next)["pullRequest"], Value::Null);
+}
+
+/// What a person has to do there is in the list of what acts from then on, and it says that it asks.
+#[test]
+fn the_yes_after_a_draft_promises_nothing_that_needs_a_person() {
+    let (desk, orchard, project) = begun(Orchard::start);
+    let task = drafts(&orchard, &project, "Alarms");
+    merges_by_itself(&orchard, &project);
+    let sent = has(&desk, &orchard, &task, &hands_in(&orchard, &task));
+    let id = text(&sent["artifactId"]).to_owned();
+    let names = || orchard.get(&format!("/api/artifacts/{id}"))["afterDraft"]["byItself"].clone();
+    assert_eq!(names()[0]["asks"], Value::Null, "{:#}", names());
+    // The right of the whole project names it in its sentence too.
+    let promised = || {
+        let may = orchard.get(&format!("/api/projects/{project}/may-create"));
+        let all = may["choices"].as_array().unwrap().iter();
+        all.filter(|one| text(&one["says"]).contains("“Merge"))
+            .count()
+    };
+    assert!(promised() > 0);
+    let number = keeps_for_a_person(&orchard, &project, "merge");
+    assert_eq!(promised(), 0, "a person has to do it");
+    let read = names();
+    assert_eq!(read[0]["asks"], true, "{read:#}");
+
+    at_github(&desk, |one| one["draft"] = false.into());
+    let now = orchard.tap(&format!("/api/artifacts/{id}/look"), &json!({}));
+    assert_eq!(now["afterDraft"]["still"], false, "{now:#}");
+    needs_no_person(&orchard, &project, &number);
+    let yes = |names: &Value| json!({ "version": now["version"], "byItself": names });
+    let path = format!("/api/artifacts/{id}/after-draft");
+    assert_eq!(orchard.refused(&path, &yes(&read)).0, 409);
+    assert_eq!(desk.merges(), 0);
+    orchard.tap(&path, &yes(&names()));
+    until("the choice acts", || desk.merges() == 1);
+}
+
 /// Also if they once let that happen by itself. Their tap names what acts from then on.
 #[test]
 fn only_the_owner_ends_the_draft_and_they_read_what_acts_then() {

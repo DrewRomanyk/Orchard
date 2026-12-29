@@ -6,6 +6,7 @@ use orchard_core::{
     AccountKind, Budget, Disposition, Pace, RoutePolicy, Trigger,
     beforehand::{Ended, Since, ended},
     handoff::{Asker, Blocked},
+    needs_person::Action,
     phase::Status,
     tries::{MOST, says},
 };
@@ -15,6 +16,7 @@ use crate::{
     Store,
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
+    needs_person::{About, NeedsPerson, held_since},
     pauses::{For, PauseShown, is_paced, pace},
     projects::{Agent, kind_named, set_agent, starts_from, stored_policy},
     read::{limits, lines},
@@ -141,6 +143,12 @@ pub struct ToStart {
     pub signed_in: Option<String>,
     /// See [`crate::GoesOn::without`].
     pub without: Option<String>,
+    /// The owner keeps this start for a person, so it rests.
+    pub needs: Option<NeedsPerson>,
+    /// Its project is paused too.
+    pub paused: bool,
+    /// It rested, and since then its turn went away, such as when the phase before it was opened again.
+    pub away: bool,
 }
 
 /// The newest one of a task, or for a phase with an answer.
@@ -366,8 +374,11 @@ impl Store {
             tx.commit().await?;
             return Ok(Err(Refusal::Handoff(Blocked::AskOwner)));
         }
-        if pace(&mut tx, space, For::Phase(phase)).await? == Pace::Paused {
-            return Ok(Err(Refusal::Handoff(Blocked::Paused)));
+        let tapped = one.answers.then_some(one.at);
+        match pace(&mut tx, space, For::Phase(phase), tapped).await? {
+            Pace::Paused => return Ok(Err(Refusal::Handoff(Blocked::Paused))),
+            Pace::NeedsPerson => return Ok(Err(Refusal::Handoff(Blocked::NeedsPerson))),
+            Pace::Runs => {}
         }
         // Another run can have found the limit a moment ago.
         if limits(&mut *tx, space, 0)
@@ -422,6 +433,27 @@ async fn end(tx: &mut SqliteConnection, number: i64, as_word: &str) -> Result<bo
         .execute(tx)
         .await?;
     Ok(ended.rows_affected() == 1)
+}
+
+/// The owner takes this one back.
+pub(crate) async fn take_back(tx: &mut SqliteConnection, number: i64) -> Result<bool> {
+    end(tx, number, "taken_back").await
+}
+
+/// When the owner answered, so that this phase goes on.
+pub(crate) async fn answered_at(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+) -> Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT max(b.at) FROM beforehand b JOIN beforehand_phases s USING(number)
+        WHERE b.space=? AND s.phase=? AND b.answers IS NOT NULL AND b.ended IS NULL",
+    )
+    .bind(space)
+    .bind(phase)
+    .fetch_one(tx)
+    .await
 }
 
 /// What the owner took back or changed for more than one yes.
@@ -520,7 +552,9 @@ pub(crate) async fn ready(
             if found.iter().any(|other| other.phase == phase) {
                 continue;
             }
+            let (about, tapped) = (About::Phase(&phase), one.answers.then_some(one.at));
             found.push(ToStart {
+                needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
                 task: task.id.clone(),
                 phase,
                 limited: limited.contains_key(&one.account),
@@ -533,10 +567,106 @@ pub(crate) async fn ready(
                 at: one.at,
                 signed_in: one.signed_in.clone(),
                 without: one.without.clone(),
+                paused: paused.is_some(),
+                away: false,
             });
         }
     }
     Ok(found)
+}
+
+/// Remembers what has its turn and only rests because a person has to start it, so that whoever ends that
+/// later sees it also if its turn goes away before. **Whatever can bring a turn calls this.** A try is
+/// only for the no that it answers, and another no is something new.
+pub(crate) async fn note_rests(tx: &mut SqliteConnection, space: &str) -> Result<()> {
+    let any: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM needs_person
+        WHERE space=? AND action='start' AND ended_at IS NULL)",
+    )
+    .bind(space)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !any {
+        return Ok(());
+    }
+    let mut all = ready_or_paused(tx, space).await?;
+    all.retain(|one| one.needs.is_some() && !one.again);
+    set_rested(tx, &all, true).await
+}
+
+pub(crate) async fn set_rested(
+    tx: &mut SqliteConnection,
+    all: &[ToStart],
+    rested: bool,
+) -> Result<()> {
+    for one in all {
+        sqlx::query("UPDATE beforehand_phases SET rested=?1 WHERE number=?2 AND phase=?3")
+            .bind(rested)
+            .bind(one.approval)
+            .bind(&one.phase)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// What has its turn, whether a pause is in its way too or not. An archived project is paused as well.
+async fn ready_or_paused(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToStart>> {
+    let mut all = ready(tx, space, None).await?;
+    let paused: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT project FROM held_tasks WHERE space=?")
+            .bind(space)
+            .fetch_all(&mut *tx)
+            .await?;
+    for project in &paused {
+        all.extend(ready(tx, space, Some(project)).await?);
+    }
+    Ok(all)
+}
+
+/// What is kept for a person now of all that may start: what has its turn, and what rested before its turn
+/// went away.
+pub(crate) async fn resting(tx: &mut SqliteConnection, space: &str) -> Result<Vec<ToStart>> {
+    let mut all = ready_or_paused(tx, space).await?;
+    let rested: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT s.number, s.phase FROM beforehand_phases s JOIN beforehand b USING(number)
+        WHERE b.space=? AND b.ended IS NULL AND s.rested=1",
+    )
+    .bind(space)
+    .fetch_all(&mut *tx)
+    .await?;
+    if !rested.is_empty() {
+        let rested: BTreeSet<_> = rested.into_iter().collect();
+        for (task, one) in given(tx, space, None).await? {
+            for phase in &one.phases {
+                if !rested.contains(&(one.number, phase.id.clone()))
+                    || all.iter().any(|other| other.phase == phase.id)
+                {
+                    continue;
+                }
+                let (about, tapped) = (About::Phase(&phase.id), one.answers.then_some(one.at));
+                all.push(ToStart {
+                    needs: held_since(&mut *tx, space, Action::Start, about, tapped).await?,
+                    task: task.clone(),
+                    phase: phase.id.clone(),
+                    limited: false,
+                    follows: phase.follows,
+                    again: false,
+                    answers: one.answers,
+                    account: one.account.clone(),
+                    asks: one.asks.clone(),
+                    approval: one.number,
+                    at: one.at,
+                    signed_in: one.signed_in.clone(),
+                    without: one.without.clone(),
+                    paused: false,
+                    away: true,
+                });
+            }
+        }
+    }
+    all.retain(|one| one.needs.is_some());
+    Ok(all)
 }
 
 /// Compare it in the transaction of the tap, before that changes anything.
@@ -791,6 +921,7 @@ async fn write(
             .execute(&mut *tx)
             .await?;
     }
+    note_rests(tx, space).await?;
     Ok(number)
 }
 

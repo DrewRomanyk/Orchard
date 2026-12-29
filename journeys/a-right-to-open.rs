@@ -11,13 +11,14 @@ use desk::*;
 use orchard_core::{
     artifact::{Asker, Choice, Condition, Drafted, No, Of, Test, Value, Values, Who},
     may_create::{Bound, Right},
+    needs_person::Action,
 };
 use orchard_store::{
     ActionEnd, ActionState, ActionWords, Allowed, Approve, ByRule, Decide, DraftRight, DraftYes,
-    FoundSending, LeadStarted, LinkView, LinkedSending, NewAction, NewRule, NewSending, NewWish,
-    NotNow, OfKind, Old, Refusal, RulePlace, Running, SeenArchiving, SendingState, Stood, Stops,
-    Store, Tapped, There, ToActFor, ToCreate, Undoes, UpstreamView, Verdict, WishState, WishView,
-    Wished, Worker,
+    FoundSending, LeadStarted, LinkView, LinkedSending, NeedsAt, NewAction, NewRule, NewSending,
+    NewWish, NotNow, OfKind, Old, Refusal, RulePlace, Running, SeenArchiving, SendingState, Stood,
+    Stops, Store, Tapped, There, ToActFor, ToCreate, Undoes, UpstreamView, Verdict, WishState,
+    WishView, Wished, Worker,
 };
 use sqlx::Result;
 
@@ -1846,5 +1847,239 @@ async fn data_from_before_knows_its_drafts() -> Result<()> {
     assert_eq!(office.acts().await?, [other], "only the usual one");
     done(office.says_yes(&id, "theirs").await?);
     assert_eq!(office.acts().await?.len(), 2);
+    Ok(())
+}
+
+/// The owner keeps one of the two steps of opening something for a person. Nothing leaves by the right,
+/// what it would have opened waits for their tap, and it stays with them afterwards.
+#[tokio::test]
+async fn a_right_rests_where_pushing_or_opening_needs_a_person() -> Result<()> {
+    for action in [Action::Push, Action::Open] {
+        let office = Office::open(Who::ByItself).await?;
+        let (store, here) = (&office.desk.store, NeedsAt::Project(&office.desk.project));
+        let free = office.accepted("Found before").await?;
+        let free = office.due(&free).await?.expect("covered");
+        assert_eq!(free.needs, None);
+        let sends = office.accepted("On its way").await?;
+        let sends = office.due(&sends).await?.expect("covered");
+        let new = sending(&sends.result);
+        let sent = store.send_by_rule("home", &sends, &new, (None, HOW), 5);
+        let sent = sent.await?.expect("nothing speaks against it");
+        let shown = (&*sent.id, sent.tries);
+        assert_eq!(store.may_push("home", shown).await?, Ok(()));
+
+        let kept = store.always_needs_person(tap(), here, action);
+        let number = done(kept.await?);
+        // What was selected a moment ago, and what is prepared already.
+        office.is_too_late(&free).await?;
+        assert_eq!(
+            store.may_push("home", shown).await?,
+            Err(Stops::NeedsPerson)
+        );
+        assert_eq!(store.may_ask("home", shown).await?, Err(Stops::NeedsPerson));
+
+        let of = office
+            .due(&free.task)
+            .await?
+            .expect("the owner has to hear it");
+        let says = of.needs.as_ref().expect("it needs a person").says();
+        assert!(
+            says.contains("always needs a person in “Orchard”"),
+            "{says}"
+        );
+        let new = sending(&of.result);
+        let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+        assert_eq!(sent.await?, None);
+        assert!(
+            store
+                .wait_for_owner("home", &of, None, (HOW, &says), 5)
+                .await?
+        );
+        let wish = office.wish(&of.task).await?.unwrap();
+        assert_eq!((wish.state, wish.problem), (WishState::Asks, says));
+
+        // Also what the Host had not come to when it was loosened.
+        let missed = office.accepted("Missed").await?;
+        let ended = store.needs_no_person(tap(), here, number, (&[], &[]));
+        done(ended.await?);
+        for task in [&of.task, &missed] {
+            assert_eq!(office.due(task).await?, None, "{action:?}");
+        }
+        let next = office.accepted("Next").await?;
+        assert_eq!(office.due(&next).await?.expect("covered").needs, None);
+    }
+    Ok(())
+}
+
+/// Moving a task out of the initiative that kept it is no way around the owner, neither for what stopped
+/// half-way nor for work that the Host had not come to.
+#[tokio::test]
+async fn moving_a_task_out_opens_nothing_that_waited() -> Result<()> {
+    // Also if the setting ended before the task left.
+    let all = [Action::Push, Action::Open].map(|action| [(action, false), (action, true)]);
+    for (action, ended) in all.into_iter().flatten() {
+        let office = Office::open(Who::ByItself).await?;
+        let store = &office.desk.store;
+        let aim = orchard_store::Aim {
+            name: "Careful",
+            goal: "",
+            reached_when: "",
+            wanted_by: None,
+        };
+        let made = store.create_initiative(tap(), &office.desk.project, aim);
+        let initiative = done(made.await?);
+        let [half, missed] = ["Half-way", "Missed"];
+        let half = office.accepted(half).await?;
+        let missed = office.desk.ready(missed).await?;
+        for task in [&half, &missed] {
+            done(
+                store
+                    .move_task(tap(), task, None, Some(&initiative))
+                    .await?,
+            );
+        }
+        let of = office.due(&half).await?.expect("covered");
+        let new = sending(&of.result);
+        let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+        let sent = sent.await?.expect("nothing speaks against it");
+        let shown = (&*sent.id, sent.tries);
+
+        let at = NeedsAt::Initiative(&initiative);
+        let number = done(store.always_needs_person(tap(), at, action).await?);
+        office.desk.accept_all(&missed).await?;
+        let stopped = store.may_push("home", shown).await?;
+        assert_eq!(stopped, Err(Stops::NeedsPerson));
+        let state = SendingState::Half {
+            why: "You chose that this always needs a person here.".into(),
+            seen: String::new(),
+        };
+        let there = There {
+            branch: Some(false),
+            request: Some(false),
+        };
+        store.sent("home", shown, &state, there).await?;
+        if ended {
+            let end = store.needs_no_person(tap(), at, number, (&[], &[]));
+            done(end.await?);
+        }
+        for task in [&half, &missed] {
+            done(
+                store
+                    .move_task(tap(), task, Some(&initiative), None)
+                    .await?,
+            );
+        }
+
+        let all = store.half_sendings("home").await?;
+        let allowed = all[0].1.allowed.as_ref().expect("a right sent it");
+        assert!(!allowed.goes_on, "it is with the owner");
+        assert_eq!(store.send_on_by_rule("home", &half, shown).await?, None);
+        assert_eq!(
+            office.due(&missed).await?,
+            None,
+            "{action:?}, ended: {ended}"
+        );
+        let next = office.accepted("Next").await?;
+        assert_eq!(office.due(&next).await?.expect("covered").needs, None);
+    }
+    Ok(())
+}
+
+/// The right that came with a design rests there too. Nothing opens, no repair goes onto the draft, and what
+/// was handed in meanwhile stays with the owner, whichever way that ends.
+#[tokio::test]
+async fn a_draft_rests_where_pushing_or_opening_needs_a_person() -> Result<()> {
+    let all = [Action::Push, Action::Open].map(|action| [(action, false), (action, true)]);
+    for (action, moves) in all.into_iter().flatten() {
+        let how = format!("{action:?}, moved out: {moves}");
+        let office = Office::open(Who::Owner).await?;
+        let store = &office.desk.store;
+        let aim = orchard_store::Aim {
+            name: "Careful",
+            goal: "",
+            reached_when: "",
+            wanted_by: None,
+        };
+        let made = store.create_initiative(tap(), &office.desk.project, aim);
+        let initiative = done(made.await?);
+        let [chosen, missed, open, half] = ["Chosen", "Missed", "Open", "On its way"];
+        let mut tasks = Vec::new();
+        for title in [chosen, missed, open, half] {
+            let task = office.drafts(title).await?;
+            let to = store.move_task(tap(), &task, None, Some(&initiative));
+            done(to.await?);
+            tasks.push(task);
+        }
+        let [chosen, missed, open, half] = &tasks[..] else {
+            unreachable!()
+        };
+        office.hands_in(chosen, "one").await?;
+        let selected = office.due(chosen).await?.expect("it is due");
+        assert_eq!(selected.needs, None);
+        let (first, _) = office.opens_one(open).await?;
+        office.hands_in(half, "one").await?;
+        let of = office.due(half).await?.expect("it is due");
+        let new = NewSending {
+            branch: "orchard/half".into(),
+            ..a_draft(&of.result, "one", None)
+        };
+        let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+        let sent = sent.await?.expect("nothing speaks against it");
+        let shown = (&*sent.id, sent.tries);
+
+        let at = NeedsAt::Initiative(&initiative);
+        let number = done(store.always_needs_person(tap(), at, action).await?);
+        let new = a_draft(&selected.result, "one", None);
+        let late = store.send_by_rule("home", &selected, &new, (None, HOW), 5);
+        assert_eq!(late.await?, None, "{how}: selected before");
+        let stops = Err(Stops::NeedsPerson);
+        assert_eq!(store.may_push("home", shown).await?, stops, "{how}");
+        assert_eq!(store.may_ask("home", shown).await?, stops, "{how}");
+
+        // The first draft of one, and a repair of what is open.
+        office.send_back(&first, "one").await?;
+        office.hands_in(open, "two").await?;
+        for (task, files, onto) in [(chosen, "one", None), (open, "two", Some(7))] {
+            let of = office.due(task).await?.expect("the task has to say it");
+            let says = of.needs.as_ref().expect("it needs a person").says();
+            assert!(says.contains("“Careful”"), "{how}: {says}");
+            let new = a_draft(&of.result, files, onto);
+            let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+            assert_eq!(sent.await?, None, "{how}: {files}");
+            let kept = store.wait_for_owner("home", &of, None, (HOW, &says), 5);
+            assert!(kept.await?, "{how}: {files}");
+            let wish = office.wish(task).await?.expect("the task says why");
+            // It is no question before the work is accepted.
+            assert_eq!((wish.state, wish.problem), (WishState::Waits, says));
+            assert_eq!(office.due(task).await?, None, "{how}: said once");
+        }
+
+        // The Host did not come to this one before that ended.
+        let result = office.hands_in(missed, "one").await?;
+        if moves {
+            for task in &tasks {
+                let out = store.move_task(tap(), task, Some(&initiative), None);
+                done(out.await?);
+            }
+        } else {
+            let ended = store.needs_no_person(tap(), at, number, (&[], &[]));
+            done(ended.await?);
+        }
+        for task in [chosen, open] {
+            assert_eq!(office.due(task).await?, None, "{how}");
+        }
+        let of = office.due(missed).await?.expect("the task has to say it");
+        assert!(of.needs.is_some(), "{how}: nobody let it go");
+        let new = a_draft(&of.result, "one", None);
+        let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
+        assert_eq!(sent.await?, None, "{how}");
+        assert_eq!(store.may_push("home", shown).await?, stops, "{how}");
+
+        // What comes after it is as the owner allowed it with the design.
+        office.send_back(&result, "one").await?;
+        office.hands_in(missed, "two").await?;
+        let of = office.due(missed).await?.expect("it is due");
+        assert_eq!(of.needs, None, "{how}");
+    }
     Ok(())
 }

@@ -222,14 +222,17 @@ export function list(items: string[]): string {
 
 /** What rules of the owner let happen without another tap, in one sentence. Two places can have the same title for it. */
 export function actsThen(all: ActsThen[]): string {
-  const titles = [...new Set(all.map(({ title }) => title))];
-  if (!titles.length) return "";
-  return `${list(titles)} can then happen by ${titles.length > 1 ? "themselves, by your rules" : "itself, by your rule"}, also right away.`;
+  const of = (some: ActsThen[]) => [...new Set(some.map(({ title }) => title))];
+  const [acts, asks] = [of(all.filter((one) => !one.asks)), of(all.filter((one) => one.asks))];
+  return [
+    acts.length && `${list(acts)} can then happen by ${acts.length > 1 ? "themselves, by your rules" : "itself, by your rule"}, also right away.`,
+    asks.length && `${list(asks)} ${asks.length > 1 ? "ask" : "asks"} you first, because you chose that ${asks.length > 1 ? "they need" : "it needs"} a person there.`,
+  ].filter(Boolean).join(" ");
 }
 
 /** Whether something can happen by itself that the owner did not read. One less is no news to whoever said yes to it. */
 export const actsMore = (read: ActsThen[], now: ActsThen[]): boolean =>
-  now.some(({ action, shown }) => !read.some((one) => one.action === action && one.shown === shown));
+  now.some(({ action, shown, asks }) => !read.some((one) => one.action === action && one.shown === shown && (!one.asks || asks)));
 
 /** Whether somebody else wrote to the agents of a result. No more than that: it says nothing about another session that changed the same files. */
 export function steeredSays({ word, products }: Steered): string {

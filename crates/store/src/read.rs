@@ -823,6 +823,8 @@ pub(crate) async fn limits(
             iif(guessed, unixepoch(ended_at)+3600, limited_until) AS until FROM named h
             WHERE NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=h.account
                 AND n.started_at>h.ended_at AND n.ending IN ('asked','finished')
+                -- A Lead for which nothing was left ends as usual, and no agent of it used the account.
+                AND n.reason IS NOT 'not_started'
                 -- A lighter model that works says nothing about the one that reached the limit.
                 AND NOT EXISTS (SELECT 1 FROM after_limits a JOIN limit_choices c ON c.number=a.choice
                     WHERE a.space=n.space AND a.phase=n.phase AND a.next=n.generation

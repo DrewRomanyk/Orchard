@@ -159,7 +159,9 @@ impl Orchard {
                     true => Reason::Connection,
                     false => Reason::NotStarted,
                 };
-                End::new(Ending::Failed, format!("{what} {}", refusal.message)).because(reason)
+                let failed = End::new(Ending::Failed, format!("{what} {}", refusal.message));
+                let kept = self.lead_was_kept(worker, &refusal).await;
+                kept.unwrap_or_else(|| failed.because(reason))
             }
             _ => why.map_or_else(End::stopped, End::told),
         };
@@ -332,6 +334,7 @@ impl Orchard {
             }
             None => None,
         };
+        self.needs_no_tap(worker).await?;
         // It counts as let go even if nobody knows whether the store has that. A room runs something
         // before the agent, so from here on both of its ends have to be shown.
         (begun.let_go, begun.room) = (true, since);

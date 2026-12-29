@@ -941,6 +941,57 @@ fn going_back_brings_no_used_or_withdrawn_yes_back() {
     orchard.stop();
 }
 
+/// The owner approved a start, and then kept every start for a person. The older Orchard knows only the
+/// first of the two.
+#[test]
+fn going_back_starts_nothing_that_was_kept_for_a_person() {
+    let place = Place::new();
+    let does = "call finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n";
+    for script in ["implement", "verify"] {
+        place.script(script, does);
+    }
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Quiet hours");
+    orchard.start_phase(&task, PART);
+    orchard.until_status(&task, PART, "result");
+    let (path, body) = by_itself(&orchard, &orchard.task(&task), STAND_IN, &["Verify"]);
+    orchard.tap(&path, &body);
+    orchard.stop();
+    let number = make_older(&place);
+    // By its number the older data has no such table.
+    place.rows("DROP TABLE needs_person");
+
+    let orchard = Orchard::start(&place);
+    let here = format!("/api/projects/{project}/needs-person");
+    assert_eq!(orchard.get(&here)[0]["here"], Value::Null);
+    let kept = orchard.tap(&here, &json!({ "action": "start" }));
+    assert_eq!(kept[0]["here"]["number"], 1);
+    orchard.accept(&task, PART, true);
+    let says = "Starting an agent always needs a person in “";
+    let rests = |task: &Value| {
+        let stuck = task["startsItself"]["stuck"].as_str();
+        stuck.is_some_and(|why| why.contains(says))
+    };
+    until("it says why it waits", || {
+        let shown = orchard.task(&task);
+        rests(&shown).then_some(shown)
+    });
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    assert_eq!(phase(&orchard.task(&task), "Verify")["status"], "ready");
+    orchard.stop();
+    went_back(&place, &[], &format!("{number}\n"));
+
+    let orchard = start_older(&place);
+    orchard.accept(&task, PART, true);
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    let shown = orchard.task(&task);
+    assert_eq!(phase(&shown, "Verify")["run"], Value::Null);
+    assert_eq!(shown["startsItself"]["holds"], false);
+    orchard.stop();
+}
+
 /// The Orchard of before. With `ORCHARD_OLDER` it is really an older program, by its path.
 fn start_older(place: &Place) -> Orchard {
     match std::env::var_os("ORCHARD_OLDER") {

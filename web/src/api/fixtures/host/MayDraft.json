@@ -1,6 +1,12 @@
 [
   {
     "afterYes": true,
+    "kept": {
+      "action": "merge",
+      "id": "pr-1",
+      "level": "initiative",
+      "says": "Merging a pull request always needs a person in “Shop”."
+    },
     "says": "As soon as the work of this task is handed in, Orchard opens it.",
     "shown": "mark",
     "why": "GitHub does not answer."

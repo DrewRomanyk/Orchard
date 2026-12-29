@@ -103,7 +103,7 @@ pub fn as_the_kind_has_it(action: &str, digest: &str) -> CanAct {
     CanAct {
         digest: digest.into(),
         runs: action.into(),
-        fixed: vec![],
+        fixed: Values::new(),
         who: None,
         later: None,
         may_differ: false,
@@ -152,6 +152,7 @@ pub fn letters(digest: &str) -> OfKind {
             .map(|action| (action.into(), as_the_kind_has_it(action, digest)))
             .into(),
         settings: Values::new(),
+        share: None,
         over: 0,
         draft: None,
     }
