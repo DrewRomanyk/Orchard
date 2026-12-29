@@ -731,29 +731,41 @@ impl Store {
 macro_rules! same_question {
     () => {
         "y.space=x.space AND y.artifact=x.artifact AND y.action=x.action AND y.version=x.version
-        AND y.by='rule' AND x.by='rule' AND y.rests IS x.rests
+        AND y.by='rule' AND x.by='rule' AND y.rests=x.rests
         AND (SELECT t.project FROM tasks t WHERE t.space=y.space AND t.id=y.task)
             =(SELECT t.project FROM tasks t WHERE t.space=x.space AND t.id=x.task)"
     };
 }
 
-/// Whether another task had this question `x` first, so that it stands there.
+/// What stands at a question that the owner answered at another task.
+macro_rules! answered {
+    () => {
+        "You answered this already."
+    };
+}
+
+/// Whether another task had this question `x` first, so that it stands there. One that ended for a reason of its own
+/// stands for itself.
 macro_rules! asked_twice {
     () => {
         concat!(
-            "EXISTS (SELECT 1 FROM artifact_actions y WHERE y.rowid<x.rowid
-            AND (y.state='asks' OR x.state='outdated') AND ",
+            "EXISTS (SELECT 1 FROM artifact_actions y WHERE y.rowid<x.rowid AND y.task<>x.task
+            AND (x.state='asks' AND y.state='asks' OR x.state='outdated' AND (x.why='",
+            crate::artifact_actions::answered!(),
+            "' OR y.state='asks' OR y.state='outdated' AND y.why=x.why)) AND ",
             crate::artifact_actions::same_question!(),
             ")"
         )
     };
 }
-pub(crate) use {asked_twice, same_question};
+pub(crate) use {answered, asked_twice, same_question};
 
 /// The owner answered this question, so nobody has to answer the same one of another task.
 async fn is_answered(tx: &mut SqliteConnection, space: &str, id: &str, now: i64) -> Result<()> {
     sqlx::query(concat!(
-        "UPDATE artifact_actions SET state='outdated', why='You answered this already.', ended_at=?3
+        "UPDATE artifact_actions SET state='outdated', why='",
+        answered!(),
+        "', ended_at=?3
         WHERE space=?1 AND state='asks' AND id IN (SELECT y.id FROM artifact_actions x JOIN artifact_actions y ON ",
         same_question!(),
         " WHERE x.space=?1 AND x.id=?2 AND x.rests IS NOT NULL AND y.id<>x.id)"

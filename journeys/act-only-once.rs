@@ -927,6 +927,54 @@ async fn a_question_goes_when_what_its_kind_does_is_decided_anew() -> Result<()>
         assert_eq!(post.question().await?, None, "{sql}");
         post.kind.over = over;
     }
+    let there = (post.desk.store.artifact("home", &post.ids.artifact).await?).unwrap();
+    assert_eq!(there.actions.len(), 3, "each stays in the history");
+    Ok(())
+}
+
+/// Only a question can be the same as another one. What was stopped right before it left says why, each for itself.
+#[tokio::test]
+async fn each_try_that_was_stopped_says_why() -> Result<()> {
+    let post = Post::open().await?;
+    let store = &post.desk.store;
+    post.let_act(Who::ByItself).await?;
+    let other = post.desk.ready("Write to the other baker").await?;
+    link(store, "home", outside::letter("one", &other)).await?;
+    let mut says = vec![];
+    for task in [&post.task, &post.task, &other] {
+        let look = sqlx::query_scalar("SELECT kept FROM artifacts WHERE id=?");
+        let look = look.bind(&post.ids.artifact);
+        let wanted = ByRule {
+            look: look.fetch_one(&post.desk.raw).await?,
+            what: ToActFor {
+                artifact: &post.ids.artifact,
+                action: SEND,
+                task,
+                draft: None,
+            },
+            kind: &post.kind,
+            operation: &outside::request(),
+            words: &|given, _| Ok((given.clone(), words())),
+        };
+        let plan = store.prepare_action("home", wanted, 2).await?.unwrap();
+        let pause = "INSERT INTO pauses(space,project,at,by) VALUES ('home',?,1,'drew')";
+        if says.is_empty() {
+            let pause = sqlx::query(pause).bind(&post.desk.project);
+            pause.execute(&post.desk.raw).await?;
+        } else {
+            post.desk.drop(task).await?;
+        }
+        says.push(store.send_prepared("home", &plan, 2).await?.unwrap_err());
+        let goes_on = sqlx::query("DELETE FROM pauses");
+        goes_on.execute(&post.desk.raw).await?;
+        if says.len() == 2 {
+            post.desk.take_up(task).await?;
+        }
+    }
+    assert_eq!(says[0], "The project is paused.");
+    assert_eq!(says[1..], ["The task or its initiative ended."; 2]);
+    let there = (store.artifact("home", &post.ids.artifact).await?).unwrap();
+    assert_eq!(there.actions.len(), 3);
     Ok(())
 }
 
