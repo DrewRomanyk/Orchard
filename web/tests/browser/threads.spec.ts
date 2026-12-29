@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { audit, expect, newThings, sidebar, tapRow, test, type Orchard, asksFor, chosen, takes, SEND } from "./orchard.ts";
+import { audit, expect, newThings, sidebar, tapRow, test, type Orchard, asksFor, chosen, takes, SEND, tray } from "./orchard.ts";
 
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
 /** Threads whose agent is at work are folded, and counted there. */
@@ -153,7 +153,7 @@ test("an answer that comes while the owner writes, or the end of the run, stops 
   await expect(page.getByRole("group", { name: /What changed/ })).toHaveCount(0);
   await expect(field(page)).toHaveValue("The folder.");
   await send(page).click();
-  await expect(page.getByRole("log").getByText("The folder.")).toBeVisible();
+  await expect(tray(page).getByText("The folder.")).toBeVisible();
   expect(sentTo(orchard, "/h2/messages")).toEqual([expect.objectContaining({ text: "The folder.", generation: 2, working: false, newest: 6 })]);
 });
 
@@ -259,7 +259,7 @@ test("another agent that starts in the thread while the owner writes is named be
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await page.getByRole("button", { name: "I read what changed" }).click();
   await send(page).click();
-  await expect(page.getByRole("log").getByText("The folder.")).toBeVisible();
+  await expect(tray(page).getByText("The folder.")).toBeVisible();
   expect(sentTo(orchard, "/h2/messages")).toEqual([expect.objectContaining({ accountId: "acc-codex", generation: 2, working: true })]);
 });
 
@@ -376,7 +376,7 @@ test("a message whose answer was lost leaves no choice behind once it arrived", 
   await choose(page, "Claude Code", "Codex");
   orchard.mock.loseAnswers = true;
   await send(page).click();
-  await expect(page.getByRole("log").getByText("The folder.")).toBeVisible();
+  await expect(tray(page).getByText("The folder.")).toBeVisible();
   orchard.mock.loseAnswers = false;
   await expect(field(page)).toHaveValue("");
   orchard.mock.agentReplies("h2", "Then the folder.");

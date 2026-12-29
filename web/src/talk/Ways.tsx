@@ -27,6 +27,8 @@ const LOOKS = { queue: "go", steer: "go", interrupt: "stop" } as const;
 export interface Ways {
   /** What the left half does. Without an agent at work there is no choice, because the words start one. */
   usual: Way | undefined;
+  /** What the owner chose for it, also where that is off. */
+  chosen: Way;
   /** What the longer key does. */
   other: Way;
   /** Why this way is off now. */
@@ -76,7 +78,7 @@ export function useWays(tap: RefObject<HTMLButtonElement | null>, account: Accou
     once.current = undefined;
   };
   return {
-    usual: run === undefined ? undefined : usual, other: otherWay(sends), off, take, send, sendOther: () => send(otherWay(sends)), run, empty,
+    usual: run === undefined ? undefined : usual, chosen: sends, other: otherWay(sends), off, take, send, sendOther: () => send(otherWay(sends)), run, empty,
     clicks: {
       onClickCapture: (event) => { if (event.detail > 0 && isHeld(event) && event.target instanceof Node && tap.current?.contains(event.target)) once.current = otherWay(sends); },
       onClick: () => { once.current = undefined; },
@@ -96,7 +98,7 @@ export const againOf = ({ interrupt, working }: { interrupt?: boolean; working: 
 
 /** The right half. It goes with its run, so nobody chooses for one what they read about another. */
 function Others({ ways }: { ways: Ways }) {
-  const { usual, other, off, send, looks, empty } = ways;
+  const { usual, chosen, other, off, send, looks, empty } = ways;
   return (
     <DropdownMenu onOpenChange={(open) => { if (open) looks(); }}>
       <DropdownMenuTrigger aria-label="Other ways to send" title="Other ways to send"
@@ -110,7 +112,7 @@ function Others({ ways }: { ways: Ways }) {
             <DropdownMenuItem key={way} disabled={empty || why !== undefined} onClick={() => send(way)} variant={way === "interrupt" ? "destructive" : "default"} className="items-start py-1.5 data-disabled:opacity-100">
               <span className="mt-0.5">{SIGNS[way]}</span>
               <span className="grid min-w-0 flex-1 gap-0.5">
-                <span className="flex items-center gap-1.5 font-semibold">{NAMES[way]}{way === usual && <span className="flex items-center gap-0.5 text-xs font-normal text-muted-foreground"><Check className="size-3!" />Usual</span>}{keys && <DropdownMenuShortcut className="touch:hidden">{keys}</DropdownMenuShortcut>}</span>
+                <span className="flex items-center gap-1.5 font-semibold">{NAMES[way]}{(way === chosen || way === usual) && <span className="flex items-center gap-0.5 text-xs font-normal text-muted-foreground">{way === usual && <Check className="size-3!" />}{way === chosen ? "Usual" : `Instead of ${NAMES[chosen]}`}</span>}{keys && <DropdownMenuShortcut className="touch:hidden">{keys}</DropdownMenuShortcut>}</span>
                 <span className="text-sm text-muted-foreground">{DOES[way]}</span>
                 {why !== undefined && <span className="text-sm text-foreground"><b>Not possible now.</b> <Inert text={why} /></span>}
               </span>

@@ -1,5 +1,5 @@
 import { noProgram, STOPPED } from "../../mock/server.ts";
-import { audit, dock, expect, startLater, test, toSettings, type Orchard, takes, beside, projectChoice, SEND } from "./orchard.ts";
+import { audit, dock, expect, startLater, test, toSettings, type Orchard, takes, beside, projectChoice, SEND, tray } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 
 const FIELD = "Write to the Lead";
@@ -677,7 +677,7 @@ test("write to the Lead at work and at rest, always with the same button", async
   const talk = page.getByRole("log", { name: "What you and the Lead wrote" });
   const field = page.getByRole("textbox", { name: FIELD });
   const [send, stop] = [SEND, /^Stop$/].map((name) => page.getByRole("button", { name }));
-  const mine = talk.getByRole("group", { name: "You" });
+  const mine = page.getByRole("group", { name: "You" });
   await expect(talk).toContainText("The question about kept edits.");
   await expect(talk.getByText("The Lead").first()).toBeVisible();
   await expect(stop!).toBeVisible();
@@ -774,7 +774,7 @@ test("a message to the Lead whose answer was lost arrives once, whatever happens
   await field.fill("Do it once");
   mock.loseAnswers = true;
   await send.click();
-  await expect(page.getByRole("log")).toContainText("Do it once");
+  await expect(tray(page)).toContainText("Do it once");
   mock.loseAnswers = false;
   await expect(field).toHaveValue("");
   await expect(field).toBeEnabled();
@@ -815,7 +815,7 @@ test("a message to the Lead whose answer was lost arrives once, whatever happens
   await expect.poll(() => said(orchard).length).toBe(4);
   await page.getByLabel("One-time code").fill(mock.code);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("log")).toContainText("And that");
+  await expect(tray(page)).toContainText("And that");
   await expect(field).toHaveValue("");
   await expect(field).toBeEnabled();
   expect(said(orchard)).toHaveLength(4);

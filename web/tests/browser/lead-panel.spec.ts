@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { asksFor, audit, chosen, expect, picker, sidebar, takeRow, takes, tapRow, test, type Orchard, SEND } from "./orchard.ts";
+import { asksFor, audit, chosen, expect, picker, sidebar, takeRow, takes, tapRow, test, type Orchard, SEND, tray } from "./orchard.ts";
 
 // The Lead answers in the panel that every page shares: what a message is about, and how one starts fresh with a new one.
 
@@ -52,9 +52,9 @@ test("the Lead opens from a task with what it is about, and gets the very same w
   await field(page).fill("Is this still needed?");
   expect(orchard.sent()).toEqual([]);
   await send(page).click();
-  const about = talk(page).getByRole("group", { name: "You" }).last().getByRole("link", { name: /^Task .*: Refuse late saves from a stopped worker$/ });
+  const about = tray(page).getByRole("group", { name: "You" }).getByRole("link", { name: /^Task .*: Refuse late saves from a stopped worker$/ });
   await expect(about).toBeVisible();
-  await expect(talk(page).getByRole("group", { name: "You" }).last()).toContainText(/About\s+[A-Z]+-\d+/);
+  await expect(tray(page).getByRole("group", { name: "You" })).toContainText(/About\s+[A-Z]+-\d+/);
   expect(last(orchard)).toMatchObject({ path: TALK, body: { text: "Is this still needed?", about: { kind: "task", taskId: "t-late", says: LATE } } });
   // The next message is about nothing, unless one opens it from there once more.
   await expect(chip(page)).toHaveCount(0);
@@ -152,7 +152,7 @@ test("a message on its way takes nothing from what was opened since", async ({ p
   await send(page).click();
   await expect.poll(() => orchard.sent().length).toBe(1);
   await page.goto(`${orchard.url}#/tasks/t-late?panel=lead.prj-orchard.task.t-late`);
-  await expect(talk(page)).toContainText("How are you?");
+  await expect(tray(page)).toContainText("How are you?");
   await expect(field(page)).toHaveValue("");
   await expect(field(page)).toBeEnabled();
   await expect(chip(page)).toHaveText(`About ${LATE}`);
@@ -248,7 +248,7 @@ test("starting fresh asks first and says what the new Lead forgets, then a line 
   await expect(fresh(page)).toHaveAttribute("aria-disabled", "true");
   await expect(fresh(page)).toHaveAccessibleDescription("Nothing was said since the last time.");
   await send(page).click();
-  await expect(talk(page).getByRole("group", { name: "You" }).last()).toContainText("Begin with the logs.");
+  await expect(tray(page)).toContainText("Begin with the logs.");
   expect(last(orchard).body).toMatchObject({ working: false, newest: 2, mark: 1 });
   await page.reload();
   await expect(line(page)).toHaveCount(1);
@@ -600,7 +600,7 @@ test("only one field to the Lead is on a project's page, and both hold the same 
   await below.press("End");
   await page.locator("#main").getByRole("button", { name: SEND }).click();
   await expect(page).toHaveURL(/panel=lead\.prj-orchard$/);
-  await expect(talk(page)).toContainText("Only by day, please");
+  await expect(tray(page)).toContainText("Only by day, please");
   await expect(below.filter({ visible: true })).toHaveCount(0);
 });
 

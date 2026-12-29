@@ -2,6 +2,7 @@ import { useId } from "react";
 import type { Account, InterruptWith, InterruptWithNote, Run } from "../api/types.ts";
 import { Bolt } from "../components/icons.tsx";
 import { type Approved, designChanged } from "../screens/facts.ts";
+import { WithChips } from "../screens/Chip.tsx";
 import { Act } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
@@ -19,7 +20,7 @@ export function Tray({ to, all, waiting, account }: { to: Pick<Partner, "atWork"
   const { rewords, atWork, run } = to;
   const isLate = useIsLate(rewords, all);
   return (waiting.length > 0 || isLate) && (
-    <section id={id} tabIndex={-1} aria-label="Not read yet" className="grid max-h-[32dvh] grid-cols-[minmax(0,1fr)] divide-y divide-border overflow-y-auto rounded-lg border border-input bg-muted px-3 outline-none">
+    <WithChips><section id={id} tabIndex={-1} aria-label="Not read yet" className="grid max-h-[32dvh] grid-cols-[minmax(0,1fr)] divide-y divide-border overflow-y-auto rounded-lg border border-input bg-muted px-3 outline-none">
       {waiting.map((one) => (
         <div key={idOf(one)} role="group" aria-label="You" className="grid grid-cols-[minmax(0,1fr)] gap-1.5 py-2.5">
           <OwnWords message={one} />
@@ -34,7 +35,7 @@ export function Tray({ to, all, waiting, account }: { to: Pick<Partner, "atWork"
         </div>
       ))}
       <LateWording to={rewords} all={all} />
-    </section>
+    </section></WithChips>
   );
 }
 

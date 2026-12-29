@@ -60,6 +60,9 @@ export async function sendAs(part: Page | Locator, way: "Queue" | "Steer" | "Int
 export const usually = (page: Page, sends: "interrupt" | "queue" | "steer"): Promise<unknown> =>
   page.addInitScript((sends) => localStorage.setItem("orchard.settings", JSON.stringify({ sends })), sends);
 
+/** What the owner wrote and no agent has read, above the field. */
+export const tray = (page: Page) => page.getByRole("region", { name: "Not read yet" });
+
 export const NOTHING_SENT = "The page had just moved this button, so nothing was sent.";
 
 /**

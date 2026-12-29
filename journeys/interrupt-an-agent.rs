@@ -1088,6 +1088,24 @@ async fn waiting_words_interrupt_only_what_was_on_screen() -> Result<()> {
         let tried = (scene.desk.store).interrupt_with_waiting(tap(), with, now());
         assert_eq!(tried.await?, Refusal::Outdated.into(), "{kind:?}");
         assert_eq!(scene.desk.store.interrupts("home").await?, []);
+
+        // A note that says why the owner decided something stays with that decision. A Lead or an agent of a
+        // thread whose time is up ends without going on.
+        let scene = Scene::begin(kind).await?;
+        let message = scene.queues().await?;
+        let past = match kind {
+            Kind::Task => {
+                "UPDATE events SET key='r-1' WHERE seq=(SELECT seq FROM deliveries WHERE id=?)"
+            }
+            _ => "UPDATE runs SET started_at='2026-01-01T00:00:00Z' WHERE ?>0",
+        };
+        let past = sqlx::query(past).bind(message).execute(&scene.desk.raw);
+        past.await?;
+        let with = scene.waiting(message);
+        let tried = (scene.desk.store).interrupt_with_waiting(tap(), with, now());
+        assert_eq!(tried.await?, Refusal::Outdated.into(), "{kind:?}");
+        assert_eq!(scene.run().await?.interrupt, None, "{kind:?}");
+        assert_eq!(scene.desk.store.interrupts("home").await?, []);
     }
     Ok(())
 }
