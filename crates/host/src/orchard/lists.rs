@@ -467,7 +467,7 @@ fn misfit(why: &Misfit, names: &Names) -> String {
         ),
         Unfit::EmptyTitle => format!("The task {} of this list has no title.", why.line),
         Unfit::DesignWaits(on) => format!(
-            "The brief of “{its}” cannot be approved with this list, because designing still \
+            "The brief of “{its}” cannot be approved with this list, because writing it still \
              waits for “{}”. It has to stay a draft.",
             names.title(on)
         ),

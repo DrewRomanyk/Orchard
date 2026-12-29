@@ -86,7 +86,7 @@ const ROUTES = [
 ];
 
 /** What can stand at the right beside a page: `panel=lead.prj-1` in its address draws the Lead of that project. These addresses are promises too. `same` leaves out what does not make it another panel. */
-const PANELS: Record<string, { name: string; fills?: true; same?: (of: string) => string; draw: (of: string) => ReactNode }> = {
+const PANELS: Record<string, { name?: string; fills?: true; same?: (of: string) => string; draw: (of: string) => ReactNode }> = {
   lead: {
     name: "The Lead", fills: true, same: (of) => leadPanel(readLeadPanel(of).project),
     draw: (of) => { const { project, about } = readLeadPanel(of); return <LeadPanel key={project} id={project} about={about} />; },
@@ -102,7 +102,8 @@ const PANELS: Record<string, { name: string; fills?: true; same?: (of: string) =
   checks: { name: "Checks", fills: true, draw: (of) => <MadePanel key={of} what="checks" of={of} /> },
   artifact: { name: "Artifact", fills: true, draw: (of) => <ArtifactPanel key={of} of={of} /> },
   brief: { name: "Brief", fills: true, draw: (of) => <DesignPanel key={of} at="brief" of={of} /> },
-  design: { name: "Design", fills: true, draw: (of) => <DesignPanel key={of} at="design" of={of} /> },
+  // It can be the brief of a task where no agent designs, which only its tab knows.
+  design: { fills: true, draw: (of) => <DesignPanel key={of} at="design" of={of} /> },
   thread: { name: "Thread", fills: true, draw: (thread) => <ThreadPanel key={thread} id={thread} /> },
 };
 
@@ -116,7 +117,7 @@ function panelIn(place: Place): Omit<Panel, "tabs"> | undefined {
   if (at === null || hash.length > LONGEST || !isPanel(at)) return undefined;
   const { kind, of } = partsOf(at);
   const { name, fills, same, draw } = PANELS[kind]!;
-  return { at: same?.(of) ?? at, link: at, name, body: draw(of), ...(fills && { full: isFull(place) }) };
+  return { at: same?.(of) ?? at, link: at, ...(name !== undefined && { name }), body: draw(of), ...(fills && { full: isFull(place) }) };
 }
 
 const NOWHERE = "There is nothing at this address";

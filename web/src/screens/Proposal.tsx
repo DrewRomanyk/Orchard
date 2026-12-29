@@ -280,7 +280,7 @@ function Task({ line, list, project, initiative, shows, fold, left, toggle, off,
           </div>
         )}
         <details open={shows} onToggle={(e) => { if (e.target === e.currentTarget && e.currentTarget.open !== shows) fold(e.currentTarget.open); }}>
-          <Summary id={briefOf(list, line)}>Whole brief</Summary>
+          <Summary id={briefOf(list, line)}>All about it</Summary>
           {shows && (
             <div className="grid grid-cols-[minmax(0,1fr)] gap-3 pt-1">
               {children}

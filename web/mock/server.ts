@@ -2368,7 +2368,7 @@ export class Mock {
       phase.yes = design.publication.number;
       if (phase.status === "working" && phase.run) Object.assign(phase.run, { endedAt: iso(), ending: "stopped", detail: "Stopped because a new brief was approved." });
       if (["working", "asks", "result", "stopped", "continue"].includes(phase.status)) {
-        this.#deliver(task, phase.id, "design", `Design r${body.revision} is approved.`);
+        this.#deliver(task, phase.id, "design", `Brief r${body.revision} is approved.`);
         phase.status = "continue";
       }
     }

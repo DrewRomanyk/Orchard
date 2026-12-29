@@ -9,7 +9,7 @@ const card = (page: Page, name: string) => picture(page).getByRole("listitem").f
 const decide = (page: Page) => page.getByRole("region", { name: "Your decision" });
 const accept = (page: Page) => decide(page).getByRole("button", { name: "Accept and start when ready" });
 const changed = (page: Page) => page.getByRole("group", { name: "What changed" });
-const brief = (page: Page, name: string) => line(page, name).locator("summary").filter({ hasText: "Whole brief" });
+const brief = (page: Page, name: string) => line(page, name).locator("summary").filter({ hasText: "All about it" });
 const leave = (page: Page, name: string) => line(page, name).getByRole("button", { name: "Leave it out" }).click();
 const takeBack = (page: Page, name: string) => line(page, name).getByRole("button", { name: "Take it back" });
 const phone = () => test.info().project.name === "phone";

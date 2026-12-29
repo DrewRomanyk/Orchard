@@ -25,7 +25,7 @@ export function Became({ fate, written, run, atWork, over = false }: { fate: Fat
   }
 }
 
-/** Beside a note from before the current design. Agents read the same. */
+/** Beside a note from before the current design. To agents the Host says the same, and calls it the design. */
 export const OUTDATED = "Said before the current approval, or before earlier work was reopened. Where it differs, what you approved counts.";
 
 /** Where a change of the owner's words goes, and what the Host answers with. */
