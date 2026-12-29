@@ -107,7 +107,9 @@ test("without an agent that finishes, the owner writes the design and it is buil
   await button(page, "Save as a new version").click();
   await expect(page.getByRole("region", { name: "Approve v1" })).toBeVisible(PLAYED);
   await expect(page.getByText("Waits for you too"), "nobody waits for the agent that stopped").toHaveCount(0);
+  await page.goto(`${orchard.url}#/needs-you`);
   await needsYou(page, 1);
+  await page.goto(task);
   await expect(step(page, "Align")).toHaveText(/Left out|left out|done/);
   await button(page, "Approve the design and start Build").click();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
@@ -157,7 +159,7 @@ test("a design is approved although a newer brief waits, and the page says which
   await page.getByRole("textbox", { name: "Brief" }).fill("## Outcome\n\nFrom nine on nothing rings.\n");
   await button(page, "Save as a new revision").click();
   await expect(page.getByRole("region", { name: "Accept brief r3" })).toBeVisible();
-  await part(page, "Design").locator("summary").first().click();
+  // What the owner was reading stays open.
   await part(page, "Design").getByRole("button", { name: "Decide about v1" }).click();
   await expect(page.getByRole("region", { name: "Approve v1" })).toContainText("This builds v1, which was made from r1. Brief r3 is not part of it");
   await button(page, "Approve the design and start Build").click();
@@ -173,6 +175,8 @@ async function withNewerBrief(page: Page, context: BrowserContext, orchard: Orch
   await expect(page.getByRole("region", { name: "Approve v1" })).toBeVisible(PLAYED);
   const other = await context.newPage();
   await other.goto(page.url());
+  // Whoever came for the design keeps it. Without that name the page asks about the newer brief.
+  await page.goto(`${page.url().split("?")[0]}?show=design`);
   await part(other, "Brief").locator("summary").first().click();
   await part(other, "Brief").getByRole("button", { name: "Edit the brief" }).click();
   await other.getByRole("textbox", { name: "Brief" }).fill("## Outcome\n\nFrom nine on nothing rings.\n");

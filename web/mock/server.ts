@@ -2538,7 +2538,7 @@ export class Mock {
     for (const r of open) Object.assign(r, { state: "closed", closedBecause: `You approved r${body.revision}. If it still matters, the next worker asks again.` });
     for (const phase of task.phaseDetails) {
       phase.yes = design.publication.number;
-      if (phase.status === "working" && phase.run) Object.assign(phase.run, { endedAt: iso(), ending: "stopped", detail: "Stopped because a new brief was approved." });
+      if (phase.status === "working" && phase.run) Object.assign(phase.run, { endedAt: iso(), ending: "stopped", detail: "Stopped because you approved another version." });
       if (["working", "asks", "result", "stopped", "continue"].includes(phase.status)) {
         this.#deliver(task, phase.id, "design", `Brief r${body.revision} is approved.`);
         phase.status = "continue";

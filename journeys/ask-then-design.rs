@@ -63,25 +63,12 @@ fn begin_with(designs: &str, checks: &Value) -> (Place, Orchard, String) {
 
 /// “Accept the brief and start Design”, or with nothing that starts.
 fn accept(orchard: &Orchard, task: &Value, starts: bool) -> (String, Value) {
-    let seen = approval(task);
-    let designing = &task["designing"];
-    let mut body = json!({
-        "requestId": new_id(), "revision": designing["brief"]["number"], "newest": seen["newest"],
-        "accepted": designing["accepted"]["number"].as_i64().unwrap_or(0), "plan": seen["plan"],
-        "closes": seen["closes"], "stops": seen["stops"], "undoes": designing["undoes"],
-    });
+    let (path, mut body) = accepting(task);
+    body["requestId"] = new_id().into();
     if starts {
         body["startsItself"] = starts_itself(orchard, task, DESIGNS);
     }
-    let path = format!("/api/tasks/{}/accept-brief", text(&task["id"]));
     (path, body)
-}
-
-fn starts_itself(orchard: &Orchard, task: &Value, name: &str) -> Value {
-    json!({
-        "accountId": STAND_IN, "signedIn": orchard.signed_in(STAND_IN), "before": before(task),
-        "phases": seen_phases(task, &[name]), "startsFrom": orchard.starts_from(task),
-    })
 }
 
 fn ran(task: &Value, name: &str) -> i64 {

@@ -2104,6 +2104,39 @@ fn tap_a_first_lead(left: &mut Vec<taps::Tap>) {
     orchard.stop();
 }
 
+/// The owner accepts a brief, an agent designs, and the owner writes a design of their own after it.
+fn tap_a_design(left: &mut Vec<taps::Tap>) {
+    const WORKFLOW: &str = "engineering/build-a-change";
+    const DESIGNS: &str = "Draft the design";
+    let place = Place::new();
+    place.script(
+        "draft-the-design",
+        "call write_design {\"after\": 1, \"text\": \"One switch.\"}\n\
+        call finish_phase {\"summary\": \"One switch\", \"gaps\": []}\nfinish\n",
+    );
+    let orchard = Orchard::start(&place);
+    let mut taps = Taps {
+        orchard: &orchard,
+        left: std::mem::take(left),
+        sent: vec![],
+    };
+    let project = orchard.add_project(&place);
+    let task = orchard.add_task_of(&project, "Quiet hours", WORKFLOW, DESIGN);
+    let task = orchard.task(&task);
+    let id = text(&task["id"]);
+    let (path, mut brief) = accepting(&task);
+    brief["startsItself"] = starts_itself(&orchard, &task, DESIGNS);
+    taps.tap("POST /api/tasks/:id/accept-brief", &path, &brief);
+    let done = orchard.until_status(id, DESIGNS, "done");
+    assert_eq!(done["designing"]["accepted"]["number"], 1);
+    let path = format!("/api/tasks/{id}/design");
+    let own = json!({ "text": "Two switches.", "after": 2, "isDesign": true, "accepted": 1 });
+    let task = taps.tap("POST /api/tasks/:id/design", &path, &own);
+    assert_eq!(task["designing"]["design"]["number"], 3);
+    *left = taps.left;
+    orchard.stop();
+}
+
 /// Only a kind can open something without a tap, so this has a project whose kind does that.
 fn tap_who_may_open(left: &mut Vec<taps::Tap>) {
     let desk = opening::Desk::new();
@@ -3130,6 +3163,8 @@ finish
     let id = text(&task["id"]).to_owned();
     let path = format!("/api/tasks/{id}/design");
     let edit = json!({ "text": "## Scope\n\nBells.\n", "after": 1 });
+    // What a design is compared with is only there where an agent designs.
+    tap_a_design(&mut taps.left);
     let task = taps.tap("POST /api/tasks/:id/design", &path, &edit);
     let path = format!("/api/tasks/{id}/approve");
     let mut approve = approval(&task);
