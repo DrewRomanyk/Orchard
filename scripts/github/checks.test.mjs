@@ -605,7 +605,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
 
   const BRANCH = "a\"b'$(touch owned);`touch owned` & c | $HOME";
   /** Runs both steps in a copy with the scripts, where `check` stands for check.mjs. */
-  const job = (check, { branch = BRANCH, cutAfter } = {}) => inside(async ({ root, write, read, env }) => {
+  const job = (check, { branch = BRANCH, cutAfter, event = ofPull(branch) } = {}) => inside(async ({ root, write, read, env }) => {
     const repo = join(root, "repo"), git = (...args) => execFileSync("git", ["-c", "user.name=A", "-c", "user.email=a@example.com", ...args], { cwd: repo, encoding: "utf8", env }).trim();
     mkdirSync(join(root, "home/.cache/orchard"), { recursive: true });
     scriptsTo(repo);
@@ -613,7 +613,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     git("add", ".");
     git("commit", "--quiet", "-m", "Begin");
     git("update-ref", `refs/remotes/${ORIGINS}`, "HEAD");
-    write("event.json", JSON.stringify(ofPull(branch)));
+    write("event.json", JSON.stringify(event));
     write("bin/gh", `#!/bin/sh\n{ printf '%s\\n' "$@"; echo "== the end"; } >> "${root}/said"\n`);
     write("bin/mise", `#!/bin/bash\ncase "$*" in *check.mjs*) shift 4; printf '%s\\n' "$*" "$GH_TOKEN$GITHUB_SHA$CI$RUNNER_TEMP" "$TMPDIR" > "${root}/asked"; . "${root}/check" ;; esac\n`);
     write("check", check);
@@ -633,11 +633,11 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     const first = await step("run", cutAfter), second = await step("say");
     assert.equal(existsSync(join(repo, "owned")), false);
     const [flags, secrets, temporary] = read("asked").split("\n");
-    assert.deepEqual([flags, secrets], [`--verbose --quick ${ORIGINS} --browser --write ${temporary}/result.json`, ""]);
+    assert.deepEqual([flags, secrets], [`--verbose ${event.pull_request ? `--quick ${ORIGINS} ` : ""}--browser --write ${temporary}/result.json`, ""]);
     assert(temporary.includes("orchard-from-github-") && !existsSync(temporary), "What the check put into its own folder is gone");
     // It says the result once and which tests failed, and otherwise only reads the issues.
     const all = read("said").split("== the end\n").slice(0, -1), isList = one => one.startsWith("api\nrepos/a/b/check-runs\n"), [status, ...others] = all.filter(one => !isList(one));
-    assert.deepEqual(others.map(one => one.split("\n").slice(0, 2)), [["api", "repos/{owner}/{repo}/issues?labels=chance&state=all&per_page=100"]]);
+    if (event.pull_request) assert.deepEqual(others.map(one => one.split("\n").slice(0, 2)), [["api", "repos/{owner}/{repo}/issues?labels=chance&state=all&per_page=100"]]);
     return { first, second, status, lists: all.filter(isList), summary: read("summary"), left: read("home/left") };
   });
 
@@ -660,6 +660,11 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     assert.match(named.lists.join(), /name=Failed tests\n[^]*<!-- failed \{"page":"[^"]+","tests":\[\{"file":"a\.rs","name":"breaks","step":"Rust","first":"x"\}\],"unnamed":\["Web"\],"brought":\["b"\],"left":\[\{"name":"c","kind":"time"\}\]\} -->/);
     // The runner takes no order from a test.
     assert.match(second.said, /^::stop-commands::(\S+)\n[\s\S]*\n::error::x\n[\s\S]*\n::\1::\n$/);
+  });
+  test("only a pull request leaves a list of what failed, and all of main none", async () => {
+    const { status, lists } = await job(`cat <<'END'\n${report([BAD], { runs: "the whole" })}\nEND\nexit 1`, { event: PRIVATE });
+    assert.match(status, /state=failure\n-f\ndescription=Failed: Rust: the tests\n/);
+    assert.deepEqual(lists, []);
   });
   test("a check that a newer one of its branch replaced has no result, also if it says that it passed", async () => {
     const { second, status, lists } = await job(`cat <<'END'\n${quick([GOOD])}\nEND\necho '{"own":"another","commit":"${"2".repeat(40)}"}' > "$(ls $HOME/.cache/orchard/lane/branch-*.json)"; sleep 30`);
