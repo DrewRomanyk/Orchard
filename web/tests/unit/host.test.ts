@@ -1451,7 +1451,7 @@ test("a page that never heard the answer counts as signed out by the owner once 
   assert.deepEqual(await lost, { kind: "unknown" });
   await settle();
   await settle();
-  isGone([]);
+  isGone(["forgot"]);
 });
 
 test("what a page asked before it lost the answer to signing out does not say that the session is still there", async () => {
@@ -1472,7 +1472,7 @@ test("what a page asked before it lost the answer to signing out does not say th
   assert.deepEqual(await lost, { kind: "unknown" });
   await settle();
   await settle();
-  isGone([]);
+  isGone(["forgot"]);
 });
 
 test("a lost answer to signing out says nothing about the next session", async () => {
@@ -1518,7 +1518,7 @@ test("a lost answer to signing out of a newer session is confirmed by the end of
   assert.deepEqual(await lost, { kind: "unknown" });
   await settle();
   await settle();
-  isGone([]);
+  isGone(["forgot"]);
 });
 
 test("a lost answer to signing out confirms nothing once the owner signed in again in another tab", async () => {
@@ -1548,23 +1548,27 @@ test("a lost answer to signing out confirms nothing once the owner signed in aga
   }
 });
 
-for (const fits of [true, false]) test(`words that another tab took out of the browser when it signed out come back in the one that still has them${fits ? "" : ", or that one waits with loading again"}`, async () => {
+for (const [how, news] of [["signed out and learned of it late", "forgot"], ["sent or cleared them", undefined]] as const) test(`words for something new that another tab took out of the browser, because the owner ${how}, ${news ? "stay in the tab that still has them" : "do not come back into the browser"}`, async () => {
   let renewed = 0;
-  const [kept, answers] = [words(), words()];
-  const { wire, host } = await open({ words: kept, answers, renew: () => void renewed++ });
+  const kept = words(), tabs = tab();
+  const { wire, host } = await open({ tabs, words: kept, answers: words(), renew: () => void renewed++ });
   host.setDraft("new task", "Ring only by day");
   host.setDraft("answer 1", "By night too");
-  for (const one of [kept, answers]) one.clear({ demo: false });
-  if (!fits) kept.write = () => false;
+  kept.clear({ demo: false });
+  if (news) tabs.onmessage!({ data: news } as MessageEvent);
   wire.signedOut = true;
   wire.streams[0]!.drop();
   await settle();
   await settle();
-  assert.deepEqual([host.status().phase, host.stillHas()], [{ kind: "signed_out", ended: "itself" }, true]);
+  assert.deepEqual([host.status().phase, host.draft("new task")], [{ kind: "signed_out", ended: "itself" }, "Ring only by day"]);
   wire.signedOut = false;
   wire.key = "another";
   await host.signIn("code");
-  assert.deepEqual([renewed, kept.all.get("new task"), answers.all.get("answer 1"), host.draft("new task")], fits ? [1, "Ring only by day", "By night too", "Ring only by day"] : [0, undefined, "By night too", "Ring only by day"]);
+  assert.deepEqual([renewed, kept.all.size], [news ? 0 : 1, 0]);
+  if (!news) return;
+  assert.equal(host.draft("new task"), "Ring only by day", "the page waits with loading again");
+  host.setDraft("new task", undefined);
+  assert.equal(host.hasDrafts(), false, "a begun answer stands in its own tab and is still kept there");
 });
 
 test("a lost answer to signing out counts no more once the owner writes on", async () => {

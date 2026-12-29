@@ -75,7 +75,7 @@ interface Options {
   patience?: number;
   /** The same for a change that makes the Host copy a repository first. It gives that ten minutes itself. */
   copying?: number;
-  /** Reaches the other tabs. It carries only that a session began or ended. */
+  /** Reaches the other tabs. It carries only that a session began or ended, or that the browser forgot the words for something new. */
   tabs?: Pick<BroadcastChannel, "postMessage" | "onmessage">;
   /** Loads the page again, from the Host that runs now. */
   renew?: () => void;
@@ -208,6 +208,8 @@ export class Host {
           this.#forgetDrafts();
           if (kind === "signed_in") this.#end("elsewhere");
         }
+        // What this page still holds of them stands nowhere else any more, so it waits with loading again.
+        if (data === "forgot") for (const name of this.#lasting) if (isWish(name)) this.#lasting.delete(name);
         if (data === "began" && kind === "signed_in") this.#lost(); // Coming back finds out whose session this is.
         if (data === "began") {
           this.#awaits = true;
@@ -864,12 +866,7 @@ export class Host {
     const whose = { owner, demo: session.demo === true };
     if (this.#whose?.owner !== owner || this.#whose.demo !== whose.demo) this.#forgetDrafts();
     this.#whose = whose;
-    const there = new Map([...this.#words.read(whose), ...this.#answers.read(whose)]);
-    // Another tab can have signed out and cleared them, while the owner reads here that they come back.
-    for (const name of this.#lasting) {
-      if (!there.has(name) && !(isWish(name) ? this.#words : this.#answers).write(whose, name, this.#drafts.get(name))) this.#lasting.delete(name);
-    }
-    for (const [name, value] of there) {
+    for (const [name, value] of [...this.#words.read(whose), ...this.#answers.read(whose)]) {
       if (this.#drafts.has(name)) continue;
       this.#drafts.set(name, value);
       this.#lasting.add(name);
@@ -989,8 +986,12 @@ export class Host {
       void this.#leaving.then(() => { if (life === this.#life) this.#end("itself", about); });
       return;
     }
-    // The answer to the tap was lost. Whether the Host still got it nobody knows, so what stands in other tabs stays.
-    if (ended === "itself" && about !== undefined && about === this.#wished && !this.#awaits && [undefined, about].includes(this.#keep.read())) return this.#leave(about);
+    if (ended === "itself" && about !== undefined && about === this.#wished && !this.#awaits && [undefined, about].includes(this.#keep.read())) {
+      this.#leave(about);
+      // The answer to the tap was lost. Whether the Host still got it nobody knows, so what stands in other tabs stays there.
+      this.#tabs?.postMessage("forgot");
+      return;
+    }
     const was = this.#key;
     // Only the tab that signs out does. Any other one can still read the old key after the next one came, and would drop that.
     if (!ended) this.#keep.drop(was);
