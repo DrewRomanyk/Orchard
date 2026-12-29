@@ -101,6 +101,9 @@ export const instructions = (waiting: Message[]) =>
 export const notReady = ({ available, why, limit }: Account) =>
   (available || limit ? undefined : why ? plain(why) : "This account is not available.");
 
+/** Whether a run on it uses the owner's Claude plan, also through a plugin, whose kind is that of the plan that pays. */
+export const onClaudePlan = ({ kind, byUse }: Account) => kind === "claude" && byUse === undefined;
+
 /** Why an account never reads what somebody else wrote. The Host refuses it for the same reason. */
 export const tooOpen = ({ plugin }: Account, whose: Whose | undefined): string | undefined =>
   (whose === "others_copy" && plugin !== undefined ? "An agent through a plugin works outside of Orchard’s sandbox. So it never reads what comes from somebody else’s copy." : undefined);

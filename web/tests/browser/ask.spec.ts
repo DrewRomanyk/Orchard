@@ -45,7 +45,8 @@ test("a new task is one prompt, and after it one sees the Lead at work on it", a
   await expect(projectChoice(page)).toHaveAccessibleName("Project: Engineering pack");
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.type("Say in one line when a council is worth it");
-  // What it costs is known, so it does not stand in the way.
+  // One word says whose plan it uses, and the whole sentence does not stand in the way.
+  await expect(send(page)).toHaveAccessibleDescription(/(^| )Claude plan( |$)/);
   await expect(page.getByText(/^(Paid by|On your)/)).toHaveCount(0);
   await page.getByRole("button", { name: /^Who answers: Claude Code/ }).click();
   await expect(page.getByRole("dialog").getByText(/^Paid by: Your Claude plan/)).toBeVisible();

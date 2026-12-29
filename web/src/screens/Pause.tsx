@@ -11,7 +11,7 @@ import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHandsOver, useRead } from "../ui/use.ts";
 import { accountName, count, waitsThere } from "../ui/words.ts";
-import { isHeld } from "./facts.ts";
+import { isHeld, onClaudePlan } from "./facts.ts";
 import { useAccounts } from "./Limit.tsx";
 
 // In a paused project only the owner's own taps start anything. What each tap here is about comes from the Host.
@@ -149,6 +149,12 @@ function IsPaused({ project, paused, tasks }: { project: Project; paused: Paused
 /** What the owner approved says when. What goes on because of its news needed no approval. */
 type Then = Pausing["goesOn"][number] & { at?: string };
 
+/** An account in a sentence. A tap that lets something start there says that it uses the owner's Claude plan. */
+function On({ accounts, id }: { accounts: Account[] | undefined; id: string }) {
+  const account = accounts?.find((one) => one.id === id);
+  return <><Inert text={accountName(accounts, id)} />{account && onClaudePlan(account) && " (Claude plan)"}</>;
+}
+
 /** This many stand there at once. The rest is one tap away, and the button counts them all. */
 const AT_ONCE = 5;
 
@@ -158,7 +164,7 @@ function Starts({ list }: { list: Then[] }) {
     <ul className="pl-4.5">
       {list.map((next) => (
         <li key={next.phaseId}>
-          <Inert text={next.name} /> of <a className="text-primary" href={href(["tasks", next.taskId])}><Inert text={next.title} /></a>, on <Inert text={accountName(accounts, next.accountId)} />{next.at !== undefined && <>, approved <When at={next.at} /></>}
+          <Inert text={next.name} /> of <a className="text-primary" href={href(["tasks", next.taskId])}><Inert text={next.title} /></a>, on <On accounts={accounts} id={next.accountId} />{next.at !== undefined && <>, approved <When at={next.at} /></>}
           {next.detail !== undefined && <>. <Inert text={next.detail} /></>}
         </li>
       ))}
@@ -232,9 +238,9 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
       <h2 id="task-paused" tabIndex={-1} className="text-lg font-semibold">{held ? <><ProjectName of={project} /> is paused</> : "This task goes on"}</h2>
       {held
         ? <p>Paused by you, <When at={paused.at} />. Nothing of this task starts by itself. You can resume this one while the others stay paused.
-            {goes.map(({ name, accountId, stuck }) => <Fragment key={name}> <Inert text={name} /> then goes on with <Inert text={accountName(accounts, accountId)} />{stuck && ", once it can"}.</Fragment>)}
-            {starts && <> What you approved to start by itself then starts with <Inert text={accountName(accounts, starts.accountId)} /> once it is ready.</>}
-            {heard?.map(({ phaseId, name, accountId, afterLimit, detail }) => <Fragment key={phaseId}> {afterLimit ? <><Inert text={name} /> reached a limit, and</> : <>What <Inert text={name} /> waited for has happened, so</>} it then goes on with <Inert text={accountName(accounts, accountId)} />{detail !== undefined && ", once it can"}.</Fragment>)}
+            {goes.map(({ name, accountId, stuck }) => <Fragment key={name}> <Inert text={name} /> then goes on with <On accounts={accounts} id={accountId} />{stuck && ", once it can"}.</Fragment>)}
+            {starts && <> What you approved to start by itself then starts with <On accounts={accounts} id={starts.accountId} /> once it is ready.</>}
+            {heard?.map(({ phaseId, name, accountId, afterLimit, detail }) => <Fragment key={phaseId}> {afterLimit ? <><Inert text={name} /> reached a limit, and</> : <>What <Inert text={name} /> waited for has happened, so</>} it then goes on with <On accounts={accounts} id={accountId} />{detail !== undefined && ", once it can"}.</Fragment>)}
             {back.map((name) => <Fragment key={name}> <Inert text={name} /> then goes back by itself for another try.</Fragment>)}
             {!goes.length && !starts && !back.length && !waited && heard?.length === 0 && " That tap starts nothing."}</p>
         : <p><ProjectName of={project} /> is paused, but not for this task. You resumed it, or you started something in it.</p>}

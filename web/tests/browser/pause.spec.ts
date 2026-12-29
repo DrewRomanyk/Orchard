@@ -127,6 +127,10 @@ test("going on lists what starts, and a list that changed shows at the same plac
   mock.changed(["t-names"]);
   await expect(card(page)).toContainText("2 agents start as soon as you tap,");
   await expect(changed(card(page))).toContainText("what starts then");
+  mock.world.accounts.find(({ id }) => id === "acc-claude")!.budget = "no_limit";
+  mock.task("t-names").startsItself!.accountId = "acc-claude";
+  mock.changed(["t-names"]);
+  await expect(card(page)).toContainText(/, on Claude Code \(Claude plan\), approved /);
   await audit(page);
   const all = card(page).getByRole("button", { name: "Resume and start 2 agents" });
   await expect(all).toHaveAttribute("aria-disabled", "true");
@@ -253,14 +257,14 @@ test("the tap that lets a task go on names every agent that then goes on", async
   const [phase] = mock.phase("t-aside-build");
   Object.assign(phase, { status: "continue", goesOn: { number: 1001, accountId: "acc-claude", holds: true, says: "It goes on once the project does." } });
   mock.changed(["t-aside"]);
-  await expect(card(page)).toContainText("Build then goes on with Claude Code.");
+  await expect(card(page)).toContainText("Build then goes on with Claude Code (Claude plan).");
   await expect(card(page)).not.toContainText("starts nothing");
   await expect(changed(card(page))).toContainText("what goes on after your answer");
   await expect(go).toHaveAttribute("aria-disabled", "true");
   await audit(page);
   phase.goesOn!.stuck = "Claude Code has reached its limit for now.";
   mock.changed(["t-aside"]);
-  await expect(card(page)).toContainText("Build then goes on with Claude Code, once it can.");
+  await expect(card(page)).toContainText("Build then goes on with Claude Code (Claude plan), once it can.");
   await card(page).getByRole("button", { name: "I read what changed" }).click();
   await go.click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-aside/go-on", body: { pause: 1 } });
@@ -332,6 +336,7 @@ test("the owner still writes to the Lead of a paused project, and the tap says t
   await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Is the review skill too long?");
   mock.pause("prj-pack");
   await expect(page.getByRole("region", { name: "Write to the Lead" }).getByText(/project is paused/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveAccessibleDescription("Claude plan The project is paused.");
   await audit(page);
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { pause: 1, working: false } });
