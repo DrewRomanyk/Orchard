@@ -191,6 +191,7 @@ for (const [who, { at, field }] of Object.entries(PLACES)) {
     if (who === "the agent of a task") {
       // Between two runs the field of a task goes away by itself.
       const [phase, task] = orchard.mock.phase(IDS[who]);
+      Object.assign(phase.run!, { endedAt: new Date().toISOString(), ending: "stopped" });
       phase.status = "stopped";
       orchard.mock.changed([task.id]);
     } else await page.goto(`${orchard.url}#/`);

@@ -85,6 +85,8 @@ test("words for the Lead of one project do not interrupt that of another one bef
   await send(page).click();
   await expect(page.getByText(/^This is another run than the one that was at work when you wrote this, so nothing was stopped\./)).toBeVisible();
   expect(sentTo(orchard, PACK)).toEqual([]);
+  // A tap that comes before anybody could read that sends nothing.
+  await page.waitForTimeout(500);
   await send(page).click();
   await expect(page).toHaveURL(/#\/projects\/prj-pack\?panel=/);
   expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ interrupt: true })]);
