@@ -172,9 +172,10 @@ function Frame({ which, name, artifact, asks, large, close, setMore }: { which: 
           send(input);
           return send(result(of));
         case "size":
+          // Before the height, because that asks for it as it is drawn.
+          setWanted(Math.ceil(asked.height));
           // Drawn at once: left to React, it would come a moment later, and by then the owner can be pressing.
           if (!settled) still(() => flushSync(() => setHeight(Math.round(Math.min(HIGHEST, Math.max(LOWEST, asked.height))))));
-          setWanted(Math.ceil(asked.height));
           said = true;
           return next();
         case "ping": return send(answer(asked.id));

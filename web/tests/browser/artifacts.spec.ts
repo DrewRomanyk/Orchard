@@ -693,6 +693,20 @@ test("the owner can make a panel larger while there is more of it, and nothing e
   await expect.poll(high).toBe(200);
 });
 
+test("a panel that the owner makes larger while it opens gets as high as it says", async ({ page, orchard }) => {
+  orchard.mock.artifacts.files.set("orchard/flag-file", panel(""));
+  await orchard.open(FLAG);
+  const its = page.locator('iframe[title="Panel by orchard/flag-file"]');
+  const frame = (await (await its.elementHandle())!.contentFrame())!;
+  await frame.waitForFunction("typeof say === 'function'");
+  // With a key, because after a tap the height waits for a moment.
+  await page.getByRole("button", { name: "Larger" }).press("Enter");
+  await expect(page.getByRole("button", { name: "Smaller" })).toBeVisible();
+  await frame.evaluate(`say("ui/notifications/size-changed", { height: 200 }); ${READY}`);
+  await expect(its).toHaveAttribute("data-shown");
+  expect(await its.evaluate((el) => el.clientHeight)).toBe(200);
+});
+
 test("a panel that opens out of sight still gets the height that it needs", async ({ page, orchard }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 200 });
   const frame = page.locator('iframe[title="Panel by orchard/flag-file"]');
@@ -975,12 +989,12 @@ for (const height of [130, 640]) {
       const post = MessagePort.prototype.postMessage;
       MessagePort.prototype.postMessage = function (this: MessagePort, ...all: unknown[]) { waits.push(() => Reflect.apply(post, this, all)); };
       Object.assign(window, {
-        heard: new Promise<void>((done) => { addEventListener("message", () => done(), { once: true }); }),
+        heard: new Promise<number>((done) => { addEventListener("message", () => done(document.querySelector("iframe")!.clientHeight), { once: true }); }),
         draws: () => { MessagePort.prototype.postMessage = post; waits.forEach((go) => go()); },
       });
     });
-    await frame.evaluate(`say("ui/notifications/size-changed", { height: ${height} });`);
-    await page.evaluate(() => (window as unknown as { heard: Promise<void> }).heard);
+    await frame.evaluate(`say("ui/notifications/size-changed", { height: ${height} }); ${READY}`);
+    const drawn = await page.evaluate(() => (window as unknown as { heard: Promise<number> }).heard);
     await line.evaluate((el) => el.scrollIntoView({ block: "end" }));
     const at = async () => (await line.boundingBox())!;
     const was = await at();
@@ -991,7 +1005,7 @@ for (const height of [130, 640]) {
     expect((await at()).y, "it stands still under the finger").toBe(was.y);
     await lift();
     await expect(doing(page, "Switch the flag").getByRole("button", { name: "Switch the flag…" })).toBeVisible();
-    expect(await its.evaluate((el) => el.clientHeight)).toBe(height);
+    expect(drawn, "it had its height as soon as the page had heard it").toBe(height);
   });
 }
 
