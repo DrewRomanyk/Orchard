@@ -20,9 +20,11 @@ pub struct Outside {
 
 impl Outside {
     pub fn new() -> Self {
-        let there = Self {
-            place: Place::new(),
-        };
+        Self::at(Place::new())
+    }
+
+    pub fn at(place: Place) -> Self {
+        let there = Self { place };
         let example = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../contracts/artifact/example"

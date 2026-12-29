@@ -1214,7 +1214,8 @@ export class Mock {
       this.posts.push({ path: url.pathname, body });
       if (this.slow) await new Promise((done) => setTimeout(done, this.slow));
       const answer = this.#change(path, body as never, this.#seen.get(body.requestId));
-      this.#seen.set(body.requestId, (answer as { id?: string }).id ?? (answer as Partial<T.Begun>).projectId ?? "done");
+      const { projectId, initiativeId } = answer as Partial<T.Begun>;
+      this.#seen.set(body.requestId, (answer as { id?: string }).id ?? ([projectId, initiativeId].filter(Boolean).join(" ") || "done"));
       if (this.loseAnswers) return void req.socket.destroy();
       return reply(200, answer);
     } catch (error) {

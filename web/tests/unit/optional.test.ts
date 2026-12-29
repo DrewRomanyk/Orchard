@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChosenOptional, OffStep, Optional, Phase } from "../../src/api/types.ts";
-import { chosenOf, everyStep, isOn, standsAt } from "../../src/ui/optional.ts";
+import { chosenOf, everyStep, isLapsed, isOn, standsAt } from "../../src/ui/optional.ts";
 
 const steps = [{ name: "Build", partOf: "Build" }, { name: "Switch it on", partOf: "Rollout" }, { name: "Log check", partOf: "Rollout" }];
 const one = (part: Optional["part"], name: string, more: Partial<Optional> = {}): Optional => ({ part, name, worth: "", may: "", on: false, ...more });
@@ -40,4 +40,13 @@ test("the steps that are off have their place among the others", () => {
   const names = everyStep({ phaseDetails: [phase("b"), phase("d")], offSteps: [off("a", 0), off("c", 1), off("e", 2), off("f", 2)] }).map(({ id }) => id);
   assert.deepEqual(names, ["a", "b", "c", "d", "e", "f"]);
   assert.deepEqual(everyStep({ phaseDetails: [phase("b")] }).map(({ id }) => id), ["b"]);
+});
+
+test("what was switched counts until the next approval, and not for a later one", () => {
+  const at = (number?: number) => ({ ...(number !== undefined && { publication: { number, revision: 1 } }) }) as Parameters<typeof isLapsed>[1];
+  const kept = (number?: number) => ({ switched: { "phase Rollout": true }, revision: 1, approval: number === undefined ? undefined : { number, revision: 1 } });
+  assert.equal(isLapsed(kept(), at()), false);
+  assert.equal(isLapsed(kept(), at(1)), true, "the first approval ends it");
+  assert.equal(isLapsed(kept(1), at(1)), false);
+  assert.equal(isLapsed(kept(1), at(2)), true, "and so does one of the same revision");
 });
