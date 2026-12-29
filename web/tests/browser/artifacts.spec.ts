@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, beside, doing as besideTask, expect, more, part, test } from "./orchard.ts";
+import { audit, beside, doing as besideTask, expect, more, part, presses, test } from "./orchard.ts";
 import type { Artifacts } from "../../mock/artifacts.ts";
 
 const PULL = "tasks/t-pays?panel=artifact.t-pays.art-pull";
@@ -1175,6 +1175,61 @@ test("what a panel suggests never takes the place of a fixed value", async ({ pa
   await ask.getByRole("button", { name: "Merge", exact: true }).click();
   await expect(ask).toBeHidden();
   expect(orchard.sent().find(({ path }) => path.endsWith("/act"))).toMatchObject({ body: { action: "merge", input: [{ name: "base", value: "main" }] } });
+});
+
+test("a section opens also if the page moves its heading away while the owner presses it", async ({ page, orchard }) => {
+  // Browsers hold the page still for what grows out of sight above.
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 1800 });
+  await orchard.open(FLAG);
+  await expect(page.locator('iframe[title="Panel by orchard/flag-file"][data-shown]')).toBeAttached();
+  const heading = page.locator("summary", { hasText: /^All actions and permissions/ });
+  const section = page.locator("details", { has: heading });
+  const artifact = orchard.mock.artifacts.get("art-flag");
+  const { title } = artifact;
+  /** More lines than that would bring the panel under the finger. */
+  const says = async (title: string) => {
+    const { y: was, height } = (await heading.boundingBox())!;
+    artifact.title = title;
+    orchard.mock.changed(["t-pays"], ["prj-orchard"], [], ["art-flag"]);
+    // So far that it is no longer where it was pressed.
+    await expect.poll(async () => Math.abs((await heading.boundingBox())!.y - was)).toBeGreaterThan(height / 2);
+  };
+  const press = async () => {
+    const { x, y, height } = (await heading.boundingBox())!;
+    const at = { x: x + 40, y: y + height / 2 };
+    return { at, lift: await presses(page, at) };
+  };
+  const long = "A flag with a name that takes several lines";
+
+  const { lift } = await press();
+  await says(long);
+  await lift();
+  await expect(section).toHaveAttribute("open");
+  await expect(doing(page, "Switch the flag")).toBeVisible();
+  await heading.click();
+  await expect(section).not.toHaveAttribute("open");
+
+  // Something that takes a tap itself keeps it.
+  const other = await press();
+  await page.evaluate(({ x, y }) => {
+    const over = document.body.appendChild(document.createElement("button"));
+    Object.assign(over.style, { position: "fixed", zIndex: "99", left: `${x - 20}px`, top: `${y - 20}px`, width: "40px", height: "40px" });
+    over.id = "over";
+  }, other.at);
+  await other.lift();
+  await page.waitForTimeout(300);
+  await expect(section).not.toHaveAttribute("open");
+  await page.evaluate(() => document.getElementById("over")!.remove());
+
+  if (test.info().project.name === "phone") return;
+  // Whoever slides away with the mouse changed their mind.
+  await says(title);
+  const { at, lift: letsGo } = await press();
+  await says(long);
+  await page.mouse.move(at.x + 30, at.y);
+  await letsGo();
+  await page.waitForTimeout(300);
+  await expect(section).not.toHaveAttribute("open");
 });
 
 test("a long path breaks where the owner says who may do something, and nothing is cut off", async ({ page, orchard }) => {
