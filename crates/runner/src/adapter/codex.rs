@@ -18,7 +18,7 @@ use super::{
     probe::{self, Next, Talked},
     started_by, steers, text, whole,
 };
-use talk::{Begins, LeavesOut, Names, TalkReader};
+use talk::{Begins, LeavesOut, Names, Rules, TalkReader};
 
 use crate::{
     error::{Result, refused},
@@ -493,6 +493,24 @@ impl Adapter for Codex {
             model: model.is_some(),
             effort: assignment.effort.is_some(),
         };
+        let (rest, env) = self.closed(assignment, &program)?;
+        let own_home = env.iter().find(|(name, _)| name == "CODEX_HOME");
+        let own_home = own_home.map(|(_, home)| PathBuf::from(home));
+        let home = own_home.or_else(Rules::home);
+        let rules = Rules::of(home.clone(), &assignment.folder);
+        if let Err(why) = rules.none() {
+            return Ok(Talks::No(why));
+        }
+        if rules.has_the_owners() {
+            let version = probe::version(&self.program).unwrap_or_default();
+            if !talk::RULES_STAY_INSIDE
+                .iter()
+                .any(|one| version.contains(one))
+            {
+                let why = "Nobody tried yet whether your rules for commands stay inside the sandbox of this version of Codex";
+                return Ok(Talks::No(why.into()));
+            }
+        }
         // An account that is paid by use has a home of its own without any settings.
         let mut leaves_out = LeavesOut::default();
         if self.by_use.is_none() {
@@ -510,7 +528,6 @@ impl Adapter for Codex {
         if self.by_use.is_some() {
             args.push("--strict-config".into());
         }
-        let (rest, env) = self.closed(assignment, &program)?;
         args.extend(rest);
         let own = talk::ALWAYS.iter().map(|one| (*one).to_owned());
         let own = own.chain(talk::named(model));
@@ -519,6 +536,11 @@ impl Adapter for Codex {
             .by_use
             .is_none()
             .then(|| "model_provider=\"openai\"".to_owned());
+        // Else Codex writes into the owner's settings that it trusts this folder, once a thread begins there.
+        // Without trust the agent would not get the project's AGENTS.md. What such a project could
+        // set is in `.codex`, and with that no thread begins, see `Rules`.
+        let folder = quoted(&text(&assignment.folder));
+        let own = own.chain([format!("projects={{{folder}={{trust_level=\"trusted\"}}}}")]);
         for setting in own.chain(plan).chain(leaves_out.settings.iter().cloned()) {
             args.extend(["--config".into(), setting]);
         }
@@ -533,6 +555,7 @@ impl Adapter for Codex {
             is_kept: kept.is_some(),
             names,
             leaves_out,
+            rules,
         });
         let launch = Launch {
             program,

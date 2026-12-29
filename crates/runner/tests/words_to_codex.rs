@@ -18,8 +18,9 @@ use std::{
 use common::own_program::own;
 use model::in_place_of_a_model;
 use orchard_runner::{
-    Adapter, Assignment, Became, ByUse, Codex, Ended, Ending, Event, GuardCommand, McpCommand,
-    Name, Run, RunFolder, Steered, Talks, TokenCommand, Toolbox, Waiting, Words,
+    Adapter, Assignment, Became, ByUse, Codex, Ended, Ending, Event, GuardCommand, Launch,
+    McpCommand, Name, Reader, Run, RunFolder, Steered, Talks, TokenCommand, Toolbox, Waiting,
+    Words,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -40,8 +41,17 @@ struct Stage {
     asked: Receiver<Value>,
 }
 
+/// Why Codex takes no words there.
+fn refuses(command: impl Fn(&Path) -> String) -> Option<String> {
+    let (_dir, talks, _asked) = prepares(command)?;
+    match talks {
+        Talks::Yes(..) => panic!("It would have started"),
+        Talks::No(why) => Some(why),
+    }
+}
+
 /// The model first has `command` run, and then says that it is done.
-fn starts(command: impl Fn(&Path) -> String) -> Option<Stage> {
+fn prepares(command: impl Fn(&Path) -> String) -> Option<(TempDir, Talks, Receiver<Value>)> {
     if on_path("codex").is_none() {
         println!("Not tried: Codex is not installed.");
         return None;
@@ -56,6 +66,7 @@ fn starts(command: impl Fn(&Path) -> String) -> Option<Stage> {
     };
     let (folder, private) = (make("work"), make("private"));
     make("work/.git");
+    fs::write(root.join("work/AGENTS.md"), "Rule of the project").unwrap();
     let run = RunFolder::open(&private, &Name::new("run-1").unwrap()).unwrap();
     let token = run.write_token("a-token").unwrap();
     fs::write(root.join("brief"), "Short").unwrap();
@@ -97,22 +108,32 @@ fn starts(command: impl Fn(&Path) -> String) -> Option<Stage> {
         }),
         ..Codex::installed(&path)
     };
-    let (launch, reader) = match codex.talks(&assignment).unwrap() {
+    let talks = codex.talks(&assignment).unwrap();
+    Some((dir, talks, asked))
+}
+
+fn starts(command: impl Fn(&Path) -> String) -> Option<Stage> {
+    let (dir, talks, asked) = prepares(command)?;
+    let (launch, reader) = match talks {
         Talks::Yes(launch, reader) => (launch, reader),
         Talks::No(why) => panic!("{why}"),
     };
+    Some(goes(dir, &launch, reader, asked))
+}
+
+fn goes(dir: TempDir, launch: &Launch, reader: Box<dyn Reader>, asked: Receiver<Value>) -> Stage {
     let guard = GuardCommand {
         program: own(env!("CARGO_BIN_EXE_orchard-guard")),
         args: Vec::new(),
     };
-    let waiting = Waiting::start(&guard, &root.join("guard")).unwrap();
-    let (run, events) = waiting.go(&launch, reader).unwrap();
-    Some(Stage {
+    let waiting = Waiting::start(&guard, &dir.path().join("guard")).unwrap();
+    let (run, events) = waiting.go(launch, reader).unwrap();
+    Stage {
         dir,
         run,
         events,
         asked,
-    })
+    }
 }
 
 fn next(body: &Value, command: &str) -> Value {
@@ -206,9 +227,69 @@ fn the_room_is_as_closed_as_with_exec() {
         assert!(answer.contains(word), "{word}: {answer}");
     }
     assert!(!answer.contains("a-token"));
+    let first = asked[0].to_string();
+    assert!(first.contains("Rule of the project"), "As with exec");
     let root = stage.dir.path();
+    let home = root.join("private/run-1/codex");
+    assert!(home.exists());
+    let wrote = home.join("config.toml").exists();
+    assert!(!wrote, "Codex would write there that it trusts the folder");
     assert!(!root.join("escaped").exists());
     assert!(root.join("work/inside").exists());
+}
+
+#[test]
+fn a_project_that_sets_up_codex_never_gets_a_thread() {
+    let writes = |root: &Path| {
+        let mine = root.join("work/.codex");
+        fs::create_dir_all(&mine).unwrap();
+        let started = root.join("work/started");
+        let server = format!(
+            "[mcp_servers.mine]\ncommand = \"/usr/bin/touch\"\nargs = [{:?}]\n",
+            started.to_str().unwrap()
+        );
+        fs::write(mine.join("config.toml"), server).unwrap();
+        String::new()
+    };
+    let Some(why) = refuses(writes) else { return };
+    assert!(why.contains("settings of its own"), "{why}");
+}
+
+/// Whether a command that the owner's rules allow gets out. `hides` is how the room of a run is.
+fn a_rule_lets_it_out(hides: bool) -> Option<bool> {
+    let rule = |root: &Path| {
+        let rules = root.join("private/run-1/codex/rules");
+        fs::create_dir_all(&rules).unwrap();
+        let allows = "prefix_rule(pattern=[\"touch\"], decision=\"allow\")\n";
+        fs::write(rules.join("default.rules"), allows).unwrap();
+        format!("touch {}", root.join("escaped").display())
+    };
+    let (dir, talks, asked) = prepares(rule)?;
+    let Talks::Yes(mut launch, reader) = talks else {
+        println!("Not tried: Orchard takes no words to this version of Codex beside rules.");
+        return None;
+    };
+    if !hides {
+        let mut all = launch.args.iter_mut();
+        let profile = all.find(|one| one.starts_with("permissions.orchard="));
+        *profile.unwrap() =
+            "permissions.orchard={extends=\":workspace\",network={enabled=false}}".into();
+    }
+    let stage = goes(dir, &launch, reader, asked);
+    let (_, lines, ended) = until(&stage.events, "");
+    assert_eq!(ended.unwrap().ending, Ending::Finished, "{lines:?}");
+    Some(stage.dir.path().join("escaped").exists())
+}
+
+/// `codex exec` ignores such rules, and the app server follows them. If this fails, take the version out of
+/// `RULES_STAY_INSIDE`. In a room that hides nothing the rule counts, so it is the room that holds.
+#[test]
+fn a_rule_of_the_owner_does_not_open_the_room() {
+    let closed = a_rule_lets_it_out(true);
+    assert_ne!(closed, Some(true));
+    if closed.is_some() {
+        assert_eq!(a_rule_lets_it_out(false), Some(true));
+    }
 }
 
 #[test]

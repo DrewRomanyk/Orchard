@@ -2,7 +2,11 @@
 //! nothing after its task. Its help calls the app server experimental, so whatever is not known here
 //! ends in the usual way of running or in a refusal, and never in a run that is more open.
 
-use std::{collections::HashMap, mem};
+use std::{
+    collections::HashMap,
+    env, fs, mem,
+    path::{Path, PathBuf},
+};
 
 use serde_json::{Map, Value, json};
 
@@ -72,11 +76,13 @@ impl LeavesOut {
             let is_off = !at(layer, "/disabledReason").is_empty();
             match from {
                 "sessionFlags" | "packagedDefaults" => {}
-                _ if all.is_empty() || is_off => {}
-                "user" | "system" => out.leave(all, names)?,
+                // Also one that is empty or off now: its folder can hold more than this, and Codex can turn
+                // it on by itself when a thread begins there.
                 "project" => {
                     return Err("The project has settings of its own for Codex".into());
                 }
+                _ if all.is_empty() || is_off => {}
+                "user" | "system" => out.leave(all, names)?,
                 _ => return Err("Your organization sets how Codex works".into()),
             }
         }
@@ -126,6 +132,64 @@ impl LeavesOut {
     }
 }
 
+/// The versions of Codex in which a rule that allows a command does not let it out of a sandbox that hides
+/// files, which that of a run does. In a sandbox that hides nothing it does. The test
+/// `a_rule_of_the_owner_does_not_open_the_room` tries both with the installed one.
+pub(super) const RULES_STAY_INSIDE: &[&str] = &["0.179.0"];
+
+/// What Codex can find beside the settings that it names. `codex exec` can ignore it, and the app server
+/// cannot.
+#[derive(Debug, Default)]
+pub(super) struct Rules {
+    /// Of the owner and of the system.
+    homes: Vec<PathBuf>,
+    /// The whole folder, because it can also hold settings and rules of the project.
+    project: Vec<PathBuf>,
+}
+
+impl Rules {
+    /// `home` is the one of Codex in this run.
+    pub fn of(home: Option<PathBuf>, folder: &Path) -> Self {
+        let homes = [home, Some("/etc/codex".into())].into_iter().flatten();
+        // Up to the folder with `.git`, which is where a project begins for Codex.
+        let root = folder.ancestors().find(|above| above.join(".git").exists());
+        let root = root.unwrap_or(folder);
+        let inside = folder.ancestors().take_while(|at| at.starts_with(root));
+        Self {
+            homes: homes.map(|home| home.join("rules")).collect(),
+            project: inside.map(|at| at.join(".codex")).collect(),
+        }
+    }
+
+    /// The owner's own folder of Codex, as Codex finds it.
+    pub fn home() -> Option<PathBuf> {
+        let named = env::var_os("CODEX_HOME").filter(|home| !home.is_empty());
+        named
+            .map(PathBuf::from)
+            .or_else(|| Some(env::home_dir()?.join(".codex")))
+    }
+
+    /// Whether nothing of the project counts.
+    pub fn none(&self) -> Result<(), String> {
+        match self.project.iter().all(is_empty) {
+            true => Ok(()),
+            false => Err("The project has settings of its own for Codex".into()),
+        }
+    }
+
+    pub fn has_the_owners(&self) -> bool {
+        !self.homes.iter().all(is_empty)
+    }
+}
+
+/// Not if nobody can look.
+fn is_empty(folder: &PathBuf) -> bool {
+    match fs::read_dir(folder) {
+        Ok(mut inside) => inside.next().is_none(),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 /// It stands in a dotted path, where everything else would need quotes.
 fn is_plain(name: &str) -> bool {
     let plain = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
@@ -145,6 +209,7 @@ pub(super) struct Begins {
     pub names: Names,
     /// As the command line of this run has it.
     pub leaves_out: LeavesOut,
+    pub rules: Rules,
 }
 
 const HELLO: i64 = 1;
@@ -256,7 +321,9 @@ impl TalkReader {
             }
             // The owner can have changed them since Orchard looked. No thread began yet.
             SETTINGS => match LeavesOut::of(&result["layers"], self.begins.names) {
-                Ok(now) if now == self.begins.leaves_out => self.begin(),
+                Ok(now) if now == self.begins.leaves_out && self.begins.rules.none().is_ok() => {
+                    self.begin();
+                }
                 _ => {
                     let why = "The settings of Codex changed while it started";
                     self.fails(Ending::unsure(Failure::Unknown, why));
@@ -595,7 +662,35 @@ mod tests {
             let layers = json!([{ "name": { "type": from }, "config": { "model": "m" } }]);
             assert!(LeavesOut::of(&layers, NAMES).is_err(), "{from}");
         }
+        // Codex turns one on by itself once a thread begins there.
+        for config in [json!({}), json!({ "mcp_servers": { "a": {} } })] {
+            let layer = json!([{ "name": { "type": "project" }, "config": config,
+                "disabledReason": "not trusted" }]);
+            assert!(LeavesOut::of(&layer, NAMES).is_err(), "{layer}");
+        }
         assert!(LeavesOut::of(&Value::Null, NAMES).is_err());
+    }
+
+    #[test]
+    fn whatever_a_project_could_set_and_every_rule_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, work) = (dir.path().join(".codex"), dir.path().join("above/work"));
+        fs::create_dir_all(home.join("rules")).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir(work.with_file_name(".git")).unwrap();
+        let rules = Rules::of(Some(home.clone()), &work);
+        // The folder above the project is the owner's, and Codex does not look there for a project.
+        assert_eq!(rules.none(), Ok(()));
+        assert!(!rules.has_the_owners());
+        fs::write(home.join("rules/default.rules"), "").unwrap();
+        assert!(rules.has_the_owners());
+        for at in [&work, work.parent().unwrap()] {
+            fs::create_dir_all(at.join(".codex/rules")).unwrap();
+            assert!(rules.none().is_err(), "{}", at.display());
+            fs::remove_dir_all(at.join(".codex")).unwrap();
+        }
+        fs::write(work.join(".codex"), "").unwrap();
+        assert!(rules.none().is_err(), "Nobody can look into it");
     }
 
     fn reader() -> TalkReader {
@@ -607,6 +702,7 @@ mod tests {
             is_kept: false,
             names: NAMES,
             leaves_out: LeavesOut::default(),
+            rules: Rules::default(),
         });
         assert_eq!(methods(&mut reader), ["initialize"]);
         reader
