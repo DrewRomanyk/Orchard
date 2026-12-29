@@ -588,6 +588,11 @@ test("a quick check has what is nearest and what guards it, and names all that i
   assert.match(named.steps["Browser: test:host"], / test:host .*tests\/host\/new-project\.spec\.ts /);
   assert.doesNotMatch(named.steps["Browser: test:host"], /stranger/);
   assert.match(named.leftOut, /^ *Tests against a real Host except those that ran$/m);
+  // The same if only the page's own test expects something else.
+  const own = join(root, "web/tests/browser/project.spec.ts"), expected = readFileSync(own, "utf8");
+  assert(expected.includes('"Add project"'));
+  writeFileSync(own, expected.replaceAll('"Add project"', '"Add it"'));
+  assert.match(quick("web/tests/browser/project.spec.ts").steps["Browser: test:host"], /tests\/host\/new-project\.spec\.ts /);
   const core = quick("crates/core/src/accept.rs");
   assert.match(core.steps[rust], / --only crates\/core\/src\/lib\.rs accept::\* /);
   assert.match(core.leftOut, /^ *Of orchard-core all but the nearest tests$/m);
