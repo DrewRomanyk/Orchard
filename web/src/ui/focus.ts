@@ -102,6 +102,29 @@ export function arrive(el: HTMLElement | null | undefined, options: FocusOptions
 }
 
 /**
+ * News can draw a field anew while somebody types into it, as when a project gets its first Lead. The new one goes on at the
+ * same place in the text before the next key comes: until it has the focus, every letter is lost. At another address it is
+ * another field, and a letter that was meant for this one does not go there. So a field for something else, as beside it in the
+ * panel, needs an ID of its own.
+ */
+export function useGoesOnTyping(field: RefObject<HTMLTextAreaElement | null>, hash: string): void {
+  useLayoutEffect(() => {
+    const was = field.current!;
+    return () => {
+      if (document.activeElement !== was) return;
+      const { id, selectionStart, selectionEnd, selectionDirection } = was;
+      // The new one is there once all of this is drawn. A key is a task of its own, so none comes before that.
+      queueMicrotask(() => {
+        const now = document.getElementById(id);
+        if (!(now instanceof HTMLTextAreaElement) || location.hash !== hash) return;
+        now.focus();
+        now.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+      });
+    };
+  }, [field, hash]);
+}
+
+/**
  * Whether what comes by itself leaves the keyboard where it is, because the owner writes beside it, as in the panel of a Lead.
  * Under something that lies above the page it asks `arrive` all the same, which remembers what came. A search that led here
  * is closing, but still has the keyboard.

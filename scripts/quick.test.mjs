@@ -1,3 +1,4 @@
+// Guards rights: which guards of a change no quick check leaves out without a word
 // node --test scripts/quick.test.mjs
 // Which tests guard what a change touches, against the programs and the files that are really there.
 import assert from "node:assert/strict";

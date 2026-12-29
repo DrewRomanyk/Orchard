@@ -1,3 +1,4 @@
+// Guards tap: the owner asks a bot, and sees what came of it
 import { readdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";

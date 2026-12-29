@@ -1,3 +1,4 @@
+// Guards tap, data: who gets what of a thread stands there before the tap, and it goes once
 import type { Locator, Page } from "@playwright/test";
 import { about, addInitiative, addProject, asItFades, asksFor, audit, ESCAPE, expect, initiativeChoice, newTask, pickInitiative, pickProject, projectChoice, reads, takes, test, turning, turnIntoTask, type Orchard } from "./orchard.ts";
 
@@ -56,8 +57,11 @@ test("the owner hands a thread to a Lead, and reads before the tap who gets what
   expect(sentTo(orchard, PACK)).toEqual([expect.objectContaining({ text: "Fold the log.", accountId: "acc-claude", thread: { threadId: "h1", newest: 2 } })]);
   expect(sentTo(orchard, PACK)[0]).not.toHaveProperty("initiative");
   const mine = page.getByRole("group", { name: "You" });
-  await expect(mine).toContainText("With the thread Should a finished task still show its log?");
-  await mine.getByRole("link").click();
+  await expect(mine).toContainText("With the thread");
+  const its = mine.getByRole("link", { name: /^Thread Should a finished task still show/ });
+  await expect(its).toHaveAttribute("title", /: Should a finished task still show its log\?$/);
+  await its.click();
+  await page.getByRole("link", { name: "Open thread" }).click();
   await expect(page.getByText(/^Handed to the Lead of Engineering pack at/)).toBeVisible();
   await expect(page.getByText("without what came later")).toHaveCount(0);
   orchard.mock.threads.start({ text: "Something else", accountId: "acc-codex" });

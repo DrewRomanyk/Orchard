@@ -1,3 +1,4 @@
+// Guards room: attacks on the sandbox of Linux
 //! Attacks on the sandbox of Linux, one or more for each promise in the README. Each names what
 //! stops it, and fails without that.
 #![cfg(target_os = "linux")]
@@ -22,7 +23,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use common::room::Room;
+use common::{room::Room, written_program::write_program};
 use orchard_runner::{Network, remove};
 
 /// What the program printed. Fails if it did not run to its end.
@@ -567,10 +568,7 @@ fn the_script_for_a_real_computer_shows_no_names() {
     for folder in [&tools, &other, &home.join("tmp")] {
         fs::create_dir_all(folder).unwrap();
     }
-    let program = |path: PathBuf, text: &str| {
-        fs::write(&path, format!("#!/bin/sh\n{text}\n")).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    };
+    let program = |path: PathBuf, text: &str| write_program(&path, &format!("#!/bin/sh\n{text}\n"));
     program(tools.join("git"), "echo git version 1.2.3");
     program(
         other.join("node"),
@@ -678,8 +676,7 @@ fn the_script_for_a_real_computer_ends_when_bubblewrap_does_not() {
     let text = format!(
         "#!/bin/sh\n[ \"$1\" != --version ] || exit 0\nsetsid -f sleep {nap}\nexec sleep {nap}\n"
     );
-    fs::write(&bwrap, text).unwrap();
-    fs::set_permissions(&bwrap, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&bwrap, &text);
     let script = the_script()
         .replace("/usr/bin/bwrap", bwrap.to_str().unwrap())
         .replace("LONGEST = 120", "LONGEST = 1");

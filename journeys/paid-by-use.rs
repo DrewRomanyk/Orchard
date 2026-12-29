@@ -1,3 +1,4 @@
+// Guards room, leaves, rights, tap: a token goes to the gateway that was confirmed and is never written down
 //! Work on an account that is paid by use: the gateway, the token and what is never written down.
 //! The gateway and Claude Code are stand-ins, and everything between them is real.
 #![cfg_attr(on_a_mac_too, doc = "No tool is held to its gateway there")]
@@ -12,14 +13,14 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
-    os::unix::fs::PermissionsExt,
     path::Path,
     sync::{Arc, Mutex},
     thread,
 };
 
 use program::{
-    Orchard, Place, approval, keep_account as keep, new_id, phase, resume, seen_phases, start, text,
+    Orchard, Place, approval, keep_account as keep, new_id, phase, resume, seen_phases, start,
+    text, write_program,
 };
 use serde_json::{Value, json};
 
@@ -324,9 +325,7 @@ fn install(place: &Place) {
     let tools = place.path("tools");
     fs::create_dir_all(&tools).unwrap();
     for (name, script) in [("claude", CLAUDE), ("codex", CODEX)] {
-        let tool = tools.join(name);
-        fs::write(&tool, script).unwrap();
-        fs::set_permissions(tool, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&tools.join(name), script);
     }
 }
 
@@ -1072,7 +1071,7 @@ fn a_run_reaches_its_gateway_through_the_proxy_that_the_owner_confirmed() {
     assert!(CODEX.contains(direct));
     let tool = CODEX.replace(direct, "through(request)");
     let tool = tool.replacen("\ndef fresh():", THROUGH, 1);
-    fs::write(place.path("tools/codex"), tool).unwrap();
+    write_program(&place.path("tools/codex"), &tool);
     let port = gateway.address.rsplit(':').next().unwrap();
     let (port, questions) = proxy_to(port.split('/').next().unwrap().parse().unwrap());
     keep(&place, "codex", &gateway.address, &counts(&place));
@@ -1243,8 +1242,7 @@ fn a_tool_that_tries_another_address_does_not_get_there_and_the_owner_reads_it()
     let curious = CURIOUS.replace("OTHER", &port.to_string());
     let private = place.data().join("private").display().to_string();
     let curious = curious.replace("PRIVATE", &private);
-    fs::write(&tool, curious.replace("ADDRESS", &address)).unwrap();
-    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&tool, &curious.replace("ADDRESS", &address));
     keep(&place, "codex", &gateway.address, &counts(&place));
     let host = Orchard::start(&place);
     let account = ready(&host);

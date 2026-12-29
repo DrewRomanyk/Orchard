@@ -1,3 +1,4 @@
+// Guards rights, data: nothing starts in an archived project, and nothing of it is lost
 //! The owner archives a project and brings it back. Nothing of it is deleted, and until
 //! it is back nothing in it starts or changes. Each case runs over real connections to one SQLite
 //! file. The Host, its Lead and workers are stand-ins.
@@ -386,6 +387,7 @@ const STILL: &[(&str, &str)] = &[
         "an artifact can belong to several projects",
     ),
     ("set_starts", "about an account"),
+    ("choose_at_limit", "about an account"),
     (
         "tap_rollout",
         "off is possible at any time, and nothing goes up, see `open-step-by-step`",

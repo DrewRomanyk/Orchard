@@ -1,3 +1,4 @@
+// Guards tap: an answer in the row goes to its own question
 import { needsYou, tapRow } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
