@@ -631,37 +631,39 @@ async fn who_accepts_in_the_project_comes_before_the_yes_to_the_checks() -> Resu
     trial.stays_open(&result).await
 }
 
-/// “Accept everything myself” is about the workflow, also where a task has a newer text of it than the
-/// one that they chose for. Another workflow keeps what its yes said.
+/// A setting is about the workflow, also where a task has another text of it. There it lets no Lead accept,
+/// so the owner does, and no check in their place. Another workflow keeps what its yes said.
 #[tokio::test]
-async fn taking_a_setting_back_reaches_each_text_of_its_workflow() -> Result<()> {
-    let trial = Trial::open().await?;
-    trial.sets(Who::Owner, None).await?;
-    for (id, stays) in [("engineering/change", false), ("engineering/other", true)] {
-        let text = format!(r#"{{"workflow":{{"id":"{id}"}}}}"#);
-        let task = trial.task_of(&text, DESIGN).await?;
-        trial.yes(&task, &ALL, true, 0).await?;
-        let (_, handed) = trial.starts().await?;
-        trial.hands_in(&handed, &task, &[], None).await?;
-        assert!(trial.checks_first(&task, BUILD).await?, "{id}");
-        if !stays {
-            let project = &trial.0.project;
-            done((trial.store().take_back_who_accepts(tap(), project, &[1])).await?);
-            assert!(!trial.checks_first(&task, BUILD).await?, "{id}");
-            continue;
+async fn a_setting_keeps_the_checks_out_of_each_text_of_its_workflow() -> Result<()> {
+    for set_first in [true, false] {
+        let trial = Trial::open().await?;
+        if set_first {
+            trial.sets(Who::Owner, None).await?;
         }
-        trial
-            .sets(
-                Who::Owner,
-                Some(SeenSetting {
-                    number: 1,
-                    ended: true,
-                }),
-            )
-            .await?;
+        let mut all = vec![];
+        for (id, checks) in [("engineering/change", false), ("engineering/other", true)] {
+            let text = format!(r#"{{"workflow":{{"id":"{id}"}}}}"#);
+            let task = trial.task_of(&text, DESIGN).await?;
+            trial.yes(&task, &ALL, true, 0).await?;
+            let (_, handed) = trial.starts().await?;
+            trial.hands_in(&handed, &task, &[], None).await?;
+            all.push((id, task, checks));
+        }
+        if !set_first {
+            for (id, task, _) in &all {
+                assert!(trial.checks_first(task, BUILD).await?, "{id}");
+            }
+            trial.sets(Who::Owner, None).await?;
+        }
         let project = &trial.0.project;
-        done((trial.store().take_back_who_accepts(tap(), project, &[2])).await?);
-        assert!(trial.checks_first(&task, BUILD).await?, "{id}");
+        for taken_back in [false, true] {
+            if taken_back {
+                done((trial.store().take_back_who_accepts(tap(), project, &[1])).await?);
+            }
+            for (id, task, checks) in &all {
+                assert_eq!(trial.checks_first(task, BUILD).await?, *checks, "{id}");
+            }
+        }
     }
     Ok(())
 }

@@ -1395,6 +1395,14 @@ FROM tasks t JOIN who_accepts w ON w.space = t.space AND w.project = t.project
         WHERE n.space = t.space AND n.project = t.project AND n.snapshot = t.snapshot)
 WHERE w.ended_at IS NULL;
 
+-- The tasks for whose workflow the owner set who accepts, also if the task has another text of it and the
+-- setting does not count there. No yes lets the checks accept in one of them.
+CREATE VIEW IF NOT EXISTS tasks_with_setting AS
+SELECT DISTINCT t.space, t.id AS task
+FROM tasks t JOIN who_accepts w ON w.space = t.space AND w.project = t.project
+    AND (w.snapshot = t.snapshot OR w.workflow = json_extract(t.snapshot, '$.workflow.id'))
+WHERE w.ended_at IS NULL;
+
 -- What the decision about a result rested on, beside what the result itself has. Nothing changes it
 -- later, and one from before this has none. `setting` is the number that counted for its phase then,
 -- also if the owner decided. `generation` is the run of the Lead that decided and `reason` its own

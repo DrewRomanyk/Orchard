@@ -916,7 +916,7 @@ async fn write(
             answers,without,tries,checks_accept,designs,publication,revision,plan)
         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
             -- Where the owner set who accepts, no yes has this, also not once they take that back.
-            ?13 AND NOT EXISTS (SELECT 1 FROM counting_settings c WHERE c.space=?1 AND c.task=?2),
+            ?13 AND NOT EXISTS (SELECT 1 FROM tasks_with_setting c WHERE c.space=?1 AND c.task=?2),
             p.designs,
             (SELECT max(number) FROM step_yeses WHERE space=?1 AND phase=p.id),
             (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
