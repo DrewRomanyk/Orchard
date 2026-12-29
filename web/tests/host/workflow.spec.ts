@@ -1,3 +1,4 @@
+// Guards nothing
 import { fileURLToPath } from "node:url";
 import { newTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
