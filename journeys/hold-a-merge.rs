@@ -1072,5 +1072,12 @@ async fn data_from_before_takes_a_hold() -> Result<()> {
     let first = change.by_rule().await?;
     assert_eq!(first, Allowed::No(NotNow::AskedOwner));
     assert_eq!(change.at_home().await?, 1);
+    // An earlier build with the same number asked for a column that is not there any more.
+    let between = "DROP VIEW actions_for_owner; CREATE VIEW actions_for_owner AS
+        SELECT x.space, x.id, x.artifact FROM open_actions x JOIN artifacts a ON a.id = x.artifact
+        WHERE a.held = 0";
+    change.sql(between).await?;
+    change.desk.restart().await?;
+    assert_eq!(change.at_home().await?, 1);
     Ok(())
 }
