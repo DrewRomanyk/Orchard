@@ -57,7 +57,7 @@ fn a_program_that_hides_ends_with_its_run() {
     let hide = hide(&nap);
     let (run, events) = stage.start_shell(&format!("{hide}; sleep 0.3; {READY}; sleep 60"));
     until(&events, "ready");
-    assert!(alive(&nap));
+    wait_for("it hides", || alive(&nap));
     assert!(stage.path("guard").exists());
     let stopped = run.stop(SECOND);
     assert!(stopped.confirmed && stopped.left.is_empty(), "{stopped:?}");
@@ -235,6 +235,7 @@ fn a_guard_that_ended_by_itself_is_signalled_no_more() {
         args: ["/bin/sh", "-c", &script].map(Into::into).to_vec(),
     };
     let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
+    wait_for("the stranger", || alive(&nap));
     let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
     let (_, ended) = rest(&events);
     assert_eq!(ended.ending, Ending::Finished);
