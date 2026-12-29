@@ -1202,7 +1202,7 @@ test("a section opens also if the page moves its heading away while the owner pr
   await expect(section).toHaveAttribute("open");
 });
 
-test("a section opens also if the panel above it grows until it lies there while the owner presses it", async ({ page, orchard }) => {
+test("a section opens also if the page pushes a panel to where the owner presses its heading", async ({ page, orchard }) => {
   await page.setViewportSize({ width: page.viewportSize()!.width, height: 1800 });
   await orchard.open(FLAG);
   const panel = page.locator('iframe[title="Panel by orchard/flag-file"][data-shown]');
@@ -1213,9 +1213,11 @@ test("a section opens also if the panel above it grows until it lies there while
   const at = { x: x + 40, y: y + height / 2 };
   const under = () => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, at);
   const lift = await presses(page, at);
-  await panel.evaluate((el) => { el.style.height = `${el.getBoundingClientRect().height + 120}px`; });
-  const grown = (await panel.boundingBox())!;
-  expect(at.y > grown.y && at.y < grown.y + grown.height, "the panel lies there").toBe(true);
+  orchard.mock.artifacts.get("art-flag").title = "A flag with a name that takes several lines and even more of them, so that it is long enough also here";
+  orchard.mock.changed(["t-pays"], ["prj-orchard"], [], ["art-flag"]);
+  /** Whether the press is on it by now, whatever the browser would give a tap to. */
+  const isOn = async (one: Locator) => { const box = (await one.boundingBox())!; return at.y > box.y && at.y < box.y + box.height; };
+  await expect.poll(async () => [await isOn(panel), await isOn(heading)], "the panel lies there, and the heading no longer").toEqual([true, false]);
   await lift();
   await expect(section).toHaveAttribute("open");
   // From then on the panel takes its own taps again, however a press ends.

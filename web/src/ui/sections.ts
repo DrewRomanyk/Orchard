@@ -20,8 +20,8 @@ const isSeen = (el: Element) => {
 /**
  * The page can move the heading of a section between the moment the owner presses it and the one they let go, for example
  * because something above it grows. The browser then gives the tap to whatever is there now, or to the box around both, and the section
- * stayed as it was. The tap belongs to the heading that was pressed, unless something is there that takes a tap itself. A panel above can
- * also grow until it lies there. Its frame is a page elsewhere, and this one would never hear that the mouse was let go. So while a
+ * stayed as it was. The tap belongs to the heading that was pressed, unless something is there that takes a tap itself. What grows
+ * can also push a panel there. Its frame is a page elsewhere, and this one would never hear that the mouse was let go. So while a
  * heading is pressed, every frame lets that through to this page.
  */
 export function followSections(): void {
