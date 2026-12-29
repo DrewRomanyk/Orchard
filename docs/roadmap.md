@@ -36,7 +36,7 @@ These stages are cut into versions while version 7 is designed. Only the issues 
 
 ## Decided, so that nobody has to ask again
 
-- Nothing starts on a Claude plan without the owner's own yes. [Decision 003](decisions/003-dispatch.md) says what counts as one, also for a Lead that the owner started.
+- Nothing runs on a Claude plan unless the owner approved it for that task or action. A Lead alone never starts it. One yes may name several tasks, if it says for each that it runs on that plan ([decision 003](decisions/003-dispatch.md#a-lead-may-start-workers)).
 - The Host belongs on a machine that stays awake. Nothing is built for a Host on a computer that sleeps.
 - SSH is one way to another machine. It is not the only one, and not the one to design for.
 - A hosted core is one that you host yourself first.
