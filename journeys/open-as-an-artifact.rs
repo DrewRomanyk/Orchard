@@ -322,8 +322,14 @@ fn stops(point: &str, kind_dies: bool) {
     let orchard = Orchard::start_as(&desk.place, Some(waited));
     let sent = ended(&orchard, &task, 1);
     if sent["state"] == "half" {
-        orchard.get(&path);
+        // The question finds it itself if Orchard has not looked yet, and then nothing is to send.
+        let (status, said) = orchard.try_get(&path).expect("Orchard answers");
         let sent = orchard.task(&task)["pullRequest"].clone();
+        if status != 200 {
+            let there = "Pull request #7 was opened for this result already.";
+            assert_eq!((status, &said["message"]), (422, &json!(there)), "{point}");
+            assert_eq!(sent["state"], "opened", "{point}: {sent}");
+        }
         if sent["state"] == "half" {
             let shown = json!({ "shown": sent["shown"], "byItself": sent["becomes"]["byItself"] });
             orchard.tap(&format!("{path}/finish"), &shown);

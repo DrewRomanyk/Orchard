@@ -103,6 +103,9 @@ export const checkWord: Record<Check["state"], string> = {
   unknown: "Result unknown",
 };
 
+/** A name in quotes that nothing in it can end, or its rest would stand there as Orchard's own words. It changes what it quotes, so it is not for a text on which the owner decides. */
+export const quoted = (name: string): string => `“${name.replace(/["“”„‟«»＂″❝❞〝〞ˮ]/g, "'")}”`;
+
 /** Whose words a pack is made of. */
 export const packFrom: Record<Pack["from"], string> = {
   orchard: "Comes with Orchard",
@@ -170,6 +173,12 @@ export const isStopping = ({ ending, closing }: Run) => ending === "stopped" && 
 
 /** Whether something went wrong. A plan that is used up is no failure of the work. */
 export const hasFailed = ({ ending, atLimit }: Run) => ending === "failed" && !atLimit;
+
+/** The owner interrupted it, and its agent goes on by itself in a moment. */
+export const isGoingOn = (run: Run | undefined) => run?.interrupted?.goesOn === true;
+export const GOES_ON_SOON = "It goes on with your words as soon as its end is confirmed.";
+/** What came of the owner's interrupt of this run, if no other run began with that. */
+export const afterInterrupt = ({ interrupted }: Run) => interrupted && (interrupted.goesOn ? GOES_ON_SOON : `It did not go on. ${interrupted.why ?? ""}`.trim());
 
 /** Completes "The last worker …". */
 export const howItEnded = (run: Run) => (isStopping(run) ? "was told to stop" : run.atLimit ? "reached the limit of its account" : run.ending ? endedWord[run.ending] : "ended");
