@@ -52,6 +52,12 @@ export function useRenewing(): boolean {
   return useSyncExternalStore(host.subscribe, host.isRenewing, host.isRenewing);
 }
 
+/** Another number means that what is different now comes from somebody else, also in that time. */
+export function useNews(): number {
+  const host = useHost();
+  return useSyncExternalStore(host.subscribe, host.news, host.news);
+}
+
 export function useRead<T>(path: Read<T> | undefined): Loaded<T> {
   const host = useHost();
   const snapshot = () => host.peek(path);

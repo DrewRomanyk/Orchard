@@ -46,8 +46,24 @@ export const testComponents = base.extend<{ url: string }>({
   }, { auto: true }],
 });
 
-/** What a button says that took no tap because the page had just moved it. */
-export const NOTHING_SENT = "The page had just moved this button, so nothing was sent.";
+/** The button beside the owner's words. While an agent works, it is named after what it does with them. */
+export const SEND = /^(Send|Queue|Steer|Interrupt)$/;
+/** Sends what is written in another way than the usual one, out of the menu. */
+export async function sendAs(part: Page | Locator, way: "Queue" | "Steer" | "Interrupt"): Promise<void> {
+  await part.getByRole("button", { name: "Other ways to send" }).click();
+  const page = "mouse" in part ? part : part.page();
+  await page.getByRole("menuitem", { name: new RegExp(`^${way}`) }).click();
+}
+
+/** What the owner chose in the settings, before the page is opened. */
+export const usually = (page: Page, sends: "interrupt" | "queue" | "steer"): Promise<unknown> =>
+  page.addInitScript((sends) => localStorage.setItem("orchard.settings", JSON.stringify({ sends })), sends);
+
+/** What the owner wrote and no agent has read, above the field. */
+export const tray = (page: Page) => page.getByRole("region", { name: "Not read yet" });
+
+/** What a button says that took no tap because the page had just moved or changed it, or because the tap began on something else. */
+export const NOTHING_SENT = "The page had just changed here, so nothing was sent.";
 
 /**
  * Waits until the page lets a button take a tap again, and no longer than for anything else here. Playwright by itself looks
@@ -76,6 +92,18 @@ export async function presses(page: Page, { x, y }: { x: number; y: number }): P
 }
 
 /**
+ * A processor so slow that the page is still busy with the owner's key when news comes. There a timer without a delay comes late.
+ * Every other one takes ten times as long, or the half second in which a button takes no tap could be over before a test taps.
+ */
+export async function slowly(page: Page): Promise<void> {
+  await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: 4 });
+  await page.evaluate(() => {
+    const real = window.setTimeout.bind(window);
+    window.setTimeout = ((then: () => void, ms?: number) => real(then, ms === undefined ? 1000 : ms * 10)) as typeof window.setTimeout;
+  });
+}
+
+/**
  * Playwright taps while a page still settles, faster than anybody can. Whoever reads that nothing
  * was sent taps again once the button stands still, and so does a click here. `page.mouse` does not.
  */
@@ -86,7 +114,7 @@ export function tapsLikeAPerson(page: Page): void {
   for (const kind of ["click", "dblclick"] as const) {
     const tap = its[kind];
     its[kind] = async function (this: Locator, options) {
-      const told = () => this.page().getByText(/ had just moved.*, so nothing was sent\.$/).count();
+      const told = () => this.page().getByText(/ had just (moved|changed).*, so nothing was sent\.$/).count();
       const before = await told();
       await tap.call(this, options);
       while (await told() > before) {

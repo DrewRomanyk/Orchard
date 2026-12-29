@@ -1093,7 +1093,15 @@ impl OwnerDesk for Orchard {
             }
         }
         let tasks = self.store.task_lines(SPACE, Some(project)).await?;
-        Ok(show::pausing(&view.pause, running, starts, goes_on, &tasks))
+        let mut now = show::pausing(&view.pause, running, starts, goes_on, &tasks);
+        let waits = self.live.did_not_begin();
+        for one in &mut now.running {
+            let is_it = |(phase, generation): &(String, i64)| {
+                (phase, *generation) == (&one.phase_id, one.generation)
+            };
+            one.waits = waits.iter().any(is_it).then_some(true);
+        }
+        Ok(now)
     }
 
     async fn allowing(&self, account: &str) -> Reply<Allowing> {
@@ -1655,9 +1663,10 @@ impl OwnerDesk for Orchard {
                 .map(|w| (w.phase_id, w.generation))
                 .collect::<Vec<_>>()
         });
+        let waits = self.live.did_not_begin();
         let running = match &stops {
             Some(stops) => Running::Stop(stops),
-            None => Running::MayFinish,
+            None => Running::MayFinishBut(&waits),
         };
         let done = self.store.pause(tap, project, pause.newest, running);
         let done = match done.await? {
@@ -1817,7 +1826,10 @@ impl OwnerDesk for Orchard {
             number: hold.pause,
             pace: hold.pace,
         };
-        did(self.store.hold_task(tap, task, shown).await?)?;
+        let waits = self.live.did_not_begin();
+        let done = self.store.hold_task(tap, task, shown, &waits).await?;
+        self.end_cut_off(did(done)?, "hold recorded", Why::Paused)
+            .await?;
         self.changed();
         self.full_task(task).await
     }
@@ -1988,10 +2000,14 @@ impl OwnerDesk for Orchard {
         }
         let aim = plans::new_aim(&write.new_initiative, &write.initiative)?;
         let tap = tap(owner, &write.request_id);
-        let interrupted = match write.interrupt {
-            Some(true) if says.is_none() => return Err(interrupts::without_words()),
-            Some(true) => Some(self.lead_phase(project).await?),
-            _ => None,
+        let interrupts = write.interrupt == Some(true);
+        if interrupts && says.is_none() {
+            return Err(interrupts::without_words());
+        }
+        // One that was made gets its answer, also if the project has no Lead since.
+        let interrupted = match interrupts && !self.store.was_made(tap).await? {
+            true => Some(self.lead_phase(project).await?),
+            false => None,
         };
         if let Some(phase) = &interrupted {
             self.can_interrupt(tap, phase).await?;
@@ -2040,8 +2056,11 @@ impl OwnerDesk for Orchard {
             pause: pause_shown(write.pause, None),
             ..self.order(&account, 0, 0, &store::Asks::NOTHING)
         };
-        if let (Some(phase), Some(word)) = (&interrupted, word) {
-            let now = self.pays_now(phase).await?;
+        if let (true, Some(word)) = (interrupts, word) {
+            let now = match &interrupted {
+                Some(phase) => self.pays_now(phase).await?,
+                None => interrupts::Pays::nobody(),
+            };
             let done = (self.store).interrupt_lead(tap, project, word, shown, order, now.now());
             self.end_interrupted(did(done.await?)?).await?;
         } else {
@@ -2066,6 +2085,18 @@ impl OwnerDesk for Orchard {
         change: ChangeWords,
     ) -> Reply<Vec<LeadMessage>> {
         self.change_words(owner, OwnWords::Lead(project), &change)
+            .await?;
+        self.talk_of(project, LogPart::default()).await
+    }
+
+    async fn interrupt_lead(
+        &self,
+        owner: &str,
+        project: &str,
+        with: InterruptWith,
+    ) -> Reply<Vec<LeadMessage>> {
+        let phase = self.lead_phase(project).await?;
+        self.interrupt_with(owner, OwnWords::Lead(project), &phase, &with)
             .await?;
         self.talk_of(project, LogPart::default()).await
     }
@@ -2554,6 +2585,31 @@ impl OwnerDesk for Orchard {
         self.full_task(&task).await
     }
 
+    async fn interrupt_phase(
+        &self,
+        owner: &str,
+        phase: &str,
+        with: InterruptWithNote,
+    ) -> Reply<Task> {
+        let task = self.task_of(phase).await?;
+        let InterruptWithNote {
+            request_id,
+            message,
+            was,
+            generation,
+            publication,
+        } = with;
+        let of = OwnWords::Note { phase, publication };
+        let with = InterruptWith {
+            request_id,
+            message,
+            was,
+            generation,
+        };
+        self.interrupt_with(owner, of, phase, &with).await?;
+        self.full_task(&task).await
+    }
+
     async fn take_result(&self, owner: &str, phase: &str, take: TakeResult) -> Reply<Task> {
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &take.request_id);
@@ -2898,6 +2954,18 @@ impl OwnerDesk for Orchard {
         change: ChangeWords,
     ) -> Reply<Thread> {
         self.change_words(owner, OwnWords::Thread(thread), &change)
+            .await?;
+        self.show_thread(thread).await
+    }
+
+    async fn interrupt_thread(
+        &self,
+        owner: &str,
+        thread: &str,
+        with: InterruptWith,
+    ) -> Reply<Thread> {
+        let phase = self.thread_view(thread).await?.phase;
+        self.interrupt_with(owner, OwnWords::Thread(thread), &phase, &with)
             .await?;
         self.show_thread(thread).await
     }

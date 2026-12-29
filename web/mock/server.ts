@@ -502,13 +502,7 @@ export class Mock {
       if (thread) this.changed([], [], [thread.id]);
     }
     lead.had = 0;
-    if (body.interrupt) {
-      this.#leadRests(projectId, "");
-      lead.status = "stopped";
-      fates.interrupts(lead.run!);
-      this.#log(`lead ${projectId}`, "orchard", "You interrupted it.");
-      this.#later(2, () => this.goesOnIn(projectId));
-    }
+    if (body.interrupt) this.#interrupts(projectId);
     if (!working) {
       lead.status = "working";
       lead.run = { generation: body.generation + 1, accountId: lead.accountId, startedAt: iso(), ownLogins: false, publication: 0, revision: 0, ...(lead.asks && { asks: lead.asks }) };
@@ -571,11 +565,7 @@ export class Mock {
       const not = this.threads.write(one, body, !body.working && one.reads ? this.#readAt(one.reads.folder) : undefined);
       if (not) throw new Refused(...not);
       if (!body.working) this.#answersIn(one);
-      if (body.interrupt) {
-        this.threads.interrupts(one);
-        this.#log(one.id, "orchard", "You interrupted it.");
-        this.#later(2, () => this.goesOnIn(one.id));
-      }
+      if (body.interrupt) this.#interrupts(one.id);
     }
     this.changed([], [], [one.id]);
     return one.id;
@@ -588,6 +578,40 @@ export class Mock {
     if (!working) throw outdated("No agent is at work here now.");
     const why = this.#account(accountId).cannot.interrupt;
     if (why !== undefined) throw new Refused("blocked", why);
+  }
+
+  /** The agent at work there ends, and goes on a moment later. */
+  #interrupts(id: string): void {
+    const one = this.threads.get(id);
+    const lead = this.world.projects.find((project) => project.id === id)?.lead;
+    if (one) this.threads.interrupts(one);
+    else if (lead) {
+      this.#leadRests(id, "");
+      lead.status = "stopped";
+      fates.interrupts(lead.run!);
+    } else {
+      const [phase] = this.phase(id);
+      fates.interrupts(phase.run!);
+      if (this.endsSlowly) delete phase.run!.endedAt;
+      phase.status = "stopped";
+    }
+    this.#log(lead ? `lead ${id}` : id, "orchard", "You interrupted it.");
+    this.#later(2, () => this.goesOnIn(id));
+  }
+
+  /** The same with words that wait already. */
+  #interruptWith(id: string, body: T.InterruptWith & Partial<T.InterruptWithNote>): void {
+    const thread = this.threads.get(id);
+    const lead = this.world.projects.find((project) => project.id === id)?.lead;
+    const [phase, task] = thread || lead ? [] : this.phase(id);
+    const { run, status } = (thread ?? lead ?? phase)!;
+    const waiting = phase ? phase.waiting.find((one) => one.id === body.message) : (thread?.talk ?? this.#talk(id)).find(({ n }) => `${n}` === body.message);
+    const no = fates.mayInterruptWith(waiting, run, status === "working", body);
+    if (no) throw new Refused(...no);
+    if (task && body.publication !== task.design.publication?.number) throw outdated("This has changed since the page showed it.");
+    this.#mayInterrupt({ interrupt: true, text: body.was, working: true }, run!.accountId);
+    this.#interrupts(id);
+    this.changed(task ? [task.id] : [], task ? [task.projectId] : lead ? [id] : [], thread ? [id] : []);
   }
 
   /** The end of the run that the owner interrupted is certain, so its agent goes on. The same for a thread, a Lead and a phase. */
@@ -857,7 +881,7 @@ export class Mock {
     const { paused, lead } = this.project(projectId);
     const mine = this.world.tasks.filter((task) => task.projectId === projectId);
     const running: T.Pausing["running"] = mine.flatMap((task) => task.phaseDetails.filter((phase) => phase.status === "working")
-      .map((phase) => ({ phaseId: phase.id, generation: phase.run!.generation, name: phase.name, projectId, taskId: task.id, title: task.title })));
+      .map((phase) => ({ phaseId: phase.id, generation: phase.run!.generation, name: phase.name, projectId, taskId: task.id, title: task.title, ...(this.noRoom.has(phase.id) && { waits: true }) })));
     if (lead?.status === "working" && lead.run) running.push({ phaseId: `lead-${projectId}`, generation: lead.run.generation, name: "Lead", projectId });
     const held = !paused ? [] : mine.filter((task) => this.#held(task));
     const { starts, goesOn } = this.#then(held);
@@ -989,7 +1013,7 @@ export class Mock {
     // A Lead that goes on keeps what it took, and gives the rest to the owner.
     const untaken = lead?.status === "working" && !stops ? new Set(lead.waiting.map(({ id }) => id)) : undefined;
     for (const task of this.world.tasks.filter((one) => one.projectId === projectId)) {
-      for (const phase of stops ? task.phaseDetails.filter(({ status }) => status === "working") : []) {
+      for (const phase of task.phaseDetails.filter(({ id, status }) => status === "working" && (stops || this.noRoom.delete(id)))) {
         Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail: why });
         delete phase.run!.lastSign;
         phase.status = "stopped";
@@ -1418,7 +1442,7 @@ export class Mock {
     }
     if (kind === "projects" && part === "lead" && (more === "messages" || more === "refresh")) {
       if (!repeat) more === "refresh" ? this.#refreshLead(id, body)
-        : path[4] === "change" ? this.#reword(this.#talk(id).find(({ n }) => `${n}` === (body as T.ChangeWords).message), body, [], [id]) : this.#writeToLead(id, body);
+        : path[4] === "interrupt" ? this.#interruptWith(id, body) : path[4] === "change" ? this.#reword(this.#talk(id).find(({ n }) => `${n}` === (body as T.ChangeWords).message), body, [], [id]) : this.#writeToLead(id, body);
       return this.#talk(id).slice(-TALK).map((one) => ({ marks: [], ...one })) satisfies T.LeadMessage[];
     }
     if (kind === "projects" && part === "lead") {
@@ -1426,11 +1450,19 @@ export class Mock {
       if (!repeat) more === "stop" ? this.#stopLead(project, body) : this.#setLead(project, body);
       return project;
     }
+    if (kind === "threads" && more === "interrupt") {
+      if (!repeat) this.#interruptWith(id, body);
+      return this.threads.shown(id);
+    }
     if (kind === "threads" && more === "change") {
       if (!repeat) this.#reword(this.thread(id).talk.find(({ n }) => `${n}` === (body as T.ChangeWords).message), body, [], [], [id]);
       return this.threads.shown(id);
     }
     if (kind === "threads") return this.threads.shown(!id ? repeat ?? this.#startThread(body) : repeat ? id : this.#changeThread(this.thread(id), part, body));
+    if (kind === "phases" && part === "notes" && more === "interrupt") {
+      if (!repeat) this.#interruptWith(id, body);
+      return this.#full(this.phase(id)[1]);
+    }
     if (kind === "phases" && part === "notes" && more === "change") {
       const [phase, task] = this.phase(id);
       const { message, text, publication } = body as T.ChangeNote;
@@ -3093,13 +3125,7 @@ export class Mock {
       sameReceiver(phase, b);
       this.#mayInterrupt(b, phase.run?.accountId ?? "");
       if (phase.status === "result") withdraw(phase);
-      if (b.interrupt) {
-        fates.interrupts(phase.run!);
-        if (this.endsSlowly) delete phase.run!.endedAt;
-        phase.status = "stopped";
-        this.#log(phase.id, "orchard", "You interrupted it.");
-        this.#later(2, () => this.goesOnIn(phase.id));
-      }
+      if (b.interrupt) this.#interrupts(phase.id);
       return this.#deliver(task, phase.id, "note", b.text);
     }
     if (what === "branch") {

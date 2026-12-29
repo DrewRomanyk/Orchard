@@ -460,6 +460,9 @@ sent! {
         thread_id: Id,
         /// Of the task, or the first line of the thread.
         title: String,
+        /// Only in `Pausing`, and true: it waits for room on the disk and did not begin, so the pause
+        /// ends it.
+        waits: bool,
     }
 
     struct StartsThen {
@@ -3643,6 +3646,27 @@ received! {
         message: Id,
         was: String,
         text: Option<String>,
+        publication: i64,
+    }
+
+    /// The agent at work ends now and goes on with this message of the owner first, which waits already.
+    /// Refused if it got the message, if another agent is at work, or if it cannot go on. Then it works on.
+    struct InterruptWith {
+        request_id: RequestId,
+        /// As in `ChangeWords`.
+        message: String,
+        /// Its text on screen.
+        was: String,
+        /// Of the run at work on screen.
+        generation: i64,
+    }
+
+    /// The same with a note to a phase.
+    struct InterruptWithNote {
+        request_id: RequestId,
+        message: Id,
+        was: String,
+        generation: i64,
         publication: i64,
     }
 
