@@ -574,8 +574,7 @@ fn noted_copies(places: &places::Places) -> Vec<orchard_store::Folder> {
     let noted = copies.into_iter().filter_map(|copy| {
         let of = fs::read(copy.join(COPY_OF)).ok()?;
         let CopyOf { path, git } = serde_json::from_slice(&of).ok()?;
-        // Else it stands in another place than it says.
-        (places.read_by_threads(&git) == copy).then_some(orchard_store::Folder { path, git })
+        Some(orchard_store::Folder { path, git })
     });
     noted.collect()
 }
@@ -604,13 +603,20 @@ fn with_age(name: &str, limit: room::Limit) -> room::Limit {
 }
 
 impl places::Places {
-    /// Every folder of git that is Orchard's own.
+    /// Every folder of git that is Orchard's own, by the names that it gives. The owner can have put
+    /// others beside them.
     fn copies(&self) -> Vec<PathBuf> {
-        let folders = ["projects", "notes", "folders"].map(|name| self.private().join(name));
-        let folders = folders.into_iter().filter(|folder| is_folder(folder));
-        let entries = folders.flat_map(|folder| fs::read_dir(folder).into_iter().flatten());
-        let copies = entries.flatten().map(|entry| entry.path());
-        let copies = copies.chain([self.threads()]);
+        let named = |folder: &str, is_own: fn(&str) -> bool| {
+            let folder = self.private().join(folder);
+            let entries = is_folder(&folder).then(|| fs::read_dir(folder));
+            let entries = entries.into_iter().flatten().flatten().flatten();
+            let own = entries.filter(move |entry| entry.file_name().to_str().is_some_and(is_own));
+            own.map(|entry| entry.path())
+        };
+        let copies = named("projects", places::is_copy)
+            .chain(named("notes", places::is_copy))
+            .chain(named("folders", places::is_read_copy))
+            .chain([self.threads()]);
         copies.filter(|copy| is_folder(copy)).collect()
     }
 
