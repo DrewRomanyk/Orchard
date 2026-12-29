@@ -874,8 +874,9 @@ test("the page waits with loading again while the owner is writing, and says so"
 /** What one browser keeps of the owner's words. */
 function words(): Kept & { all: Map<string, unknown> } {
   const all = new Map<string, unknown>();
+  const stands: Kept["stands"] = (_, key, { value }) => all.get(key) === value;
   return {
-    all, read: () => new Map([...all].map(([key, value]) => [key, { value }])), write: (_, key, { value }) => void all.set(key, value), holds: (_, key, { value }) => all.get(key) === value,
+    all, read: () => new Map([...all].map(([key, value]) => [key, { value }])), write: (_, key, { value }) => void all.set(key, value), holds: stands, stands, noRoom: () => false,
     drop: (_, key) => void all.delete(key), forget: () => all.clear(),
   };
 }
@@ -1317,6 +1318,47 @@ test("a window that only looks at another project keeps nobody from writing on",
   // Whose words are not kept does not say where the others go either.
   there.setDraft("new task", "Ring");
   assert.deepEqual(kept(), { "new task": "Paint the bells", "new task in": "prj-1" });
+});
+
+test("the project that is chosen last for words that are kept is kept too, whoever opened them meanwhile", async () => {
+  const { hosts: [here], another, shared } = await twoWindows();
+  const goesFor = () => keptIn(() => shared).read({ owner: "Drew", demo: false }).get("new task in")?.value;
+  const show = (host: Host, project: string) => host.setDraft("new task in", project); // As the page does it by itself too.
+  here.setDraft("new task", "Paint");
+  show(here, "prj-1");
+  const there = another();
+  await there.open();
+  await settled();
+  show(there, "prj-1");
+  show(here, "prj-2");
+  assert.deepEqual([goesFor(), here.hasDrafts()], ["prj-2", false]);
+  here.setDraft("new task", "Paint the bells");
+  show(there, "prj-3");
+  assert.deepEqual([goesFor(), here.hasDrafts()], ["prj-2", false], "that one still shows the older words");
+  // What another window chose for the words beside that is not written over.
+  there.setDraft("new task start", { name: "Bells" });
+  here.setDraft("new task start", { name: "Tower" });
+  assert.deepEqual(keptIn(() => shared).read({ owner: "Drew", demo: false }).get("new task start")?.value, { name: "Bells" });
+  assert.deepEqual([here.hasDrafts(), there.draft("new task start")], [true, { name: "Bells" }]);
+});
+
+test("a project that found no room is told as lost until there is some again", async () => {
+  let room = true;
+  const box = storage((name) => room || !name.endsWith(" in"));
+  const { host } = await open({ words: keptIn(() => box) });
+  room = false;
+  host.setDraft("new task", "Paint");
+  assert.equal(host.hasDrafts(), false);
+  host.setDraft("new task in", "prj-1");
+  assert.equal(host.hasDrafts(), true);
+  room = true;
+  host.setDraft("new task", "Paint the bells");
+  assert.deepEqual([host.hasDrafts(), box.all.size], [false, 2]);
+  room = false;
+  host.setDraft("new task in", "prj-2");
+  assert.equal(host.hasDrafts(), true);
+  for (const key of ["new task", "new task in"]) host.setDraft(key, undefined);
+  assert.equal(host.hasDrafts(), false);
 });
 
 test("words that found no room stay those of their session, whatever is chosen in the next one", async () => {

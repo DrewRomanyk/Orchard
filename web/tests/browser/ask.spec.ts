@@ -158,6 +158,22 @@ test("what one wrote is there after a reload and in a new window, for the same p
   await expect(wish(page)).toHaveValue("");
 });
 
+test("the project that is picked after another window opened the same words is there after a reload", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-orchard/new");
+  await wish(page).fill("Ring only by day");
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/projects/prj-orchard/new`);
+  await expect(wish(other)).toHaveValue("Ring only by day");
+  await pickProject(page, "Engineering pack");
+  await page.goto(`${orchard.url}#/work`);
+  await page.reload();
+  await expect(page.locator("h1")).toHaveText("All work");
+  await page.keyboard.press("Alt+KeyN");
+  await expect(projectChoice(page)).toHaveAccessibleName("Project: Engineering pack");
+  await expect(wish(page)).toHaveValue("Ring only by day");
+  await other.close();
+});
+
 test("a second window that was open before keeps the words of the first one, and says that its own would be lost", async ({ page, orchard }) => {
   await orchard.open("projects/prj-pack/new");
   const other = await page.context().newPage();

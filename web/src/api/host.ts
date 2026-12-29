@@ -1,5 +1,5 @@
 import { eventReader } from "./events.ts";
-import { ANSWER, isTap, isWish, keptNowhere, startOf, WISH_IN, wordsOf, type Kept, type Whose, type Written } from "./kept.ts";
+import { ANSWER, isTap, isWish, keptNowhere, NEW_TASK, startOf, WISH_IN, wordsOf, type Kept, type Whose, type Written } from "./kept.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
 import type { Command, LogLine, Refusal, Session } from "./types.ts";
@@ -240,7 +240,7 @@ export class Host {
       const again = isTap(key) && was !== undefined && JSON.stringify(was.value) === JSON.stringify(value);
       const written = { value, began: whose?.began, mark: again ? was.mark : Math.random().toString(36).slice(2) };
       this.#drafts.set(key, written);
-      if (whose) kept?.write(whose, key, written);
+      this.#store(key, written);
       if (!again) this.#claim(key, written);
     }
     this.#tell();
@@ -252,15 +252,21 @@ export class Host {
    * the project that their window shows, also if another one only looked at them at its own.
    */
   #claim(key: string, by: Written): void {
-    const [whose, kept, words] = [this.#whose, this.#keptAt(key), wordsOf(key)];
+    const words = wordsOf(key);
     if (key !== words && !isTap(key)) return;
     for (const one of [key === words ? `${words} in` : words, startOf(words)]) {
       const was = this.#drafts.get(one);
       if (!was) continue;
       const claimed = { ...by, value: was.value };
       this.#drafts.set(one, claimed);
-      if (whose) kept?.write(whose, one, claimed, one === WISH_IN && kept.holds(whose, key, by));
+      this.#store(one, claimed);
     }
+  }
+
+  /** Where words go belongs to them, so the window whose words are there also says that over what another one said. */
+  #store(key: string, written: Written): void {
+    const [whose, kept, words] = [this.#whose, this.#keptAt(key), this.#drafts.get(NEW_TASK)];
+    if (whose) kept?.write(whose, key, written, key === WISH_IN && words !== undefined && kept.stands(whose, NEW_TASK, words));
   }
 
   /** Whether this went out with that tap, and nobody wrote it anew since. Undefined if both are from before there were marks. */
@@ -295,8 +301,13 @@ export class Host {
 
   /** Whether loading the page again would lose anything. Closing the tab also takes the begun answers, and a browser does not say which of the two comes. */
   hasDrafts(): boolean {
-    // For which project a new task is was chosen, not written, and the address of its page says it too.
-    return [...this.#drafts].some(([key, written]) => key !== WISH_IN && !(this.#whose && this.#keptAt(key)?.holds(this.#whose, key, written)));
+    const whose = this.#whose;
+    return [...this.#drafts].some(([key, written]) => {
+      const kept = this.#keptAt(key);
+      if (!whose || !kept) return key !== WISH_IN;
+      // Another window may choose for which project a new task is. That is no loss, but it is one if there was no room for it.
+      return key === WISH_IN ? kept.noRoom(whose, key) : !kept.holds(whose, key, written);
+    });
   }
 
   /** Finds out who is signed in, and signs in with a code if there is one. */
