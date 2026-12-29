@@ -3,9 +3,9 @@ import { optional, PARTS } from "../../mock/optional.ts";
 import { audit, dock, expect, part, test, startLater, type Orchard } from "./orchard.ts";
 
 const approve = (page: Page) => page.getByRole("region", { name: /^Approve r/ });
-const box = (of: Page | Locator, name: string) => of.getByRole("checkbox", { name: new RegExp(`^${name} optional`) });
+const box = (of: Page | Locator, name: string) => of.getByRole("checkbox", { name: new RegExp(`^Include ${name} optional`) });
 const way = (page: Page) => page.getByRole("list", { name: "The way of this task" });
-const left = (page: Page) => part(page, "Brief").getByRole("region", { name: "What this task can leave out" });
+const left = (page: Page) => part(page, "Brief").getByRole("region", { name: "Optional parts of this task" });
 const taps = ({ sent }: Orchard) => sent().filter(({ path }) => /\/(approve|accept)$/.test(path)).map(({ body }) => body);
 const usual = ({ mock }: Orchard) => { mock.project("prj-orchard").agent = { accountId: "acc-codex" }; };
 
@@ -19,7 +19,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     // The design only recommends. What each may do is Orchard's own sentence.
     await expect(box(area, "Rollout")).toBeChecked();
     await expect(box(area, "Rollout")).toHaveAccessibleDescription(/An agent may change files, on a branch of its own\. The brief recommends yes: “The time zone changes for every member at once.*Off by default\. “When members get the change behind a feature flag\.”/);
-    await expect(box(area, "Log check")).not.toBeChecked();
+    // A tick means that it is there, and a step says to which phase it belongs, also to somebody who sees no indent.
+    await expect(area.getByRole("group", { name: "Optional parts of this task" }).getByRole("checkbox", { name: "Include Rollout optional phase", exact: true })).toBeVisible();
+    await expect(area.getByRole("checkbox", { name: "Include Log check optional step in Rollout", exact: true })).not.toBeChecked();
     await expect(box(area, "Log check")).toHaveAccessibleDescription(/only reads here and changes no files\. The brief recommends no: “A wrong time shows on the page itself\.”/);
     await expect(way(page)).not.toContainText("Rollout");
     await audit(page);
@@ -44,7 +46,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     // What was left out and why stands with the design.
     await page.goto(page.url().replace(/#.*/, "#/tasks/t-guide?show=design"));
     await expect(left(page)).toContainText("Rollout: you switched it on.");
-    await expect(left(page)).toContainText("Log check: left out. The brief recommends no: “A wrong time shows on the page itself.”");
+    await expect(left(page)).toContainText("Log check in Rollout: left out. The brief recommends no: “A wrong time shows on the page itself.”");
     await audit(page);
   });
 }
@@ -75,7 +77,7 @@ test("a later change needs another approval, and what cannot change says why", a
   await expect(button).toBeDisabled();
   await expect(dock(page)).toContainText("Nothing is switched yet.");
   const asked = page.getByRole("region", { name: "What is asked of you" });
-  await expect(asked).toContainText("You are changing what this task leaves out");
+  await expect(asked).toContainText("You are changing the optional parts of this task");
   await expect(asked).not.toContainText("waits for your yes");
   await dock(page).getByRole("button", { name: "Leave it as it is" }).click();
   await expect(left(page)).toBeVisible();
@@ -84,6 +86,34 @@ test("a later change needs another approval, and what cannot change says why", a
   await (await startLater(page)).click();
   await expect(way(page)).toContainText("Switch it on");
   expect(taps(orchard)).toMatchObject([{ publication: 1, revision: 1, optional: [{ name: "Rollout", on: true }, { name: "Log check", on: false }] }]);
+});
+
+test("a step switched on in a phase that is off again is nothing to approve, and nobody is kept where nothing can be switched", async ({ page, orchard }) => {
+  const task = optional(orchard.mock);
+  task.design.publication = { number: 1, revision: 1, by: "Drew", at: new Date().toISOString() };
+  await orchard.open("tasks/t-guide?show=design");
+  await left(page).getByRole("button", { name: "Change this" }).click();
+  // The switches stand below a design of any length, so the page goes there and not to its top.
+  await expect(approve(page)).toBeFocused();
+  // After an approval the next step is not what comes after this.
+  await expect(dock(page)).not.toContainText("Then ");
+  const button = dock(page).getByRole("button", { name: /^Approve/ }).first();
+  await box(approve(page), "Rollout").click();
+  await box(approve(page), "Log check").click();
+  await expect(button).toBeEnabled();
+  await box(approve(page), "Rollout").click();
+  await expect(box(approve(page), "Log check")).not.toBeChecked();
+  await expect(button).toBeDisabled();
+  await expect(dock(page)).toContainText("Nothing is switched yet.");
+
+  // Meanwhile the work went on without them.
+  const asked = page.getByRole("region", { name: "What is asked of you" });
+  await expect(asked).toContainText("You are changing the optional parts of this task");
+  for (const one of task.optional!) one.fixed = "Later work has begun without it. To switch it on, open the result before it again first.";
+  orchard.mock.changed([task.id]);
+  await expect(approve(page)).toHaveCount(0);
+  await expect(page.getByText("You are changing the optional parts of this task")).toHaveCount(0);
+  await expect(left(page)).toContainText("Rollout: left out.");
 });
 
 test("another choice for the same design says which open questions it closes", async ({ page, orchard }) => {
@@ -131,7 +161,7 @@ test("news about what can be left out stops the tap", async ({ page, orchard }) 
   await expect(box(approve(page), "Rollout")).toBeChecked();
   task.optional![0]!.advice = { on: false, why: "The change is small." };
   orchard.mock.changed([task.id]);
-  await expect(page.getByRole("group", { name: "What changed" })).toContainText("what this task can leave out, or what the brief recommends for it");
+  await expect(page.getByRole("group", { name: "What changed" })).toContainText("the optional parts of this task, or what is recommended for them");
   expect(taps(orchard)).toEqual([]);
 });
 
@@ -174,7 +204,7 @@ test("news beside another choice leaves the words in the bar readable", async ({
   task.optional![0]!.advice = { on: false, why: "The change is small." };
   orchard.mock.changed([task.id]);
   await expect(dock(page)).toContainText("Changed while you were here:");
-  const words = dock(page).locator("[data-slot=decide] p:visible").filter({ hasText: /^(Design r|Then )/ });
+  const words = dock(page).locator("[data-slot=decide] p:visible").filter({ hasText: /^(Brief r|Then )/ });
   await expect(words.first()).toBeVisible();
   for (const one of await words.all()) expect((await one.boundingBox())!.width).toBeGreaterThan(100);
   await audit(page);

@@ -520,6 +520,13 @@ fn a_workflow_can_begin_with_a_phase_that_designs() {
         ),
         (
             json!([
+                designs(vec![draft()]),
+                {"name": "Build", "optional": "If it is large.", "steps": [write()]}
+            ]),
+            "that the design is for and that is not optional",
+        ),
+        (
+            json!([
                 designs(vec![draft(), step("Look", json!({"readOnly": false}))]),
                 phase("Build", vec![write()])
             ]),

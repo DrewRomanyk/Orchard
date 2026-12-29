@@ -263,6 +263,7 @@ impl Store {
         add_revision(&mut tx, tap.space, tap.owner, task, after + 1, text).await?;
         if writes == Writes::Design {
             is_design(&mut tx, tap.space, task, after + 1, None).await?;
+            optional::advise_nothing(&mut tx, tap.space, task).await?;
         }
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;

@@ -13,7 +13,7 @@ import { Doc, Inert, Prose, Said } from "../text/Text.tsx";
 import { compare, condense, type Row } from "../ui/lines.ts";
 import { nameOf, textAt, type TextAt } from "../ui/design.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
-import { everyStep } from "../ui/optional.ts";
+import { canChooseAgain, everyStep } from "../ui/optional.ts";
 import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { designPanel } from "../ui/tabs.ts";
@@ -23,7 +23,8 @@ import { AcceptBrief } from "./AcceptBrief.tsx";
 import { Approve, useSwitched } from "./Approve.tsx";
 import { WithChips } from "./Chip.tsx";
 import { ReviewLine, ReviewPart, useTicks } from "./DesignReview.tsx";
-import { LeftToOwner } from "./Optional.tsx";
+import { LeftToOwner, OPTIONAL } from "./Optional.tsx";
+import { leadTo } from "./Part.tsx";
 import { Reopen } from "./Reopen.tsx";
 import type { TaskView } from "./Task.tsx";
 import { Details } from "./TaskFacts.tsx";
@@ -115,7 +116,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
   }
 
   const optional = part === "design" ? task.optional : undefined;
-  const canSwitch = isLatest && approved && !dropped && !draft && optional?.some(({ fixed }) => fixed === undefined);
+  const canSwitch = isLatest && !draft && optional !== undefined && canChooseAgain(task);
   const again = canSwitch && bar && switched !== undefined;
   const lines = text === undefined ? 0 : text.split("\n").length;
   const total = mode === "changes" ? (rows?.length ?? 0) : mode === "all" ? lines : 0;
@@ -194,10 +195,10 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
         </div>
       )}
       {approved && optional && !again && (
-        <section aria-label="What this task can leave out" className="grid max-w-184 grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
-          <h3 className="font-semibold">What this task can leave out</h3>
-          <LeftToOwner of={optional} steps={everyStep(task)} />
-          {canSwitch && <Button variant="outline" onClick={() => { setSwitched(switched ?? {}); view.design({ at: part }); }}>Change this</Button>}
+        <section aria-label={OPTIONAL} className="grid max-w-184 grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
+          <h3 className="font-semibold">{OPTIONAL}</h3>
+          <LeftToOwner word={word} of={optional} steps={everyStep(task)} />
+          {canSwitch && <Button variant="outline" onClick={() => { setSwitched(switched ?? {}); view.design({ at: part }); setTimeout(() => leadTo("approve", part)); }}>Change this</Button>}
         </section>
       )}
       {again && <Approve key={`again ${shown}`} view={view} shown={shown} off={off} write={undefined} again={{ leave: () => { setSwitched(undefined); view.design({ at: part }); } }} />}

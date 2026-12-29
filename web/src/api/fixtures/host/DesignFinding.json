@@ -1,0 +1,33 @@
+[
+  {
+    "found": {
+      "evidence": "Acceptance has one case, about the switch.",
+      "text": "No case says how anybody sees that it is quiet.",
+      "weight": "matters"
+    }
+  },
+  {
+    "answer": {
+      "became": "repaired",
+      "revision": 3,
+      "why": "Under Acceptance."
+    },
+    "found": {
+      "evidence": "Acceptance has one case, about the switch.",
+      "text": "No case says how anybody sees that it is quiet.",
+      "weight": "matters"
+    }
+  },
+  {
+    "answer": {
+      "became": "not_followed",
+      "revision": 3,
+      "why": "Under Acceptance."
+    },
+    "found": {
+      "evidence": "Acceptance has one case, about the switch.",
+      "text": "No case says how anybody sees that it is quiet.",
+      "weight": "matters"
+    }
+  }
+]

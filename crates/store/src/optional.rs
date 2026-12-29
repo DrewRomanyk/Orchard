@@ -164,6 +164,47 @@ pub(crate) async fn advise(
     Ok(())
 }
 
+/// The owner wrote a design themselves, and what an agent recommended with an older one says nothing about it.
+pub(crate) async fn advise_nothing(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<()> {
+    sqlx::query("UPDATE optional_parts SET advice=NULL, why=NULL WHERE space=? AND task=?")
+        .bind(space)
+        .bind(task)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// Whether this is what the newest design recommends already.
+pub(crate) async fn is_advised(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    advice: &[Advice],
+) -> Result<bool> {
+    for one in advice {
+        let same: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM optional_parts
+            WHERE space=? AND task=? AND part=? AND name=? AND advice=? AND why=?)",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(one.part.name())
+        .bind(&one.name)
+        .bind(one.on)
+        .bind(&one.why)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !same {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// With an approval. It has to be one choice for each, see [`fits`].
 pub(crate) async fn choose(
     tx: &mut SqliteConnection,

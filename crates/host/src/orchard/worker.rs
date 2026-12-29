@@ -520,12 +520,13 @@ impl Orchard {
         let task = standing.is_for.task().unwrap_or_default();
         let current = brief::subject_revision(standing.designs, standing.publication);
         if let Some(named) = help.subject_revision.as_ref().filter(|r| **r != current) {
+            let part = if standing.designs { "brief" } else { "design" };
             return Err(Refusal::new(
                 Problem::Outdated,
                 format!(
                     "`subjectRevision` is {named}, but you work from {current}. Nothing was \
-                     asked. Call get_brief again. Copy its `subjectRevision` if the question still \
-                     applies."
+                     asked. Call get_brief again. Copy `{part}.subjectRevision` if the question \
+                     still applies."
                 ),
             ));
         }

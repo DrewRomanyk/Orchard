@@ -243,8 +243,9 @@ impl Orchard {
             // Another answer came meanwhile. The next look asks again.
             return Ok(());
         }
-        let view = self.still_has_its_merges(&one.phase).await?;
-        let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
+        // An approval meanwhile can have left out steps, so its place can be another one.
+        let (view, position) = self.still_has_its_merges(&one.phase).await?;
+        let publication = view.yes_for(position);
         let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
         fault::point("limit is over");
         let handed = (self.store).go_on_after_limit(SPACE, one, order, known.as_deref());
@@ -323,12 +324,12 @@ impl Orchard {
     }
 
     /// What it builds on is still in its base, or the owner has to say that this is fine.
-    async fn still_has_its_merges(&self, phase: &str) -> Reply<store::TaskView> {
+    async fn still_has_its_merges(&self, phase: &str) -> Reply<(store::TaskView, usize)> {
         let (view, position) = self.phase_in_task(phase).await?;
         if let Some(base) = &view.phases[position].base {
             self.has_its_merges(&view, position, base, None).await?;
         }
-        Ok(view)
+        Ok((view, position))
     }
 
     /// The tool does not take what the owner named. Nothing else takes its place, and they are asked. After

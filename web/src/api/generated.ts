@@ -1489,6 +1489,25 @@ export type DesignEdit = {
   closes: Array<string>,
 };
 
+export type DesignFinding = {
+  found: Finding,
+  /** Absent as long as it is open. */
+  answer?: FindingAnswer,
+};
+
+/** What somebody who did not write a design found in exactly one version of it. It approves nothing. */
+export type DesignReview = {
+  resultId: string,
+  accountId: string,
+  at: string,
+  word: ReviewWord,
+  summary: string,
+  /** What it should have looked at and could not. */
+  gaps: Array<string>,
+  /** The heaviest first. Everybody counts them from 1 in this order. */
+  findings: Array<DesignFinding>,
+};
+
 export type DesignRevision = {
   number: number,
   /** Markdown. Show it as inert text: no HTML, images or remote content. */
@@ -1510,6 +1529,8 @@ export type DesignVersion = {
   reviews: Array<RunOfTask>,
   /** Absent if the owner wrote it. */
   wrote?: RunOfTask,
+  /** The newest one that is over. */
+  review?: DesignReview,
 };
 
 /** How far a task is in which an agent designs with the owner. See decision 021. */
@@ -1526,6 +1547,11 @@ export type Designing = {
   accepted?: Publication,
   /** The newest of `versions`, with its text. */
   design?: DesignRevision,
+  /**
+   * The step of a review that is open only because the design changed after one. The owner can
+   * approve the newest version without it, or start it.
+   */
+  reviewAgain?: string,
 };
 
 /** What the owner runs so that checks find their downloads. Orchard never does. */
@@ -1732,6 +1758,20 @@ export type Finding = {
   evidence: string,
   place?: FoundAt,
 };
+
+/** Words of the agent that designs. Nobody checked them. */
+export type FindingAnswer = {
+  became: FindingBecame,
+  why: string,
+  /** The version that it wrote with this. */
+  revision: number,
+};
+
+/**
+ * - `repaired`: the next version of the design has it.
+ * - `not_followed`: the agent that designs decided against it, and said why.
+ */
+export type FindingBecame = "repaired" | "not_followed";
 
 export type FinishPullRequest = {
   requestId: string,
@@ -6078,7 +6118,9 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Delivery: { state: "DeliveryState" },
   DeliveryState: ["waiting", "delivered", "failed"],
   Design: { revisions: "RevisionLine", latest: "DesignRevision", publication: "Publication", edit: "DesignEdit", untouched: "Untouched" },
-  DesignVersion: { reviews: "RunOfTask", wrote: "RunOfTask" },
+  DesignFinding: { found: "Finding", answer: "FindingAnswer" },
+  DesignReview: { word: "ReviewWord", findings: "DesignFinding" },
+  DesignVersion: { reviews: "RunOfTask", wrote: "RunOfTask", review: "DesignReview" },
   Designing: { brief: "DesignRevision", versions: "DesignVersion", accepted: "Publication", design: "DesignRevision" },
   Downloads: { preparing: "Preparing" },
   Draft: { mentions: "Mentions" },
@@ -6095,6 +6137,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   FileKind: ["program", "ordinary", "link"],
   FileWas: ["added", "changed", "removed"],
   Finding: { weight: "Weight", place: "FoundAt" },
+  FindingAnswer: { became: "FindingBecame" },
+  FindingBecame: ["repaired", "not_followed"],
   FinishPullRequest: { shown: "SendingShown", byItself: "ActsThen" },
   FolderKind: ["bundle", "pack", "runner", "kind"],
   FolderRead: { at: "ReadAt" },

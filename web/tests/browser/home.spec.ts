@@ -654,7 +654,7 @@ test("the ticket that a task follows stands before its title, once the owner kno
   await expect(late.getByRole("link").and(page.locator(":not([data-chip] *)"))).toHaveText("Result: Refuse late saves from a stopped worker");
   const chip = late.getByRole("link", { name: "Ticket WEB-142: Members call" });
   await expect(chip).toContainText("WEB-142");
-  await expect(row(page, "Write the first-run guide").getByRole("link")).toHaveText("Brief: Write the first-run guide");
+  await expect(row(page, "Write the first-run guide").getByRole("link")).toHaveText("Approval: Write the first-run guide");
   ticket(orchard.mock, "t-pays", "WEB-7");
   await page.reload();
   const work = page.getByRole("table", { name: "Working" });

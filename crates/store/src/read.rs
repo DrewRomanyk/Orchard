@@ -1140,12 +1140,17 @@ impl Store {
             }
         }
         let approved = summary.publication.as_ref().map(|p| p.revision);
-        let edit = match approved.filter(|approved| *approved != summary.revision) {
-            Some(approved) => {
+        // A brief that nobody accepted can be newer than the design, and it is no other design.
+        let newest = match &summary.designing {
+            Some(now) => (now.versions.last()).map(|newest| (newest.revision, design.as_ref())),
+            None => Some((summary.revision, Some(&text))),
+        };
+        let edit = match approved.zip(newest).filter(|(old, (new, _))| old != new) {
+            Some((approved, (_, newest))) => {
                 let old = revision(&mut tx, space, task, approved).await?;
                 Some(compare(
                     &old.unwrap_or_default(),
-                    &text,
+                    newest.map_or("", String::as_str),
                     &cited(&summary.requests),
                 ))
             }
