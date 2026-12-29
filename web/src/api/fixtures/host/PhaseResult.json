@@ -1,6 +1,7 @@
 [
   {
     "at": "2026-12-21T22:20:00Z",
+    "checksFirst": true,
     "commit": "c1",
     "gaps": [
       "Windows"
@@ -67,10 +68,16 @@
   },
   {
     "at": "2026-12-21T22:20:00Z",
+    "checksLeft": "The result names a gap.",
     "commit": "c1",
     "decision": {
       "at": "2026-12-21T22:20:00Z",
       "by": "Drew",
+      "byChecks": {
+        "tests": [
+          "tests/ring.rs"
+        ]
+      },
       "checks": [
         {
           "attempt": 1,

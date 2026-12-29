@@ -16,10 +16,10 @@ use orchard_core::{
     touched::Touched,
 };
 use orchard_store::{
-    Accepts, Approve, Asked, Asking, ByItself, CheckOn, CheckState, Choice, Decide, Finished,
-    Handed, LeadStarted, Looked, NeedsAt, NewPhase, NewProject, NewTask, Order, PauseShown,
-    ResultView, Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, StartsByItself,
-    Store, ToAccept, Verdict, Wording,
+    Accepts, Approve, Asked, Asking, ByItself, CheckLook, CheckOn, CheckState, Choice, Decide,
+    Finished, Handed, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, Order, ResultView,
+    Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, StartsByItself, Store, ToAccept,
+    Verdict, Wording,
 };
 use sqlx::{ConnectOptions, Result, sqlite::SqliteConnectOptions};
 
@@ -380,7 +380,7 @@ async fn a_step_that_passed_leads_to_the_next_one_and_the_review_to_the_owner() 
         assert!(decision.accepted && decision.by_checks && !decision.despite_checks);
         assert_eq!((&*decision.by, decision.lead_said), ("orchard", None));
         assert_eq!(decision.rested_on.unwrap().checks.len(), 1);
-        let looked = Looked {
+        let looked = CheckLook {
             because: None,
             tests: vec!["tests/loud.rs".into()],
         };
