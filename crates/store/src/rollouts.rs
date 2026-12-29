@@ -76,6 +76,8 @@ pub struct FlagBefore {
     /// The last move, as long as nobody knows what came of it. "Off" twice is off, so of that only one
     /// whose program runs now.
     pub tried: Option<Tried>,
+    /// What an agent found in the logs, as long as the owner did not answer.
+    pub found: Option<String>,
     /// The ID of that right.
     pub rollout: String,
 }
@@ -143,6 +145,8 @@ pub struct RolloutView {
     pub moves: Vec<MoveView>,
     /// Set if the schedule names a log.
     pub logs: Option<LogsView>,
+    /// See [`FlagBefore::found`].
+    pub found: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -548,13 +552,15 @@ async fn flags_before(
             // Then what was measured since says nothing about whoever has it now.
             at.read_to = i64::MAX;
         }
+        let found: Option<String> = row.try_get("found")?;
         all.push(FlagBefore {
             flag: row.try_get("artifact")?,
-            shown: json(&(&id, &ended, on_screen(&row)?, stands)),
+            shown: json(&(&id, &ended, on_screen(&row)?, stands, &found)),
             paused: !is_over && is_paused,
             off_by_owner: !is_over && row.try_get("off_by_owner")?,
             at: (!is_over).then_some(at),
             tried,
+            found: found.filter(|_| !is_over),
             rollout: id,
         });
     }
@@ -689,9 +695,9 @@ pub(crate) async fn begin(
         let id = new_id(tx, "o").await?;
         sqlx::query(
             "INSERT INTO rollouts(space,id,task,publication,newest,artifact,place,numbers,schedule,
-                says,digest,set_by,set_at,seen,share,since,read_to,asked_at,is_off,off_by_owner,paused)
+                says,digest,set_by,set_at,seen,share,since,read_to,asked_at,is_off,off_by_owner,paused,found)
             SELECT ?1,?2,?3,?4,max(number),?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,
-                iif(?20,0,NULL) FROM revisions WHERE space=?1 AND task=?3",
+                iif(?20,0,NULL),?21 FROM revisions WHERE space=?1 AND task=?3",
         )
         .bind(space)
         .bind(&id)
@@ -713,6 +719,7 @@ pub(crate) async fn begin(
         .bind(at.off)
         .bind(before.is_some_and(|before| before.off_by_owner))
         .bind(before.is_some_and(|before| before.paused))
+        .bind(before.and_then(|before| before.found.as_deref()))
         .execute(&mut *tx)
         .await?;
         if let Some(logs) = one.logs {
@@ -1118,6 +1125,7 @@ async fn view(tx: &mut SqliteConnection, row: &SqliteRow) -> Result<RolloutView>
         stands: stands.transpose()?,
         measured: measured_of(row.try_get("measured")?)?,
         moves: moves.collect::<Result<_>>()?,
+        found: row.try_get("found")?,
     })
 }
 
@@ -1328,13 +1336,14 @@ impl Store {
         let last = last_move(&mut tx, space, looked.rollout).await?;
         let at = at_of(&row)?;
         let reader = Reader::read(&mut tx, space, looked.rollout).await?;
-        let logs = match (&reader, &schedule.logs) {
+        let mut logs = match (&reader, &schedule.logs) {
             (Some(reader), Some(logs)) => {
                 let step = (at.share, at.since);
                 reader.known(&mut tx, step, logs.most, now).await?
             }
             _ => Logs::default(),
         };
+        logs.found = row.try_get::<Option<&str>, _>("found")?.is_some();
         let mut given = Now {
             now,
             at,

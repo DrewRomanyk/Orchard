@@ -217,16 +217,47 @@ async fn what_it_found_waits_for_an_answer_also_when_the_time_begins_again() -> 
     assert!(matches!(said, Next::Stands(Why::NotGood(_))), "{said:?}");
     menu.worst = was_good;
     assert_eq!(menu.later(60_000).await?, watching(60_000, DAY));
-    assert!(menu.view().await?.logs.unwrap().has_found);
+    let found = menu.view().await?.found;
+    assert_eq!(found.as_deref(), Some("Prices are missing."));
     assert_eq!(menu.later(DAY).await?, asks);
     assert_eq!((menu.agents().await?, &*menu.wrote), (1, &[10.0][..]));
 
     done(menu.yes(&menu.asked().await?).await?);
-    assert!(!menu.view().await?.logs.unwrap().has_found);
+    assert_eq!(menu.view().await?.found, None);
     assert_eq!(menu.tick().await?, watching(0, 2 * DAY));
     // The answer was about that step, so an agent reads before the next one.
     assert_eq!(menu.later(2 * DAY).await?, Next::Stands(Why::LogsAreRead));
     assert_eq!(menu.agents().await?, 2);
+    Ok(())
+}
+
+/// The next design can name the same log or none. Neither answers what an agent found before.
+#[tokio::test]
+async fn another_design_does_not_answer_what_an_agent_found() -> Result<()> {
+    for names_a_log in [true, false] {
+        let mut menu = Menu::reads().await?;
+        let old_page = menu.before().await?;
+        assert!(menu.answers(Says::Found, "Prices are missing.").await?);
+        menu.tick().await?;
+        let logs = if names_a_log { LOG } else { "" };
+        let next = block(STEPS).replace("if a number", &format!("{logs}if a number"));
+        let next = design(&next).replace("# ", "# Another ");
+        let store = &menu.desk.store;
+        done(store.revise(tap(), &menu.task, &next, 1).await?);
+        if !names_a_log {
+            menu.logs = None;
+        }
+        let old = menu.approve_from(old_page.as_deref(), (2, 2, 1), true);
+        assert_eq!(old.await?, Tapped::Refused(Refusal::Outdated));
+        done(menu.approve(2, 2, 1, true).await?);
+
+        assert_eq!(menu.tick().await?, watching(0, DAY));
+        let asks = Next::Asks(Ask::LogsFound(50.0));
+        assert_eq!(menu.later(DAY).await?, asks, "with a log: {names_a_log}");
+        assert_eq!((menu.agents().await?, &*menu.wrote), (1, &[10.0][..]));
+        done(menu.yes(&menu.asked().await?).await?);
+        assert_eq!(menu.tick().await?, watching(0, 2 * DAY));
+    }
     Ok(())
 }
 

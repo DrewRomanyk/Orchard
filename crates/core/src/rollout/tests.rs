@@ -853,6 +853,7 @@ fn with_logs(numbers: bool) -> Schedule {
 
 fn read(says: Says) -> Logs {
     Logs {
+        found: false,
         last: Some(Read {
             says,
             until: NOW - 60_000,
@@ -910,6 +911,24 @@ fn only_a_clear_word_about_the_logs_lets_it_go_up() {
 }
 
 #[test]
+fn what_an_agent_found_holds_it_until_the_owner_answers() {
+    let found = |last: Logs| Logs {
+        found: true,
+        ..last
+    };
+    let asks = Next::Asks(Ask::LogsFound(50.0));
+    for last in [unasked(2), read(Says::Clear)] {
+        assert_eq!(with(&with_logs(true), found(last)), asks, "{last:?}");
+    }
+    assert_eq!(with(&schedule(), found(unasked(0))), asks, "without a log");
+    let numbers = [Some(good())];
+    let mut given = now(&numbers);
+    given.logs = found(unasked(2));
+    given.at.next = true;
+    assert_eq!(next(&schedule(), &given).1, Next::Up(50.0));
+}
+
+#[test]
 fn the_logs_never_delay_off() {
     let bad = [Some(Measured {
         highest: 0.3,
@@ -940,6 +959,7 @@ fn nobody_reads_logs_before_the_first_step() {
 fn what_nobody_could_say_is_tried_again_and_then_the_owner_is_asked() {
     let schedule = with_logs(true);
     let failed = |tries, ago, waits, left| Logs {
+        found: false,
         last: Some(Read {
             says: Says::CannotTell,
             until: NOW - ago,
@@ -977,6 +997,7 @@ fn what_nobody_could_say_is_tried_again_and_then_the_owner_is_asked() {
 #[test]
 fn a_clear_word_is_about_the_time_that_was_read() {
     let clear = |until| Logs {
+        found: false,
         last: Some(Read {
             says: Says::Clear,
             until,

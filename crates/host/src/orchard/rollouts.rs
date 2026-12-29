@@ -454,7 +454,10 @@ fn what_stays(
     };
     let paused = "This flag stays paused. You let it go on yourself.";
     let paused = before.paused.then(|| paused.into());
-    held.into_iter().chain(paused).collect()
+    let found =
+        "What an agent found in the logs still waits for your answer before this flag goes up.";
+    let found = (before.found.is_some() && !at.off).then(|| found.into());
+    held.into_iter().chain(found).chain(paused).collect()
 }
 
 /// `at` is the share of now, and `None` before anybody approved it.
@@ -536,7 +539,7 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
                     Some(step) => {
                         let step = percent(step.share);
                         match (one.schedule.watch.is_empty(), one.schedule.logs.is_some()) {
-                            _ if one.logs.as_ref().is_some_and(|logs| logs.has_found) => {
+                            _ if one.found.is_some() => {
                                 format!("Then it asks you about {step}, because of what an agent found in \
                                      the logs.")
                             }
@@ -598,7 +601,9 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
             ),
             Ask::LogsFound(to) => format!(
                 "It did not go up, because of the logs.{} Shall it go to {} all the same?",
-                last_of_logs(one, "The agent that read them"),
+                one.found.as_ref().map_or_else(String::new, |words| {
+                    format!(" The agent that read them said: {}", quoted(words))
+                }),
                 percent(*to)
             ),
             Ask::LogsUnknown(to) => format!(
@@ -1473,6 +1478,7 @@ mod tests {
             measured: vec![None],
             moves: vec![],
             logs: None,
+            found: None,
         }
     }
 
@@ -1695,6 +1701,7 @@ mod tests {
             off_by_owner: false,
             at: Some(At::given(10.0, 0)),
             tried: None,
+            found: None,
             rollout: "o1".into(),
         };
         let again = "The time of its step begins again.";
@@ -1738,6 +1745,12 @@ mod tests {
         };
         let stays = "This flag stays paused. You let it go on yourself.";
         assert!(says(&paused, 10.0, true).ends_with(stays));
+
+        let found = FlagBefore {
+            found: Some("Prices are missing.".into()),
+            ..good.clone()
+        };
+        assert!(says(&found, 10.0, true).contains("waits for your answer"));
 
         let off = |share| FlagBefore {
             at: Some(At {

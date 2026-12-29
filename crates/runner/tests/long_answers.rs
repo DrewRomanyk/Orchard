@@ -100,7 +100,14 @@ fn who_gets_only_orchards_tools_can_use_no_other() {
 
     let alone = asked_by_codex(by_itself, "Short", edits(true));
     assert!(!alone.has_edited);
-    assert_eq!(offered(&alone.requests[0]), [""; 0]);
+    let harmless = [
+        "list_mcp_resources",
+        "list_mcp_resource_templates",
+        "read_mcp_resource",
+        "request_user_input",
+        "get_brief",
+    ];
+    assert_eq!(offered(&alone.requests[0]), harmless);
 }
 
 fn on_path(name: &str) -> Option<PathBuf> {

@@ -683,6 +683,8 @@ CREATE TABLE IF NOT EXISTS rollouts (
     paused INTEGER,
     -- The change that the owner said is live, if the design names no place.
     is_live TEXT,
+    -- What an agent found in the logs, as long as the owner did not answer. The next right takes it over.
+    found TEXT,
     -- What it said the last time, and the numbers that this rests on.
     stands TEXT CHECK (json_valid(stands)),
     stands_since INTEGER,
@@ -774,8 +776,6 @@ CREATE TABLE IF NOT EXISTS log_readings (
     -- Since when it stands like this.
     at INTEGER NOT NULL,
     tries INTEGER NOT NULL,
-    -- The owner said go on since, or the flag went to another share.
-    is_over INTEGER NOT NULL DEFAULT 0 CHECK (is_over IN (0, 1)),
     PRIMARY KEY (space, rollout, number),
     CHECK (generation IS NOT NULL OR says = 'cannot_tell'),
     FOREIGN KEY (space, rollout) REFERENCES log_readers (space, rollout)
@@ -797,10 +797,10 @@ WHEN (new.ended, new.share, new.since, new.is_off) IS NOT (old.ended, old.share,
         (SELECT phase FROM log_readers WHERE space = new.space AND rollout = new.id);
 END;
 
--- What an agent found waits for the owner, also if the time of the step begins again before they answer.
-CREATE TRIGGER IF NOT EXISTS logs_are_answered AFTER UPDATE OF share, next ON rollouts
-WHEN new.share <> old.share OR new.next > old.next BEGIN
-    UPDATE log_readings SET is_over = 1 WHERE space = new.space AND rollout = new.id AND is_over = 0;
+-- What an agent found in the logs waits for a yes to the next step, or for another share.
+CREATE TRIGGER IF NOT EXISTS found_is_answered AFTER UPDATE OF share, next ON rollouts
+WHEN new.found IS NOT NULL AND (new.share <> old.share OR new.next > old.next) BEGIN
+    UPDATE rollouts SET found = NULL WHERE space = new.space AND id = new.id;
 END;
 
 -- A draft is for the version that it was written for, and for a task that still has the artifact.

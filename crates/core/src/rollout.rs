@@ -611,6 +611,9 @@ pub enum Ended {
 /// What is known of the logs of this step.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Logs {
+    /// An agent found something at this share, and the owner did not answer yet. It holds the flag also if
+    /// the time of the step begins again or another design names no log any more.
+    pub found: bool,
     /// Only one for this share and this time, because any other says nothing about them.
     pub last: Option<Read>,
     /// Since when only the logs keep it from going up. `None` if that begins now.
@@ -887,6 +890,9 @@ pub fn next(schedule: &Schedule, given: &Now<'_>) -> (At, Next) {
         return (at, Next::Stands(few));
     }
     let step = schedule.after(at.share);
+    if let Some(step) = step.filter(|_| given.logs.found && !at.next) {
+        return (at, Next::Asks(Ask::LogsFound(step.share)));
+    }
     if let (Some(step), Some(logs)) = (step, &schedule.logs)
         && !at.next
         && let Some(said) = unread(schedule, logs, given, step.share)

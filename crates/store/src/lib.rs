@@ -718,6 +718,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
                 CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0))",
         ),
         ("phases", "rollout", "TEXT"),
+        ("rollouts", "found", "TEXT"),
         ("tasks", "number", "INTEGER"),
         (
             "workers",

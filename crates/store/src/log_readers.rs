@@ -24,13 +24,6 @@ const MOST_SHOWN: i64 = 30;
 /// What a run of one of these is called wherever runs are listed.
 const NAME: &str = "Reads the logs";
 
-/// What an agent found and the owner did not answer yet.
-macro_rules! unanswered {
-    () => {
-        "(says IS 'found' AND is_over=0)"
-    };
-}
-
 const SAYS: [(Says, &str); 3] = [
     (Says::Clear, "clear"),
     (Says::Found, "found"),
@@ -85,8 +78,6 @@ pub struct LogsView {
     pub used: i64,
     /// Set while one reads.
     pub reads: Option<Worker>,
-    /// An agent found something at this share, and the owner did not answer yet.
-    pub has_found: bool,
     /// The newest one first.
     pub readings: Vec<ReadingView>,
 }
@@ -274,14 +265,10 @@ impl Reader {
         .bind(&self.phase)
         .execute(&mut *tx)
         .await?;
-        let last: Option<(Option<String>, i64, i64, i64)> = sqlx::query_as(concat!(
+        let last: Option<(Option<String>, i64, i64, i64)> = sqlx::query_as(
             "SELECT says,read_to,at,tries FROM log_readings
-            WHERE space=? AND rollout=? AND (",
-            unanswered!(),
-            " OR share=? AND since=?) ORDER BY ",
-            unanswered!(),
-            " DESC, number DESC LIMIT 1"
-        ))
+            WHERE space=? AND rollout=? AND share=? AND since=? ORDER BY number DESC LIMIT 1",
+        )
         .bind(&self.space)
         .bind(&self.rollout)
         .bind(share)
@@ -289,6 +276,7 @@ impl Reader {
         .fetch_optional(&mut *tx)
         .await?;
         Ok(Logs {
+            found: false,
             last: last.map(|(says, until, at, tries)| Read {
                 says: said(says.as_deref()),
                 until,
@@ -404,15 +392,6 @@ impl Reader {
         .bind(&self.phase)
         .fetch_optional(&mut *tx)
         .await?;
-        let has_found: bool = sqlx::query_scalar(concat!(
-            "SELECT EXISTS (SELECT 1 FROM log_readings WHERE space=? AND rollout=? AND ",
-            unanswered!(),
-            ")"
-        ))
-        .bind(&self.space)
-        .bind(&self.rollout)
-        .fetch_one(&mut *tx)
-        .await?;
         let readings: Vec<(f64, Option<String>, String, i64)> = sqlx::query_as(
             "SELECT share,says,words,at FROM log_readings WHERE space=? AND rollout=?
             ORDER BY number DESC LIMIT ?",
@@ -425,7 +404,6 @@ impl Reader {
         let readings = readings.into_iter();
         Ok(LogsView {
             used,
-            has_found,
             reads: reads.map(|generation| Worker {
                 space: self.space,
                 phase: self.phase,
@@ -481,6 +459,17 @@ impl Store {
         .await?;
         if kept.rows_affected() == 0 {
             return Ok(false);
+        }
+        if says == Says::Found {
+            sqlx::query(
+                "UPDATE rollouts SET found=?1 WHERE space=?2
+                AND id=(SELECT rollout FROM log_readers WHERE space=?2 AND phase=?3)",
+            )
+            .bind(words)
+            .bind(&worker.space)
+            .bind(&worker.phase)
+            .execute(&mut *tx)
+            .await?;
         }
         close_run(&mut tx, worker, Ending::Finished).await?;
         tx.commit().await?;
