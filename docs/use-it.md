@@ -36,6 +36,13 @@ It works the same if you reach Orchard [through SSH](start-on-linux.md#4-open-it
 
 ## A newer Orchard
 
+**If you used Orchard's plugin for T3 Code or Omnigent, do this before the `git pull`.** It takes both plugins away, because [Orchard starts agents only by itself](https://github.com/DrewRomanyk/Orchard/issues/285), and nothing else can end what they left.
+
+1. Stop each run through them, on the page of its task, and wait until its log says that it is over. If Orchard asks you to look for an agent, do that in T3 Code or Omnigent.
+2. End Orchard's sign-in there, or it lasts up to 30 days. For T3 Code, `~/.t3/bin/t3 auth session list` shows the one with `client: Orchard`, and `~/.t3/bin/t3 auth session revoke <name>` ends it. For Omnigent, the Agents and plans page shows the command that signed in. Run it once more with `out` behind it.
+3. Take `--runner` with their folder out of the command that starts Orchard, also in a service.
+4. Orchard never deletes what the plugins kept, `private/plugins/t3-code` and `private/plugins/omnigent` in [its data](../README.md#what-it-reads-sends-and-starts). You can, once no run of theirs is open and the sign-in is ended.
+
 Stop Orchard, then `git pull` and [build](../README.md#build) again. A newer one brings older data up to date when it starts, after a copy, but an older one refuses newer data. [The way back](start-on-linux.md#go-back-to-the-older-orchard) is the same on a Mac and on Linux.
 
 After a crash no next worker starts by itself, also not as one of [the tries](#a-task) that you approved. The same holds for a usage limit, unless you chose something else for that account. The task says what happened, and whether it waits for you.
@@ -46,7 +53,7 @@ After a crash no next worker starts by itself, also not as one of [the tries](#a
 |---|---|
 | [Packs](../contracts/pack/README.md) with your workflows and skills | `orchard serve --packs <folder>`. The [engineering pack](../packs/engineering/pack.json) comes along, and was [tried with Codex](../packs/engineering/trial.md). |
 | [Types of artifacts](../contracts/artifact/README.md) that follow something outside, such as a ticket, show it beside a task and act there once you allow it | Settings, Artifact types. [These](../kinds/README.md) come along. |
-| [Plugins that start agents](../contracts/runner/README.md) in another program | `orchard serve --runner <folder>`. You confirm each of their accounts once. The first is [for T3 Code](../runners/t3-code/README.md). |
+| [Plugins that start agents](../contracts/runner/README.md) in another program | `orchard serve --runner <folder>`. You confirm each of their accounts once. None comes along. |
 | [A bundle](../contracts/bundle/README.md) that holds private packs outside of this repository | `orchard serve --bundle <folder>`. [A table](../contracts/bundle/needs.md) compares what is there with your needs. |
 | [A conversation of yours that may read what needs you](../contracts/reader/README.md), such as one in Claude Code | Settings, Connected tools |
 
