@@ -88,6 +88,17 @@ fn ran(task: &Value, name: &str) -> i64 {
     phase(task, name)["run"]["generation"].as_i64().unwrap_or(0)
 }
 
+/// What needs the owner in this task, and whether it is a design.
+fn asked(orchard: &Orchard, id: &str) -> Vec<Value> {
+    let items = orchard.get("/api/inbox")["items"].clone();
+    let mut asked: Vec<_> = (items.as_array().unwrap().iter())
+        .filter(|one| one["taskId"] == id && one["section"] == "needs_you")
+        .map(|one| json!([one["kind"], one["isDesign"]]))
+        .collect();
+    asked.sort_by_key(Value::to_string);
+    asked
+}
+
 /// The next tap on every open question, and the same agent goes on.
 fn answers(orchard: &Orchard, task: &Value) {
     let open = task["requests"].as_array().unwrap().iter();
@@ -347,16 +358,11 @@ fn a_designer_that_fails_leaves_the_owner_every_way_on() {
         "it hears what is missing: {log}"
     );
 
-    let asked = || -> Vec<Value> {
-        let items = orchard.get("/api/inbox")["items"].clone();
-        let mut asked: Vec<_> = (items.as_array().unwrap().iter())
-            .filter(|one| one["taskId"] == id.as_str() && one["section"] == "needs_you")
-            .map(|one| json!([one["kind"], one["isDesign"]]))
-            .collect();
-        asked.sort_by_key(Value::to_string);
-        asked
-    };
+    let asked = || asked(&orchard, &id);
     assert_eq!(asked(), [json!(["stopped", null])]);
+    // What it was told before the owner wrote the design themselves needs nobody any more.
+    let (path, body) = note(&task, DESIGNS, "Keep it short.");
+    orchard.tap(&path, &body);
     let by_hand = json!({ "after": 1, "text": "Quiet from ten.", "isDesign": true, "accepted": 1 });
     let task = orchard.tap(&format!("/api/tasks/{id}/design"), &by_hand);
     assert_eq!(task["designing"]["versions"].as_array().unwrap().len(), 1);
@@ -371,6 +377,22 @@ fn a_designer_that_fails_leaves_the_owner_every_way_on() {
     assert_eq!(phase(&approved, BUILDS)["status"], "ready");
     orchard.start_phase(&id, BUILDS);
     orchard.until_status(&id, BUILDS, "result");
+    orchard.stop();
+}
+
+/// Only a design of the owner's own does without the agent. One that the agent saved before it failed does not.
+#[test]
+fn a_designer_that_fails_after_it_saved_a_design_still_needs_the_owner() {
+    let (_place, orchard, id) = begin(
+        "call get_brief {}\ncall write_design {\"after\": 1, \"text\": \"Quiet from ten.\"}\ncrash 3",
+    );
+    let (path, body) = accept(&orchard, &orchard.task(&id), false);
+    orchard.tap(&path, &body);
+    orchard.start_phase(&id, DESIGNS);
+    let task = orchard.until_status(&id, DESIGNS, "stopped");
+    assert_eq!(task["designing"]["versions"].as_array().unwrap().len(), 1);
+    let asked = asked(&orchard, &id);
+    assert!(asked.contains(&json!(["stopped", null])), "{asked:?}");
     orchard.stop();
 }
 
