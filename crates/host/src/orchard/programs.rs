@@ -9,7 +9,8 @@ use std::{
 };
 
 use orchard_runner::{
-    Adapter, Assignment, Outcome, Toolbox, Tried, Where, before_mise, mise_ignores, try_programs,
+    Adapter, Assignment, HOMEBREWS_SETTINGS, Outcome, Toolbox, Tried, Where, before_mise,
+    mise_ignores, try_programs,
 };
 use orchard_store::{ProjectView, Worker};
 
@@ -46,7 +47,8 @@ impl Programs {
         let here = (self.here).get_or_init(|| {
             Toolbox::new(path, &home).with_choice_for_npm(path, &home, &places.private())
         });
-        here.for_project(project, &home)
+        here.with_openssl(&HOMEBREWS_SETTINGS)
+            .for_project(project, &home)
     }
 
     /// For a worker in this folder, wherever its commands run. `strange` means that somebody else
@@ -262,7 +264,6 @@ fn in_words(place: Where, tried: &[Tried], missing: &[String]) -> Commands {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use orchard_runner::HOMEBREWS_SETTINGS;
 
     #[test]
     fn the_brief_names_what_runs_and_what_does_not() {
