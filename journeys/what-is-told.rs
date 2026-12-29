@@ -494,6 +494,9 @@ fn a_review_ends_with_a_word_that_fits_what_it_found() {
         assert_eq!(brief["review"], Value::Null);
         let why = finish(&now, Some("clear"), &[]).unwrap_err();
         assert!(why.contains("Leave `review` out"), "{why}");
+        let given = json!({ "summary": "Done", "gaps": [], "outside": ["A dark mode"] });
+        let why = call(&place, &now, "finish_phase", &given).unwrap_err();
+        assert!(why.contains("Leave `scope` and `outside` out"), "{why}");
         // Said before anything about the place, which is wrong too.
         let list = json!([{ "weight": "small", "place": { "file": "gone.txt" }, "text": "A", "evidence": "B" }]);
         let given = json!({ "summary": "Done", "gaps": [], "findings": list });
