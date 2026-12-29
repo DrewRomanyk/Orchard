@@ -42,10 +42,10 @@ It works the same if you reach Orchard [through SSH](start-on-linux.md#4-open-it
 2. **See that nothing is left.** Stop Orchard and start it without `--runner` for their folder. If the Agents and plans page says after some seconds that an agent may still be working, start Orchard with `--runner` once more and go back to step 1. If not, leave it out for good, also in a service.
 3. **End Orchard's sign-in there,** or it lasts up to 30 days.
    - T3 Code: `~/.t3/bin/t3 auth session list` shows each one with `client: Orchard`, and `~/.t3/bin/t3 auth session revoke <name>` ends it.
-   - Omnigent, in Orchard's folder: `ORCHARD_PLUGIN_DATA=<folder> node --disable-warning=ExperimentalWarning runners/omnigent/sign-in.mjs out`. The folder is the one from step 4.
+   - Omnigent, in Orchard's folder: `ORCHARD_PLUGIN_DATA=<folder> mise exec -- node --disable-warning=ExperimentalWarning runners/omnigent/sign-in.mjs out`. The folder is the one from step 4.
 4. **Delete what they kept, if you like.** Orchard never does that. It is in `private/plugins/t3-code` and `private/plugins/omnigent` in [its data](../README.md#what-it-reads-sends-and-starts), and in those with a number behind the name if you moved Orchard's folder. In T3 Code the last closed projects of Orchard's runs can stay, and you can delete them there.
 
-**If you pulled already** and Orchard names a folder that is gone, bring the plugins back: `git reflog` shows the commit from before the pull, and `git checkout <that commit> -- runners` puts them where they were. Start Orchard with the same `--runner` as before and do the steps above. `git rm -rfq runners` takes them away again.
+**If you pulled already** and Orchard names a folder that is gone, or its sign-in at Omnigent is not ended, bring the plugins back: `git reflog` shows the commit from before the pull, and `git checkout <that commit> -- runners` puts them where they were. Do the steps above, the first with Orchard started with the same `--runner` as before. `git rm -rfq runners` takes them away again.
 
 Stop Orchard, then `git pull` and [build](../README.md#build) again. A newer one brings older data up to date when it starts, after a copy, but an older one refuses newer data. [The way back](start-on-linux.md#go-back-to-the-older-orchard) is the same on a Mac and on Linux.
 
