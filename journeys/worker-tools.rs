@@ -1063,6 +1063,8 @@ async fn a_cancelled_call_keeps_its_place() {
     bridge.send(call("a", "attach_evidence", evidence)).await;
     // Once this is answered, the bridge has read both.
     bridge.ask(json!("read"), "ping", json!({})).await;
+    let early = timeout(Duration::from_millis(500), bridge.next()).await;
+    assert!(early.is_err(), "it did not wait for its turn: {early:?}");
     go.send(()).unwrap();
     let answer = bridge.next().await;
     assert!(
