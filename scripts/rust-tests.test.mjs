@@ -212,14 +212,24 @@ test("no test at all is no pass, and a named program without one is told", () =>
 });
 
 test("whoever stops it reads which ones still ran, and nothing of them goes on", () => {
-  const hangs = `echo so far; sleep 60 & echo $! > "${root}/pid"; kill -TERM $PPID; wait`;
+  const hangs = `echo so far; { sleep 60; touch "${root}/over"; } & echo $! > "${root}/pid"; kill -TERM $PPID; wait`;
   const { status, said } = run({ one: { hangs, never: "true" } }, "--at-once", "1", "--write", join(root, "report"));
   assert.equal(status, 1);
   assert.match(said, /^so far\nIt still ran after [\d.]+ s, when SIGTERM came\.$/m);
   assert.match(said, /^SIGTERM stopped this\. 1 never began\. These still ran:\n {4}one hangs$/m);
   assert.match(said, /^test result: FAILED\. 0 passed; 1 failed/m);
   assert.equal(JSON.parse(readFileSync(join(root, "report"), "utf8")).isWhole, false);
-  assert.throws(() => process.kill(Number(readFileSync(join(root, "pid"), "utf8")), 0), { code: "ESRCH" });
+  // It has its signal by now, but on a busy computer it can need a moment to go. Left alone it says that it came to its end.
+  const pid = Number(readFileSync(join(root, "pid"), "utf8")), isThere = () => {
+    try {
+      return process.kill(pid, 0);
+    } catch (error) {
+      assert.equal(error.code, "ESRCH");
+      return false;
+    }
+  };
+  while (isThere()) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  assert(!existsSync(join(root, "over")), "it was stopped, and did not end by itself");
 });
 
 test("the times of last time can be missing, empty or impossible to keep", () => {
