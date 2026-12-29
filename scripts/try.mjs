@@ -14,6 +14,10 @@
 // several names fits no test. At most four run at once for everybody, and none begins or goes on where a check needs the computer.
 // docs/decisions/005-join.md has the reasons.
 //
+//   node scripts/try.mjs "journeys/one-tap.rs it_works" --times 20 --first 261     ONLY IF ALL MERGING WAITS FOR IT, with the issue or pull request for which
+//
+// That one begins at once, before the tries that wait and also where a check then has to wait. No check stops it, and one at a time goes first.
+//
 //   node scripts/try.mjs --waits    how many tries of this computer had to wait for checks, and how long
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -173,23 +177,38 @@ export function wants(all) {
   return isKnown ? jobs.filter(one => one.status !== "completed").length : OF_A_CHECK;
 }
 const placeOf = run => /in place ([1-4])$/.exec(run.display_title)?.[1];
+/** For which issue or pull request a try goes first, as try.yml names it. */
+const firstFor = run => isOf("try")(run) && /^Try that goes first for (#\d+), /.exec(run.display_title)?.[1];
+/** What all merging waits for: a try that goes first, and the repeats of a guarding test. */
+const isUrgent = run => Boolean(firstFor(run)) || isOf("repeat")(run);
+/** A run that is "pending" waits for the one before it in its place, and this one for a computer. */
+const isUrgentShort = (runs, now) => runs.some(run => isUrgent(run) && run.status === "queued" && now - Date.parse(run.created_at) > 20_000);
 const isPlaying = job => job.status === "in_progress";
 /** Whether a job of a check waits for a computer, longer than each one does at first. */
 const isShort = (checks, now) => checks.flat().some(job => job.status === "queued" && now - Date.parse(job.created_at) > 20_000);
+const freeOf = tries => ["1", "2", "3", "4"].find(one => !tries.map(placeOf).includes(one));
+/** Which place one that goes first takes, whatever the checks want. If none is free, `goes` has the tries that have to leave theirs. */
+export function firstPlace(runs) {
+  const tries = runs.filter(isOf("try")), other = tries.find(firstFor);
+  if (other) return { by: "first", why: `a try for ${firstFor(other)} goes first already` };
+  const place = freeOf(tries) ?? placeOf(tries.toSorted((a, b) => b.id - a.id)[0]);
+  return { place, goes: tries.filter(one => placeOf(one) === place) };
+}
 /** Which place a new try may take, or why there is none. `checks` has the jobs of each check that runs, and `ofMain` how many computers a whole run of `main` has. */
 export function freePlace(runs, checks, ofMain = 0, now = Date.now()) {
   if (isShort(checks, now)) return { by: "checks", isFull: true, why: "a job of a check waits for a computer" };
-  const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), place = ["1", "2", "3", "4"].find(one => !taken.includes(one));
+  if (isUrgentShort(runs, now)) return { by: "checks", isFull: true, why: "something that all merging waits for has no computer yet" };
+  const tries = runs.filter(isOf("try")), place = freeOf(tries), playing = tries.length + runs.filter(isOf("repeat")).length;
   if (tries.length >= MOST || !place) return { by: "tries", why: `all ${MOST} places for tries are taken` };
   const need = checks.reduce((sum, jobs) => sum + wants(jobs), ofMain);
-  return need + tries.length < PLACES ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + tries.length >= PLACES, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""} may want ${need} of GitHub's ${PLACES} computers` };
+  return need + playing < PLACES ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + playing >= PLACES, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""} may want ${need} of GitHub's ${PLACES} computers` };
 }
-/** The youngest try, if it has to make room because a job of a check waits. After one that just went, that job needs a moment to take its place. */
+/** The youngest try, if it has to make room because a job of a check waits, or something that all merging waits for. After one that just went, that job needs a moment to take its place. */
 export function makesRoom(runs, checks, ofMain = 0, now = Date.now()) {
   // Beside a single one there is room for all tries, so that one waits for something else.
-  if (checks.length + (ofMain > 0 ? 1 : 0) < 2 || !isShort(checks, now)) return undefined;
+  if (!isUrgentShort(runs, now) && (checks.length + (ofMain > 0 ? 1 : 0) < 2 || !isShort(checks, now))) return undefined;
   if (runs.some(run => run.path === ".github/workflows/try.yml" && run.conclusion === "cancelled" && now - Date.parse(run.updated_at) < 60_000)) return undefined;
-  return runs.filter(isOf("try")).toSorted((a, b) => b.id - a.id)[0]?.id;
+  return runs.filter(run => isOf("try")(run) && !firstFor(run)).toSorted((a, b) => b.id - a.id)[0]?.id;
 }
 
 const root = fileURLToPath(new URL("../", import.meta.url)), cache = join(homedir(), ".cache/orchard/tries");
@@ -232,7 +251,7 @@ async function look(isRunning, isWhole = true) {
   return { runs, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: open.length > 1 };
 }
 
-const DOOR = join(cache, "door"), WAITS = join(cache, "waits.jsonl");
+const DOOR = join(cache, "door"), FIRST_DOOR = join(cache, "door-first"), WAITS = join(cache, "waits.jsonl");
 /**
  * Puts down what kept a try waiting, for whoever decides whether there are enough computers. `is` is "asks", "put off" once checks may want
  * all computers, "full" once they really had none left, "made room" for one, or "began" after so many seconds. So one that was killed while it waited is counted too.
@@ -247,9 +266,9 @@ function putOff(isFull) {
 }
 /** What the notes of a computer say together. A number of a process comes again some day, so each "asks" begins a new try. */
 export function sayWaits(notes) {
-  const tries = [], open = new Map();
-  for (const { of, is, seconds } of notes) {
-    if (is === "asks") tries.push(open.set(of, { made: 0 }).get(of));
+  const tries = [], firsts = [], open = new Map();
+  for (const { of, is, seconds, first } of notes) {
+    if (is === "asks") (first ? firsts : tries).push(open.set(of, { made: 0 }).get(of));
     const one = open.get(of);
     // Somebody can take the file away while a try waits.
     if (!one) continue;
@@ -259,14 +278,15 @@ export function sayWaits(notes) {
     // It begins again after it made room, and waited for that too.
     if (is === "began") one.seconds = (one.seconds ?? 0) + seconds;
   }
-  if (tries.length === 0) return "Nobody tried anything on this computer yet.";
+  if (tries.length + firsts.length === 0) return "Nobody tried anything on this computer yet.";
   const off = tries.filter(one => one.isPutOff), took = off.map(one => one.seconds).filter(one => one !== undefined).toSorted((a, b) => a - b), room = tries.filter(one => one.made > 0).length;
   return `Of ${tries.length} tries since ${new Date(notes[0].at).toISOString().slice(0, 16).replace("T", " ")} UTC, ${off.length} were put off because running checks may have wanted all ${PLACES} computers of GitHub, ${off.filter(one => one.isFull).length} of them while there was really none left`
-    + `${took.length > 0 ? `. Those that began waited ${sayTime(took[Math.floor((took.length - 1) / 2)])} in the middle and ${sayTime(took.at(-1))} at most, all their waits together` : ""}. ${off.length - took.length} of them never began or still wait. ${room} had to make room for a check after they began.`;
+    + `${took.length > 0 ? `. Those that began waited ${sayTime(took[Math.floor((took.length - 1) / 2)])} in the middle and ${sayTime(took.at(-1))} at most, all their waits together` : ""}. ${off.length - took.length} of them never began or still wait. ${room} had to make room for a check, or for one that goes first, after they began.`
+    + (firsts.length > 0 ? ` ${firsts.length} more went first, and waited ${sayTime(Math.max(0, ...firsts.map(one => one.seconds ?? 0)))} at most.` : "");
 }
 
 /** Only one of a computer asks GitHub for a place, because all of them share the same number of questions in an hour. */
-async function door() {
+async function door(DOOR) {
   for (;;) {
     try {
       const at = openSync(DOOR, "wx");
@@ -311,23 +331,39 @@ async function stop(id) {
     }
   }
 }
-async function start(commit, what) {
-  const from = Date.now();
-  leaves = await door();
+async function start(commit, what, first) {
+  const from = Date.now(), ownDoor = first ? FIRST_DOOR : DOOR;
+  leaves = await door(ownDoor);
   try {
     for (let told; ;) {
-      const { runs, checks, ofMain } = await look(false), { place, why, by, isFull } = freePlace(runs, checks, ofMain), inTheWay = makesRoom(runs, checks, ofMain);
+      const { runs, checks, ofMain } = await look(false, !first), { place, why, by, isFull, goes = [] } = first ? firstPlace(runs) : freePlace(runs, checks, ofMain), inTheWay = makesRoom(runs, checks, ofMain);
       if (inTheWay) await stop(inTheWay);
       if (place) {
-        const { workflow_run_id: id } = await api("--method", "POST", `${A}/workflows/try.yml/dispatches`, "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`, "-f", `inputs[what]=${JSON.stringify(what)}`, "-f", `inputs[place]=${place}`);
+        const { workflow_run_id: id } = await api("--method", "POST", `${A}/workflows/try.yml/dispatches`, "-f", `ref=${TRUNK}`, "-F", "return_run_details=true", "-f", `inputs[commit]=${commit}`, "-f", `inputs[what]=${JSON.stringify(what)}`, "-f", `inputs[place]=${place}`, ...(first ? ["-f", `inputs[first]=${first}`] : []));
         started = id;
-        note("began", { seconds: Math.round((Date.now() - from) / 1000) });
         // Whoever looks next has to see it.
-        while (!(await api(`${A}/runs?per_page=100&exclude_pull_requests=true`)).workflow_runs.some(run => run.id === id)) await pause(2000);
+        let now = [];
+        while (!now.some(run => run.id === id)) {
+          if (now.length > 0) await pause(2000);
+          now = (await api(`${A}/runs?per_page=100&exclude_pull_requests=true`)).workflow_runs;
+        }
+        // On another computer somebody can have asked in the same moment.
+        if (first && now.some(run => firstFor(run) && run.id < id)) {
+          await stop(id);
+          started = undefined;
+          await pause(EVERY);
+          continue;
+        }
+        note("began", { seconds: Math.round((Date.now() - from) / 1000) });
+        // Only now, so that their own scripts see for whom they went. Until they have gone it waits behind them, because a place is a group of GitHub.
+        for (const one of goes) {
+          console.log(`Place ${place} is needed, so the try ${one.id} ends. It starts again by itself.`);
+          await stop(one.id);
+        }
         return id;
       }
       if (by === "checks") putOff(isFull);
-      writeFileSync(DOOR, `${process.pid} ${isFull ? "full" : by}`);
+      writeFileSync(ownDoor, `${process.pid} ${isFull ? "full" : by}`);
       if (why !== told) console.log(`Waits: ${told = why}.`);
       await pause(EVERY);
     }
@@ -345,7 +381,7 @@ async function wait(id) {
   for (let at = 0; ; at++) {
     await pause(EVERY);
     const { runs, checks, ofMain, isTight } = await look(true, at % 2 === 0), mine = runs.find(run => run.id === id) ?? await api(`${A}/runs/${id}`);
-    wasTight ||= isTight;
+    wasTight ||= isTight || runs.some(run => run.id !== id && isUrgent(run) || run.id > id && /^Try that goes first /.test(run.display_title));
     if (mine.status === "completed") {
       if (mine.conclusion !== "cancelled") return mine;
       const { jobs: [job] } = await api(`${A}/runs/${id}/jobs`), hasBegun = job?.steps?.length > 0;
@@ -360,7 +396,7 @@ async function wait(id) {
 }
 
 async function main() {
-  const { values: flags, positionals: tests } = parseArgs({ allowPositionals: true, options: { play: { type: "boolean" }, times: { type: "string" }, project: { type: "string" }, commit: { type: "string" }, waits: { type: "boolean" } } });
+  const { values: flags, positionals: tests } = parseArgs({ allowPositionals: true, options: { play: { type: "boolean" }, times: { type: "string" }, project: { type: "string" }, commit: { type: "string" }, waits: { type: "boolean" }, first: { type: "string" } } });
   if (flags.play) return play();
   if (flags.waits) return console.log(sayWaits(readOr(WAITS).split("\n").filter(Boolean).map(line => JSON.parse(line))));
   const what = { tests, ...(flags.times !== undefined && { times: Number(flags.times) }), ...(flags.project !== undefined && { project: flags.project }) }, { tests: its } = readWhat(what);
@@ -376,10 +412,12 @@ async function main() {
     if (!/HTTP 4(04|22)/.test(error.stderr ?? "")) throw error;
     refuse(`GitHub does not have ${commit.slice(0, 7)}. Push it first. A branch without a pull request gets no check by that.`);
   });
+  const { first } = flags;
+  if (first !== undefined && (!/^[1-9]\d{0,6}$/.test(first) || (await api(`repos/{owner}/{repo}/issues/${first}`)).state !== "open")) refuse("--first takes the number of the open issue or pull request for which all merging waits.");
   const open = ask("git", ["status", "--porcelain"]).trim();
   if (open && !flags.commit) console.log("What nobody committed here is not in it.");
   mkdirSync(cache, { recursive: true });
-  note("asks");
+  note("asks", first ? { first: true } : {});
   for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, async () => {
     leaves?.();
     if (started) await stop(started);
@@ -389,10 +427,10 @@ async function main() {
   let run;
   for (let left = 3; !run; left--) {
     if (left === 0) return end(3, "NO RESULT: three times something else needed the computer.");
-    const id = await start(commit, what);
+    const id = await start(commit, what, first);
     console.log(`Tries ${commit.slice(0, 7)}: https://github.com/${(await api(`${A}/runs/${id}`)).repository.full_name}/actions/runs/${id}`);
     run = await wait(id);
-    if (!run) console.log("It lost its place, most likely to a check, and waits for one again.");
+    if (!run) console.log("It lost its place, most likely to a check or to one that goes first, and waits for one again.");
   }
   const { jobs: [job] } = await api(`${A}/runs/${run.id}/jobs`), log = await answered(() => logOf(words => ask("gh", words), job.id), true), file = join(cache, `${run.id}.log`);
   writeFileSync(file, log);
