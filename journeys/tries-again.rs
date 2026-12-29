@@ -1,4 +1,6 @@
 // Guards rights, tap, data: how often a run may start again by itself
+// Runs with: start
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! What fails goes back. The owner says once how often Orchard may try again. A check that failed, or an
 //! agent that ended without a result, then starts the next run by itself, and each try stays to be read.
 //! Everything else that ends a run, and everything that ends the yes, starts nothing. What a crash beside

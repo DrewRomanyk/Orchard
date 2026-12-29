@@ -1,4 +1,6 @@
 // Guards rights: an action with the real kinds needs its tap
+// Runs with: none
+// In Orchard: yes
 //! The kinds that come with Orchard, each through the real Host: what it finds, its reading, its news
 //! and an action with one tap. Everything outside is a file or an answer that was recorded.
 

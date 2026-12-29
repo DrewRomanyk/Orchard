@@ -1,4 +1,6 @@
 // Guards room, leaves, rights, data: hostile repositories, what is sent and as whom, and copies that must stay
+// Runs with: outside
+// In Orchard: yes
 //! Real repositories. The hostile cases plant code that would leave a file behind if it ran.
 #![cfg_attr(on_a_mac_too, doc = "One name in two spellings, and its own git")]
 

@@ -1,4 +1,6 @@
 // Guards room: a real tool keeps to its folder
+// Runs with: none
+// In Orchard: no, A real agent tool. Only started by hand.
 //! Starts a real agent tool, on the owner's plan. Never part of the checks. By hand:
 //!
 //! ```sh

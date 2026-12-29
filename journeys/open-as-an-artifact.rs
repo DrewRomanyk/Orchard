@@ -1,4 +1,6 @@
 // Guards rights, tap, leaves, data: what is sent is opened once and never touches what is somebody else's
+// Runs with: slow rights
+// In Orchard: no, A local port, and to start a sandbox for a project's checks, and Node
 //! What the owner sends becomes an artifact of its task: opened by its kind or by `gh`, there only once
 //! whatever stops on the way, and never something that belongs to somebody else. A folder stands in for
 //! GitHub, and the kind is a small one of a stranger that reads and writes there.

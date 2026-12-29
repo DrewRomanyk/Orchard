@@ -1,4 +1,6 @@
 // Guards room: a room holds only what the contract allows
+// Runs with: plugins
+// In Orchard: yes
 //! Rust reads the same lines as every other language, and refuses the same ones.
 #![cfg_attr(on_a_mac_too, doc = "Programs of plugins are ended by their group")]
 

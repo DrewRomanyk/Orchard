@@ -1,4 +1,6 @@
 // Guards rights, data: an upgrade can be taken back without a loss
+// Runs with: data
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! An upgrade changes the data for good, so Orchard keeps what was there before. The older Orchard is
 //! this one here, with data that has a smaller number.
 #![cfg_attr(on_a_mac_too, doc = "Copies and moves whole folders")]

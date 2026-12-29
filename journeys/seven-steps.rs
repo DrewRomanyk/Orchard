@@ -1,4 +1,6 @@
 // Guards rights, tap, leaves, data, room: the whole way with the real program
+// Runs with: slow data, rights, start
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! The seven steps of the MVP over real HTTP, with the real `orchard` program, real git, real
 //! checks in their sandbox and real processes. Only the agents' thinking is a script.
 

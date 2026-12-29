@@ -1,4 +1,6 @@
 // Guards rights, tap, data: an agent in a thread has no way to a project, and a tap starts one once
+// Runs with: start
+// In Orchard: no, A local port
 //! The owner thinks something over with an agent, in a thread that belongs to no project. The real
 //! `orchard` program over real HTTP, with real processes. Only the agent's thinking is a script.
 #![cfg(unix)]

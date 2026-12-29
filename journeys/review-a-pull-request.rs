@@ -1,4 +1,6 @@
 // Guards rights, tap, data: one tap reviews exactly what was shown, once
+// Runs with: rights
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! Somebody opened a pull request at the project's place, and the owner wants to know what it is.
 //! They look at it, and one tap starts a review of exactly what they saw. A folder and a script stand
 //! in for GitHub, and another script for the reviewer.

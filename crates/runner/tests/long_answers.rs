@@ -1,4 +1,6 @@
 // Guards room: the Host tells the sessions in a closed room apart by this
+// Runs with: none
+// In Orchard: no, A local port, and Codex. Without Codex it tries nothing and says so.
 //! What Orchard relies on in the real Codex and Codex does not promise: a long brief reaches a model
 //! whole, and each tool call names its session. In place of the model stands
 //! a server of this test, so nobody signs in and nothing is paid. Without Codex there is nothing to

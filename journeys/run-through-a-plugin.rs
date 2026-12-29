@@ -1,4 +1,6 @@
 // Guards rights, tap, data: a plugin starts only on a confirmed account
+// Runs with: plugins
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! A plugin runs the agent: the owner confirms its account, starts a phase on it, and the work
 //! comes back through Orchard's tools as from any other agent.
 //!

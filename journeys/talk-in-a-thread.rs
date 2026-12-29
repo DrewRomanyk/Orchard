@@ -1,4 +1,6 @@
 // Guards rights, tap, data: only the owner's taps start an agent in a thread
+// Runs with: rights
+// In Orchard: yes
 //! The owner talks with an agent in a thread, which belongs to no project. Only their taps start it,
 //! every message gets its answer or waits for a tap, and nothing of a project is touched. Each case
 //! runs over real connections to one SQLite file. The Host and its agents are stand-ins.

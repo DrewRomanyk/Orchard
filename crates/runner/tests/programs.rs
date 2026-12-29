@@ -1,4 +1,6 @@
 // Guards room: what may start in the sandbox
+// Runs with: room
+// In Orchard: no, To start a sandbox
 //! Which programs really run in a worker's sandbox. No test asks a model.
 #![cfg_attr(on_a_mac_too, doc = "Other programs run in another sandbox")]
 

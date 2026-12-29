@@ -1,4 +1,6 @@
 // Guards tap, data: a name never leads to another task, and changes only from the one on screen
+// Runs with: none
+// In Orchard: yes
 //! A project gets an icon, a color and a key, and each of its tasks a number. A name such as `RGW-14` never
 //! leads to another task, whatever changes later. Over real connections to one SQLite file.
 

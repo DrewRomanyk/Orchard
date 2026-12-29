@@ -1,4 +1,6 @@
 // Guards rights, tap, data: only what the owner allowed happens while they are away, and nothing is opened twice
+// Runs with: any
+// In Orchard: no, A local port, and to start a sandbox for a project's checks, and Node
 //! One change as a person would tell it: it is built, reviewed, repaired, asked about and merged while the
 //! owner is away, and the Host dies in the middle. Each rule in it has its cases in a journey of its own.
 //! This one shows that they hold together. The review service is made up, a folder stands in for GitHub, and

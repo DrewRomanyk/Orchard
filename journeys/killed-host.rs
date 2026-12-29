@@ -1,4 +1,6 @@
 // Guards tap, data: nothing is lost or doubled wherever the Host dies
+// Runs with: data
+// In Orchard: no, A local port, and to start a sandbox for a project's checks, and `ps`
 //! The Host dies with SIGKILL wherever its database, git and an agent's process can disagree.
 //! After each restart the owner repeats the same tap and goes on until the phase is accepted.
 //! Then every message, edit, action and process is accounted for.

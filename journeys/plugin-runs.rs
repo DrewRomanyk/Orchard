@@ -1,4 +1,6 @@
 // Guards room, rights, tap, data: nobody takes the place of a run before its end is certain, nor starts on what nobody confirmed
+// Runs with: plugins
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! A Host died while a plugin looked after a run. The next one ends that run through the plugin,
 //! as `contracts/runner` says, and nobody takes its place before that is certain.
 //!

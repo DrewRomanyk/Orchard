@@ -1,4 +1,6 @@
 // Guards rights, leaves, data: a connected tool reads what it may and only leaves a draft, which becomes one task
+// Runs with: rights
+// In Orchard: no, A local port, and to start a sandbox
 //! A tool of the owner's reads over `orchard mcp` what needs them, with the line that the page
 //! shows. If they allow it, it also leaves drafts of new tasks for them. It can do nothing else. The
 //! real program, its real bridge and stand-ins for agents.

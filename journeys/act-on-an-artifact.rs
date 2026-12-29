@@ -1,4 +1,6 @@
 // Guards rights, tap, data: a kind runs and acts only after a yes, and once
+// Runs with: outside, kinds
+// In Orchard: yes
 //! Something outside of Orchard through the real Host: a folder with a kind that a stranger wrote, the
 //! owner's yes to its files, a link to a task, its news, and an action with one tap.
 #![cfg_attr(on_a_mac_too, doc = "What a program leaves is found in another way")]

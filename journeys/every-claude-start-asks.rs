@@ -1,4 +1,6 @@
 // Guards rights, tap: nothing begins on a Claude plan without the owner's own yes
+// Runs with: start
+// In Orchard: no, A local port, and to start a sandbox for a project's checks
 //! Nothing begins on somebody's Claude plan unless they said yes to that task or action, now or before.
 //! Decision 003 says why. The functions that can lead to a start are read from the code, so that a new one
 //! fails here until somebody says which kind it is. Another call inside one of them is not seen. Each way
