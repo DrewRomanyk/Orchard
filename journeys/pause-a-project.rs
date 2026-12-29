@@ -45,7 +45,7 @@ trait Pauses {
     async fn give(&self, question: &str, works: i64, pause: i64) -> Result<Tapped<Option<Handed>>>;
     /// The task goes on, or is held again, as its page shows it now.
     async fn choose(&self, task: &str) -> Result<Tapped<()>>;
-    async fn hold(&self, task: &str) -> Result<Tapped<()>>;
+    async fn hold(&self, task: &str) -> Result<Tapped<Vec<Worker>>>;
     async fn with(&self, question: &str) -> Result<(bool, Option<String>)>;
 }
 
@@ -128,9 +128,9 @@ impl Pauses for Desk {
         self.store.choose_task(tap(), task, shown).await
     }
 
-    async fn hold(&self, task: &str) -> Result<Tapped<()>> {
+    async fn hold(&self, task: &str) -> Result<Tapped<Vec<Worker>>> {
         let shown = self.sees(task).await?;
-        self.store.hold_task(tap(), task, shown).await
+        self.store.hold_task(tap(), task, shown, &[]).await
     }
 
     async fn with(&self, question: &str) -> Result<(bool, Option<String>)> {
@@ -339,6 +339,39 @@ async fn workers_finish_or_stop_as_the_owner_chose_with_the_tap() -> Result<()> 
     Ok(())
 }
 
+/// The Host says which ones did not begin. Only those that still stand there end, and what the Lead among
+/// them had goes to the owner.
+#[tokio::test]
+async fn what_did_not_begin_ends_with_the_pause_and_the_rest_finishes() -> Result<()> {
+    let desk = Desk::open().await?;
+    let (a, b) = (desk.ready("A").await?, desk.ready("B").await?);
+    let works = done(desk.start(&a, 0).await?).worker;
+    let waits = done(desk.start(&b, 0).await?).worker;
+    let shown = |worker: &Worker| (worker.phase.clone(), worker.generation);
+    // One that ended by itself since, whose phase has another worker now.
+    let older = (works.phase.clone(), works.generation + 1);
+    let ended = done(
+        desk.pause(Running::MayFinishBut(&[shown(&waits), older]))
+            .await?,
+    );
+    assert_eq!(ended, [waits.clone()]);
+    assert_eq!(desk.store.lease(&waits, order().policy).await?, None);
+    assert_eq!(desk.phases(&a).await?[0].1, Status::Working);
+    desk.store
+        .end_run(&waits, Ending::Stopped, "", None)
+        .await?;
+    desk.store.confirm_stopped(&waits).await?;
+    assert_eq!(desk.phases(&b).await?[0].1, Status::Stopped);
+
+    // Held again, only what belongs to that task ends.
+    done(desk.choose(&a).await?);
+    let sees = desk.sees(&a).await?;
+    let all = [shown(&works), shown(&waits)];
+    let held = desk.store.hold_task(tap(), &a, sees, &all).await?;
+    assert_eq!(done(held), [works]);
+    Ok(())
+}
+
 /// Everything is for it as if nobody had paused.
 #[tokio::test]
 async fn a_chosen_task_goes_on_until_it_is_held_again() -> Result<()> {
@@ -365,7 +398,10 @@ async fn a_chosen_task_goes_on_until_it_is_held_again() -> Result<()> {
     assert_eq!(phase, "Verify", "no other tap for the next phase");
 
     done(desk.hold(&a).await?);
-    assert_eq!(desk.hold(&a).await?, OLD, "it is held");
+    assert!(
+        matches!(desk.hold(&a).await?, Tapped::Refused(Refusal::Outdated)),
+        "it is held"
+    );
     desk.finish(&second).await?;
     assert!(desk.start_approved().await?.is_empty());
     assert_eq!(desk.held().await?.len(), 2);
@@ -429,7 +465,8 @@ async fn a_page_that_missed_what_was_said_about_a_task_lets_nothing_go() -> Resu
     assert_eq!(desk.stands().await?.now.unwrap().goes_on, [""; 0]);
     // The other way round.
     done(desk.choose(&a).await?);
-    assert_eq!(store.hold_task(tap(), &a, chosen).await?, OLD);
+    let held = store.hold_task(tap(), &a, chosen, &[]).await?;
+    assert_eq!(held, Tapped::Refused(Refusal::Outdated));
     assert_eq!(
         desk.stands().await?.now.unwrap().goes_on,
         std::slice::from_ref(&a)

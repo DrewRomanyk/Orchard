@@ -386,6 +386,13 @@ impl Live {
             .collect()
     }
 
+    /// The same, each phase with its generation.
+    pub fn did_not_begin(&self) -> Vec<Key> {
+        let live = lock(&self.0);
+        let waiting = live.iter().filter(|(_, one)| one.waits.is_some());
+        waiting.map(|(key, _)| key.clone()).collect()
+    }
+
     pub fn holds(&self, worker: &Worker, taken: Taken) {
         if let Some(one) = lock(&self.0).get_mut(&key(worker)) {
             one.taken = Some(taken);

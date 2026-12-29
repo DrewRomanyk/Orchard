@@ -82,7 +82,8 @@ function PauseIt({ project, cancel }: { project: Project; cancel: () => void }) 
   useHandsOver(box, AFTER_ASKING);
   const now = read.value;
   const running = now?.running ?? [];
-  const stops = stop && running.length > 0;
+  const [waiting, working] = [running.filter(({ waits }) => waits), running.filter(({ waits }) => !waits)];
+  const stops = stop && working.length > 0;
   const shown = useShown(now && { newest: now.newest, running: now.running }, {
     newest: "whether this project was paused",
     // One that ended takes nothing from what the owner read, and whoever may finish needs no list.
@@ -93,27 +94,30 @@ function PauseIt({ project, cancel }: { project: Project; cancel: () => void }) 
       <h2 id="pausing" tabIndex={-1} className="font-sans text-lg font-semibold">Pause <ProjectName of={project} />?</h2>
       <p>Nothing in it starts by itself then, not even what you approved, and nothing in it asks you. Your own taps still start work, one task at a time.</p>
       <Wait of={read} what="who is at work">
-        {() => running.length > 0 && (
+        {() => <>
+          {waiting.length > 0 && <p>{waiting.length === 1 ? "This one waits" : "These wait"} for room on the disk and did not begin, so the pause ends {waiting.length === 1 ? "it" : "them"}: <InOneLine parts={waiting.map((worker) => ({ key: oneWorker(worker), is: <Worker of={worker} /> }))} />.</p>}
+          {working.length > 0 && (
           <fieldset>
-            <legend className="font-semibold">{running.length === 1 ? "One is at work now. What about it?" : `${running.length} are at work now. What about them?`}</legend>
-            <ul className="pl-4.5">{running.map((worker) => <li key={oneWorker(worker)}><Worker of={worker} lead="The Lead" /></li>)}</ul>
+            <legend className="font-semibold">{working.length === 1 ? "One is at work now. What about it?" : `${working.length} are at work now. What about them?`}</legend>
+            <ul className="pl-4.5">{working.map((worker) => <li key={oneWorker(worker)}><Worker of={worker} lead="The Lead" /></li>)}</ul>
             <Choices className="mt-2">
-              <Choice group="pause" checked={!stop} onChoose={() => setStop(false)} title={running.length === 1 ? "Let it finish" : "Let them finish"}>
+              <Choice group="pause" checked={!stop} onChoose={() => setStop(false)} title={working.length === 1 ? "Let it finish" : "Let them finish"}>
                 Nothing starts after that. A worker that asks something then waits quietly for your answer.
               </Choice>
-              <Choice group="pause" checked={stop} onChoose={() => setStop(true)} title={running.length === 1 ? "Stop it now" : "Stop them now"}>
+              <Choice group="pause" checked={stop} onChoose={() => setStop(true)} title={working.length === 1 ? "Stop it now" : "Stop them now"}>
                 What was saved is kept. Anything newer is set aside as unfinished. What was used so far still counts, on your plan or on the bill.
               </Choice>
             </Choices>
           </fieldset>
-        )}
+          )}
+        </>}
       </Wait>
       <div className="btns">
         <Act look={stops ? "stop" : "go"} change={change} shown={shown} onAct={(was) =>
           void change.send<Project, PauseProject>(paths.project(project.id) + "/pause", {
             newest: was.newest, ...(stops && { stops: was.running.map(({ phaseId, generation }) => ({ phaseId, generation })) }),
           }, { say: `${project.name} is paused`, focus: "paused" })}>
-          Pause{stops && ` and stop ${running.length === 1 ? "it" : "them"}`}
+          Pause{stops && ` and stop ${working.length === 1 ? "it" : "them"}`}
         </Act>
         <Button variant="outline" onClick={cancel}>Not now</Button>
       </div>
@@ -242,7 +246,7 @@ function Pace({ task, project, paused, held, accounts }: { task: Task; project: 
         void change.send<Task, InPause>(paths.task(task.id) + (held ? "/go-on" : "/hold"), { pause, pace }, {
           say: held ? "This task resumed" : "This task is held again", shows: paths.read.task(task.id), focus: "task-paused",
         })}>{held ? "Resume this task" : "Hold it again"}</Act>
-      {!held && <p className="text-muted-foreground">Holding it stops nothing that runs. Nothing else of it starts by itself then.</p>}
+      {!held && <p className="text-muted-foreground">Holding it stops nothing that runs. Nothing else of it starts by itself then.{task.phases.some(({ noRoom }) => noRoom !== undefined) && " What waits for room on the disk did not begin, so it ends."}</p>}
     </section>
   );
 }

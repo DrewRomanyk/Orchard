@@ -192,6 +192,15 @@ fn state(check: &Value) -> &str {
     check["state"].as_str().unwrap_or_default()
 }
 
+/// The tap on Continue, by an owner who sees this pause.
+fn continue_in_the_pause(host: &Orchard, task: &str, number: i64) {
+    let shown = host.task(task);
+    let (path, mut body) = resume(&shown, BUILD);
+    body["pause"] = number.into();
+    body["pace"] = shown["pace"].clone();
+    host.tap(&path, &body);
+}
+
 /// Asked again a few times, because what must not happen would come within one look.
 fn stays(what: &str, is: impl Fn() -> bool) {
     for _ in 0..8 {
@@ -352,6 +361,90 @@ fn work_of_a_task_that_is_dropped_while_it_waits_never_starts() {
     world.stop();
     world.start(&[]);
     stays("nor in the next Orchard", || nothing(&world));
+}
+
+/// What waits did not begin, so it is no worker that a pause lets finish. Neither room nor the end of
+/// the pause nor another Orchard brings it back. A tap in the pause counts all the same.
+#[test]
+fn a_pause_ends_what_waits_and_a_tap_in_the_pause_starts_it() {
+    let mut world = World::new(LITTLE);
+    let project = world.project();
+    let task = world.host().add_task(&project, "Quiet hours");
+    world.host().start_phase(&task, BUILD);
+    let begins_to_wait = |world: &World| {
+        until("it waits", || waits(&world.host().task(&task)).is_some());
+    };
+    begins_to_wait(&world);
+    let at = |what: &str| format!("/api/projects/{project}/{what}");
+    let shown = world.host().get(&at("pause"));
+    assert_eq!(shown["running"][0]["waits"], true, "{shown:#}");
+
+    let pause = |world: &World, newest: i64| {
+        let paused = world.host().tap(&at("pause"), &json!({ "newest": newest }));
+        assert_eq!(paused["paused"]["number"], newest + 1);
+    };
+    let is_over = |world: &World| {
+        let says = "Stopped because you paused its project.";
+        let is_told = |phase: &Value| phase["run"]["detail"] == says;
+        let ended = world.host().until(&task, BUILD, is_told);
+        assert_eq!(phase(&ended, BUILD)["status"], "stopped");
+        assert_eq!(waits(&ended), None);
+    };
+    let nothing = |world: &World, runs: i64| {
+        let now = world.host().task(&task);
+        let one = phase(&now, BUILD);
+        world.made().is_empty() && one["status"] == "stopped" && one["run"]["generation"] == runs
+    };
+    pause(&world, 0);
+    is_over(&world);
+    world.free(PLENTY);
+    stays("no room starts it", || nothing(&world, 1));
+    let on = json!({ "pause": 1, "starts": [] });
+    world.host().tap(&at("go-on"), &on);
+    stays("nor does the end of the pause", || nothing(&world, 1));
+    world.stop();
+    world.start(&[]);
+    stays("nor another Orchard", || nothing(&world, 1));
+
+    // In the pause the owner taps for exactly this task. Then it waits and starts as ever, unless they
+    // hold it again.
+    pause(&world, 1);
+    world.free(LITTLE);
+    continue_in_the_pause(world.host(), &task, 2);
+    begins_to_wait(&world);
+    let hold = json!({ "pause": 2, "pace": world.host().task(&task)["pace"] });
+    world.host().tap(&format!("/api/tasks/{task}/hold"), &hold);
+    is_over(&world);
+    world.free(PLENTY);
+    stays("held again", || nothing(&world, 2));
+    world.free(LITTLE);
+    continue_in_the_pause(world.host(), &task, 2);
+    begins_to_wait(&world);
+    world.free(PLENTY);
+    let done = world.host().until_status(&task, BUILD, "result");
+    assert_eq!(phase(&done, BUILD)["run"]["generation"], 3);
+}
+
+/// Orchard dies between the pause and the end of what waited.
+#[test]
+fn a_crash_right_after_the_pause_brings_nothing_back() {
+    let mut world = World::new(LITTLE);
+    let project = world.project();
+    let task = world.host().add_task(&project, "Quiet hours");
+    world.stop();
+    world.start(&[("ORCHARD_DIE_AT", "pause recorded")]);
+    world.host().start_phase(&task, BUILD);
+    until("it waits", || waits(&world.host().task(&task)).is_some());
+    let path = format!("/api/projects/{project}/pause");
+    let _ = world.host().try_tap(&path, &json!({ "newest": 0 }));
+    world.host.take().unwrap().died();
+    world.free(PLENTY);
+    world.start(&[]);
+    world.host().until_status(&task, BUILD, "stopped");
+    stays("nothing of it starts", || {
+        world.made().is_empty() && world.runs() == 1
+    });
+    assert!(all(&world.data("private/waits")).is_empty());
 }
 
 /// Closing Orchard or its death is no reason to end what has not begun.

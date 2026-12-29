@@ -12,7 +12,7 @@ use crate::{
     board::tick,
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up, hand_up_held},
-    runs::{AtWork, Of, at_work, cut_off},
+    runs::{AtWork, Of, at_work, cut_off, end_waiting},
     tasks::project_of,
     values::json,
 };
@@ -56,6 +56,9 @@ pub struct PauseShown {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Running<'a> {
     MayFinish,
+    /// The same, but these did not begin, each phase with its generation. What did not begin is no
+    /// worker that finishes, so the pause ends it.
+    MayFinishBut(&'a [(String, i64)]),
     /// The ones on screen, each phase with its generation. Nobody stops one that they did not see.
     Stop(&'a [(String, i64)]),
 }
@@ -86,7 +89,7 @@ impl Store {
     ) -> Result<Tapped<Vec<Worker>>> {
         let space = tap.space;
         let shown: Option<BTreeSet<_>> = match running {
-            Running::MayFinish => None,
+            Running::MayFinish | Running::MayFinishBut(_) => None,
             Running::Stop(shown) => Some(shown.iter().map(|(id, g)| (&**id, *g)).collect()),
         };
         let what = json(&("pause", project, newest, &shown));
@@ -126,6 +129,15 @@ impl Store {
                 return Ok(Refusal::Outdated.into());
             }
             hand_up(&mut tx, space, project, Which::All, Skip::Paused).await?;
+        }
+        if let Running::MayFinishBut(waits) = running {
+            let of = Of::Project(project);
+            let has_lead = |one: &AtWork| one.task.is_none();
+            let ended = end_waiting(&mut tx, space, of, waits).await?;
+            if ended.iter().any(has_lead) {
+                hand_up(&mut tx, space, project, Which::All, Skip::Paused).await?;
+            }
+            stopped = ended.iter().map(|one| one.worker(space)).collect();
         }
         hand_up_held(&mut tx, space, project).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
@@ -216,13 +228,14 @@ impl Store {
     }
 
     /// The pause counts for this task again. Whatever runs in it goes on, and the owner stops it
-    /// there.
+    /// there. `waits` did not begin, see [`Running::MayFinishBut`]. The Host must stop what this gives.
     pub async fn hold_task(
         &self,
         tap: Tap<'_>,
         task: &str,
         shown: PauseShown,
-    ) -> Result<Tapped<()>> {
+        waits: &[(String, i64)],
+    ) -> Result<Tapped<Vec<Worker>>> {
         let space = tap.space;
         let what = json(&("hold", task, shown));
         let mut tx = self.write().await?;
@@ -238,10 +251,12 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         say(&mut tx, space, task, open, false).await?;
+        let ended = end_waiting(&mut tx, space, Of::Task(task), waits).await?;
         hand_up_held(&mut tx, space, &project).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
-        Ok(Tapped::Done(()))
+        let ended = ended.iter().map(|one| one.worker(space));
+        Ok(Tapped::Done(ended.collect()))
     }
 }
 

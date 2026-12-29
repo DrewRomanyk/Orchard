@@ -764,7 +764,7 @@ export class Mock {
     const { paused, lead } = this.project(projectId);
     const mine = this.world.tasks.filter((task) => task.projectId === projectId);
     const running: T.Pausing["running"] = mine.flatMap((task) => task.phaseDetails.filter((phase) => phase.status === "working")
-      .map((phase) => ({ phaseId: phase.id, generation: phase.run!.generation, name: phase.name, projectId, taskId: task.id, title: task.title })));
+      .map((phase) => ({ phaseId: phase.id, generation: phase.run!.generation, name: phase.name, projectId, taskId: task.id, title: task.title, ...(this.noRoom.has(phase.id) && { waits: true }) })));
     if (lead?.status === "working" && lead.run) running.push({ phaseId: `lead-${projectId}`, generation: lead.run.generation, name: "Lead", projectId });
     const starts = !paused ? [] : mine.filter((task) => this.#held(task)).flatMap((task): T.Pausing["starts"] => {
       const answered = task.phaseDetails.find((p) => p.goesOn?.holds);
@@ -872,7 +872,7 @@ export class Mock {
     // A Lead that goes on keeps what it took, and gives the rest to the owner.
     const untaken = lead?.status === "working" && !stops ? new Set(lead.waiting.map(({ id }) => id)) : undefined;
     for (const task of this.world.tasks.filter((one) => one.projectId === projectId)) {
-      for (const phase of stops ? task.phaseDetails.filter(({ status }) => status === "working") : []) {
+      for (const phase of task.phaseDetails.filter(({ id, status }) => status === "working" && (stops || this.noRoom.delete(id)))) {
         Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail: why });
         delete phase.run!.lastSign;
         phase.status = "stopped";
