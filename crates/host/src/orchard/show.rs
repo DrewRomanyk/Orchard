@@ -1776,6 +1776,7 @@ pub fn at_work(
             project_id: one.project,
             task_id: one.task,
             thread_id: thread.map(|thread| thread.id.clone()),
+            waits: None,
         }
     });
     running.collect()
