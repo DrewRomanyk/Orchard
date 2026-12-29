@@ -573,7 +573,7 @@ async fn calls_sent_together_happen_in_order() {
 #[tokio::test]
 async fn a_cancelled_call_is_not_answered_and_still_completes() {
     let host = host();
-    *host.desk.slow.lock().unwrap() = Duration::from_millis(500);
+    let go = host.desk.hold_the_next();
     let mut bridge = Bridge::greeted(&host.run_file(WORKER)).await;
     bridge.ask(json!(1), "tools/list", json!({})).await;
     let call = |id: &str, tool: &str, arguments: Value| {
@@ -596,13 +596,10 @@ async fn a_cancelled_call_is_not_answered_and_still_completes() {
         bridge.ask(json!("after"), "ping", json!({})).await["result"],
         json!({})
     );
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while host.desk.done().is_empty() && Instant::now() < deadline {
-        sleep(Duration::from_millis(10)).await;
-    }
-    sleep(Duration::from_millis(600)).await; // The other one would have been next.
-    assert_eq!(host.desk.done(), ["save one"]);
+    go.send(()).unwrap();
+    // This one waits for its turn behind both.
     assert!(!bridge.call("get_brief", json!({})).await.1);
+    assert_eq!(host.desk.done(), ["save one", "brief Worker"]);
 }
 
 /// The same state behind a Host at any port, as if it came back from the disk.
@@ -1049,7 +1046,7 @@ async fn an_answer_belongs_to_its_call_and_its_run() {
 #[tokio::test]
 async fn a_cancelled_call_keeps_its_place() {
     let host = host();
-    *host.desk.slow.lock().unwrap() = Duration::from_millis(500);
+    let go = host.desk.hold_the_next();
     let mut bridge = Bridge::greeted(&host.run_file(WORKER)).await;
     let call = |id: &str, tool: &str, arguments: Value| {
         let params = json!({"name": tool, "arguments": arguments});
@@ -1062,9 +1059,13 @@ async fn a_cancelled_call_keeps_its_place() {
     until_a_save_arrives(&host.desk).await;
     let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": "a"}});
     bridge.send(cancel).await;
-    *host.desk.slow.lock().unwrap() = Duration::ZERO;
     // A client may use the ID again, and the first answer must not take its place.
     bridge.send(call("a", "attach_evidence", evidence)).await;
+    // Once this is answered, the bridge has read both.
+    bridge.ask(json!("read"), "ping", json!({})).await;
+    let early = timeout(Duration::from_millis(500), bridge.next()).await;
+    assert!(early.is_err(), "it did not wait for its turn: {early:?}");
+    go.send(()).unwrap();
     let answer = bridge.next().await;
     assert!(
         read(&answer["result"])
@@ -1079,7 +1080,7 @@ async fn a_cancelled_call_keeps_its_place() {
 #[tokio::test]
 async fn the_host_does_the_calls_of_a_run_in_order() {
     let host = host();
-    *host.desk.slow.lock().unwrap() = Duration::from_millis(500);
+    let go = host.desk.hold_the_next();
     let request = |token: &str, call: &str, tool: &str, body: &str| {
         format!(
             "POST /worker/tools/{tool} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\
@@ -1099,7 +1100,6 @@ async fn the_host_does_the_calls_of_a_run_in_order() {
     gone.write_all(first.as_bytes()).await.unwrap();
     until_a_save_arrives(&host.desk).await;
     drop(gone);
-    *host.desk.slow.lock().unwrap() = Duration::ZERO;
     let mut next = host.connect().await;
     let late = request(WORKER, "two", "save_progress", r#"{"note":"late"}"#);
     next.write_all(late.as_bytes()).await.unwrap();
@@ -1108,6 +1108,10 @@ async fn the_host_does_the_calls_of_a_run_in_order() {
     let other = request(LEAD, "three", "save_progress", r#"{"note":"lead"}"#);
     lead.write_all(other.as_bytes()).await.unwrap();
     assert_eq!(host::read_answer(&mut lead).await.status, 200);
+    let mut early = [0];
+    let answer = timeout(Duration::from_millis(500), next.read(&mut early)).await;
+    assert!(answer.is_err(), "it did not wait for its turn");
+    go.send(()).unwrap();
     assert_eq!(host::read_answer(&mut next).await.status, 401);
     assert_eq!(host.desk.done(), ["save lead", "result s"]);
 }

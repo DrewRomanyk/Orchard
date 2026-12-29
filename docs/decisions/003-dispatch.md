@@ -278,7 +278,7 @@ That tap is an owner's request, so it may start the Lead on the account chosen f
 **See issue old-111.** In a paused project only the owner's own taps start anything. Everything that starts by itself waits, also after a restart, and nobody asks a tool in the background.
 
 - **One place decides:** `RoutePolicy::evaluate`, and nobody can ask it without saying how that stands with a pause.
-- **Workers that run finish, or stop with the same tap.** Every question that no Lead took goes to the owner.
+- **Workers that run finish, or stop with the same tap.** One that [waits for room on the disk](020-room-on-the-disk.md) did not begin and ends. Every question that no Lead took goes to the owner.
 - **The end of a pause is no approval.** What got ready meanwhile starts only because the owner approved exactly that before, and every condition is looked at again. The owner reads that list before the tap, and the tap carries it. A phase whose agent [waited for news](#news-that-an-agent-waited-for) that came meanwhile goes on then too, where its account allows that. The page names it, but the tap carries it not, because it needs no approval. The same goes for work that [reached a limit](#when-the-limit-of-a-plan-is-reached), where the owner agreed to it in the settings.
 - **A tap names the pause that was on screen,** so an old page starts nothing in a project that was paused since. The same goes for what was said about a single task.
 
