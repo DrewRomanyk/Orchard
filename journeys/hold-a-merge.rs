@@ -1019,6 +1019,13 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
     change
         .rests_as(Merging::Unreviewed, "a yes to another change")
         .await?;
+    // Its address says of which change it is, also before Orchard links what it sent.
+    change
+        .sql("UPDATE sendings SET artifact=NULL WHERE id='s-2'")
+        .await?;
+    change
+        .rests_as(Merging::Unreviewed, "not linked yet")
+        .await?;
     says(&change, "'findings'", &format!("NOT IN {of_other}")).await?;
     change
         .rests_as(Merging::Opposed, "a no of another change")
