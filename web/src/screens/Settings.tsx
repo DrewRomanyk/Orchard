@@ -284,7 +284,7 @@ const NONE = new URLSearchParams();
 function SignOut() {
   const host = useHost();
   const { troubles } = useContext(VoiceContext);
-  const goes = useSyncExternalStore(host.subscribe, host.isLeaving);
+  const goes = useSyncExternalStore(host.subscribe, host.isLeaving, host.isLeaving);
   const place = useId();
   const tap = async () => {
     troubles.set(undefined);
