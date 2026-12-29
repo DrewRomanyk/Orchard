@@ -697,23 +697,26 @@ fn a_number_from_an_older_answer_opens_no_flag_further() {
 
     let old = changed("01");
     shop.passes(DAY, 0.01);
-    // The one before the last was counted before the last one was asked for.
-    let end = Instant::now() + Duration::from_secs(60);
-    let measured = || {
-        let all = fs::read_to_string(shop.path("changed.measured")).unwrap_or_default();
-        all.lines().filter(|line| **line == old).count()
+    let measured = |times: usize| {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let all = fs::read_to_string(shop.path("changed.measured")).unwrap_or_default();
+            if all.lines().filter(|line| **line == old).count() >= times {
+                return;
+            }
+            let now = rollout(&host, &task);
+            assert!(Instant::now() < end, "nobody asks for the number: {now}");
+            sleep(Duration::from_millis(50));
+        }
     };
-    while measured() < 3 {
-        assert!(
-            Instant::now() < end,
-            "nobody asks for the number: {}",
-            rollout(&host, &task)
-        );
-        sleep(Duration::from_millis(50));
-    }
+    measured(1);
+    // Nobody asks a second time before the first answer was dealt with.
+    shop.passes(MINUTE, 0.01);
+    measured(2);
     assert_eq!(shop.flag(), (true, 10), "{}", rollout(&host, &task));
 
     changed("03");
+    shop.passes(MINUTE, 0.01);
     until_share(&shop, &host, &task, 100);
     host.stop();
 }

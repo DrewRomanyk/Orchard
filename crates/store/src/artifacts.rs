@@ -638,9 +638,10 @@ async fn keep_reading(
     let mut new = vec![];
     for one in news {
         // An old state that comes back tells nothing twice.
-        if !(one.unclear && moved) || !was_told(tx, (space, id), &reading.version, &one).await? {
-            new.push(one);
+        if one.unclear && moved && was_told(tx, (space, id), &reading.version, &one).await? {
+            continue;
         }
+        new.push(one);
     }
     Ok((number, new, own))
 }
