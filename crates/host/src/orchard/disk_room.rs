@@ -537,6 +537,10 @@ impl Orchard {
         folder: &orchard_store::Folder,
         copy: &Path,
     ) -> Reply<Went> {
+        // Opening makes one where none is.
+        if !self.places.is_inside(copy) || !is_folder(copy) {
+            return Ok(Went::No);
+        }
         let project = self.open_copy(copy.to_owned(), None).await?;
         let (path, git) = (PathBuf::from(&folder.path), PathBuf::from(&folder.git));
         let is_there = blocking(move || {
@@ -561,13 +565,20 @@ impl Orchard {
             return Ok(Went::No);
         }
         copies.remove(copy);
-        let place = copy.to_owned();
-        let old = blocking(move || move_away(&place)).await??;
+        let (places, place) = (self.places.clone(), copy.to_owned());
+        // Comparing can take minutes, and a link can stand there since.
+        let old = blocking(
+            move || match places.is_inside(&place) && is_folder(&place) {
+                true => move_away(&place),
+                false => Ok(None),
+            },
+        );
+        let old = old.await??;
         drop(copies);
         fault::point("read copy moved away");
         match old {
             Some(old) => blocking(move || Went::once_removed(&old)).await,
-            None => Ok(Went::Yes),
+            None => Ok(Went::No),
         }
     }
 }

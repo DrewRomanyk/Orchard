@@ -1234,6 +1234,8 @@ export type Clearable = {
 export type Cleared = {
   /** The time of the tap. */
   at: string,
+  /** How many went. */
+  gone: number,
   /** At most, as `Clearable.bytes`. */
   bytes: number,
   /**

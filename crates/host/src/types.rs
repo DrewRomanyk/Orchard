@@ -587,6 +587,8 @@ sent! {
     struct Cleared {
         /// The time of the tap.
         at: String,
+        /// How many went.
+        gone: i64,
         /// At most, as `Clearable.bytes`.
         bytes: i64,
         /// How many are cleared and still take room, because the system did not remove them. Orchard

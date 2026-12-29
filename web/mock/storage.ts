@@ -72,7 +72,7 @@ export class Stored {
     const gone = this.clearable.filter(({ id }) => this.#going.includes(id) && !this.stays.has(id));
     this.clearable = this.clearable.filter((one) => !gone.includes(one));
     const now = gone.filter(({ id }) => !this.goesLater.has(id));
-    this.cleared = { at, bytes: now.reduce((all, one) => all + one.bytes, 0), later: gone.length - now.length, stayed: this.#going.length - gone.length };
+    this.cleared = { at, gone: now.length, bytes: now.reduce((all, one) => all + one.bytes, 0), later: gone.length - now.length, stayed: this.#going.length - gone.length };
     this.isClearing = false;
     this.#going = [];
   }

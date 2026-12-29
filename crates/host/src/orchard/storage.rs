@@ -14,7 +14,7 @@ use tokio::time::Instant;
 
 use super::{
     Orchard, Reply, SPACE, blocking, disk_room::Went, downloads, fault, lock, owner::outdated,
-    places::Places,
+    owner::sent_before, places::Places,
 };
 use crate::types::{
     ClearStorage, ClearThis, Clearable, Cleared, Clears, DiskNow, Measured, Problem, Refusal,
@@ -23,6 +23,9 @@ use crate::types::{
 
 /// Measuring reads the size of every file, so it is not done again before this.
 const HOLDS: Duration = Duration::from_secs(5 * 60);
+
+/// Older taps are forgotten.
+const KEPT: usize = 32;
 
 /// Nothing of it is stored.
 #[derive(Default)]
@@ -45,8 +48,8 @@ struct Now {
     is_measuring: bool,
     /// The one that goes on now began before something changed.
     is_late: bool,
-    /// The tap whose clearing goes on, or was the last.
-    clears: Option<String>,
+    /// The last taps that cleared, and what each was for. The newest first.
+    taps: Vec<(String, Vec<ClearThis>)>,
     is_clearing: bool,
     cleared: Option<Cleared>,
     /// What of it the system did not remove yet, by where each is, and how much the disk has again once
@@ -70,7 +73,7 @@ impl Now {
         self.left.retain(|(old, bytes)| {
             let is_there = old.iter().any(|old| old.try_exists().unwrap_or(true));
             if !is_there {
-                cleared.bytes += bytes;
+                went(cleared, *bytes);
             }
             is_there
         });
@@ -204,8 +207,8 @@ impl Orchard {
         let _turn = self.storage.turn.lock().await;
         {
             let now = lock(&self.storage.now);
-            if now.clears.as_ref() == Some(&tap) {
-                return Ok(());
+            if let Some((_, of)) = now.taps.iter().find(|(id, _)| *id == tap) {
+                return (*of == clear.of).then_some(()).ok_or_else(sent_before);
             }
             if now.is_clearing {
                 let why = "Orchard is still clearing up. Look at it again in a moment.";
@@ -232,13 +235,14 @@ impl Orchard {
                 "What can be cleared has changed. Nothing was cleared.",
             ));
         }
-        {
-            let mut now = lock(&self.storage.now);
-            now.clears = Some(tap);
-            now.is_clearing = true;
-        }
         let mut all = is_there;
         all.retain(|it| clear.of.iter().any(|one| same(it, one)));
+        {
+            let mut now = lock(&self.storage.now);
+            now.taps.truncate(KEPT - 1);
+            now.taps.insert(0, (tap, clear.of));
+            now.is_clearing = true;
+        }
         self.spawn(|orchard| async move { orchard.clear(all, at).await });
         Ok(())
     }
@@ -246,38 +250,39 @@ impl Orchard {
     async fn clear(&self, all: Vec<Clearable>, at: String) {
         fault::point("clearing began");
         let alone = self.storage.clears_alone().await;
-        let (mut bytes, mut stayed, mut left) = (0, 0, vec![]);
+        let mut left = vec![];
+        let mut cleared = Cleared {
+            at,
+            gone: 0,
+            bytes: 0,
+            later: 0,
+            stayed: 0,
+        };
         for one in all {
-            let went = match self.is_closing() {
+            let came = match self.is_closing() {
                 true => return,
                 false => match one.is {
                     Clears::Downloads => self.clear_downloads(&one.id, one.version).await,
                     Clears::Copy => self.clear_copy(&one.id, one.version).await,
                 },
             };
-            let went = went.unwrap_or_else(|why| {
+            let came = came.unwrap_or_else(|why| {
                 eprintln!("Something could not be cleared: {}", why.message);
                 Went::No
             });
-            let went = match went {
+            let came = match came {
                 Went::No => self.what_became_of(&one).await,
-                went => went,
+                came => came,
             };
-            match went {
-                Went::Yes => bytes += one.bytes,
+            match came {
+                Went::Yes => went(&mut cleared, one.bytes),
                 Went::Later(old) => left.push((old, one.bytes)),
-                Went::No => stayed += 1,
+                Went::No => cleared.stayed += 1,
             }
         }
         drop(alone);
         // Something can have waited for exactly this room.
         self.start_what_waits_for_room();
-        let cleared = Cleared {
-            at,
-            bytes,
-            later: 0,
-            stayed,
-        };
         let done = |now: &mut Now| {
             (now.is_clearing, now.cleared, now.left) = (false, Some(cleared), left);
             now.look_for_what_was_left();
@@ -307,7 +312,8 @@ impl Orchard {
             let mut found = all.filter(|(its, size)| *its == id && version(*size) == was);
             let folder = orchard.places.prepared(&id);
             found.next().map_or(Went::No, |(_, size)| {
-                downloads::clear_one(&folder, &size, &orchard.disk_room.downloads)
+                let held = &orchard.disk_room.downloads;
+                downloads::clear_one(&orchard.places, &folder, &size, held)
             })
         })
         .await
@@ -367,6 +373,12 @@ fn number(bytes: u64) -> i64 {
     bytes.min(EXACT).cast_signed()
 }
 
+/// One more of them, with what the disk has again without it.
+fn went(cleared: &mut Cleared, bytes: i64) {
+    cleared.gone += 1;
+    cleared.bytes = cleared.bytes.saturating_add(bytes).min(number(EXACT));
+}
+
 /// By its name in the data folder, or in `private` there. The projects come first, because a copy from
 /// before an update has second names for their files and then counts only what it alone has.
 fn use_of(name: &str, is_private: bool) -> StorageOf {
@@ -390,24 +402,24 @@ fn use_of(name: &str, is_private: bool) -> StorageOf {
 /// Every one of them, and whether more is there than could be read. `None` if it should not go on.
 fn sizes(places: &Places, goes_on: impl Fn() -> bool) -> Option<(Vec<StorageUse>, bool)> {
     let private = places.private();
-    let inside = |folder: &Path| -> Vec<PathBuf> {
-        let entries = fs::read_dir(folder).into_iter().flatten().flatten();
-        entries.map(|entry| entry.path()).collect()
-    };
+    let mut tally = Tally::default();
     let named = |path: PathBuf, is_private| {
         let name = path.file_name().unwrap_or_default();
         (use_of(&name.to_string_lossy(), is_private), path)
     };
-    let root = inside(places.root()).into_iter();
+    let root = tally.inside(places.root()).into_iter();
     let root = root.filter(|path| *path != private);
     let mut all: Vec<_> = root.map(|path| named(path, false)).collect();
-    all.extend(inside(&private).into_iter().map(|path| named(path, true)));
-    let mut tally = Tally::default();
+    // What a link leads to is not in the data folder, and then it is said that something is missing.
+    match places.is_inside(&private.join("any")) {
+        true => all.extend((tally.inside(&private).into_iter()).map(|path| named(path, true))),
+        false => tally.is_short = true,
+    }
     let mut uses = Vec::new();
     for is in StorageOf::ALL {
-        let mut bytes = 0;
+        let mut bytes: u64 = 0;
         for (_, path) in all.iter().filter(|(its, _)| its == is) {
-            bytes += tally.add(path, &goes_on)?;
+            bytes = bytes.saturating_add(tally.add(path, &goes_on)?);
         }
         uses.push(StorageUse {
             is: *is,
@@ -419,6 +431,8 @@ fn sizes(places: &Places, goes_on: impl Fn() -> bool) -> Option<(Vec<StorageUse>
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
     use super::*;
 
     #[test]
@@ -436,6 +450,17 @@ mod tests {
             ..most
         };
         assert_ne!(version(other), version(most));
+        let mut cleared = Cleared {
+            at: String::new(),
+            gone: 0,
+            bytes: 0,
+            later: 0,
+            stayed: 0,
+        };
+        for _ in 0..2 {
+            went(&mut cleared, number(u64::MAX));
+        }
+        assert_eq!((cleared.gone, cleared.bytes), (2, (1 << 53) - 1));
     }
 
     #[test]
@@ -475,6 +500,23 @@ mod tests {
         write("prepared/p2/bun/file", 1);
         assert_eq!(downloads::clearable(&places, || true).len(), 1);
         assert!(downloads::clearable(&places, || false).is_empty());
+
+        // The other half cannot be read, and then it is not Orchard's own any more.
+        let private = places.private();
+        let of_projects = || {
+            let (uses, is_short) = sizes(&places, || true).unwrap();
+            let uses = uses.iter().find(|one| one.is == StorageOf::Projects);
+            (uses.unwrap().bytes, is_short)
+        };
+        let set = |mode| fs::set_permissions(&private, fs::Permissions::from_mode(mode)).unwrap();
+        set(0o000);
+        let closed = of_projects();
+        set(0o700);
+        assert_eq!(closed, (0, true));
+        let elsewhere = tempfile::tempdir().unwrap();
+        fs::rename(&private, elsewhere.path().join("private")).unwrap();
+        symlink(elsewhere.path().join("private"), &private).unwrap();
+        assert_eq!(of_projects(), (0, true));
     }
 
     #[test]
@@ -500,11 +542,11 @@ mod tests {
         fill(&prepared.join(".p2.12-0.old"));
         fill(&prepared.join("p4.12.aside"));
         fill(&elsewhere.join("p3"));
-        std::os::unix::fs::symlink(elsewhere.join("p3"), prepared.join("p3")).unwrap();
+        symlink(elsewhere.join("p3"), prepared.join("p3")).unwrap();
         assert_eq!(offered(), ["p1"]);
 
         fs::remove_dir_all(&prepared).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, &prepared).unwrap();
+        symlink(&elsewhere, &prepared).unwrap();
         assert!(offered().is_empty());
     }
 
@@ -533,7 +575,7 @@ mod tests {
             fs::remove_dir(&place).unwrap();
         }
         // The owner put them on another disk.
-        std::os::unix::fs::symlink(dir.path(), &own).unwrap();
+        symlink(dir.path(), &own).unwrap();
         assert!(became(&places, &own) == Went::No);
         fs::remove_file(&own).unwrap();
 
@@ -547,6 +589,7 @@ mod tests {
         assert_eq!(left, both);
         let cleared = Cleared {
             at: String::new(),
+            gone: 1,
             bytes: 1,
             later: 0,
             stayed: 0,
@@ -556,11 +599,11 @@ mod tests {
             left: vec![(left, 5)],
             ..Now::default()
         };
-        for (one, expected) in both.iter().zip([(1, 1), (6, 0)]) {
+        for (one, expected) in both.iter().zip([(1, 1, 1), (2, 6, 0)]) {
             fs::remove_dir(one).unwrap();
-            assert_eq!(now.look_for_what_was_left(), expected.1 == 0);
+            assert_eq!(now.look_for_what_was_left(), expected.2 == 0);
             let cleared = now.cleared.as_ref().unwrap();
-            assert_eq!((cleared.bytes, cleared.later), expected);
+            assert_eq!((cleared.gone, cleared.bytes, cleared.later), expected);
         }
 
         // Of another one, and only the note that these were cleared.

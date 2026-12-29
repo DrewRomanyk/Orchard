@@ -116,6 +116,33 @@ test("what the system does not remove at once is said and not counted as room", 
   await expect(clear(page).getByRole("status")).toContainText("2 could not be removed yet and still take room. Orchard tries again by itself.");
 });
 
+test("the page says that something was cleared only if something went, however small it was", async ({ page, orchard }) => {
+  const status = clear(page).getByRole("status");
+  const clearAll = async () => {
+    await clear(page).getByRole("button").click();
+    await question(page).getByRole("button", { name: "Clear", exact: true }).click();
+  };
+  const [first, second, third] = orchard.mock.storage.clearable;
+  orchard.mock.storage.clearable = [second!, third!];
+  orchard.mock.storage.stays.add("0f3a").add("77c1");
+  await open(orchard);
+  await clearAll();
+  await expect(status).toHaveText("Nothing was cleared. 2 stayed, because Orchard was not sure that they may go.");
+  // All of its files have a name elsewhere too, so the disk has nothing again.
+  orchard.mock.storage.clearable = [{ ...first!, bytes: 0 }, second!];
+  orchard.mock.changed();
+  await expect(clear(page).getByRole("button", { name: "Clear up to 640 MB…" })).toBeVisible();
+  await clearAll();
+  await expect(status).toContainText("Cleared less than 1 MB");
+  await expect(status).toContainText("1 stayed, because Orchard was not sure that it may go.");
+  orchard.mock.storage.stays.clear();
+  orchard.mock.storage.goesLater.add("0f3a");
+  await clearAll();
+  await expect(status).toContainText("1 could not be removed yet and still takes room. Orchard tries again by itself.");
+  await expect(status).not.toContainText("Cleared");
+  await expect(status).not.toContainText("Nothing was cleared");
+});
+
 test("a page that cannot be added up says so instead of going on for ever", async ({ page, orchard }) => {
   Object.assign(orchard.mock.storage, { measured: false, couldNotMeasure: true });
   await open(orchard);
@@ -146,6 +173,9 @@ test("the page is there before everything is added up, and says what it could no
   Object.assign(orchard.mock.storage, { measured: true, isMeasuring: false, isShort: true, clearable: [] });
   orchard.mock.changed();
   await expect(page.getByText("Orchard uses at least 5.6 GB")).toBeVisible();
+  orchard.mock.storage.others = [{ is: "other", bytes: 14_000 }];
+  orchard.mock.changed();
+  await expect(page.getByText("Orchard uses more than it could add up")).toBeVisible();
   await expect(clear(page).getByRole("status")).toContainText("Nothing can be cleared now.");
   await expect(clear(page).getByRole("button")).toHaveCount(0);
 });

@@ -28,6 +28,9 @@ const sum = (all: { bytes: number }[]) => all.reduce((sum, { bytes }) => sum + b
 /** Files can share their room with others on the disk, and nobody can tell which do. */
 const upTo = (all: { bytes: number }[]) => (sum(all) < 1e6 ? "" : "up to ") + sayBytes(sum(all));
 
+/** Of less than what the page shows as a number, a least size says nothing. */
+const atLeast = ({ uses, isShort }: Measured) => !isShort ? sayBytes(sum(uses)) : sum(uses) < 1e6 ? "more than it could add up" : `at least ${sayBytes(sum(uses))}`;
+
 export function StorageSection() {
   return (
     <Wait of={useRead(paths.read.storage)} what="storage">
@@ -35,7 +38,7 @@ export function StorageSection() {
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
           <div className="grid gap-1">
             {measured
-              ? <p className="text-lg font-semibold">Orchard uses {measured.isShort && "at least "}{sayBytes(sum(measured.uses))}</p>
+              ? <p className="text-lg font-semibold">Orchard uses {atLeast(measured)}</p>
               : couldNotMeasure ? <p role="status" className="text-lg font-semibold">Orchard could not add up what it uses. Look here again in a few minutes, and it tries once more.</p>
               : <p role="status" aria-busy="true" className="text-lg font-semibold">Adding up what Orchard uses…</p>}
             {disk && <p className="text-sm text-muted-foreground">{sayBytes(disk.free)} of {sayBytes(disk.whole)} are free on this disk. Work waits when less than {sayBytes(disk.reserve)} would stay free.</p>}
@@ -84,10 +87,10 @@ function Clear({ all, failed, isClearing, cleared }: { all: Clearable[] | undefi
   );
 }
 
-function Went({ of: { at, bytes, later, stayed } }: { of: Cleared }) {
+function Went({ of: { at, gone, bytes, later, stayed } }: { of: Cleared }) {
   return (
     <>
-      {bytes > 0 || later + stayed === 0 ? <>Cleared {upTo([{ bytes }])}, <When at={at} />.</> : later === 0 && "Nothing was cleared."}
+      {gone > 0 ? <>Cleared {upTo([{ bytes }])}, <When at={at} />.</> : later === 0 && "Nothing was cleared."}
       {later > 0 && ` ${later} could not be removed yet and still ${later === 1 ? "takes" : "take"} room. Orchard tries again by itself.`}
       {stayed > 0 && ` ${stayed} stayed, because Orchard was not sure that ${stayed === 1 ? "it" : "they"} may go.`}
     </>

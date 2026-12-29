@@ -34,7 +34,7 @@ const DECIDES = [
       "projects|proposals|read|readers|requests|requests_outside|results|reviews|rollouts|sendings|sessions|talk|tasks|threads|who_accepts|wishes|words"].join("|")),
     host("bridge|crowd|door|evidence_file|feed|files|guard|lib|link|main|own_parts|owner|panel|proof|reader|room_tools|run_file|schema|secret|server|tools|turns"),
     host(`orchard/(${["accepts|acting|agents_outside|artifacts|brief|bundles|downloads|drafts|evidence|fits|follow|found|incoming|interrupts|kinds|kinds_copied|kinds_different|limits|lists|may_create|merges|mod|moments|named_entries|newer|optional",
-      "owner|plans|projects|readers|reading|review_text|reviews|rollouts|sending|show|threads|tool_logs|trials|upstream|who_may"].join("|")})`),
+      "owner|plans|projects|readers|reading|review_text|reviews|rollouts|sending|show|storage|threads|tool_logs|trials|upstream|who_may"].join("|")})`),
     /^crates\/runner\/src\/git\//, /^crates\/packs\/src\//, /^extensions\/.+\.(mjs|json)$/,
     // What Orchard reads, sends and merges elsewhere. The panel of a kind stands in a closed frame and only suggests.
     /^kinds\/[^/]+\/(?!(check|stand-in)\.\w+$|example\.json$|panel\.html$|cases\/)/,

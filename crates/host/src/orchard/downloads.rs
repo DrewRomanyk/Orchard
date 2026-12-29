@@ -287,7 +287,7 @@ pub(super) fn clear(places: &Places, held: &RwLock<()>, limit: &Limit, now: Syst
     let kept: Vec<_> = found.iter().map(|(.., kept)| *kept).collect();
     for at in limit.over(&kept) {
         if let (folder, Some(size), _) = &found[at] {
-            clear_one(folder, size, held);
+            clear_one(places, folder, size, held);
         }
     }
 }
@@ -309,12 +309,16 @@ pub(super) fn clearable(places: &Places, goes_on: impl Fn() -> bool) -> Vec<(Str
 }
 
 /// They stay if anybody used them since `size` was looked up. Blocks.
-pub(super) fn clear_one(folder: &Path, size: &Size, held: &RwLock<()>) -> Went {
+pub(super) fn clear_one(places: &Places, folder: &Path, size: &Size, held: &RwLock<()>) -> Went {
     let alone = held.write().unwrap_or_else(PoisonError::into_inner);
     if Size::of(folder).ok() != Some(*size) {
         return Went::No;
     }
     super::fault::point("downloads looked at");
+    // Adding it up can take long, and a link can stand there since.
+    if !places.is_inside(folder) || !is_folder(folder) {
+        return Went::No;
+    }
     let old = set_aside(folder);
     super::fault::point("downloads moved away");
     if matches!(old, Ok(Some(_))) {

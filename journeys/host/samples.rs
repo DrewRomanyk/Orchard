@@ -991,6 +991,7 @@ pub fn storage() -> Storage {
         }),
         cleared: Some(Cleared {
             at: s(AT),
+            gone: 2,
             bytes: 1_200_000_000,
             later: 1,
             stayed: 1,

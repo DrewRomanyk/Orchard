@@ -1507,6 +1507,10 @@ fn a_tap_clears_what_can_be_made_again_and_nothing_else() {
         (&again["isClearing"], &again["cleared"]),
         (&json!(false), &shown["cleared"])
     );
+    // One tap is for one list.
+    once["of"][0]["version"] = json!(once["of"][0]["version"].as_i64().unwrap() ^ 1);
+    let (_, why) = world.host().refused(CLEAR, &once);
+    assert!(why.to_string().contains("already sent"), "{why}");
 }
 
 /// The list can have a copy whose last commit is nowhere else, because only comparing all of it shows
@@ -1693,15 +1697,21 @@ fn what_the_system_does_not_remove_at_once_goes_later_and_is_counted() {
     world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_FAIL_AT", &at)]);
     let shown = storage(&world);
     let of = shown["measured"]["clearable"].as_array().unwrap();
+    let mut taps = vec![];
     for is in ["downloads", "copy"] {
         let one = of.iter().find(|one| one["is"] == is).unwrap();
         fs::write(&fail, "").unwrap();
         let this = json!({ "is": is, "id": one["id"], "version": one["version"] });
-        world.host().tap(CLEAR, &json!({ "of": [this] }));
+        taps.push(json!({ "of": [this], "requestId": new_id() }));
+        world.host().tap(CLEAR, &taps[taps.len() - 1]);
         let cleared = &storage(&world)["cleared"];
-        let counts = ["bytes", "later", "stayed"].map(|name| cleared[name].as_i64().unwrap());
-        assert_eq!(counts, [0, 1, 0], "{is}");
+        let counts = ["gone", "bytes", "later", "stayed"];
+        let counts = counts.map(|name| cleared[name].as_i64().unwrap());
+        assert_eq!(counts, [0, 0, 1, 0], "{is}");
     }
+    // The first one comes once more, after another.
+    let before = storage(&world)["cleared"].clone();
+    assert_eq!(world.host().tap(CLEAR, &taps[0])["cleared"], before);
     assert!(!own.join("bun").exists());
     let halves = |world: &World| {
         let both = [world.data("prepared"), world.data("private/folders")];
@@ -1835,6 +1845,68 @@ fn downloads_that_cannot_be_moved_away_stay_where_they_are() {
     assert_eq!(now["cleared"]["stayed"], 1);
     assert!(own.join("bun/large").exists());
     assert_eq!(all_of(&now)["of"].as_array().unwrap().len(), 1);
+}
+
+/// The owner moves one of Orchard's folders to another place and leaves a link, while something in it was
+/// looked at. Nothing in it changed, but it is not Orchard's to remove any more.
+#[test]
+fn nothing_goes_behind_a_link_that_came_after_the_last_look() {
+    let mut world = World::new(PLENTY);
+    world.place.script("thread", ANSWERS);
+    let project = world.project();
+    read_a_folder(&world);
+    world.stop();
+    let own = prepare(&world, &project);
+    let copy = all(&world.data("private/folders")).remove(0);
+    let (at, hold) = Hold::at(&world.place, "downloads looked at|read copy compared");
+    let limits = format!("{LIMITS}|just asked=0");
+    world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_HOLD_AT", &at)]);
+    for (is, inside) in [
+        ("downloads", own.join("bun/large")),
+        ("copy", copy.join("HEAD")),
+    ] {
+        let folder = match is {
+            "downloads" => world.data("prepared"),
+            _ => world.data("private/folders"),
+        };
+        let shown = storage(&world);
+        let of = shown["measured"]["clearable"].as_array().unwrap();
+        let one = of.iter().find(|one| one["is"] == is).unwrap();
+        let this = json!({ "is": is, "id": one["id"], "version": one["version"] });
+        hold.on();
+        world.host().tap(CLEAR, &json!({ "of": [this] }));
+        hold.until_there();
+        let moved = world.place.path("moved");
+        fs::rename(&folder, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &folder).unwrap();
+        hold.go_on();
+        let cleared = &storage(&world)["cleared"];
+        let counts = ["gone", "later", "stayed"].map(|name| cleared[name].as_i64().unwrap());
+        assert_eq!(counts, [0, 0, 1], "{is}");
+        assert!(inside.exists(), "{is}");
+        fs::remove_file(&folder).unwrap();
+        fs::rename(&moved, &folder).unwrap();
+    }
+}
+
+/// Opening a copy makes one where none is, and an empty one could never go again.
+#[test]
+fn a_copy_that_somebody_removed_first_does_not_come_back() {
+    let mut world = World::new(PLENTY);
+    world.place.script("thread", ANSWERS);
+    world.project();
+    read_a_folder(&world);
+    world.stop();
+    let (at, hold) = Hold::at(&world.place, "read copy is to go");
+    let limits = at_once();
+    hold.on();
+    world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_HOLD_AT", &at)]);
+    hold.until_there();
+    let copy = all(&world.data("private/folders")).remove(0);
+    fs::remove_dir_all(&copy).unwrap();
+    hold.go_on();
+    cleaned();
+    assert!(!copy.exists());
 }
 
 /// Somebody else has the copies just as one was compared. If Orchard waited for its turn, the owner could

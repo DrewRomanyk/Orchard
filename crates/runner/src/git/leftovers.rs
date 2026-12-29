@@ -126,12 +126,25 @@ impl Tally {
             if !goes_on() {
                 return None;
             }
-            match fs::read_dir(&one) {
-                Ok(entries) => open.extend(entries.flatten().map(|entry| entry.path())),
-                Err(error) => self.is_short |= error.kind() != io::ErrorKind::NotFound,
-            }
+            open.extend(self.inside(&one));
         }
         Some(bytes)
+    }
+
+    /// What stands right in there, as far as it can be read.
+    pub fn inside(&mut self, folder: &Path) -> Vec<PathBuf> {
+        let entries = match fs::read_dir(folder) {
+            Ok(entries) => entries,
+            Err(error) => {
+                self.is_short |= error.kind() != io::ErrorKind::NotFound;
+                return vec![];
+            }
+        };
+        let read = entries.filter_map(|entry| {
+            self.is_short |= entry.is_err();
+            entry.ok()
+        });
+        read.map(|entry| entry.path()).collect()
     }
 }
 
