@@ -20,7 +20,7 @@ export function Tray({ to, all, waiting, account }: { to: Pick<Partner, "atWork"
   const { rewords, atWork, run } = to;
   const isLate = useIsLate(rewords, all);
   return (waiting.length > 0 || isLate) && (
-    <WithChips><section id={id} tabIndex={-1} aria-label="Not read yet" className="grid max-h-[32dvh] grid-cols-[minmax(0,1fr)] divide-y divide-border overflow-y-auto rounded-lg border border-input bg-muted px-3 outline-none">
+    <WithChips><section data-slot="tray" id={id} tabIndex={-1} aria-label="Not read yet" className="grid max-h-[32dvh] grid-cols-[minmax(0,1fr)] divide-y divide-border overflow-y-auto rounded-lg border border-input bg-muted px-3 outline-none">
       {waiting.map((one) => (
         <div key={idOf(one)} role="group" aria-label="You" className="grid grid-cols-[minmax(0,1fr)] gap-1.5 py-2.5">
           <OwnWords message={one} />
