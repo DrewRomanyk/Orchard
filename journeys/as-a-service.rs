@@ -412,7 +412,7 @@ fn a_worker_without_memory_does_not_end_orchard() {
     service.place.script("implement", &eats);
     let before = service.at_work();
     let main = service.main();
-    // The kernel often ends a second one before it has the memory of the first. That may not be
+    // The kernel sometimes ends a second one before it has the memory of the first. That may not be
     // Orchard either, so what it would end sooner has to be all that a worker or a check started.
     let its = [" stand-in ", " left-behind ", "sleep 6171 "].map(|what| process_of(&before, what));
     for process in its {

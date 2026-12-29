@@ -35,7 +35,7 @@ const SPARE: u64 = 200;
 const LEAST: u64 = 100;
 /// How much sooner Linux ends something of a run than Orchard when memory is short, in thousandths
 /// of all the memory that may be used there. It ends the largest, and while that still gives its
-/// memory back, often a second one. That was Orchard in 7 of 100 tries. With this it is Orchard
+/// memory back, sometimes a second one. That was Orchard in 7 of 100 tries. With this it is Orchard
 /// only if that needs half of the memory itself. Not more, or a program of the owner that takes
 /// all the memory would outlive every run.
 const SOONER: i32 = 500;
@@ -153,8 +153,8 @@ fn become_limited(args: &[String]) -> io::Result<()> {
     Err(io::Error::new(error.kind(), why))
 }
 
-/// Also for all that this process starts. A run without it is no worse than any other program, so
-/// where the system refuses it, the run starts all the same.
+/// Also for all that this process starts. Unlike the limits, a program can undo it for itself, so it
+/// only helps against accidents. Where the system refuses it, the run starts all the same.
 fn ends_before_orchard() {
     let own = "/proc/self/oom_score_adj";
     let now = fs::read_to_string(own).ok();
