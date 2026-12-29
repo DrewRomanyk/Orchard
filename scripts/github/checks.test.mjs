@@ -607,7 +607,10 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     // It says the result once, and otherwise only reads the issues.
     const [status, ...others] = read("said").split("== the end\n").slice(0, -1);
     assert.deepEqual(others.map(one => one.split("\n").slice(0, 2)), [["api", "repos/{owner}/{repo}/issues?labels=chance&state=all&per_page=100"]]);
-    return { first, second, status, summary: read("summary"), left: read("home/left"), kept: lstatSync(join(root, "home/work/failed-pages"), { throwIfNoEntry: false })?.isDirectory() ? readdirSync(join(root, "home/work/failed-pages")) : [] };
+    const place = join(root, "home/work/failed-pages"), kept = lstatSync(place, { throwIfNoEntry: false })?.isDirectory() ? readdirSync(place) : [];
+    // When the result was written, and when the first of what is kept.
+    const order = kept.length > 0 ? [join(root, "home/work/temp/outcome.json"), join(place, kept[0], "kept-by-orchard")].map(file => statSync(file, { bigint: true }).mtimeNs) : [];
+    return { first, second, status, summary: read("summary"), left: read("home/left"), kept, order };
   });
 
   test("a check that passed says so at the commit", async () => {
@@ -625,7 +628,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     assert.match(second.said, /^::stop-commands::(\S+)\n[\s\S]*\n::error::x\n[\s\S]*\n::\1::\n$/);
   });
   test("a check says where the pictures of failed page tests are, and ends the same without them", async () => {
-    const leaves = mode => `mkdir -p web/test-results/Browser-test-host/a; cd web/test-results/Browser-test-host/a; echo x > trace.zip; chmod ${mode} trace.zip`;
+    const leaves = mode => `mkdir -p web/test-results/Browser-test-host/a; cd web/test-results/Browser-test-host/a; echo x > trace.zip; for one in $(seq 300); do echo x > test-failed-$one.png; done; chmod ${mode} *`;
     // Also one that failed and then passed in all tries.
     for (const [lines, code] of [[[BAD], 1], [[GOOD], 0]]) {
       const its = await job(`cat <<'END'\n${quick(lines)}\nEND\n${leaves(644)}; exit ${code}`), without = await job(`cat <<'END'\n${quick(lines)}\nEND\n${leaves(0)}; exit ${code}`);
@@ -633,9 +636,17 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
       assert.equal(its.kept.length, 1);
       assert.match(its.kept[0], /^\d{4}-\d\d-\d\d-[0-9a-f]{7}-7-2$/);
       assert.match(its.summary, new RegExp(`for 7 days: the folder ~/work/failed-pages/${its.kept[0]} on the computer that ran this`), "everybody can read it, so it has no folder of the owner's");
-      assert.match(without.summary, /^1 more file found no room there or could not be read\.$/m);
+      assert.match(without.summary, /^301 more files found no room there or could not be read\.$/m);
       assert.match(nowhere.summary, /^What failed page tests left could not be kept: E/m);
-      for (const one of [its, without, nowhere]) assert.deepEqual([one.second.code, /state=\w+/.exec(one.status)[0]], [code, code ? "state=failure" : "state=success"]);
+      // Whatever breaks while so many files are copied, the result was there before.
+      assert(its.order[0] <= its.order[1], String(its.order));
+      // What an earlier check left there is of another commit, and cannot be replaced. On a full disk it is empty.
+      const other = await job(`cat <<'END'\n${quick(lines)}\nEND\n${leaves(644)}; cd "$HOME/work/temp"; echo '{"commit":"${"2".repeat(40)}","kept":"those of another"}' > outcome.json.kept; chmod 444 outcome.json.kept; exit ${code}`);
+      assert.doesNotMatch(other.summary, /those of another/);
+      assert.match(other.first.said, /Nobody could write down where the pictures of failed page tests are: EACCES/);
+      const empty = await job(`cat <<'END'\n${quick(lines)}\nEND\n${leaves(644)}; cd "$HOME/work/temp"; : > outcome.json.kept; chmod 444 outcome.json.kept; exit ${code}`);
+      assert.doesNotMatch(empty.summary, /failed page tests/);
+      for (const one of [its, without, nowhere, other, empty]) assert.deepEqual([one.second.code, /state=\w+/.exec(one.status)[0]], [code, code ? "state=failure" : "state=success"]);
     }
   });
   test("a check that a newer one of its branch replaced has no result, also if it says that it passed", async () => {

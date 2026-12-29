@@ -135,6 +135,16 @@ function keepFailed(commit) {
   }
 }
 
+/** What `run` wrote down of them. On a full disk that is empty, and the result does not wait for it. */
+function keptOf(commit) {
+  try {
+    const about = JSON.parse(readFileSync(`${outcome()}.kept`, "utf8"));
+    return about.commit === commit && about.kept;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The tests that failed by chance and that nobody repaired in time. */
 function late() {
   try {
@@ -149,7 +159,7 @@ function say() {
   const { SHA: commit, GITHUB_REPOSITORY: repository, GITHUB_SERVER_URL: server, GITHUB_RUN_ID: id } = process.env;
   const put = existsSync(outcome()) ? JSON.parse(readFileSync(outcome(), "utf8")) : {};
   const { state, title, text = "", base, again = [], tests = [] } = put.commit === commit ? put : { state: "error", title: `${NONE}: it was stopped or cut before its end` };
-  const about = existsSync(`${outcome()}.kept`) && JSON.parse(readFileSync(`${outcome()}.kept`, "utf8")), kept = about?.commit === commit && about.kept;
+  const kept = keptOf(commit);
   const page = `${server}/${repository}/actions/runs/${id}`;
   execFileSync("gh", ["api", `repos/${repository}/statuses/${commit}`, "--silent", "-f", "context=Linux", "-f", `state=${state}`, "-f", `description=${cut(title, 139)}`, "-f", `target_url=${page}`], { stdio: "inherit", timeout: 60_000 });
   // merge.mjs reads that, once somebody who may open an issue asks it to.

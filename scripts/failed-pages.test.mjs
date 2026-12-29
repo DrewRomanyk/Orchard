@@ -118,6 +118,13 @@ test("what cannot be read or removed keeps nothing else from its week, and nothi
   for (const number of [4, 5]) assert.equal(day(number).taken, 2);
   assert.deepEqual(names(), ["3", "5"]);
   chmodSync(locked, 0o755);
+  // A folder that nobody may enter stays, and one whose mark is no number goes.
+  const five = readdirSync(home).find(name => name.endsWith("-5"));
+  chmodSync(join(home, stuck), 0);
+  writeFileSync(join(home, five, "kept-by-orchard"), "x");
+  assert.equal(day(6, { now: NOW + 41 * DAY }).taken, 2);
+  assert.deepEqual(names(), ["3", "6"]);
+  chmodSync(join(home, stuck), 0o755);
   // One of a clock that was ahead has the whole room: two files of one byte and the mark.
   rmSync(home, { recursive: true });
   run(from, home, 9, { now: NOW + 300 * DAY });

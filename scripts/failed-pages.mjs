@@ -62,8 +62,16 @@ function timeOf(mark) {
     return 0;
   }
 }
+/** Whether `keep` made a folder here. Of one that nobody may enter nobody can say it. */
+function isOurs(folder) {
+  try {
+    return lstatSync(join(folder, MARK), { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    return false;
+  }
+}
 /** The folders that `keep` made here, the newest first. Everything else beside them is somebody else's. The place itself can be a link to a larger disk. */
-const ownIn = home => (statSync(home, { throwIfNoEntry: false })?.isDirectory() ? steps(home) : []).filter(name => NAME.test(name) && lstatSync(join(home, name, MARK), { throwIfNoEntry: false })?.isFile())
+const ownIn = home => (statSync(home, { throwIfNoEntry: false })?.isDirectory() ? steps(home) : []).filter(name => NAME.test(name) && isOurs(join(home, name)))
   .map(name => ({ folder: join(home, name), at: timeOf(join(home, name, MARK)) })).sort((a, b) => b.at - a.at);
 
 /** Takes away what is older than a week, and the oldest as long as all of it is too large. What nobody can remove keeps nothing else from it. */

@@ -466,6 +466,7 @@ process.exit(${code});`);
       const its = play(code, ["Browser-test-browser", "Browser-test-host"]);
       assert.deepEqual([its.status, its.kept], [code, ["Browser-test-browser"]], its.said);
       assert.match(its.said, /for 7 days: the files of this run whose names begin with "failed-"\..* Not kept, because everybody could read it: Browser-test-host\.$/m);
+      assert.match(its.said, /^::stop-commands::(\S+)\nPictures and traces .*\n\n::\1::$/m, "a name in it gives the runner no order");
     }
     const none = play(0, []);
     assert.deepEqual([none.status, none.kept], [0, []], none.said);
