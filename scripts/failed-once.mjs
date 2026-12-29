@@ -91,7 +91,7 @@ export function hasPassed(tests, one) {
 
 /** Whether a red log that does not name all that failed still says that this test did not. One of the page counts as one on all screens, so it needs a line for each. */
 export const isCleared = (tests, one) => hasPassed(tests, one)
-  && (!one.file?.startsWith("web/") || PROJECTS.every(project => hasPassed(tests.map(line => line.replace(/^skipped {2}/, "passed  ")), { ...one, project })));
+  && PROJECTS.every(project => hasPassed(tests.map(line => line.replace(/^skipped {2}/, "passed  ")), { ...one, project }));
 
 /** How a repeat ended. `jobs` has one for each of its attempts, because one that is started again would hide what the first one found. */
 export function howItEnded({ status, conclusion, run_attempt: attempt }, jobs) {
@@ -159,7 +159,7 @@ export function whatCloses(hub) {
   // the second one, unless the other is of the same break.
   const seen = [...chance, ...red, ...breaks], isAnother = (one, other) => one.commit === other.commit ? one.by === other.by && (chance.includes(other) ? hub.triesOf(other) : [other.created_at]).some(at => at !== one.created_at)
     : !breaks.includes(other) || one.by !== other.by || (isOlder(one, other) ? hub.isEnded({ ...other, commit: one.commit, created_at: one.created_at }, other) : hub.isEnded(other, one));
-  const isHiding = one => seen.some(other => (other.key ? !hub.isClearedIn(one, other) : breaks.includes(one)) && isAnother(one, other));
+  const isHiding = one => seen.some(other => !hub.isClearedIn(one, other) && isAnother(one, other));
   const hidden = real.filter(one => !one.key && isHiding(one)).map(({ commit, by }) => ({ at: commit, why: `"${by}" is red there, nobody can read which tests that were, and one of them may have failed at another commit too. If that stays so for some minutes, the keeper of ${TRUNK} decides with the lead` }));
   return [...hub.unread(), ...hidden, ...[...new Set(seen.flatMap(one => one.key ?? []))].flatMap((key) => {
     const at = (some, commit) => some.filter(one => one.key === key && one.commit === commit), closes = (commit, why, isOpen = false) => why ? [{ key, at: commit, why, isOpen }] : [];
@@ -224,7 +224,7 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
   const isSame = (one, held) => held.name === one.name && (one.program ? programOf(held) === one.program : held.file === one.file && held.project === one.project);
   /** The tests that failed in a whole run by its log, without those that these records have of it. One without a name stands for what nobody can read. */
   const named = (status, commit, records) => {
-    const tests = readTests(status, commit), nameless = { commit, by: status.context, created_at: status.created_at };
+    const tests = readTests(status, commit), nameless = { commit, by: status.context, created_at: status.created_at, status };
     return !tests ? [nameless] : [...hasNameless(tests) ? [nameless] : [], ...failuresIn(tests).filter(one => !records.some(held => held.commit === commit && held.by === status.context && isSame(one, held))).map((one) => {
       const file = one.file ?? (one.program && (records.find(held => isSame(one, held))?.file ?? fileOf(one.program, commit)));
       return { ...nameless, ...one, file, key: file ? keyOf({ file, name: one.name }) : `${one.step} › ${one.program ? `${one.program} ` : ""}${one.name}` };
@@ -303,10 +303,7 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
       return one.description?.startsWith(ONLY_BY_CHANCE) || (readTests(one, oid) ?? []).length > 0 && (older.name ? hasPassed(readTests(one, oid), older) : readTests(one, oid).some(line => line.startsWith("passed  ")));
     })),
     /** Whether the log of a real failure without a name says that this test did not fail in that run. */
-    isClearedIn: ({ commit, by, created_at: at }, one) => {
-      const tests = readTests(records().is.said.find(({ oid }) => oid === commit).results.find(status => status.context === by && status.created_at === at), commit);
-      return Boolean(one.name && tests && isCleared(tests, one));
-    },
+    isClearedIn: ({ commit, status }, one) => isCleared(readTests(status, commit) ?? [], one),
     /** Where it failed by what its issue remembers. */
     earlier: key => issues().is.filter(one => one.about.key === key).flatMap(one => one.about.commits).filter(at => isBefore(start, at) && isBefore(at, ORIGINS)),
     causesOf: (key, failed) => mergedSince(failed.reduce((first, at) => isBefore(at, first) ? at : first)).filter(one => saysCause(one.body, key) && strictYes(one.number).some(text => saysCause(text, key))).map(one => one.commit),

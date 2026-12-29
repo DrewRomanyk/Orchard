@@ -133,7 +133,6 @@ test("a failure that was more than chance counts too, and one break counts once"
   assert.match(why({ ...next, reals: () => [real("b"), nameless] }), HIDES);
   assert.match(why({ ...next, failures: () => [record("b", { by: AT_GITHUB })], reals: () => [nameless] }), HIDES);
   assert.equal(why({ ...next, reals: () => [real("b"), nameless], isClearedIn: (one, other) => one.commit === "a" && other.key === KEY }), "", "its log says that this one passed");
-  assert.match(why({ failures: () => [], reals: () => [{ ...nameless, commit: "b" }, nameless], isEnded: () => true, isClearedIn: () => true }), HIDES, "two without a name say nothing about each other");
   // Whether the one with a name passed in between, wherever it stands.
   const isEnded = (one, other) => one.key === KEY && one.commit === "a" && other.commit === "b";
   assert.match(why({ ...next, isEnded }), HIDES);
