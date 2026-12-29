@@ -67,7 +67,8 @@ pub use serve::Served;
 pub use step::{Does, Edit, Step, StepState, Todo};
 pub use text::plain;
 pub use toolbox::{
-    Outcome, Toolbox, Tried, Where, before_mise, mise_ignores, mise_trust, small_file, try_programs,
+    HOMEBREWS_SETTINGS, Outcome, Toolbox, Tried, Where, before_mise, mise_ignores, mise_trust,
+    small_file, try_programs,
 };
 #[cfg(target_os = "linux")]
 pub use way_in::WayIn;

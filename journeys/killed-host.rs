@@ -22,8 +22,17 @@ use serde_json::{Value, json};
 const SOON: Duration = Duration::from_millis(40);
 const LONG: Duration = Duration::from_secs(60);
 
-/// Writes a file that only this edit makes, then notes outside that it did.
-const EDIT: &str = "set -e\necho \"$1\" >> \"$1.edit\"\necho \"$1\" >> \"$2\"\n";
+/// Notes outside what it is about to do, writes a file that only this edit makes, then notes that it
+/// did. A Host that dies takes its agent along between any two of these. One that is told to be cut
+/// short there says that it got so far and waits for it.
+const EDIT: &str = r#"set -e
+cut() { [ "$3" != "$1" ] || { : > "$2.cut"; exec tail -f "$0"; }; }
+echo "begins $1" >> "$2"
+cut before "$2" "$3"
+echo "$1" >> "$1.edit"
+cut after "$2" "$3"
+echo "$1" >> "$2"
+"#;
 
 const LEAD: &str = r#"
 call get_brief {}
@@ -43,7 +52,7 @@ enum Kind {
 }
 
 /// What a git held that ended with its Host.
-enum CutShort {
+enum Held {
     /// The name for what the first worker had not saved.
     Aside,
     /// The settings of the project's copy, which every start of the Host writes.
@@ -60,7 +69,9 @@ struct Story {
     /// Git refuses to set the first worker's edits aside.
     locked: bool,
     /// A git of the first Host was at work when that died.
-    cut_short: Option<CutShort>,
+    held: Option<Held>,
+    /// The Host dies while its first worker is "before" or "after" the writing of its open edit.
+    cut: Option<&'static str>,
     task: String,
     lives: usize,
     starts: usize,
@@ -97,7 +108,8 @@ impl Story {
             kind,
             stops: false,
             locked: false,
-            cut_short: None,
+            held: None,
+            cut: None,
             task: text(&task["id"]).into(),
             lives: 1,
             starts: 0,
@@ -130,7 +142,7 @@ impl Story {
     /// itself. A question that waited may start its Lead.
     fn restart(&mut self) {
         self.host.take().unwrap().died();
-        if let Some(at) = self.cut_short.take() {
+        if let Some(at) = self.held.take() {
             self.leave_a_lock(at);
         }
         let before = self.place.processes(&[]);
@@ -217,10 +229,12 @@ impl Story {
     fn write_script(&self, task: &Value, generation: i64) {
         let edit = |name: &str| {
             let (script, ledger) = (self.place.path("edit.sh"), self.place.path("ledger"));
+            let cut = self.cut.filter(|_| generation == 1 && name == "open");
             format!(
-                "run sh {} g{generation}-{name} {}\n",
+                "run sh {} g{generation}-{name} {} {}\n",
                 script.display(),
-                ledger.display()
+                ledger.display(),
+                cut.unwrap_or("never")
             )
         };
         let mut steps = String::from("call get_brief {}\ncall take_messages {}\n");
@@ -292,6 +306,10 @@ impl Story {
                     self.starts += 1;
                     self.tap(&path, body);
                 }
+                "working" if self.lives == 1 && self.place.path("ledger.cut").exists() => {
+                    self.host().signal("-9");
+                    self.restart();
+                }
                 "working" if self.stops && self.noted("g1-open") && self.starts == 1 => {
                     let path = format!("/api/phases/{}/stop", text(&implement["id"]));
                     let generation = implement["run"]["generation"].clone();
@@ -319,7 +337,7 @@ impl Story {
         }
     }
 
-    /// Every edit an agent made, in order. One that happened twice is here twice.
+    /// Every edit an agent began or made, in order. One that happened twice is here twice.
     fn ledger(&self) -> Vec<String> {
         let ledger = fs::read_to_string(self.place.path("ledger")).unwrap_or_default();
         ledger.lines().map(str::to_owned).collect()
@@ -430,8 +448,18 @@ impl Story {
 
     /// Every edit happened once, and is in one place: in the result, or where the owner sees it.
     fn assert_each_edit_once(&mut self, id: &str) {
-        let made = self.ledger();
-        assert_eq!(made.len(), distinct(&made), "made twice: {made:?}");
+        let ledger = self.ledger();
+        assert_eq!(ledger.len(), distinct(&ledger), "made twice: {ledger:?}");
+        let (began, made): (Vec<_>, Vec<_>) =
+            ledger.iter().partition(|line| line.starts_with("begins "));
+        let began: Vec<_> = began.iter().map(|line| &line["begins ".len()..]).collect();
+        let is_made = |name: &str| made.iter().any(|edit| *edit == name);
+        // An agent makes one edit after the other, so its end can cut only its last one short.
+        let run = |name: &str| name.split('-').next().unwrap().to_owned();
+        for (nth, name) in began.iter().enumerate() {
+            let is_last = began[nth + 1..].iter().all(|later| run(later) != run(name));
+            assert!(is_made(name) || is_last, "{name} never ended: {ledger:?}");
+        }
         let task = self.task();
         let implement = phase(&task, "Implement").clone();
         let branch = text(&implement["branch"]);
@@ -442,6 +470,7 @@ impl Story {
         for name in &found {
             let content = self.place.git(&["show", &format!("{branch}:{name}.edit")]);
             assert_eq!(content, *name, "made twice in one file");
+            assert!(is_made(name), "{name} was handed in half made: {ledger:?}");
         }
         let mut runs = implement["history"].as_array().unwrap().clone();
         runs.push(implement["run"].clone());
@@ -460,9 +489,15 @@ impl Story {
         }
         assert_eq!(folders, usize::from(self.locked), "{runs:#?}");
         found.sort_unstable();
-        let mut made = made;
-        made.sort_unstable();
-        assert_eq!(found, made, "{runs:#?}");
+        // Nobody knows if one that was cut short was written, unless this test chose the moment.
+        let is_there = |name: &str| match self.cut {
+            Some(cut) if name == "g1-open" => cut == "after",
+            _ => is_made(name) || found.iter().any(|one| one == name),
+        };
+        let mut expected = began;
+        expected.retain(|name| is_there(name));
+        expected.sort_unstable();
+        assert_eq!(found, expected, "{ledger:?}\n{runs:#?}");
     }
 
     /// The edits in a folder that was moved aside which its worker had not saved.
@@ -496,12 +531,12 @@ impl Story {
     }
 
     /// As the guard ends a git by force once its Host is gone.
-    fn leave_a_lock(&self, at: CutShort) {
+    fn leave_a_lock(&self, at: Held) {
         let copy = self.copy();
         let phase = self.place.rows("SELECT DISTINCT phase FROM runs").remove(0);
         let name = format!("refs/orchard/aside/{phase}/1");
         match at {
-            CutShort::Aside => {
+            Held::Aside => {
                 let commit = git(&copy, &["rev-list", "--all", "--max-count=1"]);
                 let mut cut = Command::new("git")
                     .args(["update-ref", "--stdin"])
@@ -520,7 +555,7 @@ impl Story {
                 assert!(copy.join(name + ".lock").is_file());
             }
             // Git holds this one too shortly to be stopped there.
-            CutShort::Settings => fs::write(copy.join("config.lock"), "[core]\n").unwrap(),
+            Held::Settings => fs::write(copy.join("config.lock"), "[core]\n").unwrap(),
         }
     }
 
@@ -672,23 +707,34 @@ fn a_folder_that_has_to_be_kept_is_found_after_every_death() {
 /// look for.
 #[test]
 fn edits_that_a_git_was_setting_aside_when_the_host_died_are_set_aside() {
-    goes_on_after(CutShort::Aside);
+    goes_on_after(Held::Aside);
 }
 
 /// No phase of the project could go on.
 #[test]
 fn settings_that_a_git_was_writing_when_the_host_died_stop_no_project() {
-    goes_on_after(CutShort::Settings);
+    goes_on_after(Held::Settings);
 }
 
-fn goes_on_after(cut_short: CutShort) {
+fn goes_on_after(held: Held) {
     let mut story = Story::new(Kind::Decision, Some("run stopped"));
-    story.cut_short = Some(cut_short);
+    story.held = Some(held);
     // The owner's own git can be at work in their repository, so these stay, as all that is there.
     for theirs in ["config.lock", "refs/heads/theirs.lock"] {
         fs::write(story.place.repo().join(".git").join(theirs), "").unwrap();
     }
     assert_eq!(story.play(), 2);
+}
+
+/// The agent dies with its Host in the middle of an edit. What it wrote is kept, though it could not
+/// say so any more, and nothing is there that it only meant to write.
+#[test]
+fn an_edit_that_is_cut_short_is_neither_lost_nor_made_up() {
+    for cut in ["before", "after"] {
+        let mut story = Story::new(Kind::Decision, None);
+        story.cut = Some(cut);
+        assert_eq!(story.play(), 2, "it dies once, {cut} the writing");
+    }
 }
 
 /// A check failed, and Orchard sends the work back by itself. Counting that try and starting it are one
