@@ -1,3 +1,4 @@
+// Guards rights, data: one worker starts, and work survives it
 //! Work survives its worker. Cases named in the slice 1 plan, each over two real connections.
 
 mod cuts;

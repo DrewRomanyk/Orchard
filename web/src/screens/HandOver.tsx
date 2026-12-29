@@ -82,8 +82,8 @@ function Hand({ thread, talk, projects, initiatives }: { thread: Thread; talk: T
   const set = (more: Partial<Turn>) => keep({ ...now(), ...more });
   const key = aboutThread(thread.id);
   const wish = useWish(key);
-  // What was sent went to one project. Until its end is known there is no other one. Without a Lead it cannot be sent again.
-  const under = useBegunIn(key) ?? projects.find(({ id, lead }) => id === wish.open?.project && lead)?.id;
+  // What was sent went to one project. Until its end is known there is no other one.
+  const under = useBegunIn(key) ?? projects.find(({ id }) => id === wish.open?.project)?.id;
   const chosen = under ?? turn.project ?? (projects.length ? undefined : NEW);
   const project = projects.find(({ id }) => id === chosen) ?? (chosen === undefined && projects.length === 1 ? projects[0] : undefined);
   const where: Where = project ? { project } : chosen === NEW ? NEW : undefined;
