@@ -11,6 +11,7 @@ use desk::*;
 use orchard_core::{
     Budget,
     handoff::Blocked,
+    lead::Skip,
     limit::Step,
     same_agent::{Agent, Why},
 };
@@ -1078,6 +1079,10 @@ async fn an_interrupted_lead_keeps_its_questions() -> Result<()> {
             (store.start_lead("home", &scene.of, "base", policy, reach)).await
         };
         assert_eq!(start().await?, LeadStarted::Busy);
+        // Nor does it matter why a new one would not start, such as too little left on its account.
+        let none = store.lead_does_not_start("home", &scene.of, Skip::KeepsRest);
+        none.await?;
+        assert!(with_lead().await?);
         if goes {
             let next = scene.goes_on(goes_on()).await?.unwrap().worker;
             let batch = store.lease(&next, order().policy).await?.unwrap();

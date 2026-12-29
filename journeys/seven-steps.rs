@@ -650,6 +650,48 @@ fn orchard_may_open_more_files_where_the_system_allows_it() {
     }
 }
 
+/// An update is a new build beside the old one. Nothing of the folder where it was built counts then.
+#[test]
+fn a_build_that_moved_works_with_the_packs_and_the_extension_beside_it() {
+    let place = Place::new();
+    let moved = place.path("moved");
+    let program = moved.join("target/debug/orchard");
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    written_program::copy_program(&own(env!("CARGO_BIN_EXE_orchard")), &program);
+    let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for part in ["packs", "extensions"] {
+        let mut copy = Command::new("cp");
+        let copied = copy.arg("-R").arg(built.join(part)).arg(&moved).status();
+        assert!(copied.unwrap().success());
+    }
+    let pack = moved.join("packs/engineering/pack.json");
+    let mut words: Value = serde_json::from_slice(&fs::read(&pack).unwrap()).unwrap();
+    words["description"] = "The pack of the build that moved.".into();
+    fs::write(&pack, words.to_string()).unwrap();
+    let runs = moved.join("extensions/run-checks/main.mjs");
+    let itself = fs::read_to_string(&runs).unwrap();
+    let says = "const plain = (output) => ";
+    assert!(itself.contains(says));
+    let marked = format!("{says}\"By the one that moved. \" + ");
+    fs::write(&runs, itself.replace(says, &marked)).unwrap();
+
+    place.script("implement", "call get_brief {}\nwrite quiet.txt Quiet.\ncall finish_phase {\"summary\": \"Done\", \"gaps\": []}\nfinish\n");
+    let orchard = Orchard::start_build(&program, &place, None);
+    let packs = orchard.get("/api/packs").to_string();
+    assert!(
+        packs.contains("The pack of the build that moved."),
+        "{packs}"
+    );
+    let task = orchard.add_task(&orchard.add_project(&place), "Quiet hours");
+    orchard.start_phase(&task, "Implement");
+    let done = orchard.until_checked(&task, "Implement");
+    let done = phase(&done, "Implement");
+    assert_eq!(done["status"], "result");
+    let said = text(&done["checks"][0]["output"]);
+    assert!(said.starts_with("By the one that moved."), "{said}");
+    assert!(orchard.stop().success());
+}
+
 /// The commands of some tools may write to temporary folders, so a worker could leave something in
 /// Orchard's own folder there.
 #[test]
