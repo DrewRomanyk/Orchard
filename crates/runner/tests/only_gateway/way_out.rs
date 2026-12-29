@@ -177,7 +177,7 @@ print(json.dumps({{
         said["named"],
         json!([format!("200 {answer}"), answer, answer])
     );
-    assert_eq!(said["not confirmed"], json!(["403"; 9]), "{said}");
+    assert_eq!(said["not confirmed"], json!(vec!["403"; 9]), "{said}");
     let odd = json!(["405", "405", "405", "405", ""]);
     assert_eq!(said["something else"], odd);
     assert_eq!(said["a second room"], json!(["closed", "closed"]));
