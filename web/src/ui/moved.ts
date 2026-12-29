@@ -28,6 +28,9 @@ const hasMoved = (was: Stand, now: Stand) =>
   was.says !== now.says ||
   Math.hypot(was.x - now.x, was.y - now.y) > NEAR && Math.hypot(was.left - now.left, was.top - now.top) > NEAR;
 
+/** The same for what lies around a finger that is down. The finger stays where it is on the screen, so scrolling puts something else there too. */
+const hasSlid = (was: Stand, now: Stand) => was.says !== now.says || Math.hypot(was.x - now.x, was.y - now.y) > NEAR;
+
 /** Whether the owner's own tap or key is being handled. What follows from it at once is no surprise. It ends as soon as news comes, because then nobody can tell the two apart. */
 let owns = false;
 const own = () => {
@@ -262,14 +265,15 @@ export function missOf(el: HTMLElement, means?: string): Miss | undefined {
   for (const one of new Set([...beside.keys(), ...now.keys()])) {
     const [then, today] = [beside.get(one), now.get(one)];
     // It came, it went, or something that lay over it did.
-    if (!then || !today || then.top !== today.top || hasMoved(then.stand!, today.stand!)) return "changed";
+    if (!then || !today || then.top !== today.top || hasSlid(then.stand!, today.stand!)) return "changed";
   }
   // No browser gives a tap to something that is so far away.
   if (!was || !its) return "unclear";
   if (!isAsItWas(el, was, means)) return "changed";
-  const isElse = ([one, { far, top }]: [HTMLElement, Near]) =>
-    !one.contains(el) && (top === one || Boolean(top?.contains(one))) && far < its.far + NEAR;
-  return [...now].some(isElse) ? "unclear" : undefined;
+  // Less than that can still change which one is the nearest, so it has to be this one at both ends.
+  const isElse = (near: Map<HTMLElement, Near>, own: Near) => [...near].some(([one, { far, top }]) =>
+    !one.contains(el) && (top === one || Boolean(top?.contains(one))) && far < own.far + NEAR);
+  return isElse(beside, was) || isElse(now, its) ? "unclear" : undefined;
 }
 
 /** For a button that is no answer by itself: whether the click began on it, or without any press. */

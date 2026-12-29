@@ -612,11 +612,38 @@ test("a tap beside the button does not count if anything around the finger came,
   place.y = 50;
   taking = [element, one];
   assert.equal(tapsBeside(() => { place.y = 51; }), undefined, "not so far that anybody would notice");
+  taking = [element, one];
+  assert.equal(tapsBeside(() => { one.textContent = "Not now"; }), "changed", "it says something else");
   taking = [element, { ...one, getBoundingClientRect: () => ({ ...at(0, 0, 0), height: 0, bottom: 0 }) }];
   button.y = 20;
   assert.equal(tapsBeside(undefined, box, 10, 5), undefined, "one that is not drawn has no place");
   covers.set(element, box);
   assert.equal(tapsBeside(() => { covers.clear(); }), "changed", "it lay over the button");
+});
+
+test("a tap beside the button does not count if the page scrolled during it", (t) => {
+  still(t);
+  meant.stands(element as unknown as HTMLElement, () => means);
+  const scrolls = (by: number) => {
+    Object.assign(button, { y: 100, scrolled: 0 });
+    return tapsBeside(() => { Object.assign(button, { y: 100 - by, scrolled: by }); });
+  };
+  assert.deepEqual([scrolls(14), scrolls(-14), scrolls(9)], ["changed", "changed", "changed"]);
+  assert.equal(scrolls(8), undefined, "not so far that anything else lies there");
+});
+
+test("a tap beside the button does not count if another one was as near when it began, or is when it ends", (t) => {
+  still(t);
+  meant.stands(element as unknown as HTMLElement, () => means);
+  const place = { x: 0 };
+  const one = { ...another(0, 0), getBoundingClientRect: () => at(place.x, 100) };
+  /** The button ends at 80, and the finger is at 83. Neither way is so far that it counts as moved. */
+  const goes = (from: number, to: number) => {
+    taking = [element, one];
+    place.x = from;
+    return tapsBeside(() => { place.x = to; }, box, 115, 83);
+  };
+  assert.deepEqual([goes(86, 94), goes(94, 86), goes(94, 95)], ["unclear", "unclear", undefined]);
 });
 
 test("beside something that is no answer by itself it is the same", (t) => {
