@@ -17,6 +17,8 @@
 // until the same reader says "nothing open" of that commit or a later one. So does every other comment of somebody who may write here,
 // because it may say no in words that no script knows. One that says nothing against the merge begins with "Answer".
 //
+// The Mac's part goes on counting like a review, unless somebody pushed over the branch. Then it has to be of the last commit.
+//
 // It judges by the scripts of main, so run it in a copy that stands there. docs/decisions/005-join.md has the reasons.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -122,14 +124,37 @@ const reviewsIn = pull => saidAt(pull).filter(one => one.state !== "DISMISSED").
 const openIn = (reviews, head) => reviews.filter((bad, at) => !bad.isGood && !reviews.slice(at + 1).some(one => one.isGood && one.by.toLowerCase() === bad.by.toLowerCase() && (one.isStrict || !bad.isStrict)
   && (isBefore(bad.commit, one.commit) || isBefore(one.commit, head) && !isBefore(bad.commit, head))));
 
-/** Whether nothing came after this commit but `main`, merged as Git does it by itself. */
-function isOnlyMerged(commit, head) {
-  for (let at = head; at !== commit;) {
+/** This commit, then each one before it after which nothing came but `main`, merged as Git does it by itself. What somebody found at one of them goes on counting. */
+function* onlyMerged(head) {
+  for (let at = head; ;) {
+    yield at;
     const [tree, ...parents] = git("show", "--no-patch", "--format=%T %P", at).split(" ");
-    if (parents.length !== 2 || !isBefore(parents[1], ORIGINS) || joined(...parents).tree !== tree) return false;
+    if (parents.length !== 2 || !isBefore(parents[1], ORIGINS) || joined(...parents).tree !== tree) return;
     [at] = parents;
   }
-  return true;
+}
+const isOnlyMerged = (commit, head) => onlyMerged(head).some(at => at === commit);
+const TAKEN_OUT = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){timelineItems(first:1,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT,HEAD_REF_DELETED_EVENT]){nodes{__typename}}}}}";
+/** Whether every commit that this pull request ever had is still in it. If GitHub does not say so, that is a no. */
+function hasAllItHad(number) {
+  try {
+    return JSON.parse(gh("api", "graphql", "-F", "owner={owner}", "-F", "name={repo}", "-F", `number=${number}`, "-f", `query=${TAKEN_OUT}`)).data.repository.pullRequest.timelineItems.nodes.length === 0;
+  } catch {
+    return false;
+  }
+}
+/**
+ * What a Mac last said of the change, and at which commit. A later no is never passed over for an earlier yes. It could stand at a commit
+ * that somebody took out of the branch, for example to merge `main` again. Then only the last commit counts.
+ */
+function macsLast(number, head) {
+  for (const at of onlyMerged(head)) {
+    if (at !== head && !hasAllItHad(number)) return undefined;
+    const all = statusesOf(at), found = all.find(one => one.context === "Mac" && one.state !== "pending");
+    if (found) return { ...found, at };
+    // There may be more than GitHub gives at once, and a no among them.
+    if (all.length >= 100) return undefined;
+  }
 }
 
 const FIELDS = "number,title,state,isDraft,baseRefName,headRefName,headRefOid,body,comments,reviews";
@@ -218,8 +243,8 @@ function merge(number, flag, how) {
   const review = its.findLast(one => isBefore(one.commit, head) && isOnlyMerged(one.commit, head));
   if (!review) refuse(`The last ${wanted} of #${number} read ${short(its.at(-1).commit)}, and more than ${TRUNK} came after that. Somebody has to read ${short(head)}.`);
   if (!/^[ *_`]*Strict[*_`]*:[*_` ]*\w/im.test(review.body)) refuse(`The review of #${number} by ${review.by} has no line "Strict: no" or "Strict: data, rights, start", so nobody answered whether it alters what may start, who may do what or how data is kept.`);
-  const mac = statuses.find(one => one.context === "Mac" && one.state !== "pending");
-  if (areas.includes("start") && !(mac?.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac ? `the Mac's part did not pass at ${short(head)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}. On a Mac: node scripts/merge.mjs mac ${number}`);
+  const mac = areas.includes("start") ? macsLast(number, head) : undefined;
+  if (areas.includes("start") && !(mac?.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac ? `the Mac's part did not pass at ${short(mac.at)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}. On a Mac: node scripts/merge.mjs mac ${number}`);
 
   const red = redTrunk(), isLate = red?.minutes > PATIENCE;
   if (red && !how && isLate) refuse(`${sayRed(red)}. After ${PATIENCE} only a repair merges. If this is one: merge ${number} --repairs "<how>"`);
@@ -227,7 +252,7 @@ function merge(number, flag, how) {
 
   const since = git("rev-list", "--count", "--no-merges", `${head}..${ORIGINS}`);
   if (ofTrunk.length > 0) console.log(`These fail on ${TRUNK} too, so they are not of this change:\n${ofTrunk.map(one => `  ${keyOf(one)}`).join("\n")}`);
-  console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${since === "0" ? "" : ` ${TRUNK} got ${since} commits meanwhile, which nobody tested together with this.`}${red ? `\n${sayRed(red)}` : ""}`);
+  console.log(`${check.description}\nReview by ${review.by} at ${short(review.commit)}${areas.length > 0 ? `, strict for ${and(areas)}` : ""}.${mac && mac.at !== head ? ` The Mac's part passed at ${short(mac.at)}, and only ${TRUNK} came after that.` : ""}${since === "0" ? "" : ` ${TRUNK} got ${since} commits meanwhile, which nobody tested together with this.`}${red ? `\n${sayRed(red)}` : ""}`);
   if (red && how) gh("pr", "comment", number, "--body", `${sayRed(red)}. This merges all the same, because it repairs that, says whoever merges: ${how}`);
   gh("pr", "merge", number, "--merge", "--match-head-commit", head);
   if (look().state !== "MERGED") refuse(`GitHub took the order, but #${number} is not merged yet. Look there.`);

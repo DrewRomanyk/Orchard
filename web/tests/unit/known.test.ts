@@ -1,4 +1,4 @@
-// Guards nothing
+// Guards tap: a state that the page does not know is found before a button can rest on it
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";

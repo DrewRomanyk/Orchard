@@ -1,4 +1,4 @@
-// Guards tap, data: what one tap archives, deletes and brings back
+// Guards tap, data: what one tap archives and brings back, and that deleting needs the name written out
 import { audit, expect, pick, test, type Orchard } from "./orchard.ts";
 import type { Page } from "@playwright/test";
 

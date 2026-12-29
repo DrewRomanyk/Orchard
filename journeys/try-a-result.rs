@@ -1,4 +1,4 @@
-// Guards room, data: a page that is tried has one port and ends, also after a crash
+// Guards room, tap, data: a page that is tried has one port and ends, and opens only for a result that still counts
 //! The owner opens the page of a result before accepting it. All through the real program, with the
 //! sandbox and the leash of real checks and one port that leads there. Only the last case has Orchard's own page.
 #![cfg_attr(on_a_mac_too, doc = "Another sandbox and leash, and who has a port")]

@@ -11,7 +11,7 @@ use std::{
     collections::BTreeSet,
     fs,
     io::Write,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
@@ -175,7 +175,30 @@ fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
     assert_eq!(self::number(&place), number + 1);
     assert!(run.join("Unsaved.txt").exists());
 
+    // The older Orchard knows only the first of these runs.
+    let of_runs = [("plugin-notes", ""), ("tool-logs", ".log")];
+    let private = |folder: &str| place.data().join("private").join(folder);
+    for (folder, end) in of_runs {
+        for run in ["p3-1", "p3-2"] {
+            fs::create_dir_all(private(folder).join(format!("{run}{end}"))).unwrap();
+        }
+        fs::create_dir_all(private(folder).join("photos")).unwrap();
+        fs::set_permissions(private(folder), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    // A plugin takes notes that are gone for the end of a run only if this is still the same folder.
+    let which = || fs::metadata(private("plugin-notes")).unwrap().ino();
+    let notes = which();
+
     let kept = went_back(&place, &["--runs-may-go-on"], &format!("{number}\n"));
+    assert_eq!(which(), notes);
+    for (folder, end) in of_runs {
+        let is_there = |run: &str| private(folder).join(format!("{run}{end}")).exists();
+        assert!(is_there("p3-1") && !is_there("p3-2"), "{folder}");
+        assert!(private(folder).join("photos").exists(), "{folder}");
+        let away = kept.join("private").join(folder);
+        assert!(away.join(format!("p3-2{end}")).exists(), "{folder}");
+        assert_eq!(fs::read_dir(away).unwrap().count(), 1, "{folder}");
+    }
     assert_eq!(self::number(&place), number);
     assert!(kept.join("work/p3-2/Unsaved.txt").exists());
     let copy = fs::read_dir(kept.join("private/projects")).unwrap().next();
@@ -572,30 +595,69 @@ fn edits_in_git_are_named_although_another_run_has_the_place() {
 /// The older of two copies had the folder at work, and the Orchard of that one saved it into Git.
 #[test]
 fn work_that_one_copy_kept_and_another_one_saved_is_named() {
-    let place = Place::new();
-    let orchard = Orchard::start(&place);
-    let project = orchard.add_project(&place);
-    let task = orchard.add_task(&project, "Quiet hours");
-    lock_edits(&place, phase(&orchard.task(&task), PART), 1);
-    killed_at_work(orchard, &place, &task, "Mine.txt");
-    make_older(&place);
-    let oldest = make_older(&place);
-    Orchard::start(&place).stop();
-    has(&place.data().join("kept/p3-1"), "Mine.txt");
-    let older = make_older(&place);
-    Orchard::start(&place).stop();
-    says_going_back(&place, oldest);
-    has(&place.data().join("work/p3-1"), "Mine.txt");
+    for is_same_second in [false, true] {
+        let place = Place::new();
+        let orchard = Orchard::start(&place);
+        let project = orchard.add_project(&place);
+        let task = orchard.add_task(&project, "Quiet hours");
+        let lock = lock_edits(&place, phase(&orchard.task(&task), PART), 1);
+        let lock = lock.strip_prefix(place.data()).unwrap();
+        killed_at_work(orchard, &place, &task, "Mine.txt");
+        make_older(&place);
+        let oldest = make_older(&place);
+        Orchard::start(&place).stop();
+        has(&place.data().join("kept/p3-1"), "Mine.txt");
+        let older = make_older(&place);
+        Orchard::start(&place).stop();
+        says_going_back(&place, oldest);
+        has(&place.data().join("work/p3-1"), "Mine.txt");
 
-    let copy = fs::read_dir(place.data().join("private/projects")).unwrap();
-    let copy = copy.map(|one| one.unwrap().path()).next().unwrap();
-    fs::remove_file(copy.join("refs/orchard/aside/p3/1.lock")).unwrap();
-    let orchard = Orchard::start(&place);
-    orchard.until(&task, PART, |one| one["run"]["setAside"]["files"] == 1);
-    orchard.stop();
-    let said = says_going_back(&place, older);
-    is_saved(&said, "Mine.txt");
-    assert!(!said.contains("in no folder of newer data"), "{said}");
+        // The copy has the lock too.
+        fs::remove_file(place.data().join(lock)).unwrap();
+        let orchard = Orchard::start(&place);
+        orchard.until(&task, PART, |one| one["run"]["setAside"]["files"] == 1);
+        orchard.stop();
+        if is_same_second {
+            another_went_back_in_every_second(&place);
+            // Somebody's own backups know the edits by name, and do not have them.
+            let saved = lock.with_extension("");
+            let commit = fs::read_to_string(place.data().join(&saved)).unwrap();
+            let saved = saved.strip_prefix("private/projects").unwrap();
+            let earlier = newer(&place).pop_first().unwrap().join("private");
+            let own = ["projects-old", "projects-1", "projects-02"].map(|name| earlier.join(name));
+            for own in own
+                .iter()
+                .chain([&place.data().join("private/projects-old")])
+            {
+                let backup = own.join(saved);
+                fs::create_dir_all(backup.parent().unwrap()).unwrap();
+                fs::write(backup, &commit).unwrap();
+            }
+        }
+        let said = says_going_back(&place, older);
+        is_saved(&said, "Mine.txt");
+        assert!(!said.contains("in no folder of newer data"), "{said}");
+        if is_same_second {
+            let second = newer(&place).into_iter();
+            let second = second.filter(|one| one.join("private/projects-2").exists());
+            assert_eq!(second.count(), 1, "{said}");
+        }
+    }
+}
+
+/// The next way back finds a folder with its name, whichever second it comes in.
+fn another_went_back_in_every_second(place: &Place) {
+    let make = "import os, sys, time\n\
+                os.umask(0o077)\n\
+                for n in range(300):\n    \
+                    second = time.localtime(time.time() + n)\n    \
+                    name = time.strftime('newer-%Y-%m-%d-%H%M%S', second)\n    \
+                    os.makedirs(os.path.join(sys.argv[1], name, 'private/projects'), exist_ok=True)";
+    let made = Command::new("python3")
+        .args(["-c", make])
+        .arg(place.data().join("private"))
+        .status();
+    assert!(made.unwrap().success());
 }
 
 /// Git had the edits already, and the Host died before the data said so.
@@ -1245,10 +1307,13 @@ fn going_back_can_break_off_after_every_step() {
         "private/projects",
         "private/notes",
     ];
+    // Of a run that the older data does not know, beside folders that stay.
+    let of_run = ["private/plugin-notes/p99-1", "private/tool-logs/p99-1.log"];
     let mut steps = 0;
     loop {
         Orchard::start(&place).stop();
         mark(&marks, "newer");
+        mark(&of_run, "newer");
         let at = format!("going back:{}", steps + 1);
         let done = go_back(&place, &[&older], "", &at);
         let is_over = done.status.success();
@@ -1261,7 +1326,7 @@ fn going_back_can_break_off_after_every_step() {
         }
         assert_eq!(number(&place).to_string(), older, "{at}");
         let newest = newer(&place).pop_last().unwrap();
-        for folder in marks {
+        for folder in marks.iter().chain(&of_run) {
             let mark = Path::new(folder).join("newer");
             assert!(!place.data().join(&mark).exists(), "{at}: {mark:?}");
             assert!(newest.join(&mark).exists(), "{at}: {mark:?}");
@@ -1275,7 +1340,7 @@ fn going_back_can_break_off_after_every_step() {
             break;
         }
     }
-    assert_eq!(steps, 13);
+    assert_eq!(steps, 15);
 }
 
 #[test]
@@ -1283,14 +1348,22 @@ fn a_kill_in_the_middle_costs_no_copy_and_only_the_last_three_stay() {
     let place = Place::new();
     Orchard::start(&place).stop();
     let number = make_older(&place);
-    // The last two are the owner's.
-    let owned = ["data-1-keep", "data-3 copy"];
+    // The last ones are the owner's.
+    let owned = [
+        "data-1-keep",
+        "data-3 copy",
+        ".data-holiday.old",
+        ".new.notes.old",
+    ];
     for old in ["data-1", "data-2", "data-3"].iter().chain(&owned) {
         fs::create_dir_all(before(&place).join(old)).unwrap();
     }
     fs::set_permissions(before(&place), fs::Permissions::from_mode(0o700)).unwrap();
     // As the Host left it that died while it copied.
     fs::create_dir_all(before(&place).join("new/projects")).unwrap();
+    // Or removed one.
+    fs::create_dir_all(before(&place).join(".data-1.12-0.old/projects")).unwrap();
+    fs::create_dir_all(before(&place).join(".new.12-1.old/projects")).unwrap();
     let made = format!("data-{number}");
     for _ in 0..2 {
         let said = ends(&place, ("ORCHARD_DIE_AT", "upgraded")).stdout;
@@ -1440,6 +1513,47 @@ fn marked_models_are_kept_and_data_from_before_them_can_be_upgraded_and_restored
     assert_eq!(place.number(table), Some(0));
     let orchard = Orchard::start(&place);
     assert_eq!(orchard.get("/api/favorites"), json!([]));
+    orchard.stop();
+}
+
+/// Before this nobody could choose what follows at a limit, so everybody was asked, and that is what holds
+/// for every account that was there. A yes from later does not come back with the older data.
+#[test]
+fn accounts_from_before_ask_at_a_limit_and_a_choice_goes_with_the_newer_data() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    orchard.allow_spending();
+    orchard.stop();
+    // Older data has none of this, so also nothing on another table that names these.
+    place.rows("DROP TRIGGER limit_choices_end");
+    place.rows("DROP TABLE after_limits");
+    place.rows("DROP TABLE limit_choices");
+    let older = make_older(&place);
+
+    let orchard = Orchard::start(&place);
+    assert_eq!(number(&place), orchard_store::VERSION);
+    let choices = |orchard: &Orchard| -> Vec<Value> {
+        let all = orchard.get("/api/accounts");
+        let all = all.as_array().unwrap().iter();
+        all.map(|one| one["atLimit"].clone()).collect()
+    };
+    let nothing = |orchard: &Orchard| {
+        for one in choices(orchard) {
+            assert_eq!((&one["number"], &one["holds"]), (&json!(0), &json!(false)));
+        }
+    };
+    nothing(&orchard);
+    let who = orchard.signed_in(STAND_IN);
+    let then = json!({ "step": "reset", "accountId": STAND_IN, "signedIn": who, "theirs": who });
+    let choice = json!({ "number": 0, "holds": false, "then": then });
+    let path = format!("/api/accounts/{STAND_IN}/at-limit");
+    assert_eq!(orchard.tap(&path, &choice)["atLimit"]["holds"], true);
+    orchard.stop();
+
+    went_back(&place, &[], &format!("{older}\n"));
+    assert_eq!(number(&place), older);
+    let orchard = Orchard::start(&place);
+    nothing(&orchard);
     orchard.stop();
 }
 

@@ -21,8 +21,11 @@ import { saysNoTest, unnamedIn } from "../what-ran.mjs";
 import { choose, failedIn, judge, leaveFailed } from "./checks.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-/** Seconds of tests that one job takes, and how many jobs a kind may have, because all pull requests share 20 of them. */
-export const DIVIDED = { rust: { seconds: 1000, most: 6 }, pages: { seconds: 700, most: 3 }, host: { seconds: 600, most: 2 } };
+/**
+ * Seconds of tests that one job takes, and how many jobs a kind may have. All pull requests share 20 jobs, and each spends a minute on
+ * its tools. One check has at most 10 of these at once, so those of two checks fit. The short jobs beside them can still wait.
+ */
+export const DIVIDED = { rust: { seconds: 1500, most: 5 }, pages: { seconds: 700, most: 3 }, host: { seconds: 1000, most: 2 } };
 
 /** The parts that a plan of check.mjs needs, those behind the build by themselves. */
 export function partsOf({ steps }) {

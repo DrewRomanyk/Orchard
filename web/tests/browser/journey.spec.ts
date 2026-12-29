@@ -288,7 +288,7 @@ test("start shows who pays first, sends one request, and can be stopped", async 
 test("continue shows what was left, and the log is there for who wants it", async ({ page, orchard }) => {
   await orchard.open("tasks/t-drafts");
   const next = page.getByRole("region", { name: "Continue Build" });
-  await expect(next).toContainText("The last worker failed");
+  await expect(next).toContainText("The last worker reached the limit of its account");
   await expect(next).toContainText("The next one starts from save 2.");
   await expect(next).toContainText(/Codex chooses the model.*On your ChatGPT plan/);
   const go = dock(page).getByRole("button", { name: "Continue with Codex" });

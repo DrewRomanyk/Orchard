@@ -1,4 +1,4 @@
-// Guards tap, leaves: a tap at a tried page decides nothing about its result
+// Guards tap, leaves, data: a tap at a tried page decides nothing about its result, and a lost answer is still one tap
 import type { Page } from "@playwright/test";
 import type { Preview } from "../../src/api/types.ts";
 import { DECIDED } from "../../mock/previews.ts";
