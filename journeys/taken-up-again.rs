@@ -448,6 +448,127 @@ async fn a_phase_that_was_left_out_starts_no_agent_and_loses_no_news() -> Result
     Ok(())
 }
 
+/// How the wait of a later agent ended without its news.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Over {
+    Late,
+    TakenUp,
+    LeftOut,
+    /// The news even came while the phase was left out.
+    CameMeanwhile,
+}
+
+/// The owner opens earlier work again, and its agent waits for something else of the same letter. What the later
+/// one missed goes to whoever comes next, and that is no reason to start.
+#[tokio::test]
+async fn what_an_ended_wait_missed_starts_no_other_agent() -> Result<()> {
+    for over in [
+        Over::Late,
+        Over::TakenUp,
+        Over::LeftOut,
+        Over::CameMeanwhile,
+    ] {
+        println!("{over:?}");
+        let desk = free().await?;
+        let store = &desk.store;
+        let task = reads_at_the_end(&desk, "A").await?;
+        let later = Waits::for_event(&desk, task.clone(), 1, "longer").await?;
+        let first = desk.phases(&task).await?.remove(0).3.unwrap();
+        let mut left = None;
+        match over {
+            Over::Late => {
+                let kinds = BTreeSet::from(["letter".to_owned()]);
+                let ended = store
+                    .end_waits("home", &kinds, 8 * 24 * 60 * 60_000)
+                    .await?;
+                assert_eq!(ended, std::slice::from_ref(&later.phase));
+            }
+            Over::TakenUp => {
+                desk.drop(&task).await?;
+                desk.take_up(&task).await?;
+            }
+            Over::LeftOut | Over::CameMeanwhile => {
+                let rest = store.task("home", &task).await?.unwrap().rest.unwrap();
+                done(store.leave_out(tap(), &task, &rest).await?);
+                let shown = store.task("home", &task).await?.unwrap().left_out;
+                left = Some(shown.unwrap().id);
+                if over == Over::CameMeanwhile {
+                    later.news_comes(store).await?;
+                }
+            }
+        }
+        let undoes = Undoes {
+            publication: 1,
+            saves: &[(later.phase.clone(), 1)],
+            left_out: left.as_deref(),
+            ..Undoes::default()
+        };
+        done(store.reopen(tap(), &first, undoes, "Again").await?);
+        let next = done(desk.start(&task, 0).await?);
+        let on = [WaitsFor {
+            artifact: later.letter.artifact.clone(),
+            reading: 1,
+            events: vec!["signed".into()],
+        }];
+        let saving = Saving {
+            after: next.after,
+            files: "base",
+            note: "",
+            handled: &[],
+        };
+        let began = store.wait_for(&next.worker, saving, &on, 7, 1).await?;
+        assert_eq!(began, Waiting::Began);
+        store.confirm_stopped(&next.worker).await?;
+        if over != Over::CameMeanwhile {
+            later.news_comes(store).await?;
+        }
+        later.is_shown(store).await?;
+        host_looks(store).await?;
+        assert_eq!(store.to_continue("home").await?, []);
+        let went = store.continue_awaited(&next.worker, order()).await?;
+        assert_eq!(went.unwrap_err(), Refusal::Outdated);
+    }
+    Ok(())
+}
+
+/// An agent of the task dealt with it, and the owner linked the letter anew since.
+#[tokio::test]
+async fn news_that_was_dealt_with_does_not_come_again() -> Result<()> {
+    let desk = free().await?;
+    let store = &desk.store;
+    let task = reads_at_the_end(&desk, "A").await?;
+    let waits = Waits::begin(&desk, task.clone(), 1).await?;
+    waits.news_comes(store).await?;
+    let first = desk.phases(&task).await?.remove(0).3.unwrap();
+    let undoes = Undoes {
+        publication: 1,
+        saves: &[(waits.phase.clone(), 1)],
+        ..Undoes::default()
+    };
+    done(store.reopen(tap(), &first, undoes, "Again").await?);
+    let next = done(desk.start(&task, 0).await?);
+    let batch = store.lease(&next.worker, order().policy).await?.unwrap();
+    assert_eq!(events(&batch), ["signed"]);
+    let saving = Saving {
+        after: next.after,
+        files: "base",
+        note: "",
+        handled: &batch.ids,
+    };
+    store.finish(&next.worker, saving, "", &[], None).await?;
+    store.confirm_stopped(&next.worker).await?;
+
+    let known = store.artifact("home", &waits.letter.artifact).await?;
+    let theirs = known.unwrap().artifact.theirs;
+    done(store.unlink(tap(), &waits.letter.link, 1, 3).await?);
+    outside::link(store, "home", outside::letter(&theirs, &task)).await?;
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let news = store.news_of_task("home", &task).await?.remove(0);
+    assert_eq!(news.waiting, []);
+    Ok(())
+}
+
 /// The Lead would start for a question that nobody read yet. One that a Lead has read stays with that one.
 #[tokio::test]
 async fn a_question_of_a_task_that_is_taken_up_starts_no_lead() -> Result<()> {
