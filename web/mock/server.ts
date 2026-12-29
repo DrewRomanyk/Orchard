@@ -1257,6 +1257,7 @@ export class Mock {
     if (kind === "favorites") return this.favorites;
     if (kind === "packs") return id ? { text: found(w.skillTexts.get(`${id}/${more}`)) } satisfies T.SkillText : w.packs;
     if (kind === "bundles") return w.bundles;
+    if (kind === "workflow-uses") return this.#workflowUses();
     if (kind === "plugins") return w.plugins;
     if (kind === "readers") return this.#readers();
     if (kind === "drafts") return id ? found([...w.drafts, ...this.given].find((one) => one.number === Number(id))) : w.drafts;
@@ -2954,6 +2955,17 @@ export class Mock {
     if (!trial) return;
     Object.assign(trial, how);
     this.changed([], [id]);
+  }
+
+  /** So many open tasks keep an earlier text of a workflow, by its ID. */
+  readonly earlier = new Map<string, number>();
+
+  #workflowUses(): T.WorkflowUse[] {
+    const open = this.world.tasks.filter(({ stage }) => stage !== "done" && stage !== "dropped");
+    return this.world.packs.flatMap(({ workflows }) => workflows).flatMap(({ id, name }) => {
+      const tasks = open.filter(({ workflow }) => workflow === name).length;
+      return tasks ? [{ workflow: id, tasks, earlier: this.earlier.get(id) ?? 0 }] : [];
+    });
   }
 
   /** What the owner set, by project. */
