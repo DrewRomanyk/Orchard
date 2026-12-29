@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { audit, dock, expect, needsYou, pick, sidebar, standing, test, type Orchard, takes } from "./orchard.ts";
+import { audit, dock, expect, needsYou, pick, sidebar, standing, test, type Orchard, takes, withoutAccounts } from "./orchard.ts";
 
 // In a paused project only the owner's own taps start anything, and nothing in it asks them.
 
@@ -276,15 +276,21 @@ test("a task that goes on by itself says on whose plan, for its first phase and 
   approved(orchard, "t-logs");
   const task = mock.task("t-logs");
   task.startsItself!.accountId = "acc-claude";
+  mock.world.accounts.find(({ id }) => id === "acc-claude")!.budget = "no_limit";
   mock.pause("prj-orchard");
   let arrive = () => {};
   const late = new Promise<void>((done) => { arrive = done; });
-  await page.route("**/api/accounts", async (route) => { await late; await route.continue(); });
-  await orchard.open("tasks/t-logs");
   const go = card(page).getByRole("button", { name: "Resume this task" });
+  const all = card(page).getByRole("button", { name: "Resume and start 1 agent" });
+  await withoutAccounts(page, orchard, "tasks/t-logs", go, late);
   // Nobody can say yet whose plan it is.
-  await expect(go).toHaveAttribute("aria-disabled", "true");
+  await expect(go).toHaveAccessibleDescription(/Off until everything has loaded\./);
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  await expect(all).toHaveAccessibleDescription(/Off until everything has loaded\./);
   arrive();
+  await expect(card(page)).toContainText(/on Claude Code \(Claude plan\), approved /);
+  await expect(all).toBeEnabled();
+  await page.goto(`${orchard.url}#/tasks/t-logs`);
   await expect(card(page)).toContainText("then starts with Claude Code (Claude plan) once it is ready.");
   await expect(go).toBeEnabled();
   // It had a worker, so the approval names no phase that is still to start.

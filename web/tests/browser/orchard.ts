@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { test as base, expect, type Locator, type Page, type Route } from "@playwright/test";
+import { test as base, expect, type Locator, type Page, type Request, type Route } from "@playwright/test";
 import { Mock } from "../../mock/server.ts";
 import { serve } from "../../mock/serve.ts";
 
@@ -217,6 +217,35 @@ export async function reads(page: Page, path: string, change: () => void): Promi
   change();
   await (await answered).finished();
   await page.evaluate(async () => { for (let i = 0; i < 3; i++) await new Promise((done) => requestAnimationFrame(() => setTimeout(done))); });
+}
+
+/**
+ * Opens this address, where `there` shows, and from then on the accounts wait for `late`. Home asks for them too, and a page is connected only once
+ * all that it asked for is here. So this lets them through until then, and makes the page forget them somewhere else.
+ *
+ * The route is there before the page is. While Chrome begins to hold requests back, it seems that one can still go past, and
+ * Playwright then never tells of its answer: `reads` would wait for ever.
+ */
+export async function withoutAccounts(page: Page, orchard: Orchard, address: string, there: Locator, late: Promise<void>): Promise<void> {
+  let holds = false;
+  const onTheWay = new Set<Request>();
+  page.on("request", (one) => { if (one.url().endsWith("/api/accounts")) onTheWay.add(one); });
+  for (const end of ["requestfinished", "requestfailed"] as const) page.on(end as "requestfinished", (one) => { onTheWay.delete(one); });
+  await page.route("**/api/accounts", async (route) => { if (holds) await late; await route.continue(); });
+  await orchard.open(address);
+  await expect(there).toBeVisible();
+  await expect(page.getByText("Off until Orchard answers again.")).toHaveCount(0);
+  await page.goto(`${orchard.url}#/settings/appearance`);
+  await expect(page.getByRole("radio", { name: "Dark" })).toBeVisible();
+  // After this that has really left the page, so nothing asks for the accounts any more.
+  await reads(page, "/api/tasks", () => orchard.mock.changed());
+  // Those that it asked for before still arrive. With the next news the page forgets them, but not while they are on their way.
+  await expect.poll(() => onTheWay.size).toBe(0);
+  holds = true;
+  await reads(page, "/api/tasks", () => orchard.mock.changed());
+  const asked = page.waitForRequest("**/api/accounts");
+  await page.goto(`${orchard.url}#/${address}`);
+  await asked;
 }
 
 /**
