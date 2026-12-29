@@ -1829,21 +1829,25 @@ async fn opening_the_work_again_ends_the_yes_after_a_draft() -> Result<()> {
 /// Two tasks can have one pull request. Only the changes of the one that is opened again are compared.
 #[tokio::test]
 async fn opening_the_other_task_with_the_same_draft_again_ends_the_yes() -> Result<()> {
-    for how in ["sent back", "taken back"] {
+    for how in ["sent back", "taken back", "brought back"] {
         let (office, task, other) = with_a_rule().await?;
         let (_, id) = office.has_a_draft(&task).await?;
         assert_eq!(office.adds(&other, KIND, "7", ADDRESS).await?, id);
         let first = office.hands_in(&other, "two").await?;
-        if how == "taken back" {
+        if how != "sent back" {
             office.accepts(&other, &first).await?;
         }
         office.reads(&id, ADDRESS, "sent", Some(false)).await?;
         done(office.says_yes(&id, "sent").await?);
         assert_eq!(office.acts().await?.len(), 2, "{how}");
-        if how == "taken back" {
-            office.takes_back(&other, &first).await?;
-        } else {
-            office.send_back(&first, "two").await?;
+        match how {
+            "sent back" => office.send_back(&first, "two").await?,
+            "taken back" => office.takes_back(&other, &first).await?,
+            _ => {
+                let store = &office.desk.store;
+                let left = store.task("home", &other).await?.unwrap().left_out;
+                done(store.bring_back(tap(), &other, &left.unwrap().id).await?);
+            }
         }
         office.nothing_acts(how).await?;
     }
