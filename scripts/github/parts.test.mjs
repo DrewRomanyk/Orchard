@@ -164,6 +164,19 @@ test("a failure of all of trunk is by chance only if the tries of all parts toge
   // Each part has only one of them, and all together are too many.
   assert.match(wholeWith([1, 2, 3, 4].map(one => failed(`test_${one}`))).title, /^Red, and real: /);
   assert.match(wholeWith([failed("test_1"), failed("test_2", { is: "real", tries: { of: 6, passed: 3 } })]).title, /^Red, and real: /);
+  // A step that failed without a test that can run again, beside one by chance.
+  assert.match(wholeWith([failed("test_1")], told => told.with(0, { ...told[0], unnamed: [{ name: "Contracts", tests: [] }] })).title, /^Red, and real: /);
+  // The part that failed named its tests, and one is in no part.
+  const lost = wholeWith([failed("test_1")], told => {
+    stepOf(told, "rust:2/3", RUST).share.ran.pop();
+    return told;
+  });
+  assert.deepEqual([lost.state, /^Failed, and no part ran 1 of 10 tests of /.test(lost.title)], ["failure", true], lost.title);
+  // It ended before it named them.
+  assert.match(wholeWith([failed("test_1")], told => {
+    delete stepOf(told, "rust:1/3", RUST).share;
+    return told;
+  }).title, /^Red by chance only: /);
   const without = wholeWith([failed("test_1")], told => told.filter(one => one.part !== "host"));
   assert.deepEqual([without.state, without.title], ["failure", "Failed, and host is missing"]);
 });
@@ -388,6 +401,7 @@ test("all of trunk gets a status of its own name, so that it never replaces what
   for (const line of [`repos/a/b/check-runs`, "name=Failed by chance", `head_sha=${SHA}`, "conclusion=neutral"]) assert(left.asked.includes(line), left.said);
   assert.deepEqual(JSON.parse(/<!-- again (.+) -->/.exec(left.asked.join("\n"))[1]), [one], "what is real gets no such issue");
   assert.deepEqual(asJob("chance", { event: PUSH, told: good() }).asked, [""]);
+  assert.match(ifOf("chance"), / && github\.event_name == 'push' && /, "not only a script of the checked branch keeps it from a pull request");
 });
 
 test("all of trunk waits only while a check of a pull request finds no computer, and takes no more than its share", () => {

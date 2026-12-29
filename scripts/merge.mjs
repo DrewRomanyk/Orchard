@@ -81,21 +81,27 @@ function isBefore(one, other) {
   }
 }
 
+/** The last commits of `main`, the newest first, with all that was said of each, and what of that is about the whole. */
+function trunkSoFar() {
+  const commits = git("rev-list", "--first-parent", "-n", "50", ORIGINS).split("\n"), asked = new Map();
+  const all = at => asked.get(at) ?? asked.set(at, statusesOf(at)).get(at);
+  return { commits, all, wholesOf: at => all(at).filter(one => one.state !== "success" || one.description.startsWith(PASSED_THE_WHOLE)) };
+}
+const endsRed = status => status.state === "success" || status.description.startsWith(ONLY_BY_CHANCE);
+
 /**
  * Since when `main` is really red, with the commit that began it, the longest first. Two run the whole of it: a computer of the owner and those
  * of GitHub. Each finds faults that the other does not, so only its own later pass ends what it said. A run that was cut ends nothing.
  */
-function redTrunk() {
-  const commits = git("rev-list", "--first-parent", "-n", "50", ORIGINS).split("\n"), asked = new Map();
-  const statuses = at => asked.get(at) ?? asked.set(at, statusesOf(at).filter(one => one.state !== "success" || one.description.startsWith(PASSED_THE_WHOLE))).get(at);
+function redTrunk({ commits, wholesOf } = trunkSoFar()) {
   let isKnown = false;
   const reds = WHOLES.map((context) => {
     let red;
     for (const at of commits) {
-      const its = statuses(at), status = lastLinux(its, context);
+      const its = wholesOf(at), status = lastLinux(its, context);
       if (!status) continue;
       isKnown = true;
-      if (status.state === "success" || status.description.startsWith(ONLY_BY_CHANCE)) break;
+      if (endsRed(status)) break;
       const first = its.filter(one => one.context === context && one.state === "failure").at(-1);
       red = { at, context, says: status.description, minutes: Math.floor((Date.now() - Date.parse(first.created_at)) / 60_000) };
     }
@@ -241,11 +247,14 @@ function merge(number, flag, how) {
 function status() {
   const pulls = JSON.parse(gh("pr", "list", "--state", "open", "--base", TRUNK, "--limit", "200", "--json", FIELDS));
   fetch(...pulls.map(one => one.headRefOid));
-  const reds = redTrunk(), good = git("rev-list", "--first-parent", "-n", "50", ORIGINS).split("\n").find((at) => {
-    const statuses = statusesOf(at);
-    // One of both is enough, but not beside a red of the other.
-    const wholes = WHOLES.map(context => lastLinux(statuses, context)).filter(Boolean);
-    return wholes.length > 0 && wholes.every(one => one.state === "success" && one.description.startsWith(PASSED_THE_WHOLE)) && statuses.find(one => one.context === "Mac" && one.state !== "pending")?.state === "success";
+  const { commits, all, wholesOf } = trunkSoFar(), reds = redTrunk({ commits, wholesOf });
+  const good = commits.find((at, nth) => {
+    // One of both is enough, but not beside a red of the other. That can be from an earlier commit, if the other has not passed since.
+    const has = WHOLES.some(context => lastLinux(wholesOf(at), context)?.state === "success"), isRed = (context) => {
+      const from = commits.slice(nth).find(one => lastLinux(wholesOf(one), context));
+      return from && !(from === at ? lastLinux(wholesOf(at), context).state === "success" : endsRed(lastLinux(wholesOf(from), context)));
+    };
+    return has && !WHOLES.some(isRed) && all(at).find(one => one.context === "Mac" && one.state !== "pending")?.state === "success";
   });
   console.log(reds.length > 0 ? sayRed(reds) : `${TRUNK} is not red.`);
   console.log(good ? `The newest commit of ${TRUNK} that passed everything, also the Mac's part: ${good}` : `None of the last 50 commits of ${TRUNK} has passed everything, with the Mac's part.`);

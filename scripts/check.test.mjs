@@ -988,7 +988,7 @@ test("the parts of a divided check run together exactly what the whole one runs"
 });
 
 test("the parts of all of trunk run together exactly what one computer runs, and each tries its own failures again", () => {
-  const page = (folder, name, line, project) => ({ file: `tests/${folder}/${name}.spec.ts`, title: `${name} ${line}`, line, project }), names = ["app", "journey", "settings"];
+  const page = (folder, name, line, project) => ({ file: `tests/${folder}/${name}.spec.ts`, title: `${name} ${line}`, line, project }), names = everything().map(name => /browser\/(.*)\.spec/.exec(name)?.[1]).filter(Boolean);
   const lists = [...names.flatMap(name => ["desktop", "phone"].flatMap(project => [1, 2, 3].map(line => page("browser", name, line, project)))), ...[1, 2].map(line => page("host", "thread", line, "desktop"))];
   const programs = everything().filter(name => name.endsWith(".rs")), all = ["a", "b", "c", "d"], tell = root + "-tell.json", more = { PROCESSORS: "4", RUST_TEST_THREADS: "2", lists };
   const rust = (at, wrong = []) => ["rust-tests.mjs --at-once", wrong.length > 0 ? 1 : 0, { ...rustReport(programs.map(file => [file, file === HELD ? wrong : []])), share: { all, ran: all.filter((_, one) => one % 2 === at - 1), late: [], untried: [] } }];
@@ -1014,9 +1014,17 @@ test("the parts of all of trunk run together exactly what one computer runs, and
     const plain = lines => new Set(lines.filter(line => !line.startsWith("ended: ") && !/ test:browser| test:host|rust-tests\.mjs --at/.test(line)).map(line => line.replace(" --message-format=json-render-diagnostics", "").replace(/ \[(jobs \w+|built)\]/g, "")));
     assert.deepEqual([...plain(one.began)].filter(line => !plain(began).has(line)), []);
     assert.deepEqual([...plain(began)].filter(line => !plain(one.began).has(line)).toSorted(), ["cargo build --locked -p orchard-host --bins --examples", "env -u ORCHARD_PAGE_IS_BUILT pnpm --dir web built"]);
-    for (const [name, many] of [["Browser: test:browser", 18], ["Browser: test:host", 2]]) {
+    for (const [name, many] of [["Browser: test:browser", 6 * names.length], ["Browser: test:host", 2]]) {
       const ran = told.flatMap(one => one.steps).filter(step => step.name === name).flatMap(step => step.share.ran);
       assert.deepEqual([ran.length, new Set(ran).size], [many, many], name);
+    }
+
+    // One computer is red if Playwright knows no test of a file, or Cargo built none. So is each part that could have seen it.
+    const [gone] = names, without = runWith({ ...more, lists: lists.filter(one => !one.file.endsWith(`/${gone}.spec.ts`)) }, [], "--part", "pages:1/2", "--tell", tell);
+    const unbuilt = partOf("rust:1/2", ["rust-tests.mjs --at-once", 0, { ...rustReport(programs.slice(1).map(file => [file])), share: { all, ran: ["a", "c"], late: [], untried: [] } }]);
+    for (const its of [without, unbuilt]) {
+      assert.equal(its.status, 1, its.said);
+      assert.match(its.said, /^FAIL .+(test:browser|the tests)/m);
     }
 
     // Of a page and of Rust. Both pass each time after that.
@@ -1027,6 +1035,9 @@ test("the parts of all of trunk run together exactly what one computer runs, and
       assert.deepEqual([its.told.failures.map(({ name, is, tries, commit }) => [name, is, tries.passed === tries.of, commit]), its.told.unnamed], [[[name, "held", true, head()]], []], its.said);
     }
     assert.match(ofRust.began.find(line => line.includes(" --limit ")), / --times 6 .* --built \S+\/target\/check\/built\.json /, "nobody builds there");
+    // The stand-in for Playwright reports only some of the tests, and a real one all of its share.
+    const ranOf = part => part.steps.find(step => step.name === "Browser: test:browser").share.ran;
+    ranOf(pages.told).push(...ranOf(told.find(one => one.part === pages.told.part)));
     const red = part => told.map(one => one.part === part.told.part ? part.told : one);
     assert.match(result({ plan, told: red(pages), commit: head(), seconds: 1, what: "the whole" }).title, /^Red by chance only: 1 test passed in all tries$/);
   } finally {

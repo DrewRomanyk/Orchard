@@ -229,7 +229,7 @@ jobs:
   # Only for `main`. In a job of its own, so that none that checks a pull request may write more than a status.
   chance:
     needs: [plan, result]
-    if: always() && needs.plan.outputs.kind == 'check' && needs.result.outputs.chance == 'yes'
+    if: always() && needs.plan.outputs.kind == 'check' && github.event_name == 'push' && needs.result.outputs.chance == 'yes'
     name: What failed by chance
     runs-on: ubuntu-24.04
     timeout-minutes: 5

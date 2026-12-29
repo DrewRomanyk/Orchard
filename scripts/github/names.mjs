@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { lastLinux, TEST, WHOLES } from "../what-ran.mjs";
+import { lastLinux, onlyIn, TEST, WHOLES } from "../what-ran.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url)), folder = join(root, "target/names"), [commit, ...more] = process.argv.slice(2);
 if (!/^[0-9a-f]{40}$/.test(commit ?? "") || more.length > 0) {
@@ -29,7 +29,7 @@ const runs = WHOLES.map((context) => {
   return { context, tests };
 });
 for (const [one, other] of [runs, runs.toReversed()]) {
-  const there = new Set(other.tests), only = one.tests.filter(test => !there.has(test));
+  const only = onlyIn(one.tests, other.tests);
   console.log(`\nOnly in "${one.context}": ${only.length}${only.map(test => `\n  ${test}`).join("")}`);
   if (only.length > 0) process.exitCode = 1;
 }

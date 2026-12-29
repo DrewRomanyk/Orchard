@@ -7,7 +7,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 
 def side_by_side(suite, at_once):
-    """Returns whether something is wrong, for `sys.exit`. No test at all is wrong too."""
+    """
+    Returns whether something is wrong, for `sys.exit`. No test at all is wrong too. It plays each test by itself, so
+    `setUpClass`, `setUpModule` and `expectedFailure` have no effect here: write tests without them.
+    """
     def each(suite):
         for one in suite:
             yield from each(one) if isinstance(one, unittest.TestSuite) else (one,)

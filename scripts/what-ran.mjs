@@ -67,9 +67,16 @@ const NAMED = [
 export function testsIn(log) {
   return read(log).steps.flatMap(({ is, name, said, passed, failed, skipped }) => {
     const step = name.replace(/, \d+ of \d+$/, ""), all = passed + failed + skipped, kind = NAMED.find(one => said.search(one) >= 0);
-    const its = all === 0 || !kind ? [] : [...said.matchAll(kind)].map(({ groups }) => `${groups.bad ? "failed" : groups.out ? "skipped" : "passed"}  ${step}  ${groups.name}`);
+    // A test of Rust that found no way to try passes, and only says so. The other run may really have tried.
+    const lacks = ({ index }) => kind === NAMED[0] && /Not tried: /.test(said.slice(index).split(/^---- \S+ \S+ (?:stdout|ignored) ----$/m)[1]);
+    const its = all === 0 || !kind ? [] : [...said.matchAll(kind)].map(one => `${one.groups.bad ? "failed" : one.groups.out ? "skipped" : lacks(one) ? "not tried" : "passed"}  ${step}  ${one.groups.name}`);
     return [...its, ...(all === 0 ? [`${is}  ${step}`] : its.length === all ? [] : [`${its.length} of ${all} named  ${step}`])];
   }).toSorted();
+}
+/** The lines that stand in the first list more often than in the second. A name that ran twice here and once there shows. */
+export function onlyIn(one, other) {
+  const left = Map.groupBy(other, line => line);
+  return one.filter(line => !left.get(line)?.pop());
 }
 /** How the log of a job begins each of these lines. */
 export const TEST = "Test: ";

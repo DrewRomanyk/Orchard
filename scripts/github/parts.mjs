@@ -81,8 +81,8 @@ export function gaps({ plan, told, commit }) {
     // `none` is a share without a test, and only a repeat may find no time. Neither can have run something.
     const isGood = ({ is, isRepeat, share }) => ["pass", "FAIL", "not run"].includes(is) || !share?.ran.length && (is === "none" ? share?.all.length > 0 : is === "no time" && isRepeat);
     if (!ran.every(isGood)) wrong.push(`"${name}" has no result`);
-    // One that failed says so by itself, and can have ended before it named its tests.
-    if (!isDivided(name) || ran.some(one => ["FAIL", "not run"].includes(one.is))) continue;
+    // One that failed says so by itself, and can have ended before it named its tests. If all named them, one that nobody ran still shows.
+    if (!isDivided(name) || ran.some(one => one.is === "not run" || one.is === "FAIL" && !one.share?.all)) continue;
     if (kind === "rust" && !ran.every(one => Array.isArray(one.share?.untried))) wrong.push(`no part says which tests of "${name}" could not be tried`);
     const { all } = ran[0].share ?? {};
     if (!all || !ran.every(one => isSame(one.share?.all, all))) {

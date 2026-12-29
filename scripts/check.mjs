@@ -583,8 +583,9 @@ function fit(one) {
   one.isEmpty = Boolean(part && one.all?.length > 0 && itemsOf(one).length === 0);
   if (!folder) return mine.length > 0;
   one.expects = mine.length * (one.repeats ?? 1);
-  // A file of which another part runs all tests is missing in the report of this one, and that is no failure.
-  if (part) one.parts = one.parts.filter(({ file }) => !file || one.repeats || mine.some(({ test }) => test.file === file));
+  // A file of which another part runs all tests is missing in the report of this one, and that is no failure. One of which nobody knows a test stays, so that each part is red.
+  const isElsewhere = file => !mine.some(({ test }) => test.file === file) && !(isDividedWhole && !listOf(folder).some(test => test.file === file));
+  if (part) one.parts = one.parts.filter(({ file }) => !file || one.repeats || !isElsewhere(file));
   if (without.length === 0 && !part) return true;
   const file = join(reports, `${fileOf(one.name)}.txt`);
   mkdirSync(reports, { recursive: true });
@@ -721,7 +722,7 @@ function judge(one, isGood, file, said) {
   const unknown = Object.keys(files ?? {}).filter(name => files[name].ran > 0 && one.parts.every(part => part.file) && !one.parts.some(part => (part.sources ?? [part.file]).includes(name)));
   if (flags.write && unknown.length > 0) console.log(`${one.name} ran ${unknown.join(", ")}, which check.mjs does not know, so none of it counts.`);
   if (!isGood && (one.failed.size === 0 || !isWhole) || unknown.length > 0) for (const { name } of one.parts) one.failed.set(name, one.parts.length === 1 ? wrong : one.failed.get(name) ?? []);
-  one.is = isGood && (!flags.write || one.failed.size === 0) ? "pass" : "FAIL";
+  one.is = isGood && (!flags.write && !isDividedWhole || one.failed.size === 0) ? "pass" : "FAIL";
   if (one.is === "pass") return;
   const load = { then: Math.round(loadavg()[0]) };
   one.failures = (tests ?? Object.entries(files ?? {}).flatMap(([file, { failed }]) => failed.map((name) => {
