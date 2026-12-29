@@ -65,7 +65,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     closes: (edit?.closes ?? task.requests.filter((r) => r.state === "open").map((r) => r.id)).map((id) => ({ id, ask: asks.get(id)?.ask, version: asks.get(id)?.version ?? 0 })),
     running: publication || designing ? task.phaseDetails.filter((p) => p.status === "working").map((p) => ({ id: p.id, name: p.name, accountId: p.run!.accountId, generation: p.run!.generation })) : [],
     results: publication ? task.phaseDetails.flatMap((p) => { const r = undecided(p); return r ? [{ id: r.id, name: p.name }] : []; }) : [],
-    leftOut: leftOut(task), optional: task.optional, found: reviewOf(task, revision)?.review,
+    leftOut: leftOut(task), optional: task.optional, found: reviewOf(task, revision),
     rollouts: plans.map(({ says, shown, before, missing }) => ({ says, shown, before, missing })), wrong,
   };
   const { chosen, agent: { draft, picked, keeps, receipt } } = itself;
@@ -100,6 +100,8 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
       revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
+      // One of the version before says nothing about whether this one was reviewed.
+      ...(was.found?.of.revision === was.revision && { review: was.found.review.resultId }),
       ...(startsItself && { startsItself }), ...(was.optional && { optional: chosenFor(was.optional) }), ...(moves && { rollouts: readPlans(was.rollouts) }),
     }, {
       say: (now) => `Approved ${designing ? `design ${name}` : name}. ${startsItself ? (now.startsItself?.says ?? "It has started.") + receipt(agent?.name ?? "") : "Nothing has started."}`,

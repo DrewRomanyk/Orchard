@@ -326,6 +326,7 @@
       ],
       "versions": [
         {
+          "accepted": 1,
           "at": "2026-12-21T22:20:00Z",
           "by": "Drew",
           "forBrief": false,
@@ -381,6 +382,7 @@
           "revision": 2
         },
         {
+          "accepted": 1,
           "at": "2026-12-21T22:20:00Z",
           "by": "Drew",
           "forBrief": true,

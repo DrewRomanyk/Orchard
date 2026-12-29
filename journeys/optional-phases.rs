@@ -62,6 +62,7 @@ async fn approves_with(
         stops: &[],
         outdates,
         left_out: None,
+        review: None,
         starts: starts.map(|phases| ByItself {
             account: "codex",
             phases,
@@ -91,6 +92,7 @@ fn first(chosen: &[Chosen]) -> Approve<'_> {
         stops: &[],
         outdates: &[],
         left_out: None,
+        review: None,
         starts: None,
         optional: chosen,
         rollouts: &[],
@@ -807,6 +809,7 @@ async fn what_was_sent_or_merged_gets_no_further_step_after_another_approval() -
             stops: &[],
             outdates: &[],
             left_out: view.left_out.as_ref().map(|one| &*one.id),
+            review: None,
             starts: None,
             optional: &off,
             rollouts: &[],

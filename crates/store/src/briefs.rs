@@ -209,14 +209,13 @@ impl Store {
         .bind(text)
         .fetch_one(&mut *tx)
         .await?;
-        // Its answer can have been lost, and then it does not know that number. With other advice it is
-        // another proposal, and the owner could be reading this one.
+        // Its answer can have been lost, and then it does not know that number. With other advice, or
+        // another word about a finding, it is another proposal, and the owner could be reading this one.
         if is_same
             && (after == newest || after == newest - 1)
             && optional::is_advised(&mut tx, space, &task, advice).await?
+            && has_said(&mut tx, (space, &task), newest, answered).await?
         {
-            answer(&mut tx, (space, &task), newest, answered).await?;
-            tx.commit().await?;
             return Ok(Designed::Already(newest));
         }
         if after != newest {
@@ -469,6 +468,46 @@ pub(crate) async fn reviews(
     Ok(all)
 }
 
+/// The newest review of exactly this design, by its result.
+pub(crate) async fn review_of(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+    revision: i64,
+) -> Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT r.id FROM design_reviews v
+        JOIN results r ON r.space=v.space AND r.phase=v.phase AND r.generation=v.generation
+        WHERE v.space=? AND v.task=? AND v.revision=? ORDER BY v.rowid DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(revision)
+    .fetch_optional(tx)
+    .await
+}
+
+/// A review is over only for the version that it read. Once there is a newer one, its step is open
+/// again, and the owner can ask for another one or approve without it.
+pub(crate) async fn open_reviews(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<()> {
+    let over: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT p.id FROM phases p JOIN results r ON r.space=p.space AND r.phase=p.id
+        JOIN design_reviews v ON v.space=r.space AND v.phase=r.phase AND v.generation=r.generation
+        WHERE p.space=?1 AND p.task=?2 AND r.superseded=0
+        AND v.revision<(SELECT max(d.revision) FROM design_versions d
+            WHERE d.space=p.space AND d.task=p.task)
+        AND NOT EXISTS (SELECT 1 FROM publications b WHERE b.space=p.space AND b.task=p.task)",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_all(&mut *tx)
+    .await?;
+    for phase in over {
+        starts_anew(&mut *tx, space, &phase).await?;
+    }
+    Ok(())
+}
+
 /// Everybody counts them like this, so a number always means the same finding.
 pub(crate) fn in_order(findings: &str) -> Result<Vec<Finding>> {
     let mut findings: Vec<Finding> = from_json(findings)?;
@@ -502,6 +541,34 @@ async fn unknown(
     }))
 }
 
+/// Whether each of these stands with this version already, word for word.
+async fn has_said(
+    tx: &mut SqliteConnection,
+    (space, task): (&str, &str),
+    revision: i64,
+    answered: &[FindingAnswer],
+) -> Result<bool> {
+    for one in answered {
+        let same: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM finding_answers WHERE space=? AND task=? AND revision=?
+                AND review=? AND finding=? AND repaired=? AND why=?)",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(revision)
+        .bind(&one.review)
+        .bind(one.finding)
+        .bind(one.repaired)
+        .bind(&one.why)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !same {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 async fn answer(
     tx: &mut SqliteConnection,
     (space, task): (&str, &str),
@@ -511,8 +578,7 @@ async fn answer(
     for one in answered {
         sqlx::query(
             "INSERT INTO finding_answers(space,review,finding,task,revision,repaired,why)
-            VALUES (?,?,?,?,?,?,?) ON CONFLICT(space,review,finding,revision) DO UPDATE SET
-            repaired=excluded.repaired, why=excluded.why",
+            VALUES (?,?,?,?,?,?,?)",
         )
         .bind(space)
         .bind(&one.review)

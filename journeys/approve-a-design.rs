@@ -183,6 +183,19 @@ impl Work {
 
     /// The owner approves `revision`, with everything else as it is now.
     async fn approves(&self, tap: Tap<'_>, revision: i64) -> Result<Tapped<Published>> {
+        let read = self.view().await?.design_reviews;
+        let read = read.iter().find(|one| one.revision == revision);
+        self.approves_after(tap, revision, read.map(|one| &*one.result))
+            .await
+    }
+
+    /// The same, where this review was on screen, or none.
+    async fn approves_after(
+        &self,
+        tap: Tap<'_>,
+        revision: i64,
+        review: Option<&str>,
+    ) -> Result<Tapped<Published>> {
         let view = self.view().await?;
         let shown = Approve {
             revision,
@@ -197,6 +210,7 @@ impl Work {
             stops: &self.at_work().await?,
             outdates: &[],
             left_out: None,
+            review,
             starts: None,
             optional: &[],
             rollouts: &[],
@@ -901,6 +915,11 @@ async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Resu
     let view = work.view().await?;
     let of: Vec<_> = view.design_reviews.iter().map(|one| one.revision).collect();
     assert_eq!(of, [2], "nobody reviewed v2");
+    let left = view.summary.review_again().map(|phase| &*phase.id);
+    assert_eq!(left, Some(&*work.id(REVIEW).await?), "it can be reviewed");
+    // The reviewer's answer was lost.
+    let repeat = work.finds(&reviewer, &all).await?;
+    assert!(matches!(repeat, Finished::Already(_)), "{repeat:?}");
     let texts = view.design_reviews[0].findings.iter();
     let texts: Vec<_> = texts.map(|(one, became)| (&*one.text, became)).collect();
     let open = [
@@ -926,7 +945,7 @@ async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Resu
         (vec![says(0, true, "Done")], 0),
         (vec![says(1, true, "Done"), says(4, true, "Done")], 1),
         (vec![says(1, true, "Done"), says(1, false, "No")], 1),
-        (vec![elsewhere], 0),
+        (vec![elsewhere.clone()], 0),
     ] {
         let refused = work.repairs(&again, 3, "v3", &wrong).await?;
         assert_eq!(refused, Designed::NoSuchFinding(at));
@@ -941,15 +960,24 @@ async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Resu
         work.repairs(&again, 3, "v3", &first).await?,
         Designed::Saved(4)
     );
-    // The answer was lost, or it corrects its words.
-    let first = [says(1, true, "In Scope"), says(2, false, "Out of scope")];
+    // The answer was lost.
     let repeat = work.repairs(&again, 3, "v3", &first).await?;
     assert_eq!(repeat, Designed::Already(4));
-    let second = [says(2, true, "Acceptance")];
-    assert_eq!(
-        work.repairs(&again, 4, "v4", &second).await?,
-        Designed::Saved(5)
-    );
+    // Other words are another version, because the owner could be reading this one.
+    let corrected = [says(1, true, "In Scope")];
+    for (after, says, is) in [
+        (3, &corrected[..], Designed::Outdated(4)),
+        (4, &corrected, Designed::Saved(5)),
+        (3, &first, Designed::Outdated(5)),
+        (4, &first, Designed::Outdated(5)),
+        (4, &corrected, Designed::Already(5)),
+        (5, &[says(2, true, "Acceptance")], Designed::Saved(6)),
+    ] {
+        let text = if after == 5 { "v4" } else { "v3" };
+        assert_eq!(work.repairs(&again, after, text, says).await?, is);
+    }
+    // Whoever designs still works, so there is nothing to approve or review yet.
+    assert_eq!(work.view().await?.summary.review_again(), None);
     work.hands_in(&again).await?;
 
     let view = work.view().await?;
@@ -962,8 +990,8 @@ async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Resu
         })
         .collect();
     let last = [
-        Some(("In Scope", true, 4)),
-        Some(("Acceptance", true, 5)),
+        Some(("In Scope", true, 5)),
+        Some(("Acceptance", true, 6)),
         None,
     ];
     assert_eq!(
@@ -982,8 +1010,115 @@ async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Resu
     };
     let view = work.view().await?;
     let of: Vec<_> = view.design_reviews.iter().map(|one| one.revision).collect();
-    assert_eq!(of, [2, 5]);
-    done(work.approves(tap(), 5).await?);
+    assert_eq!(of, [2, 6]);
+
+    for (review, finding) in [(&review, 4), (&elsewhere.review, 1)] {
+        let change = format!(
+            "INSERT INTO finding_answers(space,review,finding,task,revision,repaired,why)
+            VALUES ('home','{review}',{finding},'TASK',6,1,'Done')"
+        );
+        work.never(
+            &change,
+            "no review of a design of this task has this finding",
+        )
+        .await;
+    }
+
+    // It found something while the owner had an older page open.
+    for older in [None, Some(&*review)] {
+        let blind = work.approves_after(tap(), 6, older).await?;
+        assert_eq!(blind, no(Refusal::Outdated));
+    }
+    done(work.approves(tap(), 6).await?);
+    // From here on nobody designs, so nothing may wait for a review of what comes after it.
+    done(store.revise_design(tap(), &work.task, "Later", 6).await?);
+    assert_eq!(work.status(REVIEW).await?, Status::Done);
+    Ok(())
+}
+
+/// The owner writes the next version by hand after somebody read the one before.
+#[tokio::test]
+async fn a_version_after_a_review_can_be_reviewed_and_starts_nobody() -> Result<()> {
+    let work = Work::of(&REVIEWED, &[], &[]).await?;
+    let store = &work.desk.store;
+    let both = [(work.id(DESIGN).await?, 0), (work.id(REVIEW).await?, 0)];
+    done(work.accepts(tap(), &both).await?);
+    let designer = work.starts(1).await?.remove(0);
+    store.lease(&designer, order().policy).await?;
+    let wrote = store.write_design(&designer, 1, "v1", &[], &[]).await?;
+    assert_eq!(wrote, Designed::Saved(2));
+    store.finish(&designer, saving(0), "", &[], None).await?;
+    store.confirm_stopped(&designer).await?;
+    let reviewer = work.starts(1).await?.remove(0);
+    let clear = Some(Word::Clear);
+    let read = store.finish_review(&reviewer, saving(0), "", &[], clear, &[], None);
+    assert!(matches!(read.await?, Finished::Proposed(_)));
+    store.confirm_stopped(&reviewer).await?;
+    assert_eq!(work.status(REVIEW).await?, Status::Done);
+
+    done(store.revise_design(tap(), &work.task, "Mine", 2).await?);
+    assert_eq!(
+        work.starts(1).await?,
+        [],
+        "only the owner wants another one"
+    );
+    let left = work.view().await?.summary;
+    let left = left.review_again().map(|phase| &*phase.id);
+    assert_eq!(left, Some(&*both[1].0));
+    done(work.goes_on(REVIEW, 1).await?);
+    done(
+        store
+            .revise_design(tap(), &work.task, "Mine too", 3)
+            .await?,
+    );
+    let now = work.view().await?.summary;
+    assert_eq!(now.review_again(), None, "somebody works on it");
+    assert!(now.is_unreviewed());
+    Ok(())
+}
+
+/// The agent reads what was found, changes nothing and says why.
+#[tokio::test]
+async fn a_design_that_comes_back_unchanged_waits_for_no_second_review() -> Result<()> {
+    let (work, _) = reviewed().await?;
+    work.sends_back().await?;
+    let sent = work.view().await?.summary;
+    assert_eq!(sent.review_again(), None, "whoever designs comes first");
+    let again = done(work.goes_on(DESIGN, 1).await?);
+    work.desk.store.lease(&again.worker, order().policy).await?;
+    let back = work.hands_in(&again).await?;
+    assert!(matches!(back, Finished::Proposed(_)), "{back:?}");
+    let now = work.view().await?.summary;
+    let left = now.review_again().map(|phase| &*phase.id);
+    assert_eq!(left, Some(&*work.id(REVIEW).await?));
+    assert!(!now.is_unreviewed(), "somebody read exactly this one");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_review_that_failed_is_none() -> Result<()> {
+    let work = Work::of(&REVIEWED, &[], &[]).await?;
+    let store = &work.desk.store;
+    done(work.accepts(tap(), &[]).await?);
+    let designer = done(work.desk.start(&work.task, DESIGN).await?);
+    work.designs(&designer, 1, "v1").await?;
+    work.hands_in(&designer).await?;
+    let reviewer = done(work.desk.start(&work.task, REVIEW).await?).worker;
+    store
+        .end_run(&reviewer, Ending::Failed, "The model is gone", None)
+        .await?;
+    store.confirm_stopped(&reviewer).await?;
+    work.sends_back().await?;
+    let again = done(work.goes_on(DESIGN, 1).await?);
+    work.designs(&again, 2, "v2").await?;
+    work.hands_in(&again).await?;
+    let now = work.view().await?.summary;
+    assert_eq!(
+        now.review_again(),
+        None,
+        "the first review is still to come"
+    );
+    assert!(!now.is_unreviewed());
     Ok(())
 }
 

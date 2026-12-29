@@ -1259,6 +1259,10 @@ pub fn approval(task: &Value) -> Value {
     if task.get("leftOut").is_some() {
         body["leftOut"] = task["leftOut"]["id"].clone();
     }
+    let versions = task["designing"]["versions"].as_array();
+    if let Some(review) = versions.and_then(|all| all.last()?.get("review")) {
+        body["review"] = review["resultId"].clone();
+    }
     body
 }
 

@@ -7,7 +7,7 @@ use crate::{
     Store, Worker,
     beforehand::{ByItself, Had, Seen, add, is_as_seen, is_as_shown, keep_agent, told},
     board::{New, settle},
-    briefs::{designs, is_a_design, is_design},
+    briefs::{designs, is_a_design, is_design, open_reviews, review_of},
     commands::{Refusal, Tap, Tapped, Touches},
     drafts::{End, end},
     events::HostEvent,
@@ -94,6 +94,8 @@ pub struct Approve<'a> {
     pub outdates: &'a [String],
     /// What the owner went on without, see [`crate::LeftOut`]. It ends with this.
     pub left_out: Option<&'a str>,
+    /// The newest review of exactly this design that the owner saw, by its result.
+    pub review: Option<&'a str>,
     /// The phases that start by themselves from now on, if the owner says so with the same tap.
     pub starts: Option<ByItself<'a>>,
     /// One for each optional part of the workflow, in any order. This approval holds for exactly these.
@@ -261,6 +263,7 @@ impl Store {
         if writes == Writes::Design {
             is_design(&mut tx, tap.space, task, after + 1, None).await?;
             optional::advise_nothing(&mut tx, tap.space, task).await?;
+            open_reviews(&mut tx, tap.space, task).await?;
         }
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
@@ -295,6 +298,9 @@ impl Store {
             (&closes, &stops, &outdates),
         )) + &told(shown.starts)
             + &ends(shown.left_out)
+            + &shown
+                .review
+                .map_or_else(String::new, |id| json(&("review", id)))
             + &optional::chosen(shown.optional)
             + &moves(shown.rollouts);
         let mut tx = self.write().await?;
@@ -351,6 +357,10 @@ impl Store {
             };
         if !same
             || !is_left_out(&mut tx, space, task, shown.left_out).await?
+            || review_of(&mut tx, space, task, shown.revision)
+                .await?
+                .as_deref()
+                != shown.review
             || !optional::fits(&mut tx, space, task, shown.optional).await?
             || (open, working, undecided) != (closes, stops, outdates)
         {

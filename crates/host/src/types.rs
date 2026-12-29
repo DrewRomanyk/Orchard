@@ -844,7 +844,9 @@ sent! {
         /// The owner, or the account whose agent wrote it.
         by: String,
         at: String,
-        /// It was written for the brief that is accepted now.
+        /// The number of the yes to the brief that it was written for.
+        accepted: i64,
+        /// That is the brief that is accepted now.
         for_brief: bool,
         /// The runs that got exactly this version to review, oldest first. Whether one ended with a word
         /// says the result of that phase.
@@ -3467,6 +3469,8 @@ received! {
         outdates: Vec<Id>,
         /// `Task.leftOut.id`, which this ends.
         left_out: Option<Id>,
+        /// `review.resultId` of exactly this version in `Task.designing`, as it was on screen.
+        review: Option<Id>,
         /// With the same tap: these phases start by themselves from now on.
         starts_itself: Option<ByItself>,
         /// One for each of `Task.optional`. The approval holds for exactly these.

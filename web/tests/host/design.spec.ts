@@ -106,6 +106,7 @@ test("what a review found goes back to the same agent, which repairs it as v2 or
 
   await expect(page.getByRole("region", { name: "Approve v2" })).toBeVisible(PLAYED);
   await expect(part(page, "Design")).toContainText("v2 was not reviewed. The review of v1: 3 findings, 1 open, 1 not followed and 1 repaired.");
+  await expect(page.getByText("Nobody reviewed v2.")).toBeVisible();
   await expect(open.getByRole("listitem")).toHaveText([/Ten or 22/]);
   await expect(review.getByRole("list", { name: "Not followed" })).toContainText("The brief wants no sound.");
   await expect(review).not.toContainText("Acceptance says nine now.");

@@ -685,6 +685,7 @@ impl Visitor {
             stops: vec![],
             outdates: vec![],
             left_out: None,
+            review: None,
             starts_itself: by_itself.then_some(first),
             optional: None,
             rollouts: None,

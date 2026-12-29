@@ -540,6 +540,9 @@ fn check_design_phase(phases: &[PhaseFile]) -> Checked {
         if phase.steps.first().is_some_and(Step::is_review) {
             return no("so its first step writes the design and cannot be a review");
         }
+        if phase.steps.iter().filter(|step| step.is_review()).count() > 1 {
+            return no("so at most one of its steps can be a review");
+        }
         if phase.steps.iter().any(|step| step.accept.is_some()) {
             return no("and nobody accepts its steps, so leave accept out of them");
         }

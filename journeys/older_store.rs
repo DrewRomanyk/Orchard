@@ -119,6 +119,7 @@ impl Host {
             stops: &[],
             outdates: &[],
             left_out: None,
+            review: None,
             starts: None,
             optional: &[],
             rollouts: &[],

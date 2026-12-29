@@ -2274,6 +2274,7 @@ impl OwnerDesk for Orchard {
             stops: &stops,
             outdates: &approval.outdates,
             left_out: approval.left_out.as_deref(),
+            review: approval.review.as_deref(),
             starts: self.with_the_yes(tap, starts, &phases, &asks).await?,
             optional: &chosen,
             rollouts: &rights.given(),

@@ -46,6 +46,12 @@ call get_brief {}
 call finish_phase {"summary": "Two things", "gaps": [], "review": "findings", "findings": [{"weight": "small", "text": "Ten or 22?", "evidence": "Read it."}, {"weight": "blocks", "text": "Nobody sees that it is quiet.", "evidence": "No case says it."}, {"weight": "matters", "text": "It has no sound for the end.", "evidence": "Read it."}]}
 finish
 "#;
+const LEAVES: &str = r#"
+call take_messages {}
+call save_progress {"note": "Read the note", "handled": "$ids"}
+call finish_phase {"summary": "It is right as it is", "gaps": []}
+finish
+"#;
 const REPAIRS: &str = r#"
 recall
 call take_messages {}
@@ -173,6 +179,37 @@ fn one_agent_asks_and_designs_and_another_one_builds() {
     orchard.stop();
 }
 
+/// The owner asks whoever designed for changes, after somebody reviewed it.
+fn sends_back(orchard: &Orchard, read: &Value) {
+    let id = text(&read["id"]);
+    let (draft, review) = (phase(read, DESIGNS), phase(read, REVIEWS));
+    let saves = review.get("save");
+    let saves = saves.map(|save| json!({ "phaseId": review["id"], "number": save["number"] }));
+    let saves: Vec<_> = saves.into_iter().collect();
+    // It has none that counts if its step was opened again since.
+    let undoes = (review["status"] == "done").then(|| &review["result"]["id"]);
+    let undoes: Vec<_> = undoes.into_iter().collect();
+    let back = json!({
+        "requestId": new_id(), "resultId": draft["result"]["id"], "publication": 1,
+        "undoes": undoes, "closes": [], "saves": saves,
+        "note": "Repair findings 1 and 2 of the review of v1.",
+    });
+    let path = format!("/api/phases/{}/reopen", text(&draft["id"]));
+    let sent = orchard.tap(&path, &back);
+    assert_eq!(phase(&sent, DESIGNS)["status"], "continue");
+    // A step that is done does not say that Orchard still waits for the end of its agent.
+    orchard.until_status(id, DESIGNS, "continue");
+}
+
+/// The only thing of this task that waits for the owner.
+fn waits_for(orchard: &Orchard, id: &str) -> Value {
+    let inbox = orchard.get("/api/inbox");
+    let about = inbox["items"].as_array().unwrap().iter();
+    let about: Vec<_> = about.filter(|one| one["taskId"] == *id).collect();
+    assert_eq!(about.len(), 1, "{about:#?}");
+    about[0].clone()
+}
+
 /// Another agent reads the design, and whoever wrote it says what became of each finding.
 #[test]
 fn a_review_finds_and_the_same_agent_repairs_or_says_why_not() {
@@ -197,25 +234,23 @@ fn a_review_finds_and_the_same_agent_repairs_or_says_why_not() {
 
     // What a review found starts nobody.
     assert_eq!(ran(&read, DESIGNS), 1);
-    let (draft, review) = (phase(&read, DESIGNS), phase(&read, REVIEWS));
-    let saves = review.get("save");
-    let saves = saves.map(|save| json!({ "phaseId": review["id"], "number": save["number"] }));
-    let saves: Vec<_> = saves.into_iter().collect();
-    let back = json!({
-        "requestId": new_id(), "resultId": draft["result"]["id"], "publication": 1,
-        "undoes": [review["result"]["id"]], "closes": [], "saves": saves,
-        "note": "Repair findings 1 and 2 of the review of v1.",
-    });
-    let path = format!("/api/phases/{}/reopen", text(&draft["id"]));
-    let sent = orchard.tap(&path, &back);
-    assert_eq!(phase(&sent, DESIGNS)["status"], "continue");
-    // A step that is done does not say that Orchard still waits for the end of its agent.
-    orchard.until_status(&id, DESIGNS, "continue");
+    sends_back(&orchard, &read);
+
+    // The agent can leave the design as it is. The findings are open, and the owner decides.
+    place.script("draft-the-design", LEAVES);
+    orchard.resume(&id, DESIGNS);
+    let read = orchard.until_status(&id, DESIGNS, "done");
+    assert_eq!(read["designing"]["versions"].as_array().unwrap().len(), 1);
+    let about = waits_for(&orchard, &id);
+    assert_eq!(about["kind"], "approve_design");
+    assert!(about.get("unreviewed").is_none(), "{about:#}");
+    sends_back(&orchard, &read);
 
     place.script("draft-the-design", REPAIRS);
     orchard.resume(&id, DESIGNS);
     let task = orchard.until_status(&id, DESIGNS, "done");
     let log = orchard.log_text(phase(&task, DESIGNS));
+    assert!(log.contains("asks for changes."), "{log}");
     assert!(log.contains("the church"), "it is the same agent: {log}");
     assert!(log.contains("names finding 4 of the review"), "{log}");
     let versions = &task["designing"]["versions"];
@@ -230,14 +265,11 @@ fn a_review_finds_and_the_same_agent_repairs_or_says_why_not() {
     assert!(versions[1].get("review").is_none(), "{versions:#}");
     let review = phase(&task, REVIEWS);
     assert_eq!(task["designing"]["reviewAgain"], review["id"]);
-    let inbox = orchard.get("/api/inbox");
-    let about = inbox["items"].as_array().unwrap().iter();
-    let about: Vec<_> = about.filter(|one| one["taskId"] == *id).collect();
-    assert_eq!(about.len(), 1, "{about:#?}");
-    assert_eq!(about[0]["kind"], "approve_design");
-    let detail = text(&about[0]["detail"]);
+    let about = waits_for(&orchard, &id);
+    assert_eq!(about["kind"], "approve_design");
+    let detail = text(&about["detail"]);
     assert!(detail.contains("nobody reviewed it"), "{detail}");
-    assert_eq!(about[0]["unreviewed"], true);
+    assert_eq!(about["unreviewed"], true);
 
     // The owner can ask for it all the same.
     place.script("review-the-design", CLEAR);
@@ -256,7 +288,15 @@ fn a_review_finds_and_the_same_agent_repairs_or_says_why_not() {
     let about = items.find(|one| one["taskId"] == *id).unwrap();
     assert_eq!(about["kind"], "approve_design");
     assert!(about.get("unreviewed").is_none(), "{about:#}");
-    orchard.tap(&format!("/api/tasks/{id}/approve"), &approval(&task));
+    // An older page shows no review of this version, so the owner did not read what it says.
+    let path = format!("/api/tasks/{id}/approve");
+    let mut blind = approval(&task);
+    assert_eq!(
+        blind.as_object_mut().unwrap().remove("review").unwrap(),
+        second["resultId"]
+    );
+    assert_eq!(orchard.refused(&path, &blind).0, 409);
+    orchard.tap(&path, &approval(&task));
     orchard.stop();
 }
 

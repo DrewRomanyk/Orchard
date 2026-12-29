@@ -1701,13 +1701,23 @@ impl Designing {
 }
 
 impl TaskSummary {
-    /// The review that is open only because the design changed after one. The owner can approve the new
-    /// version without another one, or ask for it.
+    /// Somebody reviewed a design for this brief, and the newest version came after that.
+    pub fn is_unreviewed(&self) -> bool {
+        let Some(now) = &self.designing else {
+            return false;
+        };
+        now.current().is_some_and(|(_, newest)| {
+            let was = |one: &DesignVersion| one.reviewed && one.publication == newest.publication;
+            newest.reviews.is_empty() && now.versions.iter().any(was)
+        })
+    }
+
+    /// The review that is open again after one, because the design changed or went back to its agent.
+    /// The owner can approve without another one, or ask for it.
     pub fn review_again(&self) -> Option<&PhaseSummary> {
         let now = self.designing.as_ref()?;
         let (_, newest) = now.current()?;
-        let was = |one: &DesignVersion| one.reviewed && one.publication == newest.publication;
-        if !newest.reviews.is_empty() || !now.versions.iter().any(was) {
+        if !newest.reviewed && !self.is_unreviewed() {
             return None;
         }
         let over = [Status::Done, Status::LeftOut];
@@ -1715,7 +1725,8 @@ impl TaskSummary {
         let mut open = open.filter(|phase| phase.designs && !over.contains(&phase.status));
         let first = open.next()?;
         let reviews = |phase: &PhaseSummary| now.reviewers.contains(&phase.id);
-        (reviews(first) && open.all(reviews)).then_some(first)
+        let is_idle = !matches!(first.status, Status::Working | Status::Asks);
+        (is_idle && reviews(first) && open.all(reviews)).then_some(first)
     }
 
     /// See [`TaskView::yes_for`].

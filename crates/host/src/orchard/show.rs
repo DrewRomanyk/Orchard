@@ -732,6 +732,7 @@ fn designing(view: &store::TaskView, now: &store::Designing, template: String) -
         revision: one.revision,
         by: one.by.clone(),
         at: one.at.clone(),
+        accepted: one.publication,
         for_brief: (now.accepted.as_ref()).is_some_and(|yes| yes.number == one.publication),
         reviews: one.reviews.iter().map(of).collect(),
         wrote: one.wrote.as_ref().map(of),
@@ -2680,8 +2681,9 @@ fn about_design(task: &store::TaskSummary, now: &store::Designing) -> Vec<InboxI
     };
     // While its agent or a reviewer is still at it, there is nothing to decide. What the owner wrote
     // needs neither.
-    let unread = task.review_again().is_some();
-    if approved == Some(newest.revision) || !(all_done || unread || newest.wrote.is_none()) {
+    let can_wait = task.review_again().is_some();
+    let unread = task.is_unreviewed();
+    if approved == Some(newest.revision) || !(all_done || can_wait || newest.wrote.is_none()) {
         return items;
     }
     items.push(InboxItem {

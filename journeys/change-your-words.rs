@@ -681,6 +681,7 @@ async fn other_words_for_a_note_count_under_the_approval_of_now() -> Result<()> 
         stops: &[],
         outdates: &[],
         left_out: None,
+        review: None,
         starts: None,
         optional: &[],
         rollouts: &[],

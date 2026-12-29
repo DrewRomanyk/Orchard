@@ -128,6 +128,7 @@ impl Desk {
             stops: &[],
             outdates: &[],
             left_out: None,
+            review: None,
             starts: None,
             optional: &[],
             rollouts: &[],
@@ -520,6 +521,7 @@ async fn a_second_approval_keeps_the_checks_of_the_first() -> Result<()> {
         stops: &[],
         outdates: &[],
         left_out: None,
+        review: None,
         starts: None,
         optional: &[],
         rollouts: &[],
@@ -741,7 +743,7 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
             .await?;
     let always = format!(r#"[["start","{phase}","base"],["codex",1,0],[[],[]]]"#);
     assert_eq!(stored, always, "as it was always stored");
-    let before = "DROP TRIGGER limit_choices_end;
+    let before = "DROP TRIGGER limit_choices_end; DROP TRIGGER an_answer_is_about_a_finding;
         ALTER TABLE runs DROP COLUMN asked_model; ALTER TABLE runs DROP COLUMN asked_effort;
         ALTER TABLE beforehand DROP COLUMN asked_model; ALTER TABLE beforehand DROP COLUMN asked_effort;
         ALTER TABLE projects DROP COLUMN lead_model; ALTER TABLE projects DROP COLUMN lead_effort;

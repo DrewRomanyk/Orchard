@@ -454,6 +454,8 @@ export type Approval = {
   outdates: Array<string>,
   /** `Task.leftOut.id`, which this ends. */
   leftOut?: string,
+  /** `review.resultId` of exactly this version in `Task.designing`, as it was on screen. */
+  review?: string,
   /** With the same tap: these phases start by themselves from now on. */
   startsItself?: ByItself,
   /** One for each of `Task.optional`. The approval holds for exactly these. */
@@ -1486,7 +1488,9 @@ export type DesignVersion = {
   /** The owner, or the account whose agent wrote it. */
   by: string,
   at: string,
-  /** It was written for the brief that is accepted now. */
+  /** The number of the yes to the brief that it was written for. */
+  accepted: number,
+  /** That is the brief that is accepted now. */
   forBrief: boolean,
   /**
    * The runs that got exactly this version to review, oldest first. Whether one ended with a word

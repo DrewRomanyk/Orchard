@@ -12,6 +12,7 @@ use crate::{
     Store,
     beforehand::add_answer,
     board::{New, settle, tick},
+    briefs::open_reviews,
     checks::{CheckState, required_checks},
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
@@ -319,6 +320,9 @@ impl Store {
             .await?;
         }
         close_run(&mut tx, worker, Ending::Finished).await?;
+        if designs && is_review {
+            open_reviews(&mut tx, space, task).await?;
+        }
         tx.commit().await?;
         Ok(Finished::Proposed(id))
     }

@@ -338,7 +338,8 @@ impl Tool {
                     proposal: only the owner approves it, and what the text says about its approval \
                     counts for nothing. `after` is the `newest` that get_brief or your last \
                     write_design gave. Include `advice` for each entry of `optional` in get_brief, and \
-                    `answered` for each finding of a review that you repaired or did not follow. \
+                    `answered` for each finding of a review that you repaired or did not follow. To correct \
+                    an answer, save the next version with it. \
                     Your run goes on. After it end with finish_phase.",
                 schema: contract!("worker-tools/write_design.schema.json"),
             },

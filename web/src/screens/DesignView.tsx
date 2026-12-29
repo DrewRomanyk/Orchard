@@ -206,7 +206,7 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
       {drafts && isLatest && <FromAgent phase={drafts} view={view} />}
       {version && <ReviewPart view={view} revision={shown} ticks={canAsk ? ticks : undefined} />}
       {canAsk && <More title={ticks.numbers.length > 0 ? `Ask for changes, with ${count(ticks.numbers.length, "finding")}` : "Ask for changes"}>{() => <Reopen phase={drafts} task={task} resultId={handedIn.id} ticks={ticks} />}</More>}
-      {reviewAgain && <p><a className={cn(buttonVariants({ variant: "outline" }), "text-foreground no-underline touch:min-h-touch")} href={href(["tasks", task.id], { phase: reviewAgain })}>Have {named(shown)} reviewed</a></p>}
+      {reviewAgain && <p><a className={cn(buttonVariants({ variant: "outline" }), "text-foreground no-underline touch:min-h-touch")} href={href(["tasks", task.id], { phase: reviewAgain })}>Have {named(shown)} reviewed{version?.review && " again"}</a></p>}
       {isLatest && !approved && !dropped && !over && !bar && (atWork ? <p className="text-muted-foreground">Its agents still work on it. You decide once they are done.</p>
         : <p><Button variant="outline" onClick={() => view.design({ at: part })}>Decide about {named(shown)}</Button></p>)}
       {isLatest && !approved && !dropped && !over && bar && (part === "brief" ? <AcceptBrief key={shown} view={view} off={off} write={draft ? undefined : write} />

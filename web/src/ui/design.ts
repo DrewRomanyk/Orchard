@@ -56,9 +56,15 @@ export function newerIn({ design, designing }: Texts): TextAt | undefined {
 export function reviewOf({ designing }: Pick<Task, "designing">, revision: number): { of: DesignVersion; review: DesignReview } | undefined {
   const all = designing?.versions ?? [];
   const at = all.findIndex((one) => one.revision === revision);
-  const of = all.slice(0, at + 1).findLast((one) => one.review && one.forBrief === all[at]!.forBrief);
+  const of = all.slice(0, at + 1).findLast((one) => one.review && one.accepted === all[at]!.accepted);
   return of && { of, review: of.review! };
 }
+
+/** Somebody reviewed a design for this brief, and this version came after that. */
+export const isUnreviewed = (task: Pick<Task, "designing">, revision: number): boolean => {
+  const found = reviewOf(task, revision);
+  return found !== undefined && found.of.revision !== revision;
+};
 
 /** A finding with the number that the agents know it by. */
 export interface Found { number: number; finding: DesignFinding }

@@ -28,6 +28,7 @@ The first phase of a workflow can say [`designs`](../../contracts/pack/README.md
 - **It has only the tools that are listed for this phase:** those that read, that ask, that save its progress, that tell us what was in its way, and `write_design`. What it reads can be an artifact that is linked to its task. It links none itself, because that is news for others. The Host refuses every other one, also one that comes later and that nobody thought of here. So it can propose no change outside of Orchard and create no artifact, whatever rule the owner made for workers.
 - **It ends a step with a design.** `finish_phase` is refused as long as there is none that the step wrote for the accepted brief. One that the owner writes by hand takes the step's place, so nobody has to finish it.
 - **It can recommend yes or no for each [optional part](003-dispatch.md#optional-phases-and-steps),** with a reason. The same text with another recommendation is another version, because the owner can be reading the one before. In a task with this phase the Lead recommends none, because nobody has designed anything yet.
+- **At most one step of the phase reviews.** Two would each say something about another version once the design changes between them.
 - **A reviewer gets one exact version,** the newest when its run begins, which the database notes down itself, and says about that one what they found. If a newer version comes, the page says that nobody reviewed it.
 - **A reviewer writes no design.** The Host offers it no `write_design`, and the store refuses one from a step that reviews.
 
@@ -39,7 +40,9 @@ A review is a step inside this phase. It has no conversation to offer and approv
 - **The owner ticks what goes back.** Whatever is open and more than small is ticked at first. The tap sends one sentence with the numbers, which they read before, and their own words after it. A finding by itself starts nobody and is no order, because a model wrote it.
 - **Whoever designs answers with the version that they write:** repaired, and where, or not followed, and why. An answer is saved together with its version or not at all, and is refused if it names a finding that no review of this task has. It is the word of the agent, so the page says whose word it is.
 - **What nobody answered is open.** Nothing asks the agent for an answer to each, because the owner can have sent only some. What is open or was not followed stands first, and what is repaired is folded below.
-- **After a repair the task waits for the owner, not for another review.** The page and the list of what needs them say that nobody reviewed the new version. They can approve it like that, or have it reviewed. An agent that reviews every repair could go round for ever at the owner's cost.
+- **Other words about a finding are another version.** The owner could be reading this one. Only a repeat that says exactly the same changes nothing.
+- **After a repair the task waits for the owner, not for another review.** The page and the list of what needs them say that nobody reviewed the new version. They can approve it like that, or have it reviewed. An agent that reviews every repair could go round for ever at the owner's cost. The same holds if the agent leaves the design as it is, or if the owner writes the next version by hand, also while somebody reads the one before.
+- **An approval names the review of this version that was on screen.** If somebody found something meanwhile, the owner reads that first.
 - **The first review is a step like any other.** Whoever wants to approve without it opens the design and does.
 
 ## How it goes on
