@@ -345,13 +345,16 @@ test("a try goes by the variable of the repository, and asks for it once", async
 
 test("with few places a single check gets the computer of a try, and an answer that did not come is no missing number", async () => {
   const waits = { status: "in_progress", conclusion: null, jobs: [job("rust:1/2", "queued")] };
-  const { code, said, asked } = await tries({ runs: [check(1, "completed")], then: [{}, {}, {}, { 1: waits }, {}, {}, {}, { 1: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END), places: "6", breaks: { "/variables/PLACES": 1 } }, "journeys/a.rs");
-  assert.equal(code, 0, said);
-  assert.match(said, /^Tries .*\nIt lost its place, most likely to a check, and waits for one again\.\n(?:Waits: .*\n)?Tries .*\nNothing failed/);
-  assert.equal(asked.filter(one => one.includes("runs/101/cancel")).length, 1);
-  assert.equal(asked.filter(one => one.endsWith("/actions/variables/PLACES")).length, 2);
+  // With 16 a check of 15 and three tries are too many as well.
+  for (const places of ["6", "16"]) {
+    const { code, said, asked } = await tries({ runs: [check(1, "completed")], then: [{}, {}, {}, { 1: waits }, {}, {}, {}, { 1: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END), places, breaks: { "/variables/PLACES": 1 } }, "journeys/a.rs");
+    assert.equal(code, 0, said);
+    assert.match(said, /^Tries .*\nIt lost its place, most likely to a check, and waits for one again\.\n(?:Waits: .*\n)?Tries .*\nNothing failed/);
+    assert.equal(asked.filter(one => one.includes("runs/101/cancel")).length, 1);
+    assert.equal(asked.filter(one => one.endsWith("/actions/variables/PLACES")).length, 2);
+    rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true });
+  }
   // Also if the script of somebody else stopped it.
-  rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true });
   const other = await tries({ runs: [check(1, "completed")], then: [{}, {}, {}, { 1: { ...waits, jobs: [job("Build")] } }, {}, { 101: { status: "completed", conclusion: "cancelled", jobs: [{ steps: [{ name: "Try" }], started_at: "2026-12-29T00:00:05Z", completed_at: "2026-12-29T00:01:05Z" }] } }, { 1: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END), places: "6" }, "journeys/a.rs");
   assert.equal(other.code, 0, other.said);
   assert.match(other.said, /\nIt lost its place, most likely to a check, and waits for one again\.\n/);
