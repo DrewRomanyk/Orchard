@@ -688,7 +688,10 @@ async fn is_named_or_asks(back: Back) -> Result<()> {
     }
     println!("{back:?}");
     waits.rests(store, ALLOWED).await?;
-    waits.is_told_once(&desk).await
+    // The agent that did the earlier work again got the news too.
+    waits
+        .is_told(&desk, matches!(back, Back::EarlierWork))
+        .await
 }
 
 #[tokio::test]
@@ -724,7 +727,7 @@ async fn allowing_an_account_lets_only_the_named_agents_go_on() -> Result<()> {
     host_looks(store).await?;
     let old = [one.phase.clone()];
     let both = [one.phase.clone(), two.phase.clone()];
-    let made_up = [&both[..], &[later.phase.clone()]].concat();
+    let made_up = [&both[..], std::slice::from_ref(&later.phase)].concat();
     let allow = async |request, goes_on: &[String]| {
         let allows = Allows {
             starts: &[],
