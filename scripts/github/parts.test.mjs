@@ -499,7 +499,7 @@ test("a last job that cannot begin or breaks leaves no status behind that says t
 
 test("a check takes more computers for the pages only if GitHub says that no other one waits, and all parts know that", () => {
   const large = { ...plan, steps: plan.steps.map(one => one.name === PAGES ? { ...one, seconds: 99_999 } : one) };
-  const copy = mkdtempSync(path(tmpdir(), "planned-")), here = pathToFileURL(`${copy}/scripts/github/`);
+  const copy = realpathSync(mkdtempSync(path(tmpdir(), "planned-"))), here = pathToFileURL(`${copy}/scripts/github/`);
   try {
     cpSync(new URL("..", import.meta.url), path(copy, "scripts"), { recursive: true });
     writeFileSync(path(copy, "scripts/check.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync(process.argv.at(-1), ${JSON.stringify(JSON.stringify(large))});`);
