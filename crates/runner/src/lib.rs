@@ -1,6 +1,5 @@
 //! Git, processes and agent tools for the Host. The README beside this crate says what each tool's
 //! sandbox does and does not stop.
-#![cfg_attr(on_a_mac_too, doc = "Other processes, sandbox, ports and locks")]
 
 mod adapter;
 mod agent_room;

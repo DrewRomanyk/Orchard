@@ -2,7 +2,6 @@
 //! The Host dies with SIGKILL wherever its database, git and an agent's process can disagree.
 //! After each restart the owner repeats the same tap and goes on until the phase is accepted.
 //! Then every message, edit, action and process is accounted for.
-#![cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 
 mod program;
 
@@ -596,13 +595,17 @@ fn pid(line: &str) -> String {
     line.split_whitespace().next().unwrap().into()
 }
 
+fn dies_once(kind: Kind, stops: bool, point: &str) {
+    let mut story = Story::new(kind, Some(point));
+    story.stops = stops;
+    assert_eq!(story.play(), 2, "it dies once, at {point}");
+}
+
 macro_rules! dies_once {
     ($($name:ident: $kind:ident $stops:literal $point:literal,)*) => {$(
         #[test]
         fn $name() {
-            let mut story = Story::new(Kind::$kind, Some($point));
-            story.stops = $stops;
-            assert_eq!(story.play(), 2, "it dies once, at {}", $point);
+            dies_once(Kind::$kind, $stops, $point);
         }
     )*};
 }
@@ -611,19 +614,14 @@ dies_once! {
     approved: Decision false "approve recorded",
     start_recorded: Decision false "start recorded",
     copied: Decision false "copied",
-    guard_waits: Decision false "guard waits",
-    process_recorded: Decision false "process recorded",
-    agent_runs: Decision false "agent runs",
     save_written: Decision false "save written",
     save_recorded: Decision false "save recorded",
     branch_moved: Decision false "branch moved",
     question_written: Decision false "save written:2",
     question_recorded: Decision false "asked",
     run_ended: Decision false "run ended",
-    run_stopped: Decision false "run stopped",
     aside_kept: Decision false "aside kept",
     aside_recorded: Decision false "aside recorded",
-    check_started: Decision false "check started",
     check_ended: Decision false "check ended",
     second_run_starts: Decision false "agent runs:2",
     message_handled: Decision false "save recorded:3",
@@ -632,7 +630,6 @@ dies_once! {
     result_run_ended: Decision false "run ended:2",
     accept_recorded: Decision false "accept recorded",
     accept_given: Decision false "accept given",
-    owner_stops: Decision true "stop recorded",
     stopped_run_is_gone: Decision true "run stopped",
     stopped_edits_kept: Decision true "aside kept",
     lead_not_woken: Routine false "asked",
@@ -642,6 +639,42 @@ dies_once! {
     lead_answered: Routine false "lead answered",
     lead_run_ended: Routine false "run ended:2",
     lead_notes_kept: Routine false "aside kept:2",
+}
+
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn guard_waits() {
+    dies_once(Kind::Decision, false, "guard waits");
+}
+
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn process_recorded() {
+    dies_once(Kind::Decision, false, "process recorded");
+}
+
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn agent_runs() {
+    dies_once(Kind::Decision, false, "agent runs");
+}
+
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn run_stopped() {
+    dies_once(Kind::Decision, false, "run stopped");
+}
+
+#[cfg_attr(on_a_mac_too, doc = "Its leash ends a check in another way")]
+#[test]
+fn check_started() {
+    dies_once(Kind::Decision, false, "check started");
+}
+
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
+#[test]
+fn owner_stops() {
+    dies_once(Kind::Decision, true, "stop recorded");
 }
 
 /// The first worker's edits stay in its folder, which is moved. Each of these is one step of that.
@@ -727,6 +760,7 @@ fn a_try_is_neither_lost_nor_doubled() {
 
 /// Moments that nobody chose, counted in what the Host did. A time would let it get further on a
 /// faster computer. The seed only makes a failure repeatable.
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 #[test]
 fn it_dies_again_and_again_at_any_moment() {
     let mut story = Story::new(Kind::Routine, None);
@@ -786,6 +820,7 @@ fn a_question_that_waited_too_long_is_handed_up_at_the_start() {
 }
 
 /// A check can take longer than its Host or its commit lives.
+#[cfg_attr(on_a_mac_too, doc = "Its leash ends a check in another way")]
 #[test]
 fn a_slow_check_never_outlives_what_it_is_for() {
     let place = Place::new();
@@ -1319,6 +1354,7 @@ fn until(what: &str, is: impl Fn() -> bool) {
 }
 
 /// The agent hands in a save, and the owner ends it by force before that is through.
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 #[test]
 fn work_is_kept_if_its_agent_is_ended_by_force_during_a_save() {
     let place = Place::new();
@@ -1668,6 +1704,7 @@ fn a_tap_that_breaks_off_ends_its_runs_when_it_comes_again() {
 /// Linux has a guard that nothing gets away from, so only a Mac needs this. Each program writes down
 /// its own number and ends by itself.
 #[cfg(target_os = "macos")]
+#[cfg_attr(on_a_mac_too, doc = "What a dead Host leaves is found in another way")]
 #[test]
 fn what_hides_from_a_dead_host_is_found_by_the_next_one() {
     let place = Place::new();

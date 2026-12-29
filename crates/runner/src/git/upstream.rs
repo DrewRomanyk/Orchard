@@ -316,6 +316,7 @@ mod tests {
     }
 
     /// Git itself asks `gh` each time, and by then somebody else can be signed in.
+    #[cfg_attr(on_a_mac_too, doc = "It has its own git")]
     #[test]
     fn git_goes_on_with_the_token_that_is_held() {
         let gh = "#!/bin/sh\ntoken=${GH_TOKEN:-$(cat \"${0%/gh}/account\")}\n\

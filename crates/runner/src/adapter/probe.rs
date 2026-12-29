@@ -313,6 +313,7 @@ mod tests {
         }
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "What a command leaves is found in another way")]
     #[test]
     fn nothing_goes_on_after_a_question_that_is_asked_alone() {
         let limit = Duration::from_secs(10);
@@ -326,6 +327,7 @@ mod tests {
     }
 
     /// It ends between a look and what comes after it. Its group has to end all the same.
+    #[cfg_attr(on_a_mac_too, doc = "What a command leaves is found in another way")]
     #[test]
     fn nothing_goes_on_after_a_command_that_ends_right_after_the_look() {
         let first = Cell::new(true);
@@ -342,6 +344,7 @@ mod tests {
     }
 
     /// The second one is in a group of its own, so only the first one can end it.
+    #[cfg_attr(on_a_mac_too, doc = "What a command leaves is found in another way")]
     #[test]
     fn a_command_that_is_too_slow_can_end_what_left_its_group() {
         let dir = tempfile::tempdir().unwrap();
@@ -357,6 +360,7 @@ mod tests {
         is_over(&std::fs::read_to_string(file).unwrap());
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "What a command leaves is found in another way")]
     #[test]
     fn a_tool_that_talks_is_ended_with_all_that_it_started() {
         let talks = "sleep 60 & echo $!; read -r said; echo \"$said\"; cat; echo late; sleep 60";

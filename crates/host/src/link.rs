@@ -8,7 +8,6 @@
 //! A code belongs to the Host that ran when it was made. Once that one is gone, another program can
 //! take its port, and whoever opens the link then shows it the code. The next Host has another
 //! value, so the code is worth nothing there.
-#![cfg_attr(on_a_mac_too, doc = "Files with locks and rights")]
 
 use std::{
     fs::{self, File, TryLockError},
@@ -290,6 +289,7 @@ mod tests {
     }
 
     /// Another program can have had the port in between, and with it the code.
+    #[cfg_attr(on_a_mac_too, doc = "Files with locks and rights")]
     #[test]
     fn a_link_does_not_outlive_its_host_even_if_its_file_does() {
         let dir = tempfile::tempdir().unwrap();
@@ -308,6 +308,7 @@ mod tests {
         assert_eq!(left, ["host.key", "link-lock"]);
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Files with locks and rights")]
     #[test]
     fn two_who_ask_at_once_both_get_a_link_and_one_of_them_works() {
         let dir = tempfile::tempdir().unwrap();
@@ -342,6 +343,7 @@ mod tests {
     }
 
     /// Another program can have the port by then.
+    #[cfg_attr(on_a_mac_too, doc = "Files with locks and rights")]
     #[test]
     fn nobody_is_shown_a_link_to_a_host_that_ended_meanwhile() {
         let dir = tempfile::tempdir().unwrap();
@@ -369,6 +371,7 @@ mod tests {
         assert!(refused(&running).contains("No Orchard runs with"));
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Files with locks and rights")]
     #[test]
     fn a_folder_that_others_can_open_or_write_gives_no_link() {
         use std::os::unix::fs::PermissionsExt;
@@ -408,6 +411,7 @@ mod tests {
         }
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Files with locks and rights")]
     #[test]
     fn whoever_cannot_get_a_link_is_told_why() {
         let dir = tempfile::tempdir().unwrap();

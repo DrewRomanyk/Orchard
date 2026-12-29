@@ -32,7 +32,7 @@ afterEach(() => rmSync(root, { recursive: true }));
 
 test("a mark at the top counts for the file and its modules, and one above a test for that test", () => {
   assert.deepEqual(markedPrograms(root, packages()), []);
-  write("crates/a/src/one.rs", `//! What it does.\n#![allow(dead_code)]\n${WHOLE}\nmod two;\n${A_TEST}`);
+  write("crates/a/src/one.rs", `//! What it does.\n#![allow(dead_code)]\n${WHOLE}\nmod two;\n${A_TEST}const MAC: bool = cfg!(target_os = "macos");\n`);
   write("crates/a/src/one/two.rs", A_TEST);
   write("journeys/way.rs", `${A_TEST}mod tests {\n    mod inner {\n        #[test]\n        fn other() {}\n    }\n\n    /// What for.\n    #[test]\n    ${ONE}    fn works() {}\n}\n`);
   const [lib, way] = packages()[0].targets.map(one => chosenOf(root, one.src_path));
@@ -75,25 +75,67 @@ test("a mark that nobody would heed is named", () => {
   assert.deepEqual(marksIn(ONE + A_TEST), { whole: false, tests: ["works"], wrong: [] });
 });
 
-test("a test beside code that differs by system needs the mark for its file", () => {
+test("a test that only a Mac has, and one that asks for the system, needs a mark of its own", () => {
   const needs = (text) => {
     write("journeys/way.rs", text);
-    return wrong("journeys/way.rs").some(one => one.includes("needs the mark for a whole file"));
+    return wrong("journeys/way.rs").flatMap(one => /has the test (\S+), .* so it needs a mark$/.exec(one)?.[1] ?? []);
   };
-  assert(needs('#[cfg(target_os = "macos")]\n' + A_TEST));
-  assert(needs('#[cfg(not(target_os = "linux"))]\n' + A_TEST));
-  assert(needs(ONE + A_TEST + 'fn a() { if cfg!(target_os = "linux") {} }\n'), "a mark at one test is not enough");
-  assert(needs('#[cfg(target_vendor = "apple")]\n' + A_TEST));
-  assert(needs(A_TEST + 'fn a() { if std::env::consts::OS == "macos" {} }\n'));
-  assert(!needs(WHOLE + '#[cfg(target_os = "macos")]\n' + A_TEST));
-  assert(!needs('#[cfg(target_os = "linux")]\n' + A_TEST));
-  assert(!needs('#![cfg(target_os = "linux")]\n' + A_TEST + 'const A: bool = cfg!(target_os = "linux");\n'));
-  assert(!needs('#![cfg(target_os = "macos")]\n#[test]\n#[ignore = "By hand"]\nfn works() {}\n'), "it runs nowhere by itself");
+  const ASKS = '#[test]\nfn asks() {\n    if cfg!(target_os = "linux") {}\n}\n';
+  assert.deepEqual(needs('#[cfg(target_os = "macos")]\n' + A_TEST), ["works"]);
+  assert.deepEqual(needs('#[cfg(not(target_os = "linux"))]\n' + A_TEST), ["works"]);
+  assert.deepEqual(needs('#[test]\n#[cfg(target_vendor = "apple")]\nfn works() {}\n'), ["works"]);
+  assert.deepEqual(needs('#![cfg(target_os = "macos")]\n' + ONE + A_TEST + "#[test]\nfn other() {}\n"), ["other"], "the whole file is for a Mac");
+  assert.deepEqual(needs(ONE + A_TEST + ASKS), ["asks"], "a mark at another test is not enough");
+  assert.deepEqual(needs('#[test]\nfn asks() {\n    assert_eq!(std::env::consts::OS, "macos");\n}\n'), ["asks"]);
+  const MOD = 'mod tests {\n    #[test]\n    fn works() {}\n}\n';
+  assert.deepEqual(needs('#[cfg(all(test, target_os = "macos"))]\n' + MOD), ["tests::works"]);
+  assert.deepEqual(needs('#[cfg(all(test, target_os = "linux"))]\n' + MOD), []);
+  assert.deepEqual(needs('#[cfg(any(target_os = "macos", target_os = "linux"))]\n' + MOD), [], "Linux has it too");
+  assert.deepEqual(needs(A_TEST + ONE + ASKS), []);
+  assert.deepEqual(needs(WHOLE + '#[cfg(target_os = "macos")]\n' + A_TEST), []);
+  assert.deepEqual(needs('#[cfg(target_os = "linux")]\n' + ASKS), []);
+  assert.deepEqual(needs('#![cfg(target_os = "linux")]\n' + ASKS), []);
+  assert.deepEqual(needs('#![cfg(target_os = "macos")]\n#[test]\n#[ignore = "By hand"]\nfn works() {}\n'), [], "it runs nowhere by itself");
   // The file itself says nothing about the system then.
   write("crates/a/src/lib.rs", '#[cfg(not(target_os = "linux"))]\nmod one;\n');
-  assert.match(wrong("crates/a/src/one.rs")[0], /needs the mark/);
+  assert.match(wrong("crates/a/src/one.rs")[0], /has the test works/);
   write("crates/a/src/lib.rs", WHOLE + '#[cfg(not(target_os = "linux"))]\nmod one;\n');
   assert.deepEqual(wrong("crates/a/src/one.rs"), []);
+});
+
+test("where code differs by system, a test beside it or the named one elsewhere has a mark", () => {
+  const code = 'fn a() { if cfg!(target_os = "linux") {} }\n';
+  const said = (file, text) => {
+    write(file, text);
+    return wrong(file);
+  };
+  assert.match(said("journeys/way.rs", A_TEST + code)[0], /none of them has a mark$/);
+  assert.deepEqual(said("journeys/way.rs", ONE + A_TEST + code), []);
+  assert.deepEqual(said("journeys/way.rs", code), [], "it has no test");
+  assert.deepEqual(said("journeys/way.rs", `mod tests {\n    #[cfg(target_os = "linux")]\n    #[test]\n    fn works() {}\n\n    #[test]\n    fn other() {}\n}\n`), [], "only a test of Linux asks");
+  // Those that are named in `PROVED_BY`.
+  write("crates/a/src/lib.rs", '#[path = "../../host/src/orchard/disk_room.rs"]\nmod room;\n');
+  const room = () => said("crates/host/src/orchard/disk_room.rs", A_TEST + code);
+  const there = "fn a_check_waits_for_room_and_costs_no_attempt() {}\n";
+  assert.match(room()[0], /none of them has a mark$/);
+  write("journeys/room-on-the-disk.rs", "#[test]\n" + there);
+  assert.match(room()[0], /none of them has a mark$/);
+  write("journeys/room-on-the-disk.rs", WHOLE + A_TEST);
+  assert.match(room()[0], /none of them has a mark$/, "that test is gone");
+  write("journeys/room-on-the-disk.rs", ONE + "#[test]\n" + there);
+  assert.deepEqual(room(), []);
+});
+
+test("a whole file has a mark only where it differs by system itself", () => {
+  write("journeys/way.rs", WHOLE + A_TEST);
+  assert.match(wrong("journeys/way.rs")[0], /Mark its tests one by one$/);
+  write("journeys/way.rs", WHOLE + A_TEST + 'fn a() { if cfg!(target_os = "linux") {} }\n');
+  assert.deepEqual(wrong("journeys/way.rs"), []);
+  write("crates/a/src/lib.rs", '#[cfg(not(target_os = "linux"))]\nmod one;\n');
+  write("crates/a/src/one.rs", WHOLE + A_TEST);
+  assert.deepEqual(wrong("crates/a/src/one.rs"), []);
+  write("crates/a/src/lib.rs", WHOLE + '#[cfg(not(target_os = "linux"))]\nmod one;\n');
+  assert.match(wrong("crates/a/src/lib.rs")[0], /no test itself/, "it would mark a whole library");
 });
 
 test("whoever changes code for a Mac, code that asks for the system or a file with a mark has to try it there", () => {

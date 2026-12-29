@@ -979,6 +979,7 @@ mod tests {
     }
 
     /// A made-up mise that writes down how it was asked, and says what it is told to.
+    #[cfg_attr(on_a_mac_too, doc = "Its shells set more, and what hangs is ended")]
     #[test]
     fn mise_is_asked_in_an_empty_folder_and_only_a_word_it_knows_gets_through() {
         let home = home();
