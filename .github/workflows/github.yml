@@ -96,6 +96,9 @@ jobs:
       - name: Plan
         id: plan
         if: env.KIND == 'check'
+        env:
+          # Only for how many jobs ask at once, see scripts/places.mjs.
+          PLACES: ${{ vars.PLACES }}
         run: exec mise exec -- node scripts/github/parts.mjs plan
       - name: Keep the plan
         if: env.KIND == 'check'

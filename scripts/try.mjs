@@ -25,7 +25,7 @@ import { parseArgs } from "node:util";
 import { askerOf, patientOf } from "./github/asks.mjs";
 import { logOf, plain } from "./github/logs.mjs";
 import { outside } from "./lane.mjs";
-import { OF_A_CHECK, PLACES, TRIES } from "./places.mjs";
+import { OF_A_CHECK, placesOf, triesOf, VARIABLE } from "./places.mjs";
 import { TRUNK } from "./trunk.mjs";
 import { count, failedTests, last, whyFailed } from "./what-ran.mjs";
 
@@ -100,10 +100,11 @@ const namesIn = text => [...text.matchAll(/^ *(?:not )?ok \d+ - (.+?)(?: # (?:SK
 const TRIED = "TRIED ";
 /** On GitHub's computer: plays it and says in its last line how that ended. */
 async function play() {
-  if (!isPlace(process.env.PLACE)) refuse(`There ${TRIES === 1 ? "is 1 place" : `are ${TRIES} places`} for tries, so none plays in "${process.env.PLACE}". A copy of this script that is older than places.mjs counts more: merge ${TRUNK} into the branch.`);
+  const most = triesOf(placesOf(process.env.PLACES));
+  if (!eachOf(most).includes(process.env.PLACE)) refuse(`There ${most === 1 ? "is 1 place" : `are ${most} places`} for tries, so none plays in "${process.env.PLACE}". A copy of this script that is older than places.mjs counts more: merge ${TRUNK} into the branch.`);
   const what = readWhat(JSON.parse(process.env.WHAT)), env = { ...outside(process.env), ORCHARD_HOST_IS_BUILT: "1" };
   // No test may have the job's token, nor words such as CI, which change what tools do.
-  delete env.WHAT; delete env.COMMIT; delete env.PLACE;
+  delete env.WHAT; delete env.COMMIT; delete env.PLACE; delete env.PLACES;
   const packages = what.kind === "rust" ? JSON.parse(execFileSync("cargo", ["metadata", "--format-version=1", "--locked", "--no-deps"], { encoding: "utf8", env, maxBuffer: 1 << 28 })).packages : [];
   const stages = Object.entries(commandsOf(what, packages)), took = {};
   // What a test says could look like an order to the runner. Until it hears this word, it takes none.
@@ -171,23 +172,23 @@ export function wants(all) {
   const isKnown = parts.some(one => /^(rust|host)/.test(one.name)) || !build && parts.length > 0;
   return isKnown ? jobs.filter(one => one.status !== "completed").length : OF_A_CHECK;
 }
-const EACH = Array.from({ length: TRIES }, (_, at) => String(at + 1)), isPlace = one => EACH.includes(one);
+const eachOf = most => Array.from({ length: most }, (_, at) => String(at + 1));
 const placeOf = run => /in place (\d+)$/.exec(run.display_title)?.[1];
 const isPlaying = job => job.status === "in_progress";
 /** Whether a job of a check waits for a computer, longer than each one does at first. */
 const isShort = (checks, now) => checks.flat().some(job => job.status === "queued" && now - Date.parse(job.created_at) > 20_000);
-/** Which place a new try may take, or why there is none. `checks` has the jobs of each check that runs, and `ofMain` how many computers a whole run of `main` has. */
-export function freePlace(runs, checks, ofMain = 0, now = Date.now()) {
+/** Which place a new try may take, or why there is none. `checks` has the jobs of each check that runs, `ofMain` how many computers a whole run of `main` has, and `places` how many there are for everybody. */
+export function freePlace(runs, checks, ofMain = 0, now = Date.now(), places = placesOf()) {
   if (isShort(checks, now)) return { by: "checks", isFull: true, why: "a job of a check waits for a computer" };
-  const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), place = EACH.find(one => !taken.includes(one));
-  if (tries.length >= TRIES || !place) return { by: "tries", why: TRIES === 1 ? "the only place for a try is taken" : `all ${TRIES} places for tries are taken` };
+  const tries = runs.filter(isOf("try")), taken = tries.map(placeOf), most = triesOf(places), place = eachOf(most).find(one => !taken.includes(one));
+  if (tries.length >= most || !place) return { by: "tries", why: most === 1 ? "the only place for a try is taken" : `all ${most} places for tries are taken` };
   const need = checks.reduce((sum, jobs) => sum + wants(jobs), ofMain);
-  return need + tries.length < PLACES ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + tries.length >= PLACES, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""} may want ${need} of GitHub's ${PLACES} computers` };
+  return need + tries.length < places ? { place } : { by: "checks", isFull: checks.flat().filter(isPlaying).length + ofMain + tries.length >= places, why: `${checks.length} check${checks.length === 1 ? "" : "s"}${ofMain > 0 ? ` and a whole run of ${TRUNK}` : ""} may want ${need} of GitHub's ${places} computers` };
 }
 /** The youngest try, if it has to make room because a job of a check waits. After one that just went, that job needs a moment to take its place. */
-export function makesRoom(runs, checks, ofMain = 0, now = Date.now()) {
+export function makesRoom(runs, checks, ofMain = 0, now = Date.now(), places = placesOf()) {
   // Where there is room for all tries as well, a job waits for something else.
-  if (checks.length * OF_A_CHECK + ofMain + TRIES <= PLACES || !isShort(checks, now)) return undefined;
+  if (checks.length * OF_A_CHECK + ofMain + triesOf(places) <= places || !isShort(checks, now)) return undefined;
   if (runs.some(run => run.path === ".github/workflows/try.yml" && run.conclusion === "cancelled" && now - Date.parse(run.updated_at) < 60_000)) return undefined;
   return runs.filter(isOf("try")).toSorted((a, b) => b.id - a.id)[0]?.id;
 }
@@ -209,6 +210,19 @@ function hereAt() {
 const hub = () => asker ??= patientOf(askerOf(words => ask("gh", words), join(cache, "asked"), hereAt()), { every: EVERY, meanwhile: () => leaves?.stays() });
 const get = path => hub().answered(its => its.get(path));
 const A = "repos/{owner}/{repo}/actions", RUNS = `${A}/runs?per_page=100&exclude_pull_requests=true`;
+const FOR_NOW = 10 * 60_000;
+let heard;
+/** How many places there are. That changes slowly, so nobody asks for it more than once in ten minutes. Whoever may not read it counts as if nobody had set it. */
+function placesNow(its) {
+  if (heard && Math.abs(Date.now() - heard.at) < FOR_NOW) return heard.places;
+  let said;
+  try {
+    said = its.get(`${A}/variables/${VARIABLE}`, { maxAge: FOR_NOW })?.value;
+  } catch (error) {
+    if (!/HTTP 40[34]/.test(error.stderr ?? "") || /rate limit/i.test(error.stderr)) throw error;
+  }
+  return (heard = { at: Date.now(), places: placesOf(said) }).places;
+}
 /**
  * Who runs now, asked in one question of `answered`, and with `isWhole` the jobs of the checks too, which costs one more question for each.
  * `isTight` says whether somebody may have stopped a try to make room. A branch that is older than the rule about
@@ -221,8 +235,8 @@ function look(its, isRunning, isWhole = true) {
   const isMain = run => run.event === "push", isHeld = run => run.status === "pending";
   const { workflow_runs: runs } = get(RUNS), open = runs.filter(isOf("github")), ofChecks = open.filter(run => !(isMain(run) && isHeld(run)));
   // Where checks leave room for all tries anyway, nobody needs a look at their jobs.
-  const all = !isWhole || isRunning && ofChecks.length * OF_A_CHECK + TRIES <= PLACES ? [] : ofChecks.map(run => ({ run, jobs: isHeld(run) ? [] : get(`${A}/runs/${run.id}/jobs?per_page=100`).jobs }));
-  return { runs, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: open.length > 1 };
+  const places = placesNow(its), all = !isWhole || isRunning && ofChecks.length * OF_A_CHECK + triesOf(places) <= places ? [] : ofChecks.map(run => ({ run, jobs: isHeld(run) ? [] : get(`${A}/runs/${run.id}/jobs?per_page=100`).jobs }));
+  return { runs, places, checks: all.filter(({ run }) => !isMain(run)).map(one => one.jobs), ofMain: all.filter(({ run }) => isMain(run)).flatMap(one => one.jobs).filter(isPlaying).length, isTight: open.length * OF_A_CHECK + triesOf(places) > places };
 }
 
 const DOOR = join(cache, "door"), WAITS = join(cache, "waits.jsonl");
@@ -254,7 +268,7 @@ export function sayWaits(notes) {
   }
   if (tries.length === 0) return "Nobody tried anything on this computer yet.";
   const off = tries.filter(one => one.isPutOff), took = off.map(one => one.seconds).filter(one => one !== undefined).toSorted((a, b) => a - b), room = tries.filter(one => one.made > 0).length;
-  return `Of ${tries.length} tries since ${new Date(notes[0].at).toISOString().slice(0, 16).replace("T", " ")} UTC, ${off.length} were put off because running checks may have wanted all ${PLACES} computers of GitHub, ${off.filter(one => one.isFull).length} of them while there was really none left`
+  return `Of ${tries.length} tries since ${new Date(notes[0].at).toISOString().slice(0, 16).replace("T", " ")} UTC, ${off.length} were put off because running checks may have wanted all computers of GitHub, ${off.filter(one => one.isFull).length} of them while there was really none left`
     + `${took.length > 0 ? `. Those that began waited ${sayTime(took[Math.floor((took.length - 1) / 2)])} in the middle and ${sayTime(took.at(-1))} at most, all their waits together` : ""}. ${off.length - took.length} of them never began or still wait. ${room} had to make room for a check after they began.`;
 }
 
@@ -315,7 +329,7 @@ async function start(commit, what) {
       await hub().questions();
       // If GitHub refuses the order, others can have the place by the next time, so it looks again as well.
       const { place, why, by, isFull, id } = await hub().answered(async (its) => {
-        const { runs, checks, ofMain } = look(its, false), free = freePlace(perhaps ? runs.filter(run => placeOf(run) !== perhaps) : runs, checks, ofMain), inTheWay = makesRoom(runs, checks, ofMain);
+        const { runs, checks, ofMain, places } = look(its, false), now = Date.now(), free = freePlace(perhaps ? runs.filter(run => placeOf(run) !== perhaps) : runs, checks, ofMain, now, places), inTheWay = makesRoom(runs, checks, ofMain, now, places);
         if (inTheWay) await stop(inTheWay);
         if (!free.place) return free;
         const place = perhaps ?? free.place;
@@ -354,7 +368,7 @@ async function wait(id) {
   let wasTight = false;
   for (let at = 0; ; at++) {
     await hub().untilNext();
-    const { runs, checks, ofMain, isTight, mine } = await hub().answered((its) => {
+    const { runs, checks, ofMain, places, isTight, mine } = await hub().answered((its) => {
       const seen = look(its, true, at % 2 === 0);
       return { ...seen, mine: seen.runs.find(run => run.id === id) ?? its.get(`${A}/runs/${id}`) };
     });
@@ -367,8 +381,8 @@ async function wait(id) {
       if (hasBegun) note("made room");
       return started = undefined;
     }
-    if (!makesRoom(runs, checks, ofMain)) continue;
-    const now = await hub().answered(its => look(its, false)), youngest = makesRoom(now.runs, now.checks, now.ofMain);
+    if (!makesRoom(runs, checks, ofMain, Date.now(), places)) continue;
+    const now = await hub().answered(its => look(its, false)), youngest = makesRoom(now.runs, now.checks, now.ofMain, Date.now(), now.places);
     if (youngest) await stop(youngest);
   }
 }

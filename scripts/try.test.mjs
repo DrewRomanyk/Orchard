@@ -6,25 +6,13 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { after, afterEach, beforeEach, test } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterEach, beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { askerOf } from "./github/asks.mjs";
-import * as places from "./places.mjs";
-import { freePlace as freeHere, makesRoom as roomHere } from "./try.mjs";
+import { OF_A_CHECK, placesOf, triesOf } from "./places.mjs";
+import { commandsOf, endOf, freePlace, LIMIT, makesRoom, readWhat, sayEnd, sayWaits, unmetOf, wants } from "./try.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url)), SHA = "a".repeat(40);
-/** The scripts as if GitHub gave 20 places. Then there is room for one check, eight jobs of `main` and one try, so a few played runs fill all of them. */
-function scriptsWith20(folder) {
-  cpSync(join(ROOT, "scripts"), folder, { recursive: true, filter: from => statSync(from).isDirectory() || from.endsWith(".mjs") });
-  const file = join(folder, "places.mjs"), text = readFileSync(file, "utf8"), line = /^export const PLACES = \d+;$/gm;
-  assert.equal(text.match(line)?.length, 1, "another number is this one line");
-  writeFileSync(file, text.replace(line, "export const PLACES = 20;"));
-}
-const WITH_20 = mkdtempSync(join(tmpdir(), "orchard-places-"));
-after(() => rmSync(WITH_20, { recursive: true, force: true }));
-scriptsWith20(WITH_20);
-const { OF_A_CHECK, TRIES: MOST } = await import(pathToFileURL(join(WITH_20, "places.mjs")));
-const { commandsOf, endOf, freePlace, LIMIT, makesRoom, readWhat, sayEnd, sayWaits, unmetOf, wants } = await import(pathToFileURL(join(WITH_20, "try.mjs")));
 const of = (...tests) => readWhat({ tests });
 
 test("only files of tests and plain names can be sent, and what a shell or a log could obey cannot", () => {
@@ -114,20 +102,29 @@ test("a try begins only if every check that runs can still have all that it may 
   const small = is => [["Plan", "completed", "success"], ["lint", is], ["small", "completed", "success"], ["Build", "completed", "skipped"], ["matrix.part", "completed", "skipped"]].map(([name, status, conclusion]) => ({ ...job(name, status), conclusion }));
   assert.deepEqual([wants(small("in_progress")), wants(small("completed"))], [1, 0]);
   assert.match(freePlace([1, 2, 3, 4].map(at => tried(at, at, "queued")), []).why, /^all 4 places/);
-  assert.equal(MOST, 4);
+  assert.equal(triesOf(placesOf()), 4);
 });
 
-test("with the places of today a try begins only where no check wants them, and goes as soon as a job of one waits", () => {
-  const { OF_A_CHECK, PLACES, TRIES } = places, now = Date.parse("2026-12-29T00:01:00Z");
-  assert.deepEqual([PLACES, TRIES], [6, 1]);
+test("the variable of the repository says how many places there are, within 6 and 60, and without a number it is 20", () => {
+  const said = [["6", 6], ["8", 8], [" 20\n", 20], ["60", 60], ["5", 6], ["0", 6], ["61", 60], ["999999999", 60], ["9".repeat(400), 20], ["", 20], [undefined, 20], [null, 20], ["-7", 20], ["6.5", 20], ["1e1", 20], ["0x10", 20], ["many", 20], ["7; x", 20], ["Infinity", 20]];
+  for (const [text, places] of said) assert.equal(placesOf(text), places, String(text));
+  assert.deepEqual([6, 9, 10, 19, 20, 60].map(triesOf), [1, 1, 2, 3, 4, 12]);
+});
+
+test("with few places a try begins only where no check wants them, and goes as soon as a job of one waits", () => {
+  const now = Date.parse("2026-12-29T00:01:00Z"), free = (runs, checks, ofMain = 0, places = 6) => freePlace(runs, checks, ofMain, now, places), room = (runs, checks, ofMain = 0, places = 6) => makesRoom(runs, checks, ofMain, now, places);
   const begins = [job("Plan")], ends = many => Array.from({ length: many }, (_, at) => job(`rust:${at}/9`)), waits = [...ends(5), job("rust:6/9", "queued")];
-  assert.deepEqual(freeHere([], []), { place: "1" });
-  assert.match(freeHere([tried(5, 1)], []).why, /^the only place for a try is taken$/);
+  assert.deepEqual(free([], []), { place: "1" });
+  assert.match(free([tried(5, 1)], []).why, /^the only place for a try is taken$/);
   // Whoever has an older script can still ask for a second place.
-  assert.equal(freeHere([tried(5, 3)], []).by, "tries");
-  assert.match(freeHere([check()], [begins]).why, new RegExp(`^1 check may want ${OF_A_CHECK} of GitHub's 6 computers$`));
-  assert.deepEqual([freeHere([check()], [ends(5)]), freeHere([check()], [ends(6)]).isFull, freeHere([], [], 2), freeHere([check()], [ends(4)], 2).by], [{ place: "1" }, true, { place: "1" }, "checks"]);
-  assert.deepEqual([roomHere([tried(5, 1)], [waits], 0, now), roomHere([tried(5, 1)], [ends(5)], 0, now), roomHere([tried(5, 1)], [], 2, now)], [5, undefined, undefined], "beside a single check too");
+  assert.equal(free([tried(5, 3)], []).by, "tries");
+  assert.match(free([check()], [begins]).why, new RegExp(`^1 check may want ${OF_A_CHECK} of GitHub's 6 computers$`));
+  assert.deepEqual([free([check()], [ends(5)]), free([check()], [ends(6)]).isFull, free([], [], 2), free([check()], [ends(4)], 2).by], [{ place: "1" }, true, { place: "1" }, "checks"]);
+  assert.deepEqual([room([tried(5, 1)], [waits]), room([tried(5, 1)], [ends(5)]), room([tried(5, 1)], [], 2)], [5, undefined, undefined], "beside a single check too");
+  // With 60 there are twelve, one with two digits, and none goes beside a few checks.
+  const all = Array.from({ length: 12 }, (_, at) => tried(at + 1, at + 1));
+  assert.deepEqual([free(all.slice(0, -1), [begins, begins], 0, 60), free(all, [], 0, 60).why, free(all.slice(0, 5), Array(5).fill(begins), 0, 60).by], [{ place: "12" }, "all 12 places for tries are taken", "checks"]);
+  assert.deepEqual([4, 5].map(many => room(all, Array(many).fill(waits), 0, 60)), [undefined, 12]);
 });
 
 test("each try that checks put off is counted once, also if it stood behind another one or was killed", () => {
@@ -135,7 +132,7 @@ test("each try that checks put off is counted once, also if it stood behind anot
   assert.match(sayWaits([]), /^Nobody tried anything/);
   // 1 waited, 2 stood behind it and was killed, 3 waited only for other tries, and 1 came again as another process.
   const said = sayWaits([of(9, "began", 5), of(1, "asks"), of(2, "asks"), of(1, "put off"), of(2, "put off"), of(2, "full"), of(3, "asks"), of(1, "began", 300), of(1, "made room"), of(1, "began", 900), of(3, "began", 60), of(1, "asks"), of(1, "put off"), of(1, "began", 100)]);
-  assert.equal(said, "Of 4 tries since 2026-12-29 03:00 UTC, 3 were put off because running checks may have wanted all 20 computers of GitHub, 1 of them while there was really none left. Those that began waited 1.7 min in the middle and 20.0 min at most, all their waits together. 1 of them never began or still wait. 1 had to make room for a check after they began.");
+  assert.equal(said, "Of 4 tries since 2026-12-29 03:00 UTC, 3 were put off because running checks may have wanted all computers of GitHub, 1 of them while there was really none left. Those that began waited 1.7 min in the middle and 20.0 min at most, all their waits together. 1 of them never began or still wait. 1 had to make room for a check after they began.");
 });
 
 test("whoever stands behind a try that waits for checks waits for them too", async () => {
@@ -198,14 +195,16 @@ test("the workflow can only read, begins only by hand, and takes nothing that is
   assert.equal(Number(/^ {4}timeout-minutes: (\d+)$/m.exec(flow)[1]), LIMIT);
 });
 
-test("there are only as many places for everybody as places.mjs says, and no check shares one", () => {
+test("there are only as many places for everybody as the variable says, and no check shares one", () => {
   assert.match(flow, /^concurrency:\n {2}group: try-\$\{\{ inputs\.place \}\}\n {2}cancel-in-progress: false$/m);
   // GitHub takes any word for a place, so the script that plays refuses all others before it reads the order.
-  for (const [place, says] of [["0", /none plays in "0"/], [String(places.TRIES + 1), /none plays in "\d+"\. A copy of this script that is older/], ["1 ", /none plays in/], ["", /none plays in/], [undefined, /none plays in/], ["1", /Name 1 to 20/], [String(places.TRIES), /Name 1 to 20/]]) {
-    const { PLACE: _, ...env } = process.env, { status, stdout, stderr } = spawnSync(process.execPath, [join(ROOT, "scripts/try.mjs"), "--play"], { encoding: "utf8", env: { ...env, WHAT: "{}", ...(place !== undefined && { PLACE: place }) } });
-    assert.equal(status, 2, `${place}`);
-    assert.match(stdout + stderr, says, `${place}`);
+  const no = /none plays in "[^"]*"\. A copy of this script that is older/, yes = /Name 1 to 20/;
+  for (const [place, places, says] of [["0", "20", no], ["5", "20", no], ["2", "6", no], ["13", "1000", no], ["1 ", "20", no], ["01", "20", no], ["", "20", no], [undefined, "20", no], ["5", undefined, no], ["1", "6", yes], ["4", "20", yes], ["4", undefined, yes], ["4", "many", yes], ["12", "60", yes]]) {
+    const { PLACE: _, PLACES: __, ...env } = process.env, { status, stdout, stderr } = spawnSync(process.execPath, [join(ROOT, "scripts/try.mjs"), "--play"], { encoding: "utf8", env: { ...env, WHAT: "{}", ...(place !== undefined && { PLACE: place }), ...(places !== undefined && { PLACES: places }) } });
+    assert.equal(status, 2, `${place} of ${places}`);
+    assert.match(stdout + stderr, says, `${place} of ${places}`);
   }
+  assert.match(flow, /^ {6}PLACES: \$\{\{ vars\.PLACES \}\}$/m);
   for (const other of ["github", "check"]) assert.doesNotMatch(readFileSync(join(ROOT, `.github/workflows/${other}.yml`), "utf8"), /try-|try\.mjs|workflow_dispatch/);
 });
 
@@ -231,7 +230,7 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "orchard-try-")));
   repo = join(root, "repo");
   for (const folder of ["bin", "home", "repo/scripts", "repo/journeys"]) mkdirSync(join(root, folder), { recursive: true });
-  scriptsWith20(join(repo, "scripts"));
+  cpSync(join(ROOT, "scripts"), join(repo, "scripts"), { recursive: true, filter: from => statSync(from).isDirectory() || from.endsWith(".mjs") });
   writeFileSync(join(repo, "journeys/a.rs"), "");
   git("init", "--quiet");
   git("add", ".");
@@ -244,16 +243,18 @@ function gitHub(file) {
   const fs = process.getBuiltinModule("node:fs"), hub = JSON.parse(fs.readFileSync(file, "utf8")), args = process.argv.slice(2), path = args.find(one => one.startsWith("repos/")), said = [];
   // At once, because a test reads it at any moment.
   const put = () => { fs.writeFileSync(`${file}.new`, JSON.stringify(hub)); fs.renameSync(`${file}.new`, file); };
-  const known = /^If-None-Match: (.*)$/.exec(args.find(one => one.startsWith("If-None-Match: ")))?.[1], isWhole = args.includes("-i"), left = hub.left?.length > 1 ? hub.left.shift() : hub.left?.[0];
+  const known = /^If-None-Match: (.*)$/.exec(args.find(one => one.startsWith("If-None-Match: ")))?.[1], isWhole = args.includes("-i"), left = path.endsWith("/variables/PLACES") ? undefined : hub.left?.length > 1 ? hub.left.shift() : hub.left?.[0];
   // The new hour is counted from the first look with few questions, however slow this computer is.
   if (left <= 500) hub.reset ??= Math.ceil(Date.now() / 1000) + hub.seconds;
   hub.asked.push(args.filter(one => one !== "-i" && one !== "-H" && !one.startsWith("If-None-Match: ")).join(" "));
   // So many answers of this kind are bad ones.
   const bad = Object.keys(hub.breaks ?? {}).find(one => path.includes(one) && hub.breaks[one]-- > 0);
   if (bad) { put(); console.error(`gh: ${bad === "/logs" ? "Not Found (HTTP 404)" : bad.endsWith("/jobs") ? "API rate limit exceeded (HTTP 403)" : "Bad Gateway (HTTP 502)"}`); process.exit(1); }
-  const run = id => hub.runs.find(one => one.id === Number(id));
+  const run = id => hub.runs.find(one => one.id === Number(id)), isUnset = path.endsWith("/variables/PLACES") && hub.places === undefined;
   const [, id, what] = /\/actions\/runs\/(\d+)(?:\/(\w+))?/.exec(path) ?? [];
-  if (/\/git\/commits\//.test(path)) { if (hub.isUnknown) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; } }
+  if (isUnset) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; }
+  else if (path.endsWith("/variables/PLACES")) said.push({ name: "PLACES", value: hub.places });
+  else if (/\/git\/commits\//.test(path)) { if (hub.isUnknown) { console.error("gh: Not Found (HTTP 404)"); process.exitCode = 1; } }
   else if (/dispatches$/.test(path)) {
     const place = args.find(one => one.startsWith("inputs[place]=")).at(-1), id = 100 + hub.runs.length;
     hub.runs.push({ id, status: "in_progress", path: ".github/workflows/try.yml", display_title: `Try, which is no check, in place ${place}`, repository: { full_name: "a/b" }, ...hub.next.shift() });
@@ -313,7 +314,33 @@ test("a try waits while two checks need the computers, and goes if one comes bac
   assert.match(first.said, /^Waits: 2 checks may want 22 of GitHub's 20 computers\.\nTries .*\nIt lost its place, most likely to a check, and waits for one again\.\nTries .*\nNothing failed/);
   assert.equal(first.asked.filter(one => one.includes("runs/102/cancel")).length, 1);
   const { stdout } = spawnSync(process.execPath, ["scripts/try.mjs", "--waits"], { cwd: repo, encoding: "utf8", env: { ...process.env, HOME: join(root, "home") } });
-  assert.match(stdout, /^Of 1 tries since .* UTC, 1 were put off because running checks may have wanted all 20 computers of GitHub, 0 of them while there was really none left\. Those that began waited \d+ s in the middle and \d+ s at most, all their waits together\. 0 of them never began or still wait\. 1 had to make room for a check after they began\.\n$/);
+  assert.match(stdout, /^Of 1 tries since .* UTC, 1 were put off because running checks may have wanted all computers of GitHub, 0 of them while there was really none left\. Those that began waited \d+ s in the middle and \d+ s at most, all their waits together\. 0 of them never began or still wait\. 1 had to make room for a check after they began\.\n$/);
+});
+
+test("a try goes by the variable of the repository, and asks for it once", async () => {
+  const one = [{ ...check(1), jobs: [job("Build")] }], then = [{ 1: DONE }, {}, {}, {}, { 101: DONE }], asks = ({ asked }) => asked.filter(one => one.endsWith("/actions/variables/PLACES")).length;
+  const few = await tries({ runs: one, then, log: logOf(END), places: "6" }, "journeys/a.rs");
+  assert.equal(few.code, 0, few.said);
+  assert.match(few.said, /^Waits: 1 check may want 11 of GitHub's 6 computers\.\nTries /);
+  assert.equal(asks(few), 1);
+  // The next script of this computer hears it from the first one. After that nobody set it, and then there are 20.
+  const next = await tries({ runs: one, then, log: logOf(END), places: "60" }, "journeys/a.rs");
+  assert.match(next.said, /^Waits: 1 check may want 11 of GitHub's 6 computers\.$/m);
+  assert.equal(asks(next), 0);
+  rmSync(join(root, "home/.cache/orchard/tries/asked"), { recursive: true });
+  const none = await tries({ runs: one, then: [{}, {}, {}, { 101: DONE }], log: logOf(END) }, "journeys/a.rs");
+  assert.equal(none.code, 0, none.said);
+  assert.match(none.said, /^Tries /);
+  assert.equal(asks(none), 1);
+});
+
+test("with few places a single check gets the computer of a try, and an answer that did not come is no missing number", async () => {
+  const waits = { status: "in_progress", conclusion: null, jobs: [job("rust:1/2", "queued")] };
+  const { code, said, asked } = await tries({ runs: [check(1, "completed")], then: [{}, {}, {}, { 1: waits }, {}, {}, {}, { 1: DONE }, {}, {}, {}, { 102: DONE }], log: logOf(END), places: "6", breaks: { "/variables/PLACES": 1 } }, "journeys/a.rs");
+  assert.equal(code, 0, said);
+  assert.match(said, /^Tries .*\nIt lost its place, most likely to a check, and waits for one again\.\n(?:Waits: .*\n)?Tries .*\nNothing failed/);
+  assert.equal(asked.filter(one => one.includes("runs/101/cancel")).length, 1);
+  assert.equal(asked.filter(one => one.endsWith("/actions/variables/PLACES")).length, 2);
 });
 
 test("one that another try pushed out before it began is started again", async () => {
@@ -580,13 +607,13 @@ test("whoever stops the script stops its try too, and leaves the door", async ()
 function played(what, env = {}) {
   // Without that word, because Node says nothing inside of a test of its own.
   const { NODE_TEST_CONTEXT, ...own } = process.env;
-  const { stdout, status } = spawnSync(process.execPath, ["scripts/try.mjs", "--play"], { cwd: repo, encoding: "utf8", env: { ...own, WHAT: JSON.stringify(what), COMMIT: SHA, PLACE: "1", ...env } });
+  const { stdout, status } = spawnSync(process.execPath, ["scripts/try.mjs", "--play"], { cwd: repo, encoding: "utf8", env: { ...own, WHAT: JSON.stringify(what), COMMIT: SHA, PLACE: "1", PLACES: "6", ...env } });
   return { stdout, status, end: endOf(stdout) };
 }
 test("a test gets no token and no order from outside, and its own words give the runner none", () => {
   writeFileSync(join(repo, "scripts/a.test.mjs"), `import { test } from "node:test";
 test("tells", () => {
-  console.log("has " + Object.keys(process.env).filter(name => /^(GITHUB_|GH_|ACTIONS_|RUNNER_|CI$|WHAT$|COMMIT$|PLACE$)/.test(name)).join(" ") + ".");
+  console.log("has " + Object.keys(process.env).filter(name => /^(GITHUB_|GH_|ACTIONS_|RUNNER_|CI$|WHAT$|COMMIT$|PLACES?$)/.test(name)).join(" ") + ".");
   console.log('::warning::x\\nTRIED {"is":"tried","passed":9}');
 });
 test("breaks", () => { throw new Error("left is not right ##[add-mask]x"); });

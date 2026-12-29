@@ -3,13 +3,13 @@
 // Whether a check that was divided over several computers says what really ran.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as path, matchesGlob } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share } from "../divide.mjs";
-import { OF_A_CHECK, OF_A_MATRIX, PLACES } from "../places.mjs";
+import { OF_A_CHECK, ofAMatrix } from "../places.mjs";
 import { TRUNK } from "../trunk.mjs";
 import { AT_GITHUB, coveredBy, hasRepeated, WHOLES } from "../what-ran.mjs";
 import { forCheck, gaps, PAGE, partsOf, result } from "./parts.mjs";
@@ -333,7 +333,7 @@ test("the only actions are GitHub's own, each by its full commit, and nothing is
 });
 
 /** Runs one command of parts.mjs as a job does, with a played `gh`, and says what that was asked. */
-function asJob(command, { event, told = [], its = plan, here = new URL(".", import.meta.url), programs = {} }) {
+function asJob(command, { event, told = [], its = plan, here = new URL(".", import.meta.url), programs = {}, env = {} }) {
   const folder = mkdtempSync(path(tmpdir(), "parts-")), at = name => path(folder, name), read = name => existsSync(at(name)) ? readFileSync(at(name), "utf8") : "";
   try {
     mkdirSync(at("told"));
@@ -342,9 +342,9 @@ function asJob(command, { event, told = [], its = plan, here = new URL(".", impo
     writeFileSync(at("event.json"), JSON.stringify(event));
     if (command === "join" && its) writeFileSync(at("told/plan.json"), JSON.stringify({ ...its, began: Date.now() }));
     told.forEach((one, number) => writeFileSync(at(`told/${number}.json`), JSON.stringify(one)));
-    const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("parts.mjs", here)), command], { encoding: "utf8", env: { PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA,
+    const { status, stdout, stderr } = spawnSync(process.execPath, [fileURLToPath(new URL("parts.mjs", here)), command], { encoding: "utf8", env: { ...env, PATH: `${folder}:/usr/bin:/bin`, HOME: folder, SHA,
       RUNNER_TEMP: folder, GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_PATH: at("event.json"), GITHUB_OUTPUT: at("output"), GITHUB_STEP_SUMMARY: at("summary"), GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "1" } });
-    return { status, said: stdout + stderr, asked: read("asked").split("\n"), output: read("output"), summary: read("summary") };
+    return { status, said: stdout + stderr, asked: read("asked").split("\n"), output: read("output"), summary: read("summary"), kept: read("told/plan.json") };
   } finally {
     rmSync(folder, { recursive: true });
   }
@@ -420,29 +420,46 @@ test("all of trunk waits only while a check of a pull request finds no computer,
   assert.match(jobs.plan, /^ {6}most: \$\{\{ steps\.plan\.outputs\.most \}\}$/m);
   const at = most => ["behind", "alone"].map(job => new Function("needs", "fromJSON", `return ${/^ {6}max-parallel: \$\{\{ (.+) \}\}$/m.exec(jobs[job])[1]}`)({ plan: { outputs: { most } } }, JSON.parse));
   // GitHub takes the workflow from a pull request joined with trunk, and the scripts from its branch. An older branch says nothing.
-  assert.deepEqual([at("1"), at(String(PLACES)), at(undefined), at("")], [[1, 1], [PLACES, PLACES], [256, 256], [256, 256]]);
+  assert.deepEqual([at("1"), at("60"), at(undefined), at("")], [[1, 1], [60, 60], [256, 256], [256, 256]]);
 });
 
-test("all of trunk takes few of GitHub's places at once and a check may take all, by the one line that counts them", () => {
+test("the variable of the repository decides how many jobs ask at once, and nothing of what has to run or passes", () => {
   const copy = realpathSync(mkdtempSync(path(tmpdir(), "places-"))), here = pathToFileURL(`${copy}/scripts/github/`);
   try {
     cpSync(new URL("..", import.meta.url), path(copy, "scripts"), { recursive: true });
-    writeFileSync(path(copy, "scripts/check.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync(process.argv.at(-1), ${JSON.stringify(JSON.stringify(plan))});`);
-    const file = path(copy, "scripts/places.mjs"), text = readFileSync(file, "utf8"), most = (event) => {
-      const { status, said, output } = asJob("plan", { event, here, programs: { git: `echo ${OLD}` } });
+    writeFileSync(path(copy, "scripts/check.mjs"), `import { writeFileSync } from "node:fs"; if ("PLACES" in process.env) throw new Error("a test may see it"); writeFileSync(process.argv.at(-1), ${JSON.stringify(JSON.stringify(plan))});`);
+    const planned = (event, PLACES) => {
+      const { status, said, output, kept } = asJob("plan", { event, here, programs: { git: `echo ${OLD}` }, env: PLACES === undefined ? {} : { PLACES } }), { began, ...its } = JSON.parse(kept);
       assert.equal(status, 0, said);
-      return Number(/^most=(\d+)$/m.exec(output)[1]);
+      return { most: Number(/^most=(\d+)$/m.exec(output)[1]), others: output.replace(/^most=.*\n/m, ""), its };
     };
-    assert.deepEqual([most(PUSH), most(pullOf(OWN))], [OF_A_MATRIX, PLACES]);
-    // Each of its two matrices has one at least, or it would never end. With enough places a whole check finds room beside both.
-    for (const [places, of] of [[6, 1], [12, 1], [20, 4], [60, 24]]) {
-      writeFileSync(file, text.replace(/^export const PLACES = \d+;$/m, `export const PLACES = ${places};`));
-      assert.deepEqual([most(PUSH), most(pullOf(OWN))], [of, places]);
+    // Each of the two matrices of trunk has one at least, or it would never end. With enough places a whole check finds room beside both.
+    const { others, its } = planned(PUSH);
+    for (const [said, places, of] of [["6", 6, 1], ["9", 9, 1], ["20", 20, 4], ["60", 60, 24], ["600", 60, 24], ["1", 6, 1], ["", 20, 4], ["all", 20, 4], [undefined, 20, 4]]) {
+      const ofTrunk = planned(PUSH, said), ofPull = planned(pullOf(OWN), said);
+      assert.deepEqual([ofTrunk.most, ofPull.most, ofAMatrix(places)], [of, places, of], String(said));
       assert(places < 20 || 2 * of + OF_A_CHECK <= places);
+      for (const one of [ofTrunk, ofPull]) assert.deepEqual([one.others, one.its], [others, its], "the same parts of the same steps");
     }
+    // The last job says the same whatever stands there, of a pass, a failure and a part that is missing.
+    const failed = good(), part = failed.find(one => one.steps.some(step => step.name === RUST));
+    part.steps.find(step => step.name === RUST).is = "FAIL";
+    const says = new Set();
+    for (const told of [good(), failed, good().slice(1)]) {
+      const [first, ...more] = [undefined, "6", "60", "0", "all"].map(PLACES => asJob("join", { event: pullOf(OWN), told, env: PLACES === undefined ? {} : { PLACES } })).map(({ status, asked }) => [status, ...asked].join("\n"));
+      for (const one of more) assert.equal(one, first);
+      says.add(/state=\w+/.exec(first)[0]);
+    }
+    assert.deepEqual([...says], ["state=success", "state=failure", "state=error"]);
   } finally {
     rmSync(copy, { recursive: true });
   }
+  // One step of the plan has it, and of the scripts only the two that ask GitHub for computers.
+  assert.equal(flow.match(/\bPLACES\b/g).length, 2);
+  assert.match(stepsOf("plan").find(step => step.includes("parts.mjs plan")), /\n {10}PLACES: \$\{\{ vars\.PLACES \}\}\n/);
+  const scripts = readdirSync(new URL("../", import.meta.url), { recursive: true }).filter(name => name.endsWith(".mjs") && !name.endsWith(".test.mjs")), read = name => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
+  assert.deepEqual(scripts.filter(name => /["/]places\.mjs"/.test(read(name))).sort(), ["github/parts.mjs", "try.mjs"]);
+  assert.equal(read("github/parts.mjs").match(/\b(placesOf|ofAMatrix)\(/g).length, 2);
 });
 
 test("a fork gets no status and no green mark, and is told why", () => {

@@ -20,7 +20,7 @@ import { CHANCE } from "../chance-issues.mjs";
 import { verdict } from "../chance.mjs";
 import { isDivided, kindOf, readPart, sayPart } from "../divide.mjs";
 import { outside } from "../lane.mjs";
-import { OF_A_MATRIX, PLACES } from "../places.mjs";
+import { ofAMatrix, placesOf } from "../places.mjs";
 import { AREAS, guardsOfAreas } from "../strict.mjs";
 import { ORIGINS } from "../trunk.mjs";
 import { AT_GITHUB, hidden, ONLY_BY_CHANCE, saysNoTest, TEST, testsIn } from "../what-ran.mjs";
@@ -156,7 +156,7 @@ const event = () => JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8
 /** What checks.mjs chooses on the own computers too. */
 const chosen = () => choose(event());
 /** What check.mjs gets. No test may have the job's token, nor words such as CI, which change what tools do. check.mjs needs to know that GitHub throws the computer away, and hands that on to nobody. */
-export const forCheck = env => ({ ...outside(env), ...(env.RUNNER_ENVIRONMENT === "github-hosted" && { ORCHARD_AT_GITHUB: "1" }) });
+export const forCheck = ({ PLACES, ...env }) => ({ ...outside(env), ...(env.RUNNER_ENVIRONMENT === "github-hosted" && { ORCHARD_AT_GITHUB: "1" }) });
 const env = { ...forCheck(process.env), ORCHARD_IN_LANE: "1", PLAYWRIGHT_BROWSERS_PATH: path(homedir(), process.platform === "darwin" ? "Library/Caches/ms-playwright" : ".cache/ms-playwright") };
 
 /** What a test says could look like an order to the runner. Until it hears this word, it takes none. */
@@ -178,7 +178,9 @@ async function plan() {
   writeFileSync(PLAN, JSON.stringify(said));
   // The trunk as it is now, for all parts, because it can move until they begin.
   const trunk = execFileSync("git", ["rev-parse", ORIGINS], { cwd: root, encoding: "utf8" }).trim();
-  for (const [name, value] of Object.entries({ ...partsOf(said), trunk, most: event().pull_request ? PLACES : OF_A_MATRIX })) {
+  // Only for the order in which jobs begin. What passes goes by the plan above, which does not know of it.
+  const places = placesOf(process.env.PLACES);
+  for (const [name, value] of Object.entries({ ...partsOf(said), trunk, most: event().pull_request ? places : ofAMatrix(places) })) {
     console.log(`${name}: ${JSON.stringify(value)}`);
     appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${JSON.stringify(value)}\n`);
   }
