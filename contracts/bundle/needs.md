@@ -59,8 +59,8 @@ Write **must**, **nice** or **no** for each row. If you need it, say what would 
 | 7 | use a token that is valid for a short time | Works today: Orchard runs a command that you allowed, and the command prints the token | | |
 | 8 | sign in where somebody has to tap or use a security key | Partly. You sign in yourself first. The command then has to work without asking. | | |
 | | **Change things in our tools** | | | |
-| 9 | let Orchard turn on a feature for more and more users, by a schedule that I approved | Partly: a kind for your flags, and a rule of yours such as "10 percent more each day, up to 50". A schedule in the approved text is planned. | | |
-| 10 | stop that when our own numbers say that something is wrong | Partly: a rule can do it if one kind reads both the flag and these numbers | | |
+| 9 | let Orchard turn on a feature for more and more users, by a schedule that I approved | Works today: a schedule in the text that you approve, if a kind for your flags says how to give one to a part of the people. So far only tried with flags in a file. | | |
+| 10 | stop that when our own numbers say that something is wrong | Works today: the same schedule names the number and its limits, if a kind reads it. So far only tried with numbers in a file. | | |
 | 11 | change something else: close a ticket, write a comment, start a deployment | Works today: the actions of a kind. Each one asks you, until you choose who else may do it. | | |
 | | **Tell agents how we work** | | | |
 | 12 | have workflows with our own phases | Works today: a pack | | |
