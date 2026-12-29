@@ -871,6 +871,16 @@ test("one break counts once, and it is over once the test passed on the same com
   course(NAMELESS, [[a, true, [LAST]], [b, true, [LAST, ...GOOD]], [c, true, [LAST]]]);
   for (const [one, other] of [[[], GOOD], [GOOD, []], [of("skipped"), []], [[], of("not tried")]]) course(undefined, [[a, true, [LAST, ...one]], [b, true, [LAST, ...GOOD]], [c, true, [LAST, ...other]]]);
   course(undefined, [["x", a], ["y", b], ["x", c]].map(([name, at]) => [at, true, [LAST, `passed  Web  ${name}`]]));
+  // Or one without any name, if the step fails there for a known one and lacks none. If nobody knows that one, it can be the same.
+  const old = "passed  Rust: the tests  one-tap it_is_older", KNOWN = [LAST, old, ...GOOD];
+  course(NAMELESS, [[a, true, KNOWN], [b, true, [old, ...RED]], [c, true, KNOWN]]);
+  course(NAMELESS, [[a, true, KNOWN], [b, true, [old, ...RED]], [c, true, [LAST, old]]]);
+  for (const [one, other] of [[[LAST, old], [old, ...RED]], [KNOWN, [old, ...RED, "2 of 3 named  Rust: the tests"]], [KNOWN, KNOWN]]) course(undefined, [[a, true, one], [b, true, other], [c, true, one]]);
+  // One file plays in Safari's engine too, so its test can have failed there first and then in the other one.
+  const [IN_SAFARI, ELSEWHERE] = ["panel", "browser"].map(one => [`FAIL  Browser: test:${one}`, `pass  Browser: test:${one === "panel" ? "browser" : "panel"}`]), BOTH_PASS = ["pass  Browser: test:browser", "pass  Browser: test:panel"];
+  for (const [one, other] of [[IN_SAFARI, ELSEWHERE], [ELSEWHERE, IN_SAFARI]]) course(NAMELESS, [[a, true, one], [b, false, BOTH_PASS], [c, true, other]]);
+  course(undefined, [a, b, c].map(at => [at, true, IN_SAFARI]));
+  course(undefined, [[a, true, [...IN_SAFARI, x]], [b, false, [...BOTH_PASS, x]], [c, true, ["FAIL  Contracts", ...BOTH_PASS]]]);
   // Also of two that are not the first of their break: this one passed in the first, and can have failed in the second and in the last.
   course(NAMELESS, [[a, true, [LAST, ...GOOD]], [b, true, [LAST]], [c, true, [LAST, ...GOOD]], [end, true, [LAST]]]);
   // A page test that only moved is the same one.

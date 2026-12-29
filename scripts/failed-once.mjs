@@ -75,6 +75,8 @@ export const hasNameless = tests => namelessIn(tests).length > 0;
 const stepOf = line => /^(?:\w+|not \w+|\d+ of \d+ named) {2}(.+?)(?: {2}|$)/.exec(line)?.[1];
 /** Whether a test of this step can have failed in a red run whose log does not say so: it lacks names there, or nobody can read anything of it. */
 const canHide = (tests, step) => !tests || namelessIn(tests).includes(step) || !tests.some(line => stepOf(line) === step);
+/** Whether Safari's engine failed there without all names. It plays artifacts.spec.ts too, which has its lines in the step of the other engine. */
+const hidesInSafari = tests => namelessIn(tests).some(step => step.startsWith("Browser: test:panel"));
 /** Whether this step passed there. With `isNameless` only if it does not name all its tests. */
 const isGreen = (tests, step, isNameless = false) => !isRed(tests, step) && tests.some(line => stepOf(line) === step && (isNameless ? /^(pass|\d+ of \d+ named) / : /^(pass|passed|\d+ of \d+ named) /).test(line));
 /** Whether something that guards failed in a whole run. `textOf` gives the text of a file. */
@@ -103,8 +105,7 @@ export const screensOf = ({ file, name }) => file.endsWith("/notices.spec.ts") |
  * screens, so each needs a line.
  */
 export function isNamed(tests, one) {
-  // This file also plays in Safari's engine, whose lines nobody reads.
-  if (one.file?.endsWith("/artifacts.spec.ts") && namelessIn(tests).some(step => step.startsWith("Browser: test:panel"))) return false;
+  if (one.file?.endsWith("/artifacts.spec.ts") && hidesInSafari(tests)) return false;
   if (!canHide(tests, one.step)) return true;
   const all = tests.map(line => line.replace(/^(skipped|failed|not tried) {2}/, "passed  "));
   return one.file?.startsWith("web/") ? screensOf(one).every(project => hasPassed(all, { ...one, project })) : hasPassed(all, one);
@@ -314,15 +315,20 @@ export function lookAt({ gh, git, isBefore, statusesOf, strictYes, textAt }) {
     return all.map(run => ({ ...run, isOurs: run.event === "workflow_dispatch" && run.path === PATH && run.head_branch === TRUNK && states.has(run.head_sha) }));
   });
   /**
-   * Of two runs without all names nobody knows the test. It can only be of a step that can hide one in both. That passed here if the step or all did,
-   * or else if one of its tests did that neither of them names. A test of the page is the same on another line of its file.
+   * Of two runs without all names nobody knows the test. It can only be of a step that can hide one in both. That passed here if the step or all did.
+   * In a red step it did if one passed that neither of them names, or if the step names all that failed and each of these is known. A test of the
+   * page is the same on another line of its file.
    */
   const hasPassedThere = (tests, older, later, isAllGreen) => {
     if (older.name) return isAllGreen || hasPassed(tests, older) || isGreen(tests, older.step, true);
     const logs = [older, later].map(one => readTests(one.status, one.commit)), lines = logs.flatMap(log => log ?? []), nameOf = line => line.replace(/^(\w+|not tried) {2}/, "").replace(/:\d+:\d+(?= › )/, "");
     const known = new Set(lines.map(nameOf)), steps = new Set([...tests, ...lines].map(stepOf));
     if (isAllGreen && steps.size === 0) return true;
-    return [...steps].some(step => logs.every(log => canHide(log, step)) && (isAllGreen || isGreen(tests, step) || tests.some(line => line.startsWith(`passed  ${step}  `) && !known.has(nameOf(line)))));
+    const isInBoth = step => logs.some(log => canHide(log, step)) && logs.every(log => canHide(log, step) || step === "Browser: test:browser" && hidesInSafari(log));
+    return [...steps].some((step) => {
+      const of = is => tests.filter(line => line.startsWith(`${is}  ${step}  `)), isKnown = line => known.has(nameOf(line)), failed = of("failed");
+      return isInBoth(step) && (isAllGreen || isGreen(tests, step) || !of("passed").every(isKnown) || failed.length > 0 && !namelessIn(tests).includes(step) && failed.every(isKnown));
+    });
   };
   const ended = new Map();
   return {
