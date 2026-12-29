@@ -3,7 +3,7 @@ import * as paths from "../api/paths.ts";
 import type { Account, Phase, Project, Task } from "../api/types.ts";
 import { Covered, DockPlace, type Covers } from "../frame/Bar.tsx";
 import { Place, WaitPage, When } from "../ui/parts.tsx";
-import { nameOf, newerIn, textAt, textWith, type TextAt } from "../ui/design.ts";
+import { madeFrom, nameOf, newerIn, textAt, textWith, type TextAt } from "../ui/design.ts";
 import { namedBy } from "../talk/models.ts";
 import { hasRollout, phasesOf } from "../ui/phases.ts";
 import { cameBack, closePanel, go, href, openPanel, withPanel, type Params } from "../ui/route.ts";
@@ -221,7 +221,7 @@ function saysOf(task: Task, at: TextAt) {
   const done = at === "brief" ? "accepted" : "approved";
   if (!newest) return "Nobody wrote it yet";
   const built = task.design.publication;
-  if (at === "brief" && built && yes && yes.revision !== newest.number) return `You never accepted ${nameOf(task, newest.number)}. ${nameOf(task, built.revision)} was made from ${nameOf(task, yes.revision)}`;
+  if (at === "brief" && built && yes && yes.revision !== newest.number) return `You never accepted ${nameOf(task, newest.number)}. ${nameOf(task, built.revision)} was made from ${madeFrom(task, built.revision)}`;
   const [last, has] = [newest.number, yes?.revision].map((n) => n !== undefined && nameOf(task, n));
   return !yes ? `${last}, not ${done} yet` : yes.revision !== newest.number ? `${last} waits for your yes, ${has} counts` : <>{has}, {done} by you <When at={yes.at} /></>;
 }

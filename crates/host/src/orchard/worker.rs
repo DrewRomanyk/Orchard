@@ -829,7 +829,7 @@ impl WorkerDesk for Orchard {
         let phase = phase.ok_or_else(|| super::nothing_here("phase"))?;
         let mut messages = Vec::new();
         for waiting in (phase.waiting.iter()).filter(|m| batch.ids.contains(&m.id)) {
-            let mut message = show::message(waiting);
+            let mut message = show::message(waiting, phase.designs);
             if !waiting.output.is_empty() {
                 message.text += &format!("\n\nThe end of its output:\n{}", waiting.output);
             }

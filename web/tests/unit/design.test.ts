@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Designing, Phase, Task } from "../../src/api/types.ts";
-import { calledOf, nameOf, newerIn, textAt } from "../../src/ui/design.ts";
+import { calledOf, madeFrom, nameOf, newerIn, textAt } from "../../src/ui/design.ts";
 import { phasesOf } from "../../src/ui/phases.ts";
 import { keyOf, nowAt, placeIn } from "../../src/ui/way.ts";
 
@@ -94,6 +94,12 @@ test("a newer brief waits only until a design is approved", () => {
   assert.match(says(over), /^Brief r1 past/, "nobody accepted r3, so it is not what is built");
   assert.match(says(newer()), /^Brief r3 now/);
   assert.equal(newerIn({ ...approved, design: { ...approved.design, edit: {} } } as unknown as Task), "design");
+});
+
+test("the brief that a design was made from is named only if that is the accepted one", () => {
+  const twice = task([1, 3, 4], [version(2, { forBrief: false }), version(5)], [draft("done", { run, yes: 2 }), build()], { accepted: yes(2, 3) });
+  assert.equal(madeFrom(twice, 2), "an earlier brief than the one that you accepted");
+  assert.equal(madeFrom(twice, 5), "r3");
 });
 
 test("the phase Design is one card with the brief, the questions and the design", () => {

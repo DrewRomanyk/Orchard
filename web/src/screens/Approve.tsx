@@ -5,7 +5,7 @@ import { Button } from "../components/button.tsx";
 import { Tick } from "../components/choice.tsx";
 import { Decide, Ways } from "../frame/Bar.tsx";
 import { Inert } from "../text/Text.tsx";
-import { nameOf, newerIn, textAt } from "../ui/design.ts";
+import { madeFrom, nameOf, newerIn, textAt } from "../ui/design.ts";
 import { Act } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { chosenOf, everyStep, isLapsed, isOn, switchingOf, type Switched, type Switching } from "../ui/optional.ts";
@@ -140,7 +140,7 @@ export function Approve({ view, shown: revision, off, write, again }: { view: Ta
   return (
     <section aria-label={`Approve ${name}`} id="approve" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">
       {task.optional && <Switches word={word} of={task.optional} steps={steps} switched={switched} approved={publication !== undefined} disabled={change.busy || before !== undefined} set={setSwitched} />}
-      {newerIn(task) === "brief" && <p className="note">This builds {name}, which was made from {nameOf(task, designing!.accepted!.revision)}. Brief {nameOf(task, designing!.brief.number)} is not part of it, and you can no longer accept it after this.</p>}
+      {newerIn(task) === "brief" && <p className="note">This builds {name}, which was made from {madeFrom(task, revision)}. Brief {nameOf(task, designing!.brief.number)} is not part of it, and you can no longer accept it after this.</p>}
       {closes.length > 0 && (
         <>
           <p>Approving closes {count(closes.length, "open question")} about {publication ? nameOf(task, publication.revision) : "the brief"}, without an answer:</p>

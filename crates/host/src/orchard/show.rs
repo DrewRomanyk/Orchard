@@ -1077,9 +1077,11 @@ fn phase(
         chosen_before: Some(chosen).filter(|chosen| !chosen.is_empty()),
         waiting: (full.waiting.iter())
             .filter(|one| !(one.kind == CHECK_CHANGED && one.text == "pass"))
-            .map(for_owner)
+            .map(|one| for_owner(one, line.designs))
             .collect(),
-        taken_up: full.taken_up.iter().map(for_owner).collect(),
+        taken_up: (full.taken_up.iter())
+            .map(|one| for_owner(one, line.designs))
+            .collect(),
         part_of: full.part_of.clone(),
         shares_agent: full.shares_agent.then_some(true),
         same_agent: full.same_agent.clone().map(|one| RunOfTask {
@@ -1241,7 +1243,7 @@ fn not_gone_on(over: store::Over, says: &str) -> String {
         Over::Stopped => "You stopped it.",
         Over::Paused => "The project was paused.",
         Over::Dropped => "The task was dropped.",
-        Over::NewDesign => "You approved another version.",
+        Over::NewDesign => "You said yes to another version.",
         Over::LeadChanged => "The Lead of the project was changed.",
         Over::Refreshed => "You refreshed the Lead.",
         Over::Changed => "What it worked from has changed.",
@@ -1371,8 +1373,12 @@ pub fn deliveries(shown: &[Id]) -> Option<Vec<i64>> {
 
 const OUTDATED: &str = "Said before the current approval, or before earlier work was reopened. \
     Where it differs, the approved design counts.";
+/// The same for whoever designs. Nothing is approved while they work.
+const OUTDATED_FOR_DESIGN: &str = "Said before the owner accepted the current brief, or before earlier \
+    work was reopened. Where it differs, that brief counts.";
 
-pub fn message(message: &store::MessageView) -> Message {
+/// What an agent reads. `designs`: its step does, so what it works from is the accepted brief.
+pub fn message(message: &store::MessageView, designs: bool) -> Message {
     let mut text = message.text.clone();
     // Two options may have the same label.
     if !message.consequence.is_empty() {
@@ -1394,10 +1400,27 @@ pub fn message(message: &store::MessageView) -> Message {
         }
         DESIGN => (
             MessageKind::Design,
-            format!("The owner approved another version. Approval {text} is the current one."),
+            match designs {
+                true => format!(
+                    "The owner accepted another brief. Yes number {text} is the current one. No design is \
+                     approved by that."
+                ),
+                false => {
+                    format!(
+                        "The owner approved another version. Approval {text} is the current one."
+                    )
+                }
+            },
         ),
         QUESTION => (MessageKind::Question, text.clone()),
-        _ if message.outdated => (MessageKind::Note, format!("{text}\n\n{OUTDATED}")),
+        _ if message.outdated => {
+            let counts = if designs {
+                OUTDATED_FOR_DESIGN
+            } else {
+                OUTDATED
+            };
+            (MessageKind::Note, format!("{text}\n\n{counts}"))
+        }
         _ => (MessageKind::Note, text.clone()),
     };
     Message {
@@ -1415,7 +1438,7 @@ pub fn message(message: &store::MessageView) -> Message {
 
 /// The same for the owner's page, where a check says how it ended without a commit in front, and a note
 /// has only the owner's own words, with what became of it.
-fn for_owner(message: &store::MessageView) -> Message {
+fn for_owner(message: &store::MessageView, designs: bool) -> Message {
     let check = (message.kind == CHECK_CHANGED).then(|| CheckNews {
         name: message.about.clone(),
         state: check_state(store::CheckState::named(&message.text)),
@@ -1428,10 +1451,13 @@ fn for_owner(message: &store::MessageView) -> Message {
         first: message.first.map(message_id),
         outdated: message.outdated.then_some(true),
         has_it: message.has_it.then_some(true),
-        ..self::message(&store::MessageView {
-            outdated: false,
-            ..message.clone()
-        })
+        ..self::message(
+            &store::MessageView {
+                outdated: false,
+                ..message.clone()
+            },
+            designs,
+        )
     }
 }
 
@@ -1833,7 +1859,9 @@ pub fn project(
             },
             is_ending: lead.is_ending,
             had: lead.had,
-            waiting: lead.waiting.iter().map(message).collect(),
+            waiting: (lead.waiting.iter())
+                .map(|one| message(one, false))
+                .collect(),
             run: lead.run.as_ref().map(run),
             detail: lead.skip.map(|skip| skip.words().into()),
         }),
@@ -3588,10 +3616,10 @@ mod tests {
             first: None,
             has_it: false,
         };
-        let agent = message(&ended);
+        let agent = message(&ended, false);
         assert_eq!(agent.text, "Accessibility: fail, on commit cd7405edda12");
         assert_eq!(agent.check, None);
-        let check = for_owner(&ended).check.unwrap();
+        let check = for_owner(&ended, false).check.unwrap();
         assert_eq!(
             (&*check.name, check.state),
             ("Accessibility", CheckState::Fail)
@@ -3617,12 +3645,24 @@ mod tests {
             first: None,
             has_it: false,
         };
-        let note = |outdated| message(&old(outdated)).text;
+        let note = |outdated| message(&old(outdated), false).text;
         assert_eq!(note(false), "Ring twice.");
         assert!(note(true).starts_with("Ring twice.\n\nSaid before the current approval"));
         assert!(note(true).ends_with("the approved design counts."));
+        let for_design = message(&old(true), true).text;
+        assert!(for_design.ends_with("that brief counts."), "{for_design}");
+        // Another yes is one to a design only for whoever builds.
+        let another = store::MessageView {
+            kind: DESIGN.into(),
+            text: "2".into(),
+            ..old(false)
+        };
+        let [builder, designer] = [false, true].map(|designs| message(&another, designs).text);
+        assert!(builder.ends_with("Approval 2 is the current one."));
+        assert!(designer.starts_with("The owner accepted another brief. Yes number 2"));
+        assert!(designer.ends_with("No design is approved by that."));
         // The owner reads their own words, so a page can compare them, and beside them that they are old.
-        let shown = for_owner(&old(true));
+        let shown = for_owner(&old(true), false);
         assert_eq!((&*shown.text, shown.outdated), ("Ring twice.", Some(true)));
     }
 
