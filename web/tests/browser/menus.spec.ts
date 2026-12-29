@@ -1,3 +1,4 @@
+// Guards tap, data: a row of a menu takes no tap that was meant for another one, and no answer reads as not sent
 import { audit, choices, dock, doing, expect, more, presses, test } from "./orchard.ts";
 import type { Locator, Page } from "@playwright/test";
 
@@ -316,13 +317,24 @@ test("a new initiative is made beside the task and takes it at once", async ({ p
   await form.getByLabel("What is it about?").fill("Logs that people read, so that nobody scrolls for an error.");
   await expect(name).toHaveValue("Logs");
   for (const label of ["Reached when", "Wanted by"]) await expect(form.getByLabel(label)).toHaveCount(0);
+  await form.getByText("More, if you like").click();
+  await form.getByLabel("Reached when").fill("A month without a question.");
+  await form.getByRole("button", { name: "Wanted by: No day" }).click();
+  const calendar = page.getByRole("dialog", { name: "Wanted by" });
+  await calendar.getByRole("button", { name: "The next month" }).click();
+  await calendar.locator("[data-day]", { hasText: /^15$/ }).click();
+  await expect(calendar).toHaveCount(0);
   await audit(page);
+  orchard.mock.slow = 500;
   await form.getByRole("button", { name: "Create initiative" }).click();
+  for (const one of [name, form.getByLabel("What is it about?"), form.getByLabel("Reached when")]) await expect(one).toBeDisabled();
   await expect(form).toHaveCount(0);
+  orchard.mock.slow = 0;
   if (phone()) await page.getByRole("link", { name: "About this task" }).click();
   await expect((phone() ? page : page.getByRole("navigation", { name: "Where you are" })).getByRole("link", { name: "Logs", exact: true })).toBeVisible();
   const { initiativeId } = orchard.mock.task("t-logs");
   expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-orchard/initiatives", "/api/tasks/t-logs/initiative"]);
+  expect(orchard.sent()[0]!.body).toMatchObject({ name: "Logs", reachedWhen: "A month without a question.", wantedBy: expect.stringMatching(/^\d{4}-\d\d-15$/) });
   expect(orchard.sent()[1]!.body).toMatchObject({ initiativeId });
 });
 
@@ -429,7 +441,11 @@ for (const [open, name, path] of [[WAIT, new RegExp(LATE), "waits"], ["Put it in
     await orchard.open("tasks/t-logs");
     const menu = await choices(page, open);
     await row(menu, name).click();
-    await expect(page.getByText(/it is not known whether this happened/)).toBeVisible();
+    // It failed once and nobody knows why. So a failure says whether the tap or the words were lost, and what stood on the page instead.
+    const said = async () => (await page.locator("[role=status], [role=alert]").allInnerTexts()).filter(Boolean).join(" | ");
+    await expect.poll(async () => (orchard.sent().length === 1 ? "sent once" : `sent ${orchard.sent().length} times. The page says: ${await said()}`)).toBe("sent once");
+    await expect.poll(async () => (await page.getByText(/it is not known whether this happened/).isVisible() ? "not known" : `The page says: ${await said()}`)).toBe("not known");
+    expect(orchard.sent()).toHaveLength(1);
     // What the owner chose is there, so there is nothing left to choose.
     await expect(menu).toHaveCount(0);
     await expect(page.getByText("Nothing was sent.")).toHaveCount(0);

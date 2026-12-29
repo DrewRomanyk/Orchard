@@ -1,3 +1,4 @@
+// Guards tap: no tap puts away an answer that nobody has read
 import type { Locator, Page } from "@playwright/test";
 import { audit, expect, presses, sidebar, tapRow, test, type Orchard } from "./orchard.ts";
 

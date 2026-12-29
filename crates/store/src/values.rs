@@ -96,13 +96,16 @@ pub(crate) fn is_for(project: Option<String>, task: Option<String>) -> RunFor {
     }
 }
 
-/// A row of the `phase_facts` view.
+/// A row of the `phase_facts` view. A step that is off has none.
 pub(crate) struct PhaseFacts {
     pub is_for: RunFor,
     pub publication: i64,
     /// The commit the previous phase was accepted at, or the one that a review is about. `None` for
     /// any other first phase.
     pub base: Option<String>,
+    /// Where the work on the task began, if this one is the first step now and what it was built on was
+    /// undone. That can be the work of a step that is off since.
+    pub begins_again: Option<String>,
     /// The newest worker's, or 0.
     pub generation: i64,
     /// The latest save that counts, or 0.
@@ -116,7 +119,8 @@ pub(crate) struct PhaseFacts {
 }
 
 /// The columns of the `phase_facts` view, as `f`, that decide what a phase is doing.
-pub(crate) const FACTS: &str = "f.task, f.position, f.publication, f.base, f.generation,
+pub(crate) const FACTS: &str =
+    "f.task, f.position, f.is_first, f.publication, f.base, f.generation,
     f.redo_after, f.active, f.open_question, f.has_message, f.news_wait, f.accepted, f.left_out,
     f.proposed";
 
@@ -150,7 +154,8 @@ impl PhaseFacts {
         let new_base = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;
         Ok(Facts {
             approved: row.try_get::<i64, _>("publication")? > 0,
-            previous_done: position <= 1 || row.try_get::<Option<&str>, _>("base")?.is_some(),
+            previous_done: row.try_get("is_first")?
+                || row.try_get::<Option<&str>, _>("base")?.is_some(),
             held: look.is_some_and(holds),
             // Nothing stores yet which other design one was written against.
             read_again: false,
@@ -179,14 +184,22 @@ impl PhaseFacts {
     pub fn from(row: &SqliteRow, look: Option<&Look<'_>>) -> Result<Self> {
         let facts = Self::rules(row, look)?;
         let base: Option<String> = row.try_get("base")?;
+        let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
+        let is_anew = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;
+        let begins_again = match is_anew && row.try_get("is_first")? {
+            true => row.try_get("task_began")?,
+            false => None,
+        };
         Ok(Self {
             is_for: is_for(row.try_get("project")?, row.try_get("task")?),
             publication: row.try_get("publication")?,
             started_from: row
                 .try_get::<Option<_>, _>("started_from")?
-                .or(base.clone()),
+                .or(base.clone())
+                .or_else(|| begins_again.clone()),
             base,
-            generation: row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0),
+            begins_again,
+            generation,
             save: row.try_get::<Option<i64>, _>("save")?.unwrap_or(0),
             files: row.try_get("files")?,
             status: status(facts),
