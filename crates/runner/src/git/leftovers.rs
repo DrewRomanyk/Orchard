@@ -153,9 +153,7 @@ fn is_folder(path: &Path) -> bool {
 /// object of the project is in those, or git would have named it. `older` has to be longer than any git
 /// works. Returns how many of the files went.
 pub fn sweep_copy(bare: &Path, older: Duration) -> usize {
-    if is_folder(bare) {
-        sweep_scratch(bare);
-    }
+    sweep_scratch(bare);
     let objects = bare.join("objects");
     if !is_folder(&objects) {
         return 0;
