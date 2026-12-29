@@ -503,7 +503,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let over = what_is_left().limits[0].pace.clone();
     add("Pace", vec![json(&alone.pace), json(&over)]);
     add("KeptAnswer", vec![json(&kept_answer())]);
-    add("LeftRun", vec![json(&left_run())]);
+    let bare = LeftRun {
+        plugin: None,
+        notes: None,
+        ..left_run()
+    };
+    add("LeftRun", vec![json(&left_run()), json(&bare)]);
     add(
         "Pack",
         all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),
