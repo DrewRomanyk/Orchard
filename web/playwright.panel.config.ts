@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import base, { recording } from "./playwright.config.ts";
+import base from "./playwright.config.ts";
 
 /**
  * What a panel must not be able to do, in the two engines Orchard is opened in. WebKit is looked for
@@ -12,7 +12,8 @@ export default defineConfig({
   testDir: "tests/panel",
   // Elsewhere what Safari's engine needs can be missing.
   tag: "@mac",
-  use: { locale: "en-GB", ...recording },
+  // No trace: with one, a loop without an end in the frame also stops the page.
+  use: { locale: "en-GB", screenshot: "only-on-failure", trace: "off" },
   projects: [
     // Without Google Chrome the whole Chromium: its small one without a window gives a frame no process of its own.
     { name: "chrome", use: { channel: base.use?.channel ?? "chromium", viewport: { width: 1000, height: 700 } } },

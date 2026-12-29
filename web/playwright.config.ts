@@ -11,8 +11,11 @@ const chrome = [
 // PLAYWRIGHT_BROWSERS_PATH=0 pnpm exec playwright install chromium
 if (!chrome) process.env.PLAYWRIGHT_BROWSERS_PATH ??= "0";
 
-/** Of a test that failed. scripts/failed-pages.mjs keeps it. */
-export const recording = { screenshot: "only-on-failure", trace: { mode: "retain-on-failure", sources: false } } as const;
+/**
+ * Of a test that failed. scripts/failed-pages.mjs keeps it. The trace has the steps, the network and the console. With pictures and
+ * the page of every step too, 759 tests took 22 % longer at GitHub, where whole runs of `main` differ by 5 % at most.
+ */
+const recording = { screenshot: "only-on-failure", trace: { mode: "retain-on-failure", screenshots: false, snapshots: false, sources: false } } as const;
 
 export default defineConfig({
   testDir: "tests/browser",

@@ -104,3 +104,11 @@ test("no name leads out of the folder", () => inside(({ from, home, write, all }
   for (const wrong of ["../../x", "", undefined, "1-2-3"]) assert.throws(() => keep(from, home, { commit: COMMIT, run: wrong, now: NOW }), /no name/);
   assert.deepEqual(all("kept"), []);
 }));
+
+test("every page test records what is kept, and only the closed frame has no trace", () => {
+  const config = name => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8"), PICTURE = 'screenshot: "only-on-failure"';
+  const base = config("playwright.config.ts");
+  assert(base.includes(`${PICTURE}, trace: { mode: "retain-on-failure"`) && /^ {2}use: \{.*\.\.\.recording/m.test(base));
+  assert.match(config("playwright.host.config.ts"), /use: \{ \.\.\.base\.use, reuseContext: false \}/);
+  assert(config("playwright.panel.config.ts").includes(`${PICTURE}, trace: "off"`));
+});
