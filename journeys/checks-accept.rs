@@ -129,11 +129,25 @@ impl Trial {
         ))
     }
 
-    /// The only thing that may start by itself now does.
+    /// The only thing that may start by itself now does, on what the step before left.
     async fn starts(&self) -> Result<(String, Handed)> {
-        let mut all = self.0.start_approved().await?;
+        let mut all = self.store().to_start("home").await?;
         assert_eq!(all.len(), 1, "one starts");
-        let (name, handed) = all.remove(0);
+        let one = all.remove(0);
+        let (name, base): (String, Option<String>) = sqlx::query_as(
+            "SELECT p.name, f.base FROM phases p JOIN phase_facts f ON f.space=p.space AND f.phase=p.id
+            WHERE p.id=?",
+        )
+        .bind(&one.phase)
+        .fetch_one(&self.0.raw)
+        .await?;
+        let order = Order {
+            plan: self.0.plan(&one.task).await?.version,
+            ..order()
+        };
+        let base = base.as_deref().unwrap_or("base");
+        let handed = (self.store()).start_approved("home", &one.phase, base, order, Some("drew"));
+        let handed = handed.await?.expect("it may start");
         self.store().runs_for(&handed.worker, "drew").await?;
         self.store().lease(&handed.worker, order().policy).await?;
         Ok((name, handed))
@@ -207,7 +221,8 @@ impl Trial {
     async fn owner_has(&self, result: &str, touched: &Touched, why: &str) -> Result<()> {
         let one = self.one().await?;
         assert_eq!(one.result, result);
-        let changes = "SELECT count(*) FROM changes";
+        // Only the latest one of each task is kept.
+        let changes = "SELECT max(seq) FROM changes";
         let before: i64 = sqlx::query_scalar(changes).fetch_one(&self.0.raw).await?;
         assert!(!self.look(&one, touched).await?, "{why}");
         let after: i64 = sqlx::query_scalar(changes).fetch_one(&self.0.raw).await?;
@@ -747,7 +762,9 @@ async fn an_answer_of_the_lead_leaves_the_step_to_the_owner() -> Result<()> {
     done(lead.await?);
     let task = trial.task(DESIGN).await?;
     trial.yes(&task, &ALL, true, 0).await?;
-    let (_, handed) = trial.starts().await?;
+    // The Lead answers only what a run asks that the owner started.
+    let handed = done(trial.0.start_on(&task, BUILD, "base").await?);
+    store.lease(&handed.worker, order().policy).await?;
     let asking = [Asking {
         kind: Kind::Clarification,
         blocking: true,
@@ -772,8 +789,9 @@ async fn an_answer_of_the_lead_leaves_the_step_to_the_owner() -> Result<()> {
     store.confirm_stopped(&handed.worker).await?;
     let Order { policy, reach, .. } = order();
     let start = store.start_lead("home", &trial.0.project, "notes", policy, reach);
-    let LeadStarted::New(lead) = start.await? else {
-        panic!("no Lead")
+    let lead = match start.await? {
+        LeadStarted::New(lead) => lead,
+        other => panic!("no Lead: {other:?}"),
     };
     store.lease(&lead.worker, policy).await?;
     let choice = Choice {
@@ -786,7 +804,7 @@ async fn an_answer_of_the_lead_leaves_the_step_to_the_owner() -> Result<()> {
     };
     let said = store.interpret(&lead.worker, choice, "The design", policy);
     said.await?;
-    // The owner starts the next run themselves. The yes still covers the step.
+    // So is the next one. The yes still covers the step.
     let handed = done(trial.0.start_on(&task, BUILD, "base").await?);
     store.lease(&handed.worker, policy).await?;
     let result = trial.hands_in(&handed, &task, &[], None).await?;
