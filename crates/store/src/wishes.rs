@@ -1152,13 +1152,17 @@ impl Store {
         }
         match wish {
             Some(id) => {
-                sqlx::query("UPDATE create_wishes SET problem=? WHERE space=? AND id=? AND line=?")
+                let sql = "UPDATE create_wishes SET problem=? WHERE space=? AND id=? AND line=?";
+                let kept = sqlx::query(sql)
                     .bind(problem)
                     .bind(space)
                     .bind(id)
                     .bind(&of.line)
                     .execute(&mut *tx)
                     .await?;
+                if kept.rows_affected() == 0 {
+                    return Ok(false);
+                }
             }
             None => drop(by_rule(&mut tx, space, of, (how, problem), now).await?),
         }
