@@ -302,6 +302,19 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     let allows = host.get("/api/accounts/stand-in/budget");
     assert_eq!(allows["starts"], json!([]), "{allows}");
     assert_eq!(allows["goesOn"][0]["name"], "Implement", "{allows}");
+    // Less is left than the owner keeps, so no agent starts here whatever the tap allows.
+    let left = outside.place.scripts().join("left");
+    fs::write(&left, "5 3600").unwrap();
+    let keeps = "/api/accounts/stand-in/keeps";
+    host.tap(keeps, &json!({ "percent": 10 }));
+    let spends = "/api/accounts/stand-in/budget";
+    let unread = json!({ "budget": "no_limit", "was": "not_set" });
+    assert_eq!(host.refused(spends, &unread).0, 409);
+    let mut read = unread;
+    read["goesOn"] = json!([allows["goesOn"][0]["phaseId"]]);
+    host.tap(spends, &read);
+    let back = json!({ "budget": "not_set", "was": "no_limit" });
+    host.tap(spends, &back);
 
     // In a paused project the page names it as soon as the end of the pause lets it go on.
     let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
@@ -312,11 +325,7 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     assert_eq!(then()["goesOn"][0]["name"], "Implement", "{}", then());
     let run = |task: &Value| phase(task, "Implement")["run"]["generation"].clone();
     assert_eq!(run(&host.task(&task)), 1);
-    // Less is left than the owner keeps, so the news alone starts nothing.
-    let left = outside.place.scripts().join("left");
-    fs::write(&left, "5 3600").unwrap();
-    let keeps = "/api/accounts/stand-in/keeps";
-    host.tap(keeps, &json!({ "percent": 10 }));
+    // Less is still left than the owner keeps, so the news alone starts nothing.
     let detail = then()["goesOn"][0]["detail"].clone();
     assert!(
         text(&detail).starts_with("Stand-in has 5% of its limit"),

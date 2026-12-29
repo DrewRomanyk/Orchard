@@ -722,9 +722,21 @@ async fn allowing_an_account_lets_only_the_named_agents_go_on() -> Result<()> {
     let one = Waits::begin(&desk, desk.ready("One").await?, 0).await?;
     let two = Waits::begin(&desk, desk.ready("Two").await?, 0).await?;
     let later = Waits::begin(&desk, desk.ready("Later").await?, 0).await?;
+    let claude = AccountKind::Claude;
+    store
+        .save_account("home", "claude", "Claude", claude)
+        .await?;
+    let elsewhere = Waits::begin(&desk, desk.ready("Elsewhere").await?, 0).await?;
+    elsewhere.news_comes(store).await?;
+    sqlx::query("UPDATE runs SET account='claude' WHERE phase=?")
+        .bind(&elsewhere.phase)
+        .execute(&desk.raw)
+        .await?;
     one.news_comes(store).await?;
     two.news_comes(store).await?;
     host_looks(store).await?;
+    let there = async || store.news_waits("home", Some(&elsewhere.task)).await;
+    let before = there().await?;
     let old = [one.phase.clone()];
     let both = [one.phase.clone(), two.phase.clone()];
     let made_up = [&both[..], std::slice::from_ref(&later.phase)].concat();
@@ -744,6 +756,9 @@ async fn allowing_an_account_lets_only_the_named_agents_go_on() -> Result<()> {
     done(allow("both", &both).await?);
     // Its answer was lost, so the page sends it again.
     assert!(!matches!(allow("both", &both).await?, Tapped::Refused(_)));
+    let other = allow("both", &old).await?;
+    assert_eq!(other, Tapped::Refused(Refusal::Conflict));
+    assert_eq!(there().await?, before, "the tap is about one account");
     let goes_on = store.to_continue("home").await?.into_iter();
     let goes_on: BTreeSet<_> = goes_on.map(|one| one.phase).collect();
     assert_eq!(goes_on, BTreeSet::from(both));
@@ -751,10 +766,6 @@ async fn allowing_an_account_lets_only_the_named_agents_go_on() -> Result<()> {
     later.news_comes(store).await?;
     host_looks(store).await?;
     assert_eq!(store.to_continue("home").await?.len(), 3);
-    let claude = AccountKind::Claude;
-    store
-        .save_account("home", "claude", "Claude", claude)
-        .await?;
     let on_a_claude_plan = store.continues_when_allowed("home", "claude").await?;
     assert_eq!(on_a_claude_plan, None, "no news starts an agent there");
     Ok(())
