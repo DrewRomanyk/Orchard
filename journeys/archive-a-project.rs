@@ -398,6 +398,10 @@ const STILL: &[(&str, &str)] = &[
         "tap_rollout",
         "off is possible at any time, and nothing goes up, see `open-step-by-step`",
     ),
+    (
+        "tap_flag_end",
+        "asks after its project, see `end-of-a-flag`",
+    ),
 ];
 
 /// Whoever adds a tap says what it touches. If that is no project, it needs a reason here.

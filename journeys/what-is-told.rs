@@ -2077,8 +2077,26 @@ fn tap_a_flag(left: &mut Vec<taps::Tap>) {
     shop::taps(&orchard, &paused["rollouts"][0], "go_on");
     shop.passes(shop::HOUR, 0.4);
     let asks = shop::until_state(&orchard, &task, "asks");
+    // It is good again before it goes on, or it would go off once more.
+    shop.passes(3 * shop::DAY, 0.0);
     let (path, yes) = (shop::flag_path(&asks), shop::tap_on(&asks, "yes"));
     taps.tap("POST /api/rollouts/:id", &path, &yes);
+
+    // Everyone gets it, and then the owner keeps it.
+    for share in ["10%", "100%"] {
+        shop::until_seen(&orchard, &task, |one| {
+            one["share"] == share && one["moves"][0]["seen"] == true
+        });
+        shop.passes(shop::DAY, 0.01);
+    }
+    // What the card shows is complete once the Host searched the code for the name of the flag.
+    let done = shop::until_seen(&orchard, &task, |one| {
+        one["state"] == "done" && one["end"]["names"].is_array()
+    });
+    let keep = json!({ "does": "keep", "shown": done["end"]["shown"], "why": "Support needs it." });
+    let route = "POST /api/rollouts/:id/end";
+    let kept = taps.tap(route, &format!("{path}/end"), &keep);
+    assert_eq!(kept["rollouts"][0]["end"]["kept"], true, "{kept}");
     *left = taps.left;
 }
 

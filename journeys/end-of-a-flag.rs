@@ -1540,6 +1540,23 @@ async fn taking_a_flag_out_starts_no_agent_that_waited() -> Result<()> {
     Ok(())
 }
 
+const EVERY_TAP: [&str; 4] = ["take out", "keep It is used", "is live", "delete"];
+
+/// An archived project stands still, also where the flag could go at once or stay.
+#[tokio::test]
+async fn an_archived_project_takes_no_tap_at_its_flags() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.is_ready("menu").await?;
+    let shown = shop.view("menu").await?.shown;
+    shop.archive().await?;
+    for does in EVERY_TAP {
+        let tapped = shop.taps(tap(), ("menu", &shown), does).await?;
+        let refused = matches!(tapped, Tapped::Refused(Refusal::ProjectArchived));
+        assert!(refused, "{does}: {tapped:?}");
+    }
+    Ok(())
+}
+
 /// Nobody deletes anything for a task that was dropped, and taking it up brings the question back.
 #[tokio::test]
 async fn a_dropped_task_deletes_nothing() -> Result<()> {
@@ -1547,8 +1564,11 @@ async fn a_dropped_task_deletes_nothing() -> Result<()> {
     shop.is_ready("menu").await?;
     let shown = shop.view("menu").await?.shown;
     shop.desk.drop(&shop.task).await?;
-    let tapped = shop.taps(tap(), ("menu", &shown), "delete").await?;
-    assert!(matches!(tapped, Tapped::Refused(Refusal::Dropped)));
+    for does in EVERY_TAP {
+        let tapped = shop.taps(tap(), ("menu", &shown), does).await?;
+        let refused = matches!(tapped, Tapped::Refused(Refusal::Dropped));
+        assert!(refused, "{does}: {tapped:?}");
+    }
     let store = &shop.desk.store;
     assert_eq!(store.open_flag_ends("home").await?, []);
     shop.desk.take_up(&shop.task).await?;
