@@ -68,7 +68,8 @@ test("a finger that was down before a menu opened chooses no row of it", async (
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   const lift = await presses(page, at);
-  expect(await opens()).toEqual(at);
+  await opens();
+  expect(await row.evaluate((row, { x, y }) => row.contains(document.elementFromPoint(x, y)), at), "the finger is on the row now").toBe(true);
   await lift();
   await page.waitForTimeout(300);
   await expect(menu).toBeVisible();
