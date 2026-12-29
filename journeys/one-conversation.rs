@@ -1,3 +1,4 @@
+// Guards rights, data: one run at a time has a conversation
 //! Which agent has a conversation, decided over two connections to one file, as two Hosts would. What
 //! the owner sees of it is in `same-agent`.
 
@@ -827,9 +828,11 @@ async fn data_from_before_phases_keeps_an_agent_for_each_step() -> Result<()> {
     let hosts = Hosts::open().await?;
     let (_, next) = hosts.second().await?;
     let before = format!(
-        "DROP VIEW one_agent; ALTER TABLE phases DROP COLUMN shares_agent;
+        "DROP TRIGGER nobody_works_on_what_is_off; DROP VIEW steps_off;
+        CREATE VIEW steps_off AS SELECT space, task, id AS phase FROM phases;
+        DROP VIEW one_agent; ALTER TABLE phases DROP COLUMN shares_agent;
         ALTER TABLE phases DROP COLUMN part_of; ALTER TABLE runs DROP COLUMN conversation_in;
-        ALTER TABLE runs DROP COLUMN read_step; PRAGMA user_version = {};",
+        ALTER TABLE runs DROP COLUMN read_step; DROP VIEW steps_off; PRAGMA user_version = {};",
         orchard_store::VERSION - 1
     );
     sqlx::raw_sql(&before).execute(&hosts.raw).await?;

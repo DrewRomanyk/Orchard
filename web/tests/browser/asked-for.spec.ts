@@ -1,3 +1,4 @@
+// Guards tap, rights, data: the owner sends, changes or refuses what an agent asks for, and what they wrote stays
 import type { Locator, Page } from "@playwright/test";
 import { audit, dock, expect, part, standing, tapRow, test, type Orchard } from "./orchard.ts";
 

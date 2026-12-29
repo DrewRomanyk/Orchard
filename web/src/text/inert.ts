@@ -1,5 +1,5 @@
 // Text from agents, repositories and other people. It is only ever turned into text nodes:
-// nothing here can produce a link, an image or markup.
+// nothing here can produce a link, an image or markup. An address only becomes a chip if Orchard knows what stands there.
 
 export type Piece =
   | { kind: "text"; value: string }
@@ -62,6 +62,41 @@ export function plain(text: string): string {
 /** The same without those characters. */
 export function seen(text: string): string {
   return pieces(text).filter((p) => p.kind === "text").map((p) => p.value).join("");
+}
+
+/** An address in a text, with the words that its author gave it in Markdown. `raw` is all of it as it was written. */
+export interface Address { url: string; label?: string; raw: string }
+
+const ADDRESS = (() => {
+  const any = String.raw`https?:\/\/[^\s<>"\u0000-\u001f`;
+  return new RegExp(String.raw`(?<!!)\[([^\[\]\n]*)\]\((${any}()]+)\)|<(${any}]+)>|(?<![\p{L}\p{N}])${any}]+`, "gu");
+})();
+
+/** Without the signs that end a sentence. Sign by sign, because an expression for it looks again from each of a long row of them. */
+function trimmed(address: string, ends: string): string {
+  let to = address.length;
+  while (to > 0 && ends.includes(address[to - 1]!)) to--;
+  return address.slice(0, to);
+}
+const ENDS = ".,;:!?'*]}";
+
+/** The addresses in a text and what stands between them. Whoever draws them decides whether one is more than text. */
+export function addresses(text: string): (string | Address)[] {
+  const out: (string | Address)[] = [];
+  let from = 0;
+  for (const m of text.matchAll(ADDRESS)) {
+    let [raw, label] = m;
+    if (m[2] === undefined && m[3] === undefined) {
+      // What ends the sentence is no part of it.
+      raw = trimmed(raw, ENDS);
+      if (raw.endsWith(")") && !raw.includes("(")) raw = trimmed(raw, ENDS + ")");
+    }
+    if (m.index > from) out.push(text.slice(from, m.index));
+    out.push({ url: m[2] ?? m[3] ?? raw, ...(label && { label }), raw });
+    from = m.index + raw.length;
+  }
+  if (from < text.length) out.push(text.slice(from));
+  return out;
 }
 
 export type Inline = { kind: "text" | "strong" | "em" | "code"; value: string };

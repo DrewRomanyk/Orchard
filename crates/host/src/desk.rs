@@ -250,6 +250,8 @@ desk! {
         approve(owner: &str, task: &str, approval: Approval) -> Task;
         start_by_itself(owner: &str, task: &str, start: StartByItself) -> Task;
         ask_first(owner: &str, task: &str, ask: AskFirst) -> Task;
+        /// What the owner chose for the limit of an account does not count for this run.
+        ask_at_limit(owner: &str, phase: &str, ask: AskAtLimit) -> Task;
         start(owner: &str, phase: &str, start: Start) -> Task;
         resume(owner: &str, phase: &str, resume: Continue) -> Task;
         stop(owner: &str, phase: &str, stop: Stop) -> Task;
@@ -269,6 +271,8 @@ desk! {
         set_favorite(owner: &str, account: &str, set: SetFavorite) -> Vec<Favorite>;
         /// Whether an account that is paid by use may start by itself.
         set_starts(owner: &str, account: &str, set: SetStarts) -> Account;
+        /// What follows once a run on a task ended at the limit of this account.
+        set_at_limit(owner: &str, account: &str, set: SetAtLimit) -> Account;
         /// Whether a run on it may give its place away without a proof that all of it has ended.
         accept_risk(owner: &str, account: &str, risk: AcceptRisk) -> Account;
         /// The owner looked for the agent of one run, whose end nobody can confirm. The next one may start.
@@ -1161,6 +1165,18 @@ told! {
         /// Markdown that a new design starts from.
         design_template: String,
         phases: Vec<OfferedPhase>,
+        /// What the owner has to switch on for a task. A design says yes or no to each.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        optional: Vec<OfferedOptional>,
+    }
+
+    struct OfferedOptional {
+        part: OptionalPart,
+        name: String,
+        /// When it is worth having.
+        worth: String,
+        /// The phases of `phases` that it switches on.
+        phases: Vec<String>,
     }
 
     struct OfferedPhase { name: String, purpose: String, }
@@ -1388,7 +1404,16 @@ taken! {
     }
 
     /// It has either `text` or `draft`.
-    struct ProposedDesign { text: Option<String>, draft: Option<i64>, accept: bool, }
+    struct ProposedDesign {
+        text: Option<String>,
+        draft: Option<i64>,
+        accept: bool,
+        /// What it recommends for each optional part of the workflow.
+        #[serde(default)]
+        optional: Vec<ProposedOptional>,
+    }
+
+    struct ProposedOptional { part: OptionalPart, name: String, on: bool, why: String, }
 
     struct ProposedStarts { account: Id, phases: Vec<String>, }
 

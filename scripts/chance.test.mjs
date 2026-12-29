@@ -1,3 +1,4 @@
+// Guards rights: which failure may count as chance
 // node --test scripts/chance.test.mjs
 // When a test that failed may count as chance, and the one issue that it gets. check.test.mjs has the tries themselves.
 import assert from "node:assert/strict";

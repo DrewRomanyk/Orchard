@@ -1,7 +1,8 @@
+// Guards room, data: a program below another one ends with its run, and an end that nobody saw is not confirmed
 //! What hides from an agent's group. Linux only: there the guard takes in whatever detaches.
 
 use super::{
-    common::{alone::is_alone, more_processes},
+    common::{alone::is_alone, more_processes, written_program::write_program},
     *,
 };
 
@@ -98,9 +99,7 @@ fn a_slow_disk_does_not_hold_up_the_end() {
         shim.display(),
         real.display()
     );
-    fs::write(&program, script).unwrap();
-    let all = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    fs::set_permissions(&program, all).unwrap();
+    write_program(&program, &script);
     let slow_guard = GuardCommand {
         program,
         args: vec![],
@@ -163,11 +162,22 @@ fn a_program_that_is_faster_than_any_look_ends_too() {
         // The shell starts nothing after it, because no place may be left. It gets little of what the other tests need.
         let _alone = counted();
         let _crowd = Crowd::of(400);
-        // The guard wants 300 to start. Other agents of this account need the rest.
-        let guard = limited_guard(&more_processes(400));
-        let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
-        let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
-        until(&events, "ready");
+        let run = (0..20).find_map(|_| {
+            // The guard wants 300 to start. Other agents of this account need the rest.
+            let guard = limited_guard(&more_processes(400));
+            let waiting = Waiting::start(&guard, &stage.path("guard")).unwrap();
+            let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+            let Err(ended) = reaches(&events, "ready") else {
+                return Some((run, events));
+            };
+            // Other tests start programs all the time. If more than 100 came after the count, the guard starts nothing,
+            // and this counts again.
+            let ending = format!("{:?}", ended.ending);
+            assert!(ending.contains("too few processes are left"), "{ending}");
+            assert!(!at.exists(), "It started all the same");
+            None
+        });
+        let (run, _events) = run.expect("There was never a moment with enough places");
         let count = || fs::read_to_string(&at).unwrap().parse().unwrap_or(0);
         wait_for("it starts", || at.exists());
         let first: u64 = count();
@@ -266,8 +276,8 @@ fn a_run_whose_guard_was_killed_is_not_confirmed() {
     }
     let stage = Stage::new();
     let (hidden, open, away) = (nap(7702), nap(7703), nap(7709));
-    // The Host has time to see the first one while the guard lives, and none to see the last. The
-    // guard is the parent of both by then.
+    // The Host has time to see the first one while the guard lives, and none to see the last.
+    // The guard is the parent of both by then.
     let script = format!(
         "(setsid {away} >/dev/null 2>&1 & sleep 1) & sleep 3; {open} & {}; sleep 0.3; kill -9 $PPID; sleep 60",
         hide(&hidden)

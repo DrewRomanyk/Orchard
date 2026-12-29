@@ -1,3 +1,4 @@
+// Guards rights: the code to sign in is gone from the address
 import { beside, expect, needsYou, part, sidebar, step, test } from "./orchard.ts";
 
 // An address is a promise. Each of these has to open the same page for ever. `place` is the marked row of the sidebar.
@@ -8,6 +9,9 @@ const THREAD = "Why do people leave the first run?";
 /** In the sidebar it is a sign without a word. */
 const NEW_THREAD = "$";
 const ADDRESSES: Record<string, Address[]> = {
+  "from when a new initiative became a prompt": [
+    ["#/new-initiative", "New initiative", undefined],
+  ],
   "from when a new task could begin a new project": [
     ["#/new", "New task", undefined],
     ["#/drafts/1", "This draft is not here any more", undefined],

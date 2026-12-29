@@ -82,8 +82,16 @@ name = "accept-a-list"
 path = "../../journeys/accept-a-list.rs"
 
 [[test]]
+name = "optional-phases"
+path = "../../journeys/optional-phases.rs"
+
+[[test]]
 name = "end-an-initiative"
 path = "../../journeys/end-an-initiative.rs"
+
+[[test]]
+name = "taken-up-again"
+path = "../../journeys/taken-up-again.rs"
 
 [[test]]
 name = "pause-a-project"
@@ -108,6 +116,10 @@ path = "../../journeys/change-your-words.rs"
 [[test]]
 name = "a-right-to-open"
 path = "../../journeys/a-right-to-open.rs"
+
+[[test]]
+name = "at-a-limit"
+path = "../../journeys/at-a-limit.rs"
 
 [[test]]
 name = "open-step-by-step"

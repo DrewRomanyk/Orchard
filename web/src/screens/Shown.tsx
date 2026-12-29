@@ -68,11 +68,14 @@ const Which = ({ on, children, ...to }: { on: boolean; phase: Phase; of?: string
   <ToMade {...to} what="changes" aria-current={on || undefined} className={cn(buttonVariants({ variant: "outline" }), "text-foreground no-underline aria-[current=true]:bg-accent touch:min-h-touch")}>{on && <Check />}{children}</ToMade>
 );
 
+/** The runs that left edits after their last save, newest first. */
+export const asidesOf = (phase: Phase) => [phase.run, ...phase.history].flatMap((run) => (run?.setAside ? [{ generation: run.generation, ...run.setAside }] : []));
+
 /** Files of one exact commit or set-aside ref. The answer says itself what it compares, and that is what is shown. */
 function ChangesPage({ phase, of, since, task }: { phase: Phase; of: string | undefined; since: string | undefined; task: Task }) {
   const reviewed = task.review !== undefined;
-  const runs = [phase.run, ...phase.history].flatMap((run) => (run?.setAside ? [run] : []));
-  const aside = runs.find((run) => run.setAside!.ref === of);
+  const asides = asidesOf(phase);
+  const aside = asides.find((one) => one.ref === of);
   const newest = phase.save;
   const wanted = of ?? newest?.commit;
   const tried = since === undefined ? undefined : phase.tries?.all.find((one) => one.from === since && one.to === of);
@@ -80,10 +83,10 @@ function ChangesPage({ phase, of, since, task }: { phase: Phase; of: string | un
   const changes = useRead(wanted === undefined ? undefined : paths.read.changes(phase.id, wanted, since));
   return (
     <>
-      {runs.length > 0 && (
+      {asides.length > 0 && (
         <div className="flex flex-wrap gap-2" role="group" aria-label="Which changes">
           <Which on={!aside} phase={phase}>Saved work</Which>
-          {runs.map((run) => <Which key={run.generation} on={run === aside} phase={phase} of={run.setAside!.ref}>Set aside from worker {run.generation}</Which>)}
+          {asides.map((one) => <Which key={one.generation} on={one === aside} phase={phase} of={one.ref}>Set aside from worker {one.generation}</Which>)}
         </div>
       )}
       {aside && <p className="note">Unfinished edits from after the last save. They may be half done. They are not part of any save, result or check, and the next worker does not get them.</p>}
