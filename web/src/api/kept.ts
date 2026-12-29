@@ -9,7 +9,7 @@ export interface Kept {
   /** Not if another window wrote something there that this page never read, unless it may go `over` that. Nobody would know that it is lost. */
   write(whose: Whose, key: string, written: Written, over?: boolean): void;
   /** Whether the page can go without losing this: it is still there, or it was only read here and whoever changed it had read it too. */
-  holds(whose: Whose, key: string, value: unknown): boolean;
+  holds(whose: Whose, key: string, written: Written): boolean;
   /** Takes away what this page read or wrote there last, and leaves what another window wrote since. */
   drop(whose: Whose, key: string): void;
   /** Takes away what `goes`, whoever wrote or reads it. */
@@ -19,15 +19,20 @@ export interface Kept {
 /** A demo can run where the real one ran before, and its words are nobody's. */
 export interface Whose { owner: string; demo: boolean }
 
-/** In which session the owner wrote it. Pages from before 2026-12-29 did not say it. */
-export interface Written { value: unknown; session?: string | undefined }
+/**
+ * In which session the owner wrote it. Words, what was chosen for them and the tap that sent them have the same `mark`, which is
+ * a new one each time that somebody writes. Pages from before 2026-12-29 said neither.
+ */
+export interface Written { value: unknown; session?: string | undefined; mark?: string | undefined }
 
 /** What the names of these texts begin with. */
 export const NEW_TASK = "new task";
 /** Holds for which project the owner writes one. */
 export const WISH_IN = `${NEW_TASK} in`;
-/** What belongs to one task: its words, where it is for, what was chosen for it and the tap that sent it. */
-export const taskOf = (key: string): string => key.replace(/ (in|start|sent|begun)$/, "");
+/** What the owner chose for a new task beside their words. */
+export const startOf = (key: string): string => `${key} start`;
+/** The words that this was chosen for, or that this tap sent. */
+export const wordsOf = (key: string): string => key.replace(/ (in|start|sent|begun)$/, "");
 export const isTap = (key: string): boolean => / (sent|begun)$/.test(key);
 
 /** What the names of the answers to workers begin with. */
@@ -46,15 +51,13 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
     }
   };
   const parsed = (text: string | undefined) => quietly(() => JSON.parse(text ?? "") as Partial<Written & Whose> | null) ?? undefined;
-  /** In whichever session it was written. */
-  const says = (text: string | undefined, { owner }: Whose, value: unknown) => {
+  /** In whichever session it was written. The same words of another window have another mark, and go when that one sends them. */
+  const says = (text: string | undefined, { owner }: Whose, { value, mark }: Written) => {
     const kept = parsed(text);
-    return kept !== undefined && kept.owner === owner && JSON.stringify(kept.value) === JSON.stringify(value);
+    return kept !== undefined && kept.owner === owner && kept.mark === mark && JSON.stringify(kept.value) === JSON.stringify(value);
   };
   const names = (whose: Pick<Whose, "demo">) => quietly((all) => Array.from({ length: all.length }, (_, i) => all.key(i) ?? "").filter((name) => name.startsWith(place(whose)))) ?? [];
   const there = (name: string) => quietly((all) => all.getItem(name)) ?? undefined;
-  /** Tells what this page wrote from the same words that another one wrote. */
-  const me = Math.random().toString(36).slice(2);
   /** What this page knows to have been there, and whether it only read it. */
   const last = new Map<string, { text: string; read: boolean }>();
   const remove = (name: string) => {
@@ -69,23 +72,23 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
       if (kept?.owner === whose.owner && kept.value !== undefined) {
         if (has(key)) return [];
         last.set(name, { text: found, read: true });
-        return [[key, { value: kept.value, session: kept.session }]];
+        return [[key, { value: kept.value, session: kept.session, mark: kept.mark }]];
       }
       remove(name);
       return [];
     })),
-    write: (whose, key, { value, session }, over = false) => {
+    write: (whose, key, { value, session, mark }, over = false) => {
       const name = place(whose) + key;
-      const [now, next, known] = [there(name), JSON.stringify({ owner: whose.owner, value, session, by: me }), last.get(name)];
+      const [now, next, known] = [there(name), JSON.stringify({ owner: whose.owner, value, session, mark }), last.get(name)];
       // From now on it is more than what this page read, also if this one does not get there.
       if (known) known.read = false;
       if (!over && now !== undefined && now !== known?.text) return;
       quietly((all) => { all.setItem(name, next); last.set(name, { text: next, read: false }); });
     },
-    holds: (whose, key, value) => {
+    holds: (whose, key, written) => {
       const name = place(whose) + key;
       const known = last.get(name);
-      return says(there(name), whose, value) || (known?.read === true && says(known.text, whose, value));
+      return says(there(name), whose, written) || (known?.read === true && says(known.text, whose, written));
     },
     drop: (whose, key) => {
       const name = place(whose) + key;
@@ -93,8 +96,8 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
       last.delete(name);
     },
     forget: (whose, goes) => names(whose).filter((name) => {
-      const { value, session } = parsed(there(name)) ?? {};
-      return goes({ value, session });
+      const { value, session, mark } = parsed(there(name)) ?? {};
+      return goes({ value, session, mark });
     }).forEach(remove),
   };
 }

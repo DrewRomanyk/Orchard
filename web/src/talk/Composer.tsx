@@ -18,7 +18,7 @@ import { useShown } from "../ui/shown.ts";
 import { useGoesOnTyping } from "../ui/focus.ts";
 import { focusOn, useChange, useDraft, useHost, useSending, useUnsure, VoiceContext, type Change } from "../ui/use.ts";
 import { tooLong } from "../ui/words.ts";
-import { sentAway, startNow, toldOf, type Tap } from "./sent.ts";
+import { sentAway, toldOf } from "./sent.ts";
 import { isWaiting } from "./steps.ts";
 import type { Line, Partner } from "./Conversation.tsx";
 import { useWays } from "./Ways.tsx";
@@ -59,12 +59,11 @@ export function useWritten(key: string): Written {
 
 /** What the owner wants of the Lead of whichever project they pick. `open` is the tap that nobody knows the end of, and to which project it went. */
 export function useWish(key: string) {
-  const host = useHost();
   const [text = "", set] = useDraft<string>(key);
-  const [open, keep] = useDraft<{ project: string; told: Told } & Tap>(toldOf(key));
+  const [open, keep] = useDraft<{ project: string; told: Told }>(toldOf(key));
   const to = (project: string): Written => {
     const told = open?.project === project ? open.told : undefined;
-    return { key, text: told?.text ?? text, set, told, tell: (told) => keep(told && { project, told, start: open ? open.start : startNow(host, key) }) };
+    return { key, text: told?.text ?? text, set, told, tell: (told) => keep(told && { project, told }) };
   };
   return { text, set, open, to };
 }
@@ -177,7 +176,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   const { next } = send;
   useEffect(() => {
     if (!arrived) return;
-    sentAway(host, key, toldOf(key), told.text);
+    sentAway(host, key, toldOf(key));
     troubles.set(undefined);
     done?.(told.about);
     next?.();
@@ -329,7 +328,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
       };
       if (text || draft) written.tell(told);
       void change.send<unknown, Body>(to.talk, told, {
-        say: starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { sentAway(host, written.key, toldOf(written.key), told.text); done?.(told.about); }, refused: () => written.tell(undefined), copies: starts && reads !== undefined, ...(next && { next }), ...(text && { sent: written.key }),
+        say: starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { sentAway(host, written.key, toldOf(written.key)); done?.(told.about); }, refused: () => written.tell(undefined), copies: starts && reads !== undefined, ...(next && { next }), ...(text && { sent: written.key }),
       });
     }}>{says ?? SEND}</Act>
   );

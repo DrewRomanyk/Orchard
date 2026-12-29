@@ -15,7 +15,7 @@ export function tab(): Tab {
 }
 
 /** What another tab says when the owner signed out there. */
-export const ended = (left = "token", demo = false): MessageEvent => ({ data: { left, demo } }) as MessageEvent;
+export const ended = (left = "token", demo = false, upTo = [left]): MessageEvent => ({ data: { left, upTo, demo } }) as MessageEvent;
 
 afterEach(() => {
   for (const { onmessage } of tabs.splice(0)) for (const key of ["token", "another", "newer"]) onmessage?.(ended(key));

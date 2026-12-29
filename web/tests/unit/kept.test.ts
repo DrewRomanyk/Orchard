@@ -12,7 +12,7 @@ test("what was kept is read again, whatever it is", () => {
   const box = storage();
   const kept = keptIn(() => box);
   kept.write(drew, "new task", written("Ring only by day"));
-  assert.equal(kept.holds(drew, "new task", "Ring only by day"), true);
+  assert.equal(kept.holds(drew, "new task", written("Ring only by day")), true);
   kept.write(drew, "new task start", written({ name: "Bells" }));
   assert.deepEqual(found(keptIn(() => box)), [["new task", "Ring only by day"], ["new task start", { name: "Bells" }]]);
 });
@@ -53,18 +53,18 @@ test("a window overwrites nothing that it never read, and knows that its own wor
   const [one, two, reader] = [keptIn(() => box), keptIn(() => box), keptIn(() => box)];
   one.write(drew, "new task", written("First"));
   two.write(drew, "new task", written("Second"));
-  assert.deepEqual([one.holds(drew, "new task", "First"), two.holds(drew, "new task", "Second")], [true, false]);
+  assert.deepEqual([one.holds(drew, "new task", written("First")), two.holds(drew, "new task", written("Second"))], [true, false]);
   two.drop(drew, "new task");
   assert.deepEqual(found(reader), [["new task", "First"]]);
 
   // Two reads that there is something, but has words of its own and does not show it.
   two.read(drew, () => true);
   two.write(drew, "new task", written("Second"));
-  assert.equal(two.holds(drew, "new task", "Second"), false);
+  assert.equal(two.holds(drew, "new task", written("Second")), false);
 
   one.drop(drew, "new task");
   two.write(drew, "new task", written("Second and more"));
-  assert.equal(two.holds(drew, "new task", "Second and more"), true, "there is room again");
+  assert.equal(two.holds(drew, "new task", written("Second and more")), true, "there is room again");
 });
 
 test("whoever wrote the words is told that they changed, and whoever only read them loses nothing", () => {
@@ -73,7 +73,7 @@ test("whoever wrote the words is told that they changed, and whoever only read t
   writer.write(drew, "new task", written("First"));
   for (const one of [reader, changes]) one.read(drew);
   changes.write(drew, "new task", written("Another"));
-  assert.deepEqual([writer, reader, changes].map((one) => one.holds(drew, "new task", "First")), [false, true, false]);
+  assert.deepEqual([writer, reader, changes].map((one) => one.holds(drew, "new task", written("First"))), [false, true, false]);
 });
 
 test("words that a window changed and put back as it read them are no longer safe if another one changed them", () => {
@@ -82,10 +82,10 @@ test("words that a window changed and put back as it read them are no longer saf
   one.write(drew, "new task", written("First"));
   two.read(drew);
   one.write(drew, "new task", written("Second"));
-  assert.equal(two.holds(drew, "new task", "First"), true, "it only read them");
+  assert.equal(two.holds(drew, "new task", written("First")), true, "it only read them");
   two.write(drew, "new task", written("First!"));
   two.write(drew, "new task", written("First"));
-  assert.equal(two.holds(drew, "new task", "First"), false);
+  assert.equal(two.holds(drew, "new task", written("First")), false);
   assert.deepEqual(found(keptIn(() => box)), [["new task", "Second"]]);
 });
 
@@ -96,7 +96,7 @@ test("what no longer fits takes the older words along when it is put away", () =
   kept.write(drew, "answer q-1", written("At ten."));
   full = true;
   kept.write(drew, "answer q-1", written("At ten, but not on Sundays."));
-  assert.equal(kept.holds(drew, "answer q-1", "At ten, but not on Sundays."), false);
+  assert.equal(kept.holds(drew, "answer q-1", written("At ten, but not on Sundays.")), false);
   kept.drop(drew, "answer q-1");
   assert.equal(box.all.size, 0);
 });
@@ -111,32 +111,33 @@ test("signing out takes only the words", () => {
   assert.deepEqual([...box.all.keys()], ["orchard.page-key"]);
 });
 
-test("words know in which session they were written last, and what goes is asked of each", () => {
+test("words know in which session they were written last and what belongs to them, and what goes is asked of each", () => {
   const box = storage();
   const kept = keptIn(() => box);
-  kept.write(drew, "new task", { value: "First", session: "older" });
-  kept.write(drew, "answer q-1", { value: "At ten.", session: "older" });
+  kept.write(drew, "new task", { value: "First", session: "older", mark: "1" });
+  kept.write(drew, "answer q-1", { value: "At ten.", session: "older", mark: "2" });
   kept.write({ ...drew, demo: true }, "new task", { value: "Tried", session: "older" });
-  kept.write(drew, "new task", { value: "First and more", session: "newer" });
+  kept.write(drew, "new task", { value: "First and more", session: "newer", mark: "3" });
   box.setItem("orchard.words.1 new task in", '{"owner":"Drew","value":"prj-1"}');
-  const all = [{ value: "First and more", session: "newer" }, { value: "At ten.", session: "older" }, { value: "prj-1", session: undefined }];
+  const all = [{ value: "First and more", session: "newer", mark: "3" }, { value: "At ten.", session: "older", mark: "2" }, { value: "prj-1", session: undefined, mark: undefined }];
   assert.deepEqual([...kept.read(drew).values()], all);
   const asked: unknown[] = [];
   kept.forget(drew, (one) => { asked.push(one); return one.session === "older"; });
-  assert.deepEqual(asked, [all[0], all[1], all[2]]);
+  assert.deepEqual(asked, all);
   assert.deepEqual([...box.all.keys()], ["orchard.words.1 new task", "orchard.demo-words.1 new task", "orchard.words.1 new task in"]);
 });
 
 test("the same words of another window are still the other one's, and only what may go over them does", () => {
   const box = storage();
   const [one, two] = [keptIn(() => box), keptIn(() => box)];
-  one.write(drew, "new task in", written("prj-1"));
+  one.write(drew, "new task in", { value: "prj-1", mark: "1" });
   two.read(drew);
-  two.write(drew, "new task in", written("prj-1"));
+  two.write(drew, "new task in", { value: "prj-1", mark: "2" });
+  assert.deepEqual([one.holds(drew, "new task in", { value: "prj-1", mark: "1" }), two.holds(drew, "new task in", { value: "prj-1", mark: "2" })], [false, true]);
   one.drop(drew, "new task in");
   assert.deepEqual(found(keptIn(() => box)), [["new task in", "prj-1"]]);
   one.write(drew, "new task in", written("prj-2"));
-  assert.equal(one.holds(drew, "new task in", "prj-2"), false);
+  assert.equal(one.holds(drew, "new task in", written("prj-2")), false);
   one.write(drew, "new task in", written("prj-2"), true);
   assert.deepEqual(found(keptIn(() => box)), [["new task in", "prj-2"]]);
 });
@@ -144,7 +145,7 @@ test("the same words of another window are still the other one's, and only what 
 test("a browser that stores nothing, or something odd, is no failure", () => {
   const none = keptIn(() => { throw new Error("SecurityError"); });
   none.write(drew, "new task", written("x"));
-  assert.equal(none.holds(drew, "new task", "x"), false);
+  assert.equal(none.holds(drew, "new task", written("x")), false);
   assert.equal(none.read(drew).size, 0);
   none.drop(drew, "new task");
   none.forget(drew, () => true);

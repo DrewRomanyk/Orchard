@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { Host, together, type Read } from "../../src/api/host.ts";
 import { keptIn, type Kept } from "../../src/api/kept.ts";
 import { keepIn, type Keep } from "../../src/api/key.ts";
+import { letGo, sentAway, tappedOf, toldOf } from "../../src/talk/sent.ts";
 import type { LogLine } from "../../src/api/types.ts";
 import { storage } from "./storage.ts";
 import { ended, tab } from "./tab.ts";
@@ -871,7 +872,7 @@ test("the page waits with loading again while the owner is writing, and says so"
 function words(): Kept & { all: Map<string, unknown> } {
   const all = new Map<string, unknown>();
   return {
-    all, read: () => new Map([...all].map(([key, value]) => [key, { value }])), write: (_, key, { value }) => void all.set(key, value), holds: (_, key, value) => all.get(key) === value,
+    all, read: () => new Map([...all].map(([key, value]) => [key, { value }])), write: (_, key, { value }) => void all.set(key, value), holds: (_, key, { value }) => all.get(key) === value,
     drop: (_, key) => void all.delete(key), forget: () => all.clear(),
   };
 }
@@ -1052,7 +1053,7 @@ test("a page that was not there when the owner signed out hears it from the Host
   const late = another(tabs);
   await late.open();
   assert.deepEqual([kept(), late.stillHas()], [[0, 0, 1], false]);
-  assert.deepEqual(said, [{ left: "token", demo: false }, "ended"], "the word is for a page from before the update");
+  assert.deepEqual(said, [{ left: "token", upTo: ["token"], demo: false }, "ended"], "the word is for a page from before the update");
   assert.equal(here.status().phase.kind, "signed_in", "this one hears it next");
 });
 
@@ -1229,7 +1230,7 @@ test("words from a session that ended by itself belong to the next one too, whic
     // Neither hears it from what is kept.
     shared.all.clear();
     if (left === "another") await here.signOut();
-    tabs.onmessage!(ended(left));
+    tabs.onmessage!(ended(left, false, left === "another" ? ["token", "another"] : ["token"]));
     assert.deepEqual([here.stillHas(), loaded.stillHas()], [left === "token", false], left);
   }
 });
@@ -1399,6 +1400,87 @@ test("a question from before the owner signed in here does not sign them out aga
   assert.deepEqual([here.status().phase.kind, wire.keep.read()], ["signed_in", "another"]);
 });
 
+test("a word about a sign-out that comes sessions later takes nothing that was written since, also if the browser was emptied", async () => {
+  for (const emptied of [false, true]) {
+    const { wire, shared, hosts: [here, there], said, hear, over } = await twoWindows();
+    there.setDraft("note", "Private.");
+    await here.signOut();
+    over(false);
+    await settled();
+    const late = said.splice(0);
+    if (emptied) wire.box.all.clear();
+    for (let n = 0; n < (emptied ? 1 : 9); n++) {
+      Object.assign(wire, { signedOut: false, key: `next-${n}` });
+      await here.signIn("code");
+      await settled();
+      if (n < 8 && !emptied) { over(false); await settled(); }
+    }
+    here.setDraft("new task", "Newer.");
+    said.splice(0, said.length, ...late);
+    hear();
+    await settled();
+    assert.deepEqual([keptIn(() => shared).read({ owner: "Drew", demo: false }).get("new task")?.value, there.draft("note")], ["Newer.", undefined]);
+    over(false);
+    await settled();
+  }
+});
+
+test("coming back to a new task brings nothing back that another window threw away", async () => {
+  const { hosts: [here], another, shared } = await twoWindows();
+  here.setDraft("new task", "Thrown away.");
+  here.setDraft("new task in", "prj-1");
+  const there = another();
+  await there.open();
+  await settled();
+  for (const key of ["new task", "new task in"]) there.setDraft(key, undefined);
+  here.setDraft("new task in", "prj-1"); // As the page does it by itself.
+  assert.deepEqual([...shared.all.keys()], ["orchard.words.1 new task in"]);
+});
+
+test("a page that finds a tap whose end was unknown takes away what it sent, and not the same words that another window wrote", async () => {
+  for (const first of ["the tap", "the other words"]) {
+    const { hosts: [here], another } = await twoWindows();
+    const write = (host: Host, words: string, project: string) => {
+      host.setDraft("new task", words);
+      host.setDraft("new task in", project);
+      host.setDraft("new task start", { name: project });
+    };
+    write(here, "Run tests", "prj-1");
+    const there = another();
+    await there.open();
+    await settled();
+    const tap = () => here.setDraft(toldOf("new task"), { project: "prj-1", told: { text: "Run tests" } });
+    if (first === "the tap") tap();
+    write(there, "Run tests\n", "prj-2");
+    there.setDraft("new task", "Run tests");
+    if (first !== "the tap") tap();
+    const kept = there.hasDrafts();
+    const later = another();
+    await later.open();
+    await settled();
+    sentAway(later, "new task", toldOf("new task"));
+    const found = ["new task", "new task in", "new task start"].map((key) => later.draft(key));
+    // Either the window says that its words are not kept, or they are there.
+    if (kept) assert.deepEqual([found[0], found[2]], [undefined, undefined]);
+    else assert.deepEqual(found, ["Run tests", "prj-2", { name: "prj-2" }]);
+    assert.equal(kept, first === "the tap");
+    assert.equal(later.draft(toldOf("new task")), undefined);
+  }
+});
+
+test("a tap from before the update takes along what was there then", async () => {
+  for (const go of [(host: Host) => sentAway(host, "new task", tappedOf("new task")), (host: Host) => letGo(host, "new task")]) {
+    const { another, shared } = await twoWindows();
+    const project = { name: "Tower", folder: "/tower" };
+    for (const [key, value] of [["new task", "Paint"], ["new task start", { agent: 1 }], ["new task begun", { body: { text: "Paint", project } }]]) shared.setItem(`orchard.words.1 ${key}`, JSON.stringify({ owner: "Drew", value }));
+    const host = another();
+    await host.open();
+    await settled();
+    go(host);
+    assert.deepEqual([host.draft("new task"), host.draft("new task start")], go.toString().includes("sentAway") ? [undefined, undefined] : ["Paint", { agent: 1, ...project }]);
+  }
+});
+
 test("a session whose key found no room takes the words from before it along too", async () => {
   const { wire, hosts: [here], over, write, kept } = await twoWindows();
   write();
@@ -1432,6 +1514,21 @@ test("what another window threw away does not come back when this one writes som
   assert.deepEqual([...shared.all.keys()], ["orchard.words.1 new task with draft 3"]);
 });
 
+test("what is not waited for, and says again and again that the page is signed out, is asked for less and less often", async () => {
+  const [wire, waited] = [new Wire(), [] as number[]];
+  const host = new Host({ keep: wire.keep, fetch: wire.fetch, tabs: tab(), wait: (ms) => new Promise((done) => { waited.push(ms); if (waited.length < 5) setImmediate(done); }) });
+  await host.open();
+  await settle();
+  const slow = "/api/accounts/a/models" as Read<{ n: number }>;
+  host.watch(slow);
+  await settle();
+  wire.held.add(`GET ${slow}`);
+  wire.streams[0]!.drop();
+  const refuse = () => { if (host.status().online) wire.calls.filter(({ path }) => path === slow).forEach((one) => one.answer(401, { error: "signed_out", message: "Bye" })); };
+  while (waited.length < 5) { await settle(); refuse(); }
+  assert.deepEqual(waited, [250, 500, 1000, 2000, 4000]);
+});
+
 test("a page that is told again and again that it is signed out asks less and less often", async () => {
   const [wire, waited] = [new Wire(), [] as number[]];
   const host = new Host({ keep: wire.keep, fetch: wire.fetch, tabs: tab(), wait: (ms) => new Promise((done) => { waited.push(ms); if (waited.length < 5) setImmediate(done); }) });
@@ -1453,13 +1550,12 @@ test("once another window made room, the next letter keeps the whole task, also 
     host.setDraft("new task", project);
     host.setDraft("new task in", project);
     host.setDraft("new task start", { name: project });
-    host.setDraft("new task begun", project);
   }
-  for (const key of ["new task", "new task in", "new task start", "new task begun"]) here.setDraft(key, undefined);
+  for (const key of ["new task", "new task in", "new task start"]) here.setDraft(key, undefined);
   assert.equal(shared.all.size, 0);
   there.setDraft("new task", "prj-2!");
   const found = keptIn(() => shared).read({ owner: "Drew", demo: false });
-  assert.deepEqual(new Map([...found].map(([key, { value }]) => [key, value])), new Map<string, unknown>([["new task", "prj-2!"], ["new task in", "prj-2"], ["new task start", { name: "prj-2" }], ["new task begun", "prj-2"]]));
+  assert.deepEqual(new Map([...found].map(([key, { value }]) => [key, value])), new Map<string, unknown>([["new task", "prj-2!"], ["new task in", "prj-2"], ["new task start", { name: "prj-2" }]]));
   assert.equal(there.hasDrafts(), false);
 });
 
@@ -1493,7 +1589,7 @@ test("signing out of a demo takes nothing from a page of the real one, and its o
   await settled();
   assert.deepEqual([kept(), here.draft("new task"), here.draft("answer q-1"), here.draft("note")], [[1, 1, 1], "Private.", "Private.", "Private."]);
   assert.deepEqual(here.status().phase, { kind: "signed_out", ended: "itself" });
-  assert.deepEqual(said.filter(({ to, data }) => to === 1 && typeof data === "object").map(({ data }) => data), [{ left: "tried", demo: true }]);
+  assert.deepEqual(said.filter(({ to, data }) => to === 1 && typeof data === "object").map(({ data }) => data), [{ left: "tried", upTo: ["token", "tried"], demo: true }]);
 });
 
 test("one answer that says signed out by mistake costs nothing, and the page can decide again", async () => {
@@ -1618,7 +1714,7 @@ test("a key that no longer fits is thrown away, but never the newer one of anoth
 
 test("a browser that stores nothing signs in once and does not load the page in a circle", async () => {
   let renewed = 0;
-  const nothing = { read: () => undefined, write: () => {}, drop: () => {}, works: () => false, isNewer: () => false };
+  const nothing = { read: () => undefined, write: () => {}, drop: () => {}, works: () => false, upTo: (key: string) => [key], knows: () => false };
   const wire = new Wire();
   const host = new Host({ keep: nothing, fetch: wire.fetch, tabs: tab(), renew: () => void renewed++, wait: () => new Promise((done) => setImmediate(done)) });
   await host.open();

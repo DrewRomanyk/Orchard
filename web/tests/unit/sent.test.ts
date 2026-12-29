@@ -1,51 +1,47 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Host } from "../../src/api/host.ts";
-import { letGo, sentAway, startNow, startOf, tappedOf } from "../../src/talk/sent.ts";
+import { letGo, sentAway, startOf, tappedOf } from "../../src/talk/sent.ts";
 
 const KEY = "new task";
 const TAP = tappedOf(KEY);
 const project = { name: "Tower", folder: "/tower" };
+const [mine, other] = [{ agent: "codex" }, { name: "Bells" }];
 
-/** What is there after a tap with these words and this start, if the page has those of another window by now. */
-function after(end: (host: Host) => void, words: string | undefined, start: object | undefined, tapped: object | null | "nobody said") {
+/** What is there after a tap that took these words and this start, if `since` happened before its end is known. */
+function after(end: (host: Host, key: string, tap: string) => void, words: string | undefined, start: object | undefined, since: (host: Host) => void = () => {}) {
   const host = new Host();
   host.setDraft(KEY, words);
   host.setDraft(startOf(KEY), start);
-  host.setDraft(TAP, { body: { text: "Paint the tower", project }, ...(tapped !== "nobody said" && { start: tapped }) });
-  end(host);
+  const tapped = { body: { text: words, project } };
+  host.setDraft(TAP, tapped);
+  since(host);
+  host.setDraft(TAP, { ...tapped }); // The very same one again changes nothing about that.
+  end(host, KEY, TAP);
   assert.equal(host.draft(TAP), undefined);
   return [host.draft(KEY), host.draft(startOf(KEY))];
 }
 
-test("what arrived takes its own words and choices along, and nothing of another window", () => {
-  const sent = (host: Host) => sentAway(host, KEY, TAP, "Paint the tower");
-  const [mine, other] = [{ name: "Tower" }, { name: "Bells" }];
-  assert.deepEqual(after(sent, " Paint the tower\n", mine, mine), [undefined, undefined]);
-  assert.deepEqual(after(sent, "Ring only by day", other, mine), ["Ring only by day", other]);
-  assert.deepEqual(after(sent, "Ring only by day", mine, mine), ["Ring only by day", mine], "the other words are for the same project");
-  assert.deepEqual(after(sent, undefined, mine, mine), [undefined, undefined], "the words are gone already");
-  assert.deepEqual(after(sent, undefined, other, null), [undefined, other], "a name without words is something too");
-  assert.deepEqual(after((host) => sentAway(host, KEY, TAP), "Ring only by day", undefined, null), ["Ring only by day", undefined], "a draft can go without words");
-});
-
-test("letting go of a tap keeps the folder that was sent, but not in place of what another window chose", () => {
-  const go = (host: Host) => letGo(host, KEY);
-  const agent = { accountId: "codex" };
-  assert.deepEqual(after(go, "Paint the tower", { agent }, { agent }), ["Paint the tower", { agent, ...project }]);
-  assert.deepEqual(after(go, "Paint the tower", undefined, null), ["Paint the tower", project]);
-  assert.deepEqual(after(go, "Ring only by day", { name: "Bells" }, { agent }), ["Ring only by day", { name: "Bells" }]);
-});
-
-test("a tap from before the update does not say what was chosen then, so what is there was", () => {
-  const [mine, agent] = [{ name: "Tower" }, { accountId: "codex" }];
-  assert.deepEqual(after((host) => sentAway(host, KEY, TAP, "Paint the tower"), "Paint the tower", mine, "nobody said"), [undefined, undefined]);
-  assert.deepEqual(after((host) => letGo(host, KEY), "Paint the tower", { agent }, "nobody said"), ["Paint the tower", { agent, ...project }]);
-});
-
-test("a tap keeps what was chosen, and also that nothing was", () => {
+test("what arrived takes its own words and choices along, and nothing that was written since", () => {
+  assert.deepEqual(after(sentAway, " Paint\n", mine), [undefined, undefined]);
+  assert.deepEqual(after(sentAway, undefined, mine), [undefined, undefined], "a draft can go without words");
+  assert.deepEqual(after(sentAway, "Paint", mine, (host) => host.setDraft(KEY, "Ring")), ["Ring", mine], "they go on with what was chosen");
+  assert.deepEqual(after(sentAway, "Paint", mine, (host) => host.setDraft(KEY, "Paint")), ["Paint", mine], "the same words are written anew too");
+  assert.deepEqual(after(sentAway, "Paint", mine, (host) => host.setDraft(startOf(KEY), other)), [undefined, other]);
   const host = new Host();
-  assert.equal(startNow(host, KEY), null);
-  host.setDraft(startOf(KEY), { name: "Tower" });
-  assert.deepEqual(startNow(host, KEY), { name: "Tower" });
+  host.setDraft(KEY, "Paint");
+  sentAway(host, KEY, TAP);
+  assert.equal(host.draft(KEY), "Paint", "no tap took it");
+});
+
+test("another tap takes along what is there by then", () => {
+  assert.deepEqual(after(sentAway, "Paint", mine, (host) => { host.setDraft(KEY, "Ring"); host.setDraft(TAP, { body: { text: "Ring" } }); host.setDraft(TAP, { body: { text: "Paint", project } }); }), [undefined, undefined]);
+});
+
+test("letting go of a tap keeps the folder that was sent, but not in place of what was chosen since", () => {
+  const go = (host: Host) => letGo(host, KEY);
+  assert.deepEqual(after(go, "Paint", mine), ["Paint", { ...mine, ...project }]);
+  assert.deepEqual(after(go, "Paint", undefined), ["Paint", project]);
+  assert.deepEqual(after(go, "Paint", mine, (host) => host.setDraft(startOf(KEY), other)), ["Paint", other]);
+  assert.deepEqual(after(go, "Paint", undefined, (host) => host.setDraft(KEY, "Ring")), ["Ring", undefined]);
 });

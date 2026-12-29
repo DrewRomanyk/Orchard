@@ -201,6 +201,7 @@ for (const [where, begins] of [["to begin with a Lead", true], ["to a Lead that 
     mock.loseAnswers = mock.loseNews = false;
     await page.goto(`${orchard.url}?again#/projects/prj-pack/new`);
     await expect(talk(page).getByText("Paint the tower")).toBeVisible();
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("orchard.words.1 new task in")!).value), "the other words still go for a new project").toBe("new");
     await page.goto(`${orchard.url}#/new`);
     await expect(wish(page)).toHaveValue("Ring only by day");
     await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Bells");

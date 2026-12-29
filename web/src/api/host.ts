@@ -1,5 +1,5 @@
 import { eventReader } from "./events.ts";
-import { ANSWER, isTap, keptNowhere, NEW_TASK, taskOf, WISH_IN, type Kept, type Whose, type Written } from "./kept.ts";
+import { ANSWER, isTap, keptNowhere, NEW_TASK, startOf, WISH_IN, wordsOf, type Kept, type Whose, type Written } from "./kept.ts";
 import { inMemory, type Keep } from "./key.ts";
 import { knowsAll, typeAt } from "./known.ts";
 import type { Command, LogLine, Refusal, Session } from "./types.ts";
@@ -66,9 +66,9 @@ interface Entry {
 
 /**
  * The owner signed out of this session. It has the page's half of the key, which every tab can read in the browser anyway, so
- * that a word that comes late never ends a newer session or takes its words.
+ * that a word that comes late never ends a newer session or takes its words. What was written in those `upTo` it goes.
  */
-interface Left { left: string; demo: boolean }
+interface Left { left: string; upTo: string[]; demo: boolean }
 
 interface Options {
   fetch?: typeof fetch;
@@ -234,22 +234,38 @@ export class Host {
       this.#drafts.delete(key);
       if (whose) kept?.drop(whose, key);
     } else {
-      const written = { value, session: whose?.session };
+      const was = this.#drafts.get(key);
+      // The same tap once more took nothing else along.
+      const again = isTap(key) && was !== undefined && JSON.stringify(was.value) === JSON.stringify(value);
+      const written = { value, session: whose?.session, mark: again ? was.mark : Math.random().toString(36).slice(2) };
       this.#drafts.set(key, written);
       if (whose) kept?.write(whose, key, written);
-      // Another window can have made room since, or takes away what it wrote for the same project. The words alone would come back
-      // without what was chosen for them. A tap of another window is over when that one says so.
-      if (whose && kept) for (const [other, was] of this.#drafts) {
-        if (other === key || taskOf(other) !== taskOf(key)) continue;
-        // Only words claim the rest. Whoever just looks at another project locks nobody out of what they are writing, and wrote no word anew.
-        const words = key === taskOf(key);
-        if ((!words || isTap(other)) && kept.holds(whose, other, was.value)) continue;
-        const again = words ? { ...written, value: was.value } : was;
-        this.#drafts.set(other, again);
-        kept.write(whose, other, again, words && other === WISH_IN && kept.holds(whose, key, value));
-      }
+      if (!again) this.#claim(key, written);
     }
     this.#tell();
+  }
+
+  /**
+   * Whoever writes words goes on with what was chosen for them, and a tap sends both. So these are written again with the same
+   * mark: another window that wrote them before does not take them away any more, and what arrived takes only them. Words go for
+   * the project that their window shows, also if another one only looked at them at its own.
+   */
+  #claim(key: string, by: Written): void {
+    const [whose, kept, words] = [this.#whose, this.#keptAt(key), wordsOf(key)];
+    if (key !== words && !isTap(key)) return;
+    for (const one of [key === words ? `${words} in` : words, startOf(words)]) {
+      const was = this.#drafts.get(one);
+      if (!was) continue;
+      const claimed = { ...by, value: was.value };
+      this.#drafts.set(one, claimed);
+      if (whose) kept?.write(whose, one, claimed, one === WISH_IN && kept.holds(whose, key, by));
+    }
+  }
+
+  /** Whether this went out with that tap, and nobody wrote it anew since. */
+  wentWith(key: string, tap: string): boolean {
+    const [one, other] = [this.#drafts.get(key), this.#drafts.get(tap)];
+    return one !== undefined && other !== undefined && one.mark === other.mark;
   }
 
   #keptAt = (key: string): Kept | undefined => (key.startsWith(NEW_TASK) ? this.#words : key.startsWith(ANSWER) ? this.#answers : undefined);
@@ -278,7 +294,7 @@ export class Host {
   /** Whether loading the page again would lose anything. Closing the tab also takes the begun answers, and a browser does not say which of the two comes. */
   hasDrafts(): boolean {
     // For which project a new task is was chosen, not written, and the address of its page says it too.
-    return [...this.#drafts].some(([key, { value }]) => key !== WISH_IN && !(this.#whose && this.#keptAt(key)?.holds(this.#whose, key, value)));
+    return [...this.#drafts].some(([key, written]) => key !== WISH_IN && !(this.#whose && this.#keptAt(key)?.holds(this.#whose, key, written)));
   }
 
   /** Finds out who is signed in, and signs in with a code if there is one. */
@@ -417,7 +433,7 @@ export class Host {
    */
   #left(left: string, demo: boolean): void {
     this.#keep.drop(left);
-    const said: Left = { left, demo };
+    const said: Left = { left, upTo: this.#keep.upTo(left), demo };
     this.#forget(said);
     this.#tabs?.postMessage(said);
     // A page from before 2026-12-29 knows only this word, and can stay open for as long as the owner is writing in it.
@@ -429,8 +445,9 @@ export class Host {
     if (this.#key === said.left && this.#status.phase.kind === "signed_in") this.#end("elsewhere");
   }
 
-  #forget({ left, demo }: Left): void {
-    const goes = ({ session }: Written) => session === undefined || !this.#keep.isNewer(session, left);
+  #forget({ upTo, demo }: Left): void {
+    // Which session nobody knows any more is older than all that somebody knows.
+    const goes = ({ session }: Written) => session === undefined || upTo.includes(session) || !this.#keep.knows(session);
     if (this.#whose?.demo === demo) for (const [key, one] of this.#drafts) if (goes(one)) this.#drafts.delete(key);
     for (const kept of [this.#words, this.#answers]) kept.forget({ demo }, goes);
     this.#tell();
@@ -857,7 +874,6 @@ export class Host {
         if (!(await Promise.race([this.#renewAll(), ended.then(() => false)]))) throw new Error("Not everything was loaded");
         if (life !== this.#life) return;
         whole = true;
-        failures = 0;
         this.#set({ ...this.#status, online: true });
         const came = early.join("");
         early = undefined;
@@ -871,6 +887,9 @@ export class Host {
       }
       if (life !== this.#life) return;
       this.#set({ ...this.#status, online: false, failedAt: this.#now() });
+      // What is lost over and over although it can be loaded, as over a wrong 401, is asked for less and less often too.
+      if (whole && line.signal.reason !== DOUBT) failures = 0;
+      else whole = false;
       await this.#wait(whole ? 250 : pause(failures++));
     }
   }
@@ -897,7 +916,7 @@ export class Host {
   #lost(): void {
     if (this.#status.phase.kind !== "signed_in") return;
     if (this.#status.online) this.#set({ ...this.#status, online: false });
-    this.#line.abort();
+    this.#line.abort(DOUBT);
   }
 
   #heard(): void {
@@ -935,6 +954,9 @@ export class Host {
   }
 }
 
+
+/** Why the page itself let go of a stream. */
+const DOUBT = new DOMException("Lost", "AbortError");
 
 function pause(failures: number): number {
   return Math.min(5000, 500 * 2 ** failures);

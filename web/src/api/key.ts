@@ -10,8 +10,10 @@ export interface Keep {
   drop(key: string | undefined): void;
   /** Whether the next page can read it. */
   works(): boolean;
-  /** Whether the one session began after the other here. Of what nobody knows any more, nothing is newer. */
-  isNewer(one: string, other: string): boolean;
+  /** This session and those that began before it here, as far as this page knows. */
+  upTo(key: string): string[];
+  /** Whether it is one of the last that began here. */
+  knows(key: string): boolean;
 }
 
 const KEY = "orchard.page-key";
@@ -26,12 +28,12 @@ const PROBE = { name: "orchard.probe-key", value: "0".repeat(64) };
 export function keepIn(storage: () => Pick<Storage, "getItem" | "setItem" | "removeItem">): Keep {
   const stored = () => (quietly(() => storage().getItem(ORDER)) ?? "").split(" ").filter(Boolean);
   const after = (all: string[], key: string) => (all.includes(key) ? all : [...all, key].slice(-MOST));
-  /** What this page met itself. */
+  /** What was stored when this page met its sessions, and these themselves, also if there was no room for them. */
   let met: string[] = [];
-  /** None that is there now began before one that was noted. */
+  /** Whatever is noted already began before the one that is there now. */
   const note = (key: string) => {
-    met = after(met, key);
     const all = stored();
+    met = [...all, key].reduce(after, met);
     if (!all.includes(key)) quietly(() => storage().setItem(ORDER, after(all, key).join(" ")));
   };
   const read = () => {
@@ -52,7 +54,8 @@ export function keepIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
       storage().removeItem(PROBE.name);
       return true;
     }) ?? false,
-    isNewer: (one, other) => [stored(), met].some((all) => all.includes(other) && all.indexOf(one) > all.indexOf(other)),
+    upTo: (key) => (met.includes(key) ? met.slice(0, met.indexOf(key) + 1) : [key]),
+    knows: (key) => key === read() || [...stored(), ...met].includes(key),
   };
 }
 
