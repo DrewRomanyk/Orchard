@@ -63,7 +63,8 @@ export function useWays(tap: RefObject<HTMLButtonElement | null>, account: Accou
   const refuse = (says: ReactNode) => { say({ text, says }); refused.current = { chosen: once.current, at: performance.now() }; return undefined; };
   const take = () => {
     const chosen = once.current;
-    if (refused.current?.chosen === chosen && performance.now() - refused.current!.at < 500) return undefined;
+    const last = refused.current;
+    if (last !== undefined && last.chosen === chosen && performance.now() - last.at < 500) return undefined;
     const way = chosen ?? usual;
     const had = seen.current;
     seen.current = run;

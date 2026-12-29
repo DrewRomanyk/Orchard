@@ -1,3 +1,4 @@
+// Guards tap: a tap or a key sends in the way that the owner chose or lets the words wait, and never interrupts in its place
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { otherWay, usualWay } from "../../src/talk/way.ts";
