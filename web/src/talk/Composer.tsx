@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import type { Read } from "../api/host.ts";
 import { NEW_INITIATIVE } from "../api/kept.ts";
@@ -18,7 +18,7 @@ import { Act, When } from "../ui/parts.tsx";
 import { usePlace } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { useGoesOnTyping } from "../ui/focus.ts";
-import { isNew } from "../ui/moved.ts";
+import { isNew, renews } from "../ui/moved.ts";
 import { focusOn, useChange, useDraft, useHost, useSending, useUnsure, VoiceContext, type Change } from "../ui/use.ts";
 import { GOES_ON_SOON, isGoingOn, tooLong } from "../ui/words.ts";
 import { isWaiting } from "./steps.ts";
@@ -174,10 +174,16 @@ export function Field({ id, label, placeholder, written: { text, set, told }, bu
   useGoesOnTyping(field, place);
   // The key does not send later by itself: who answers and what that costs may not have been on the page yet. So the page says that it did nothing.
   const [lost, lose] = useState<{ text: string; why: string }>();
+  // Words can come from elsewhere, such as from another window beside those of a tap that got lost.
+  const known = useRef(text.trim());
+  useLayoutEffect(() => {
+    if (text.trim() && text.trim() !== known.current && tap.current) renews(tap.current);
+    known.current = text.trim();
+  }, [text, tap]);
   return (
     <div data-slot="words" className="grid grid-cols-[minmax(0,1fr)] gap-1 rounded-lg border border-input bg-popover p-1.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
       {above}
-      <Textarea ref={field} id={id} rows={1} aria-label={label} placeholder={placeholder} disabled={busy || told !== undefined} value={text} onChange={(event) => { lose(undefined); set(event.target.value || undefined); }}
+      <Textarea ref={field} id={id} rows={1} aria-label={label} placeholder={placeholder} disabled={busy || told !== undefined} value={text} onChange={(event) => { known.current = event.target.value.trim(); lose(undefined); set(event.target.value || undefined); }}
         className="max-h-[40dvh] min-h-9 touch:min-h-touch resize-none border-0 bg-transparent px-2 py-1.5 text-lg outline-none"
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || matchMedia("(pointer: coarse)").matches) return;

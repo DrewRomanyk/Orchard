@@ -73,7 +73,13 @@ test("Enter after another account began to pay sends nothing until the owner has
  * Presses Enter in the words, or taps or presses a key on the button, in the very moment in which the page first says `says`, faster than anybody can read that. With
  * `words` it writes them first.
  */
-const sendAtOnce = (page: Page, says: string, { words, button: by }: { words?: string; button?: "tap" | "Enter" | " " | "held" } = {}) => page.evaluate(({ says, words, by }) => {
+const sendAtOnce = (page: Page, says: string, { words, button: by }: { words?: string; button?: "tap" | "Enter" | " " | "held" | "before" } = {}) => page.evaluate(({ says, words, by }) => {
+  const press = (kind: string, on: HTMLElement, key: string) => on.dispatchEvent(new KeyboardEvent(kind, { key, bubbles: true, cancelable: true }));
+  if (by === "before") {
+    const button = [...document.querySelectorAll<HTMLElement>("[data-slot=words] button")].find((one) => one.textContent === "Send")!;
+    button.focus();
+    press("keydown", button, " ");
+  }
   const look = new MutationObserver(() => {
     const fields = [...document.querySelectorAll<HTMLTextAreaElement>("[data-slot=words] textarea")];
     const field = fields.find((one) => one === document.activeElement) ?? fields[0];
@@ -95,14 +101,14 @@ const sendAtOnce = (page: Page, says: string, { words, button: by }: { words?: s
         } else if (by) {
           // What the browser makes of a key on a button.
           button.focus();
-          const key = by === "held" ? " " : by;
-          button.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+          const key = by === "Enter" ? by : " ";
+          if (by !== "before") press("keydown", button, key);
           // The space bar clicks as it goes up, and by then the button can take a key again.
           setTimeout(() => {
-            button.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
+            press("keyup", button, key);
             button.click();
           }, by === "held" ? 700 : 0);
-        } else field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+        } else press("keydown", field, "Enter");
       }, 30);
     }));
   });
@@ -256,7 +262,7 @@ for (const [when, before] of [["while nothing was written yet", ""], ["with word
     await expect.poll(() => orchard.sent().length).toBe(1);
   });
 
-for (const [what, button] of [["a tap", "tap"], ["Enter on the button", "Enter"], ["the space bar on the button", " "], ["the space bar on the button, held for a while,", "held"]] as const)
+for (const [what, button] of [["a tap", "tap"], ["Enter on the button", "Enter"], ["the space bar on the button", " "], ["the space bar on the button, held for a while,", "held"], ["the space bar that went down on the button before, and up", "before"]] as const)
   test(`${what} right after the Lead got another model sends nothing, and the page does not say that the button moved`, async ({ page, orchard }) => {
     const { mock } = orchard;
     const lead = mock.project("prj-pack").lead!;
@@ -354,4 +360,42 @@ test("Enter right after Back brought another project without a Lead sends nothin
   await sendAtOnce(page, "Orchard has no Lead yet");
   await page.evaluate(() => history.back());
   await heldBack(page, orchard.sent);
+});
+
+test("Enter right after “Change it” brought words of another window sends nothing, and typing makes nobody wait", async ({ page, orchard }) => {
+  await orchard.open("projects/prj-pack/new-initiative");
+  const field = page.locator("[data-slot=words] textarea");
+  await field.fill("by day");
+  const other = await page.context().newPage();
+  await other.goto(`${orchard.url}#/projects/prj-pack/new-initiative`);
+  const theirs = other.locator("[data-slot=words] textarea");
+  await expect(theirs).toBeEnabled();
+  await page.route(/\/lead\/messages$/, (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
+  await send(page).click();
+  const change = page.getByRole("button", { name: "Change it" });
+  await expect(change).toBeVisible();
+  await theirs.fill("Ring");
+  await other.close();
+  const tried = orchard.sent().length;
+  await page.unroute(/\/lead\/messages$/);
+  await rested(send(page));
+  // The owner's own key brings them, and the next one follows at once.
+  await page.evaluate(() => {
+    [...document.querySelectorAll("button")].find((one) => one.textContent === "Change it")!.click();
+    const field = document.querySelector<HTMLTextAreaElement>("[data-slot=words] textarea")!;
+    const press = () => {
+      if (!field.value.startsWith("Ring") || field.disabled) return void requestAnimationFrame(press);
+      document.body.dataset.pressed = `Send off: ${[...document.querySelectorAll("button")].find((one) => one.textContent === "Send")!.getAttribute("aria-disabled")}`;
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    };
+    press();
+  });
+  await expect(page.locator("body")).toHaveAttribute("data-pressed", "Send off: false");
+  await expect(page.getByText(TOO_NEW)).toBeVisible();
+  await expect(field).toHaveValue("Ring\n\nby day");
+  expect(orchard.sent()).toHaveLength(tried);
+  await rested(send(page));
+  await field.press("End");
+  await field.pressSequentially("light");
+  await expect(send(page)).not.toHaveAttribute("data-new");
 });

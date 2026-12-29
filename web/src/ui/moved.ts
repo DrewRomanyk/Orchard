@@ -125,10 +125,16 @@ export const goes = () => { if (!owns) went = performance.now(); };
  * aimed at no place, but nobody has read yet who gets the words now.
  */
 export function isNew(button: HTMLElement): boolean {
-  looks.get(button)?.(); // The key can come before the next frame.
+  looks.get(button)?.look(); // The key can come before the next frame.
   return button.dataset.new !== undefined;
 }
-const looks = new WeakMap<HTMLElement, () => void>();
+const looks = new WeakMap<HTMLElement, { look: () => void; rest: Rest }>();
+
+/** What this button sends is something else since now, which the owner did not write. So it is new, also right after a tap of theirs. */
+export const renews = (button: HTMLElement): void => {
+  const its = looks.get(button);
+  if (its) rests(button, its.rest, true);
+};
 
 type Rest = Partial<Record<"moved" | "new", ReturnType<typeof setTimeout>>>;
 /**
@@ -170,7 +176,7 @@ export function useMoved(button: RefObject<HTMLElement | null>, who?: string): M
     reaches.current = who;
   }, [who, button]);
   useLayoutEffect(() => {
-    if (button.current) looks.set(button.current, look.current);
+    if (button.current) looks.set(button.current, { look: look.current, rest: rest.current });
     if (!owns && button.current && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words]"))) rests(button.current, rest.current, true);
     return goes;
   }, [button]);
