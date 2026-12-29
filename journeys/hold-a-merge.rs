@@ -567,7 +567,9 @@ async fn checks_and_reviews_in_orchard_count_for_exactly_the_commit_that_it_sent
     state("pass").await?;
     // The owner accepted it. Without their word, and without a review, nobody has looked at it.
     let as_the = async |role: &str| {
-        let sql = "UPDATE result_decisions SET role=?";
+        let sql = "UPDATE result_decisions SET role=?1,
+            permission=iif(?1='owner','own_tap','setting'), setting=iif(?1='owner',NULL,1),
+            generation=iif(?1='lead',1,NULL)";
         sqlx::query(sql).bind(role).execute(&change.desk.raw).await
     };
     for role in ["lead", "checks"] {

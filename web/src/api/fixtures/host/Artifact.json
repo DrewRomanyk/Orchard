@@ -210,6 +210,16 @@
         "valueTitle": "went well"
       }
     ],
+    "hold": {
+      "own": {
+        "at": "2026-12-21T22:20:00Z",
+        "by": "Kim",
+        "number": 7
+      },
+      "there": "the label “hold”, set by lee",
+      "underWay": true,
+      "unknown": false
+    },
     "icon": "switch",
     "id": "artifact-1",
     "kept": [
