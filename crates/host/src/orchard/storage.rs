@@ -481,7 +481,9 @@ mod tests {
     fn nothing_behind_a_link_and_nothing_half_removed_is_offered() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
-        let places = Places::open(&root.join("data")).unwrap();
+        let data = root.join("data");
+        fs::create_dir(&data).unwrap();
+        let places = Places::open(&data).unwrap();
         let fill = |folder: &Path| {
             fs::create_dir_all(folder.join("orchard")).unwrap();
             fs::create_dir_all(folder.join("bun")).unwrap();
