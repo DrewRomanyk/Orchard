@@ -1853,6 +1853,70 @@ test("a link that does not sign in says why", async () => {
   assert.match(problem()!, /^Orchard did not answer/);
 });
 
+/** A page that is signed out, whose codes the test answers one by one. */
+async function signedOut() {
+  const { wire, host, kind, renewed } = beside();
+  wire.held.add("POST /api/session");
+  const codes = () => wire.posts().map(({ body }) => body!["code"]);
+  const says = () => {
+    const { phase } = host.status();
+    return phase.kind === "signed_out" ? phase.problem : phase.kind;
+  };
+  const answers = async (nth: number, status: number, body?: unknown) => { wire.posts()[nth]!.answer(status, body); await settle(); };
+  return { wire, host, kind, renewed, codes, says, answers };
+}
+const USED = { error: "forbidden", message: "That code does not work." };
+
+test("a code that is opened while an earlier one is on its way goes out after it, and the page says only what became of the last one", async () => {
+  const { wire, host, codes, says, answers } = await signedOut();
+  await host.open();
+  void host.take("first");
+  void host.take("second");
+  await settle();
+  assert.deepEqual(codes(), ["first"], "each waits for the one before");
+  const heard: unknown[] = [];
+  host.subscribe(() => void heard.push(says()));
+  await answers(0, 403, USED);
+  assert.deepEqual([codes(), says()], [["first", "second"], undefined]);
+  wire.posts()[1]!.drop();
+  await settle();
+  assert.match(says()!, /^Orchard did not answer/);
+  assert.equal(heard.includes(USED.message), false, "the words about the first one never stood there");
+});
+
+test("a code that is opened while an earlier one signs in is used up before the page loads again", async () => {
+  const { wire, host, codes, answers, renewed } = await signedOut();
+  await host.open();
+  void host.take("first");
+  void host.take("second");
+  await settle();
+  await answers(0, 200, { signedIn: true, owner: "Drew", pageKey: "token" });
+  assert.deepEqual([codes(), renewed()], [["first", "second"], 0]);
+  assert.equal(wire.posts()[1]!.headers["x-orchard-page-key"], "token", "so the Host begins no second session");
+  await answers(1, 200, { signedIn: true, owner: "Drew" });
+  assert.deepEqual([wire.keep.read(), renewed()], ["token", 1]);
+});
+
+for (const away of [false, true]) test(`a code that is opened while the page ${away ? "cannot reach Orchard" : "still asks who is signed in"} goes out after the one it was loaded with`, async () => {
+  const { wire, host, kind, codes, says, answers } = await signedOut();
+  wire.up = !away;
+  wire.held.add("GET /api/session");
+  void host.open("first");
+  await settle();
+  void host.take("second");
+  await settle();
+  assert.deepEqual([kind(), codes()], [away ? "unreachable" : "opening", []]);
+  wire.held.delete("GET /api/session");
+  if (away) wire.up = true;
+  else wire.calls[0]!.answer(200, { signedIn: false });
+  await settle();
+  await settle();
+  await answers(0, 403, USED);
+  assert.deepEqual([codes(), says()], [["first", "second"], undefined]);
+  await answers(1, 200, { signedIn: true, owner: "Drew", pageKey: "token" });
+  assert.equal(wire.keep.read(), "token");
+});
+
 test("the time is the Host's, and nobody knows it while the Host may be gone", async () => {
   const at = Date.parse("2026-12-23T12:00:00Z");
   // This device is two hours ahead.

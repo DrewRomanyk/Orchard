@@ -156,15 +156,52 @@ test("without its half of the sign-in the page asks for a code, once, and a new 
 });
 
 test("a link that does not sign in says why, and a new code works", async ({ page, orchard }) => {
+  const sent: string[] = [];
+  // Before the page is there, because one request may still go past while Chrome begins to hold them back, and the mock would answer it.
+  await page.route("**/api/session", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    sent.push((route.request().postDataJSON() as { code: string }).code);
+    return sent.at(-1) === "lost-on-the-way" ? route.abort() : route.fallback();
+  });
   await page.goto(`${orchard.url}#code=used-before`);
   await expect(page.getByRole("alert")).toContainText("does not work");
-  await page.route("**/api/session", (route) => route.request().method() === "POST" ? route.abort() : route.fallback());
   await page.goto(`${orchard.url}#code=lost-on-the-way`);
+  await expect.poll(() => sent).toEqual(["used-before", "lost-on-the-way"]);
   await expect(page.getByRole("alert")).toContainText("Orchard did not answer.");
-  await page.unroute("**/api/session");
   await page.getByLabel("One-time code").fill(orchard.mock.code);
   await page.keyboard.press("Enter");
   await expect(page.locator("#main")).toBeVisible();
+});
+
+for (const last of ["lost-on-the-way", "one that works"]) test(`a link opened before the one before it has an answer counts: ${last}`, async ({ page, orchard }) => {
+  const sent: string[] = [];
+  let answer = () => {};
+  const waits = new Promise<void>((done) => (answer = done));
+  await page.route("**/api/session", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { code } = route.request().postDataJSON() as { code: string };
+    sent.push(code);
+    if (code === "used-before") await waits;
+    return code === "lost-on-the-way" ? route.abort() : route.fallback();
+  });
+  await page.goto(`${orchard.url}#code=used-before`);
+  await expect.poll(() => sent).toEqual(["used-before"]);
+  const second = last === "lost-on-the-way" ? last : orchard.mock.code;
+  await page.goto(`${orchard.url}#code=${second}`);
+  await expect.poll(() => page.url()).toBe(orchard.url);
+  answer();
+  if (last === "lost-on-the-way") await expect(page.getByRole("alert")).toContainText("Orchard did not answer.");
+  else await expect(page.locator("#main")).toBeVisible();
+  expect(sent).toEqual(["used-before", second]);
+});
+
+test("a link opened by an owner who is signed in goes to Orchard, and they stay signed in", async ({ page, orchard }) => {
+  await orchard.open("settings");
+  const answered = page.waitForResponse((one) => one.url().endsWith("/api/session") && one.request().method() === "POST");
+  await page.goto(`${orchard.url}#code=${orchard.mock.code}`);
+  expect((await answered).status()).toBe(200);
+  await expect(page.locator("#main")).toBeVisible();
+  await expect(page).toHaveURL(orchard.url);
 });
 
 test("a browser that stores nothing says so, and works until the page loads again", async ({ page, orchard }) => {

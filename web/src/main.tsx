@@ -19,10 +19,7 @@ openSettings();
 openWindow();
 focusOnClick();
 followSections();
-const code = openAddress((later) => {
-  if (host.status().phase.kind === "signed_in") void host.useUp(later);
-  else void host.signIn(later);
-});
+const code = openAddress((later) => void host.take(later));
 const host = new Host({ tabs: new BroadcastChannel("orchard"), renew: () => location.reload(), keep: inBrowser, words: wordsInBrowser, answers: answersInTab });
 followPresses(host);
 void host.open(code);
