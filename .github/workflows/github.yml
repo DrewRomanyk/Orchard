@@ -183,17 +183,25 @@ jobs:
         name: Run
         run: exec mise exec -- node scripts/github/parts.mjs run "$PART"
       - *tell
-      # Everybody can read it. failed-pages.mjs says what may be in it. Last, so that a slow one takes no time from what the result needs.
+      # Behind the result of this part, so that nothing here can delay, lose or change it. A test that then passed in all tries does not make
+      # the job fail, so these run after a pass too. Everybody can read the files, and failed-pages.mjs says what may be in them.
+      - &kept
+        name: Pictures and traces of failed page tests
+        id: kept
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: exec mise exec -- node scripts/github/parts.mjs kept
       - &failed
         name: Keep pictures and traces of failed page tests
-        # A test that then passed in all tries does not make the job fail.
-        if: always()
-        # Without them the result is the same.
+        # Only a new folder that the step before filled to its end.
+        if: ${{ !cancelled() && steps.kept.outputs.folder != '' }}
         continue-on-error: true
+        timeout-minutes: 5
         uses: *upload
         with:
           name: failed-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/failed
+          path: ${{ steps.kept.outputs.folder }}
           if-no-files-found: ignore
           retention-days: 7
   alone:
@@ -217,6 +225,7 @@ jobs:
       - *web
       - *run
       - *tell
+      - *kept
       - *failed
   result:
     # The only job that can say that a check passed. It also runs after one that failed, was cut or never began.
