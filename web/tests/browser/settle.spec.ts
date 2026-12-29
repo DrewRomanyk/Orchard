@@ -1,6 +1,6 @@
 // Guards tap: no tap puts away an answer that nobody has read
 import type { Locator, Page } from "@playwright/test";
-import { audit, expect, presses, sidebar, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, expect, presses, sidebar, styled, tapRow, test, type Orchard } from "./orchard.ts";
 
 // The owner settles a thread or snoozes it. Both only take it out of sight.
 
@@ -203,7 +203,7 @@ test("the words that a tap on a time was refused can move the rows, so the next 
   await orchard.open("settings");
   const one = await row(page, "h1");
   // So low that the choice stands above the row, with room to grow also by day, when it has "Later today" as well.
-  await one.locator("xpath=ancestor::li[1]").evaluate((el) => { el.style.marginTop = "200px"; });
+  await styled(page, 'li:has([data-thread="h1"]):not(:has(li)) { margin-top: 200px; }');
   await page.setViewportSize({ width: page.viewportSize()!.width, height: Math.ceil((await one.boundingBox())!.y) + 60 });
   await one.evaluate((el) => el.scrollIntoView({ block: "end" }));
   if (test.info().project.name === "phone") await one.locator("xpath=ancestor::li[1]").locator('[data-more="thread.h1"]').click();
@@ -221,9 +221,12 @@ test("the words that a tap on a time was refused can move the rows, so the next 
   // By now a new tap would be meant for that too.
   await stood(page);
   await lift();
-  await expect(choices(page).getByRole("alert")).toContainText(CHANGED);
-  await (await presses(page, await middle(choices(page).getByRole("button", { name: /^Next week/ }))))();
-  expect((await middle(morning)).y, "the words moved it").toBeLessThan(at.y - 8);
+  // In the frame in which the words have moved the rows, or on a busy computer the half second would be over.
+  const moved = await page.waitForFunction((y) => {
+    const [morning, next] = ["Tomorrow morning", "Next week"].map((name) => [...document.querySelectorAll("[data-slot=popover-content] button")].find((one) => one.textContent.startsWith(name))?.getBoundingClientRect());
+    return document.querySelector("[data-slot=popover-content] [role=alert]") && morning && next && morning.y + morning.height / 2 < y - 8 && { x: next.x + next.width / 2, y: next.y + next.height / 2 };
+  }, at.y, { polling: "raf", timeout: 4000 });
+  await (await presses(page, (await moved.jsonValue()) as { x: number; y: number }))();
   await expect(choices(page).getByRole("alert")).toContainText(CHANGED);
   expect(awayOf(orchard)).toEqual([]);
   // Whoever has seen where they stand now can choose.
