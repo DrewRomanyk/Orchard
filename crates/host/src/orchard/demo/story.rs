@@ -681,6 +681,7 @@ impl Visitor {
             revision: 1,
             newest: 1,
             publication: 0,
+            accepted: None,
             plan: task.plan.version,
             closes: vec![],
             stops: vec![],

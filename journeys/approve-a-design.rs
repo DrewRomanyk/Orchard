@@ -858,7 +858,6 @@ async fn the_same_design_with_other_advice_is_another_version() -> Result<()> {
     assert_eq!(writes(2, false, "It harms").await?, Designed::Saved(3));
     assert_eq!(advised().await?, (false, "It harms".into()));
     // It says nothing about what the owner writes themselves.
-    let store = &work.desk.store;
     done(work.writes("Mine", 3).await?);
     assert_eq!(work.view().await?.optional[0].advice, None);
     Ok(())
