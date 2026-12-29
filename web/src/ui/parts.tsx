@@ -66,7 +66,6 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   const disabled = Boolean(reason) || change.busy;
   const means = () => (disabled ? undefined : JSON.stringify(facts));
   const all = [{ name: children, onAct, look, title }, ...also];
-  // The page moves all of them together, so the first one says it for all.
   const draw = ({ name, onAct, look = "plain", title }: (typeof all)[number], i: number) => (
     <button
       key={i}

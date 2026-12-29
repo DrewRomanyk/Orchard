@@ -53,6 +53,9 @@ const REACH = 16;
 /** What every button that sends does now, and whether the page has just moved it. */
 const guards = new WeakMap<Element, { means: () => string | undefined; moved: () => boolean }>();
 
+/** Whether it, or the list that it stands in, rests because the page moved it. */
+const isResting = (el: Element) => el.closest("[data-moved]") !== null;
+
 /** Everything that takes a tap itself and that a browser could give one to that went down there. */
 function around(x: number, y: number): Map<HTMLElement, Near> {
   const near = new Map<HTMLElement, Near>();
@@ -60,11 +63,14 @@ function around(x: number, y: number): Map<HTMLElement, Near> {
     const { left, right, top, bottom, width, height } = el.getBoundingClientRect();
     const far = Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom));
     if (!width || far > REACH) continue;
-    // Its place that is nearest to the finger, but not the very edge, because corners are round.
-    const [aside, down] = [Math.min(NEAR, width / 2), Math.min(NEAR, height / 2)];
-    const there = document.elementFromPoint(Math.min(Math.max(x, left + aside), right - aside), Math.min(Math.max(y, top + down), bottom - down));
+    // Its place that is nearest to the finger. Corners are round, so that is not the very edge, unless something lies over the rest.
+    const at = (within: number) => {
+      const [aside, down] = [Math.min(within, width / 2), Math.min(within, height / 2)];
+      return document.elementFromPoint(Math.min(Math.max(x, left + aside), right - aside), Math.min(Math.max(y, top + down), bottom - down));
+    };
+    const [there, edge] = [at(NEAR), at(1)];
     const guard = guards.get(el);
-    near.set(el, { stand: standOf(el), means: guard?.means(), early: guard?.moved(), far, top: el.contains(there) ? el : there });
+    near.set(el, { stand: standOf(el), means: guard?.means(), early: guard ? guard.moved() : isResting(el), far, top: el.contains(there) || el.contains(edge) ? el : there });
   }
   return near;
 }
@@ -106,7 +112,8 @@ const clicks = (name: string, within?: number) => {
 export function followPresses(host: Pick<Host, "subscribe">): void {
   for (const kind of ["click", "keydown", "input"]) addEventListener(kind, own, true);
   addEventListener("pointerdown", ({ target, pointerId, clientX: x, clientY: y }) => {
-    fingers.set(pointerId, last = { on: target, nth: ++count, x, y, beside: target instanceof Element && target.closest(TAKES) ? undefined : around(x, y) });
+    const on = target instanceof Element ? target : undefined;
+    fingers.set(pointerId, last = { on: target, nth: ++count, x, y, early: on && isResting(on), beside: on?.closest(TAKES) ? undefined : around(x, y) });
   }, true);
   addEventListener("pointercancel", ({ pointerId }) => { fingers.delete(pointerId); }, true);
   addEventListener("pointerup", ({ pointerId, timeStamp }) => {
@@ -136,6 +143,8 @@ export function followPresses(host: Pick<Host, "subscribe">): void {
     // What went down after that and is still down can be meant as well, and then nobody knows.
     const unsure = !known && [...fingers.values()].some(({ nth }) => nth! > (its?.nth ?? 0));
     began = down ?? (unsure ? { on: null } : its?.press);
+    // It can be the click of another one that went up. A tap beside a button needs to be sure of its place.
+    if (began && !down && !known && lifted.filter(({ clicked }) => !clicked).length > 1) began = { ...began, beside: undefined };
     // One that the page makes itself leaves the browser's own to come.
     if (!isTrusted) return;
     if (down) return void fingers.delete(pointerId);
@@ -217,19 +226,20 @@ export function useMoved(button: RefObject<HTMLElement | null>): Meant {
       cancelAnimationFrame(frame);
     };
   }, [host, button]);
-  const moved = () => {
+  /** News moves all answers to a question together, so the first one says it for all. What `shifts` draws can also move only one of them. */
+  const moved = (el: HTMLElement) => {
     look.current(); // The tap can come before the next frame.
-    return button.current?.dataset.moved !== undefined;
+    return [button.current, el].some((one) => one?.dataset.moved !== undefined);
   };
   return {
-    press: (el, by, means) => { if (last) Object.assign(last, { button: el, stand: standOf(el), means, early: by === "finger" && moved() }); },
+    press: (el, by, means) => { if (last) Object.assign(last, { button: el, stand: standOf(el), means, early: by === "finger" && moved(el) }); },
     misses: (el, by, means) => {
-      if (by === "finger") return moved() ? "changed" : !began || began.button !== el ? missOf(el, means) : isAsItWas(el, began, means) ? undefined : "changed";
+      if (by === "finger") return moved(el) ? "changed" : !began || began.button !== el ? missOf(el, means) : isAsItWas(el, began, means) ? undefined : "changed";
       if (!key?.button) return undefined;
       if (key.button !== el) return key.button.isConnected ? "unclear" : "changed";
       return key.means === means && key.stand?.says === el.textContent ? undefined : "changed";
     },
-    stands: (el, means) => { if (el) guards.set(el, { means, moved }); },
+    stands: (el, means) => { if (el) guards.set(el, { means, moved: () => moved(el) }); },
   };
 }
 
@@ -262,7 +272,8 @@ const isAsItWas = (el: HTMLElement, was: Was, means?: string) => {
  * as it was then, and if nothing else is about as near: Safari does not always give the tap to the nearest one. Without any press it is a screen reader.
  */
 export function missOf(el: HTMLElement, means?: string): Miss | undefined {
-  if (!began || beganOn(el) && !guards.has(el)) return undefined;
+  if (!began) return undefined;
+  if (beganOn(el) && !guards.has(el)) return began.early ? "changed" : undefined;
   const { on, x, y, beside } = began;
   if (!on) return "unclear";
   if (document.elementFromPoint(x!, y!) !== on) return "changed";
