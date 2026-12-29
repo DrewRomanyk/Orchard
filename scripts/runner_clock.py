@@ -26,6 +26,17 @@ class Clock:
         until its time is over. With pauses of 20 ms that is hundreds of looks, which take a busy computer a minute."""
         self.env["PLAYED_LEAST"] = str(round(seconds * 1000))
 
+    def stands_in(self, seconds):
+        """After so much time no pause of the plugin moves it, until `goes_on`. For what a test does at that time: a busy computer
+        may take long for it, and the plugin does not wait longer because of that. Returns the time."""
+        at, new = round((self.now() + seconds) * 1000), self.folder / "stands.new"
+        new.write_text(str(at))
+        new.replace(self.folder / "stands")
+        return at / 1000
+
+    def goes_on(self):
+        (self.folder / "stands").unlink(missing_ok=True)
+
     def now(self):
         """In seconds, since the test began."""
         return self.file.stat().st_size / 1000

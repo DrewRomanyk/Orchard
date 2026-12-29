@@ -143,14 +143,18 @@ class Fake:
         self.clock.passes(seconds, self.connections.asker)
 
     def connects_after(self, seconds):
-        """It takes the next connections only so long after they came. What the plugin does meanwhile moves the clock."""
-        takes = self.server.get_request
+        """It takes the next connection only in so long. What the plugin does meanwhile moves the clock, which then stands until the
+        connection is taken."""
+        takes, due = self.server.get_request, self.clock.stands_in(seconds)
 
         def late():
-            until = self.clock.now() + seconds
-            while self.asks and self.clock.now() < until:
+            self.server.get_request = takes
+            while self.asks and self.clock.now() < due:
                 time.sleep(0.002)
-            return takes()
+            try:
+                return takes()
+            finally:
+                self.clock.goes_on()
         self.server.get_request = late
 
     def save(self):
@@ -282,8 +286,9 @@ class Fake:
                     "ORCHARD_PLUGIN_DATA": str(self.data), **self.clock.env,
                 },
             )
-        finally:  # Or a connection that comes late waits for ever.
+        finally:  # Or a connection that comes late waits for ever, and so does the next call if none came.
             self.asks = False
+            self.clock.goes_on()
         assert done.returncode == 0, f"It ended with {done.returncode}"
         answer = read(done.stdout)
         ANSWER.validate(answer)

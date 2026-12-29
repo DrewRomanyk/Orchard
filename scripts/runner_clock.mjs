@@ -2,15 +2,15 @@
 //
 // Its file has a byte for each millisecond that passed, so several programs can move it on at once. A pause of the plugin
 // takes as long as ever, and moves it on if it is long enough to count. A limit only waits for it, and has a file in `due`
-// until it counted.
-import { appendFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+// until it counted. While the file `stands` is there, no pause moves it beyond the time in that file.
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { Socket } from "node:net";
 import { join } from "node:path";
 import pauses from "node:timers/promises";
 
 const { PLAYED_CLOCK: folder, PLAYED_FROM: from, PLAYED_PAUSES: shortest, PLAYED_LEAST: least } = process.env;
-const file = join(folder, "now"), passed = () => statSync(file).size, began = passed();
+const file = join(folder, "now"), stands = join(folder, "stands"), passed = () => statSync(file).size, began = passed();
 Date.now = () => Number(from) + passed();
 performance.now = () => passed() - began;
 
@@ -19,9 +19,25 @@ const inNode = (time) => (time >= 1 && time <= 2 ** 31 - 1 ? Math.ceil(time) : 1
 const pause = pauses.setTimeout;
 pauses.setTimeout = async (time, ...more) => {
   const said = await pause(time, ...more);
-  if (inNode(time) >= Number(shortest)) appendFileSync(file, Buffer.alloc(Math.max(inNode(time), Number(least))));
+  if (inNode(time) >= Number(shortest)) await goesOn(Math.max(inNode(time), Number(least)));
   return said;
 };
+/** The time in the file, or none. The test can take it away at any moment. */
+function standsAt() {
+  try {
+    return Number(readFileSync(stands));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return Infinity;
+  }
+}
+async function goesOn(time) {
+  const first = Math.min(time, Math.max(0, standsAt() - passed()));
+  appendFileSync(file, Buffer.alloc(first));
+  if (first === time) return;
+  while (existsSync(stands)) await pause(2);
+  appendFileSync(file, Buffer.alloc(time - first));
+}
 syncBuiltinESMExports();
 
 // On a busy computer the other end can hear of an end only a moment later, so it is told to wait for that.
