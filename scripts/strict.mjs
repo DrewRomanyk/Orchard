@@ -163,9 +163,17 @@ export function whyStrict(changes) {
 export const toGuard = (why, asked) => AREAS.filter(one => asked.includes(one) || why[one].some(file => !SCRIPTS.test(file)));
 export const areasOf = changes => AREAS.filter((area) => whyStrict(changes)[area].length > 0);
 
-/** The areas that lines such as `Strict: data, rights` in these texts name. After "no" only the name of an area counts, and any other word that nobody knows counts as all of them, because it asked for something. */
+/**
+ * Each line such as `Strict: data, rights` in this text, and the areas that it names. After "no" only the name of an area counts, and any other word that nobody knows
+ * counts as all of them, because it asked for something. `isPlain` is one with nothing beside "no" or its areas. In any other an area can count that nobody meant.
+ */
+export function strictLines(text) {
+  return [...(text ?? "").replaceAll("\r", "").matchAll(/^[ *_`-]*Strict[*_`]*:[*_` ]*(.*)$/gim)].map(([line, said]) => {
+    const words = said.toLowerCase().split(/[^a-z]+/).filter(one => one && one !== "and"), isOfAreas = words.every(one => AREAS.includes(one)), asked = words[0] === "no" || isOfAreas ? words : AREAS;
+    return { line: line.trim(), areas: AREAS.filter(one => asked.includes(one)), isPlain: isOfAreas || words.join() === "no" };
+  });
+}
 export function saidStrict(...texts) {
-  const lines = texts.flatMap(text => [...(text ?? "").replaceAll("\r", "").matchAll(/^[ *_`-]*Strict[*_`]*:[*_` ]*(.*)$/gim)].map(([, said]) => said.toLowerCase().split(/[^a-z]+/).filter(one => one && one !== "and")));
-  const asked = lines.flatMap(words => words[0] === "no" || words.every(one => AREAS.includes(one)) ? words : AREAS);
-  return AREAS.filter(one => asked.includes(one));
+  const lines = texts.flatMap(strictLines);
+  return AREAS.filter(area => lines.some(one => one.areas.includes(area)));
 }

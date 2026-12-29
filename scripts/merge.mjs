@@ -1,6 +1,7 @@
 // Merges finished pull requests into main, each by itself:
 //
 //   node scripts/merge.mjs status            how main stands, and each open pull request: what it conflicts with, how its check ended, what makes it strict
+//   node scripts/merge.mjs status <number>   only that one. Whoever wrote a review sees there if its second line asks for more than the files do
 //   node scripts/merge.mjs merge <number>    merges it if its quick check is green on exactly its last commit, a review says that nothing is open,
 //                                            and it does not conflict. If main was red for more than an hour, only with --repairs "<how this repairs it>"
 //   node scripts/merge.mjs mac <number>      on a Mac: runs the Mac's part of its last commit and writes that down there. `mac main` does it for main
@@ -12,7 +13,8 @@
 //   Review at <the whole ID of the commit> by <who>: nothing open
 //   Strict: no
 //
-// Of a strict change, see strict.mjs, the first one begins with "Strict review", and the second can add areas and take none away. A review
+// Of a strict change, see strict.mjs, the first one begins with "Strict review", and the second can add areas and take none away. It has nothing
+// but "no" or these areas, and the reasons stand below it, because each area that it names counts, also behind a "no". A review
 // still counts if after its commit only main was merged in, without a conflict. Any other last words than "nothing open" stop the merge,
 // until the same reader says "nothing open" of that commit or a later one. So does every other comment of somebody who may write here,
 // because it may say no in words that no script knows. One that says nothing against the merge begins with "Answer".
@@ -27,7 +29,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CHANCE, overdue, putDown, readIssues } from "./chance-issues.mjs";
-import { AREAS, changesOf, saidStrict, toGuard, whyStrict } from "./strict.mjs";
+import { AREAS, changesOf, saidStrict, strictLines, toGuard, whyStrict } from "./strict.mjs";
 import { ORIGINS, TRUNK } from "./trunk.mjs";
 import { coveredBy, failedByThemselves, failedSoFar, failedTests, HIDDEN, last, lastLinux, ofFailed, ONLY_BY_CHANCE, PASSED_THE_WHOLE, QUICK, read, WHOLES, whyFailed } from "./what-ran.mjs";
 
@@ -187,11 +189,28 @@ function macsLast(number, head) {
 }
 
 const FIELDS = "number,title,state,isDraft,baseRefName,headRefName,headRefOid,body,comments,reviews";
-/** The areas that make a pull request strict, by its files, its text or what somebody said there, and those of them whose guards have to run. */
+/**
+ * The areas that make a pull request strict, by its files, its text or what somebody said there, those of them whose guards have to run, and
+ * the lines that ask for more than the files do. For scripts alone no guard runs, so a line asks for more there as well.
+ */
 function strictnessOf(pull) {
-  const why = whyStrict(changesOf(root, git("merge-base", ORIGINS, pull.headRefOid), pull.headRefOid)), asked = saidStrict(pull.body, ...saidAt(pull).map(one => one.body));
-  return { areas: AREAS.filter(one => why[one].length > 0 || asked.includes(one)), guarded: toGuard(why, asked) };
+  const why = whyStrict(changesOf(root, git("merge-base", ORIGINS, pull.headRefOid), pull.headRefOid));
+  const texts = [{ body: pull.body, where: "its text" }, ...saidAt(pull).map(({ body, url }) => ({ body, where: url ?? "a review at GitHub" }))], asked = saidStrict(...texts.map(one => one.body));
+  const byFiles = toGuard(why, []), said = texts.flatMap(({ body, where }) => strictLines(body).map(one => ({ ...one, where, more: one.areas.filter(area => !byFiles.includes(area)) }))).filter(one => one.more.length > 0);
+  return { areas: AREAS.filter(one => why[one].length > 0 || asked.includes(one)), guarded: toGuard(why, asked), said };
 }
+/** Without a character that steers a terminal or turns the direction of a text. Anybody can open a pull request of a public repository, and give it any words. */
+const harmless = said => said.replaceAll(/[\p{C}\p{Zl}\p{Zp}]/gu, one => `\\u{${one.codePointAt(0).toString(16)}}`);
+/** How a line was read. */
+const sayRead = ({ line, areas, where }) => `"${harmless(line.length > 200 ? `${line.slice(0, 200)}…` : line)}" in ${where} counts as ${and(areas)}.`;
+/** Each line once, and of many only the first ones. */
+function sayAllRead(said) {
+  const all = [...new Set(said.map(sayRead))];
+  return [...all.slice(0, 5), ...all.length > 5 ? [`There are ${all.length - 5} more such lines.`] : []];
+}
+const PLAIN = 'Each area that such a line names counts, also behind a "no", and after anything else a word that no script knows counts as all three. If that was not meant, whoever wrote it leaves nothing but "no" or the areas that the change alters in this line, and puts the reasons below it.';
+/** The same for a refusal: only what may not have been meant. */
+const sayUnclear = said => said.some(one => !one.isPlain) ? ` ${[...sayAllRead(said.filter(one => !one.isPlain)), PLAIN].join(" ")}` : "";
 /** What GitHub says about something here, or nothing if it does not answer that. */
 function told(what) {
   try {
@@ -232,22 +251,22 @@ function merge(number, flag, how) {
   const statuses = statusesOf(head), check = lastLinux(statuses);
   if (!check) refuse(`Nobody has checked #${number} at ${short(head)}. This asks for it: gh pr edit ${number} --add-label check`);
   if (check.state !== "success" || !check.description.startsWith(`Passed ${QUICK}`) && !check.description.startsWith(PASSED_THE_WHOLE)) refuse(`The quick check of #${number} at ${short(head)} is not green: ${check.description}`);
-  const { areas, guarded } = strictnessOf(pull), missing = guarded.filter(one => !coveredBy(check).includes(one));
-  if (missing.length > 0) refuse(`#${number} is strict, and its check did not run all that guards ${and(missing)}. Put the line "Strict: ${guarded.join(", ")}" into its text, then take the label "check" off and put it on again. A branch that is older than this rule takes in ${TRUNK} first.`);
+  const { areas, guarded, said } = strictnessOf(pull), missing = guarded.filter(one => !coveredBy(check).includes(one));
+  if (missing.length > 0) refuse(`#${number} is strict, and its check did not run all that guards ${and(missing)}. Put the line "Strict: ${guarded.join(", ")}" into its text, then take the label "check" off and put it on again. A branch that is older than this rule takes in ${TRUNK} first.${sayUnclear(said)}`);
   const reviews = reviewsIn(pull), unread = reviews.find(one => !one.commit), known = reviews.filter(one => one.commit), [open] = openIn(known, head);
   if (unread) refuse(`#${number} has a comment that is no review a script can read, so it may say no: "${unread.line.slice(0, 100)}". Whoever wrote it writes it as the top of merge.mjs says, or begins it with "Answer" if it says nothing against the merge.`);
   const no = [...new Map(pull.reviews.filter(one => ["APPROVED", "CHANGES_REQUESTED"].includes(one.state)).toSorted((a, b) => Date.parse(a.submittedAt) - Date.parse(b.submittedAt)).map(one => [one.author?.login, one])).values()].find(one => one.state === "CHANGES_REQUESTED");
   if (no) refuse(`${no.author?.login} asked for changes of #${number} at GitHub. Only they take that back, or somebody dismisses it there.`);
   if (open) refuse(`A review of #${number} by ${open.by} does not say "nothing open": ${open.found}. The same reader has to say that of ${short(open.commit)} or a later commit.`);
   const wanted = areas.length > 0 ? "strict review" : "review", its = known.filter(one => one.isGood && (one.isStrict || areas.length === 0));
-  if (its.length === 0) refuse(`#${number} has no ${wanted}${areas.length > 0 ? `, which a change of ${and(areas)} needs` : ""}. The top of merge.mjs says how one is written.`);
+  if (its.length === 0) refuse(`#${number} has no ${wanted}${areas.length > 0 ? `, which a change of ${and(areas)} needs` : ""}. The top of merge.mjs says how one is written.${sayUnclear(said)}`);
   const review = its.findLast(one => isBefore(one.commit, head) && isOnlyMerged(one.commit, head));
   if (!review) refuse(`The last ${wanted} of #${number} read ${short(its.at(-1).commit)}, and more than ${TRUNK} came after that. Somebody has to read ${short(head)}.`);
   if (!/^[ *_`]*Strict[*_`]*:[*_` ]*\w/im.test(review.body)) refuse(`The review of #${number} by ${review.by} has no line "Strict: no" or "Strict: data, rights, start", so nobody answered whether it alters what may start, who may do what or how data is kept.`);
   // Not every change needs the Mac's part, but none merges with a red one.
   const mac = macsLast(number, head);
   if (mac?.state === "failure") refuse(`#${number} is red on a Mac, because the Mac's part did not pass at ${short(mac.at)}: ${mac.description}. ${HELPS}`);
-  if (areas.includes("start") && !(mac?.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac ? `the Mac's part did not pass at ${short(mac.at)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}. On a Mac: node scripts/merge.mjs mac ${number}`);
+  if (areas.includes("start") && !(mac?.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac ? `the Mac's part did not pass at ${short(mac.at)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}.${sayUnclear(said.filter(one => one.more.includes("start")))} On a Mac: node scripts/merge.mjs mac ${number}`);
 
   const reds = redTrunk(), isRed = reds.length > 0, isLate = isRed && reds[0].minutes > PATIENCE;
   if (isLate && !how) refuse(`${sayRed(reds)}. After ${PATIENCE} only a repair merges. If this is one: merge ${number} --repairs "<how>"`);
@@ -262,9 +281,8 @@ function merge(number, flag, how) {
   console.log(`#${number} is merged at ${short(head)}. GitHub now checks the whole of ${TRUNK}.`);
 }
 
-function status() {
-  const pulls = JSON.parse(gh("pr", "list", "--state", "open", "--base", TRUNK, "--limit", "200", "--json", FIELDS));
-  fetch(...pulls.map(one => one.headRefOid));
+/** How `main` stands. */
+function sayTrunk() {
   const { commits, all, wholesOf } = trunkSoFar();
   const played = commits.find(at => ["success", "failure"].includes(macOf(all(at))?.state)), itsMac = played && macOf(all(played));
   if (itsMac?.state === "failure") console.log(`${TRUNK} IS RED ON A MAC since ${short(played)} or before: ${itsMac.description}\nThat stops no merge by itself. If one of these tests guards something, let nothing merge but its repair.\n`);
@@ -279,10 +297,18 @@ function status() {
   });
   console.log(reds.length > 0 ? sayRed(reds) : `${TRUNK} is not red.`);
   console.log(good ? `The newest commit of ${TRUNK} that passed everything, also the Mac's part: ${good}` : `None of the last 50 commits of ${TRUNK} has passed everything, with the Mac's part.`);
+}
+
+function status(number) {
+  if (number !== undefined && !/^\d+$/.test(number)) refuse("Name the number of a pull request, or none for all.");
+  const pulls = JSON.parse(gh("pr", "list", "--state", "open", "--base", TRUNK, "--limit", "200", "--json", FIELDS)).filter(one => number === undefined || one.number === Number(number));
+  if (number !== undefined && pulls.length === 0) refuse(`#${number} is no open pull request into ${TRUNK}.`);
+  fetch(...pulls.map(one => one.headRefOid));
+  if (number === undefined) sayTrunk();
   for (const pull of pulls) {
-    const { files } = joined(ORIGINS, pull.headRefOid), { areas } = strictnessOf(pull);
-    console.log(`\n#${pull.number} ${pull.title}${pull.isDraft ? " (draft)" : ""}\n  ${short(pull.headRefOid)}: ${lastLinux(statusesOf(pull.headRefOid))?.description ?? "not checked"}`
-      + `${areas.length > 0 ? `\n  strict: ${areas.join(", ")}` : ""}${files ? `\n  conflicts with ${TRUNK} in ${files.join(", ")}` : ""}`);
+    const { files } = joined(ORIGINS, pull.headRefOid), { areas, said } = strictnessOf(pull);
+    console.log(`\n#${pull.number} ${harmless(pull.title)}${pull.isDraft ? " (draft)" : ""}\n  ${short(pull.headRefOid)}: ${lastLinux(statusesOf(pull.headRefOid))?.description ?? "not checked"}`
+      + `${areas.length > 0 ? `\n  strict: ${areas.join(", ")}` : ""}${[...sayAllRead(said), ...said.some(one => !one.isPlain) ? [PLAIN] : []].map(one => `\n    ${one}`).join("")}${files ? `\n  conflicts with ${TRUNK} in ${files.join(", ")}` : ""}`);
   }
 }
 
@@ -381,7 +407,7 @@ function chance(given) {
 
 const [what, ...given] = process.argv.slice(2), command = new Map(Object.entries({ status, merge, mac, chance })).get(what);
 try {
-  if (!command) refuse(`Usage: node scripts/merge.mjs status | merge <number> [--repairs "<how>"] | mac <number or ${TRUNK}> | chance <commit or ${TRUNK}>`);
+  if (!command) refuse(`Usage: node scripts/merge.mjs status [<number>] | merge <number> [--repairs "<how>"] | mac <number or ${TRUNK}> | chance <commit or ${TRUNK}>`);
   await command(...given);
 } catch (error) {
   console.error([error.message, error.code === "ETIMEDOUT" && "It took longer than a minute."].filter(Boolean).join("\n"));
