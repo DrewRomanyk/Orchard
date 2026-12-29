@@ -346,11 +346,18 @@ impl Known {
         self.results.iter().flatten().map(String::as_str)
     }
 
-    /// The results of every change but the last, for [`Known::task`].
+    /// The results beside [`Known::result`], for [`Known::task`].
     fn also(&self) -> Vec<&str> {
+        let whole = self.result().is_some();
         let mut all: Vec<_> = self.results().collect();
-        all.pop();
+        if whole {
+            all.pop();
+        }
         all
+    }
+
+    pub fn has_several(&self) -> bool {
+        self.lines.len() > 1
     }
 
     /// `words` are its own, in the form that the rules take, and `also` is what [`Known::also`] gives.
@@ -818,8 +825,18 @@ impl<'a> Look<'a> {
         };
         let result = known.result_of(line);
         result.is_some_and(|result| {
-            now.is_merged(result) || known.sent.get(result) == Some(&Sent::Merged)
+            let at_github = known.sent.get(result) == Some(&Sent::Merged);
+            now.is_merged(result) || at_github && !now.owner_says_not_merged(result)
         })
+    }
+
+    /// Whether what stands on this change can begin on the base branch: somebody who can tell says now that
+    /// it is in there. GitHub alone cannot, because a pull request can go into another branch.
+    pub fn has_the_code_of(&self, task: &str, line: &str) -> bool {
+        let known = self.board.find(task);
+        let result = known.and_then(|known| known.result_of(line));
+        let now = self.find(task).zip(result);
+        now.is_some_and(|(now, result)| now.is_merged_now(result))
     }
 
     fn reads(&self, id: &str, point: Point) -> Reading {

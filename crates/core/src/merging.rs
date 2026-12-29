@@ -51,8 +51,6 @@ pub enum Place {
     /// The one that it stands on was merged as something else than this one was built on. So nobody
     /// checked or reviewed both together.
     OnAnother,
-    /// The design does not name it any more.
-    Out,
 }
 
 /// Whether somebody holds it at its source.
@@ -75,9 +73,8 @@ pub enum Merging {
     Held,
     /// Nobody can tell whether somebody holds it.
     HoldUnknown,
-    /// See [`Place`], like the next two. Only this one stops the owner's tap too.
+    /// See [`Place`]. This one stops the owner's tap too.
     OnOpen,
-    Out,
     /// Somebody wants changes first, or nobody can tell.
     Opposed,
     OnAnother,
@@ -121,10 +118,8 @@ impl Merging {
             _ if here.hold_unknown => return Self::HoldUnknown,
             HeldThere::No | HeldThere::NoSuch => {}
         }
-        match here.place {
-            Place::OnOpen => return Self::OnOpen,
-            Place::Out => return Self::Out,
-            Place::Free | Place::OnAnother => {}
+        if here.place == Place::OnOpen {
+            return Self::OnOpen;
         }
         if here.opposed || kind.is_some() && !all(|kind| &kind.unopposed) {
             return Self::Opposed;
@@ -216,7 +211,6 @@ mod tests {
         for (place, why) in [
             (Place::Free, Merging::Free),
             (Place::OnOpen, Merging::OnOpen),
-            (Place::Out, Merging::Out),
             (Place::OnAnother, Merging::OnAnother),
         ] {
             assert_eq!(Merging::of(Some(&kind), &good(), at(place, false)), why);

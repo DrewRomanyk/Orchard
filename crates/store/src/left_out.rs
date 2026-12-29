@@ -93,12 +93,16 @@ impl Store {
             return Ok(earlier.into());
         }
         let line: Option<Option<String>> =
-            sqlx::query_scalar("SELECT line FROM left_out_now WHERE space=? AND task=? AND id=?")
-                .bind(space)
-                .bind(task)
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?;
+            // Nobody works on it again before a design names it.
+            sqlx::query_scalar(
+                "SELECT o.line FROM left_out_now o JOIN lines l ON l.space=o.space AND l.id=o.line
+                WHERE o.space=? AND o.task=? AND o.id=? AND l.out_by IS NULL",
+            )
+            .bind(space)
+            .bind(task)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
         let Some(line) = line.flatten() else {
             return Ok(Refusal::Outdated.into());
         };
@@ -244,26 +248,4 @@ pub(crate) async fn is_left_out(
     .fetch_optional(tx)
     .await?;
     Ok(now.as_deref() == shown)
-}
-
-/// The same for an approval, which ends it for every change that is still to do. What was left out of a
-/// merged one stays so, see [`crate::lines::approve`].
-pub(crate) async fn are_left_out(
-    tx: &mut SqliteConnection,
-    space: &str,
-    task: &str,
-    shown: Option<&str>,
-    of_changes: &[String],
-) -> Result<bool> {
-    let lines = lines::of_task(tx, space, task).await?;
-    let mut now = BTreeSet::new();
-    let keeps = match lines.len() {
-        ..=1 => BTreeSet::new(),
-        _ => Board::read(tx, space).await?.merged_lines(task),
-    };
-    for line in lines.iter().filter(|line| !keeps.contains(*line)) {
-        now.extend(left_out(tx, space, line).await?.map(|one| one.id));
-    }
-    let shown = of_changes.iter().cloned().chain(shown.map(Into::into));
-    Ok(now == shown.collect())
 }

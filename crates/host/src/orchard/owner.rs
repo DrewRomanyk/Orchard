@@ -209,7 +209,7 @@ pub(super) fn refused(why: No) -> Refusal {
         ),
         No::PhaseBlocked(Blocker::ChangeBelow) => (
             Problem::Blocked,
-            "The change that this one stands on has to be accepted first.",
+            "The change that this one stands on has to come first.",
         ),
         No::PhaseBlocked(Blocker::OtherChange) => (
             Problem::Blocked,

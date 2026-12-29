@@ -14,7 +14,7 @@ use crate::{
     events::HostEvent,
     identities,
     initiatives::takes_no_more,
-    left_out::{are_left_out, ends},
+    left_out::ends,
     lines::{self, ChangesShown},
     optional::{self, Advice, Choice, Optional},
     rollouts::{MayMove, begin, goes_on, moves},
@@ -359,7 +359,6 @@ impl Store {
                 None => true,
             };
         if !same
-            || !are_left_out(&mut tx, space, task, shown.left_out, shown.changes.left_out).await?
             || !optional::fits(&mut tx, space, task, shown.optional).await?
             || (open, working, undecided) != (closes, stops, outdates)
         {
@@ -375,10 +374,11 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         let of = (task, shown.revision);
-        let changes = match lines::as_shown(&mut tx, space, of, shown.changes).await? {
-            Ok(changes) => changes,
-            Err(refusal) => return Ok(refusal.into()),
-        };
+        let changes =
+            match lines::as_shown(&mut tx, space, of, (shown.changes, shown.left_out)).await? {
+                Ok(changes) => changes,
+                Err(refusal) => return Ok(refusal.into()),
+            };
         let was_off = optional::off_in(&mut tx, space, task).await?;
         publish(&mut tx, tap, task, number, shown.revision, shown.optional).await?;
         optional::came_in(&mut tx, space, task, &was_off).await?;

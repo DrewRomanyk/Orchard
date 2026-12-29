@@ -597,7 +597,9 @@
     "namesChanges": {
       "changes": [
         {
+          "anew": true,
           "id": "t-1-2",
+          "merged": true,
           "name": "phone",
           "says": "goes on",
           "standsOn": "Quiet hours in the settings",
@@ -607,6 +609,7 @@
       "out": [
         {
           "id": "t-1-3",
+          "pullRequest": 8,
           "says": "Its pull request stays open, and nobody works on it.",
           "title": "Quiet hours on the watch"
         }

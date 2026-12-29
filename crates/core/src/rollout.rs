@@ -476,7 +476,7 @@ pub enum Live {
     Not(String),
     /// Also if nobody looked.
     CannotTell(String),
-    /// The design names no source. This is the change that the owner is asked about.
+    /// No source can tell. This is what the owner is asked about, with a space between several changes.
     OwnerSays(String),
     Yes,
 }

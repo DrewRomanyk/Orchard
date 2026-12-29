@@ -630,7 +630,7 @@ impl Store {
             let Some(rule) = counts(&mut tx, place, &there.kind, kind).await? else {
                 continue;
             };
-            if is_over(&mut tx, space, task, rule.choice.who).await? {
+            if is_over(&mut tx, space, (task, artifact), rule.choice.who).await? {
                 continue;
             }
             let says = rule.choice.says_already();
@@ -911,9 +911,9 @@ impl Store {
                 Err(NotNow::Rule(No::Merging(Merging::Held | Merging::HoldUnknown))) => {
                     "Somebody holds this merge, or nobody can tell."
                 }
-                Err(NotNow::Rule(No::Merging(
-                    Merging::OnOpen | Merging::OnAnother | Merging::Out,
-                ))) => "The changes of its task stand differently now.",
+                Err(NotNow::Rule(No::Merging(Merging::OnOpen | Merging::OnAnother))) => {
+                    "The changes of its task stand differently now."
+                }
                 Err(NotNow::Rule(No::Merging(_))) => {
                     "Exactly this commit is not checked and reviewed any more."
                 }
@@ -1264,7 +1264,7 @@ pub(crate) async fn rules_by_itself(
         };
         let rule = counts(tx, place, &kind, of_kind).await?;
         if let Some(rule) = rule.filter(|rule| rule.choice.who == Who::ByItself)
-            && !is_over(tx, space, &task, Who::ByItself).await?
+            && !is_over(tx, space, (&task, artifact), Who::ByItself).await?
         {
             all.push(rule);
         }
@@ -1302,7 +1302,8 @@ async fn allowed(
         Some(draft) if draft.asker == Asker::Lead => Who::Lead,
         Some(_) => Who::Worker,
     };
-    let is_over = is_over(tx, space, wanted.what.task, who).await?;
+    let of = (wanted.what.task, wanted.what.artifact);
+    let is_over = is_over(tx, space, of, who).await?;
     let project = project_of(tx, space, wanted.what.task).await?;
     let Some(project) = project.filter(|_| !is_over) else {
         return Ok(Err(NotNow::TaskIsOver.into()));
@@ -1603,16 +1604,35 @@ async fn ask_owner(
 
 /// Whether nobody may act for this task any more without the owner. The accepted result of the whole
 /// task ends the right of the Lead and of the worker. What the owner lets happen by itself goes on,
-/// because a merge often can only happen then. It ends with a dropped task and a complete initiative.
-async fn is_over(tx: &mut SqliteConnection, space: &str, task: &str, who: Who) -> Result<bool> {
+/// because a merge often can only happen then. It ends with a dropped task, a complete initiative and a
+/// design that left out the change that this is the pull request of.
+async fn is_over(
+    tx: &mut SqliteConnection,
+    space: &str,
+    (task, artifact): (&str, &str),
+    who: Who,
+) -> Result<bool> {
     if Touches::Task(task)
         .stops_request(tx, space)
         .await?
         .is_some()
+        || is_of_what_is_out(tx, space, artifact).await?
     {
         return Ok(true);
     }
     Ok(who != Who::ByItself && is_accepted(tx, space, task).await?)
+}
+
+/// Whether nobody works any more on whatever this is the pull request of. Whoever opened it.
+async fn is_of_what_is_out(tx: &mut SqliteConnection, space: &str, artifact: &str) -> Result<bool> {
+    sqlx::query_scalar(
+        "SELECT count(*)>0 AND count(*)=count(l.out_by) FROM changes_of_artifacts c
+        JOIN lines l ON l.space=c.space AND l.id=c.line WHERE c.space=? AND c.artifact=?",
+    )
+    .bind(space)
+    .bind(artifact)
+    .fetch_one(tx)
+    .await
 }
 
 async fn is_accepted(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<bool> {

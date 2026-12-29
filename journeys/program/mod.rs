@@ -1260,9 +1260,10 @@ pub fn of(task: &Value, change: usize) -> Value {
 pub fn read_changes(task: &Value) -> Value {
     let names = &task["namesChanges"];
     let named = names["changes"].as_array().unwrap().iter();
-    let named = named.map(|one| json!({ "name": one["name"], "id": one["id"] }));
+    let named =
+        named.map(|one| json!({ "name": one["name"], "id": one["id"], "merged": one["merged"] }));
     let out = names["out"].as_array().unwrap().iter();
-    let out = out.map(|one| one["id"].clone());
+    let out = out.map(|one| json!({ "id": one["id"], "pullRequest": one["pullRequest"] }));
     json!({ "named": named.collect::<Vec<_>>(), "out": out.collect::<Vec<_>>(), "leftOut": [] })
 }
 

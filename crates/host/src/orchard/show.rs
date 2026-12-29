@@ -777,12 +777,10 @@ fn how_it_stands(
         return (ChangeState::Merged, "Merged.".into());
     }
     if line.is_out {
-        let says = match open {
-            Some(number) => format!(
-                "Not in the design any more. Pull request #{number} stays open, and nobody works on it."
-            ),
-            None => "Not in the design any more. Nobody works on it.".into(),
-        };
+        let mut says = "Not in the design any more. Nobody works on it.".to_owned();
+        if let Some(stays) = super::lines::stays_outside(line) {
+            says = format!("{says} {stays}");
+        }
         return (ChangeState::Out, says);
     }
     let mut steps = task.steps_of(&line.id);
@@ -807,8 +805,8 @@ fn how_it_stands(
         }
         Status::Blocked(why) => {
             let says = match (why, below) {
-                (Blocker::ChangeBelow, Some((_, title))) => {
-                    format!("Waits until “{title}” is accepted.")
+                (Blocker::ChangeBelow, Some((below, title))) => {
+                    format!("Waits until “{title}” is {}.", still_to_be(below))
                 }
                 (Blocker::OtherChange, _) => {
                     "Next, once its agent is done with the other one.".into()
@@ -824,6 +822,14 @@ fn how_it_stands(
             (ChangeState::Yours, format!("{name} is not finished."))
         }
         Status::Done | Status::LeftOut => unreachable!("those are passed over above"),
+    }
+}
+
+/// What holds back a change that stands on this one. One that began before it stood there needs the merge.
+fn still_to_be(below: &store::LineView) -> &'static str {
+    match below.result {
+        Some(_) => "merged",
+        None => "accepted",
     }
 }
 
@@ -1127,9 +1133,10 @@ fn phase(
                 Blocker::ChangeBelow => {
                     let below = line.line.as_deref().and_then(|own| view.line(own));
                     let below = below.and_then(|own| view.line(own.stands_on.as_deref()?));
+                    let is = below.map_or("accepted", still_to_be);
                     match below.and_then(|below| below.title.as_ref()) {
-                        Some(title) => format!("“{title}” has to be accepted first."),
-                        None => "The change that it stands on has to be accepted first.".into(),
+                        Some(title) => format!("“{title}” has to be {is} first."),
+                        None => format!("The change that it stands on has to be {is} first."),
                     }
                 }
                 Blocker::OtherChange => {

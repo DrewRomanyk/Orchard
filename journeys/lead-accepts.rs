@@ -597,11 +597,15 @@ async fn a_review_of_a_design_is_none_of_the_work() -> Result<()> {
     // Without the workers that such a review has.
     let own = SqliteConnectOptions::new().filename(&trial.desk.file);
     let mut own = own.foreign_keys(false).connect().await?;
-    let designs = "UPDATE phases SET designs=1, line=NULL, part_of='Design' WHERE id=?1 AND ?2<>''";
+    let designs =
+        "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills,
+            review,designs,part_of)
+        SELECT space,'reviews-the-design',project,task,99,name,purpose,proof,1,skills,1,1,'Design'
+        FROM phases WHERE id=?1 AND ?2<>''";
     let found = "INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,
             review,decision,decided_by,decided_at)
-        SELECT space,'of-the-design',?1,1,1,files,publication,'','[]','findings','accepted','orchard',at
-        FROM results WHERE id=?2";
+        SELECT space,'of-the-design','reviews-the-design',1,1,files,publication,'','[]','findings','accepted','orchard',at
+        FROM results WHERE id=?2 AND ?1<>''";
     for change in [designs, found] {
         let change = sqlx::query(change).bind(&reviews).bind(&result);
         assert_eq!(change.execute(&mut own).await?.rows_affected(), 1);

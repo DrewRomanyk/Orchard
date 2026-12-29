@@ -120,17 +120,18 @@ pub(crate) struct PhaseFacts {
 
 /// The columns of the `phase_facts` view, as `f`, that decide what a phase is doing.
 pub(crate) const FACTS: &str =
-    "f.task, f.line, f.place, f.stands_on, f.below, f.elsewhere, f.is_first, f.publication, f.base, f.generation,
+    "f.task, f.line, f.place, f.stands_on, f.below, f.began_on_it, f.elsewhere, f.is_first, f.publication, f.base, f.generation,
     f.redo_after, f.active, f.open_question, f.has_message, f.news_wait, f.accepted, f.left_out,
     f.proposed";
 
-/// Whether the change that this one stands on is not merged.
-fn stands_on_open(row: &SqliteRow, look: Option<&Look<'_>>) -> Result<bool> {
+/// Whether the base branch has not got the change that this one stands on, as far as somebody can tell now.
+/// The word of the owner alone does not bring its code there.
+fn needs_below(row: &SqliteRow, look: Option<&Look<'_>>) -> Result<bool> {
     let on: Option<&str> = row.try_get("stands_on")?;
     let of = row.try_get::<Option<&str>, _>("task")?.zip(on);
     Ok(look
         .zip(of)
-        .is_some_and(|(look, (task, line))| !look.is_merged(task, line)))
+        .is_some_and(|(look, (task, line))| !look.has_the_code_of(task, line)))
 }
 
 impl PhaseFacts {
@@ -157,19 +158,28 @@ impl PhaseFacts {
         let task: Option<&str> = row.try_get("task")?;
         let place: i64 = row.try_get("place")?;
         let holds = |look: &Look<'_>| task.is_some_and(|task| look.holds(task, place));
-        let below: Option<&str> = row.try_get("below")?;
+        let is_first: bool = row.try_get("is_first")?;
         let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
+        let stands_on_open = match is_first && generation == 0 {
+            true => row.try_get::<Option<&str>, _>("below")?.is_none() && needs_below(row, look)?,
+            // It goes on where it began, whatever becomes of the one below. Another version of the design can
+            // say only later that it stands on one, and then it waits until the base branch has that.
+            false => {
+                let of = task.zip(row.try_get::<Option<&str>, _>("stands_on")?);
+                let is_open = |((task, line), look): (_, &Look<'_>)| !look.is_merged(task, line);
+                !row.try_get::<bool, _>("began_on_it")? && of.zip(look).is_some_and(is_open)
+            }
+        };
         // Earlier work was reopened and accepted again since the last worker here.
         let news_wait: Option<&str> = row.try_get("news_wait")?;
         let new_base = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;
         Ok(Facts {
             approved: row.try_get::<i64, _>("publication")? > 0,
-            previous_done: row.try_get("is_first")?
-                || row.try_get::<Option<&str>, _>("base")?.is_some(),
+            previous_done: is_first || row.try_get::<Option<&str>, _>("base")?.is_some(),
             held: look.is_some_and(holds),
             // Nothing stores yet which other design one was written against.
             read_again: false,
-            stands_on_open: below.is_none() && stands_on_open(row, look)?,
+            stands_on_open,
             elsewhere: row.try_get("elsewhere")?,
             worker: if generation == 0 {
                 Worker::Never
@@ -198,7 +208,7 @@ impl PhaseFacts {
         let generation = row.try_get::<Option<i64>, _>("generation")?.unwrap_or(0);
         // Where the first step begins if its change stands on another one, until the base branch has the
         // work of that one. What began goes on from where it did.
-        let on_below = generation == 0 && row.try_get("is_first")? && stands_on_open(row, look)?;
+        let on_below = generation == 0 && row.try_get("is_first")? && needs_below(row, look)?;
         let base: Option<String> = row.try_get(if on_below { "below" } else { "base" })?;
         let is_anew = generation > 0 && generation == row.try_get::<i64, _>("redo_after")?;
         let begins_again = match is_anew && row.try_get("is_first")? {

@@ -376,6 +376,26 @@ fn goes(allowed: Allowed) -> String {
     }
 }
 
+/// Nobody works on that change any more, so nothing happens to its pull request without a tap of the owner.
+/// What still had to look at it is no less than before.
+#[tokio::test]
+async fn a_rule_leaves_the_pull_request_of_a_change_that_is_out_alone() -> Result<()> {
+    let change = Change::open().await?;
+    change.sent("one").await?;
+    change.desk.another_change(&change.task).await?;
+    let of = format!("UPDATE sendings SET artifact='{}'", change.id);
+    change.sql(&of).await?;
+    let planned = change.plan().await?;
+    assert!(planned.is_some(), "it could be merged");
+    let out = |is: &str| format!("UPDATE lines SET out_by={is} WHERE number=1");
+    change.sql(&out("1")).await?;
+    let over = Allowed::No(NotNow::TaskIsOver);
+    assert_eq!(change.by_rule().await?, over);
+    assert_eq!(change.plan().await?.map(|_| ()), None);
+    done(change.taps(MERGE).await?);
+    Ok(())
+}
+
 /// The owner sets it in Orchard. Their own tap does not go around it, everything else at the change goes on,
 /// and it is theirs to say when it ends.
 #[tokio::test]
@@ -996,6 +1016,20 @@ async fn the_same_commit_of_another_change_counts_only_for_that_one() -> Result<
         (SELECT id FROM phases WHERE line LIKE '%-2' AND position=6)";
     change.sql(clear).await?;
     assert!(change.plan().await?.is_some(), "its own review");
+
+    // Somebody puts the commit of the first change onto this pull request, which had another one. What is
+    // known about that is no yes here, and a no is one.
+    change
+        .sql("UPDATE sendings SET commit_id='two', files='two' WHERE id='s-2'")
+        .await?;
+    says("'clear'", &format!("NOT IN {of_other}")).await?;
+    change
+        .rests_as(Merging::Unchecked, "of another change")
+        .await?;
+    says("'findings'", &format!("NOT IN {of_other}")).await?;
+    change
+        .rests_as(Merging::Opposed, "a no of another change")
+        .await?;
     Ok(())
 }
 
@@ -1062,11 +1096,11 @@ async fn what_stands_on_another_change_merges_after_it_and_as_it_was_built() -> 
     on("NULL").await?;
     assert!(change.plan().await?.is_some(), "built on the project");
 
-    // Of a change that the design does not name any more only the owner can merge something.
+    // Only the owner can merge something of a change that the design does not name any more.
     change
         .sql("UPDATE lines SET out_by=1 WHERE number=1")
         .await?;
-    change.rests_as(Merging::Out, "taken out").await?;
+    assert!(change.plan().await?.is_none(), "taken out");
     done(change.taps(MERGE).await?);
     Ok(())
 }

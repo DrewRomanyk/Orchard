@@ -1,21 +1,27 @@
 //! What the page shows about several changes of one task, and what it sends back about them with an
 //! approval. The store has the rules, see decision 024.
 
-use orchard_store::{
-    ChangeShown, ChangesNamed, ChangesShown, LineView, SendingState, Stood, TaskView,
-};
+use orchard_store::{ChangeShown, ChangesNamed, ChangesShown, LineView, SendingState, TaskView};
 
 use super::{Orchard, Reply, SPACE};
 use crate::types::{ChangeOut, NamedChange, NamedChanges, ReadChanges, Task};
 
 /// The pull request of a change that is open now.
 pub(super) fn open_number(line: &LineView) -> Option<i64> {
-    match line.sending.as_ref()?.state {
-        SendingState::Opened {
-            number,
-            stood: Stood::Open,
-            ..
-        } => Some(number),
+    line.sending.as_ref()?.state.open_number()
+}
+
+/// What stays outside of a change on which nobody works any more. Orchard closes nothing by itself.
+pub(super) fn stays_outside(line: &LineView) -> Option<String> {
+    let state = &line.sending.as_ref()?.state;
+    match (state, state.open_number()) {
+        (_, Some(number)) => Some(format!(
+            "Pull request #{number} stays open at GitHub until somebody closes it there."
+        )),
+        (SendingState::Half { .. }, _) => Some(
+            "Sending it stopped halfway, so a branch or a pull request of it may be at GitHub."
+                .into(),
+        ),
         _ => None,
     }
 }
@@ -41,8 +47,8 @@ fn shown(view: &TaskView, named: Result<ChangesNamed, String>) -> Option<NamedCh
         let there = line.as_deref().and_then(|line| view.line(line));
         let says = match there {
             None => "New",
-            Some(there) if there.is_merged => "Merged already",
-            Some(there) if there.is_out => "Comes back",
+            Some(there) if named.merged.contains(&there.id) => "Merged already",
+            Some(there) if named.back.contains(&there.id) => "Comes back",
             Some(there) if named.goes_on.as_ref() == Some(&there.id) => {
                 "Goes on with the work so far"
             }
@@ -55,20 +61,24 @@ fn shown(view: &TaskView, named: Result<ChangesNamed, String>) -> Option<NamedCh
             name: one.name.clone(),
             title: one.title.clone(),
             says: says.into(),
+            anew: there
+                .is_none_or(|there| named.back.contains(&there.id))
+                .then_some(true),
+            merged: there
+                .is_some_and(|there| named.merged.contains(&there.id))
+                .then_some(true),
             id: line.clone(),
             stands_on: below.map(|(_, title)| (*title).to_owned()),
         }
     });
     let out = named.out.iter().filter_map(|id| view.line(id)).map(|line| {
-        let says = match open_number(line) {
-            Some(number) => format!(
-                "Nobody works on it any more. Pull request #{number} stays open at GitHub until somebody \
-                 closes it there."
-            ),
-            None => "Nobody works on it any more. What was done stays in Orchard.".into(),
-        };
+        let stays = stays_outside(line);
+        let stays = stays.unwrap_or_else(|| "What was done stays in Orchard.".into());
+        let says = format!("Nobody works on it any more. {stays}");
+        let open = named.open.iter().find(|(id, _)| *id == line.id);
         ChangeOut {
             id: line.id.clone(),
+            pull_request: open.map(|(_, number)| *number),
             title: (line.title.as_ref()).map_or_else(|| view.summary.title.clone(), Clone::clone),
             says,
         }
@@ -85,6 +95,8 @@ fn shown(view: &TaskView, named: Result<ChangesNamed, String>) -> Option<NamedCh
 pub(super) struct Read {
     named: Vec<ChangeShown>,
     out: Vec<String>,
+    merged: Vec<String>,
+    open: Vec<(String, i64)>,
     left_out: Vec<String>,
 }
 
@@ -93,10 +105,16 @@ impl Read {
         let Some(read) = read else {
             return Self::default();
         };
+        let merged = read.named.iter().filter(|one| one.merged == Some(true));
+        let merged = merged.filter_map(|one| one.id.clone()).collect();
+        let open = read.out.iter();
+        let open = open.filter_map(|one| Some((one.id.clone(), one.pull_request?)));
         let named = read.named.into_iter().map(|one| (one.name, one.id));
         Self {
+            merged,
+            open: open.collect(),
             named: named.collect(),
-            out: read.out,
+            out: read.out.into_iter().map(|one| one.id).collect(),
             left_out: read.left_out,
         }
     }
@@ -105,6 +123,8 @@ impl Read {
         ChangesShown {
             named: &self.named,
             out: &self.out,
+            merged: &self.merged,
+            open: &self.open,
             left_out: &self.left_out,
         }
     }

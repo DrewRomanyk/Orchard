@@ -276,6 +276,10 @@ pub fn not_theirs(why: NotTheirs) -> Refusal {
             "This task only reads what somebody else wrote, so it is done once you accept it."
         }
         NotTheirs::NoFlag => "This task ships behind no flag.",
+        NotTheirs::NotMerged => {
+            "Its flag is about all changes of this task, and one of them is not merged. Say of each change \
+             first that it is merged."
+        }
     };
     Refusal::new(Problem::Blocked, words)
 }

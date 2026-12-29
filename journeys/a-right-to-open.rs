@@ -1166,9 +1166,19 @@ async fn each_change_of_a_task_is_opened_once_for_itself() -> Result<()> {
     let wish = office.asks(&office.lead, &task, "It is done.").await?;
     assert_eq!(wish.line, format!("{task}-2"), "what was handed in last");
     office.declines(&task, &wish.id).await?;
-    let due = store.to_create("home").await?;
-    let due: Vec<_> = due.iter().map(|one| one.line.clone()).collect();
-    assert_eq!(due, [format!("{task}-1")]);
+    let due = async || -> Result<Vec<String>> {
+        let due = store.to_create("home").await?.into_iter();
+        Ok(due.map(|one| one.line).collect())
+    };
+    assert_eq!(due().await?, [format!("{task}-1")]);
+    // From then on the right counts there for what comes next, and here still for what is there.
+    let rule = store.create_rule("home", &desk.project).await?.unwrap();
+    done(
+        store
+            .let_rule_count(tap(), &task, (&wish.id, rule.number))
+            .await?,
+    );
+    assert_eq!(due().await?, [format!("{task}-1")]);
 
     // Nor does a no to the first one end what the design allows for the second.
     let task = office.drafts("C").await?;
@@ -1186,7 +1196,12 @@ async fn each_change_of_a_task_is_opened_once_for_itself() -> Result<()> {
     let of = office.due(&task).await?.expect("it is due");
     assert_eq!((of.line, of.result), (format!("{task}-2"), result));
 
-    // What the Lead accepted of one of them keeps no other from going out.
+    // One that is open keeps no other from going out, and neither does what the Lead accepted of one.
+    let both = desk.ready("Both").await?;
+    desk.another_change(&both).await?;
+    for position in 0..6 {
+        desk.accept(&both, position).await?;
+    }
     let task = desk.task("D").await?;
     desk.approve(&task).await?;
     desk.another_change(&task).await?;
@@ -1199,14 +1214,21 @@ async fn each_change_of_a_task_is_opened_once_for_itself() -> Result<()> {
     by_lead.execute(&desk.raw).await?;
     let mut goes = vec![];
     for of in store.to_create("home").await? {
-        if of.task == task {
+        if of.task == task || of.task == both {
             let new = sending(&of.result);
             let sent = store.send_by_rule("home", &of, &new, (None, HOW), 5);
             goes.push((of.line.clone(), sent.await?.is_some()));
         }
     }
-    let [one, two] = [1, 2].map(|number| format!("{task}-{number}"));
-    assert_eq!(goes, [(one, false), (two, true)]);
+    goes.sort();
+    let mut all = vec![
+        (format!("{both}-1"), true),
+        (format!("{both}-2"), true),
+        (format!("{task}-1"), false),
+        (format!("{task}-2"), true),
+    ];
+    all.sort();
+    assert_eq!(goes, all);
     Ok(())
 }
 
@@ -1859,21 +1881,27 @@ async fn opening_the_work_again_ends_the_yes_after_a_draft() -> Result<()> {
 /// Two tasks can have one pull request. Only the changes of the one that is opened again are compared.
 #[tokio::test]
 async fn opening_the_other_task_with_the_same_draft_again_ends_the_yes() -> Result<()> {
-    for how in ["sent back", "taken back"] {
+    for how in ["sent back", "taken back", "brought back"] {
         let (office, task, other) = with_a_rule().await?;
+        let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
+        reads.bind(&other).execute(&office.desk.raw).await?;
         let (_, id) = office.has_a_draft(&task).await?;
         assert_eq!(office.adds(&other, KIND, "7", ADDRESS).await?, id);
         let first = office.hands_in(&other, "two").await?;
-        if how == "taken back" {
+        if how != "sent back" {
             office.accepts(&other, &first).await?;
         }
         office.reads(&id, ADDRESS, "sent", Some(false)).await?;
         done(office.says_yes(&id, "sent").await?);
         assert_eq!(office.acts().await?.len(), 2, "{how}");
-        if how == "taken back" {
-            office.takes_back(&other, &first).await?;
-        } else {
-            office.send_back(&first, "two").await?;
+        match how {
+            "sent back" => office.send_back(&first, "two").await?,
+            "taken back" => office.takes_back(&other, &first).await?,
+            _ => {
+                let store = &office.desk.store;
+                let left = only(store, &other).await?.left_out;
+                done(store.bring_back(tap(), &other, &left.unwrap().id).await?);
+            }
         }
         office.nothing_acts(how).await?;
     }
@@ -1921,6 +1949,45 @@ async fn opening_one_change_again_leaves_the_yes_to_another() -> Result<()> {
         let left: Vec<String> = sqlx::query_scalar(left).fetch_all(&desk.raw).await?;
         assert_eq!(left, [other], "{how}");
     }
+    Ok(())
+}
+
+/// Two changes can be the same commit for a while. What Orchard puts onto one of them says nothing about
+/// the other.
+#[tokio::test]
+async fn a_later_commit_for_one_change_leaves_the_yes_to_the_same_commit_of_another() -> Result<()>
+{
+    let (office, task, _) = with_a_rule().await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    desk.another_change(&task).await?;
+    let mut ids = vec![];
+    for (position, number) in [(0, 7), (3, 8)] {
+        let handed = done(desk.start(&task, position).await?);
+        store.lease(&handed.worker, order().policy).await?;
+        desk.propose_with(&handed, "one").await?;
+        let of = office.due(&task).await?.expect("it is due");
+        let sent = office.opens_as(&of, "one", number).await?;
+        ids.push(office.has_a_yes(&task, &sent, number).await?);
+    }
+    sqlx::query("UPDATE sendings SET commit_id='sent-7'")
+        .execute(&desk.raw)
+        .await?;
+    let eight = "https://github.com/tide/timer/pull/8";
+    office.reads(&ids[1], eight, "sent-7", Some(false)).await?;
+    done(office.says_yes(&ids[1], "sent-7").await?);
+    assert_eq!(office.acts().await?, [&*task, &*task]);
+    sqlx::raw_sql(
+        "CREATE TEMP TABLE later AS SELECT * FROM sendings WHERE number=7;
+        UPDATE later SET id='later', onto=7, number=NULL, commit_id='next', state='sending', stood=NULL,
+            request_there='no', branch_there='no';
+        UPDATE sendings SET later='later' WHERE number=7;
+        INSERT INTO sendings SELECT * FROM later; DROP TABLE later;",
+    )
+    .execute(&desk.raw)
+    .await?;
+    assert_eq!(office.acts().await?, [&*task]);
+    let begun = office.begins(&task, &ids[1]).await?;
+    assert!(matches!(begun, Allowed::Now { .. }), "{begun:?}");
     Ok(())
 }
 

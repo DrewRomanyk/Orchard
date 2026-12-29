@@ -956,3 +956,41 @@ fn the_draft_of_a_change_comes_after_the_one_that_it_stands_on() {
     );
     assert_eq!(desk.head(text(&high["branch"])), high["commit"]);
 }
+
+/// A no holds for its own change, so the owner can still let Orchard open the others with another version of
+/// the design.
+#[test]
+fn a_no_to_one_change_leaves_the_yes_to_drafts_of_the_others() {
+    let (desk, orchard, project) = begun(Orchard::start);
+    let id = orchard.draft_task(&project, "Quiet hours", SMALL_CHANGE, TWO_CHANGES);
+    let mut body = with_id(&approval(&orchard.task(&id)));
+    body["changes"] = read_changes(&orchard.task(&id));
+    orchard.tap(&approve(&id), &body);
+    hands_in(&orchard, &id);
+    let step = text(&phase(&orchard.task(&id), "Implement")["id"]).to_owned();
+    let says_no = |change: i64| {
+        desk.place.rows(&format!(
+            "INSERT INTO create_wishes(space,id,task,line,phase,generation,by,input,why,how,state,turn,at,
+                ended_by,ended_at)
+            SELECT p.space,'no-{change}',p.task,'{id}-{change}',p.id,1,'agent','{{}}','','','declined',1,1,
+                'drew',1 FROM phases p WHERE p.id='{step}' RETURNING id"
+        ));
+    };
+    let writes = |design: &str| {
+        let number = orchard.task(&id)["design"]["latest"]["number"].clone();
+        let new = json!({ "design": design, "baseRevision": number });
+        orchard.tap(&format!("/api/tasks/{id}/design"), &new);
+    };
+    says_no(1);
+    writes(&TWO_CHANGES.replace("nothing rings", "no bell rings"));
+    let may = orchard.get(&may_draft(&id));
+    assert!(may["says"].is_string(), "{may:#}");
+    says_no(2);
+    let why = orchard.get(&may_draft(&id))["why"].clone();
+    assert!(text(&why).starts_with("You said no to"), "{why}");
+    writes(&format!(
+        "{TWO_CHANGES}\n```change\nname: mail\ntitle: Quiet hours in the mail\nstands on: nothing\n```\n"
+    ));
+    let may = orchard.get(&may_draft(&id));
+    assert!(may["says"].is_string(), "one more is new: {may:#}");
+}

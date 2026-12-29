@@ -522,6 +522,9 @@ fn now_says(one: &RolloutView, titles: &[String], said: &Next) -> String {
             }
         },
         Next::Asks(ask) => match ask {
+            Ask::IsLive(changes) if changes.contains(' ') => {
+                "The changes are merged. Say when all of them run where people use them.".into()
+            }
             Ask::IsLive(change) => {
                 let is_commit = change.len() == 40 && change.chars().all(|c| c.is_ascii_hexdigit());
                 let commit = match is_commit {

@@ -8,7 +8,7 @@ The data calls a change of a task a *line*, because "change" there is already wh
 
 - **Each step that builds is of exactly one line,** and each pull request too. A step that designs is of none, because the design names the changes.
 - **What comes before and after a step is asked within its line:** where its work begins, what its result is built on, what a reopened result undoes, which step is the last one that changes files, and what the owner went on without.
-- **A line has one accepted result and one pull request that counts.** "Nothing twice" therefore counts for each line: one open sending, one open wish, and a no that holds for that line alone.
+- **A line has one accepted result and one pull request that counts.** "Nothing twice" therefore counts for each line: one open sending, one open wish, and a no that holds for that line alone. The yes to open the work as drafts goes on for the others.
 - **Two lines can have the same files and the same commit.** What checks and reviews say counts for the pull request of their own line. As long as nobody can tell whose it is, a no of either counts and a yes of none.
 - **A task is accepted only if every line is.** Who may act for a task ends then, and not with the first one.
 - **Nothing in the data says "design", "change" or "rollout".** What the page counts comes from the lines.
@@ -17,10 +17,10 @@ A line has steps of its own instead of steps that repeat. So runs, saves, result
 
 ## The design names them
 
-A design names each change with [a block](../../contracts/change/README.md) that Orchard reads without a model, so the owner approves the list that they read. The tap sends the list back as it was on screen, with what goes on, what is new and what is taken out. If any of it is different by then, nothing is approved.
+A design names each change with [a block](../../contracts/change/README.md) that Orchard reads without a model, so the owner approves the list that they read. The tap sends the list back as it was on screen: what goes on, what is new, what is taken out, which of them are merged, which have an open pull request, and what the owner went on without. If any of it is different by then, nothing is approved, because each of these decides what the approval does.
 
 - **A name makes a change the same one** in another version of the design. The first name goes to the work that a task had before its design named anything.
-- **A change that a version leaves out is out:** nobody works on it, nothing of it is sent, and nobody waits for it. Orchard closes no pull request, and the page says before the tap that an open one stays open. If its name comes back, it goes on with what was built.
+- **A change that a version leaves out is out:** nobody works on it, nothing of it is sent, and nobody waits for it. Orchard closes no pull request, and the page says before the tap that an open one stays open. No rule acts on that one any more. Its reviews still count, so taking a change out never makes a merge easier. If its name comes back, it goes on with what was built, and the page says that a yes to start holds for it again.
 - **What is merged stays,** whether a design names it or not, because it happened. What the owner went on without there stays too.
 - **A design without names is refused** once a task has several changes. Nobody could say which one the work is for.
 - **The agent may propose another split,** as another version of the design. Only an approval makes it so.
@@ -33,20 +33,21 @@ The steps of a change are the steps of the workflow once more, and the same agen
 - **What waits for a person holds up no other change.** The agent goes on with the next one that can begin, and the page says which one it works on while the owner looks at another.
 - **The lowest change that can go on does,** so what is sent back comes before what is new.
 - **A yes to start holds for the steps of every change that the design names,** also for those that come with that tap, and the page says so there. Each change has the tries that the owner chose, because one that failed often says nothing about the next.
-- **Merged means that all changes are,** for whoever waits for the task. A flag waits for all of them too.
-- **News of a pull request** go to the steps of its change. Once they are done, the owner hears them.
+- **Merged means that all changes are,** for whoever waits for the task. A flag waits for all of them too, and Orchard asks the place that shows it about the merge of each one. The owner can say of one change that it is merged, whatever became of the others, and a yes to the flag says that of none.
+- **News of a pull request** go to the steps of its change. Once they are done, the owner hears them. The agent of another change hears neither these nor what was written for the steps of the last one.
 
 ## On top of each other
 
 A change can need the work of another one. Then it stands on that one.
 
 - **It begins on accepted work.** Nobody waits for a merge to build on, and nobody builds on what no person or right accepted. Work that began goes on if the change below is sent back.
+- **It begins in the project's branch only on a merge that can be seen there now.** An earlier look does not do, nor a word of the owner alone, because the code has to be where the agent starts. The later no of the owner wins over what GitHub said.
+- **Work that began before it stood there waits for the merge,** because nothing of the change below is in it. That happens if another version of the design says it later.
 - **Its commit is on top of the one that was sent of the change below,** so nothing goes along that is not in a pull request already. As long as that one is not there, nothing of this one is sent.
 - **Its pull request is for the branch of the project,** never for the branch of the change below. What somebody merges by hand into that branch would else never reach the project. Until the lower one is merged it shows both, and says so in its first line.
 - **They merge from the bottom.** Orchard merges none whose lower one is open, also not on the owner's tap, because the lower one would go along without its own checks and yes.
 - **A yes counts for both together.** With each commit that it sends, Orchard keeps which commit it stands on. If the lower one is merged as that one, also squashed, the upper one stands as it was seen. If it is merged as anything else, no right merges the upper one any more, because nobody saw both together. The owner can, or the newest base branch comes in, which makes a new commit for new checks and a new yes.
 - **A squash makes another commit of the lower one,** so git finds lines of both sides where nobody disagrees. Orchard knows where the upper one began, and compares from there.
-- **No right merges a change that the design left out,** whatever was allowed for its task before.
 
 ## A task from before
 

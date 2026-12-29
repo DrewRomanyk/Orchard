@@ -2054,7 +2054,7 @@ export class Mock {
   /** The owner says by hand how far an accepted result is. */
   #say(task: T.Task, { resultId, flag, newest, point, reached, note = "" }: T.SayPoint): void {
     const { plan } = task;
-    const result = this.#delivered(task);
+    const result = this.#delivered(this.#one(task, { result: resultId }));
     if (result !== resultId || flag !== plan.flag || newest !== Math.max(0, ...plan.words.map((word) => word.number))) throw outdated("What is known about this task has changed.");
     if (point === "design_approved" || point === "accepted") throw new Refused("blocked", "Orchard knows this itself. Approve the brief or accept the result instead.");
     if (flag === undefined && (point === "flag_some" || point === "flag_everyone")) throw new Refused("blocked", "This task ships behind no flag.");
@@ -2501,7 +2501,7 @@ export class Mock {
     }
     if (body.leftOut !== task.leftOut?.id) throw outdated("Which phases you went on without has changed.");
     const names = task.namesChanges;
-    const read = names && { named: names.changes.map(({ name, id }) => ({ name, ...(id !== undefined && { id }) })), out: names.out.map(({ id }) => id), leftOut: [] };
+    const read = names && { named: names.changes.map(({ name, id, merged }) => ({ name, ...(id !== undefined && { id }), ...(merged && { merged }) })), out: names.out.map(({ id, pullRequest }) => ({ id, ...(pullRequest !== undefined && { pullRequest }) })), leftOut: [] };
     if (names?.wrong !== undefined || JSON.stringify(read) !== JSON.stringify(body.changes)) throw outdated("What the design makes of the changes is not what the page showed.");
     this.#sameDrafts(task.projectId, body.drafts, task);
     if (!this.parts.fits(task.optional, body.optional)) throw outdated("What this task can leave out has changed.");
