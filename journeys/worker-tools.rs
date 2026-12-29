@@ -599,7 +599,7 @@ async fn a_cancelled_call_is_not_answered_and_still_completes() {
     go.send(()).unwrap();
     // This one waits for its turn behind both.
     assert!(!bridge.call("get_brief", json!({})).await.1);
-    assert_eq!(host.desk.done(), ["save one"]);
+    assert_eq!(host.desk.done(), ["save one", "brief Worker"]);
 }
 
 /// The same state behind a Host at any port, as if it came back from the disk.
