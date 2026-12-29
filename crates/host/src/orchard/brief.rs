@@ -670,8 +670,8 @@ impl Orchard {
         let again_here = |one: &MessageView| phase.taken_up.iter().any(|here| here.id == one.id);
         let told_before = (told_before.iter())
             .filter(|(_, one)| !again_here(one))
-            .map(|(phase, one)| ToldBefore {
-                phase: phase.clone(),
+            .map(|(step, one)| ToldBefore {
+                phase: step.clone(),
                 said: show::message(one, phase.designs),
             });
         let again = view.summary.phases[position].tries.open().map(sent_back);
@@ -716,7 +716,9 @@ impl Orchard {
                 .map(newer::told),
             // Its checks can have ended since.
             earlier: earlier(&view, position, &snapshot, &accounts, known.as_ref()),
-            taken_up: phase.taken_up.iter().map(show::message).collect(),
+            taken_up: (phase.taken_up.iter())
+                .map(|one| show::message(one, phase.designs))
+                .collect(),
             told_before: told_before.collect(),
             commands: self.programs.told(worker),
             project_files: None,
