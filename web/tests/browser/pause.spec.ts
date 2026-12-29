@@ -115,6 +115,80 @@ test("the tap that stops the workers names those on screen, and one that began s
   await expect(page.getByRole("region", { name: "Continue Build" })).toContainText("Stopped because you paused its project.");
 });
 
+test("what waits for room on the disk ends with the pause, and the page says so before", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const waits = () => {
+    mock.noRoom.set("t-logs-build", "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.");
+    Object.assign(mock.task("t-logs").phaseDetails[0]!, { status: "working", run: { generation: 1, accountId: "acc-codex", ownLogins: false, startedAt: new Date().toISOString(), publication: 1, revision: 1 } });
+    mock.changed(["t-logs"]);
+  };
+  waits();
+  await orchard.open("projects/prj-orchard");
+  await pick(page, "Pause");
+  const ask = page.getByRole("region", { name: "Pause Orchard?" });
+  await expect(ask).toContainText("This one waits for room on the disk and did not begin, so the pause ends it: Build of Keep long logs readable.");
+  // It is not among those of whom the owner says whether they finish.
+  await expect(ask).toContainText("2 are at work now.");
+  await audit(page);
+  // There was room before the tap, so the page said something that does not hold any more.
+  mock.noRoom.delete("t-logs-build");
+  mock.changed(["t-logs"]);
+  await expect(changed(ask)).toContainText("what the pause ends");
+  await expect(ask.getByRole("button", { name: "Pause", exact: true })).toHaveAttribute("aria-disabled", "true");
+  waits();
+  await expect(ask).toContainText("2 are at work now.");
+  await ask.getByRole("button", { name: "I read what changed" }).click();
+  await ask.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect(card(page)).toContainText("Still at work: Review of Show who pays before every start and the Lead.");
+
+  // The owner starts it in the pause, and it waits again.
+  waits();
+  mock.project("prj-orchard").paused!.goesOn = ["t-logs"];
+  mock.changed(["t-logs"], ["prj-orchard"]);
+  await page.goto(`${orchard.url}#/tasks/t-logs`);
+  await expect(page.getByRole("region", { name: "This task goes on" })).toContainText("What waits for room on the disk did not begin, so it ends.");
+  mock.noRoom.delete("t-logs-build");
+  mock.changed(["t-logs"]);
+  await expect(changed(page.getByRole("region", { name: "This task goes on" }))).toContainText("what waits for room on the disk");
+});
+
+test.describe("while the page still loads after a tap of the owner", () => {
+  // A request can go past `page.route` while the service worker takes the page over.
+  test.use({ serviceWorkers: "block" });
+
+  test("words that go away are not gone without a word", async ({ page, orchard }) => {
+    const { mock } = orchard;
+    await orchard.open("projects/prj-orchard");
+    let free = () => {};
+    const late = new Promise<void>((done) => (free = done));
+    await pick(page, "Pause");
+    const pause = page.getByRole("region", { name: "Pause Orchard?" }).getByRole("button", { name: "Pause", exact: true });
+    await expect(pause).toBeEnabled();
+    // It stays on screen on the next page too, so until it comes the page is not done with the owner's own tap.
+    await page.route("**/api/inbox", async (route) => { await late; await route.continue(); });
+    await pause.click();
+    await expect(card(page)).toBeVisible();
+    mock.noRoom.set("t-logs-build", "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.");
+    Object.assign(mock.task("t-logs").phaseDetails[0]!, { status: "working", run: { generation: 1, accountId: "acc-codex", ownLogins: false, startedAt: new Date().toISOString(), publication: 1, revision: 1 } });
+    mock.project("prj-orchard").paused!.goesOn = ["t-logs"];
+    mock.changed(["t-logs"], ["prj-orchard"]);
+
+    await page.goto(`${orchard.url}#/tasks/t-logs`);
+    const pace = page.getByRole("region", { name: "This task goes on" });
+    const again = pace.getByRole("button", { name: "Hold it again" });
+    await expect(pace).toContainText("What waits for room on the disk did not begin, so it ends.");
+    await expect(pace).toContainText("Off until everything has loaded.");
+    mock.noRoom.delete("t-logs-build");
+    mock.changed(["t-logs"]);
+    await expect(pace).not.toContainText("What waits for room on the disk did not begin");
+    free();
+    await expect(changed(pace)).toContainText("what waits for room on the disk");
+    await expect(again).toHaveAttribute("aria-disabled", "true");
+    await pace.getByRole("button", { name: "I read what changed" }).click();
+    await expect(again).toBeEnabled();
+  });
+});
+
 test("going on lists what starts, and a list that changed shows at the same place", async ({ page, orchard }) => {
   const { mock } = orchard;
   approved(orchard, "t-logs");

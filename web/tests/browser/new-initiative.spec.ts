@@ -401,8 +401,10 @@ for (const lead of ["the Lead", "a new Lead"]) test(`a tap to ${lead} that arriv
     const place = Object.keys(localStorage).find((key) => key.endsWith(" new initiative"))!;
     localStorage.setItem(place, JSON.stringify({ ...JSON.parse(localStorage.getItem(place)!), value: { goal: "Fewer bells" } }));
   });
+  // Else the page could hear that it arrived and go on by itself, in the middle of being loaded again.
+  await page.goto("about:blank");
   mock.loseAnswers = mock.loseNews = false;
-  await page.reload();
+  await orchard.open("projects/prj-pack/new-initiative");
   await there(page, "Calm nights", "Calm nights");
   expect(made(orchard, "Calm nights")).toHaveLength(1);
   await page.goto(`${orchard.url}#/projects/prj-pack/new-initiative`);
