@@ -684,6 +684,17 @@ fn builds_and_merges(shop: &Shop, host: &Orchard, task: &str, menu: &str, runs: 
     commit
 }
 
+/// The same as [`OFTEN`], and it also reads the repository each second. Only that says that a change is merged.
+const REPOSITORY_TOO: (&str, &str) = ("ORCHARD_LIMITS", "look around=200|sweep=1000");
+
+/// This runs in the shop now, and the owner lets Orchard look there. By itself it looks once a minute.
+fn runs_now(shop: &Shop, host: &Orchard, task: &str, has: &[&str]) {
+    shop.runs(has);
+    let merged = until_seen(host, task, |one| one["end"]["places"][0].is_object());
+    let place = text(&merged["end"]["places"][0]["artifactId"]);
+    host.tap(&format!("/api/artifacts/{place}/look"), &json!({}));
+}
+
 fn end_tap(shown: &Value, does: &str) -> (String, Value) {
     let body = json!({ "does": does, "shown": shown["end"]["shown"] });
     (format!("{}/end", flag_path(shown)), body)
@@ -749,17 +760,18 @@ fn ends(shop: &Shop) -> Vec<String> {
 #[test]
 fn a_flag_that_everyone_has_goes_out_of_the_code_and_the_owner_deletes_it() {
     let shop = Shop::new();
-    let host = shop.host();
+    let host = Orchard::start_as(&shop.place, Some(REPOSITORY_TOO));
     let task = shop.task(&host);
     shop.link_all(&host, &task);
     approve(&host, &task);
     let commit = is_out_of_the_code(&shop, &host, &task);
+    runs_now(&shop, &host, &task, &[]);
     let merged = until_end(&host, &task, "does not run at “The shop” yet");
     assert_eq!(merged["end"]["places"][0]["is"], "not_yet", "{merged}");
     let (path, body) = end_tap(&merged, "delete");
     assert_eq!(host.refused(&path, &body).0, 409, "merged is not live");
 
-    shop.runs(&[&commit]);
+    runs_now(&shop, &host, &task, &[&commit]);
     let asks = until_end(&host, &task, "Delete it?");
     // A file never says who reads its flags.
     let reads = text(&asks["end"]["reads"]);
@@ -786,7 +798,7 @@ fn a_flag_that_everyone_has_goes_out_of_the_code_and_the_owner_deletes_it() {
     fs::write(shop.path("shop.json"), there).unwrap();
     assert_eq!(ends(&shop), [""; 0]);
 
-    shop.runs(&[&commit]);
+    runs_now(&shop, &host, &task, &[&commit]);
     let asks = until_end(&host, &task, "Delete it?");
     // Somebody turns it down in the file, and the page is a moment old.
     let file = fs::read_to_string(shop.path("flags.json")).unwrap();
@@ -816,24 +828,28 @@ fn a_flag_that_everyone_has_goes_out_of_the_code_and_the_owner_deletes_it() {
 #[test]
 fn what_comes_between_a_tap_and_its_program_deletes_a_flag_once_or_not_at_all() {
     let shop = Shop::new();
-    let host = shop.host();
+    let host = Orchard::start_as(&shop.place, Some(REPOSITORY_TOO));
     let task = shop.task(&host);
     shop.link_all(&host, &task);
     approve(&host, &task);
     let commit = is_out_of_the_code(&shop, &host, &task);
-    shop.runs(&[&commit]);
+    runs_now(&shop, &host, &task, &[&commit]);
     until_end(&host, &task, "Delete it?");
     host.stop();
     let program = own(env!("CARGO_BIN_EXE_orchard"));
 
     let (at, hold) = Hold::at(&shop.place, "a flag is deleted");
-    let held = Orchard::start_with(&program, &shop.place, &[OFTEN, ("ORCHARD_HOLD_AT", &at)]);
+    let held = Orchard::start_with(
+        &program,
+        &shop.place,
+        &[REPOSITORY_TOO, ("ORCHARD_HOLD_AT", &at)],
+    );
     let (path, body) = end_tap(&until_end(&held, &task, "Delete it?"), "delete");
     hold.on();
     std::thread::scope(|scope| {
         let taps = scope.spawn(|| held.try_tap(&path, &body));
         hold.until_there();
-        shop.runs(&[]);
+        runs_now(&shop, &held, &task, &[]);
         until_seen(&held, &task, |one| {
             one["end"]["places"][0]["is"] == "taken_back"
         });
@@ -843,19 +859,23 @@ fn what_comes_between_a_tap_and_its_program_deletes_a_flag_once_or_not_at_all() 
     until_end(&held, &task, "somebody took it back there");
     assert!(has_flag(&shop), "its program did not run");
     assert_eq!(ends(&shop), ["end refused owner"]);
-    shop.runs(&[&commit]);
+    runs_now(&shop, &held, &task, &[&commit]);
     until_end(&held, &task, "Delete it?");
     held.stop();
 
     let dies = |point| {
-        let dying = Orchard::start_with(&program, &shop.place, &[OFTEN, ("ORCHARD_DIE_AT", point)]);
+        let dying = Orchard::start_with(
+            &program,
+            &shop.place,
+            &[REPOSITORY_TOO, ("ORCHARD_DIE_AT", point)],
+        );
         let (path, body) = end_tap(&until_end(&dying, &task, "Delete it?"), "delete");
         assert!(dying.try_tap(&path, &body).is_none(), "{point}: it died");
         dying.died();
     };
     dies("a flag is deleted");
     assert!(has_flag(&shop));
-    let host = shop.host();
+    let host = Orchard::start_as(&shop.place, Some(REPOSITORY_TOO));
     // It looks first, and asks again once a source would show it.
     shop.passes(10 * MINUTE, 0.01);
     until_end(&host, &task, "Delete it?");
@@ -866,7 +886,7 @@ fn what_comes_between_a_tap_and_its_program_deletes_a_flag_once_or_not_at_all() 
 
     dies("a kind did it");
     assert!(!has_flag(&shop));
-    let host = shop.host();
+    let host = Orchard::start_as(&shop.place, Some(REPOSITORY_TOO));
     until_done(&host, &task);
     let ends = ends(&shop);
     assert_eq!((ends.len(), &*ends[2]), (3, "end did owner"), "{ends:?}");

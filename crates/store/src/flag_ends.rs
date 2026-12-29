@@ -383,8 +383,7 @@ async fn places(
     all.iter().map(read).collect()
 }
 
-/// A task that has the same flag, by its newest right to it. Of one that was dropped while nobody had the
-/// flag, its code asks for something that is off for everyone.
+/// Another task that has the same flag, by its newest right to it.
 struct OtherTask {
     /// Or the link, if that is all there is.
     rollout: String,
@@ -436,13 +435,14 @@ async fn others(
             },
         });
     }
-    // Its design can still ask for a schedule, or its code asks for the flag without one.
+    // Its design can still ask for a schedule, or its code asks for the flag without one. Also one that
+    // was dropped: its right is over then, and what was merged before is still there.
     let linked: Vec<(String, String)> = sqlx::query_as(
         "SELECT l.id, t.title FROM artifact_links l JOIN tasks t ON t.space=l.space AND t.id=l.task
         WHERE l.space=?1 AND l.artifact=?2 AND l.task<>?3 AND l.ended IS NULL AND l.confirmed=1
         AND NOT EXISTS (SELECT 1 FROM rollouts r WHERE r.space=l.space AND r.artifact=l.artifact
-            AND r.task=l.task AND (r.ended IS NOT 'over' OR EXISTS (SELECT 1 FROM drops d
-                WHERE d.space=r.space AND d.task=r.task AND d.taken_up IS NULL)))
+            AND r.task=l.task AND r.ended IS NOT 'over' AND r.rowid=(SELECT max(n.rowid) FROM rollouts n
+                WHERE n.space=r.space AND n.artifact=r.artifact AND n.task=r.task))
         ORDER BY l.at, l.id",
     )
     .bind(space)
@@ -683,9 +683,11 @@ async fn state(
     .await?;
     let runs: Vec<_> = places.iter().map(|place| place.runs).collect();
     let said: bool = row.try_get("is_live")?;
-    let runs_everywhere = match runs.is_empty() {
-        true => said,
-        false => runs.iter().all(|runs| *runs == Runs::Yes),
+    // Only a clear no takes this back. A look that failed takes nothing away from anybody.
+    let runs_everywhere = match &*runs {
+        [] => said,
+        runs if runs.iter().any(|runs| matches!(runs, Runs::No { .. })) => false,
+        runs => runs.iter().all(|runs| *runs == Runs::Yes) || row.try_get("is_out")?,
     };
     let uses: Vec<_> = others.iter().map(|other| other.is).collect();
     // The place that the design names counts only while the task has it. Nothing else can stand in.

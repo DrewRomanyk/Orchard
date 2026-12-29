@@ -361,15 +361,13 @@ impl Known {
         let words = self.heard.iter().map(|heard| {
             let word = heard.word();
             // Nobody asks about these any more: that work gave way to the change that takes the flag
-            // out. Once no code asks for the flag, everyone has the new way, also if somebody turned it
-            // off at its source since.
-            let is_before = Some(word.result) == was;
-            let has_way = is_before && word.point != Point::Merged && self.ends.out;
-            let rests = is_before && word.point == Point::Merged && word.reached;
+            // out, and no code asks for the flag.
+            let rests = Some(word.result) == was
+                && word.reached
+                && (word.point == Point::Merged || self.ends.out);
             Word {
                 old: Some(heard.view.read_at) < self.flag_at,
-                reached: word.reached || has_way,
-                fresh: word.fresh || rests || has_way,
+                fresh: word.fresh || rests,
                 ..word
             }
         });

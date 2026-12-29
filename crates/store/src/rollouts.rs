@@ -1109,7 +1109,8 @@ impl Store {
     }
 
     /// Who gets the flags of the task of this one, for whoever waits for that. It counts as long as
-    /// Orchard watches them.
+    /// Orchard watches them. Of a flag that no code asks for any more everyone has the new way, also if
+    /// somebody turned it off at its source since.
     pub async fn report_flags(&self, space: &str, rollout: &str) -> Result<()> {
         let mut tx = self.0.begin().await?;
         let Some(of) = row(&mut tx, space, rollout).await? else {
@@ -1117,8 +1118,9 @@ impl Store {
         };
         let (task, project): (String, String) = (of.try_get("task")?, of.try_get("project")?);
         let all: Vec<(Option<f64>, bool)> = sqlx::query_as(
-            "SELECT seen, ended IS NULL OR ended='done' FROM rollouts
-            WHERE space=?1 AND task=?2 AND publication=(SELECT max(publication) FROM rollouts
+            "SELECT iif(e.is_out IS 1,100.0,r.seen), r.ended IS NULL OR r.ended='done' FROM rollouts r
+            LEFT JOIN flag_ends e ON e.space=r.space AND e.rollout=r.id
+            WHERE r.space=?1 AND r.task=?2 AND r.publication=(SELECT max(publication) FROM rollouts
                 WHERE space=?1 AND task=?2)",
         )
         .bind(space)

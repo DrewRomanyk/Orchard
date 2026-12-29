@@ -826,6 +826,15 @@ async fn whoever_waited_for_the_change_does_not_wait_again() -> Result<()> {
     shop.runs("production", &commit, Contains::Yes).await?;
     shop.ticks().await?;
     assert_eq!(met(&shop).await?, reached, "it runs without the flag");
+    let runs = "production";
+    shop.runs(runs, &commit, Contains::CannotTell).await?;
+    let unknown = Next::Stands(Why::CannotTellLive(0));
+    assert_eq!(shop.says("menu").await?, unknown);
+    assert_eq!(met(&shop).await?, reached, "one look failed");
+    shop.runs(runs, &commit, Contains::No).await?;
+    shop.ticks().await?;
+    assert_eq!(met(&shop).await?, not_yet, "somebody took it back");
+    shop.runs(runs, &commit, Contains::Yes).await?;
     let begun = shop.begins("menu").await?;
     shop.deletes("menu", &begun).await?;
     shop.ended(&begun.action, ActionState::Did).await?;
@@ -850,6 +859,17 @@ async fn a_flag_that_is_off_and_that_no_code_reads_ends_its_task_as_well() -> Re
         shop.ticks().await?;
         assert!(shop.is_done().await?, "{wants}");
     }
+    // Another flag of the same task that stays in the code changes nothing about it.
+    let mut shop = Shop::everyone_has(&["menu", "menu-eu"]).await?;
+    done(shop.tapped("menu", "keep Support needs it").await?);
+    let commit = shop.is_taken_out("menu-eu").await?;
+    shop.runs("production", &commit, Contains::Yes).await?;
+    shop.flags.get_mut("menu-eu").unwrap().share = 0.0;
+    let begun = shop.begins("menu-eu").await?;
+    shop.deletes("menu-eu", &begun).await?;
+    shop.ended(&begun.action, ActionState::Did).await?;
+    shop.ticks().await?;
+    assert!(shop.is_done().await?, "one kept and one gone");
     Ok(())
 }
 
@@ -1552,6 +1572,35 @@ async fn a_flag_that_is_only_linked_to_another_task_is_not_deleted() -> Result<(
     refused(&tapped, "another task has it now");
     assert_eq!(shop.says("menu").await?, Next::Asks(Ask::LinkedTask(0)));
     refused(&shop.tapped("menu", "delete").await?, "it may need it");
+    assert_eq!(shop.tries().await?, 0);
+    shop.unlinks(&other).await?;
+    assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
+    Ok(())
+}
+
+/// The other task gave up its right to the flag when it was dropped. What it merged before can still ask for
+/// the flag, and an earlier design of it says nothing about that.
+#[tokio::test]
+async fn a_flag_of_a_task_that_was_dropped_is_not_deleted() -> Result<()> {
+    let mut shop = Shop::everyone_has(MENU).await?;
+    shop.is_ready("menu").await?;
+    // Nobody can drop a task while somebody has its flag.
+    shop.flags.get_mut("menu").unwrap().share = 0.0;
+    shop.ticks().await?;
+    let first = shop.another_task().await?;
+    let design = format!("# The next menu, again\n\n{}", block("menu", DAYS));
+    let store = &shop.desk.store;
+    done(store.revise(tap(), &shop.task, &design, 1).await?);
+    shop.approve(2, 1, MENU, DAYS).await?;
+    let other = shop.task.clone();
+    shop.turns_to(first);
+    assert_eq!(shop.says("menu").await?, Next::Stands(Why::OtherTask(0)));
+    let linked = Next::Asks(Ask::LinkedTask(0));
+    shop.desk.drop(&other).await?;
+    assert_eq!(shop.says("menu").await?, linked, "while it is dropped");
+    refused(&shop.tapped("menu", "delete").await?, "its code is there");
+    shop.desk.take_up(&other).await?;
+    assert_eq!(shop.says("menu").await?, linked, "after that");
     assert_eq!(shop.tries().await?, 0);
     shop.unlinks(&other).await?;
     assert_eq!(shop.says("menu").await?, Next::Asks(Ask::Delete));
