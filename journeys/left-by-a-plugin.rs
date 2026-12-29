@@ -124,9 +124,9 @@ fn a_worker_that_a_plugin_left_blocks_its_task_until_the_owner_looked() {
     // Its agent can work on, but it is no worker of this task any more.
     fs::create_dir_all(token(&id).parent().unwrap()).unwrap();
     // In use Orchard keeps its address. Here each start gets another one.
-    let mut run: Value = serde_json::from_slice(&secret).unwrap();
-    run["host"] = format!("127.0.0.1:{}", orchard.port()).into();
-    fs::write(token(&id), run.to_string()).unwrap();
+    let mut its_file: Value = serde_json::from_slice(&secret).unwrap();
+    its_file["host"] = format!("127.0.0.1:{}", orchard.port()).into();
+    fs::write(token(&id), its_file.to_string()).unwrap();
     let theirs = json!({ "id": id, "run": { "generation": 1 } });
     let saved = call(
         &place,
