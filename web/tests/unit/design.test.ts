@@ -17,7 +17,7 @@ const version = (revision: number, more: object = {}) => ({ revision, by: "a", a
 
 /** A task whose agent designs. `briefs` and `designs` are the numbers of the revisions. */
 const task = (briefs: number[], designs: ReturnType<typeof version>[], phases: Phase[], { accepted, design, ...more }: { accepted?: object; design?: object; [more: string]: unknown } = {}) => ({
-  id: "t", stage: "open", onlyReads: false, plan: { merged: [], words: [] }, requests: [], artifacts: [], phaseDetails: phases, ...more,
+  id: "t", stage: "open", onlyReads: false, plan: { merged: [], words: [] }, requests: [], artifacts: [], rollouts: [], phaseDetails: phases, ...more,
   design: { latest: { number: Math.max(...briefs, ...designs.map(({ revision }) => revision)) }, revisions: [...briefs, ...designs.map(({ revision }) => revision)].sort().map(line), ...design },
   designing: { brief: { number: briefs.at(-1), text: "What I want." }, versions: designs, undoes: [], template: "", ...(accepted && { accepted }), ...(designs.length && { design: { number: designs.at(-1)!.revision, text: "How it is built." } }) } as unknown as Designing,
 }) as unknown as Task;

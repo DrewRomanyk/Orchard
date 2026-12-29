@@ -469,8 +469,11 @@ mod tests {
         }
     }
 
-    /// The largest value that a contract allows, with `sign` bytes for each character.
-    fn largest(schema: &Value, sign: usize) -> usize {
+    /// The largest value that `schema` in the contract `root` allows, with `sign` bytes for each character.
+    fn largest(root: &Value, schema: &Value, sign: usize) -> usize {
+        if let Some(reference) = schema.get("$ref") {
+            return largest(root, Checker { root }.resolve(reference), sign);
+        }
         let limit = |keyword: &str| schema[keyword].as_u64().map(|limit| limit as usize);
         match schema["type"].as_str() {
             Some("object") => {
@@ -479,7 +482,8 @@ mod tests {
                 let either: Vec<_> = (ways.filter(|way| fields(way).count() == 1))
                     .filter_map(|way| way["required"].as_array()?[..].first()?.as_str())
                     .collect();
-                let size = |(name, field): (&String, &Value)| name.len() + 4 + largest(field, sign);
+                let size =
+                    |(name, field): (&String, &Value)| name.len() + 4 + largest(root, field, sign);
                 let is_one = |name: &String| either.contains(&name.as_str());
                 let (one, all): (Vec<_>, Vec<_>) =
                     fields(&schema["properties"]).partition(|(name, _)| is_one(name));
@@ -489,9 +493,9 @@ mod tests {
             Some("array") => {
                 let entries = limit("maxItems").expect("every list has a limit");
                 assert!(entries <= 200, "comparing the entries takes long");
-                entries * (1 + largest(&schema["items"], sign))
+                entries * (1 + largest(root, &schema["items"], sign))
             }
-            Some("string") if schema["enum"].is_array() || schema["const"].is_string() => 32,
+            _ if schema["enum"].is_array() || schema["const"].is_string() => 32,
             Some("string") if schema["pattern"] == "\\S" => 2 + sign * limit("maxLength").unwrap(),
             Some("string") => 2 + 128,
             Some("integer") => limit("maximum").unwrap().to_string().len(),
@@ -513,7 +517,8 @@ mod tests {
                 crate::Tool::FinishPhase | crate::Tool::RequestHelp => 4,
                 _ => 12,
             };
-            let largest = around + largest(&for_a_model(&tool.contract()), sign);
+            let contract = tool.contract();
+            let largest = around + largest(&contract, &contract, sign);
             assert!(
                 largest < crate::bridge::LONGEST_MESSAGE,
                 "{}: {largest}",
