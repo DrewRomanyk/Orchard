@@ -323,6 +323,23 @@ fn hears_what_the_first_one_was_told(first: &str) {
     orchard.stop();
 }
 
+/// It goes on in the conversation where it heard that.
+#[test]
+fn what_an_agent_heard_itself_is_not_told_again_with_its_result() {
+    let (story, orchard) = Story::new();
+    story.does(&orchard, FIRST);
+    story.sends_back(&orchard, FIRST, "The bells of the church stay.");
+    story.goes_on(&orchard, FIRST);
+    story.after(&orchard, FIRST, "result");
+    orchard.accept(&story.task, FIRST, true);
+    let (agent, log) = story.does(&orchard, NEXT);
+    assert_eq!(agent, SAME);
+    assert!(log.contains("\"yours\": true"), "{log}");
+    assert!(!log.contains("\"told\""), "{log}");
+    assert!(!log.contains("The bells of the church stay."), "{log}");
+    orchard.stop();
+}
+
 /// The agent would still believe in work that is gone, so the opened step and the ones after it get a
 /// new one.
 #[test]
