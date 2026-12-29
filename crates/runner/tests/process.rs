@@ -1,3 +1,4 @@
+// Guards room, leaves, data: a program ends with its run, also if the Host is killed, and its token is private
 //! Real processes and real kills. The program that plays the Host is this test file itself,
 //! started again with a role, so that it can be killed at each point.
 #![cfg_attr(on_a_mac_too, doc = "Processes are found and ended in another way")]
@@ -355,6 +356,31 @@ fn an_agent_and_everything_below_it_has_limits() {
     // One in a shell where the letter means something else is a small number.
     assert!((1_000..20_000).contains(&processes), "{processes}");
     assert!(!stage.path("work/raised").exists());
+}
+
+/// Otherwise Linux can end Orchard for the memory that an agent took.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agent_and_everything_below_it_end_before_orchard() {
+    let stage = Stage::new();
+    let (adapter, mut launch) = stage.prepare("");
+    launch.program = "/bin/sh".into();
+    let script = "cat /proc/$PPID/oom_score_adj /proc/self/oom_score_adj > seen
+        sh -c 'cat /proc/self/oom_score_adj' >> seen";
+    launch.args = vec!["-c".into(), script.into()];
+    let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
+    let (_run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+    rest(&events);
+    let own = fs::read_to_string("/proc/self/oom_score_adj").unwrap();
+    let own: i32 = own.trim().parse().unwrap();
+    let sooner = (own + 500).min(1000);
+    let seen = fs::read_to_string(stage.path("work/seen")).unwrap();
+    let seen: Vec<i32> = seen.lines().map(|line| line.parse().unwrap()).collect();
+    assert_eq!(
+        seen,
+        [own, sooner, sooner],
+        "the guard, the agent, then below"
+    );
 }
 
 /// For tests that count or fill the processes of this account, each of which can be a process of its own.

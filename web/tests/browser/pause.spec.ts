@@ -1,5 +1,6 @@
+// Guards tap, data: what goes on after the tap stands there before, and an unknown answer says so
 import type { Locator, Page } from "@playwright/test";
-import { audit, dock, expect, needsYou, pick, sidebar, standing, test, type Orchard, takes } from "./orchard.ts";
+import { audit, dock, expect, needsYou, pick, sidebar, standing, test, type Orchard, takes, withoutAccounts } from "./orchard.ts";
 
 // In a paused project only the owner's own taps start anything, and nothing in it asks them.
 
@@ -164,6 +165,10 @@ test("going on lists what starts, and a list that changed shows at the same plac
   mock.changed(["t-names"]);
   await expect(card(page)).toContainText("2 agents start as soon as you tap,");
   await expect(changed(card(page))).toContainText("what starts then");
+  mock.world.accounts.find(({ id }) => id === "acc-claude")!.budget = "no_limit";
+  mock.task("t-names").startsItself!.accountId = "acc-claude";
+  mock.changed(["t-names"]);
+  await expect(card(page)).toContainText(/, on Claude Code \(Claude plan\), approved /);
   await audit(page);
   const all = card(page).getByRole("button", { name: "Resume and start 2 agents" });
   await expect(all).toHaveAttribute("aria-disabled", "true");
@@ -290,18 +295,48 @@ test("the tap that lets a task go on names every agent that then goes on", async
   const [phase] = mock.phase("t-aside-build");
   Object.assign(phase, { status: "continue", goesOn: { number: 1001, accountId: "acc-claude", holds: true, says: "It goes on once the project does." } });
   mock.changed(["t-aside"]);
-  await expect(card(page)).toContainText("Build then goes on with Claude Code.");
+  await expect(card(page)).toContainText("Build then goes on with Claude Code (Claude plan).");
   await expect(card(page)).not.toContainText("starts nothing");
   await expect(changed(card(page))).toContainText("what goes on after your answer");
   await expect(go).toHaveAttribute("aria-disabled", "true");
   await audit(page);
   phase.goesOn!.stuck = "Claude Code has reached its limit for now.";
   mock.changed(["t-aside"]);
-  await expect(card(page)).toContainText("Build then goes on with Claude Code, once it can.");
+  await expect(card(page)).toContainText("Build then goes on with Claude Code (Claude plan), once it can.");
   await card(page).getByRole("button", { name: "I read what changed" }).click();
   await go.click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/tasks/t-aside/go-on", body: { pause: 1 } });
   expect(orchard.sent().at(-1)!.body).not.toHaveProperty("goes");
+});
+
+test("a task that goes on by itself says on whose plan, for its first phase and for another try", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  approved(orchard, "t-logs");
+  const task = mock.task("t-logs");
+  task.startsItself!.accountId = "acc-claude";
+  mock.world.accounts.find(({ id }) => id === "acc-claude")!.budget = "no_limit";
+  mock.pause("prj-orchard");
+  let arrive = () => {};
+  const late = new Promise<void>((done) => { arrive = done; });
+  const go = card(page).getByRole("button", { name: "Resume this task" });
+  const all = card(page).getByRole("button", { name: "Resume and start 1 agent" });
+  await withoutAccounts(page, orchard, "tasks/t-logs", go, late);
+  // Nobody can say yet whose plan it is.
+  await expect(go).toHaveAccessibleDescription(/Off until everything has loaded\./);
+  await page.goto(`${orchard.url}#/projects/prj-orchard`);
+  await expect(all).toHaveAccessibleDescription(/Off until everything has loaded\./);
+  arrive();
+  await expect(card(page)).toContainText(/on Claude Code \(Claude plan\), approved /);
+  await expect(all).toBeEnabled();
+  await page.goto(`${orchard.url}#/tasks/t-logs`);
+  await expect(card(page)).toContainText("then starts with Claude Code (Claude plan) once it is ready.");
+  await expect(go).toBeEnabled();
+  // It had a worker, so the approval names no phase that is still to start.
+  task.startsItself!.phaseIds = [];
+  const at = "2026-12-21T09:00:00Z";
+  Object.assign(task.phaseDetails[0]!, { status: "stopped", run: { generation: 1, accountId: "acc-claude", ownLogins: false, startedAt: at, endedAt: at, ending: "failed", publication: 1, revision: 1 }, tries: { all: [], next: { is: "again", says: "It goes back by itself once the project does." } } });
+  mock.changed(["t-logs"]);
+  await expect(card(page)).toContainText("Build then goes back by itself for another try with Claude Code (Claude plan).");
 });
 
 test("an agent whose news came meanwhile stands beside the tap that lets it go on", async ({ page, orchard }) => {
@@ -369,6 +404,7 @@ test("the owner still writes to the Lead of a paused project, and the tap says t
   await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Is the review skill too long?");
   mock.pause("prj-pack");
   await expect(page.getByRole("region", { name: "Write to the Lead" }).getByText(/project is paused/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveAccessibleDescription("Claude plan The project is paused.");
   await audit(page);
   await page.getByRole("button", { name: "Send", exact: true }).click();
   await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-pack/lead/messages", body: { pause: 1, working: false } });

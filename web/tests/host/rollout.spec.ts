@@ -1,3 +1,4 @@
+// Guards rights: a flag goes up with its schedule, and off when it has to
 import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { part } from "../browser/orchard.ts";

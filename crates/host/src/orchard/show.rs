@@ -30,7 +30,7 @@ use orchard_store::{self as store, NextAfterLimit};
 
 use super::{
     Reply, asks, attached::quoted, brief, checks::Now, limits, merges::StartsWithout, newer,
-    rollouts, runs::OutOfSight, upstream::Asked,
+    optional, rollouts, runs::OutOfSight, upstream::Asked,
 };
 use crate::{
     desk::{HandedThread, TalkLine},
@@ -304,12 +304,14 @@ fn out_of_sight<'a>(
 
 fn task_plan(task: &store::TaskSummary) -> TaskPlan {
     let plan = &task.plan;
+    let steps = task.steps();
     let waits = plan.waits.iter().map(|one| {
         let (step, phase) = match one.wait.step {
             Step::Designing => (StepKind::Designing, None),
-            Step::Phase(position) => {
-                let phase = &task.phases[position as usize - 1];
-                (StepKind::Phase, Some(phase.name.clone()))
+            // Also one that is off, or the next change of the waits would lose it.
+            Step::Phase(number) => {
+                let name = steps[number as usize - 1];
+                (StepKind::Phase, Some(name.into()))
             }
             Step::Merging => (StepKind::Merging, None),
         };
@@ -703,6 +705,8 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
             last: rest.last.clone(),
         }),
         review: view.review.as_ref().map(super::reviews::shown),
+        optional: optional::of_task(view, snapshot.as_ref().ok()),
+        off_steps: optional::off(design),
     }
 }
 
@@ -909,7 +913,7 @@ fn phase(
         status: status(line.status),
         blocked_by: match line.status {
             Status::Blocked(why) => Some(match why {
-                Blocker::NotApproved => "The design is not approved yet.".into(),
+                Blocker::NotApproved => "The brief is not approved yet.".into(),
                 Blocker::PreviousPhase => {
                     let before = position.saturating_sub(1);
                     let name = &view.summary.phases[before].name;
@@ -919,8 +923,7 @@ fn phase(
                 Blocker::OtherTask => (view.summary.plan.says.clone())
                     .unwrap_or_else(|| "It still waits for another task.".into()),
                 Blocker::ReadAgain => {
-                    "Another design that this one builds on has changed. Read this one again."
-                        .into()
+                    "Another brief that this one builds on has changed. Read this one again.".into()
                 }
             }),
             _ => None,
@@ -1282,7 +1285,7 @@ pub fn message(message: &store::MessageView) -> Message {
         }
         DESIGN => (
             MessageKind::Design,
-            format!("The owner approved the design again. Approval {text} is the current one."),
+            format!("The owner approved the brief again. Approval {text} is the current one."),
         ),
         QUESTION => (MessageKind::Question, text.clone()),
         _ if message.outdated => (MessageKind::Note, format!("{text}\n\n{OUTDATED}")),
@@ -1439,7 +1442,7 @@ pub fn request(request: &store::RequestView, around: &Around) -> HelpRequest {
             note: said(lead).1,
         }),
         closed_because: request.closed_by.map(|_| {
-            "You approved the design again. If it still matters, the next worker asks again.".into()
+            "You approved the brief again. If it still matters, the next worker asks again.".into()
         }),
         original: request.original.as_ref().map(|own| Original {
             goal: own.wording.goal.clone(),
@@ -1915,33 +1918,40 @@ fn suggested(accept: &packs::Accept) -> Option<SuggestedAccept> {
     })
 }
 
+pub fn workflow_step(step: &packs::Step) -> WorkflowPhase {
+    WorkflowPhase {
+        name: step.name.clone(),
+        purpose: step.purpose.clone(),
+        proof: step.proof.clone(),
+        read_only: step.read_only,
+        skills: step.skills.clone(),
+        part_of: step.phase.clone(),
+        shares_agent: step.shares_agent().then_some(true),
+        review: step.review,
+        optional: (step.optional.is_some() || step.phase_optional.is_some()).then_some(true),
+        accept: step.accept.as_ref().and_then(suggested),
+    }
+}
+
 pub fn pack(pack: &packs::Pack, from: PackFrom, own: &packs::Pack) -> Pack {
     let skills = pack.skills.iter().map(|skill| Skill {
         name: skill.name.clone(),
         description: skill.description.clone(),
     });
-    let workflows = pack.workflows.iter().map(|workflow| Workflow {
-        id: workflow.id.clone(),
-        name: workflow.name.clone(),
-        version: workflow.version.clone(),
-        description: workflow.description.clone(),
-        fingerprint: brief::kept(pack, &workflow.id, own)
-            .expect("the pack has its own workflows")
-            .fingerprint,
-        design_template: workflow.design_template.clone(),
-        phases: (workflow.steps.iter())
-            .map(|phase| WorkflowPhase {
-                name: phase.name.clone(),
-                purpose: phase.purpose.clone(),
-                proof: phase.proof.clone(),
-                read_only: phase.read_only,
-                skills: phase.skills.clone(),
-                part_of: phase.phase.clone(),
-                shares_agent: phase.shares_agent().then_some(true),
-                review: phase.review,
-                accept: phase.accept.as_ref().and_then(suggested),
-            })
-            .collect(),
+    let workflows = pack.workflows.iter().map(|workflow| {
+        let phases: Vec<_> = workflow.steps.iter().map(workflow_step).collect();
+        Workflow {
+            id: workflow.id.clone(),
+            name: workflow.name.clone(),
+            version: workflow.version.clone(),
+            description: workflow.description.clone(),
+            fingerprint: brief::kept(pack, &workflow.id, own)
+                .expect("the pack has its own workflows")
+                .fingerprint,
+            design_template: workflow.design_template.clone(),
+            optional: optional::of(&optional::parts(workflow), &phases, &[], &[]),
+            phases,
+        }
     });
     Pack {
         from,
@@ -1965,9 +1975,10 @@ pub fn blocked(why: Blocked) -> &'static str {
         Blocked::EditsNotKept => "Orchard is still keeping the last worker's unfinished edits.",
         Blocked::OtherPhaseRuns => {
             "The agent of another phase of this task may still be working, so nothing starts here \
-             before that is settled. The log of that phase says why. If nobody can prove that it \
-             has ended, you can accept that once for its account, on the Agents and plans page. \
-             If its start broke off, look there for what to do about that one run."
+             before that is settled. The log of that phase says why, unless you left the phase out \
+             since. If nobody can prove that it has ended, you can accept that once for its account, \
+             on the Agents and plans page. If its start broke off, look there for what to do about \
+             that one run."
         }
         Blocked::AskOwner => "This needs your tap.",
         Blocked::Paused => "The project is paused.",
@@ -1992,8 +2003,9 @@ pub fn slug(text: &str, most: usize) -> String {
 
 /// The two parts of a phase's branch. The task's ID comes first, because titles repeat.
 pub fn branch_parts(task: &store::TaskSummary, position: usize) -> (String, String) {
-    let names = task.phases.iter().map(|phase| &*phase.name);
-    let phase = phase_parts(names).swap_remove(position);
+    // Also those that are off, or a branch would have another name once the owner switches one on.
+    let number = task.phases[position].number as usize;
+    let phase = phase_parts(task.steps().into_iter()).swap_remove(number - 1);
     (task_part(&task.id, &task.title), phase)
 }
 
@@ -2988,7 +3000,7 @@ fn phase_item(
             let ended = task.plan.starts.as_ref().filter(|one| one.ended.is_some());
             let detail = stuck
                 .or_else(|| ended.map(|one| one.says.clone()))
-                .unwrap_or_else(|| format!("Design r{approved} is approved."));
+                .unwrap_or_else(|| format!("Brief r{approved} is approved."));
             InboxItem {
                 kind: InboxKind::Start,
                 detail,

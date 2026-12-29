@@ -1,3 +1,4 @@
+// Guards rights, tap, data: when an agent may go on in its conversation, and that its brief is never lost
 //! The same agent goes on in its own conversation wherever that is safe, and a new one takes over
 //! wherever it is not. The owner reads which of the two it was, and why.
 
@@ -513,7 +514,7 @@ fn a_new_design_or_another_model_gets_a_new_agent() {
     orchard.tap(&path, &approval(&task));
     go_on(&orchard, &story.task, bigger);
     let (agent, _) = story.after(&orchard, "result");
-    assert_eq!(agent, a_new_one("a new design was approved"));
+    assert_eq!(agent, a_new_one("a new brief was approved"));
     orchard.stop();
 }
 

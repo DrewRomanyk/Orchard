@@ -1,3 +1,4 @@
+// Guards rights, leaves, data: a connected tool reads what it may and only leaves a draft, which becomes one task
 //! A tool of the owner's reads over `orchard mcp` what needs them, with the line that the page
 //! shows. If they allow it, it also leaves drafts of new tasks for them. It can do nothing else. The
 //! real program, its real bridge and stand-ins for agents.
@@ -356,7 +357,7 @@ fn a_connected_tool_reads_and_changes_nothing() {
     );
     let approve = need(&design);
     assert!(
-        text(&approve["what"]).contains("approve the design"),
+        text(&approve["what"]).contains("approve the brief"),
         "{approve}"
     );
     assert!(text(&approve["page"]).ends_with("show=design"), "{approve}");

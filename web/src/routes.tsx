@@ -11,7 +11,8 @@ import { DraftPage } from "./screens/Drafts.tsx";
 import { DesignPanel } from "./screens/DesignPanel.tsx";
 import { ToTurn, TurnPanel } from "./screens/HandOver.tsx";
 import { InitiativePage } from "./screens/Initiative.tsx";
-import { ChangeInitiativePage, NewInitiativePage } from "./screens/InitiativeForm.tsx";
+import { NewInitiativePage } from "./screens/AskInitiative.tsx";
+import { ChangeInitiativePage } from "./screens/InitiativeForm.tsx";
 import { KindActionPanel, KindPage } from "./screens/Kinds.tsx";
 import { LeadPanel, ToLeadPanel } from "./screens/LeadTalk.tsx";
 import { HomePage } from "./screens/Home.tsx";
@@ -49,6 +50,7 @@ const ROUTES = [
   route("inbox", () => <HomePage />),
   route("needs-you", () => <HomePage />),
   route("new", (_, query) => <NewTaskPage draft={query.get("draft")} />),
+  route("new-initiative", () => <NewInitiativePage />),
   route("answers", () => <AnswersPage />),
   route("work", (_, query) => <WorkPage params={query} />),
   route("projects", () => <SettingsPage section="projects" />),
@@ -58,7 +60,7 @@ const ROUTES = [
   route("projects/:project/write", ({ project }) => <ToPrompt projectId={project} />),
   route("drafts/:draft", ({ draft }) => <DraftPage key={draft} number={Number(draft)} />),
   route("projects/:project/review", ({ project }, query) => <ReviewPage key={project} projectId={project} link={query.get("link") || undefined} />),
-  route("projects/:project/new-initiative", ({ project }) => <NewInitiativePage key={project} projectId={project} />),
+  route("projects/:project/new-initiative", ({ project }) => <NewInitiativePage projectId={project} />),
   route("projects/:project/lead", ({ project }) => <ToLeadPanel id={project} />),
   route("projects/:project/proposal", ({ project }, query) => <ProposalPage key={`${project} ${query.get("message")}`} id={project} message={Number(query.get("message")) || undefined} />),
   route("projects/:project/settings", ({ project }, query) => <ProjectSettingsPage key={project} id={project} at={query.get("at")} />),
@@ -101,7 +103,7 @@ const PANELS: Record<string, { name: string; fills?: true; same?: (of: string) =
   changes: { name: "Changes", fills: true, draw: (of) => <MadePanel key={of} what="changes" of={of} /> },
   checks: { name: "Checks", fills: true, draw: (of) => <MadePanel key={of} what="checks" of={of} /> },
   artifact: { name: "Artifact", fills: true, draw: (of) => <ArtifactPanel key={of} of={of} /> },
-  design: { name: "Design", fills: true, draw: (of) => <DesignPanel key={of} of={of} /> },
+  design: { name: "Brief", fills: true, draw: (of) => <DesignPanel key={of} of={of} /> },
   thread: { name: "Thread", fills: true, draw: (thread) => <ThreadPanel key={thread} id={thread} /> },
 };
 

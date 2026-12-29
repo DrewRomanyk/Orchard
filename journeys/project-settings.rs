@@ -1,3 +1,4 @@
+// Guards room, rights, data: a command that is only tried leaves nothing and runs once
 //! The owner corrects a project after adding it, and tries a command before it becomes a check.
 //! All through the real program, with the sandbox of real checks.
 #![cfg_attr(on_a_mac_too, doc = "Its sandbox is another one, also for ports")]
