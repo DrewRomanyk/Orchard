@@ -113,7 +113,7 @@ impl Store {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        ends_waits(&mut tx, space, task, WENT_ON).await?;
+        ends_waits(&mut tx, space, task, None, WENT_ON).await?;
         settle(&mut tx, space, &[task], New::default()).await?;
         let project = project_of(&mut tx, space, task).await?;
         tap.record(&mut tx, &what, task, project.as_deref()).await?;
@@ -225,7 +225,7 @@ pub(crate) async fn comes_back(
         return Ok(false);
     }
     if shown.is_some() {
-        ends_waits(tx, space, task, WENT_ON).await?;
+        ends_waits(tx, space, task, None, WENT_ON).await?;
     }
     Ok(true)
 }

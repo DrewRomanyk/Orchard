@@ -41,9 +41,11 @@ A restart of a dead session counts as a new worker, because the first process mi
 
 ### A Lead may start workers
 
-**Accepted on 2026-12-22. Not built, see issue old-8.** A Lead that the owner started may start any workers for its project, also Claude workers on a Claude subscription. A project or an initiative limits how many tasks run at once.
+**Accepted on 2026-12-22. Not built, see issue old-8.** A Lead that the owner started may start any workers for its project, but none on a Claude subscription. A project or an initiative limits how many tasks run at once.
 
-Anthropic says that `claude -p` and third-party apps [draw from the limits of the plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). No page says whether a Claude session may start others through a separate tool. The remaining risk is Drew's choice. A comment from somebody else and an automatic restart still never start work on a Claude subscription.
+**On a Claude subscription a Lead alone never starts anything, since 2026-12-28.** Nothing runs there unless the owner approved it for that task or action. This replaces the choice of 2026-12-22, which let such a Lead start Claude workers too. One yes of the owner may name several tasks, such as a Lead's list, if it says for each that it runs on the Claude plan.
+
+Anthropic says that `claude -p` and third-party apps [draw from the limits of the plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). No page says whether a Claude session may start others through a separate tool. A comment from somebody else and an automatic restart still never start work on a Claude subscription.
 
 ### Which models a tool offers
 
@@ -81,6 +83,22 @@ A test looks at the installed programs: `cargo test -p orchard-runner --test rea
 The rule is in [`core`](../../crates/core/src/beforehand.rs).
 
 **Each project has a usual agent,** which is an account, a model and an effort. It is only chosen already where the owner starts something, and permits nothing. The agent that a task or a phase had last wins over it. Without either, the page proposes the agent of the task in the project that changed last, or else the only one that can start (2026-12-26). That is nearly always the one that worked there last, but the list of tasks does not say when an agent worked, and any change of a task counts. The page only proposes it and promises no more. As long as a tool has not said whether it can start, no other one counts as the only one. It keeps that while the owner reads, because other tasks go on meanwhile. The button names the agent, and what the owner has to know about it stays open beside it. A project keeps only an agent that the owner took themselves. Where one was proposed, they have to tick that too.
+
+### Optional phases and steps
+
+Agreed with the owner in “Optional Phases & Independent Artifact Lifecycles”, and built on 2026-12-27. A workflow can say that a phase or a step is [optional](../../contracts/pack/README.md), and when it is worth having.
+
+- **It is off until an approval switches it on.** The workflow only says when it is worth having, and the design only recommends yes or no with a reason. Neither text switches anything on. Without a choice in the newest approval it is off, also in a task that the owner wrote themselves, where nobody recommends anything.
+- **The approval holds for exactly that choice.** The tap has one choice for each optional part. One that is missing, unknown or named twice, or a page from before there were any, is refused. To choose otherwise later, the owner approves the design again, also the same revision, with everything that another approval stops, closes and outdates. A flag that Orchard moves by this design [goes on as it was](020-rollout.md#the-right), with its pause and its "off", because that yes is for the version and not for the choice.
+- **What it may do is Orchard's sentence,** worked out from which of its steps only read. What the workflow says about itself stands beside it as a quote.
+- **What is off is not there for anybody at work.** The database itself refuses a worker for it. No agent is told about it, it can neither be started nor be named among what starts by itself, no result waits for it, and the task ends without it. The next step begins from the last one that is on. What another task waits for there holds back whatever comes next instead, so leaving a step out never lets something start too early.
+- **Some choices are over, and the page says why.** What is accepted stays on until it is opened again. What comes before work that has begun stays off, because that work did not start from it. After a task was sent or merged, nothing more is switched on.
+- **Switched off and on again, a step goes on from what it had, and starts nothing.** What its agent waited for before asks the owner now, [as after every return](009-waiting.md#a-task-that-others-wait-for-is-dropped), and the next agent reads the news. If a step before it came in meanwhile, what it had counts no more, as after a reopening. If the first step is reopened and then left out, the next one begins where the task began, so nothing of the first one stays in it.
+- **The timeline and the lists show only what is on.** What was left out and why stands with the design.
+
+In a Lead's list every optional part of the workflow needs a yes or no with a reason, or the Host refuses the list. A start that names a step which the design leaves off is refused too. If the Lead named the phases that start, one that the owner switches on besides waits for their tap. Otherwise everything that is on starts.
+
+An older Orchard does not know any of this and would offer every step. [Going back](../../crates/store/src/copy.rs) therefore gives it the copy from before.
 
 ### A failed check goes back
 

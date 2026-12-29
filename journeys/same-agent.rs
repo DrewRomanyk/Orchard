@@ -538,7 +538,7 @@ fn a_new_design_or_another_model_gets_a_new_agent() {
     orchard.tap(&path, &approval(&task));
     go_on(&orchard, &story.task, bigger);
     let (agent, _) = story.after(&orchard, "result");
-    assert_eq!(agent, a_new_one("a new design was approved"));
+    assert_eq!(agent, a_new_one("a new brief was approved"));
     orchard.stop();
 }
 

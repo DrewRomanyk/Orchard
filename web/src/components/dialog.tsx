@@ -1,13 +1,13 @@
 import type { ComponentProps } from "react";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { cn } from "cn";
-import { LeavesFocus } from "../ui/focus.ts";
+import { LeavesFocus, useGoesWithPage } from "../ui/focus.ts";
 import { Button } from "./button.tsx";
 import { Close } from "./icons.tsx";
 
 type Styled<T> = Omit<T, "className"> & { className?: string };
 
-export const Dialog = DialogPrimitive.Root;
+export const Dialog = (props: Omit<DialogPrimitive.Root.Props, "actionsRef">) => <DialogPrimitive.Root actionsRef={useGoesWithPage()} {...props} />;
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
 
