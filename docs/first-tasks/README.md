@@ -130,6 +130,8 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 
 [`merge.mjs`](../../scripts/merge.mjs) merges one pull request into `main` and refuses with one sentence that says what is missing. Run it in a copy that stands at `origin/main`. `status` shows what is in the way of each open one, and which commit of `main` passed everything.
 
+`merge` and `mac` take only an open pull request from a branch of this repository, opened by somebody who may write to it. `mac` runs that code on your own computer. If GitHub does not answer, that is a no. Somebody else's work comes in on a branch of your own, once you have read it.
+
 1. **The author** pushes. The quick check has to be green on exactly the last commit.
 2. **A reviewer** who did not write it reads it and leaves a comment that begins like this. In the second line they answer whether it alters what may start, who may do what or how data is kept, also by a test that asks for less:
 
@@ -223,7 +225,7 @@ Do not start a check to hand off, and do not wait for one in a shell. Push, then
 
 | The status `Linux` | Which means |
 |---|---|
-| success | Passed. With `repeated 12 of 40` it found no time to repeat the others, and with `all of data, rights` it ran every test that guards these. It names whether the Mac's part matters for the change, which never runs there. |
+| success | Passed. With `repeated 12 of 40` it found no time to repeat the others, and with `all of data, rights` it ran every test that guards these. It names whether the Mac's part matters for the change, which never runs there. After a change that nothing with tests reads, such as one of documents, it says `0 tests, because this change needs none`. |
 | failure | Failed. `gh run view <run> --log-failed` shows which steps and tests, with the end of each. At `main` it begins with `Red, and real` or `Red by chance only`. |
 | error | No result: replaced or stopped. Neither a pass nor a failure. |
 | open, `So far: …` | It still runs, and says what failed first or that only the repeats are left. |
