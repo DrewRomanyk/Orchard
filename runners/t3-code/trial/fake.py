@@ -9,12 +9,14 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN.parents[1] / "scripts"))
+from runner_clock import Clock  # noqa: E402
 from runner_rules import ANSWER, read  # noqa: E402
 
 
@@ -58,6 +60,8 @@ class Fake:
         self.data.mkdir(mode=0o700)
         self.projects, self.threads, self.called, self.instead = [], [], [], {}
         self.hangs_up, self.path = False, os.environ["PATH"]
+        # Goes on only while somebody waits, and a moment with each answer.
+        self.clock, self.connections, self.asks = Clock(self.folder / "clock"), threading.local(), False
         # T3 Code has these files open as long as it runs.
         self.notes, self.alone = self.home / "userdata/statev2.sqlite", threading.Lock()
         self.kept = sqlite3.connect(self.notes, check_same_thread=False)
@@ -108,11 +112,13 @@ class Fake:
 
             def do_POST(self):  # noqa: N802
                 asked = json.loads(self.rfile.read(int(self.headers["content-length"])))
+                fake.connections.asker = self.connection
+                fake.clock.on(0.01)
                 result = {}
                 if asked["method"] == "tools/call":
                     result = fake.answer(asked["params"]["name"], asked["params"]["arguments"])
                 told = json.dumps({"jsonrpc": "2.0", "id": asked.get("id"), "result": result})
-                with contextlib.suppress(BrokenPipeError):  # The plugin had enough.
+                with contextlib.suppress(BrokenPipeError, ConnectionResetError):  # The plugin had enough.
                     self.send_response(200)
                     self.send_header("content-length", str(len(told.encode())))
                     if fake.hangs_up:
@@ -131,6 +137,21 @@ class Fake:
             return self.say(tool, wanted)
         finally:
             self.save()
+
+    def passes(self, seconds):
+        """T3 Code takes so long for the answer that a test gives now, or until the plugin waits no more."""
+        self.clock.passes(seconds, self.connections.asker)
+
+    def connects_after(self, seconds):
+        """It takes the next connections only so long after they came. What the plugin does meanwhile moves the clock."""
+        takes = self.server.get_request
+
+        def late():
+            until = self.clock.now() + seconds
+            while self.asks and self.clock.now() < until:
+                time.sleep(0.002)
+            return takes()
+        self.server.get_request = late
 
     def save(self):
         """T3 Code also keeps the threads that its tools leave out, archived and deleted ones."""
@@ -250,15 +271,17 @@ class Fake:
     def ask(self, call, **more):
         """One process for one call. Every answer has to fit the contract."""
         run = {} if call in ("describe", "models") else {"run": "run-1", "files": str(self.files)}
+        self.asks = True
         done = subprocess.run(
-            ["node", "--disable-warning=ExperimentalWarning", str(PLUGIN / "runner.mjs")],
+            ["node", *self.clock.flags, "--disable-warning=ExperimentalWarning", str(PLUGIN / "runner.mjs")],
             input=json.dumps({"call": call, **run, **more}).encode() + b"\n",
             stdout=subprocess.PIPE, timeout=60,
             env={
                 "PATH": self.path, "T3CODE_HOME": str(self.home),
-                "ORCHARD_PLUGIN_DATA": str(self.data),
+                "ORCHARD_PLUGIN_DATA": str(self.data), **self.clock.env,
             },
         )
+        self.asks = False
         assert done.returncode == 0, f"It ended with {done.returncode}"
         answer = read(done.stdout)
         ANSWER.validate(answer)

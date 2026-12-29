@@ -18,6 +18,7 @@ from pathlib import Path
 from fake import PLUGIN, Computer, Server
 
 sys.path.insert(0, str(PLUGIN.parents[1] / "scripts"))
+from runner_clock import Clock  # noqa: E402
 from runner_rules import ANSWER, check_disk, check_room  # noqa: E402
 from runner_tests import side_by_side  # noqa: E402
 
@@ -254,6 +255,10 @@ class Accounts(Case):
         (self.session,) = self.server.sessions.values()
         return run
 
+    def waited(self):
+        """How long the plugin waited for what hung or was slow. The server can note it a moment after the plugin has ended."""
+        return round(self.server.waited.get(timeout=60), 3)
+
     def look(self, run, after=None):
         return self.ask("look", **run, after=after, wait=0)
 
@@ -265,11 +270,10 @@ class Accounts(Case):
             lines += said["lines"]
         return [(line["kind"], line["text"]) for line in lines], said
 
-    def takes(self, act):
-        """In seconds. What a computer makes of that is its own matter, so compare it only with another one."""
-        began = time.monotonic()
-        act()
-        return time.monotonic() - began
+    def plays_time(self):
+        """From now on only what the made-up Omnigent and the plugin wait takes time, and not the computer."""
+        self.server.clock = Clock(self.root / "clock")
+        return self.server.clock
 
     def look_on(self, run, after=None):
         """As Orchard asks: again, until an answer has a line or a gap. One look reads for three seconds, and a slow
@@ -757,21 +761,20 @@ class Accounts(Case):
         self.server = Server()
 
     def test_a_log_that_hangs_or_breaks_off_keeps_no_state_from_orchard(self):
+        self.plays_time()
         for log in ("hangs", "breaks off"):
             with self.subTest(log):
                 self.server.sessions.clear()
                 self.server.log = None
                 run = self.begin()
                 self.server.log, self.server.stops_after = log, 4
-                # The log has three seconds and any other question eight, and what lies in the middle tells them
-                # apart. All else that a look takes says only how slow the computer is, so the server measures how
-                # long it was waited for.
+                # The log has three seconds and any other question eight.
                 self.assertEqual(self.look(run)["state"]["is"], "working")
-                self.assertLess(self.server.waited.get(timeout=9), 5.5)
+                self.assertEqual(self.waited(), 3)
                 # What Codex may do was changed there, and its end is slow as well.
                 self.session["args"] = ["--yolo"]
                 self.assertIn("Somebody changed", self.look(run)["state"]["end"]["detail"])
-                self.assertLess(self.server.waited.get(timeout=9), 5.5)
+                self.assertEqual(self.waited(), 3)
                 self.assertTrue(self.session["halted"])
                 self.server.log, self.server.stops_after = None, 0
                 self.assertEqual(self.read_to_the_end(run)[1]["missing"], "nothing")
@@ -898,17 +901,20 @@ class Accounts(Case):
         self.server = Server()
 
     def test_a_long_text_that_begins_like_a_sign_in_is_read_at_once(self):
-        def takes(text):
+        clock = self.plays_time()
+
+        def works(text):
             self.server.sessions.clear()
             run = self.begin()
             self.server.says(self.session, "assistant", text)
             self.server.calls(self.session, "shell", f"{text}\n[exit code: 1]", command="cat")
-            return self.takes(lambda: self.assertEqual(self.look(run)["state"]["is"], "working"))
+            self.assertEqual(self.look(run)["state"]["is"], "working")
+            return clock.worked()
 
-        # A search that begins anew at each place would take a thousand times as long as one that finds nothing.
-        usual = takes("x" * 1_050_000)
+        # A search that begins anew at each place would work a thousand times as long as one that finds nothing.
+        usual = works("x" * 1_050_000)
         for text in ("eyJ" * 350_000, "eyJ." * 260_000, "eyJ.a" * 200_000, "[exit code: 1]\n\nOmnigent: " * 40_000):
-            self.assertLess(takes(text), 8 * usual)
+            self.assertLess(works(text), 8 * usual)
 
     def test_what_the_server_refuses_with_is_hidden_too(self):
         run = self.begin()
@@ -1324,15 +1330,13 @@ class Accounts(Case):
                 self.assertIs(self.steered(now), True)
 
     def test_the_end_does_not_wait_longer_if_the_clock_is_set_back(self):
-        run = self.begin()
-        # Nothing has ended here, so no wait for the end is a part of it. A look after the end waits for two seconds, and
-        # one that waits longer for at least two more.
-        usual = self.takes(lambda: self.assertEqual(self.look(run)["state"]["is"], "working"))
+        clock, run = self.plays_time(), self.begin()
         self.ends()
         self.server.log = "fails"
         self.look(run)
         self.change_notes(lambda notes: (notes.pop("over"), notes.update(ended=notes["ended"] + 3_600_000)))
-        self.assertLess(self.takes(lambda: self.assertEqual(self.look(run)["state"]["end"], {"is": "completed"})), usual + 3)
+        # A look after the end waits for two seconds.
+        self.assertEqual(clock.takes(lambda: self.assertEqual(self.look(run)["state"]["end"], {"is": "completed"})), 2)
         self.server.log = None
         self.assertTrue(self.read_to_the_end(run)[1]["last"])
 
@@ -1495,12 +1499,12 @@ class Accounts(Case):
         self.assertEqual([one["archived"] for one in self.server.sessions.values()], [True])
 
     def test_no_call_outlasts_the_time_that_orchard_gives_it(self):
+        self.plays_time()
         run = self.begin()
         self.server.takes = 5
         self.assertEqual(self.look(run)["is"], "unseen")
-        # Two answers would take ten seconds, and Orchard waits so long for all of it. The server measures from the
-        # first question until nobody waits any more, because the start of a program says only how slow the computer is.
-        self.assertLess(self.server.waited.get(timeout=9), 10)
+        # Two answers would take ten seconds, and Orchard waits so long for all of it.
+        self.assertLess(self.waited(), 10)
 
     def test_calls_for_two_runs_can_ask_for_an_access_at_once(self):
         node, env = self.start("command")

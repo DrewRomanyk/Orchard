@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import queue
-import select
 import shutil
 import socket
 import subprocess
@@ -45,6 +44,8 @@ class Server(ThreadingHTTPServer):
         self.slow, self.fails, self.wish = {}, set(), "Run: cargo fetch"
         # What is on its way: from when on, and what it does.
         self.coming = []
+        # A test can give it one that it moves, see runner_clock.py. What hangs, breaks off or `takes` its time needs one.
+        self.clock = None
         # Instead of the usual ones.
         self.wishes, self.lists = None, None
         # What happens to a question for the log: "refuses", "fails", "hangs", "breaks off", or the seconds that it takes for each item.
@@ -231,7 +232,8 @@ class Handler(BaseHTTPRequestHandler):
         elif way[2:] == ["events"] and json.loads(body)["type"] == "stop_session":
             if session["host"] not in all_.hosts:
                 return refuses(503, "Couldn't confirm the session's runner stopped.")
-            time.sleep(all_.stops_after)
+            if all_.stops_after:
+                all_.clock.passes(all_.stops_after)
             if all_.on_stop:
                 all_.on_stop()
             if not all_.ignores:
@@ -251,20 +253,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def wait_until_they_go(self):
         """Says nothing more. Whoever asked says nothing either, so what comes is that they gave up."""
-        began = time.monotonic()
-        self.connection.settimeout(15)
-        with contextlib.suppress(OSError):
-            self.connection.recv(1)
-        self.server.waited.put(time.monotonic() - began)
+        clock = self.server.clock
+        began = clock.now()
+        clock.passes(15, self.connection)
+        self.server.waited.put(clock.now() - began)
 
     def is_left_alone(self):
         """Takes its time for an answer, and hears if nobody waits for it any more. How long that took counts from the first
         question that was slow."""
-        all_ = self.server
-        all_.slow_since = all_.slow_since or time.monotonic()
-        if not select.select([self.connection], [], [], all_.takes)[0]:
+        all_, clock = self.server, self.server.clock
+        all_.slow_since = clock.now() if all_.slow_since is None else all_.slow_since
+        if clock.passes(all_.takes, self.connection):
             return False
-        all_.waited.put(time.monotonic() - all_.slow_since)
+        all_.waited.put(clock.now() - all_.slow_since)
         return True
 
     def tell(self, status, said):
@@ -383,10 +384,13 @@ class Computer:
     def start(self, program, *words):
         """How Orchard starts it, and with as little environment."""
         node, *flags, file = json.loads((PLUGIN / "runner.json").read_text())[program]
+        clock = self.server.clock
         # Not the owner's PATH, because their real tools are there.
         node = str(Path(shutil.which(node)).resolve())
         env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.owner),
                "ORCHARD_PLUGIN_DATA": str(self.data)}
+        if clock:
+            flags, env = [*flags, *clock.flags], {**env, **clock.env}
         return [node, *flags, str(PLUGIN / file), *words], env
 
     def run_it(self, program, said, *words):

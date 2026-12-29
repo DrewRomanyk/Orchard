@@ -55,7 +55,7 @@ const TABLE = [
 
   [/^scripts\/(check-contracts\.py(\.lock)?|bundle_\w+\.py)$/, { contracts: true }],
   // The runners' own tests use these too.
-  [/^scripts\/runner_\w+\.py$/, { contracts: true, runners: true }],
+  [/^scripts\/runner_\w+\.(py|mjs)$/, { contracts: true, runners: true }],
   [/^scripts\/tidy(\.test)?\.mjs$/, { tidy: true }],
   [/^scripts\/((merge|lane)(\.test)?\.mjs|chance-issues\.mjs|what-ran\.mjs|divide\.mjs|weights\.json|light|github\/.+)$|^\.github\//, { join: true }],
   [/^scripts\/pack-engineering\.py$/, { pack: true }],

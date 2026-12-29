@@ -345,7 +345,7 @@ class Answers(unittest.TestCase):
         self.t3.begin()
         before = self.t3.acts()
         endless = lambda wanted, _: wanted["cursor"] + 1  # noqa: E731
-        slow = lambda wanted, _: (time.sleep(2), wanted["cursor"] + 1)[1]  # noqa: E731
+        slow = lambda wanted, _: (self.t3.passes(2), wanted["cursor"] + 1)[1]  # noqa: E731
         for page in (lambda *_: 0, lambda *_: -1, lambda *_: "none", endless, slow):
             with self.subTest(page=page):
                 self.t3.instead["t3_thread_list"] = lambda *asked, page=page: {
@@ -389,7 +389,7 @@ class Answers(unittest.TestCase):
 
     def test_closing_many_slowly_is_no_failure(self):
         self.helpers(self.t3.begin()["projectId"], 8)
-        self.t3.instead["t3_thread_organize"] = lambda _, usual: (time.sleep(0.5), usual())[1]
+        self.t3.instead["t3_thread_organize"] = lambda _, usual: (self.t3.passes(0.5), usual())[1]
         told = self.t3.ask("stop")
         self.assertEqual(told["because"], "detached", told["why"])
         self.assertTrue(all(one["archived"] for one in self.t3.threads))
@@ -397,25 +397,28 @@ class Answers(unittest.TestCase):
     def test_threads_that_never_close_are_told(self):
         self.helpers(self.t3.begin()["projectId"], 2)
         self.t3.instead["t3_thread_organize"] = lambda *_: {}
-        began, told = time.monotonic(), self.t3.ask("stop")
+        self.t3.clock.without_pauses()
+        began, told = self.t3.clock.now(), self.t3.ask("stop")
         self.assertEqual((told["left"], told["because"]), ("unknown", "other"))
         self.assertIn("do not end", told["why"])
-        self.assertLess(time.monotonic() - began, 15)
+        self.assertLess(self.t3.clock.now() - began, 4)
 
     def test_an_agent_that_starts_helpers_for_ever_is_told(self):
         project = self.t3.begin()["projectId"]
-        self.t3.instead["t3_thread_list"] = lambda _, usual: (self.helpers(project, 1), usual())[1]
-        began, told = time.monotonic(), self.t3.ask("stop")
+        self.t3.instead["t3_thread_list"] = lambda _, usual: (self.helpers(project, 1), self.t3.passes(0.5), usual())[2]
+        self.t3.clock.without_pauses()
+        began, told = self.t3.clock.now(), self.t3.ask("stop")
         self.assertEqual((told["left"], told["because"]), ("unknown", "other"), told["why"])
         self.assertIn("takes too long", told["why"])
-        self.assertLess(time.monotonic() - began, 30)
+        self.assertLess(self.t3.clock.now() - began, 21)
 
     def test_one_question_that_hangs_is_no_answer(self):
         self.t3.begin()
-        self.t3.instead["t3_thread_list"] = lambda _, usual: (time.sleep(7), usual())[1]
-        began, told = time.monotonic(), self.t3.ask("stop")
+        self.t3.instead["t3_thread_list"] = lambda _, usual: (self.t3.passes(7), usual())[1]
+        self.t3.clock.without_pauses()
+        began, told = self.t3.clock.now(), self.t3.ask("stop")
         self.assertEqual((told["left"], told["because"]), ("unknown", "unreachable"), told["why"])
-        self.assertLess(time.monotonic() - began, 15)
+        self.assertLess(self.t3.clock.now() - began, 6)
 
     def test_a_thread_that_comes_after_everything_ended_is_told(self):
         thread, lists = self.t3.begin(), []
@@ -582,19 +585,19 @@ class Answers(unittest.TestCase):
             """Only the last reading asks for no text."""
             self.t3.instead["t3_thread_read"] = lambda wanted, usual: (
                 answer(wanted, usual) if wanted.get("maxCharsPerItem") == 1 else usual())
-        slow = lambda _, usual: (time.sleep(0.8), usual())[1]  # noqa: E731
-        hangs = lambda _, usual: (time.sleep(7), usual())[1]  # noqa: E731
+        slow = lambda _, usual: (self.t3.passes(0.8), usual())[1]  # noqa: E731
+        hangs = lambda _, usual: (self.t3.passes(7), usual())[1]  # noqa: E731
         late = lambda wanted, usual: (hangs if wanted["afterPosition"] > 0 else slow)(wanted, usual)  # noqa: E731
         items = [FIRST, *(item(at) for at in range(1, 450))]
         self.assertIs(self.after(lambda _: None, items, "449"), False)
 
         def look(answer):
             last(answer)
-            began = time.monotonic()
-            told = self.t3.look("449")
-            return time.monotonic() - began, told
+            began, told = self.t3.clock.now(), self.t3.look("449")
+            return self.t3.clock.now() - began, told
 
-        # Nothing goes wrong here, so it says how slow this computer is, and no wait after a fault is a part of it.
+        self.t3.clock.without_pauses()
+        # Nothing goes wrong here, so no wait after a fault is a part of it.
         usual, _ = look(lambda _, usual: usual())
         for name, answer in {
             "slow": slow, "hangs": hangs, "hangs later": late, "refused": refuse("busy"),
@@ -602,18 +605,17 @@ class Answers(unittest.TestCase):
             took, told = look(answer)
             self.assertEqual((told["state"]["end"], told["last"]), ({"is": "completed"}, True), name)
             self.assertIsNone(told["facts"]["steered"], name)
-            # All of this reading may take three seconds, and one question five. What lies between them tells them apart.
-            self.assertLess(took, usual + 4, name)
+            # All of this reading may take three seconds, and one question alone five.
+            self.assertLess(took, usual + 3.1, name)
 
     def test_a_connection_that_comes_late_does_not_hold_up_the_end_either(self):
         self.assertIs(self.after(lambda _: None, [FIRST, item(1)], "1"), False)
-        takes = self.t3.server.get_request
 
         def drops_it(wanted, usual):
             """After the lines, so only the last reading needs another connection."""
             if "afterPosition" in wanted:
                 self.t3.hangs_up = True
-                self.t3.server.get_request = lambda: (time.sleep(4.5), takes())[1]
+                self.t3.connects_after(4.5)
             return usual()
         self.t3.instead["t3_thread_read"] = drops_it
         self.t3.called.clear()
@@ -625,7 +627,7 @@ class Answers(unittest.TestCase):
 
     def test_a_look_that_already_took_long_reads_nothing_more(self):
         self.assertIs(self.after(lambda _: None), False)
-        self.t3.instead["t3_thread_read"] = lambda _, usual: (time.sleep(2.6), usual())[1]
+        self.t3.instead["t3_thread_read"] = lambda _, usual: (self.t3.passes(2.6), usual())[1]
         self.t3.called.clear()
         told = self.t3.look("2")
         self.assertEqual((told["last"], told["facts"]["steered"]), (True, None))
@@ -719,14 +721,13 @@ class Answers(unittest.TestCase):
         """On a busy computer `ps` can take longer than T3 Code may for an answer."""
         own = self.t3.folder / "bin"
         own.mkdir()
-        (own / "ps").write_text(f'#!/bin/sh\nsleep 6\nexec {shutil.which("ps")} "$@"\n')
+        (own / "ps").write_text(f'#!/bin/sh\nhead -c 6000 /dev/zero >> "{self.t3.clock.file}"\nexec {shutil.which("ps")} "$@"\n')
         (own / "ps").chmod(0o755)
         self.t3.path = f"{own}:{os.environ['PATH']}"
         self.assertEqual(self.t3.ask("describe")["accounts"][0]["ready"], {"is": "yes"})
 
     def test_a_busy_t3_may_take_a_moment_before_it_takes_the_connection(self):
-        takes = self.t3.server.get_request
-        self.t3.server.get_request = lambda: (time.sleep(2), takes())[1]
+        self.t3.connects_after(2)
         self.assertEqual(self.t3.ask("describe")["accounts"][0]["ready"], {"is": "yes"})
 
     def test_a_program_that_took_the_address_of_t3_gets_no_sign_in(self):

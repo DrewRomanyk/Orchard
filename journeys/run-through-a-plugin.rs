@@ -1218,18 +1218,23 @@ fn an_end_that_nobody_can_prove_counts_once_the_owner_accepted_that() {
     assert!(text(&risk["says"]).contains("can't prove"), "{risk:#}");
     behaves(&shop.place, &json!({ "proves": "no" }));
 
-    // The yes counts for the one that waits, and at once. Right after a try, the next one is far away.
-    shop.calls();
-    let tries = Instant::now();
-    while !shop.calls().contains(&"stop".into()) {
-        assert!(tries.elapsed().as_secs() < 40, "it never tried again");
+    // The yes counts for the one that waits, and at once.
+    let asks = |shop: &Workshop| {
+        shop.log(&task)
+            .matches("You can accept that once for its account")
+            .count()
+    };
+    shop.host.stop();
+    let before = asks(&shop);
+    shop.host = Orchard::start_as(&shop.place, ONE_TRY);
+    let began = Instant::now();
+    while asks(&shop) == before {
+        assert!(began.elapsed().as_secs() < 40, "it never tried again");
         std::thread::sleep(Duration::from_millis(50));
     }
     let accepted = shop.accept_risk(true);
     assert!(accepted["risk"]["acceptedAt"].is_string());
-    let began = Instant::now();
     shop.until_said(&task, "You accepted that for this account on ");
-    assert!(began.elapsed().as_secs() < 8, "the yes did not wake it");
     shop.until_clean();
     let done = shop.host.task(&task);
     assert!(phase(&done, "Implement")["run"]["closing"].is_null());

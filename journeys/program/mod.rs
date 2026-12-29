@@ -43,6 +43,9 @@ pub const LIMITS: &str = "look around=1000|ask a plugin again=1000|last words=60
 const DISK: &str = "500000 1000000";
 /// The Host as an owner has it.
 pub const REAL_LIMITS: Option<(&str, &str)> = Some(("ORCHARD_LIMITS", ""));
+/// Orchard tries once to stop what is left of a run, and the next regular try is an hour away. So whatever comes sooner was
+/// woken, however slow this computer is.
+pub const ONE_TRY: Option<(&str, &str)> = Some(("ORCHARD_LIMITS", "stop again=3600000"));
 
 pub const BUILD_A_CHANGE: &str = "engineering/build-a-change";
 
