@@ -747,6 +747,163 @@ async fn a_hold_stays_when_the_project_goes_in_which_it_was_set() -> Result<()> 
     Ok(())
 }
 
+/// Its repository moved, and only one of the two heard of that. The other one may never look again.
+#[tokio::test]
+async fn a_hold_stays_when_the_change_gets_another_address() -> Result<()> {
+    for next in [Some("https://github.com/shore/timer/pull/7"), None] {
+        let at = |commit: &str| {
+            let mut look = good(commit);
+            look.link = next.map(Into::into);
+            look
+        };
+        // The owner set it at the one that keeps the old address, and at the one that has the new.
+        for at_card in [true, false] {
+            let change = Change::open().await?;
+            let store = &change.desk.store;
+            let (_, card) = change.card(&change.task).await?;
+            change.card_reads(&card, good("one")).await?;
+            let there = if at_card { &card } else { &change.id };
+            let set = done(store.hold_merge(tap(), there).await?);
+            change.reads(&at("one")).await?;
+            change.rests_as(Merging::Held, "another address").await?;
+            refused(change.taps(MERGE).await?, Refusal::Held);
+            change.reads(&at("two")).await?;
+            change.rests_as(Merging::Held, "another commit").await?;
+            let of_card = store.hold("home", &card).await?.expect("it stays there");
+            let of_change = store.hold("home", &change.id).await?.expect("and here");
+            assert_eq!((of_card.at, of_card.by), (of_change.at, of_change.by));
+            assert!([of_card.number, of_change.number].contains(&set));
+
+            // It is one hold, so one tap ends it, and that merges nothing.
+            done(change.ends(of_change.number).await?);
+            assert_eq!(store.hold("home", &card).await?, None);
+            let asked = Allowed::No(NotNow::AskedOwner);
+            assert_eq!(change.by_rule().await?, asked);
+        }
+    }
+
+    // What was held before stays held, wherever Orchard saw that.
+    let change = Change::open().await?;
+    let (_, card) = change.card(&change.task).await?;
+    change.card_reads(&card, held("two")).await?;
+    for _ in 0..2 {
+        change.card_reads(&card, good("three")).await?;
+    }
+    change.reads(&good("four")).await?;
+    let mut moved = good("two");
+    moved.link = Some("https://github.com/shore/timer/pull/7".into());
+    change.reads(&moved).await?;
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(change.by_rule().await?, asked);
+    Ok(())
+}
+
+/// Nobody looks at the other one any more, so its label from back then holds nothing. That is no yes either.
+#[tokio::test]
+async fn what_nobody_reads_any_more_holds_nothing() -> Result<()> {
+    let asked = || Allowed::No(NotNow::AskedOwner);
+    let change = Change::open().await?;
+    let task = change.desk.ready("Another").await?;
+    let (_, card) = change.card(&task).await?;
+    change.rests_as(Merging::HoldUnknown, "never read").await?;
+    change.card_reads(&card, held("one")).await?;
+    change.rests_as(Merging::Held, "a label").await?;
+    // This look still finds the old commit, and only the next one what came while it was on hold.
+    let look = change.begins_to_look().await?;
+    change.desk.drop(&task).await?;
+    change.keeps(look, &good("one")).await?;
+    change.reads(&good("two")).await?;
+    assert_eq!(change.by_rule().await?, asked());
+    assert_eq!(change.at_home().await?, 1);
+    done(change.taps(MERGE).await?);
+
+    // One that was never read says nothing at all then.
+    let change = Change::open().await?;
+    let task = change.desk.ready("Another").await?;
+    change.card(&task).await?;
+    change.desk.drop(&task).await?;
+    goes(change.by_rule().await?);
+
+    // The same if its project is archived.
+    let mut change = Change::open().await?;
+    let (other, task) = change.elsewhere().await?;
+    let (_, card) = change.card(&task).await?;
+    change.card_reads(&card, held("one")).await?;
+    let look = change.begins_to_look().await?;
+    change.archives(&other, false).await?;
+    change.keeps(look, &good("one")).await?;
+    change.reads(&good("two")).await?;
+    assert_eq!(change.by_rule().await?, asked());
+
+    // And if it is not there any more where it was.
+    let change = Change::open().await?;
+    let (_, card) = change.card(&change.task).await?;
+    change.card_reads(&card, held("one")).await?;
+    let look = change.begins_to_look().await?;
+    let store = &change.desk.store;
+    let last = store.begin_look("home", &card, 1).await?.unwrap();
+    let gone = Seen::Gone("It is not there.");
+    let kind = kind();
+    let kept = store.keep_look("home", &card, last, &kind, gone, 1);
+    assert!(matches!(kept.await?, Kept::Kept { .. }));
+    change.keeps(look, &good("one")).await?;
+    change.reads(&good("two")).await?;
+    assert_eq!(change.by_rule().await?, asked());
+    assert_eq!(change.at_home().await?, 1);
+    done(change.taps(MERGE).await?);
+    Ok(())
+}
+
+/// Its own work is finished, so nobody needs it for that. But the same change is still looked at.
+#[tokio::test]
+async fn what_can_hold_a_change_is_read_as_long_as_the_change_is() -> Result<()> {
+    let change = Change::open().await?;
+    let task = change.desk.ready("Another").await?;
+    let (link, card) = change.card(&task).await?;
+    change.desk.accept_all(&task).await?;
+    let done_with = sqlx::query("UPDATE plans SET done=1 WHERE task=?").bind(&task);
+    done_with.execute(&change.desk.raw).await?;
+    let looks = async |id: &str| {
+        let all = change.desk.store.to_look("home", 1_000_000_000_000).await?;
+        Ok::<_, sqlx::Error>(all.iter().any(|one| one.id == id))
+    };
+    assert!(looks(&card).await?, "never read");
+    change.card_reads(&card, held("one")).await?;
+    assert!(looks(&card).await? && looks(&change.id).await?);
+    // It has no word about holds.
+    change
+        .sql("UPDATE artifacts SET hold='none' WHERE kind='card'")
+        .await?;
+    assert!(!looks(&card).await?);
+    change
+        .sql("UPDATE artifacts SET hold='yes' WHERE kind='card'")
+        .await?;
+    done(change.desk.store.unlink(tap(), &link, 1, 3).await?);
+    assert!(!looks(&card).await?);
+    Ok(())
+}
+
+/// Orchard hears of it by a second way, right after a hold ended that this one never saw.
+#[tokio::test]
+async fn one_that_is_linked_after_a_hold_knows_of_it() -> Result<()> {
+    let mut change = Change::open().await?;
+    let number = change.hold().await?;
+    done(change.ends(number).await?);
+    let mut new = outside::letter("8", &change.task);
+    new.link = Some(ADDRESS);
+    let ids = outside::link(&change.desk.store, "home", new).await?;
+    change.id = ids.artifact;
+    // This commit came while it was on hold, and nobody looked since.
+    change.reads(&good("two")).await?;
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(change.by_rule().await?, asked);
+    // The first one still waits for its look, and that holds the later ones no longer.
+    change.reads(&good("three")).await?;
+    change.reads(&good("four")).await?;
+    goes(change.by_rule().await?);
+    Ok(())
+}
+
 /// Each of these stands at the source, for exactly this commit.
 #[tokio::test]
 async fn what_merges_by_itself_was_checked_and_reviewed_and_nobody_is_against_it() -> Result<()> {

@@ -1001,9 +1001,12 @@ SELECT a.space, a.id AS artifact FROM artifacts a WHERE a.hold IS 'yes'
     -- The same as `STILL_READ` in `holds.rs`.
     OR EXISTS (SELECT 1 FROM artifacts o JOIN artifact_links l ON l.space = o.space AND l.artifact = o.id
         JOIN tasks t ON t.space = l.space AND t.id = l.task
-        WHERE o.space = a.space AND lower(o.link) = lower(a.link) AND o.hold = 'yes' AND l.ended IS NULL
+        WHERE o.space = a.space AND lower(o.link) = lower(a.link) AND o.hold = 'yes' AND o.gone = 0
+        AND l.ended IS NULL
         AND NOT EXISTS (SELECT 1 FROM archived_projects p
-            WHERE p.space = t.space AND p.project = t.project));
+            WHERE p.space = t.space AND p.project = t.project)
+        AND NOT EXISTS (SELECT 1 FROM drops d
+            WHERE d.space = t.space AND d.task = t.id AND d.taken_up IS NULL));
 
 -- A yes of the owner that was to merge something and does not count any more, so they are asked again. What
 -- they ended themselves asks nothing.
