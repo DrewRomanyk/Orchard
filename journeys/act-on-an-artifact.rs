@@ -297,6 +297,11 @@ fn an_agent_links_and_waits_and_the_news_lets_it_go_on() {
     assert_eq!(over["ended"], came, "{over}");
     assert!(over["needsTap"].is_string(), "{over}");
 
+    // The tap that allows the account lets it go on, so the page names it there.
+    let allows = host.get("/api/accounts/stand-in/budget");
+    assert_eq!(allows["starts"], json!([]), "{allows}");
+    assert_eq!(allows["goesOn"][0]["name"], "Implement", "{allows}");
+
     // In a paused project the page names it as soon as the end of the pause lets it go on.
     let project = format!("/api/projects/{}", text(&host.task(&task)["projectId"]));
     let paused = host.tap(&format!("{project}/pause"), &json!({ "newest": 0 }));

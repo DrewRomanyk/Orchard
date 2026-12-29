@@ -702,6 +702,34 @@ fn an_answer_waits_for_what_is_in_its_way() {
     orchard.stop();
 }
 
+/// Whether anybody set a budget makes no difference for an answer. So the tap that sets one says nothing of
+/// an answer that waits for something else.
+#[test]
+fn allowing_an_account_does_not_name_an_answer_that_waits_for_a_limit() {
+    let place = Place::new();
+    let orchard = Orchard::start(&place);
+    let project = orchard.add_project_with(&place, &json!([]));
+    let task = orchard.add_task(&project, "Alarms");
+    let asks = until_it_asks(&orchard, &place, &task);
+    let limited = |until: &str| place.sql(&format!("UPDATE runs SET limited_until={until}"));
+    limited("unixepoch()+3600");
+    let (path, body) = answer_and_go_on(&orchard, &asks);
+    orchard.tap(&path, &body);
+    orchard.until(&task, "Implement", |phase| {
+        let stuck = phase["goesOn"]["stuck"].as_str();
+        stuck.is_some_and(|why| why.contains("limit"))
+    });
+    let shown = orchard.get(SPENDS);
+    assert_eq!(shown, json!({ "starts": [], "goesOn": [] }));
+    orchard.tap(SPENDS, &allow(&shown));
+    stays_with(&orchard, &project, &task, 1);
+    limited("NULL");
+    new_task(&orchard, &project);
+    let shown = orchard.until_status(&task, "Implement", "result");
+    assert_eq!(ran(&shown, "Implement"), 2);
+    orchard.stop();
+}
+
 /// An answer goes with a budget that nobody ever set. But here the owner took it back while the answer
 /// waited, and that is their newer word.
 #[test]
