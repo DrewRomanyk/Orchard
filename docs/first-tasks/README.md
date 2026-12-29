@@ -151,7 +151,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 | a repair, after `main` was red for more than an hour | `--repairs "<how>"`, and the commit where the fault began. Nothing else merges then. |
 
 - [`strict.mjs`](../../scripts/strict.mjs) says which files make a change strict. Who sees that one is and the files do not say so puts the line `Strict: rights` into the text of the pull request, then takes the label `check` off and puts it on again.
-- A pull request that has all of another open one in it waits for that one.
+- A pull request that has all of another open one of this repository in it waits for that one.
 - A new file in `crates/` counts as all three, and afterwards by its place in that table.
 - **If your change made `main` red,** you repair it. If that takes long, take the change out of `main` first and bring it again later, with a new review and quick check.
 - **A failed quick check stops the merge,** whoever made the fault. Nothing passes yet because `main` has it too, and a failed test of the areas above never will.
