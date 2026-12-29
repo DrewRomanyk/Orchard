@@ -1,7 +1,7 @@
 // Merges finished pull requests into main, each by itself:
 //
 //   node scripts/merge.mjs status            how main stands, and each open pull request: what it conflicts with, how its check ended, what makes it strict
-//   node scripts/merge.mjs status <number>   only that one. Whoever wrote a review sees there how its second line was read
+//   node scripts/merge.mjs status <number>   only that one. Whoever wrote a review sees there if its second line asks for more than the files do
 //   node scripts/merge.mjs merge <number>    merges it if its quick check is green on exactly its last commit, a review says that nothing is open,
 //                                            and it does not conflict. If main was red for more than an hour, only with --repairs "<how this repairs it>"
 //   node scripts/merge.mjs mac <number>      on a Mac: runs the Mac's part of its last commit and writes that down there. `mac main` does it for main
@@ -180,14 +180,21 @@ const FIELDS = "number,title,state,isDraft,baseRefName,headRefName,headRefOid,bo
 function strictnessOf(pull) {
   const why = whyStrict(changesOf(root, git("merge-base", ORIGINS, pull.headRefOid), pull.headRefOid));
   const texts = [{ body: pull.body, where: "its text" }, ...saidAt(pull).map(({ body, url }) => ({ body, where: url ?? "a review at GitHub" }))], asked = saidStrict(...texts.map(one => one.body));
-  const byFiles = toGuard(why, []), said = texts.flatMap(({ body, where }) => strictLines(body).map(one => ({ ...one, where }))).filter(one => one.areas.some(area => !byFiles.includes(area)));
+  const byFiles = toGuard(why, []), said = texts.flatMap(({ body, where }) => strictLines(body).map(one => ({ ...one, where, more: one.areas.filter(area => !byFiles.includes(area)) }))).filter(one => one.more.length > 0);
   return { areas: AREAS.filter(one => why[one].length > 0 || asked.includes(one)), guarded: toGuard(why, asked), said };
 }
-/** How a line was read. Quoted as JSON, so that nothing in it can steer a terminal. */
-const sayRead = ({ line, areas, where }) => `${JSON.stringify(line.length > 200 ? `${line.slice(0, 200)}…` : line)} in ${where} counts as ${and(areas)}.`;
+/** Without a character that steers a terminal or turns the direction of a text. Anybody can open a pull request of a public repository, and give it any words. */
+const harmless = said => said.replaceAll(/[\p{C}\p{Zl}\p{Zp}]/gu, one => `\\u{${one.codePointAt(0).toString(16)}}`);
+/** How a line was read. */
+const sayRead = ({ line, areas, where }) => `"${harmless(line.length > 200 ? `${line.slice(0, 200)}…` : line)}" in ${where} counts as ${and(areas)}.`;
+/** Each line once, and of many only the first ones. */
+function sayAllRead(said) {
+  const all = [...new Set(said.map(sayRead))];
+  return [...all.slice(0, 5), ...all.length > 5 ? [`There are ${all.length - 5} more such lines.`] : []];
+}
 const PLAIN = 'Each area that such a line names counts, also behind a "no", and after anything else a word that no script knows counts as all three. If that was not meant, whoever wrote it leaves nothing but "no" or the areas that the change alters in this line, and puts the reasons below it.';
 /** The same for a refusal: only what may not have been meant. */
-const sayUnclear = said => said.some(one => !one.isPlain) ? ` ${[...said.filter(one => !one.isPlain).map(sayRead), PLAIN].join(" ")}` : "";
+const sayUnclear = said => said.some(one => !one.isPlain) ? ` ${[...sayAllRead(said.filter(one => !one.isPlain)), PLAIN].join(" ")}` : "";
 /** What GitHub says about something here, or nothing if it does not answer that. */
 function told(what) {
   try {
@@ -241,7 +248,7 @@ function merge(number, flag, how) {
   if (!review) refuse(`The last ${wanted} of #${number} read ${short(its.at(-1).commit)}, and more than ${TRUNK} came after that. Somebody has to read ${short(head)}.`);
   if (!/^[ *_`]*Strict[*_`]*:[*_` ]*\w/im.test(review.body)) refuse(`The review of #${number} by ${review.by} has no line "Strict: no" or "Strict: data, rights, start", so nobody answered whether it alters what may start, who may do what or how data is kept.`);
   const mac = areas.includes("start") ? macsLast(number, head) : undefined;
-  if (areas.includes("start") && !(mac?.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac ? `the Mac's part did not pass at ${short(mac.at)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}. On a Mac: node scripts/merge.mjs mac ${number}`);
+  if (areas.includes("start") && !(mac?.state === "success" && mac.description.startsWith(`Passed ${MACS}:`))) refuse(`#${number} can alter how an agent starts, and ${mac ? `the Mac's part did not pass at ${short(mac.at)}: ${mac.description}` : `no Mac ran its part at ${short(head)}`}.${sayUnclear(said.filter(one => one.more.includes("start")))} On a Mac: node scripts/merge.mjs mac ${number}`);
 
   const reds = redTrunk(), isRed = reds.length > 0, isLate = isRed && reds[0].minutes > PATIENCE;
   if (isLate && !how) refuse(`${sayRed(reds)}. After ${PATIENCE} only a repair merges. If this is one: merge ${number} --repairs "<how>"`);
@@ -278,9 +285,9 @@ function status(number) {
   fetch(...pulls.map(one => one.headRefOid));
   if (number === undefined) sayTrunk();
   for (const pull of pulls) {
-    const { files } = joined(ORIGINS, pull.headRefOid), { areas, said } = strictnessOf(pull), read = [...new Set(said.map(sayRead))];
-    console.log(`\n#${pull.number} ${pull.title}${pull.isDraft ? " (draft)" : ""}\n  ${short(pull.headRefOid)}: ${lastLinux(statusesOf(pull.headRefOid))?.description ?? "not checked"}`
-      + `${areas.length > 0 ? `\n  strict: ${areas.join(", ")}` : ""}${[...read, ...said.some(one => !one.isPlain) ? [PLAIN] : []].map(one => `\n    ${one}`).join("")}${files ? `\n  conflicts with ${TRUNK} in ${files.join(", ")}` : ""}`);
+    const { files } = joined(ORIGINS, pull.headRefOid), { areas, said } = strictnessOf(pull);
+    console.log(`\n#${pull.number} ${harmless(pull.title)}${pull.isDraft ? " (draft)" : ""}\n  ${short(pull.headRefOid)}: ${lastLinux(statusesOf(pull.headRefOid))?.description ?? "not checked"}`
+      + `${areas.length > 0 ? `\n  strict: ${areas.join(", ")}` : ""}${[...sayAllRead(said), ...said.some(one => !one.isPlain) ? [PLAIN] : []].map(one => `\n    ${one}`).join("")}${files ? `\n  conflicts with ${TRUNK} in ${files.join(", ")}` : ""}`);
   }
 }
 
