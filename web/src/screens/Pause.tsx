@@ -170,17 +170,41 @@ function Starts({ list }: { list: Then[] }) {
 function Ends({ project, paused, starts, goesOn }: { project: Project; paused: Paused } & Pick<Pausing, "starts" | "goesOn">) {
   const change = useChange(PLACE);
   const shown = useShown({ pause: paused.number, starts, goesOn }, {
-    pause: "the pause",
-    // One that cannot start any more, or not yet, takes nothing from what the owner read. The other way round it does.
-    starts: (was, now) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.approval === next.approval && (seen.detail === undefined || next.detail !== undefined)))
-      ? "what starts then" : undefined),
-    goesOn: (was, now) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.accountId === next.accountId && (seen.detail === undefined || next.detail !== undefined))) ? "what goes on then" : undefined),
+    pause: "the pause", ...newStarts,
   });
+  const agents = atOnce({ starts, goesOn });
+  return (
+    <>
+      <ThatStarts starts={starts} goesOn={goesOn} />
+      <Act look="go" change={change} shown={shown} onAct={(was) =>
+        void change.send<Project, GoOn>(paths.project(project.id) + "/go-on", {
+          pause: was.pause, starts: was.starts.map(({ phaseId, approval }) => ({ phaseId, approval })),
+        }, { say: `${project.name} resumed`, focus: MORE })}>
+        Resume{agents > 0 && ` and start ${count(agents, "agent")}`}
+      </Act>
+      {agents === 0 && <p className="text-sm text-muted-foreground">{starts.length + goesOn.length > 0 ? "Nothing starts right then. What is approved starts as soon as it can." : "Nothing starts then."}</p>}
+    </>
+  );
+}
+
+type Waits = Pick<Pausing, "starts" | "goesOn">;
+
+/** How many agents start right with the tap. */
+export const atOnce = ({ starts, goesOn }: Waits) => [...starts, ...goesOn].filter(({ detail }) => detail === undefined).length;
+
+/** For `useShown`: what stands in the lists of `ThatStarts`. */
+export const newStarts = {
+  // One that cannot start any more, or not yet, takes nothing from what the owner read. The other way round it does.
+  starts: (was: Waits["starts"], now: Waits["starts"]) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.approval === next.approval && (seen.detail === undefined || next.detail !== undefined)))
+    ? "what starts then" : undefined),
+  goesOn: (was: Waits["goesOn"], now: Waits["goesOn"]) => (now.some((next) => !was.some((seen) => seen.phaseId === next.phaseId && seen.accountId === next.accountId && (seen.detail === undefined || next.detail !== undefined))) ? "what goes on then" : undefined),
+};
+
+/** What a tap lets start, above its button. */
+export function ThatStarts({ starts, goesOn }: Waits) {
   const now = starts.filter(({ detail }) => detail === undefined);
   const later = starts.filter(({ detail }) => detail !== undefined);
   const more = now.slice(AT_ONCE);
-  const heard = goesOn.filter(({ detail }) => detail === undefined);
-  const agents = now.length + heard.length;
   const [limited, waited] = [goesOn.filter(({ afterLimit }) => afterLimit), goesOn.filter(({ afterLimit }) => !afterLimit)];
   return (
     <>
@@ -194,13 +218,6 @@ function Ends({ project, paused, starts, goesOn }: { project: Project; paused: P
       {waited.length > 0 && <div><p>What {waited.length === 1 ? "this agent" : "these agents"} waited for has happened, so {waited.length === 1 ? "it goes" : "they go"} on then:</p><Starts list={waited} /></div>}
       {limited.length > 0 && <div><p>{limited.length === 1 ? "This one" : "These"} reached a limit, and you chose how the work goes on then:</p><Starts list={limited} /></div>}
       {later.length > 0 && <div><p>{now.length > 0 ? "Also approved, but not ready to start:" : "Approved, but not ready to start:"}</p><Starts list={later} /></div>}
-      <Act look="go" change={change} shown={shown} onAct={(was) =>
-        void change.send<Project, GoOn>(paths.project(project.id) + "/go-on", {
-          pause: was.pause, starts: was.starts.map(({ phaseId, approval }) => ({ phaseId, approval })),
-        }, { say: `${project.name} resumed`, focus: MORE })}>
-        Resume{agents > 0 && ` and start ${count(agents, "agent")}`}
-      </Act>
-      {agents === 0 && <p className="text-sm text-muted-foreground">{later.length + goesOn.length > 0 ? "Nothing starts right then. What is approved starts as soon as it can." : "Nothing starts then."}</p>}
     </>
   );
 }

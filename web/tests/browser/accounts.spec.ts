@@ -66,6 +66,40 @@ test("an account that is paid by use starts by itself only after the owner allow
   await expect(lead).toContainText("By itself, when a worker asks");
 });
 
+test("the tap that allows an account names the approved work that it starts, and nothing that came later", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const approve = (id: string) => {
+    const task = mock.task(id);
+    const [first, ...later] = task.phaseDetails;
+    Object.assign(first!, { status: "ready", baseCommit: "a4576e12c3d4" });
+    delete first!.run;
+    delete first!.blockedBy;
+    for (const phase of later) phase.status = "blocked";
+    task.requests = [];
+    task.startsItself = { number: 1, accountId: "acc-claude", phaseIds: [first!.id], by: "Drew", at: "2026-12-21T09:00:00Z", holds: true, tries: 0, triesUsed: 0, says: "" };
+    mock.changed([id]);
+  };
+  await orchard.open("accounts");
+  const claude = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Claude Code", exact: true }) });
+  await expect(claude.getByRole("button", { name: "Allow without a limit", exact: true })).toBeEnabled();
+  await expect(claude).not.toContainText("as soon as you tap");
+  approve("t-logs");
+  await expect(claude).toContainText("One agent starts as soon as you tap, because you approved that before:");
+  await expect(claude).toContainText("Build of Keep long logs readable, on Claude Code, approved");
+  const allow = claude.getByRole("button", { name: "Allow without a limit and start 1 agent" });
+  // It came while the page was open, so the tap means something else now.
+  await expect(claude.getByRole("status").filter({ hasText: "Changed while you were here:" })).toContainText("what starts then");
+  await expect(allow).toHaveAttribute("aria-disabled", "true");
+  await audit(page);
+  await claude.getByRole("button", { name: "I read what changed" }).click();
+  await allow.click();
+  await expect(claude).toContainText("No limit, chosen by you");
+  expect(orchard.sent()).toHaveLength(1);
+  expect(orchard.sent()[0]).toMatchObject({
+    path: "/api/accounts/acc-claude/budget", body: { budget: "no_limit", was: "not_set", starts: [{ phaseId: "t-logs-build", approval: 1 }] },
+  });
+});
+
 test("an account shows which models its tool offers, and nobody asks before that is opened", async ({ page, orchard }) => {
   await orchard.open("accounts");
   const row = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) });
