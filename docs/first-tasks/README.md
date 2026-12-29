@@ -18,7 +18,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 51 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test open-step-by-step --test ask-and-hear --test answer-once --test several-questions --test told-once --test one-conversation --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test optional-phases --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test taken-up-again --test archive-a-project --test name-a-project --test at-a-limit --test who-accepts --test lead-accepts --test talk-in-a-thread --test change-your-words` |
+| Rust tests, 52 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test open-step-by-step --test ask-and-hear --test answer-once --test several-questions --test told-once --test one-conversation --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test optional-phases --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test taken-up-again --test archive-a-project --test name-a-project --test at-a-limit --test who-accepts --test lead-accepts --test talk-in-a-thread --test change-your-words` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -66,6 +66,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `one-agent-per-phase` | The same |
 | `open-as-an-artifact` | The same, and Node |
 | `merged-is-live` | The same, and Node |
+| `review-loop` | The same, and Node |
 | `open-a-flag` | The same, with Node and Python |
 | `ask-to-open` | The same, and Node |
 | `show-proof` | The same, and Node |
@@ -158,7 +159,7 @@ With `as_a_worker` instead of `as_the_host`, it runs the same commands in the sa
 - A new file in `crates/` counts as all three, and afterwards by its place in that table.
 - **If your change made `main` red,** you repair it. If that takes long, take the change out of `main` first and bring it again later, with a new review and quick check.
 - **A failed quick check stops the merge,** whoever made the fault. Nothing passes yet because `main` has it too, and a failed test of the areas above never will.
-- A review and the Mac's part also count after `main` was merged in without a conflict. After anything else somebody reads the pull request again, and the Mac's part runs again. It also does once somebody pushed over the branch, so merge `main` and do not force. The quick check always has to be of the last commit.
+- A review and the Mac's part also count after `main` was merged in without a conflict. After anything else somebody reads the pull request again, and the Mac's part runs again. It also does once somebody pushed over the branch, so merge `main` and do not force. A commit on which a test failed in the Mac's part stays red: `mac` names the tests and does not run them again there. Only a commit with the repair helps, and the Mac's part has to pass there or later before the change merges, also if it needs none. If it says "No result", run it again. The quick check always has to be of the last commit.
 - **Data:** raise `VERSION` in `crates/store/src/lib.rs` with every change of the schema, with the name of the change behind it in the same line. If Git reports a conflict there, take in `main` and the next free number.
 - [The decision](../decisions/005-join.md#one-change-at-a-time) has the reasons and the price.
 

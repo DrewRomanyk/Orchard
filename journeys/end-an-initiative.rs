@@ -386,7 +386,7 @@ async fn a_dropped_task_stops_keeps_its_work_and_can_be_taken_up() -> Result<()>
     desk.take_up(&task).await?;
     assert_eq!(
         desk.news(&mut seen).await?,
-        ["The design of “A” is approved."]
+        ["The brief of “A” is approved."]
     );
     let phases = desk.phases(&task).await?;
     assert_eq!((phases[0].1, phases[1].1), (Status::Done, Status::Stopped));

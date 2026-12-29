@@ -210,8 +210,8 @@ for (const [what, panel, path, there] of [
 test("what a design says can stay open while the owner reads something else", async ({ page, orchard }) => {
   await orchard.open(`${PAYS}?show=design`);
   await page.getByRole("link", { name: "Keep it open beside the task" }).click();
-  await expect(tabs(page)).toHaveText(["Design"]);
-  await expect(seen(page)).toHaveAccessibleName("Design, done");
+  await expect(tabs(page)).toHaveText(["Brief"]);
+  await expect(seen(page)).toHaveAccessibleName("Brief, done");
   await expect(page.getByText("Approved r1")).not.toHaveCount(0);
   await expect(page.getByRole("tabpanel")).toContainText("The plan that pays is on screen before every start.");
   // It is to read. What one decides about it stands on the page of the task.
