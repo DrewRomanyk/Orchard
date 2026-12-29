@@ -9,7 +9,7 @@ import { join as path, matchesGlob } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share } from "../divide.mjs";
-import { OF_A_CHECK, ofAMatrix } from "../places.mjs";
+import { LEFT_TO_A_CHECK, OF_A_CHECK, ofAMatrix } from "../places.mjs";
 import { TRUNK } from "../trunk.mjs";
 import { AT_GITHUB, coveredBy, hasRepeated, WHOLES } from "../what-ran.mjs";
 import { forCheck, gaps, PAGE, partsOf, result } from "./parts.mjs";
@@ -205,6 +205,14 @@ test("the divided parts of two checks fit into the 20 jobs that GitHub gives at 
   assert.deepEqual(count("Browser: test:panel").alone, ["pages"], "nothing in it can be divided");
   const steps = [{ name: PAGES, kind: "pages", seconds: 99_999 }];
   assert.deepEqual([false, true].map(othersWait => partsOf({ steps, othersWait }).alone.length), [5, 3], "a check that waits goes before the other two");
+});
+
+test("a check can have no more jobs at once than places.mjs says", () => {
+  const names = ["Rust: the tests", "Browser: test:host", "Browser: test:host, 10 times", "Rust: Orchard as a service", "Browser: test:browser", "Format", "Contracts", "Repository"];
+  // The build ends before those behind it begin.
+  const { behind, alone } = partsOf({ steps: names.map(name => ({ name, kind: kindOf(name), seconds: 99_999 })) });
+  assert.deepEqual([...new Set(names.map(kindOf)), "build"].sort(), [...PARTS].sort(), "one of each kind");
+  assert.equal(behind.length + alone.length, OF_A_CHECK);
 });
 
 test("every test belongs to exactly one share, in whatever order they come", () => {
@@ -445,7 +453,7 @@ test("the variable of the repository decides how many jobs ask at once, and noth
     for (const [said, places, of] of [["6", 6, 1], ["9", 9, 1], ["20", 20, 4], ["60", 60, 24], ["600", 60, 24], ["1", 6, 1], ["", 20, 4], ["all", 20, 4], [undefined, 20, 4]]) {
       const ofTrunk = planned(PUSH, said), ofPull = planned(pullOf(OWN), said);
       assert.deepEqual([ofTrunk.most, ofPull.most, ofAMatrix(places)], [of, places, of], String(said));
-      assert(places < 20 || 2 * of + OF_A_CHECK <= places);
+      assert(places < 20 || 2 * of + LEFT_TO_A_CHECK <= places);
       for (const one of [ofTrunk, ofPull]) assert.deepEqual([one.others, one.its], [others, its], "the same parts of the same steps");
     }
     // The last job says the same whatever stands there, of a pass, a failure and a part that is missing.

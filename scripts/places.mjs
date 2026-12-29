@@ -10,10 +10,12 @@ export const VARIABLE = "PLACES";
  */
 export const placesOf = said => /^\d{1,9}$/.test(String(said ?? "").trim()) ? Math.min(60, Math.max(6, Number(said))) : 20;
 
-/** So many a check had at once at most on 2026-12-28, when it found all that it wanted. */
-export const OF_A_CHECK = 11;
-/** How many jobs the whole of `main` has at once in each of its two matrices: what one check leaves, or as few as there can be. */
-export const ofAMatrix = places => Math.max(1, Math.floor((places - OF_A_CHECK) / 2));
+/** So many a check can have at once: the ten into which github/parts.mjs divides its tests, the one with systemd, and three short ones. */
+export const OF_A_CHECK = 14;
+/** What the whole of `main` leaves to a check. A check that found all that it wanted had no more at once on 2026-12-28, because its short jobs end early. */
+export const LEFT_TO_A_CHECK = 11;
+/** How many jobs the whole of `main` has at once in each of its two matrices, or as few as there can be. */
+export const ofAMatrix = places => Math.max(1, Math.floor((places - LEFT_TO_A_CHECK) / 2));
 /** How many tries of single tests may run at once, see try.mjs. */
 export const triesOf = places => Math.max(1, Math.floor(places / 5));
 /** The names of these places, which try.yml takes for its groups. */
