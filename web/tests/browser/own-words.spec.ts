@@ -1,7 +1,7 @@
 // Guards tap, data: a tap at the place of Send never lands on Stop, and what was sent is never asked for again
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { CANNOT_GO_ON } from "../../mock/fates.ts";
-import { audit, expect, more, NOTHING_SENT, sidebar, test, type Orchard } from "./orchard.ts";
+import { audit, expect, more, NOTHING_SENT, type Orchard, presses, rested, sidebar, slowly, test } from "./orchard.ts";
 
 // What the owner can do with their words while an agent works: one choice, wherever they write to one.
 
@@ -493,6 +493,76 @@ test("an older page that comes too late never says that nothing stands before it
   await expect(page.getByText(/^You took a message back/)).toHaveCount(1);
 });
 
+/** The Lead is at work while the owner writes, and each `news` pushes Stop up: somebody else gives the Lead another account, and the page says so at Send. */
+async function pushed(page: Page, { mock, open }: Orchard) {
+  const lead = mock.project("prj-orchard").lead!;
+  const others = mock.world.accounts.filter(({ id, available }) => available && id !== lead.accountId).map(({ id }) => id);
+  await open("projects/prj-orchard/lead");
+  await page.getByRole("textbox", { name: "Write to the Lead" }).fill("Look at the flag first");
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  const read = page.getByRole("button", { name: "I read what changed" });
+  await expect(stop).toBeEnabled();
+  await rested(stop);
+  const middle = async (of: Locator) => { const { x, y, width, height } = (await of.boundingBox())!; return { x: x + width / 2, y: y + height / 2 }; };
+  const news = () => {
+    others.push(lead.accountId);
+    lead.accountId = others.shift()!;
+    mock.changed([], ["prj-orchard"]);
+  };
+  // Once to see where both go, and back.
+  const was = await middle(stop);
+  news();
+  await expect(read).toBeVisible();
+  const [at, box] = [await middle(stop), await middle(read)];
+  expect(was.y - at.y).toBeGreaterThan(20);
+  await read.click();
+  await expect(read).toHaveCount(0);
+  await rested(stop);
+  expect(Math.abs((await middle(stop)).y - was.y)).toBeLessThan(2);
+  return { stop, read, news, at, box };
+}
+
+test("a finger that was down before Stop came under it does not stop the agent by going up", async ({ page, orchard }) => {
+  const { stop, read, news, at } = await pushed(page, orchard);
+  const lift = await presses(page, at);
+  news();
+  await expect(read).toBeVisible();
+  // However long the finger rests there.
+  await rested(stop);
+  await lift();
+  // A mouse taps only where it went down as well.
+  if (test.info().project.name === "phone") await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
+  // Not with the finger again: so soon that would be a double tap. And Stop stands higher now, above what the page says about the first one.
+  await rested(stop);
+  await stop.click();
+  await expect.poll(() => orchard.sent().map(({ path }) => path)).toEqual(["/api/projects/prj-orchard/lead/stop"]);
+});
+
+test("a finger that was down before does not say that the owner read what changed", async ({ page, orchard }) => {
+  const { read, news, box } = await pushed(page, orchard);
+  const lift = await presses(page, box);
+  news();
+  await expect(read).toBeVisible();
+  await lift();
+  // On a desktop no click comes at all, so there is nothing to wait for.
+  await page.waitForTimeout(300);
+  await expect(read).toBeVisible();
+  await read.click();
+  await expect(read).toHaveCount(0);
+});
+
+test("news that pushes Stop up while the owner types still keeps a tap there from stopping the agent", async ({ page, orchard }) => {
+  const { read, news, at } = await pushed(page, orchard);
+  await slowly(page);
+  await page.getByRole("textbox", { name: "Write to the Lead" }).press("a");
+  news();
+  await expect(read).toBeVisible();
+  await page.mouse.click(at.x, at.y);
+  await expect(page.getByText(NOTHING_SENT)).toBeVisible();
+  expect(orchard.sent()).toEqual([]);
+});
+
 /** What each of these ran as, for a test that lets its agent go on by hand. */
 const IDS = { "a thread": "h3", "the Lead": "prj-orchard", "the agent of a task": "t-pays-review" };
 const SOON = "It goes on with your words as soon as its end is confirmed.";
@@ -904,3 +974,98 @@ for (const who of Object.keys(PLACES) as (keyof typeof PLACES)[]) test(`${who}: 
   await expect(page.getByRole("radio", { name: "Queue" })).toBeChecked();
   expect(taps(orchard)).toEqual([]);
 });
+
+// In Safari an answer that has just arrived is drawn in the middle of the next letter. Here it waits for exactly that, in every browser.
+/** From `comes` on, the answers of the Host wait. They go on as soon as the first listener that the page ever added for letters has heard of the next one. */
+async function amid(page: Page) {
+  await page.addInitScript(() => {
+    const json = Response.prototype.json;
+    const its = { holds: false, goes: false, waits: new Map<string, () => void>() };
+    Object.assign(window, { its });
+    const add = window.addEventListener.bind(window);
+    let isFirst = true;
+    window.addEventListener = (kind: string, hears: EventListenerOrEventListenerObject, how?: boolean | AddEventListenerOptions) => {
+      if (kind !== "input" || !isFirst) return add(kind, hears, how);
+      isFirst = false;
+      add(kind, (event) => {
+        (hears as EventListener)(event);
+        if (!its.goes) return;
+        its.goes = its.holds = false;
+        its.waits.forEach((go) => go());
+      }, how);
+    };
+    Response.prototype.json = async function () {
+      const value: unknown = await json.call(this);
+      if (its.holds) await new Promise<void>((go) => its.waits.set(new URL(this.url).pathname, go));
+      return value;
+    };
+  });
+  type Its = { its: { holds: boolean; goes: boolean; waits: Map<string, () => void> } };
+  return {
+    comes: async (news: string, change: () => void) => {
+      await page.evaluate(() => { (window as unknown as Its).its.holds = true; });
+      change();
+      await expect.poll(() => page.evaluate(() => [...(window as unknown as Its).its.waits.keys()])).toContain(news);
+      await page.evaluate(() => { (window as unknown as Its).its.goes = true; });
+    },
+    /** As from dictation, which presses no key. */
+    types: async (text: string) => {
+      await page.keyboard.insertText(text);
+      expect(await page.evaluate(() => (window as unknown as Its).its.holds), "the news went on with the letter").toBe(false);
+      await page.evaluate(async () => { for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame); });
+    },
+  };
+}
+
+for (const [where, { at, field, news }] of Object.entries({
+  "one line": { at: "projects/new", field: "Repository folder", news: "/api/projects" },
+  "many lines": { at: PLACES["the Lead"].at, field: PLACES["the Lead"].field, news: "/api/projects" },
+  "a question above the page": { at: "tasks/t-pays?panel=artifact.t-pays.art-pull", field: "Text", news: "/api/artifacts/art-pull" },
+})) {
+  test(`letters stay while the page draws news in the middle of them: ${where}`, async ({ page, orchard }) => {
+    const { comes, types } = await amid(page);
+    if (field === "Text") orchard.mock.artifacts.fill();
+    await orchard.open(at);
+    if (field === "Text") {
+      await page.getByText(/^All actions and permissions/).click();
+      await page.getByRole("button", { name: "Write a comment…", exact: true }).click();
+    }
+    const box = page.getByRole("textbox", { name: field, exact: true });
+    await box.fill("/first end");
+    await box.evaluate((el: HTMLInputElement) => el.setSelectionRange(6, 6));
+    await comes(news, () => orchard.mock.changed(["t-pays"], ["prj-orchard"], [], ["art-pull"]));
+    await types(" second");
+    await expect(box).toHaveValue("/first second end");
+    const heard = await box.evaluateHandle((el) => {
+      const all: unknown[] = [];
+      el.addEventListener("input", (event) => { all.push([(event as InputEvent).data, (event as InputEvent).inputType]); });
+      return all;
+    });
+    await page.keyboard.insertText(" third");
+    await expect(box, "and they went on at the same place").toHaveValue("/first second third end");
+    expect(await heard.jsonValue(), "each letter is heard once, and as what it is").toEqual([[" third", "insertText"]]);
+  });
+}
+
+for (const [before, letters] of [["Ye", "s"], ["", "Yes"]] as const) {
+  test(`letters never count for a question that comes in the middle of them: ${before ? "after others" : "all at once"}`, async ({ page, orchard }) => {
+    const { comes, types } = await amid(page);
+    const [request] = orchard.mock.request("req-keep");
+    request.options = [];
+    await orchard.open("tasks/t-aside");
+    const box = page.getByLabel("Your answer in your own words");
+    await box.fill(before);
+    await box.focus();
+    await comes("/api/tasks/t-aside", () => {
+      Object.assign(request, { version: 3, ask: "Delete them all now?" });
+      orchard.mock.changed();
+    });
+    await types(letters);
+    await expect(page.getByRole("heading", { name: "Delete them all now?" })).toBeVisible();
+    await expect(box).toHaveValue("");
+    await expect(page.locator("blockquote", { hasText: /^Yes$/ }), "they wait as words for the old question").toBeVisible();
+    await page.getByRole("button", { name: "I read what changed" }).click();
+    await expect(page.getByRole("button", { name: "Answer and continue" })).toHaveAttribute("aria-disabled", "true");
+    expect(orchard.sent()).toEqual([]);
+  });
+}

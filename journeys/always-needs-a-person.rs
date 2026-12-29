@@ -23,7 +23,7 @@ use orchard_core::{
     phase::Status,
 };
 use orchard_store::{
-    Aim, Asks, Choice, Ending, GoesOn, LeadShown, LeadStarted, NeedsAt, NeedsPerson, Order,
+    Aim, Asks, Begins, Choice, Ending, GoesOn, LeadShown, LeadStarted, NeedsAt, NeedsPerson, Order,
     PauseShown, Reason, Receiver, Refusal, Running, Store, TalkShown, Tapped, ThenShown, ToStart,
     Undoes, Word, Worker, end_what_was_allowed,
 };
@@ -362,7 +362,7 @@ async fn a_pause_that_ends_gives_nothing_back() -> Result<()> {
     done(desk.store.choose_task(tap(), &task, shown).await?);
     assert_eq!(desk.starts(&task, 0).await?, Some(HELD));
     let shown = desk.sees(&task).await?;
-    done(desk.store.hold_task(tap(), &task, shown).await?);
+    done(desk.store.hold_task(tap(), &task, shown, &[]).await?);
     let held = desk.store.starts_when_it_goes_on("home", &desk.project);
     assert_eq!(held.await?, [], "going on starts nothing");
     let go_on = desk.store.go_on(tap(), &desk.project, shown.number, &[]);
@@ -519,7 +519,7 @@ async fn a_lead_that_did_not_begin_ends_no_limit() -> Result<()> {
     assert!(at_limit().await?);
     // Now there is room, and the owner had said it meanwhile.
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    assert!(store.begins_now(&lead).await?);
+    assert_eq!(store.begins_now(&lead).await?, Begins::Now);
     desk.keeps(NeedsAt::Initiative(&initiative), Action::Start)
         .await?;
     assert!(store.start_is_kept(&lead).await?.is_some());

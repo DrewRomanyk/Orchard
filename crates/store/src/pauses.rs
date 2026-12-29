@@ -13,7 +13,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     leads::{Which, hand_up, hand_up_held},
     needs_person::{About, held_since},
-    runs::{AtWork, Of, at_work, cut_off},
+    runs::{AtWork, Of, at_work, cut_off, end_waiting},
     tasks::project_of,
     values::json,
 };
@@ -57,6 +57,9 @@ pub struct PauseShown {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Running<'a> {
     MayFinish,
+    /// The same, but these did not begin, each phase with its generation. What did not begin is no
+    /// worker that finishes, so the pause ends it.
+    MayFinishBut(&'a [(String, i64)]),
     /// The ones on screen, each phase with its generation. Nobody stops one that they did not see.
     Stop(&'a [(String, i64)]),
 }
@@ -87,7 +90,7 @@ impl Store {
     ) -> Result<Tapped<Vec<Worker>>> {
         let space = tap.space;
         let shown: Option<BTreeSet<_>> = match running {
-            Running::MayFinish => None,
+            Running::MayFinish | Running::MayFinishBut(_) => None,
             Running::Stop(shown) => Some(shown.iter().map(|(id, g)| (&**id, *g)).collect()),
         };
         let what = json(&("pause", project, newest, &shown));
@@ -127,6 +130,9 @@ impl Store {
                 return Ok(Refusal::Outdated.into());
             }
             hand_up(&mut tx, space, project, Which::All, Skip::Paused).await?;
+        }
+        if let Running::MayFinishBut(waits) = running {
+            stopped = end_waiting(&mut tx, space, Of::Project(project), waits).await?;
         }
         hand_up_held(&mut tx, space, project).await?;
         tap.record(&mut tx, &what, project, Some(project)).await?;
@@ -219,13 +225,14 @@ impl Store {
     }
 
     /// The pause counts for this task again. Whatever runs in it goes on, and the owner stops it
-    /// there.
+    /// there. `waits` did not begin, see [`Running::MayFinishBut`]. The Host must stop what this gives.
     pub async fn hold_task(
         &self,
         tap: Tap<'_>,
         task: &str,
         shown: PauseShown,
-    ) -> Result<Tapped<()>> {
+        waits: &[(String, i64)],
+    ) -> Result<Tapped<Vec<Worker>>> {
         let space = tap.space;
         let what = json(&("hold", task, shown));
         let mut tx = self.write().await?;
@@ -241,10 +248,11 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         say(&mut tx, space, task, open, false).await?;
+        let ended = end_waiting(&mut tx, space, Of::Task(task), waits).await?;
         hand_up_held(&mut tx, space, &project).await?;
         tap.record(&mut tx, &what, task, Some(&project)).await?;
         tx.commit().await?;
-        Ok(Tapped::Done(()))
+        Ok(Tapped::Done(ended))
     }
 }
 
@@ -292,6 +300,36 @@ pub(crate) async fn pace(
         Some(_) => Pace::NeedsPerson,
         None => Pace::Runs,
     })
+}
+
+/// Ends this worker, of which nothing began yet, if a pause came after the tap that started it. The pause
+/// itself ends only those of which the Host knew by then that they wait. True if it did.
+pub(crate) async fn end_if_paused_since(
+    tx: &mut SqliteConnection,
+    worker: &Worker,
+) -> Result<bool> {
+    // A tap in the pause lets its task go on. Nothing says that of a Lead, so there the time counts.
+    let project: Option<String> = sqlx::query_scalar(
+        "SELECT p.project FROM workers w JOIN runs r USING(space,phase,generation)
+            JOIN phases p ON p.space=w.space AND p.id=w.phase
+        WHERE w.space=? AND w.phase=? AND w.generation=? AND w.state='active' AND r.ending IS NULL
+        AND CASE WHEN p.task IS NULL
+            THEN EXISTS (SELECT 1 FROM pauses x WHERE x.space=p.space AND x.project=p.project
+                AND x.ended_at IS NULL AND unixepoch(r.started_at,'subsec')*1000 < x.at)
+            ELSE EXISTS (SELECT 1 FROM held_tasks h WHERE h.space=p.space AND h.task=p.task) END",
+    )
+    .bind(&worker.space)
+    .bind(&worker.phase)
+    .bind(worker.generation)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(project) = project else {
+        return Ok(false);
+    };
+    cut_off(tx, &worker.space, Of::Phase(&worker.phase)).await?;
+    // The pause left what the owner gave this Lead, because it was at work.
+    hand_up_held(tx, &worker.space, &project).await?;
+    Ok(true)
 }
 
 /// The projects that are paused now, the oldest pause first.

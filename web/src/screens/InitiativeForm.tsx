@@ -89,7 +89,7 @@ export function BesideIt({ aim, set, begins, label = "Name" }: Aiming & { /** Wh
       <Field label={label} {...(begins && { hint: guessed(begins.name === undefined, aim.name) })}>
         {(ids) => <input {...ids} value={aim.name} autoComplete="off" onChange={(e) => set({ name: e.target.value })} onBlur={() => { if (begins && !aim.name.trim()) set({ name: undefined }); }} />}
       </Field>
-      <More title="More, if you like" open={aim.reachedWhen !== "" || aim.wantedBy !== ""}>{() => (
+      <More title="More, if you like" open={aim.reachedWhen !== "" || aim.wantedBy !== ""} of={`${aim.wantedBy} ${aim.reachedWhen}`}>{() => (
         <>
           <Field label="Reached when" hint="How anybody can see that it is reached. Orchard shows it to you when it asks whether the initiative is complete.">
             {(ids) => <textarea {...ids} rows={3} value={aim.reachedWhen} onChange={(e) => set({ reachedWhen: e.target.value })} />}

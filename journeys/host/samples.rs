@@ -891,6 +891,7 @@ pub fn runs_now(task: Option<&str>) -> RunsNow {
         task_id: task.map(s),
         thread_id: None,
         title: task.map(|_| s("Quiet hours")),
+        waits: None,
     }
 }
 
@@ -903,6 +904,7 @@ pub fn thread_runs_now() -> RunsNow {
         task_id: None,
         thread_id: Some(s("h-1")),
         title: Some(s("Why is the export slow?")),
+        waits: None,
     }
 }
 
@@ -928,7 +930,13 @@ pub fn pausing() -> Pausing {
     };
     Pausing {
         newest: 2,
-        running: vec![runs_now(Some("t-1")), runs_now(None)],
+        running: vec![
+            runs_now(Some("t-1")),
+            RunsNow {
+                waits: Some(true),
+                ..runs_now(None)
+            },
+        ],
         starts: vec![
             start(None),
             start(Some("Codex has reached its limit for now.")),
