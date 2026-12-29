@@ -1831,6 +1831,8 @@ async fn opening_the_work_again_ends_the_yes_after_a_draft() -> Result<()> {
 async fn opening_the_other_task_with_the_same_draft_again_ends_the_yes() -> Result<()> {
     for how in ["sent back", "taken back", "brought back"] {
         let (office, task, other) = with_a_rule().await?;
+        let reads = sqlx::query("UPDATE phases SET read_only=1 WHERE task=? AND position>1");
+        reads.bind(&other).execute(&office.desk.raw).await?;
         let (_, id) = office.has_a_draft(&task).await?;
         assert_eq!(office.adds(&other, KIND, "7", ADDRESS).await?, id);
         let first = office.hands_in(&other, "two").await?;
