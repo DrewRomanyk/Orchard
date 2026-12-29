@@ -660,7 +660,6 @@ pub fn rules_rest() -> RulesRest {
             on: Some(s("Quiet hours")),
             still_asks: Some(true),
         }],
-        paused: Some(true),
     }
 }
 
@@ -2117,7 +2116,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "RestShown",
-            json!({"taskId": "t", "since": 7, "paused": true, "then": ["x"]}),
+            json!({"taskId": "t", "since": 7, "then": ["x"]}),
         ),
         (
             "TakeUpTask",

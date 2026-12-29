@@ -8,6 +8,8 @@ mod desk;
 #[allow(dead_code)]
 mod outside;
 
+use std::collections::BTreeMap;
+
 use desk::*;
 use orchard_core::{
     artifact::{Choice, Values, Who},
@@ -473,7 +475,7 @@ async fn rests_after(opened_again: bool) -> Result<()> {
         false => CameBack::TakenUp,
     };
     office.is_too_late(&of).await?;
-    // It can only ask. Before that, the result stands for what it would open.
+    // It can only ask.
     let rests = office.due(&task).await?.expect("a question");
     assert_eq!(rests.came_back, Some(because));
     let new = sending(&rests.result);
@@ -483,17 +485,11 @@ async fn rests_after(opened_again: bool) -> Result<()> {
     assert_eq!(sent, None, "nobody tapped");
     let at = RestsAt::Task(&task);
     let rest = store.resting_rules("home", at).await?.remove(0);
-    let would = [(rests.result.clone(), Would::Open)];
-    assert_eq!((rest.because, &rest.then[..]), (because, &would[..]));
-    // In a pause it still would, once that ends.
-    let paused = "INSERT INTO pauses(space,project,at,by) VALUES ('home',?,1,'drew')";
-    let project = &desk.project;
-    sqlx::query(paused).bind(project).execute(&desk.raw).await?;
-    assert_eq!(office.due(&task).await?, None);
-    let in_pause = store.resting_rules("home", at).await?.remove(0);
-    assert_eq!((in_pause.paused, &in_pause.then[..]), (true, &would[..]));
-    sqlx::query("DELETE FROM pauses").execute(&desk.raw).await?;
+    assert_eq!((rest.because, &rest.then[..]), (because, &[][..]));
+    // Nobody asked yet, so no list names it. A tap that did not look at it does not count.
     let before = as_shown(rest);
+    let said = store.let_rules_act(tap(), at, std::slice::from_ref(&before));
+    assert_eq!(said.await?, Tapped::Refused(Refusal::Outdated));
 
     let asks = (HOW, because.says());
     assert!(store.wait_for_owner("home", &rests, None, asks, 5).await?);
@@ -536,6 +532,35 @@ async fn the_question_goes_with_the_right() -> Result<()> {
         );
         let rest = store.resting_rules("home", RestsAt::Task(&task)).await?;
         assert_eq!(rest[0].then, [], "a new right opens nothing for old work");
+    }
+    Ok(())
+}
+
+/// Nobody opens anything there in the old way after the owner decided anew about the kind that does it.
+#[tokio::test]
+async fn the_question_goes_when_the_kind_that_opens_is_decided_anew() -> Result<()> {
+    let ways = [
+        "INSERT INTO kind_overrides(space,kind,number,text,files,set_by,set_at)
+            VALUES ('home',?,1,'{}','files','drew',1)",
+        "UPDATE kind_overrides SET ended_at=2, ended_by='drew' WHERE kind=?",
+        "UPDATE kind_yes SET ended_at=2, ended_by='drew' WHERE kind=?",
+    ];
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let kind = (store.create_rule("home", &desk.project).await?.unwrap()).kind;
+    let agreed = BTreeMap::new();
+    done((store.agree_to_kind(tap(), &kind, "files", &agreed)).await?);
+    let task = office.accepted("A").await?;
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    for way in ways {
+        let rests = office.due(&task).await?.expect("a question");
+        let asks = (HOW, CameBack::TakenUp.says());
+        assert!(store.wait_for_owner("home", &rests, None, asks, 5).await?);
+        sqlx::query(way).bind(&kind).execute(&desk.raw).await?;
+        let rest = store.resting_rules("home", RestsAt::Task(&task)).await?;
+        assert_eq!(rest[0].then, [], "{way}");
+        assert!(office.due(&task).await?.is_some(), "it asks anew: {way}");
     }
     Ok(())
 }

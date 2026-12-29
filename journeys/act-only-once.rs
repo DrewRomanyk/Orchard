@@ -930,37 +930,91 @@ async fn a_question_goes_when_what_its_kind_does_is_decided_anew() -> Result<()>
     Ok(())
 }
 
-/// Both of them would send the same letter, so the owner is asked once.
+/// Both of them would send the same letter, so the owner sees one question and answers it once. Each task still says that
+/// it would, because each can be let alone.
 #[tokio::test]
-async fn one_question_is_enough_for_all_tasks_that_came_back() -> Result<()> {
-    let mut post = Post::open().await?;
-    post.let_act(Who::ByItself).await?;
-    let first = post.task.clone();
-    let other = post.desk.ready("Write to the other baker").await?;
-    link(&post.desk.store, "home", outside::letter("one", &other)).await?;
-    for task in [&first, &other] {
-        post.desk.drop(task).await?;
-        post.desk.take_up(task).await?;
+async fn one_answer_is_enough_for_all_tasks_that_came_back() -> Result<()> {
+    for says_no in [true, false] {
+        let mut post = Post::open().await?;
+        post.let_act(Who::ByItself).await?;
+        let first = post.task.clone();
+        let other = post.desk.ready("Write to the other baker").await?;
+        link(&post.desk.store, "home", outside::letter("one", &other)).await?;
+        for task in [&first, &other] {
+            post.desk.drop(task).await?;
+            post.desk.take_up(task).await?;
+            post.task = task.clone();
+            let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+            assert_eq!(post.by_rule(None, 2).await?, rests);
+        }
+        let there = (post.desk.store.artifact("home", &post.ids.artifact).await?).unwrap();
+        assert_eq!((there.actions.len(), there.artifact.asks), (1, 1));
+        assert_eq!(post.desk.store.open_actions("home").await?.len(), 1);
+        let question = post.question().await?.expect("a question");
+        let at = RestsAt::Artifact(&post.ids.artifact);
+        let rests = post.desk.store.resting_rules("home", at).await?;
+        assert_eq!(rests.len(), 2);
+        for rest in &rests {
+            assert_eq!((rest.then.len(), &rest.then[0].0), (1, &question.id));
+        }
+        if says_no {
+            done((post.desk.store.decline_action(tap(), &question.id, 3)).await?);
+        } else {
+            done(post.taps(post.reading().await?, Some(&question.id)).await?);
+            post.ends(&question.id, ActionState::Did).await?;
+        }
+        assert_eq!(post.question().await?, None);
+        let there = (post.desk.store.artifact("home", &post.ids.artifact).await?).unwrap();
+        assert_eq!(there.actions.len(), 1, "it was one question");
+        if says_no {
+            // What they said no to does not happen for the other task either, and for none that joins later.
+            post.desk.lets_rules_act(&first).await?;
+            let later = post.desk.ready("Write to a third baker").await?;
+            link(&post.desk.store, "home", outside::letter("one", &later)).await?;
+            for task in [first, other, later] {
+                post.task = task;
+                let no = Allowed::No(NotNow::AskedOwner);
+                assert_eq!(post.by_rule(None, 3).await?, no);
+            }
+        }
     }
-    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
-    assert_eq!(post.by_rule(None, 2).await?, rests);
-    post.task = other;
-    let asked = Allowed::No(NotNow::AskedOwner);
-    assert_eq!(post.by_rule(None, 2).await?, asked);
-    let question = post.question().await?.expect("a question");
-    done(
-        post.desk
-            .store
-            .decline_action(tap(), &question.id, 3)
-            .await?,
-    );
-    assert_eq!(post.by_rule(None, 3).await?, asked, "they said no to it");
     Ok(())
 }
 
-/// In a pause nothing happens at once. A page from before it, or from in it, says something else.
+/// A rule for something else, or one that a narrower one comes before, changes nothing about a question.
 #[tokio::test]
-async fn letting_rules_act_in_a_pause_is_another_tap() -> Result<()> {
+async fn a_question_stays_whatever_rule_comes_that_is_not_for_it() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    let other = desk.ready("Write to the other baker").await?;
+    let choice = if_signed(Who::ByItself);
+    let here = RulePlace::Artifact(&post.ids.artifact);
+    post.set_rule_at((here, 0), Some(&choice), "Here").await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    let question = post.question().await?.expect("a question").id;
+    let never = if_signed(Who::Owner);
+    for place in [RulePlace::Task(&other), RulePlace::Project] {
+        post.set_rule_at((place, 0), Some(&never), "Never").await?;
+        let there = post.question().await?.map(|one| one.id);
+        assert_eq!(there.as_ref(), Some(&question), "{place:?}");
+    }
+    let rules = desk.store.rules("home", &desk.project).await?;
+    let number = |says: &str| rules.iter().find(|one| one.says == says).unwrap().number;
+    let theirs = rules.iter().find(|one| one.task.is_some()).unwrap().number;
+    post.set_rule_at((RulePlace::Task(&other), theirs), None, "")
+        .await?;
+    assert_eq!(post.question().await?.map(|one| one.id), Some(question));
+    post.set_rule_at((here, number("Here")), None, "").await?;
+    assert_eq!(post.question().await?, None, "its own one ended");
+    Ok(())
+}
+
+/// Rules ask nothing new in a pause, so nobody can say what would happen after it, and the tap has to wait.
+#[tokio::test]
+async fn nobody_lets_rules_act_in_a_pause() -> Result<()> {
     let post = Post::open().await?;
     let Post { desk, task, .. } = &post;
     post.let_act(Who::ByItself).await?;
@@ -971,17 +1025,17 @@ async fn letting_rules_act_in_a_pause_is_another_tap() -> Result<()> {
     let at = RestsAt::Task(task);
     let before = desk.store.resting_rules("home", at).await?.remove(0);
     assert!(!before.paused);
+    let shown = [as_shown(before)];
     sqlx::query("INSERT INTO pauses(space,project,at,by) VALUES ('home',?,1,'drew')")
         .bind(&desk.project)
         .execute(&desk.raw)
         .await?;
-    let now = desk.store.resting_rules("home", at).await?.remove(0);
-    assert_eq!((now.paused, &now.then), (true, &before.then));
-    let old = [as_shown(before)];
-    let late = desk.store.let_rules_act(tap(), at, &old).await?;
+    assert!(desk.store.resting_rules("home", at).await?.remove(0).paused);
+    let late = desk.store.let_rules_act(tap(), at, &shown).await?;
     assert_eq!(late, Tapped::Refused(Refusal::Outdated));
-    desk.lets_rules_act(task).await?;
-    assert_eq!(post.question().await?, None);
+    assert!(post.question().await?.is_some(), "a yes to this one works");
+    sqlx::query("DELETE FROM pauses").execute(&desk.raw).await?;
+    done(desk.store.let_rules_act(tap(), at, &shown).await?);
     Ok(())
 }
 

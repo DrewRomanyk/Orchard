@@ -639,7 +639,7 @@ async fn what_stops(
     Ok((!same_place).then_some(Stops::Elsewhere))
 }
 
-/// The one cut short with which a right would go on if the task had not come back, now or after a pause.
+/// The one cut short with which a right would go on now if the task had not come back.
 pub(crate) async fn rests(
     tx: &mut SqliteConnection,
     space: &str,
@@ -657,8 +657,8 @@ pub(crate) async fn rests(
     let Some((id, result, rule, wish)) = one else {
         return Ok(None);
     };
-    let lets = wishes::lets(tx, space, (task, &result), (rule, &wish)).await?;
-    Ok(matches!(lets, Some((true, _))).then_some(id))
+    let stops = wishes::stops(tx, space, (task, &result), (rule, &wish)).await?;
+    Ok(matches!(stops, Some(Stops::CameBack(_))).then_some(id))
 }
 
 /// A try that is stopped here is not the one that a right has, so it goes on once nothing stops it.

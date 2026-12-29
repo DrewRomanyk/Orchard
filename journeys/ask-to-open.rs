@@ -899,6 +899,52 @@ fn a_tap_after_a_right_opened_it_hears_that() {
     assert_eq!(desk.asked("create").len(), 1);
 }
 
+/// The page says so only as long as it is true: not while the kind that opens it is hidden, and again after that.
+#[test]
+fn work_that_came_back_asks_to_be_opened_only_while_somebody_can_open_it() {
+    let (desk, orchard, project) = begun(None);
+    allow(&orchard, &project, ("by_itself", true, false));
+    let task = orchard.add_task(&project, "Alarms");
+    let phases = orchard.task(&task)["phases"].as_array().unwrap().clone();
+    for (at, phase) in phases.iter().enumerate() {
+        let name = text(&phase["name"]);
+        orchard.start_phase(&task, name);
+        orchard.until_status(&task, name, "result");
+        if at + 1 == phases.len() {
+            // Or it would leave before the owner drops it.
+            pause(&orchard, &project);
+        }
+        orchard.accept(&task, name, true);
+    }
+    let path = format!("/api/tasks/{task}");
+    let shown = orchard.task(&task);
+    orchard.tap(&format!("{path}/drop"), &dropping(&shown));
+    let up = json!({"publication": approval(&shown)["publication"],
+        "resultId": dropping(&shown)["resultId"]});
+    orchard.tap(&format!("{path}/take-up"), &up);
+    assert_eq!(orchard.task(&task).get("rulesRest"), None);
+    go_on(&orchard, &project);
+    let asks = || {
+        until("asked", || orchard.task(&task).get("rulesRest").is_some());
+        orchard.task(&task)["rulesRest"].clone()
+    };
+    let before = asks();
+    let title = &before["then"][0]["title"];
+    assert_eq!(title, "Open the pull request of this work");
+
+    let tap = |rests: &Value| json!({"tasks": [{"taskId": task, "since": rests["since"], "then": [rests["then"][0]["id"]]}]});
+    let let_act = format!("{path}/let-rules-act");
+    differs(&orchard, json!({ "create": { "hide": true } }), json!({}));
+    assert_eq!(orchard.task(&task).get("rulesRest"), None);
+    assert_eq!(orchard.refused(&let_act, &tap(&before)).0, 409);
+    differs(&orchard, json!({}), json!({}));
+    let rests = asks();
+    assert_eq!(desk.branches(), 0, "nobody tapped");
+    orchard.tap(&let_act, &tap(&rests));
+    desk.is_there_once(&orchard, &task);
+    orchard.stop();
+}
+
 #[test]
 fn what_is_opened_another_way_since_is_out_of_date_and_nobody_can_send_it() {
     let (desk, orchard, project) = begun(None);

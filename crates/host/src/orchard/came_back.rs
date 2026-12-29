@@ -1,6 +1,8 @@
 //! The owner's rules rest for a task that came back, see [`orchard_store::RestView`]. What they would do now is asked like
 //! everything else that waits for a yes, and here is the one tap that lets them act for the task again.
 
+use std::collections::BTreeSet;
+
 use orchard_store::{LetAct, RestsAt, Would};
 
 use super::{
@@ -41,17 +43,24 @@ fn would((id, would): (String, Would)) -> RuleWould {
 }
 
 impl Orchard {
-    /// Only where a rule would do something now. Nobody has to know of the others.
+    /// Only where a rule would do something now that no earlier one here names already. Nobody has to know of the
+    /// others. In a pause nobody can say what would happen after it.
     pub(super) async fn rules_rest(&self, at: RestsAt<'_>) -> Reply<Vec<RulesRest>> {
         let all = self.store.resting_rules(SPACE, at).await?;
-        let asks = all.into_iter().filter(|one| !one.then.is_empty());
+        let mut named = BTreeSet::new();
+        let asks = all.into_iter().filter(|one| {
+            let mut is_new = false;
+            for (id, _) in one.then.iter().filter(|_| !one.paused) {
+                is_new |= named.insert(id.clone());
+            }
+            is_new
+        });
         Ok(asks
             .map(|one| RulesRest {
                 task_id: one.task,
                 title: one.title,
                 since: one.since,
                 because: one.because.says().into(),
-                paused: one.paused.then_some(true),
                 then: one.then.into_iter().map(would).collect(),
             })
             .collect())
@@ -94,6 +103,7 @@ impl Orchard {
         for artifact in self.artifacts_of(&tasks).await? {
             self.only_ask(&artifact).await;
         }
+        let looked_at = self.only_ask_to_open(&tasks).await?;
         // Whatever else says what rules may do comes before this or after it.
         let _turn = self.owner_turn.lock().await;
         let tap = tap(owner, &shown.request_id);
@@ -101,8 +111,8 @@ impl Orchard {
             .map(|one| LetAct {
                 task: one.task_id,
                 since: one.since,
-                paused: one.paused.unwrap_or(false),
                 then: one.then.into_iter().collect(),
+                looked_at: looked_at.clone(),
             })
             .collect();
         did(self.store.let_rules_act(tap, at, &shown).await?)?;

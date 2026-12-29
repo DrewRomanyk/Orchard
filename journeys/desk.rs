@@ -532,7 +532,13 @@ impl Desk {
     pub async fn lets_rules_act(&self, task: &str) -> Result<()> {
         let at = RestsAt::Task(task);
         let shown = self.store.resting_rules("home", at).await?;
-        let shown: Vec<_> = shown.into_iter().map(as_shown).collect();
+        // As if the Host had looked right before.
+        let looked_at = self.store.to_create("home").await?;
+        let shown = shown.into_iter().map(|one| LetAct {
+            looked_at: looked_at.clone(),
+            ..as_shown(one)
+        });
+        let shown: Vec<_> = shown.collect();
         done(self.store.let_rules_act(tap(), at, &shown).await?);
         Ok(())
     }
@@ -547,10 +553,10 @@ impl Desk {
 
 pub fn as_shown(rest: RestView) -> LetAct {
     LetAct {
-        paused: rest.paused,
         task: rest.task,
         since: rest.since,
         then: rest.then.into_iter().map(|(id, _)| id).collect(),
+        looked_at: vec![],
     }
 }
 

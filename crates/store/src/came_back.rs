@@ -8,12 +8,12 @@ use sqlx::{Result, SqliteConnection};
 
 use crate::{
     Store,
-    artifact_actions::ActionWords,
+    artifact_actions::{ActionWords, same_question},
     commands::{Refusal, Tap, Tapped, Touches},
     sendings,
     tasks::project_of,
     values::{from_json, json},
-    wishes,
+    wishes::{self, ToCreate},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,9 +63,9 @@ pub struct RestView {
     /// On the one clock. Coming back once more is another rest.
     pub since: i64,
     pub because: CameBack,
-    /// Its project is paused, so nothing of this happens before that ends.
+    /// Its project is paused. Rules ask nothing new then, so nobody can say what would happen, and no tap counts.
     pub paused: bool,
-    /// What happens at once when they act again, each with the ID of its question.
+    /// What happens at once when they act again, each with the ID of its question. Equal questions have the same.
     pub then: Vec<(String, Would)>,
 }
 
@@ -83,8 +83,10 @@ pub enum RestsAt<'a> {
 pub struct LetAct {
     pub task: String,
     pub since: i64,
-    pub paused: bool,
     pub then: BTreeSet<String>,
+    /// Not from the screen: what the Host just looked at, so if it is still due, it opens nothing. Another one would,
+    /// and nobody saw it.
+    pub looked_at: Vec<ToCreate>,
 }
 
 /// From now on rules rest for this task.
@@ -200,11 +202,13 @@ async fn rests(tx: &mut SqliteConnection, space: &str, at: RestsAt<'_>) -> Resul
 }
 
 async fn then(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<(String, Would)>> {
-    let acts: Vec<(String, String, String, String, bool)> = sqlx::query_as(
-        "SELECT x.id, x.words, a.id, a.title, x.by<>'rule' FROM artifact_actions x
+    let acts: Vec<(String, String, String, String, bool)> = sqlx::query_as(concat!(
+        "SELECT coalesce((SELECT y.id FROM artifact_actions y WHERE y.state='asks' AND ",
+        same_question!(),
+        " ORDER BY y.rowid LIMIT 1), x.id), x.words, a.id, a.title, x.by<>'rule' FROM artifact_actions x
         JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
-        WHERE x.space=? AND x.task=? AND x.rests IS NOT NULL AND x.state='asks' ORDER BY x.rowid",
-    )
+        WHERE x.space=? AND x.task=? AND x.rests IS NOT NULL AND x.state='asks' ORDER BY x.rowid"
+    ))
     .bind(space)
     .bind(task)
     .fetch_all(&mut *tx)
@@ -223,7 +227,7 @@ async fn then(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Vec<
             },
         ));
     }
-    if let Some(id) = wishes::opens_after_rest(tx, space, task).await? {
+    if let Some(id) = wishes::asks_for_rest(tx, space, task).await? {
         all.push((id, Would::Open));
     }
     if let Some(sending) = sendings::rests(tx, space, task).await? {
@@ -254,7 +258,7 @@ impl Store {
         };
         let named: Vec<_> = shown
             .iter()
-            .map(|one| (&one.task, one.since, one.paused, &one.then))
+            .map(|one| (&one.task, one.since, &one.then))
             .collect();
         let what = json(&("let rules act", id, named));
         let mut tx = self.write().await?;
@@ -265,12 +269,19 @@ impl Store {
         let is_so = |shown: &LetAct| {
             now.iter().any(|one| {
                 let then: BTreeSet<_> = one.then.iter().map(|(id, _)| id).collect();
-                (&one.task, one.since, one.paused) == (&shown.task, shown.since, shown.paused)
+                !one.paused
+                    && (&one.task, one.since) == (&shown.task, shown.since)
                     && then.into_iter().eq(&shown.then)
             })
         };
         if shown.is_empty() || !shown.iter().all(is_so) {
             return Ok(Refusal::Outdated.into());
+        }
+        for one in shown {
+            let missed = wishes::not_asked(&mut tx, space, &one.task).await?;
+            if missed.is_some_and(|due| !one.looked_at.contains(&due)) {
+                return Ok(Refusal::Outdated.into());
+            }
         }
         for LetAct { task, .. } in shown {
             sqlx::query("DELETE FROM resting_rules WHERE space=? AND task=?")

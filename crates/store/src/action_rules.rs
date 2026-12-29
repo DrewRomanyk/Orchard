@@ -634,7 +634,7 @@ impl Store {
             };
             let came_back = came_back(&mut tx, space, task).await?;
             let here = (space, artifact, action.as_str());
-            let of = (&**task, came_back.is_some(), &*rule.says);
+            let of = (&**task, &*rule.says);
             let asked_owner = asked_owner(&mut tx, here, &there.reading.version, of).await?;
             all.push(RuleHere {
                 asked_owner,
@@ -1320,7 +1320,7 @@ async fn allowed(
     };
     let here = (space, place.artifact, place.action);
     let because = came_back(tx, space, place.task).await?;
-    let of = (place.task, because.is_some(), &*rule.says);
+    let of = (place.task, &*rule.says);
     if wanted.what.draft.is_none() && asked_owner(tx, here, &there.reading.version, of).await? {
         return Ok(Err(NotNow::AskedOwner.into()));
     }
@@ -1375,17 +1375,19 @@ impl From<NotNow> for Not {
     }
 }
 
-/// Whether what this rule would do by itself for this version is with the owner, or they said no to it. Once is enough
-/// for all tasks that came back, and says nothing for one that never went.
+/// Whether what this rule would do by itself for this version is with the owner for this task, or they said no to it.
+/// That no counts for each task of the project, also for one that never went: it is the same thing.
 async fn asked_owner(
     tx: &mut SqliteConnection,
     (space, artifact, action): (&str, &str, &str),
     version: &str,
-    (task, came_back, rule): (&str, bool, &str),
+    (task, rule): (&str, &str),
 ) -> Result<bool> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM artifact_actions WHERE space=? AND artifact=? AND action=?
-            AND version=? AND by='rule' AND state IN ('asks','declined') AND rests=? AND (task=? OR ?))",
+        "SELECT EXISTS (SELECT 1 FROM artifact_actions x JOIN tasks t ON t.space=x.space AND t.id=x.task
+            WHERE x.space=? AND x.artifact=? AND x.action=? AND x.version=? AND x.by='rule' AND x.rests=?
+            AND (x.state='asks' AND x.task=?6 OR x.state='declined'
+                AND t.project=(SELECT project FROM tasks WHERE space=x.space AND id=?6)))",
     )
     .bind(space)
     .bind(artifact)
@@ -1393,7 +1395,6 @@ async fn asked_owner(
     .bind(version)
     .bind(rule)
     .bind(task)
-    .bind(came_back)
     .fetch_one(tx)
     .await
 }

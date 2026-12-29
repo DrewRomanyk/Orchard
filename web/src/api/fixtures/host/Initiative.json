@@ -12,7 +12,6 @@
     "rulesRest": [
       {
         "because": "You took this task up again, so your rules ask you first.",
-        "paused": true,
         "since": 7,
         "taskId": "t-1",
         "then": [
@@ -77,7 +76,6 @@
     "rulesRest": [
       {
         "because": "You took this task up again, so your rules ask you first.",
-        "paused": true,
         "since": 7,
         "taskId": "t-1",
         "then": [

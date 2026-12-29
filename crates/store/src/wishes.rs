@@ -453,15 +453,15 @@ const RIGHTS: &str = "SELECT * FROM (
     SELECT t.space, t.project, t.task, t.result, t.files, t.turn, a.number, a.who,
         max(coalesce(a.turn,0), coalesce((SELECT max(n.back) FROM create_wishes n
             WHERE n.space=t.space AND n.task=t.task),0)) AS since,
-        coalesce(d.turn,0) AS accepted,
-        EXISTS (SELECT 1 FROM pauses p WHERE p.space=t.space AND p.project=t.project
-            AND p.ended_at IS NULL) AS paused
+        coalesce(d.turn,0) AS accepted
     FROM task_results t
     JOIN action_rules a ON a.space=t.space AND a.project=t.project AND a.binds IS NOT NULL
         AND a.ended_at IS NULL
     LEFT JOIN result_decisions d ON d.space=t.space AND d.result=t.result
     WHERE NOT EXISTS (SELECT 1 FROM create_wishes n WHERE n.space=t.space AND n.task=t.task
         AND n.state='declined' AND n.back IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM pauses p WHERE p.space=t.space AND p.project=t.project
+        AND p.ended_at IS NULL)
     AND NOT EXISTS (SELECT 1 FROM drops d WHERE d.space=t.space AND d.task=t.task
         AND d.taken_up IS NULL)) t";
 
@@ -487,17 +487,6 @@ fn may(row: &SqliteRow, wish: Option<&WishView>) -> Result<Option<ToCreate>> {
 /// Those for which a right can open something now, or the one of this task. What waits for the owner
 /// already stays so.
 async fn due(tx: &mut SqliteConnection, space: &str, task: Option<&str>) -> Result<Vec<ToCreate>> {
-    let mut all = covered(tx, space, task).await?;
-    all.retain(|(_, paused)| !paused);
-    Ok(all.into_iter().map(|(one, _)| one).collect())
-}
-
-/// The same, each with whether only the pause of its project is in the way.
-async fn covered(
-    tx: &mut SqliteConnection,
-    space: &str,
-    task: Option<&str>,
-) -> Result<Vec<(ToCreate, bool)>> {
     let rows = sqlx::query(&format!(
         "{RIGHTS} WHERE t.space=?1 AND (?2 IS NULL OR t.task=?2)
         AND NOT EXISTS (SELECT 1 FROM sendings s WHERE s.space=t.space AND s.task=t.task)
@@ -515,7 +504,7 @@ async fn covered(
             let there = there.filter(|one| one.state == WishState::Asks);
             if let Some(mut one) = may(row, there.as_ref())? {
                 one.came_back = came_back(tx, space, task).await?;
-                all.push((one, row.try_get("paused")?));
+                all.push(one);
             }
         }
     }
@@ -528,14 +517,14 @@ pub(crate) async fn is_due(tx: &mut SqliteConnection, space: &str, of: &ToCreate
     Ok(due(tx, space, Some(&of.task)).await?.contains(of))
 }
 
-/// Whether the right still covers what it began for this result and this wish, and whether its project is paused.
-/// `None` if it is over or the result does not count.
-pub(crate) async fn lets(
+/// Why the right `rule` does not go on with what it began for this result and this wish, or `None` if it
+/// does.
+pub(crate) async fn stops(
     tx: &mut SqliteConnection,
     space: &str,
     (task, result): (&str, &str),
     (number, wish): (i64, &str),
-) -> Result<Option<(bool, bool)>> {
+) -> Result<Option<Stops>> {
     let row = sqlx::query(&format!(
         "{RIGHTS} WHERE t.space=? AND t.task=? AND t.result=? AND t.number=?"
     ))
@@ -545,33 +534,19 @@ pub(crate) async fn lets(
     .bind(number)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(row) = row else { return Ok(None) };
-    let with = sqlx::query("SELECT * FROM create_wishes WHERE space=? AND id=? AND state='sent'")
-        .bind(space)
-        .bind(wish)
-        .fetch_optional(&mut *tx)
-        .await?;
-    let Some(with) = with else {
-        return Ok(Some((false, row.try_get("paused")?)));
-    };
-    let lets = may(&row, Some(&view(tx, space, &with).await?))?.is_some();
-    Ok(Some((lets, row.try_get("paused")?)))
-}
-
-/// Why the right `rule` does not go on with what it began for this result and this wish, or `None` if it
-/// does.
-pub(crate) async fn stops(
-    tx: &mut SqliteConnection,
-    space: &str,
-    (task, result): (&str, &str),
-    (number, wish): (i64, &str),
-) -> Result<Option<Stops>> {
-    match lets(tx, space, (task, result), (number, wish)).await? {
-        Some((true, false)) => {
+    if let Some(row) = row {
+        let with =
+            sqlx::query("SELECT * FROM create_wishes WHERE space=? AND id=? AND state='sent'")
+                .bind(space)
+                .bind(wish)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some(with) = with
+            && may(&row, Some(&view(tx, space, &with).await?))?.is_some()
+        {
             return Ok(came_back(tx, space, task).await?.map(Stops::CameBack));
         }
-        Some((false, false)) => return Ok(Some(Stops::Changed)),
-        _ => {}
+        return Ok(Some(Stops::Changed));
     }
     if no(tx, space, task).await?.is_some() {
         return Ok(Some(Stops::Declined));
@@ -629,9 +604,8 @@ pub(crate) async fn wish_of_rule(
     }
 }
 
-/// What stands for the one that a right would open if the task had not come back: its question, or the result as long
-/// as the Host did not ask yet.
-pub(crate) async fn opens_after_rest(
+/// The question of a right that only asks because the task came back.
+pub(crate) async fn asks_for_rest(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
@@ -640,11 +614,16 @@ pub(crate) async fn opens_after_rest(
     let sentences = CameBack::ALL.map(CameBack::says);
     let there = there
         .filter(|one| one.state == WishState::Asks && sentences.contains(&one.problem.as_str()));
-    if let Some(there) = there {
-        return Ok(Some(there.id));
-    }
-    let covered = covered(tx, space, Some(task)).await?.pop();
-    Ok(covered.map(|(one, _)| one.wish.unwrap_or(one.result)))
+    Ok(there.map(|one| one.id))
+}
+
+/// With what a right can open something once this task rests no more, as long as nobody asked the owner about it.
+pub(crate) async fn not_asked(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Option<ToCreate>> {
+    Ok(due(tx, space, Some(task)).await?.pop())
 }
 
 /// The owner let their rules act for the task again. What else spoke against sending its work stays with them.

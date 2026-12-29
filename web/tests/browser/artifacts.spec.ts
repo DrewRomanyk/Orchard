@@ -123,10 +123,6 @@ test("the tap that lets rules act counts only for what was on screen", async ({ 
   await expect(rests).toContainText(BECAUSE);
   await audit(page);
   const { rulesRest } = mock.task("t-pays");
-  // In a pause nothing happens at once, and the page does not say so.
-  rulesRest!.paused = true;
-  mock.changed(["t-pays"], ["prj-orchard"]);
-  await expect(rests).toContainText("If you let them act again, this happens once the project goes on:");
   rulesRest!.then.push({ id: "wish-1", title: "Open the pull request of this work" });
   mock.changed(["t-pays"], ["prj-orchard"]);
   await expect(rests.getByRole("listitem")).toHaveCount(2);
@@ -144,7 +140,7 @@ test("one tap lets rules act for every task of an initiative that is open again"
   const because = "You opened the initiative of this task again, so your rules ask you first.";
   const [first, second] = mock.initiative(id).tasks;
   mock.rest({ taskId: first!, title: "First", since: 3, because, then: [{ id: "a", title: "Merge", artifactId: "art-pull", on: "One" }] });
-  mock.rest({ taskId: second!, title: "Second", since: 3, because, then: [{ id: "b", title: "Answer", artifactId: "art-pull", on: "Two", stillAsks: true }] });
+  mock.rest({ taskId: second!, title: "Second", since: 3, because, then: [{ id: "a", title: "Merge", artifactId: "art-pull", on: "One" }, { id: "b", title: "Answer", artifactId: "art-pull", on: "Two", stillAsks: true }] });
   await page.reload();
   const rests = page.getByRole("region", { name: "Your rules ask first" });
   await expect(rests.getByText(because)).toHaveCount(1);
@@ -153,7 +149,7 @@ test("one tap lets rules act for every task of an initiative that is open again"
   await audit(page);
   await rests.getByRole("button", { name: "Let my rules act for these tasks again" }).click();
   await expect(rests).toHaveCount(0);
-  expect(orchard.sent()).toMatchObject([{ path: `/api/initiatives/${id}/let-rules-act`, body: { tasks: [{ taskId: first, since: 3, then: ["a"] }, { taskId: second, since: 3, then: ["b"] }] } }]);
+  expect(orchard.sent()).toMatchObject([{ path: `/api/initiatives/${id}/let-rules-act`, body: { tasks: [{ taskId: first, since: 3, then: ["a"] }, { taskId: second, since: 3, then: ["a", "b"] }] } }]);
 });
 
 test("the owner changes what an agent prepared, and sends exactly that", async ({ page, orchard }) => {

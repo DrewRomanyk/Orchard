@@ -830,14 +830,17 @@ async fn views(
     space: &str,
     id: Option<&str>,
 ) -> Result<Vec<ArtifactView>> {
-    let rows = sqlx::query(
+    let rows = sqlx::query(concat!(
         "SELECT a.*, (SELECT count(*) FROM artifact_news n WHERE n.space=a.space
             AND n.artifact=a.id AND n.seq>a.seen AND n.action IS NULL) AS unseen,
-            (SELECT count(*) FROM actions_for_owner x WHERE x.space=a.space AND x.artifact=a.id)
+            (SELECT count(*) FROM actions_for_owner o JOIN artifact_actions x ON x.space=o.space AND x.id=o.id
+                WHERE o.space=a.space AND o.artifact=a.id AND NOT ",
+        crate::artifact_actions::asked_twice!(),
+        ")
             AS asks
         FROM artifacts a WHERE a.space=?1 AND (?2 IS NULL OR a.id=?2)
-        ORDER BY a.changed_at DESC, a.id",
-    )
+        ORDER BY a.changed_at DESC, a.id"
+    ))
     .bind(space)
     .bind(id)
     .fetch_all(&mut *tx)

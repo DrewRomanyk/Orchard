@@ -762,6 +762,22 @@ impl Orchard {
         }
     }
 
+    /// What a right would open for these tasks that came back is with the owner after this, and nothing leaves. Gives
+    /// those that it looked at. Whichever of them is due after that opens nothing now, such as when their kind is hidden.
+    pub(super) async fn only_ask_to_open(&self, tasks: &[&str]) -> Reply<Vec<ToCreate>> {
+        let mut looked = vec![];
+        for one in self.store.to_create(SPACE).await? {
+            let is_of_these = one.came_back.is_some() && tasks.contains(&&*one.task);
+            // The owner sends this one with the tap that accepted it.
+            if !is_of_these || lock(&self.accepting).contains(&one.task) {
+                continue;
+            }
+            self.create_one(&one).await?;
+            looked.push(one);
+        }
+        Ok(looked)
+    }
+
     /// It waits for the owner from now on, with the reason.
     async fn ask_owner(&self, one: &ToCreate, why: &str) -> Reply<()> {
         let project = self.project_view(&one.project).await?;

@@ -1832,8 +1832,8 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     let since = LetAct {
         task: of.task.clone(),
         since: 0,
-        paused: false,
         then: BTreeSet::new(),
+        looked_at: vec![],
     };
     let let_act = store.let_rules_act(tap(), at, &[since]).await?;
     assert_eq!(let_act, Tapped::Refused(Refusal::Dropped));
@@ -1862,15 +1862,7 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     assert_eq!(said, None, "the owner did not let it");
     let rest = store.resting_rules("home", at).await?.remove(0);
     let goes_on = [(sent.id.clone(), Would::GoOn)];
-    assert_eq!((rest.paused, &rest.then[..]), (false, &goes_on[..]));
-    // In a pause it still would, once that ends.
-    sqlx::query("INSERT INTO pauses(space,project,at,by) VALUES ('home',?,1,'drew')")
-        .bind(&desk.project)
-        .execute(&desk.raw)
-        .await?;
-    let rest = store.resting_rules("home", at).await?.remove(0);
-    assert_eq!((rest.paused, &rest.then[..]), (true, &goes_on[..]));
-    sqlx::query("DELETE FROM pauses").execute(&desk.raw).await?;
+    assert_eq!(rest.then, goes_on);
     desk.lets_rules_act(&of.task).await?;
     let said = store.send_on_by_rule("home", &of.task, shown).await?;
     assert!(said.is_some(), "they let it, so it goes on");

@@ -139,7 +139,7 @@ Every tap of the owner carries what it rests on, and the store compares that wit
 | `POST /api/tasks/:id/points` | `resultId` `flag` `newest` | `point` `reached` `note` |
 | `POST /api/tasks/:id/drop` | `publication` `resultId` `stops` `waitedForBy` | `note` |
 | `POST /api/tasks/:id/take-up` | `publication` `resultId` `opens` | |
-| `POST /api/tasks/:id/let-rules-act` | `tasks`, each with when it came back, whether its project is paused and every question that stands there | |
+| `POST /api/tasks/:id/let-rules-act` | `tasks`, each with when it came back and every question that stands there | |
 | `POST /api/initiatives/:id/let-rules-act` | `tasks`, the same | |
 | `POST /api/tasks/:id/leave-out` | `rest` | |
 | `POST /api/tasks/:id/bring-back` | `leftOut` | |
