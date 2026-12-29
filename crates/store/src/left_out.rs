@@ -16,6 +16,8 @@ use crate::{
 
 /// Why an agent of such a phase waits for nothing any more.
 pub(crate) const WENT_ON: &str = "You went on without this phase meanwhile.";
+pub(crate) const OPENED: &str = "You opened earlier work again meanwhile.";
+pub(crate) const APPROVED: &str = "You approved another design meanwhile.";
 
 /// The last phases of a task, with the accepted result that is then the one of the whole task.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,20 +214,20 @@ pub(crate) fn ends(shown: Option<&str>) -> String {
     shown.map_or_else(String::new, |id| json(&("ends", id)))
 }
 
-/// Whether what the owner saw is what counts now. For a tap that ends it by opening earlier work again. Then its
-/// phases come back, and that starts nothing either.
-pub(crate) async fn comes_back(
+/// Whether what the owner saw is what counts now, for a tap that goes back to earlier work and says `why`. That
+/// also brings back what they had left out. It starts nothing, so no later phase goes on by itself with what it
+/// waited for.
+pub(crate) async fn back_to_earlier(
     tx: &mut SqliteConnection,
     space: &str,
     task: &str,
-    shown: Option<&str>,
+    (shown, why): (Option<&str>, &str),
 ) -> Result<bool> {
     let now = left_out(tx, space, task).await?;
     if now.as_ref().map(|now| &*now.id) != shown {
         return Ok(false);
     }
-    if shown.is_some() {
-        ends_waits(tx, space, task, WENT_ON).await?;
-    }
+    let why = shown.map_or(why, |_| WENT_ON);
+    ends_waits(tx, space, task, why).await?;
     Ok(true)
 }

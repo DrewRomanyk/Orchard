@@ -15,10 +15,10 @@ use orchard_core::{
     wait::Step,
 };
 use orchard_store::{
-    Approve, Asked, Asking, Began, ByItself, Decide, Dropping, Finished, Handed, Impossible,
-    NewPhase, NewProject, NewTask, NewWait, Order, PauseShown, Plan, PlanView, ProjectView, Reach,
-    Report, Saving, Says, Shown, StartsByItself, StartsShown, Store, Taken, TakingUp, Tap, Tapped,
-    Undoes, Verdict, Wording, Worker,
+    Aim, Approve, Asked, Asking, Began, ByItself, Completing, Decide, Dropping, Finished, Handed,
+    Impossible, LetAct, NewPhase, NewProject, NewTask, NewWait, Order, PauseShown, Plan, PlanView,
+    ProjectView, Reach, Report, RestView, RestsAt, Saving, Says, Shown, StartsByItself,
+    StartsShown, Store, Taken, TakingUp, Tap, Tapped, Told, Undoes, Verdict, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -497,11 +497,56 @@ impl Desk {
         Ok(())
     }
 
+    /// The task is in an initiative of its own, and the owner completes that. Gives its version after that.
+    pub async fn completes(&self, task: &str) -> Result<(String, i64)> {
+        let store = &self.store;
+        let aim = Aim {
+            name: "Alarms",
+            goal: "",
+            reached_when: "",
+            wanted_by: None,
+        };
+        let it = done(store.create_initiative(tap(), &self.project, aim).await?);
+        done(store.move_task(tap(), task, None, Some(&it)).await?);
+        let shown = store.initiative("home", &it).await?.unwrap();
+        let warning = shown.warning.unwrap();
+        let states = |told: BTreeMap<String, Told>| -> BTreeMap<String, String> {
+            let told = told.into_iter();
+            told.map(|(task, told)| (task, told.state)).collect()
+        };
+        let complete = Completing {
+            version: shown.version,
+            results: &warning.results,
+            open: &states(warning.open),
+            unchecked: &states(warning.unchecked),
+            waited_for_by: &warning.waited_for_by,
+        };
+        done(store.complete(tap(), &it, complete).await?);
+        Ok((it, shown.version + 1))
+    }
+
+    /// The owner lets their rules act for this task again, as it is on screen now.
+    pub async fn lets_rules_act(&self, task: &str) -> Result<()> {
+        let at = RestsAt::Task(task);
+        let shown = self.store.resting_rules("home", at).await?;
+        let shown: Vec<_> = shown.into_iter().map(as_shown).collect();
+        done(self.store.let_rules_act(tap(), at, &shown).await?);
+        Ok(())
+    }
+
     /// What was said since the last time that this was asked.
     pub async fn news(&self, after: &mut i64) -> Result<Vec<String>> {
         let news = self.store.news_after("home", *after, 1000).await?;
         *after = news.last().map_or(*after, |last| last.seq);
         Ok(news.into_iter().map(|news| news.says).collect())
+    }
+}
+
+pub fn as_shown(rest: RestView) -> LetAct {
+    LetAct {
+        task: rest.task,
+        since: rest.since,
+        then: rest.then.into_iter().map(|(id, _)| id).collect(),
     }
 }
 

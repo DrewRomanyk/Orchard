@@ -305,6 +305,8 @@ desk! {
         /// Drops the tasks that are open and stops their workers.
         complete(owner: &str, initiative: &str, complete: Complete) -> Initiative;
         open_initiative(owner: &str, initiative: &str, open: OpenInitiative) -> Initiative;
+        /// For the tasks of one that was opened again, all with one tap.
+        let_rules_act_for_all(owner: &str, initiative: &str, rests: LetRulesAct) -> Initiative;
         move_task(owner: &str, task: &str, to: MoveTask) -> Task;
         set_project_priority(owner: &str, project: &str, set: SetPriority) -> Project;
         set_initiative_priority(owner: &str, initiative: &str, set: SetPriority) -> Initiative;
@@ -313,6 +315,7 @@ desk! {
         say_point(owner: &str, task: &str, say: SayPoint) -> Task;
         drop_task(owner: &str, task: &str, drop: DropTask) -> Task;
         take_up(owner: &str, task: &str, up: TakeUpTask) -> Task;
+        let_rules_act(owner: &str, task: &str, rests: LetRulesAct) -> Task;
         leave_out(owner: &str, task: &str, leave: LeaveOut) -> Task;
         bring_back(owner: &str, task: &str, bring: BringBack) -> Task;
         /// This one and the next are the only calls that send work out of this computer.

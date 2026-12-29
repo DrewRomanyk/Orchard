@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use orchard_core::{
     artifact::{
-        Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Needs, Of, Reach, Standing, Test,
+        Asker, Choice, Condition as OfCore, IN_A_ROW, Limit, Needs, No, Of, Reach, Standing, Test,
         Value, Values, Who, condition_says, needs, says,
     },
     effective::{Again as OfCoreAgain, Place, Where},
@@ -191,6 +191,7 @@ impl Orchard {
         };
         did(self.store.set_rule(tap, project, rule, now()).await?)?;
         self.changed();
+        self.still_asks_soon().await?;
         if new.who == Some(WhoMay::ByItself) {
             self.look_for_rules(new.kind_id, Some(project)).await;
         }
@@ -224,6 +225,7 @@ impl Orchard {
         };
         did((self.store.end_rules(tap, project, &words, now())).await?)?;
         self.changed();
+        self.still_asks_soon().await?;
         self.show_rules(project).await
     }
 
@@ -409,6 +411,14 @@ impl Orchard {
         Ok(())
     }
 
+    /// What a rule asked the owner first goes away with that rule.
+    async fn still_asks_soon(&self) -> Reply<()> {
+        for artifact in self.store.asked_by_rules(SPACE).await? {
+            self.rules_soon(&artifact);
+        }
+        Ok(())
+    }
+
     /// Something changed at this artifact that can let a rule act.
     pub(super) fn rules_soon(&self, artifact: &str) {
         let artifact = artifact.to_owned();
@@ -430,7 +440,8 @@ impl Orchard {
 
     async fn act_by_rules_at(&self, id: &str) -> Reply<()> {
         if !self.store.acts_by_itself(SPACE).await? {
-            return Ok(());
+            // Nobody has to say no to what no rule wants any more.
+            return self.ask_no_more(id, &[]).await;
         }
         let Some(there) = self.store.artifact(SPACE, id).await? else {
             return Ok(());
@@ -440,11 +451,15 @@ impl Orchard {
             .named(&there.artifact.kind)
             .filter(|known| known.may_run())
         else {
-            return Ok(());
+            return self.ask_no_more(id, &[]).await;
         };
         let of_kind = known.of_kind(&there.artifact);
-        let here = self.store.rules_here(SPACE, id, &of_kind, now()).await?;
+        let mut here = self.store.rules_here(SPACE, id, &of_kind, now()).await?;
+        // What still goes on for a task that was always there needs no question for another one.
+        here.sort_by_key(|one| one.came_back.is_some());
+        let mut wanted = vec![];
         for one in here {
+            let of = (one.task.clone(), one.rule.action.clone());
             let choice = &one.rule.choice;
             let act = of_kind.acts.get(&one.rule.action);
             let later = act.and_then(|act| act.later.as_ref());
@@ -461,19 +476,43 @@ impl Orchard {
                 {
                     self.changed();
                 }
+                // A tap still works in a paused project, so the question stays there. And one look that could not
+                // read it says nothing about what the rule waits for.
+                let unknown = there.artifact.why.is_some() && !there.artifact.gone;
+                if one.asked_owner && (unknown || matches!(no, Some(No::Paused))) {
+                    wanted.push(of);
+                }
                 continue;
+            }
+            if one.came_back.is_some() {
+                wanted.push(of);
+                if one.asked_owner {
+                    continue;
+                }
             }
             // Whatever changes it through Orchard comes before this look, or after the action.
             let turn = self.artifacts.turn(id).await;
             let look = self.look_with(&turn, &all, id).await?;
             fault::point("looked for a rule");
-            let wanted = ToActFor {
+            let to_act = ToActFor {
                 artifact: id,
                 action: &one.rule.action,
                 task: &one.task,
                 draft: None,
             };
-            self.act_as_allowed(known, wanted, look, turn).await?;
+            self.act_as_allowed(known, to_act, look, turn).await?;
+            if one.came_back.is_some() {
+                self.changed();
+            }
+        }
+        self.ask_no_more(id, &wanted).await
+    }
+
+    /// Takes back what rules asked the owner for, except for these tasks and actions, for which they still want it.
+    async fn ask_no_more(&self, artifact: &str, wanted: &[(String, String)]) -> Reply<()> {
+        let ended = (self.store).ask_no_more(SPACE, artifact, wanted, now());
+        if ended.await? {
+            self.changed();
         }
         Ok(())
     }

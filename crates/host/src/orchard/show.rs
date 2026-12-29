@@ -431,6 +431,7 @@ pub fn initiative(view: &store::InitiativeView) -> Initiative {
             unchecked: told(&warning.unchecked),
             waited_for_by: warning.waited_for_by,
         },
+        rules_rest: vec![],
     }
 }
 
@@ -685,6 +686,7 @@ pub fn task(view: &store::TaskView, around: &Around) -> Task {
         // Only who knows the kinds can tell whether it is out of date.
         wish: None,
         said_no: None,
+        rules_rest: None,
         pull_request: view
             .sending
             .as_ref()

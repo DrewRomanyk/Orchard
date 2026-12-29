@@ -514,6 +514,8 @@ export type Artifact = {
   contains: Array<ChangeThere>,
   /** What the kind's own panel gets besides the rest, as JSON. */
   data: string,
+  /** Its tasks that came back and for which a rule would do something now. */
+  rulesRest: Array<RulesRest>,
   /** Absent if the kind has none, or if its files changed. */
   panel?: PanelAt,
   /**
@@ -2000,6 +2002,7 @@ export type Incoming = {
 
 export type Initiative = {
   warning: CompletionWarning,
+  rulesRest: Array<RulesRest>,
   id: string,
   projectId: string,
   priority: Ranked,
@@ -2493,6 +2496,12 @@ export type LetRuleCount = {
   no: string,
   /** `SaidNo.rule` */
   rule: number,
+};
+
+/** From now on the owner's rules act for these tasks again, as they were on screen. */
+export type LetRulesAct = {
+  requestId: string,
+  tasks: Array<RestShown>,
 };
 
 export type LimitBackup = {
@@ -3869,6 +3878,13 @@ export type Rest = {
   last?: string,
 };
 
+/** `RulesRest` with the IDs of its `then`. */
+export type RestShown = {
+  taskId: string,
+  since: number,
+  then: Array<string>,
+};
+
 export type ResultDecision = {
   requestId: string,
   resultId: string,
@@ -4134,6 +4150,16 @@ export type RuleHere = {
   rests?: string,
 };
 
+export type RuleWould = {
+  id: string,
+  title: string,
+  artifactId?: string,
+  /** The title of that. */
+  on?: string,
+  /** An agent proposed it, so it still waits for the owner's yes after that tap. */
+  stillAsks?: boolean,
+};
+
 /**
  * Who may trigger the actions of a kind in a project. Where there is no rule, only the owner may.
  * It holds for what goes through Orchard. Say so beside it: an agent with a sign-in of its own can
@@ -4146,6 +4172,19 @@ export type Rules = {
    * its own. It stands in `Kind.override`.
    */
   everywhere: Array<RuleEverywhere>,
+};
+
+/**
+ * The owner took this task up again, or opened its initiative again. So what their rules would do outside now is
+ * asked first.
+ */
+export type RulesRest = {
+  taskId: string,
+  title: string,
+  /** Send it back with the tap that lets them act again. */
+  since: number,
+  because: string,
+  then: Array<RuleWould>,
 };
 
 export type Run = {
@@ -5057,6 +5096,8 @@ export type Task = {
   wish?: Wish,
   /** Absent once the owner sent something themselves, or let their right count here again. */
   saidNo?: SaidNo,
+  /** The task came back, and a rule of the owner would do something for it now. Absent while none would. */
+  rulesRest?: RulesRest,
   /** What the newest version of the design says about flags, as long as Orchard has no right for it. */
   rolloutPlans?: RolloutPlans,
   id: string,
@@ -5800,7 +5841,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
@@ -5877,7 +5918,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news", "wish", "to_open", "rollout", "to_settle"],
   InboxLine: { of: "LineOf", priority: "Priority" },
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
-  Initiative: { warning: "CompletionWarning", priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
+  Initiative: { warning: "CompletionWarning", rulesRest: "RulesRest", priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
   InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
   InitiativeSummary: { priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
   Kind: { finds: "KindFinds", fields: "KindField", entries: "KindEntry", events: "KindEvent", actions: "KindAction", people: "ChosenPerson", uses: "KindUse", settings: "KindSetting", override: "KindOverride", place: "KindPlace", parts: "KindParts", newer: "Kind" },
@@ -5900,6 +5941,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LeavePullRequest: { shown: "SendingShown" },
   LeftOf: { pace: "Pace" },
   LetMove: { rollouts: "ReadPlan" },
+  LetRulesAct: { tasks: "RestShown" },
   LimitChoice: { backups: "LimitBackup", step: "LimitStep", asks: "Asks" },
   LimitStep: ["reset", "lighter", "backup"],
   LineOf: ["item", "initiative", "list", "lead", "thread", "draft"],
@@ -5981,6 +6023,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   RuleEverywhere: { who: "WhoMay" },
   RuleHere: { who: "WhoMay", conditions: "ConditionHere", waitsFor: "NeededHere", from: "FromYou" },
   Rules: { rules: "ActionRule", everywhere: "RuleEverywhere" },
+  RulesRest: { then: "RuleWould" },
   Run: { asks: "Asks", ending: "Ending", setAside: "SetAside", models: "Model" },
   RunChecks: { checks: "SeenCheck" },
   SaidBy: ["repository", "connector", "owner"],
@@ -6027,7 +6070,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TakeBackYes: { stops: "SeenWorker" },
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rolloutPlans: "RolloutPlans", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rulesRest: "RulesRest", rolloutPlans: "RolloutPlans", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],

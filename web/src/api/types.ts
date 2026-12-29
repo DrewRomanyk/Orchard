@@ -72,6 +72,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/initiatives/:id ChangeInitiative → Initiative
  * POST   /api/initiatives/:id/complete Complete → Initiative  Drops the open tasks and stops their workers
  * POST   /api/initiatives/:id/reopen OpenInitiative → Initiative
+ * POST   /api/initiatives/:id/let-rules-act LetRulesAct → Initiative  Rules act again for its tasks that came back
  * POST   /api/initiatives/:id/priority SetPriority → Initiative
  * POST   /api/tasks/:id/priority SetPriority → Task
  * POST   /api/tasks/:id/initiative MoveTask → Task
@@ -79,6 +80,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * POST   /api/tasks/:id/points SayPoint → Task  The owner says by hand that it is merged, for example
  * POST   /api/tasks/:id/drop  DropTask → Task  Stops its workers and keeps its work
  * POST   /api/tasks/:id/take-up TakeUpTask → Task
+ * POST   /api/tasks/:id/let-rules-act LetRulesAct → Task  The same for this one
  * POST   /api/tasks/:id/leave-out LeaveOut → Task  Goes on without its last phases, if those only read
  * POST   /api/tasks/:id/bring-back BringBack → Task
  * POST   /api/tasks/:id/pull-request SendPullRequest → Task  Sends it to GitHub, after the answer

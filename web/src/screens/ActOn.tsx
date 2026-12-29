@@ -103,7 +103,7 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
           {from === "panel" ? "Suggested by the panel." : draft ? <>{whoProposed(draft)} drafted this.</> : action.says !== action.title ? <Inert text={action.says} /> : <Inert text={artifact.title} />}
         </QuestionText>
       </DialogHeader>
-      {draft?.why && <p className="border-l-3 border-input pl-3 text-sm"><Quote text={draft.why} /></p>}
+      {draft?.why && <p className="border-l-3 border-input pl-3 text-sm"><WhyDraft draft={draft} /></p>}
       {draft && <SameAs draft={draft} />}
       {againOf !== undefined && <p className="note bad">The previous attempt may have succeeded. Running again could repeat it.</p>}
       <KindInputs of={action.input} input={input} set={keep} entries={artifact.entries} />
@@ -157,7 +157,7 @@ export function useEarly(itself: boolean): string | undefined {
   return early ? "Read it first." : undefined;
 }
 
-const whoProposed = ({ by }: ArtifactAction) => (by === "lead" ? "The Lead" : by === "kind" ? "The artifact type" : by === "agent" ? "The worker" : "Someone");
+const whoProposed = ({ by }: ArtifactAction) => (by === "lead" ? "The Lead" : by === "kind" ? "The artifact type" : by === "agent" ? "The worker" : by === "rule" ? "Your rule" : "Someone");
 
 function Dismiss({ draft, done }: { draft: ArtifactAction; done?: () => void }) {
   const change = useChange();
@@ -166,6 +166,9 @@ function Dismiss({ draft, done }: { draft: ArtifactAction; done?: () => void }) 
     <Act change={change} shown={shown} onAct={({ id }) => void change.send<ArtifactAction, DeclineAction>(`${paths.action(id)}/decline`, {}, { say: "Draft dismissed.", ...(done && { done }), focus: "artifact" })}>Dismiss</Act>
   );
 }
+
+/** The reason of a rule is Orchard's own sentence, and that of anybody else is a quote. */
+const WhyDraft = ({ draft: { by, why } }: { draft: ArtifactAction }) => (why === undefined ? null : by === "rule" ? <Inert text={why} /> : <Quote text={why} />);
 
 /** So that a sentence can name what nobody can change. */
 const asInput = ({ name, title }: KindAction["fixed"][number]): KindInput => ({ name, title, type: "text", values: [], valueTitles: {}, optional: false, entries: [] });
@@ -222,7 +225,7 @@ export function Draft({ draft, artifact, kind, action, ask, tell, primary = true
     <section className={cardVariants({ tone: "needs" })} aria-labelledby={`draft-${draft.id}`}>
       <div className="grid gap-0.5">
         <h3 id={`draft-${draft.id}`} tabIndex={-1} className="text-lg font-semibold">{whoProposed(draft)} wants to: <Inert text={draft.title} /></h3>
-        <p className="text-sm text-muted-foreground">{draft.why && <><Quote text={draft.why} /> · </>}<When at={draft.at} /></p>
+        <p className="text-sm text-muted-foreground">{draft.why && <><WhyDraft draft={draft} /> · </>}<When at={draft.at} /></p>
       </div>
       {long && <blockquote className="rounded-md bg-muted px-3 py-2.5 whitespace-pre-wrap wrap-anywhere"><Inert text={String(long.value)} /></blockquote>}
       {said && <p className="line-clamp-2 text-sm text-muted-foreground"><Inert text={said} /></p>}
@@ -261,7 +264,7 @@ function InlineDraft({ draft, artifact, kind, action, textField, entryField, tel
           {isReply ? <>{whoProposed(draft)} drafted a reply</> : <>{whoProposed(draft)} wants to: <Inert text={draft.title} /></>}
         </h3>
         <p className="text-sm text-muted-foreground">
-          {draft.why && <><Quote text={draft.why} /> · </>}<When at={draft.at} />
+          {draft.why && <><WhyDraft draft={draft} /> · </>}<When at={draft.at} />
           {artifact.actsAs && <> · goes out as <Inert text={artifact.actsAs} /></>}{action.seenByOthers && " · others see it"}
         </p>
       </div>

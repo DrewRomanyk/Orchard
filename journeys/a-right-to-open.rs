@@ -13,9 +13,9 @@ use orchard_core::{
     may_create::{Bound, Right},
 };
 use orchard_store::{
-    ActionWords, LeadStarted, NewAction, NewRule, NewSending, NewWish, Old, Refusal, RulePlace,
-    SendingState, Stops, Tapped, There, ToCreate, UpstreamView, WishState, WishView, Wished,
-    Worker,
+    ActionWords, CameBack, LeadStarted, NewAction, NewRule, NewSending, NewWish, Old, Refusal,
+    RestsAt, RulePlace, SendingState, Stops, Tapped, There, ToCreate, UpstreamView, WishState,
+    WishView, Wished, Worker, Would,
 };
 use sqlx::Result;
 
@@ -450,6 +450,107 @@ async fn a_dropped_task_and_work_that_the_lead_accepted_stay_with_the_owner() ->
     desk.drop(&task).await?;
     assert_eq!(office.due(&task).await?, None);
     Ok(())
+}
+
+/// The owner puts accepted work aside and takes it up, or opens its complete initiative again.
+async fn rests_after(opened_again: bool) -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = office.accepted("A").await?;
+    let of = office.due(&task).await?.expect("covered");
+    if opened_again {
+        // To complete it would drop work that is not merged yet.
+        desk.merged(&task, true).await?;
+        let (it, version) = desk.completes(&task).await?;
+        done(store.open_initiative(tap(), &it, version).await?);
+    } else {
+        desk.drop(&task).await?;
+        desk.take_up(&task).await?;
+    }
+    let because = match opened_again {
+        true => CameBack::OpenedAgain,
+        false => CameBack::TakenUp,
+    };
+    office.is_too_late(&of).await?;
+    // It can only ask. Nothing of it stands on a page before that.
+    let rests = office.due(&task).await?.expect("a question");
+    assert_eq!(rests.came_back, Some(because));
+    let new = sending(&rests.result);
+    let sent = store
+        .send_by_rule("home", &rests, &new, (None, HOW), 5)
+        .await?;
+    assert_eq!(sent, None, "nobody tapped");
+    let at = RestsAt::Task(&task);
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!((rest.because, rest.then.len()), (because, 0));
+    let before = as_shown(rest);
+
+    let asks = (HOW, because.says());
+    assert!(store.wait_for_owner("home", &rests, None, asks, 5).await?);
+    let wish = office.wish(&task).await?.expect("a question");
+    assert_eq!((&wish.state, &*wish.problem), (&WishState::Asks, asks.1));
+    assert_eq!(office.due(&task).await?, None, "asked once");
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then, [(wish.id.clone(), Would::Open)]);
+    // Their page showed something else.
+    let said = store.let_rules_act(tap(), at, &[before]).await?;
+    assert_eq!(said, Tapped::Refused(Refusal::Outdated));
+
+    desk.lets_rules_act(&task).await?;
+    let now = office.due(&task).await?.expect("covered again");
+    assert_eq!((now.came_back, &now.wish), (None, &None));
+    let sent = store
+        .send_by_rule("home", &now, &new, (None, HOW), 6)
+        .await?;
+    assert!(sent.is_some(), "it goes without another tap");
+    Ok(())
+}
+
+/// The owner opens it themselves, whatever rests, and that is no yes to their rules.
+#[tokio::test]
+async fn the_owner_sends_what_came_back_without_letting_their_rules_act() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = office.accepted("A").await?;
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let rests = office.due(&task).await?.expect("a question");
+    let asks = (HOW, CameBack::TakenUp.says());
+    assert!(store.wait_for_owner("home", &rests, None, asks, 5).await?);
+    let wish = office.wish(&task).await?.expect("a question").id;
+    let new = sending(&rests.result);
+    done(store.send(tap(), &task, &new, (None, Some(&wish))).await?);
+    let rest = store.resting_rules("home", RestsAt::Task(&task)).await?;
+    assert_eq!((rest.len(), rest[0].then.len()), (1, 0));
+    Ok(())
+}
+
+/// What spoke against it before stays with the owner, also once their rules act again.
+#[tokio::test]
+async fn letting_rules_act_is_no_yes_to_what_was_asked_for_another_reason() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = office.accepted("A").await?;
+    let of = office.due(&task).await?.expect("covered");
+    let asks = (HOW, "A check did not pass.");
+    assert!(store.wait_for_owner("home", &of, None, asks, 5).await?);
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    desk.lets_rules_act(&task).await?;
+    assert_eq!(office.due(&task).await?, None);
+    let wish = office.wish(&task).await?.expect("still asked");
+    assert_eq!(wish.problem, "A check did not pass.");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_right_rests_for_a_task_that_is_taken_up_again() -> Result<()> {
+    rests_after(false).await
+}
+
+#[tokio::test]
+async fn a_right_rests_for_the_tasks_of_an_initiative_that_is_opened_again() -> Result<()> {
+    rests_after(true).await
 }
 
 /// A kind can call an action of its own as the right to open something is called here.

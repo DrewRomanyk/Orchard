@@ -472,6 +472,8 @@ sent! {
         contains: Vec<ChangeThere>,
         /// What the kind's own panel gets besides the rest, as JSON.
         data: String,
+        /// Its tasks that came back and for which a rule would do something now.
+        rules_rest: Vec<RulesRest>,
         ;
         /// Absent if the kind has none, or if its files changed.
         panel: PanelAt,

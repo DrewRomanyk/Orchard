@@ -580,6 +580,8 @@ CREATE TABLE IF NOT EXISTS artifact_actions (
     runs TEXT,
     -- What its program was told besides the input.
     settings TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings)),
+    -- An agent proposed it, and only because its task came back no rule did it.
+    rests INTEGER NOT NULL DEFAULT 0 CHECK (rests IN (0, 1)),
     -- The project of its task was deleted, and another one still has the artifact.
     task_gone INTEGER NOT NULL DEFAULT 0 CHECK (task_gone IN (0, 1)),
     PRIMARY KEY (space, id),
@@ -2326,6 +2328,18 @@ CREATE TABLE IF NOT EXISTS drops (
 
 CREATE UNIQUE INDEX IF NOT EXISTS dropped_once ON drops (space, task) WHERE taken_up IS NULL;
 
+-- The owner took this task up again at `at`, on the one clock, or opened its complete `initiative` again.
+-- Until they let their rules act for it once more, which takes the row away, a rule only asks them.
+CREATE TABLE IF NOT EXISTS resting_rules (
+    space TEXT NOT NULL,
+    task TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    initiative TEXT,
+    PRIMARY KEY (space, task),
+    FOREIGN KEY (space, task) REFERENCES tasks (space, id),
+    FOREIGN KEY (space, initiative) REFERENCES initiatives (space, id)
+) STRICT;
+
 CREATE TRIGGER IF NOT EXISTS drafts_of_dropped_task AFTER INSERT ON drops BEGIN
     UPDATE artifact_actions SET state = 'outdated', why = 'Its task was dropped.'
     WHERE space = new.space AND task = new.task AND state = 'asks';
@@ -2831,6 +2845,18 @@ END;
 CREATE TRIGGER IF NOT EXISTS drops_update AFTER UPDATE ON drops BEGIN
     INSERT INTO changes (space, project) SELECT space, project FROM tasks
         WHERE space = new.space AND id = new.task;
+END;
+
+CREATE TRIGGER IF NOT EXISTS resting_rules_insert AFTER INSERT ON resting_rules BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS resting_rules_update AFTER UPDATE ON resting_rules BEGIN
+    INSERT INTO changes (space, task) VALUES (new.space, new.task);
+END;
+
+CREATE TRIGGER IF NOT EXISTS resting_rules_delete AFTER DELETE ON resting_rules BEGIN
+    INSERT INTO changes (space, task) VALUES (old.space, old.task);
 END;
 
 CREATE TRIGGER IF NOT EXISTS members_insert AFTER INSERT ON members BEGIN

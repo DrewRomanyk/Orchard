@@ -686,6 +686,95 @@ fn no_word_of_a_program_shows_its_token() {
     assert_eq!(artifact["why"], "The server refused (a token)");
 }
 
+/// The owner puts the task aside and takes it up again. Meanwhile everything that the rule waits for came.
+#[test]
+fn a_rule_asks_once_for_a_task_that_came_back_until_the_owner_lets_it_act() {
+    let desk = Desk::open(Outside::new(), Orchard::start);
+    let artifact = link(&desk.host, &desk.outside, "new-menu", &desk.task);
+    desk.let_act("by_itself", if_passed(50));
+    let path = format!("/api/tasks/{}", desk.task);
+    let shown = desk.host.task(&desk.task);
+    desk.host.tap(&format!("{path}/drop"), &dropping(&shown));
+    desk.passes(&artifact);
+    let up = json!({"publication": approval(&shown)["publication"]});
+    desk.host.tap(&format!("{path}/take-up"), &up);
+
+    let asks = |host: &Orchard| {
+        until("asked", || {
+            let rests = host.task(&desk.task)["rulesRest"].clone();
+            rests.is_object().then_some(rests)
+        })
+    };
+    let rests = asks(&desk.host);
+    let because = "You took this task up again, so your rules ask you first.";
+    assert_eq!(rests["because"], because, "{rests}");
+    let would = &rests["then"][0];
+    assert_eq!(
+        (&would["artifactId"], &would["on"]),
+        (&artifact["id"], &json!("new-menu"))
+    );
+    let page = desk.host.get(&at(&artifact, ""));
+    assert_eq!(page["rulesRest"], json!([rests]));
+    let question = &page["actions"][0];
+    assert_eq!(
+        (&question["state"], &question["by"], &question["id"]),
+        (&json!("asks"), &json!("rule"), &would["id"])
+    );
+    let inbox = desk.host.get("/api/inbox");
+    let needs = inbox["items"].as_array().unwrap().iter();
+    let needs =
+        needs.filter(|one| one["artifactId"] == artifact["id"] && one["section"] == "needs_you");
+    assert_eq!(needs.count(), 1, "{inbox}");
+    // It stays one question, also after more looks and another start of Orchard.
+    look(&desk.host, &artifact);
+    desk.host.stop();
+    let host = Orchard::start(&desk.outside.place);
+    assert_eq!(asks(&host), rests);
+    look(&host, &artifact);
+    let page = host.get(&at(&artifact, ""));
+    assert_eq!(page["actions"].as_array().unwrap().len(), 1, "{page}");
+    let asked = desk.outside.asked();
+    assert!(!asked.iter().any(|one| one == "act"), "nobody tapped");
+    assert_eq!(desk.outside.says("new-menu")["percent"], 10);
+
+    let path = format!("{path}/let-rules-act");
+    let named = |then: Value| json!({"tasks": [{"taskId": &desk.task, "since": rests["since"], "then": then}]});
+    let (status, why) = host.refused(&path, &named(json!([])));
+    assert_eq!(status, 409, "{why}");
+    let task = host.tap(&path, &named(json!([would["id"]])));
+    assert_eq!(task.get("rulesRest"), None);
+    until("acted", || {
+        (desk.outside.says("new-menu")["percent"] == 50).then_some(())
+    });
+    let page = until("ended", || {
+        let page = host.get(&at(&artifact, ""));
+        (page["actions"][0]["state"] == "did").then_some(page)
+    });
+    assert_eq!(page["rulesRest"], json!([]));
+    host.stop();
+}
+
+/// Nobody has to say no to what no rule wants any more.
+#[test]
+fn a_question_of_a_rule_goes_away_with_the_rule() {
+    let desk = Desk::open(Outside::new(), Orchard::start);
+    let (host, task) = (&desk.host, &desk.task);
+    let artifact = link(host, &desk.outside, "new-menu", task);
+    desk.let_act("by_itself", if_passed(50));
+    let shown = host.task(task);
+    host.tap(&format!("/api/tasks/{task}/drop"), &dropping(&shown));
+    let up = json!({"publication": approval(&shown)["publication"]});
+    let back = host.tap(&format!("/api/tasks/{task}/take-up"), &up);
+    assert_eq!(back.get("rulesRest"), None, "no rule would act yet");
+    desk.passes(&artifact);
+    let rests = || host.task(task).get("rulesRest").cloned();
+    until("asked", rests);
+    host.tap(&desk.at("/end"), &json!({}));
+    until("gone", || rests().is_none().then_some(()));
+    assert_eq!(desk.acts(), 0);
+    desk.host.stop();
+}
+
 #[test]
 fn a_rule_rests_in_a_pause_and_after_changed_files_and_one_tap_ends_all() {
     let desk = Desk::open(Outside::new(), Orchard::start);

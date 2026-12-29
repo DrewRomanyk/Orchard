@@ -1199,6 +1199,29 @@ async fn the_owner_pauses_turns_off_and_takes_it_over() -> Result<()> {
     Ok(())
 }
 
+/// Opening the initiative again brings its flag back into view, and no step comes of that alone.
+#[tokio::test]
+async fn a_flag_stands_still_after_its_initiative_was_opened_again() -> Result<()> {
+    for crossed in [false, true] {
+        let mut menu = Menu::at_ten().await?;
+        let store = &menu.desk.store;
+        let (it, version) = menu.desk.completes(&menu.task).await?;
+        done(store.open_initiative(tap(), &it, version).await?);
+        if crossed {
+            menu.worst = 0.5;
+            assert_eq!(menu.later(HOUR).await?, Next::Asks(Ask::Again(10.0)));
+            assert_eq!(menu.wrote, [10.0, 0.0], "a crossed limit is not held back");
+            continue;
+        }
+        let paused = Next::Stands(Why::Hold(Hold::Owner));
+        assert_eq!(menu.later(3 * DAY).await?, paused);
+        assert_eq!(menu.wrote, [10.0]);
+        done(menu.goes_on().await?);
+        assert_eq!(menu.later(HOUR).await?, watching(HOUR, DAY));
+    }
+    Ok(())
+}
+
 /// Two tabs are open, and the older one shows what is over.
 #[tokio::test]
 async fn an_old_page_ends_no_newer_pause_and_leaves_no_open_flag_alone() -> Result<()> {

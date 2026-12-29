@@ -21,12 +21,13 @@ use orchard_core::{
     point::{Point, Source, Stage},
 };
 use orchard_store::{
-    About, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, Choice, Completing, Decide,
-    Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown, LeadStarted, Linked,
-    LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish, NewWords, NewsView, NotNow,
-    OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced, Report, Rest, Saving, Shown,
-    Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate, Told, Undoes, UpstreamView, Verdict,
-    Waiting, WaitsFor, Wanted, WantedAction, WarningView, Wished, Worker,
+    About, ActionWords, Aim, Allowed, Answered, Approve, Asks, ByRule, CameBack, Choice,
+    Completing, Decide, Dropping, Ending, FoundSending, GoesOn, InitiativeView, LeadShown,
+    LeadStarted, LetAct, Linked, LinkedSending, Moved, NewPhase, NewSending, NewTask, NewWish,
+    NewWords, NewsView, NotNow, OwnWords, PauseShown, Plan, Planned, Receiver, Refusal, Replaced,
+    Report, Rest, RestsAt, Saving, Shown, Stops, Store, TakingUp, Tap, Tapped, ToActFor, ToCreate,
+    Told, Undoes, UpstreamView, Verdict, Waiting, WaitsFor, Wanted, WantedAction, WarningView,
+    Wished, Worker, Would,
 };
 use sqlx::Result;
 
@@ -1003,6 +1004,7 @@ impl Desk {
             "drops",
             "news",
             "news_tasks",
+            "resting_rules",
         ] {
             rows.remove(own);
         }
@@ -1033,6 +1035,8 @@ const STILL: &[(&str, &str)] = &[
     ("was_made", "only reads"),
     ("made_task", "only reads"),
     ("take_up", "ends it"),
+    ("let_rules_act", "refused, see the next test"),
+    ("ask_no_more", "only takes back a question"),
     ("say", "a word about what is outside"),
     ("report", "a word about what is outside"),
     ("read_again", "a word about what is outside"),
@@ -1755,13 +1759,28 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     desk.drop(&of.task).await?;
     let said = store.send_by_rule("home", &of, &new, with, 4).await?;
     assert_eq!(said, None);
+    let at = RestsAt::Task(&of.task);
+    let since = LetAct {
+        task: of.task.clone(),
+        since: 0,
+        then: BTreeSet::new(),
+    };
+    let let_act = store.let_rules_act(tap(), at, &[since]).await?;
+    assert_eq!(let_act, Tapped::Refused(Refusal::Dropped));
     desk.take_up(&of.task).await?;
+    let said = store.send_by_rule("home", &of, &new, with, 4).await?;
+    assert_eq!(said, None, "the owner did not let it");
+    desk.lets_rules_act(&of.task).await?;
     let sent = store.send_by_rule("home", &of, &new, with, 4).await?;
-    let sent = sent.expect("taken up, it goes");
+    let sent = sent.expect("they let it, so it goes");
     let this = (&*sent.id, sent.tries);
     desk.drop(&of.task).await?;
     assert_eq!(store.may_ask("home", this).await?, Err(Stops::Dropped));
     desk.take_up(&of.task).await?;
+    let rests = Err(Stops::CameBack(CameBack::TakenUp));
+    assert_eq!(store.may_push("home", this).await?, rests);
+    assert_eq!(store.may_ask("home", this).await?, rests);
+    desk.lets_rules_act(&of.task).await?;
     assert_eq!(store.may_ask("home", this).await?, Ok(()));
     store.stopped_sending().await?;
     let shown = (&*sent.id, sent.tries);
@@ -1770,7 +1789,12 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     assert_eq!(said, None);
     desk.take_up(&of.task).await?;
     let said = store.send_on_by_rule("home", &of.task, shown).await?;
-    assert!(said.is_some(), "taken up, it goes on");
+    assert_eq!(said, None, "the owner did not let it");
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!(rest.then, [(sent.id.clone(), Would::GoOn)]);
+    desk.lets_rules_act(&of.task).await?;
+    let said = store.send_on_by_rule("home", &of.task, shown).await?;
+    assert!(said.is_some(), "they let it, so it goes on");
 
     let of = ready("Asked").await?;
     let why = ("gh", "A check did not pass.");
@@ -1778,6 +1802,7 @@ async fn a_right_opens_nothing_for_a_task_that_was_dropped_meanwhile() -> Result
     assert!(!store.wait_for_owner("home", &of, None, why, 5).await?);
     assert_eq!(store.wish("home", &of.task).await?, None);
     desk.take_up(&of.task).await?;
+    desk.lets_rules_act(&of.task).await?;
     assert!(store.wait_for_owner("home", &of, None, why, 5).await?);
     Ok(())
 }

@@ -322,6 +322,23 @@
         "who": "by_itself"
       }
     ],
+    "rulesRest": [
+      {
+        "because": "You took this task up again, so your rules ask you first.",
+        "since": 7,
+        "taskId": "t-1",
+        "then": [
+          {
+            "artifactId": "a-1",
+            "id": "x-1",
+            "on": "Quiet hours",
+            "stillAsks": true,
+            "title": "Merge"
+          }
+        ],
+        "title": "Quiet hours"
+      }
+    ],
     "state": "known",
     "steps": [
       {
@@ -639,6 +656,23 @@
           }
         ],
         "who": "by_itself"
+      }
+    ],
+    "rulesRest": [
+      {
+        "because": "You took this task up again, so your rules ask you first.",
+        "since": 7,
+        "taskId": "t-1",
+        "then": [
+          {
+            "artifactId": "a-1",
+            "id": "x-1",
+            "on": "Quiet hours",
+            "stillAsks": true,
+            "title": "Merge"
+          }
+        ],
+        "title": "Quiet hours"
       }
     ],
     "state": "new",

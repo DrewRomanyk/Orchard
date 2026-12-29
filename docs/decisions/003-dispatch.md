@@ -242,6 +242,18 @@ Three choices, with their reason:
 2. **A chosen task goes on until it is held again** or until the next pause. If each phase needed its own tap, choosing a task would be no more than a start.
 3. **Checks go on,** and so do reading GitHub and handing out accepted work. They belong to work that was started before and use no plan.
 
+### Work that comes back
+
+**Since 2026-12-28, see issue 193. The pick of the project lead.** Work comes back when the owner takes a dropped task up, opens a complete initiative or an earlier result again, or approves another design without a start. The work and its news come back, and nothing that acts by itself does until the owner taps.
+
+- **An agent asks once.** What an agent [waited for](#news-that-an-agent-waited-for) is a reason to start nobody then. The next agent that the owner starts reads the news.
+- **What [rules](018-artifacts.md) and [the right to open](014-publishing.md) do outside rests,** for a task that was taken up and for each task of an initiative that was opened again. The owner tapped to have the work back, and a merge in that moment would be a surprise that nobody can undo. Orchard looks at this once more right before a commit goes out, a pull request is opened or an action is done. The owner's own taps always work.
+- **The pages say nothing while no rule would act.** Once one would, it asks the owner once, with its exact words. Beside that yes stands a second button, which lets the rules act for this task again. It names what happens then at once, and counts only for that list. The yes to one thing is no yes to the next one.
+- **What the Lead or a worker wants there stays with the owner** too. To let the rules act again does not send it, because the owner has it on the page already.
+- **A step of a flag is an action outside as well.** The flags of an initiative that is opened again are paused. Turning one off after a crossed limit is never held back.
+- **An artifact that a task has which was never dropped goes on for that one,** because it did so all the time. For what always needs a person (116) the strictest of all its tasks counts. There the owner said no to something, and here nobody did: a tap at one task would stop what they set up for another one.
+- **What came back before this update goes on as it did.** Nobody was told that it would stop.
+
 ### What the providers say
 
 Checked 2026-12-28 against the public pages. This is our reading, not legal advice.

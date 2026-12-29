@@ -17,6 +17,7 @@ use crate::{
     action_rules::{choice, name, stored, who_of},
     artifacts::{values, values_json},
     board::tick,
+    came_back::{CameBack, came_back},
     commands::{Refusal, Tap, Tapped, Touches},
     leads::may_act,
     values::{PhaseFacts, from_json, json, new_id},
@@ -165,6 +166,8 @@ pub struct ToCreate {
     /// The owner accepted the result after they gave the right. If not, only the wish is newer, and
     /// nothing goes without that.
     pub is_new: bool,
+    /// The task came back, so nothing leaves by the right. It can only ask the owner.
+    pub came_back: Option<CameBack>,
 }
 
 /// Why a right does not go on with what it began.
@@ -175,6 +178,8 @@ pub enum Stops {
     RuleEnded,
     Paused,
     Dropped,
+    /// The task came back since, and the owner has not let their rules act for it again.
+    CameBack(CameBack),
     /// The project's work goes to another place, or somebody else opens it there.
     Elsewhere,
     /// The work is not the same any more, or somebody else is at it.
@@ -475,6 +480,7 @@ fn may(row: &SqliteRow, wish: Option<&WishView>) -> Result<Option<ToCreate>> {
         rule: row.try_get("number")?,
         wish: wish.map(|one| one.id.clone()),
         is_new,
+        came_back: None,
     }))
 }
 
@@ -496,14 +502,17 @@ async fn due(tx: &mut SqliteConnection, space: &str, task: Option<&str>) -> Resu
         if kept_for_owner(tx, space, task, files).await?.is_none() {
             let there = wish(tx, space, task).await?;
             let there = there.filter(|one| one.state == WishState::Asks);
-            all.extend(may(row, there.as_ref())?);
+            if let Some(mut one) = may(row, there.as_ref())? {
+                one.came_back = came_back(tx, space, task).await?;
+                all.push(one);
+            }
         }
     }
     Ok(all)
 }
 
 /// Asked in the step that writes down what a right does, so nothing that happened since it was selected
-/// is missed.
+/// is missed. One with [`ToCreate::came_back`] can only be given to the owner.
 pub(crate) async fn is_due(tx: &mut SqliteConnection, space: &str, of: &ToCreate) -> Result<bool> {
     Ok(due(tx, space, Some(&of.task)).await?.contains(of))
 }
@@ -535,7 +544,7 @@ pub(crate) async fn stops(
         if let Some(with) = with
             && may(&row, Some(&view(tx, space, &with).await?))?.is_some()
         {
-            return Ok(None);
+            return Ok(came_back(tx, space, task).await?.map(Stops::CameBack));
         }
         return Ok(Some(Stops::Changed));
     }
@@ -593,6 +602,45 @@ pub(crate) async fn wish_of_rule(
         Some(id) => Ok(id.to_owned()),
         None => by_rule(tx, space, of, (how, ""), now).await,
     }
+}
+
+/// The question of a right that only asks because the task came back.
+pub(crate) async fn asks_for_rest(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Option<String>> {
+    let there = wish(tx, space, task).await?;
+    let sentences = CameBack::ALL.map(CameBack::says);
+    let there = there
+        .filter(|one| one.state == WishState::Asks && sentences.contains(&one.problem.as_str()));
+    Ok(there.map(|one| one.id))
+}
+
+/// The owner let their rules act for the task again. What else spoke against sending its work stays with them.
+pub(crate) async fn rests_no_more(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<()> {
+    let sentences = json(&CameBack::ALL.map(CameBack::says));
+    for sql in [
+        // Nobody asked for it but the right, and that does not have to ask now.
+        "UPDATE create_wishes SET state='replaced', ended_by='rule',
+            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER)
+        WHERE space=?1 AND task=?2 AND state='open' AND by='rule'
+            AND problem IN (SELECT value FROM json_each(?3))",
+        "UPDATE create_wishes SET problem='' WHERE space=?1 AND task=?2
+            AND problem IN (SELECT value FROM json_each(?3))",
+    ] {
+        sqlx::query(sql)
+            .bind(space)
+            .bind(task)
+            .bind(&sentences)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
 }
 
 async fn by_rule(

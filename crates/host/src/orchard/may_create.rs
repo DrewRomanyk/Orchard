@@ -79,6 +79,7 @@ fn stopped(why: Stops) -> &'static str {
         Stops::RuleEnded => "You took back the right that sent it, or gave another one.",
         Stops::Paused => "This project was paused.",
         Stops::Dropped => "You dropped this task.",
+        Stops::CameBack(why) => why.says(),
         Stops::Elsewhere => "This project's work goes somewhere else now.",
         Stops::Changed => "The result that it was for does not count any more.",
     }
@@ -379,7 +380,10 @@ impl Orchard {
             WishIs::Waits => {
                 let rule = self.store.create_rule(SPACE, &project.id).await?;
                 let no = self.store.no_to_wish(SPACE, &view.summary.id).await?;
+                let at = store::RestsAt::Task(&view.summary.id);
+                let rests = !self.store.resting_rules(SPACE, at).await?.is_empty();
                 wish.problem.is_empty()
+                    && !rests
                     && no.is_none()
                     && rule.is_some_and(|rule| wish.by.may(rule.right.who))
             }
@@ -397,7 +401,7 @@ impl Orchard {
 
     async fn is_covered(&self, task: &str) -> Reply<bool> {
         let due = self.store.to_create(SPACE).await?;
-        Ok(due.iter().any(|one| one.task == task))
+        Ok(due.iter().any(|one| covers(one, task)))
     }
 
     /// Those that wait for a decision of the owner. One that a right covers does not, and one that is out
@@ -408,7 +412,7 @@ impl Orchard {
             return Ok(all);
         }
         let due = self.store.to_create(SPACE).await?;
-        all.retain(|wish| !due.iter().any(|one| one.task == wish.task));
+        all.retain(|wish| !due.iter().any(|one| covers(one, &wish.task)));
         let mut fresh = Vec::new();
         let mut projects = BTreeMap::new();
         for wish in all {
@@ -815,6 +819,10 @@ impl Orchard {
         if let Some(why) = against {
             return self.ask_owner(one, &why).await;
         }
+        // Last, so that only what would really be opened now is asked for this reason.
+        if let Some(because) = one.came_back {
+            return self.ask_owner(one, because.says()).await;
+        }
         let mut new = what;
         new.files = ready.files.as_str().into();
         new.chose = ready.chose;
@@ -922,6 +930,11 @@ impl Orchard {
             .or_else(|| rule.right.speaks_against(nothing_against(&opens.bound)));
         against.map_or(Ok(turn), |why| Err(blocked(why)))
     }
+}
+
+/// Whether it leaves without a word of the owner.
+fn covers(due: &ToCreate, task: &str) -> bool {
+    due.task == task && due.came_back.is_none()
 }
 
 /// Of the work itself, for a question that is only about the place.

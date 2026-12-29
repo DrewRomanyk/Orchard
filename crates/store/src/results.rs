@@ -16,7 +16,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     events::HostEvent,
     initiatives::open_for,
-    left_out::{comes_back, ends},
+    left_out::{OPENED, back_to_earlier, ends},
     own_words::DECIDED,
     read::HowToTry,
     requests::GoesOn,
@@ -507,7 +507,7 @@ impl Store {
             return Ok(Refusal::Missing.into());
         };
         if !open_for(&mut tx, space, found.task(), undoes.opens).await?
-            || !comes_back(&mut tx, space, found.task(), undoes.left_out).await?
+            || !back_to_earlier(&mut tx, space, found.task(), (undoes.left_out, OPENED)).await?
         {
             return Ok(Refusal::Outdated.into());
         }

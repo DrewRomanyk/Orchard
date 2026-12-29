@@ -801,8 +801,32 @@ sent! {
         wish: Wish,
         /// Absent once the owner sent something themselves, or let their right count here again.
         said_no: SaidNo,
+        /// The task came back, and a rule of the owner would do something for it now. Absent while none would.
+        rules_rest: RulesRest,
         /// What the newest version of the design says about flags, as long as Orchard has no right for it.
         rollout_plans: RolloutPlans,
+    }
+
+    /// The owner took this task up again, or opened its initiative again. So what their rules would do outside now is
+    /// asked first.
+    struct RulesRest {
+        task_id: Id,
+        title: String,
+        /// Send it back with the tap that lets them act again.
+        since: i64,
+        because: String,
+        then: Vec<RuleWould>,
+    }
+
+    struct RuleWould {
+        id: Id,
+        title: String,
+        ;
+        artifact_id: Id,
+        /// The title of that.
+        on: String,
+        /// An agent proposed it, so it still waits for the owner's yes after that tap.
+        still_asks: bool,
     }
 
     /// The owner declined a wish of this task, so no right of theirs opens anything for it. An agent can
@@ -1082,6 +1106,7 @@ sent! {
         #[serde(flatten)]
         summary: InitiativeSummary,
         warning: CompletionWarning,
+        rules_rest: Vec<RulesRest>,
     }
 
     /// What completing it now would mean. All of it goes back with the tap.
@@ -3700,6 +3725,12 @@ received! {
         /// The completed initiative that this opens again, if its initiative is one.
         opens: Option<SeenInitiative>,
     }
+
+    /// From now on the owner's rules act for these tasks again, as they were on screen.
+    struct LetRulesAct { request_id: RequestId, tasks: Vec<RestShown>, }
+
+    /// `RulesRest` with the IDs of its `then`.
+    struct RestShown { task_id: Id, since: i64, then: Vec<Id>, }
 
     /// Adds one accepted result to the owner's repository.
     struct AddBranch {

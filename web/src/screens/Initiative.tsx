@@ -19,6 +19,7 @@ import { focusOn, useChange, useRead } from "../ui/use.ts";
 import { count, dayOf, initiativeWord, withoutOf } from "../ui/words.ts";
 import { AskLead, LeadButton } from "./Ask.tsx";
 import { PriorityMenu } from "./Priority.tsx";
+import { RestingRules } from "./RulesRest.tsx";
 import { Page, WorkView } from "./WorkView.tsx";
 
 const SIGN: Record<Exclude<InitiativeState, "asks">, State> = {
@@ -67,6 +68,9 @@ function Whole({ initiative, tasks, all, work, asks }: { initiative: Initiative;
         <p className="flex flex-wrap items-center gap-x-3 text-sm text-muted-foreground"><Sign state={initiativeSign(state, asks)}>{initiativeWord(initiative)}{kept > 0 && !over && `, ${done} of ${count(kept, "task")} done`}</Sign>{wantedBy !== undefined && <span>Wanted by {dayOf(wantedBy)}</span>}</p>
       </div>
       {over && <Over initiative={initiative} />}
+      {initiative.rulesRest.length > 0 && (
+        <section className={cardVariants({ tone: "needs" })} aria-label="Your rules ask first"><RestingRules rests={initiative.rulesRest} path={paths.initiative(initiative.id)} focus="main" /></section>
+      )}
       {ends && (
         <section className={cardVariants({ tone: asks ? "needs" : "calm" })} aria-labelledby="complete">
           <h2 id="complete" tabIndex={-1} className="text-lg font-semibold">{state === "asks" ? "Is this initiative complete?" : "Complete this initiative?"}</h2>

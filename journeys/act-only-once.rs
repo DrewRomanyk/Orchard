@@ -17,9 +17,10 @@ use orchard_core::{
     effective::{Place, Where},
 };
 use orchard_store::{
-    About, ActionEnd, ActionState, ActionWords, Aim, Allowed, ByRule, ChosenOver, Completing,
-    Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NewAction, NewRule, NotNow, OfKind, Refusal,
-    RulePlace, Saving, Seen, Tapped, ToActFor, Waiting, WaitsFor, Wanted, WantedAction, Worker,
+    About, ActionEnd, ActionState, ActionView, ActionWords, Aim, Allowed, ByRule, CameBack,
+    ChosenOver, Completing, Draft, Ending, LeadStarted, LinkIds, MadeArtifact, NewAction, NewRule,
+    NotNow, OfKind, Refusal, RestsAt, RulePlace, Saving, Seen, Store, Tapped, ToActFor, Waiting,
+    WaitsFor, Wanted, WantedAction, Worker, Would,
 };
 use outside::{Letter, link, see};
 use sqlx::Result;
@@ -118,6 +119,31 @@ impl Post {
         Ok(())
     }
 
+    /// Its task is in an initiative of its own, and the owner completes that. Gives its version after that.
+    async fn completes(&self) -> Result<(String, i64)> {
+        let (desk, store) = (&self.desk, &self.desk.store);
+        let aim = Aim {
+            name: "Bread",
+            goal: "There is bread",
+            reached_when: "Somebody eats it",
+            wanted_by: None,
+        };
+        let it = done(store.create_initiative(tap(), &desk.project, aim).await?);
+        done(store.move_task(tap(), &self.task, None, Some(&it)).await?);
+        let shown = store.initiative("home", &it).await?.unwrap();
+        let all = shown.warning.unwrap();
+        let none = BTreeMap::new();
+        let complete = Completing {
+            version: shown.version,
+            results: &all.results,
+            open: &none,
+            unchecked: &none,
+            waited_for_by: &all.waited_for_by,
+        };
+        done(store.complete(tap(), &it, complete).await?);
+        Ok((it, shown.version + 1))
+    }
+
     /// The owner taps at what was on screen at this reading.
     async fn taps(&self, reading: i64, draft: Option<&str>) -> Result<Tapped<String>> {
         self.taps_for(SEND, reading, draft).await
@@ -212,6 +238,13 @@ impl Post {
             words: &|given, _| Ok((given.clone(), words())),
         };
         self.desk.store.begin_by_rule("home", wanted, now).await
+    }
+
+    /// What waits for the owner here.
+    async fn question(&self) -> Result<Option<ActionView>> {
+        let there = self.desk.store.artifact("home", &self.ids.artifact).await?;
+        let mut asks = there.unwrap().actions.into_iter();
+        Ok(asks.find(|one| one.state == ActionState::Asks))
     }
 
     async fn lead(&self) -> Result<Worker> {
@@ -707,6 +740,201 @@ async fn who_may_still_act_once_a_task_is_over() -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// How work comes back that was put aside or finished.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Returns {
+    TakenUp,
+    /// Its initiative was complete, and the owner opened that again.
+    OpenedAgain,
+}
+
+async fn rests_after(way: Returns) -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    let store = &desk.store;
+    post.let_act(Who::ByItself).await?;
+    match way {
+        Returns::TakenUp => {
+            desk.drop(task).await?;
+            desk.take_up(task).await?;
+        }
+        Returns::OpenedAgain => {
+            desk.accept_all(task).await?;
+            desk.merged(task, true).await?;
+            let (it, version) = post.completes().await?;
+            done(store.open_initiative(tap(), &it, version).await?);
+        }
+    }
+    let because = match way {
+        Returns::TakenUp => CameBack::TakenUp,
+        Returns::OpenedAgain => CameBack::OpenedAgain,
+    };
+    // Nothing would happen yet, so nobody has to know.
+    let at = RestsAt::Task(task);
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    assert_eq!((rest.because, rest.then.len()), (because, 0));
+    let before = as_shown(rest);
+
+    // It asks once, with the exact words, and does nothing by itself.
+    let rests = Allowed::No(NotNow::CameBack(because));
+    assert_eq!(post.by_rule(None, 2).await?, rests, "nobody tapped");
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(post.by_rule(None, 2).await?, asked, "asked once");
+    let question = post.question().await?.expect("a question");
+    assert_eq!(question.why.as_deref(), Some(because.says()));
+    let rest = store.resting_rules("home", at).await?.remove(0);
+    let would = Would::Act {
+        title: words().title,
+        artifact: post.ids.artifact.clone(),
+        on: "one".into(),
+        still_asks: false,
+    };
+    assert_eq!(rest.then, [(question.id.clone(), would)]);
+
+    // Only the tap for what is on screen now lets the rule act, and once.
+    let shown = [as_shown(rest)];
+    let said = store.let_rules_act(tap(), at, &[before]).await?;
+    assert_eq!(said, Tapped::Refused(Refusal::Outdated));
+    assert_eq!(post.by_rule(None, 3).await?, asked);
+    done(store.let_rules_act(tap(), at, &shown).await?);
+    assert_eq!(post.question().await?, None, "nobody has to answer it");
+    let id = began(post.by_rule(None, 3).await?);
+    post.ends(&id, ActionState::Did).await?;
+    assert!(matches!(post.by_rule(None, 4).await?, Allowed::No(_)));
+    assert_eq!(store.resting_rules("home", at).await?, []);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rule_rests_for_a_task_that_is_taken_up_again() -> Result<()> {
+    rests_after(Returns::TakenUp).await
+}
+
+#[tokio::test]
+async fn a_rule_rests_for_the_tasks_of_an_initiative_that_is_opened_again() -> Result<()> {
+    rests_after(Returns::OpenedAgain).await
+}
+
+/// One yes is about one thing. The rules still ask before the next one.
+#[tokio::test]
+async fn the_yes_to_one_question_does_not_let_the_rules_act() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    post.let_act(Who::ByItself).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, rests);
+    let question = post.question().await?.expect("a question");
+    let yes = done(post.taps(post.reading().await?, Some(&question.id)).await?);
+    post.ends(&yes, ActionState::Did).await?;
+    post.see(&signed(2)).await?;
+    assert_eq!(post.by_rule(None, 3).await?, rests, "it asks again");
+    let question = post.question().await?.expect("about the newer one");
+
+    // A no holds for this version, and the owner can still let the rules act.
+    let no = desk.store.decline_action(tap(), &question.id, 4).await?;
+    done(no);
+    let asked = Allowed::No(NotNow::AskedOwner);
+    assert_eq!(post.by_rule(None, 4).await?, asked);
+    post.see(&signed(3)).await?;
+    assert_eq!(post.by_rule(None, 5).await?, rests);
+    // What it waited for is gone, so the question goes too.
+    let unsigned = Letter {
+        signed: false,
+        ..signed(3)
+    };
+    post.see(&unsigned).await?;
+    let artifact = &post.ids.artifact;
+    assert!(desk.store.ask_no_more("home", artifact, &[], 6).await?);
+    assert!(!desk.store.ask_no_more("home", artifact, &[], 6).await?);
+    assert_eq!(post.question().await?, None);
+    Ok(())
+}
+
+/// Two tasks have the same letter, and only one of them was put aside. The other one never stopped.
+#[tokio::test]
+async fn a_rule_goes_on_for_a_task_that_was_never_dropped() -> Result<()> {
+    let mut post = Post::open().await?;
+    post.let_act(Who::ByItself).await?;
+    let back = post.task.clone();
+    let always = post.desk.ready("Write to the other baker").await?;
+    link(&post.desk.store, "home", outside::letter("one", &always)).await?;
+    post.desk.drop(&back).await?;
+    post.desk.take_up(&back).await?;
+    let here = (post.desk.store)
+        .rules_here("home", &post.ids.artifact, &post.kind, 2)
+        .await?;
+    let rests: BTreeMap<_, _> = (here.iter().filter(|one| one.rule.action == SEND))
+        .map(|one| (one.task.clone(), one.came_back))
+        .collect();
+    let expected = [
+        (back.clone(), Some(CameBack::TakenUp)),
+        (always.clone(), None),
+    ];
+    assert_eq!(rests, expected.into());
+    let no = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(None, 2).await?, no);
+    post.task = always;
+    let id = began(post.by_rule(None, 2).await?);
+    post.ends(&id, ActionState::Did).await?;
+    // Nobody asks for what was done.
+    let at = RestsAt::Artifact(&post.ids.artifact);
+    post.see(&signed(2)).await?;
+    let rest = post.desk.store.resting_rules("home", at).await?;
+    assert_eq!((rest.len(), rest[0].then.len()), (1, 0));
+    Ok(())
+}
+
+/// What an agent wants in a task that came back stays a draft, although a rule allows it otherwise.
+#[tokio::test]
+async fn an_agent_also_waits_for_the_owner_in_a_task_that_came_back() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    post.let_act(Who::Worker).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    let worker = done(desk.start(task, 0).await?).worker;
+    let draft = post.wants(&worker).await?;
+    let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+    assert_eq!(post.by_rule(Some(of(&draft, &worker)), 2).await?, rests);
+    let at = RestsAt::Task(task);
+    let rest = desk.store.resting_rules("home", at).await?.remove(0);
+    let [(id, Would::Act { still_asks, .. })] = &rest.then[..] else {
+        panic!("{:?}", rest.then)
+    };
+    assert_eq!((id, still_asks), (&draft, &true));
+    desk.lets_rules_act(task).await?;
+    // This one is with the owner already, and the next one goes.
+    let question = post.question().await?.expect("still a draft");
+    assert_eq!(question.id, draft);
+    began(post.by_rule(Some(of(&draft, &worker)), 3).await?);
+    Ok(())
+}
+
+/// Data from before this has no such row, so whatever was taken up long ago goes on as before.
+#[tokio::test]
+async fn what_was_taken_up_before_the_update_goes_on() -> Result<()> {
+    let post = Post::open().await?;
+    let Post { desk, task, .. } = &post;
+    post.let_act(Who::ByItself).await?;
+    desk.drop(task).await?;
+    desk.take_up(task).await?;
+    sqlx::query("DROP TABLE resting_rules")
+        .execute(&desk.raw)
+        .await?;
+    sqlx::query("ALTER TABLE artifact_actions DROP COLUMN rests")
+        .execute(&desk.raw)
+        .await?;
+    sqlx::query("PRAGMA user_version=69")
+        .execute(&desk.raw)
+        .await?;
+    let store = Store::open(&desk.file).await?;
+    assert_eq!(store.resting_rules("home", RestsAt::Task(task)).await?, []);
+    began(post.by_rule(None, 2).await?);
     Ok(())
 }
 

@@ -639,6 +639,28 @@ async fn what_stops(
     Ok((!same_place).then_some(Stops::Elsewhere))
 }
 
+/// The one cut short with which a right would go on now if the task had not come back.
+pub(crate) async fn rests(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Option<String>> {
+    let one: Option<(String, String, i64, String)> = sqlx::query_as(
+        "SELECT id, result, allowed_by, coalesce(wish,'') FROM sendings
+        WHERE space=? AND task=? AND state='half' AND later IS NULL AND allowed_by IS NOT NULL
+            AND rule_ended=0 AND let_be=0 AND tries-stopped<=1",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((id, result, rule, wish)) = one else {
+        return Ok(None);
+    };
+    let stops = wishes::stops(tx, space, (task, &result), (rule, &wish)).await?;
+    Ok(matches!(stops, Some(Stops::CameBack(_))).then_some(id))
+}
+
 /// A try that is stopped here is not the one that a right has, so it goes on once nothing stops it.
 async fn still_goes(
     tx: &mut SqliteConnection,
@@ -819,6 +841,7 @@ impl Store {
             } else {
                 of.is_new
             }
+            && of.came_back.is_none()
             && wishes::is_due(&mut tx, space, of).await?
             && still_so(&mut tx, space, (&project, task), new).await?;
         if !same {
