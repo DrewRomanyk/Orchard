@@ -187,7 +187,7 @@ function Loaded({ task, project, projectUnread, accounts, params }: {
               <AsksThere task={task} free={!bar && !asks && at !== "design"} artifacts={artifacts} />
               <Asked view={view} at={at} phase={phase} named={question} looking={params.get("send") ?? undefined} look={(send) => go(address({ send }), send ? { opened: true } : { replace: true })} />
               {!task.review && (
-                <Part id={DESIGN} title="Design" folds={{ open: design.open, set: unfold }} says={!publication ? `r${latest.number}, not approved yet` : edit ? `r${latest.number} waits for your yes, r${publication.revision} counts` : <>r{publication.revision}, approved by you <When at={publication.at} /></>}>
+                <Part id={DESIGN} title="Brief" folds={{ open: design.open, set: unfold }} says={!publication ? `r${latest.number}, not approved yet` : edit ? `r${latest.number} waits for your yes, r${publication.revision} counts` : <>r{publication.revision}, approved by you <When at={publication.at} /></>}>
                   <DesignView view={view} revision={rev} exact={exact} bar={at === "design"} />
                 </Part>
               )}
