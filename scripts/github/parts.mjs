@@ -29,8 +29,8 @@ import { choose, judge } from "./checks.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 /**
- * Seconds of tests that one job takes, and how many jobs a kind may have. All pull requests share 20 jobs, and each spends a minute on
- * its tools. One check has at most 10 of these at once, so those of two checks fit. The short jobs beside them can still wait.
+ * Seconds of tests that one job takes, and how many jobs a kind may have. All pull requests share 20 jobs, and each needs up to 20
+ * seconds for its tools. One check has at most 10 of these at once, so those of two checks fit. The short jobs beside them can still wait.
  * The pages get up to 5 of them if Rust and the tests with a real Host need fewer, but no more than 3 while another check waits for a computer.
  */
 export const DIVIDED = { rust: { seconds: 1500, most: 5 }, host: { seconds: 1000, most: 2 }, pages: { seconds: 700, most: 5 } }, AT_ONCE = 10, WHILE_OTHERS_WAIT = 3;

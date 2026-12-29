@@ -229,7 +229,11 @@ jobs:
       chance: ${{ steps.join.outputs.chance }}
     steps:
       - *fetch
-      - *tools
+      - &node
+        name: Node
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: exec scripts/github/ready.sh web
       - &told
         name: What all parts say
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -261,7 +265,7 @@ jobs:
       checks: write
     steps:
       - *fetch
-      - *tools
+      - *node
       - *told
       - name: Leave it for merge.mjs
         env:
