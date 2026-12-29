@@ -229,7 +229,8 @@ impl Store {
     }
 
     /// The owner takes back these settings, by the numbers on the screen. The owner accepts
-    /// everything from then on. What was accepted before stays.
+    /// everything of these workflows from then on, until another yes says otherwise. What was accepted
+    /// before stays.
     pub async fn take_back_who_accepts(
         &self,
         tap: Tap<'_>,
@@ -252,6 +253,18 @@ impl Store {
             if !end(&mut tx, tap, project, number).await? {
                 return Ok(Refusal::Outdated.into());
             }
+            // Also in a task with another text of the workflow, for which the setting never counted.
+            sqlx::query(
+                "UPDATE beforehand SET checks_accept=0 WHERE space=?1 AND checks_accept=1 AND EXISTS
+                    (SELECT 1 FROM who_accepts w JOIN tasks t ON t.space=w.space AND t.project=w.project
+                    WHERE w.space=?1 AND w.project=?2 AND w.number=?3 AND t.id=beforehand.task
+                    AND (t.snapshot=w.snapshot OR json_extract(t.snapshot,'$.workflow.id')=w.workflow))",
+            )
+            .bind(tap.space)
+            .bind(project)
+            .bind(number)
+            .execute(&mut *tx)
+            .await?;
         }
         tap.record(&mut tx, &what, project, Some(project)).await?;
         tx.commit().await?;

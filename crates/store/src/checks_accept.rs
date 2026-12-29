@@ -247,21 +247,23 @@ async fn why_owner(
     Ok((!words.is_empty()).then(|| words.join(" ")))
 }
 
-/// Whether the owner opened the step or one before it again since it began under this yes, or sent a result
-/// of it back. No check knows what they wanted then.
+/// Whether the owner opened the step or one before it again since it began under this yes, sent a result of
+/// it back or wrote about one. No check knows what they wanted then.
 async fn owner_stepped_in(
     tx: &mut SqliteConnection,
     space: &str,
     phase: &str,
     yes: i64,
 ) -> Result<bool> {
-    // An earlier step that is opened again undoes this one, whether it had a result or not.
+    // An earlier step that is opened again undoes this one, whether it had a result or not. A result
+    // that nobody decided is superseded by words of the owner or by a try, and a try is counted.
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM beforehand_phases s JOIN phases p ON p.space=s.space AND p.id=s.phase
             WHERE s.space=? AND s.phase=? AND s.number=? AND (p.redo_after>s.follows
             OR EXISTS (SELECT 1 FROM results r WHERE r.space=s.space AND r.phase=s.phase
                 AND r.generation>s.follows
-                AND (r.decision='sent_back' OR r.decision='accepted' AND r.superseded=1))))",
+                AND (r.decision='sent_back' OR r.superseded=1 AND NOT EXISTS (SELECT 1 FROM went_on g
+                    WHERE g.space=r.space AND g.phase=r.phase AND g.generation=r.generation+1)))))",
     )
     .bind(space)
     .bind(phase)

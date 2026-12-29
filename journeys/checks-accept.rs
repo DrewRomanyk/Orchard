@@ -17,14 +17,16 @@ use orchard_core::{
 };
 use orchard_store::{
     Accepts, Asked, Asking, ByItself, CheckLook, CheckOn, CheckState, Choice, Decide, Finished,
-    Handed, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, Order, PhaseSummary, ResultView,
-    Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, Settings, StartsByItself, Store,
-    ToAccept, Undoes, Verdict, Wording,
+    Handed, LeadStarted, NeedsAt, NewPhase, NewProject, NewTask, Order, PhaseSummary, Receiver,
+    ResultView, Running, Saving, SeenSetting, SetNow, SetPhase, SetWhoAccepts, Settings,
+    StartsByItself, Store, ToAccept, Undoes, Verdict, Wording,
 };
 use sqlx::{ConnectOptions, Result, sqlite::SqliteConnectOptions};
 
 const DESIGN: &str = "# Louder\n\n## Money\n\n## Release\n";
 const PAID: &str = "# Louder\n\n## Money\n\nIt costs more.\n";
+const STEPPED_IN: &str =
+    "You opened this step or one before it again, asked for changes, or wrote about its result.";
 const BUILD: usize = 0;
 const VERIFY: usize = 1;
 const REVIEW: usize = 2;
@@ -65,6 +67,11 @@ impl Trial {
     }
 
     async fn task(&self, design: &str) -> Result<String> {
+        self.task_of("{}", design).await
+    }
+
+    /// One whose workflow has this text.
+    async fn task_of(&self, snapshot: &str, design: &str) -> Result<String> {
         let phase = |name, read_only, review| NewPhase {
             name,
             purpose: "",
@@ -82,7 +89,7 @@ impl Trial {
             outcome: "",
             design,
             workflow: "feature",
-            snapshot: "{}",
+            snapshot,
             phases: &[
                 phase("Implement", false, false),
                 phase("Verify", true, false),
@@ -624,14 +631,49 @@ async fn who_accepts_in_the_project_comes_before_the_yes_to_the_checks() -> Resu
     trial.stays_open(&result).await
 }
 
+/// “Accept everything myself” is about the workflow, also where a task has a newer text of it than the
+/// one that they chose for. Another workflow keeps what its yes said.
+#[tokio::test]
+async fn taking_a_setting_back_reaches_each_text_of_its_workflow() -> Result<()> {
+    let trial = Trial::open().await?;
+    trial.sets(Who::Owner, None).await?;
+    for (id, stays) in [("engineering/change", false), ("engineering/other", true)] {
+        let text = format!(r#"{{"workflow":{{"id":"{id}"}}}}"#);
+        let task = trial.task_of(&text, DESIGN).await?;
+        trial.yes(&task, &ALL, true, 0).await?;
+        let (_, handed) = trial.starts().await?;
+        trial.hands_in(&handed, &task, &[], None).await?;
+        assert!(trial.checks_first(&task, BUILD).await?, "{id}");
+        if !stays {
+            let project = &trial.0.project;
+            done((trial.store().take_back_who_accepts(tap(), project, &[1])).await?);
+            assert!(!trial.checks_first(&task, BUILD).await?, "{id}");
+            continue;
+        }
+        trial
+            .sets(
+                Who::Owner,
+                Some(SeenSetting {
+                    number: 1,
+                    ended: true,
+                }),
+            )
+            .await?;
+        let project = &trial.0.project;
+        done((trial.store().take_back_who_accepts(tap(), project, &[2])).await?);
+        assert!(trial.checks_first(&task, BUILD).await?, "{id}");
+    }
+    Ok(())
+}
+
 /// The owner said that something is wrong with the step, and no check knows what.
 #[tokio::test]
 async fn once_the_owner_stepped_in_the_next_result_is_theirs() -> Result<()> {
-    for opened_again in [true, false] {
+    for way in ["opens it again", "sends it back", "writes about it"] {
         let trial = Trial::open().await?;
         let (task, result) = trial.built(DESIGN, true).await?;
         trial.check(CheckState::Pass).await?;
-        if opened_again {
+        if way == "opens it again" {
             assert!(trial.look(&trial.one().await?, &nothing()).await?);
             let undoes = Undoes {
                 publication: 1,
@@ -641,6 +683,15 @@ async fn once_the_owner_stepped_in_the_next_result_is_theirs() -> Result<()> {
                 .store()
                 .reopen(tap(), &result, undoes, "This is wrong");
             done(opened.await?);
+        } else if way == "writes about it" {
+            let phase = trial.0.phases(&task).await?.remove(BUILD).0;
+            let receiver = Receiver {
+                generation: 1,
+                working: false,
+                outdates: Some(&result),
+            };
+            let note = (trial.store()).note(tap(), &phase, "Too loud", 1, receiver);
+            done(note.await?);
         } else {
             trial.decide(&result, Verdict::SendBack).await?;
         }
@@ -648,8 +699,7 @@ async fn once_the_owner_stepped_in_the_next_result_is_theirs() -> Result<()> {
         trial.store().lease(&handed.worker, order().policy).await?;
         let next = trial.hands_in(&handed, "another", &[], None).await?;
         trial.check(CheckState::Pass).await?;
-        let why = "You opened this step or one before it again, or asked for changes.";
-        trial.owner_has(&next, &nothing(), why).await?;
+        trial.owner_has(&next, &nothing(), STEPPED_IN).await?;
     }
     Ok(())
 }
@@ -674,13 +724,12 @@ async fn once_the_owner_opened_an_earlier_step_again_the_later_one_is_theirs_too
     let opened = (trial.store()).reopen(tap(), &built, undoes, "This is wrong");
     done(opened.await?);
 
-    let why = "You opened this step or one before it again, or asked for changes.";
     for (at, base) in [(BUILD, "base"), (VERIFY, "another")] {
         let handed = done(trial.0.start_on(&task, at, base).await?);
         trial.store().lease(&handed.worker, order().policy).await?;
         let next = trial.hands_in(&handed, "another", &[], None).await?;
         trial.check(CheckState::Pass).await?;
-        trial.owner_has(&next, &nothing(), why).await?;
+        trial.owner_has(&next, &nothing(), STEPPED_IN).await?;
         trial.decide(&next, ACCEPT).await?;
     }
     Ok(())

@@ -130,7 +130,7 @@ pub enum Doubt {
     LeadAnswered,
     /// The same where no Lead accepts.
     AnswerUnseen,
-    /// The owner opened the step or one before it again, or sent a result of it back.
+    /// The owner opened the step or one before it again, sent a result of it back or wrote about it.
     OwnerSteppedIn,
     DesignSays(Vec<String>),
     /// Nobody can tell under which heading these words stand.
@@ -173,7 +173,9 @@ impl Doubt {
                 "The Lead answered a question of this step, and you have not seen that yet.".into()
             }
             Self::OwnerSteppedIn => {
-                "You opened this step or one before it again, or asked for changes.".into()
+                "You opened this step or one before it again, asked for changes, or wrote about its \
+                 result."
+                    .into()
             }
             Self::DesignSays(about) => {
                 format!("The brief says something under {}.", about.join(", "))

@@ -203,8 +203,6 @@ function Gone({ project, setting }: { project: Project; setting: AcceptSetting }
 }
 
 const STAYS = "What the Lead accepted before stays, and you can reopen it.";
-/** No yes from before lets the checks accept once this counted. */
-const UNLESS = ", unless a later yes of yours lets the checks accept a step";
 
 function TakeBack({ project, setting, children }: { project: Project; setting: AcceptSetting; children: string }) {
   const near = headingOf(setting.workflow);
@@ -212,7 +210,7 @@ function TakeBack({ project, setting, children }: { project: Project; setting: A
   const shown = useShown({ number: setting.number }, { number: "who accepts its results" });
   return (
     <Act about={near} change={change} shown={shown} onAct={({ number }) => void change.send<WhoAccepts, TakeBackAccepts>(`${paths.project(project.id)}/accepts/take-back`, { numbers: [number] }, {
-      say: `Taken back. You accept every result of this workflow${UNLESS}. ${STAYS}`, shows: paths.read.accepts(project.id), focus: [near, "title"],
+      say: `Taken back. You accept every result of this workflow, unless a later yes of yours lets the checks accept a step. ${STAYS}`, shows: paths.read.accepts(project.id), focus: [near, "title"],
     })}>{children}</Act>
   );
 }
@@ -223,7 +221,7 @@ function TakeBackAll({ project, settings }: { project: Project; settings: Accept
   return (
     <div className="btns">
       <Act change={change} shown={shown} onAct={({ numbers }) => void change.send<WhoAccepts, TakeBackAccepts>(`${paths.project(project.id)}/accepts/take-back`, { numbers }, {
-        say: `Taken back. You accept every result in this project${UNLESS}. ${STAYS}`, shows: paths.read.accepts(project.id), focus: "title",
+        say: `Taken back. You accept every result in this project, unless your yes to a task lets the checks accept a step. ${STAYS}`, shows: paths.read.accepts(project.id), focus: "title",
       })}>Take back everything in this project</Act>
     </div>
   );
