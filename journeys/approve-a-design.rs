@@ -9,13 +9,15 @@ use std::{os::unix::process::ExitStatusExt, path::Path};
 use desk::*;
 use orchard_core::{
     phase::{Blocker, Status},
+    point::Stage,
     question::Kind,
     review::Word,
 };
 use orchard_store::{
-    AcceptBrief, Approve, Asked, Asking, Asks, ByItself, Designed, Ending, Finding, FindingAnswer,
-    Finished, Handed, NewPhase, NewTask, Order, PauseShown, Published, Refusal, Saving, Shown,
-    StartsByItself, StartsShown, Store, Tap, Tapped, TaskView, Undoes, Weight, Wording, Worker,
+    AcceptBrief, Advice, Approve, Asked, Asking, Asks, ByItself, Designed, Ending, Finding,
+    FindingAnswer, Finished, Handed, NewPhase, NewTask, Optional, Order, Part, PauseShown,
+    Published, Refusal, Saving, Shown, StartsByItself, StartsShown, Store, Tap, Tapped, TaskView,
+    Undoes, Weight, Wording, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 
@@ -46,15 +48,23 @@ fn saving(after: i64) -> Saving<'static> {
 
 impl Work {
     async fn new() -> Result<Self> {
-        Self::with(&[
+        Self::with(&[], &[]).await
+    }
+
+    async fn with(optional: &[Optional], advice: &[Advice]) -> Result<Self> {
+        let steps = [
             ("Draft the design", true, false),
             ("Implement", false, false),
-        ])
-        .await
+        ];
+        Self::of(&steps, optional, advice).await
     }
 
     /// Each step with whether it designs, and whether it reviews.
-    async fn with(steps: &[(&str, bool, bool)]) -> Result<Self> {
+    async fn of(
+        steps: &[(&str, bool, bool)],
+        optional: &[Optional],
+        advice: &[Advice],
+    ) -> Result<Self> {
         let desk = Desk::open().await?;
         let step = |&(name, designs, review)| NewPhase {
             name,
@@ -76,8 +86,8 @@ impl Work {
             snapshot: "{}",
             phases: &steps.iter().map(step).collect::<Vec<_>>(),
             initiative: None,
-            optional: &[],
-            advice: &[],
+            optional,
+            advice,
         };
         let task = done(desk.store.create_task(tap(), new, None).await?);
         Ok(Self { desk, task })
@@ -627,7 +637,7 @@ async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Resu
         ("Review the design", true, true),
         ("Implement", false, false),
     ];
-    let work = Work::with(&steps).await?;
+    let work = Work::of(&steps, &[], &[]).await?;
     let store = &work.desk.store;
     done(work.accepts(tap(), &[]).await?);
     let designer = done(work.desk.start(&work.task, DESIGN).await?);
@@ -740,6 +750,164 @@ async fn what_became_of_a_finding_stands_with_the_version_that_says_it() -> Resu
     Ok(())
 }
 
+#[tokio::test]
+async fn a_task_whose_design_the_owner_wrote_is_done_like_any_other() -> Result<()> {
+    let work = Work::accepted().await?;
+    let desk = &work.desk;
+    let waiter = desk.ready("Waits").await?;
+    done(desk.set(&waiter, None, &[on(&work.task)]).await?.unwrap());
+    done(
+        (desk.store)
+            .revise_design(tap(), &work.task, "Mine", 1)
+            .await?,
+    );
+    done(work.approves(tap(), 2).await?);
+    desk.accept(&work.task, BUILD).await?;
+    let blocked = Status::Blocked(Blocker::OtherTask);
+    assert_eq!(desk.phases(&waiter).await?[0].1, blocked);
+    desk.merged(&work.task, true).await?;
+    assert_eq!(desk.plan(&work.task).await?.stage, Stage::Done);
+    assert_eq!(desk.phases(&waiter).await?[0].1, Status::Ready);
+    Ok(())
+}
+
+/// The database holds that by itself, also for a workflow that no pack may have.
+#[tokio::test]
+async fn a_design_is_never_the_work_that_a_task_leaves() -> Result<()> {
+    let build = [Optional {
+        part: Part::Step,
+        name: "Implement".into(),
+        worth: "Always".into(),
+    }];
+    let work = Work::with(&build, &[]).await?;
+    done(work.accepts(tap(), &[]).await?);
+    let designer = done(work.desk.start(&work.task, DESIGN).await?);
+    work.designs(&designer, 1, "v1").await?;
+    work.hands_in(&designer).await?;
+    let store = &work.desk.store;
+    let left = store.accepted_commits("home", &work.desk.project).await?;
+    assert!(left.is_empty(), "{left:?}");
+    // So the owner cannot go on with it and without the rest either, even if that only reads.
+    sqlx::query("UPDATE phases SET read_only=1")
+        .execute(&work.desk.raw)
+        .await?;
+    assert_eq!(work.view().await?.rest, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_same_design_with_other_advice_is_another_version() -> Result<()> {
+    let build = [Optional {
+        part: Part::Step,
+        name: "Implement".into(),
+        worth: "Always".into(),
+    }];
+    let work = Work::with(&build, &[]).await?;
+    done(work.accepts(tap(), &[]).await?);
+    let designer = done(work.desk.start(&work.task, DESIGN).await?);
+    let writes = async |after, on, why: &str| {
+        let advice = [Advice {
+            part: Part::Step,
+            name: "Implement".into(),
+            on,
+            why: why.into(),
+        }];
+        let store = &work.desk.store;
+        store.lease(&designer.worker, order().policy).await?;
+        store
+            .write_design(&designer.worker, after, "v1", &advice, &[])
+            .await
+    };
+    let advised = async || -> Result<_> {
+        let advice = work.view().await?.optional.remove(0).advice.unwrap();
+        Ok((advice.on, advice.why))
+    };
+    assert_eq!(writes(1, true, "It helps").await?, Designed::Saved(2));
+    // The answer to its call was lost.
+    assert_eq!(writes(1, true, "It helps").await?, Designed::Already(2));
+    assert_eq!(writes(2, true, "It helps").await?, Designed::Already(2));
+    // The owner reads the second revision, so what it recommends stays.
+    assert_eq!(writes(1, false, "It helps").await?, Designed::Outdated(2));
+    assert_eq!(writes(1, true, "Now more").await?, Designed::Outdated(2));
+    assert_eq!(advised().await?, (true, "It helps".into()));
+    assert_eq!(writes(2, false, "It harms").await?, Designed::Saved(3));
+    assert_eq!(advised().await?, (false, "It harms".into()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_design_stays_with_the_brief_it_was_written_for() -> Result<()> {
+    let work = Work::accepted().await?;
+    let store = &work.desk.store;
+    done(store.revise(tap(), &work.task, "Another brief", 1).await?);
+    // The owner did not accept that one yet.
+    done(store.revise_design(tap(), &work.task, "Mine", 2).await?);
+    done(work.accepts(tap(), &[]).await?);
+    done(store.revise_design(tap(), &work.task, "Newer", 3).await?);
+    let versions = work.view().await?.summary.designing.unwrap().versions;
+    let of: Vec<_> = versions.iter().map(|one| one.publication).collect();
+    assert_eq!(of, [1, 2]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_database_keeps_brief_design_and_task_apart() -> Result<()> {
+    let work = Work::designed().await?;
+    let other = work.desk.ready("Other").await?;
+    let theirs = work.desk.phases(&other).await?.remove(0).0;
+    let (design, build) = (work.id(DESIGN).await?, work.id(BUILD).await?);
+    let version = |revision: i64, writer: &str| {
+        format!(
+            "INSERT INTO design_versions(space,task,revision,accepted,phase,generation)
+            VALUES ('home','TASK',{revision},1,{writer})"
+        )
+    };
+    work.never(&version(1, "NULL,NULL"), "a design is no accepted brief")
+        .await;
+    let store = &work.desk.store;
+    done(store.revise(tap(), &work.task, "Another brief", 2).await?);
+    for phase in [&theirs, &build] {
+        let change = version(3, &format!("'{phase}',1"));
+        work.never(&change, "only an agent of its own task").await;
+    }
+
+    sqlx::query(
+        "INSERT INTO beforehand(space,task,at,by,account,publication,revision,plan,designs)
+        VALUES ('home',?1,1,'drew','codex',1,1,0,1), ('home',?2,1,'drew','codex',1,1,0,0)",
+    )
+    .bind(&work.task)
+    .bind(&other)
+    .execute(&work.desk.raw)
+    .await?;
+    for (task, phase) in [
+        (&work.task, &theirs),
+        (&work.task, &build),
+        (&other, &design),
+        (&other, &build),
+        (&other, &"nobody".into()),
+    ] {
+        let change = format!(
+            "INSERT INTO beforehand_phases(number,space,phase)
+            SELECT number,space,'{phase}' FROM beforehand WHERE task='{task}'"
+        );
+        work.never(&change, "a yes to the brief starts no building")
+            .await;
+    }
+
+    let question = |task: &str| {
+        format!(
+            "INSERT INTO requests(space,id,task,phase,generation,publication,kind,blocking,content,with_lead)
+            VALUES ('home','q','{task}','{design}',1,1,'clarification',1,'{{}}',0)"
+        )
+    };
+    work.never(&question(&other), "a question needs a yes")
+        .await;
+    sqlx::query(&question(&work.task))
+        .execute(&work.desk.raw)
+        .await?;
+    Ok(())
+}
+
 /// Nothing is new in a task without such a phase, whether it is at work or done.
 #[tokio::test]
 async fn a_task_without_a_design_phase_runs_as_before() -> Result<()> {
@@ -778,11 +946,16 @@ async fn task_at_work(desk: &Desk) -> Result<String> {
     Ok(task)
 }
 
+/// The last number that a start was given in the older data. The rows of the newest ones are gone.
+const LAST_START: i64 = 40;
+
 /// `beforehand` as every Orchard before number 70 had it.
 async fn with_older_starts(file: &Path, made: &str, index: &str, number: i64) -> Result<()> {
     let table = made.lines().filter(|line| !line.contains("designs"));
     let table = table
         .filter(|line| !line.contains("-- 1 if it came with the yes to a brief."))
+        .filter(|line| !line.contains("-- Whoever deletes a project finds"))
+        .filter(|line| !line.contains("REFERENCES tasks"))
         .collect::<Vec<_>>()
         .join("\n");
     let account = "FOREIGN KEY (space, account) REFERENCES accounts (space, id)";
@@ -805,7 +978,9 @@ async fn with_older_starts(file: &Path, made: &str, index: &str, number: i64) ->
     sqlx::raw_sql(&format!(
         "ALTER TABLE beforehand RENAME TO newer; {older};
         INSERT INTO beforehand({columns}) SELECT {columns} FROM newer;
-        DROP TABLE newer; {index}; PRAGMA user_version = {number};"
+        DROP TABLE newer; {index}; PRAGMA user_version = {number};
+        DELETE FROM sqlite_sequence WHERE name='beforehand';
+        INSERT INTO sqlite_sequence(name,seq) VALUES ('beforehand',{LAST_START});"
     ))
     .execute(&mut one)
     .await?;
@@ -836,6 +1011,11 @@ async fn what_an_older_orchard_was_to_start_moves_as_a_whole_or_not_at_all() -> 
     let running = desk.ready("At work").await?;
     done(desk.start(&running, 0).await?);
 
+    let last = "UPDATE sqlite_sequence SET seq=? WHERE name='beforehand'";
+    sqlx::query(last)
+        .bind(LAST_START)
+        .execute(&desk.raw)
+        .await?;
     let file = &desk.file;
     let new = sorted(whole(file).await?);
     assert_eq!(new.1["beforehand"].len(), 1);
@@ -878,5 +1058,19 @@ async fn what_an_older_orchard_was_to_start_moves_as_a_whole_or_not_at_all() -> 
     assert_eq!((&started[0].task, started[0].answers), (&task, false));
     assert_eq!(desk.phases(&running).await?[0].1, Status::Working);
     store.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_number_of_a_start_is_not_given_again_if_none_is_left() -> Result<()> {
+    let desk = Desk::open().await?;
+    let task = desk.ready("Old").await?;
+    let file = &desk.file;
+    let new = whole(file).await?;
+    let (made, index) = (&new.2["beforehand"], &new.2["beforehand_by_task"]);
+    with_older_starts(file, made, index, new.0 - 1).await?;
+    Store::open(file).await?.close().await;
+    let first = done(desk.by_itself(&task, &[0]).await?);
+    assert_eq!(first, LAST_START + 1);
     Ok(())
 }

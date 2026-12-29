@@ -234,6 +234,8 @@ pub(crate) struct Phase {
     /// A worker was here. Of a phase that is the task's step now, this is what
     /// [`orchard_core::phase::went_ahead`] asks.
     begun: bool,
+    /// An agent designs in it. It is over once a design is approved, also without a result of its own.
+    designs: bool,
 }
 
 /// What was said about a task, see the table `plans`.
@@ -304,7 +306,8 @@ pub(crate) struct Known {
 
 impl Known {
     pub fn result(&self) -> Option<&str> {
-        let done = self.phases.iter().take_while(|phase| !phase.left_out);
+        let builds = self.phases.iter().filter(|phase| !phase.designs);
+        let done = builds.take_while(|phase| !phase.left_out);
         let results: Option<Vec<_>> = done.map(|phase| phase.accepted.as_deref()).collect();
         results?.pop()
     }
@@ -320,6 +323,10 @@ impl Known {
             only_reads: self.only_reads,
             words,
         }
+    }
+
+    fn is_over(&self, phase: &Phase) -> bool {
+        phase.accepted.is_some() || phase.designs && self.approved()
     }
 
     pub fn approved(&self) -> bool {
@@ -488,18 +495,27 @@ impl Board {
                 accepted,
                 left_out,
                 begun,
+                designs: false,
             });
         }
 
-        let designing: Vec<(String, u32)> = sqlx::query_as(
-            "SELECT p.task, p.position FROM phases p WHERE p.space=? AND p.designs=1
-            AND EXISTS (SELECT 1 FROM brief_yes y WHERE y.space=p.space AND y.task=p.task)",
+        let designing: Vec<(String, u32, bool)> = sqlx::query_as(
+            "SELECT p.task, p.position,
+            EXISTS (SELECT 1 FROM brief_yes y WHERE y.space=p.space AND y.task=p.task)
+            FROM phases p WHERE p.space=? AND p.designs=1",
         )
         .bind(space)
         .fetch_all(&mut *tx)
         .await?;
-        for (task, number) in designing {
-            tasks[place(&task)?].designing.insert(number);
+        for (task, number, may_begin) in designing {
+            let known = &mut tasks[place(&task)?];
+            let mut phases = known.phases.iter_mut();
+            if let Some(phase) = phases.find(|phase| phase.number == number) {
+                phase.designs = true;
+            }
+            if may_begin {
+                known.designing.insert(number);
+            }
         }
 
         let waits: Vec<(String, String, String, String, String, bool)> = sqlx::query_as(
@@ -655,7 +671,7 @@ impl<'a> Look<'a> {
     }
 
     pub fn step(&self, known: &Known) -> Option<Step> {
-        let next = known.phases.iter().find(|phase| phase.accepted.is_none());
+        let next = known.phases.iter().find(|phase| !known.is_over(phase));
         let next = next.map_or(1, |phase| phase.number);
         match Step::of(&self.find(&known.id)?, next)? {
             // Its agent works before there is a design to approve. Once that is done, the approval is next.
@@ -782,7 +798,7 @@ impl<'a> Look<'a> {
                 let holding = holding(&list, Step::Phase(position), reads);
                 let mut before = known.phases.iter().rev();
                 let before = before.find(|phase| phase.number < position);
-                let before = before.filter(|phase| phase.accepted.is_none());
+                let before = before.filter(|phase| !known.is_over(phase));
                 let before = before.map(|phase| &*phase.name);
                 let phases = one.phases.iter();
                 let mut steps = phases.map(|at| known.name_of(Step::Phase(at.position)));

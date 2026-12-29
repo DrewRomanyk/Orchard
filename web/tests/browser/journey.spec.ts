@@ -189,7 +189,7 @@ test("take a question from the Lead, or hand one to a Lead that waits", async ({
 
 test("approve exactly the revision on screen after a protected edit", async ({ page, orchard }) => {
   await orchard.open();
-  await page.getByRole("link", { name: "Brief: Replay an approval after a restart" }).click();
+  await page.getByRole("link", { name: "Approval: Replay an approval after a restart" }).click();
   const design = page.getByRole("region", { name: "Brief", exact: true });
   await expect(design).toContainText("A protected section changed: Acceptance.");
   await expect(design).toContainText("Also changed: Details.");

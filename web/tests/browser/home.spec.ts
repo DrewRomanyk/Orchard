@@ -651,7 +651,7 @@ test("the ticket that a task follows stands before its title, once the owner kno
   ticket(orchard.mock, "t-late", "WEB-142");
   await orchard.open();
   await expect(row(page, "Refuse late saves").getByRole("link")).toHaveText("Result: WEB-142 Refuse late saves from a stopped worker");
-  await expect(row(page, "Write the first-run guide").getByRole("link")).toHaveText("Brief: Write the first-run guide");
+  await expect(row(page, "Write the first-run guide").getByRole("link")).toHaveText("Approval: Write the first-run guide");
   ticket(orchard.mock, "t-pays", "WEB-7");
   await page.reload();
   const work = page.getByRole("table", { name: "Working" });

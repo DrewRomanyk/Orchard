@@ -102,7 +102,8 @@ impl GoesOn<'_> {
         )))
     }
 
-    /// `generation` is the run that asked or made the result, for this approval.
+    /// `generation` is the run that asked or made the result, for the yes with this
+    /// number.
     pub(crate) async fn is_as_shown(
         &self,
         tx: &mut SqliteConnection,
@@ -111,8 +112,14 @@ impl GoesOn<'_> {
         publication: i64,
         generation: i64,
     ) -> Result<bool> {
+        let designs: bool = sqlx::query_scalar("SELECT designs FROM phases WHERE space=? AND id=?")
+            .bind(space)
+            .bind(phase)
+            .fetch_one(&mut *tx)
+            .await?;
         let seen = Seen {
-            publication,
+            // Nobody goes on designing once a design is approved.
+            publication: if designs { 0 } else { publication },
             newest: self.newest,
             plan: self.plan,
             phases: &[(phase.into(), generation)],

@@ -83,6 +83,7 @@ async fn anew(tx: &mut SqliteConnection, name: &str, old: &[&str]) -> Result<()>
     let all: String = had.iter().map(|one| format!(", \"{one}\"")).collect();
     let copy = format!("INSERT INTO {name}(rowid{all}) SELECT rowid{all} FROM {name}_before");
     tx.execute(&*copy).await?;
+    keep_numbers(tx, name).await?;
     step(&format!("{name} copied"));
     // It takes its indexes and triggers along, and `schema.sql` makes them again.
     let drop = format!("DROP TABLE {name}_before");
@@ -94,6 +95,27 @@ async fn anew(tx: &mut SqliteConnection, name: &str, old: &[&str]) -> Result<()>
         )));
     }
     step(&format!("{name} checked"));
+    Ok(())
+}
+
+/// A number that was given once is never given again, also if its row is gone. SQLite remembers the last
+/// one of a table with `AUTOINCREMENT`, but the new table only knows of the rows that were copied.
+async fn keep_numbers(tx: &mut SqliteConnection, name: &str) -> Result<()> {
+    let counts = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name='sqlite_sequence')";
+    if !sqlx::query_scalar(counts).fetch_one(&mut *tx).await? {
+        return Ok(());
+    }
+    sqlx::query("DELETE FROM sqlite_sequence WHERE name=?")
+        .bind(name)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO sqlite_sequence(name,seq)
+        SELECT ?1, seq FROM sqlite_sequence WHERE name=?1||'_before'",
+    )
+    .bind(name)
+    .execute(tx)
+    .await?;
     Ok(())
 }
 

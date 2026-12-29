@@ -39,7 +39,7 @@ test("one agent asks, designs and is read, and only the yes to its design lets a
   await accept(page);
 
   await expect(page.getByRole("heading", { name: "The worker asks 2 questions" })).toBeVisible();
-  await expect(step(page, "Align")).toHaveText(/2 questions/);
+  await expect(step(page, "Align")).toHaveText(/needs you$/);
   await page.getByRole("article", { name: "Which clock counts?" }).getByRole("radio", { name: /^The phone's/ }).check();
   await page.getByRole("article", { name: "When does the night begin?" }).getByRole("textbox").fill("At ten.");
   await button(page, "Send 2 answers").click();
@@ -48,6 +48,7 @@ test("one agent asks, designs and is read, and only the yes to its design lets a
   const approve = page.getByRole("region", { name: "Approve v1" });
   await expect(approve).toBeVisible();
   expect(taps(orchard, "/continue")).toEqual([]);
+  await expect(step(page, "Align")).toHaveText(/2 questions.*done$/);
   await expect(part(page, "Design")).toContainText("At ten it is quiet");
   await expect(part(page, "Design")).toContainText("Nobody said what a holiday is.");
   await expect(part(page, "Design")).toContainText("The review of v1: it found nothing to repair.");
@@ -130,9 +131,9 @@ test("without an agent that finishes, the owner writes the design and it is buil
   await expect(page.getByRole("heading", { name: /^The last worker/ })).toBeVisible({ timeout: 20_000 });
   await expect(button(page, "Continue with Stand-in")).toBeVisible();
   await page.getByRole("button", { name: "write the design yourself" }).click();
-  await page.getByLabel("Design", { exact: true }).fill(design("Mine"));
+  await page.getByRole("textbox", { name: "Design" }).fill(design("Mine"));
   await page.reload();
-  await expect(page.getByLabel("Design", { exact: true }), "nothing of it is lost with the page").toHaveValue(design("Mine"));
+  await expect(page.getByRole("textbox", { name: "Design" }), "nothing of it is lost with the page").toHaveValue(design("Mine"));
   await button(page, "Save as a new version").click();
   await expect(page.getByRole("region", { name: "Approve v1" })).toBeVisible();
   await expect(step(page, "Align")).toHaveText(/Left out|left out|done/);
@@ -161,7 +162,7 @@ test("another brief stops the agent and takes the first one's place, and saving 
   await expect(step(page, "Align")).toHaveText(/, now$/);
   await part(page, "Brief").locator("summary").first().click();
   await part(page, "Brief").getByRole("button", { name: "Edit the brief" }).click();
-  await page.getByLabel("Brief", { exact: true }).fill("## Outcome\n\nFrom nine on nothing rings.\n");
+  await page.getByRole("textbox", { name: "Brief" }).fill("## Outcome\n\nFrom nine on nothing rings.\n");
   await button(page, "Save as a new revision").click();
   await expect(part(page, "Brief")).toContainText("r2 waits for your yes, r1 counts");
   await expect(page.getByRole("region", { name: "Accept brief r2" })).toContainText("Accepting stops work that is running now");
