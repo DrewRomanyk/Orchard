@@ -48,6 +48,7 @@ function AllowIt({ account }: { account: Account }) {
       {(allowing) => (
         <div className="grid gap-2">
           <ThatStarts {...allowing} />
+          {account.starts === "balanced" && <p>From then on, agents on this account that wait for something go on by themselves when it comes.</p>}
           <Budget account={account} budget="no_limit" allowing={allowing}>Allow without a limit{atOnce(allowing) > 0 && ` and start ${count(atOnce(allowing), "agent")}`}</Budget>
         </div>
       )}
@@ -65,8 +66,10 @@ function Budget({ account, budget, allowing = NOTHING, children }: { account: Ac
     now: newStarts.starts, goesOn: newStarts.goesOn,
     id: "the account", name: "the name", pays: "who pays",
     reach: "what it can reach", budget: "the budget",
-    // None of these says anything about what it may spend. Only the owner changes how it starts.
-    starts: () => undefined, risk: () => undefined, signedIn: () => undefined, runsAs: () => undefined, plugin: () => undefined,
+    // Agents that wait go on by themselves only on such an account, and the page says that above the tap.
+    starts: (_, now) => (budget === "no_limit" && now === "balanced" ? "how it starts" : undefined),
+    // None of these says anything about what it may spend.
+    risk: () => undefined, signedIn: () => undefined, runsAs: () => undefined, plugin: () => undefined,
   });
   return (
     <Act change={change} shown={shown} onAct={(was) => void change.send<Account, SetBudget>(paths.account(was.id) + "/budget", {
