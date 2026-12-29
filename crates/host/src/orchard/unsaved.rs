@@ -315,8 +315,11 @@ fn is_kind(name: &str, place: &str) -> bool {
 /// Of two ways back in one second, the later one leaves its Git copies in `projects-2`. Something like
 /// `projects-old` is not from Orchard, and must not stand in for a copy that is.
 fn is_moved(name: &str, kind: &str) -> bool {
-    let number = name.strip_prefix(kind).map(|rest| rest.strip_prefix('-'));
-    name == kind || number.flatten().is_some_and(|n| n.parse::<u32>().is_ok())
+    let number = name
+        .strip_prefix(kind)
+        .and_then(|rest| rest.strip_prefix('-'));
+    let number = number.and_then(|number| number.parse::<u32>().ok());
+    name == kind || number.is_some_and(|n| n > 1 && name == format!("{kind}-{n}"))
 }
 
 fn entries(folder: &Path, is_one: impl Fn(&str) -> bool) -> Vec<PathBuf> {

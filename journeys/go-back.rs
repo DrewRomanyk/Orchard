@@ -600,8 +600,12 @@ fn work_that_one_copy_kept_and_another_one_saved_is_named() {
             let commit = fs::read_to_string(place.data().join(&saved)).unwrap();
             let saved = saved.strip_prefix("private/projects").unwrap();
             let earlier = newer(&place).pop_first().unwrap().join("private");
-            for private in [place.data().join("private"), earlier] {
-                let backup = private.join("projects-old").join(saved);
+            let own = ["projects-old", "projects-1", "projects-02"].map(|name| earlier.join(name));
+            for own in own
+                .iter()
+                .chain([&place.data().join("private/projects-old")])
+            {
+                let backup = own.join(saved);
                 fs::create_dir_all(backup.parent().unwrap()).unwrap();
                 fs::write(backup, &commit).unwrap();
             }
