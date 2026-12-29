@@ -274,7 +274,8 @@ function Editor({ task, at, draft, setDraft, saved, view }: {
   // The Host counts both texts together, so what goes out names the newest of both, and this is the one that the owner wrote it from.
   const startOf = ({ after }: Saving) => (designing ? revisions.findLast(({ number }) => number <= after)?.number ?? 0 : after);
   const fromHere = sent && Boolean(sent.isDesign) === isDesign && startOf(sent) === draft.after ? sent : undefined;
-  const again = fromHere?.text === draft.text ? fromHere : undefined;
+  // The same words for another brief are another design.
+  const again = fromHere?.text === draft.text && fromHere.accepted === draft.accepted ? fromHere : undefined;
   const { troubles } = useContext(VoiceContext);
   const isNow = (one: Saving | undefined) => one !== undefined && latest.number === one.after + 1 && latest.text === one.text;
   const arrived = isNow(fromHere) && !again;
@@ -302,7 +303,10 @@ function Editor({ task, at, draft, setDraft, saved, view }: {
   // It stays the owner's text, but Orchard would keep it as a design for the other brief.
   const accepted = at === "design" ? designing?.accepted : undefined;
   const another = accepted !== undefined && accepted.number !== draft.accepted;
-  const same = draft.text === start;
+  const untouched = draft.text === start;
+  // The owner says that the words of the newest one fit the brief that they accepted since.
+  const fitsAnew = isDesign && !another && designing?.versions.at(-1)?.forBrief === false;
+  const same = untouched && !fitsAnew;
   // One from before there was an end can still be corrected, but not grow.
   const long = tooLong(`The ${word}`, draft.text, Math.max(LONGEST_DESIGN, latest.text.length));
   const save = (body: Saving) => {
@@ -343,8 +347,8 @@ function Editor({ task, at, draft, setDraft, saved, view }: {
         {(ids) => <textarea {...ids} className="design-text" rows={26} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />}
       </Field>
       <Decide next={<Follows view={view} brief={at === "brief" && designing !== undefined} />}>
-        <Button variant="outline" onClick={() => (same || leaving ? setDraft(undefined) : setLeaving(true))}>
-          {leaving && !same ? "Yes, throw my edit away" : same ? "Stop editing" : "Discard my edit"}
+        <Button variant="outline" onClick={() => (untouched || leaving ? setDraft(undefined) : setLeaving(true))}>
+          {leaving && !untouched ? "Yes, throw my edit away" : untouched ? "Stop editing" : "Discard my edit"}
         </Button>
         {again ? <Act key="save" look="go" change={change} shown={nothing} onAct={() => save(again)}>{words}</Act>
           : <Act key="save" look="go" change={change} shown={shown} off={same ? draft.after === 0 ? "Nothing is written yet." : "Nothing changed yet." : behind ? "First look at the newer revision above." : another ? "First look at the brief that you accepted since." : long}
