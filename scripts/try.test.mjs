@@ -127,8 +127,8 @@ test("with few places a try begins only where no check wants them, and goes as s
   assert.equal(room([tried(5, 1), tried(6, 2)], [[...ends(11), job("rust:5/5", "queued")]], 0, 13), 6);
   // With 60 there are fifteen, one with two digits, and none goes beside a few checks.
   const all = Array.from({ length: 15 }, (_, at) => tried(at + 1, at + 1));
-  assert.deepEqual([free(all.slice(0, -1), [begins, begins], 0, 60), free(all, [], 0, 60).why, free(all.slice(0, 5), Array(5).fill(begins), 0, 60).by], [{ place: "15" }, "all 15 places for tries are taken", "checks"]);
-  assert.deepEqual([2, 3].map(many => room(all, Array(many).fill(waits), 0, 60)), [undefined, 15]);
+  assert.deepEqual([free(all.slice(0, 13), [begins, begins], 0, 60), free(all, [], 0, 60).why, free(all.slice(0, 5), Array(5).fill(begins), 0, 60).by], [{ place: "14" }, "all 15 places for tries are taken", "checks"]);
+  assert.deepEqual([1, 2].map(many => room(all, Array(many).fill(waits), 0, 60)), [undefined, 15]);
   // All four go for a single check, one after the other.
   assert.deepEqual([4, 3, 2, 1].map(many => room([5, 6, 7, 8].slice(0, many).map(at => tried(at, at - 4)), [waits])), [8, 7, 6, 5]);
 });
