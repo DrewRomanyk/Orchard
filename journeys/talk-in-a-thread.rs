@@ -446,10 +446,10 @@ async fn an_answer_is_unread_until_the_owner_had_it_on_screen() -> Result<()> {
     desk.answers(&first, "Second").await?;
     let newest = desk.thread(&id).await?.newest;
     // What came meanwhile was not on that screen.
-    assert!(store.see_thread("home", &id, on_screen).await?);
+    assert!(store.see_thread("home", &id, on_screen, None).await?);
     assert!(unread(&id).await?);
     let cursor = store.changes("home", None).await?.cursor;
-    assert!(store.see_thread("home", &id, newest).await?);
+    assert!(store.see_thread("home", &id, newest, None).await?);
     assert!(!unread(&id).await?);
     assert!(unread(&other).await?, "the other one was not looked at");
     let changes = store.changes("home", Some(cursor)).await?;
@@ -458,17 +458,17 @@ async fn an_answer_is_unread_until_the_owner_had_it_on_screen() -> Result<()> {
         (&vec![id.clone()], false)
     );
     // A page that is behind takes nothing back, and tells nobody anything.
-    assert!(store.see_thread("home", &id, on_screen).await?);
+    assert!(store.see_thread("home", &id, on_screen, None).await?);
     assert!(!unread(&id).await?);
     let changes = store.changes("home", Some(changes.cursor)).await?;
     assert_eq!(changes.threads, Vec::<String>::new());
     // One that comes later is new, whatever a page said before.
-    assert!(store.see_thread("home", &id, i64::MAX).await?);
+    assert!(store.see_thread("home", &id, i64::MAX, None).await?);
     done(desk.write(&id, Some("And?")).await?);
     desk.answers(&first, "Third").await?;
     assert!(unread(&id).await?);
-    assert!(!store.see_thread("home", "h9", 1).await?);
-    assert!(!store.see_thread("away", &id, newest).await?);
+    assert!(!store.see_thread("home", "h9", 1, None).await?);
+    assert!(!store.see_thread("away", &id, newest, None).await?);
     Ok(())
 }
 
@@ -930,9 +930,13 @@ async fn a_snoozed_thread_comes_back_in_time_or_with_the_next_word() -> Result<(
     assert_eq!(view.run.generation, running, "nothing starts");
     // Newer ones can stand above it, so it says that it is back until a page showed it.
     assert_eq!((view.back, view.unread), (Some(100), true));
-    assert!(store.see_thread("home", &id, on_page.newest - 1).await?);
-    assert_eq!(desk.thread(&id).await?.back, Some(100));
-    assert!(store.see_thread("home", &id, on_page.newest).await?);
+    // Neither does a page count that is behind, or one that showed another snooze or none.
+    let last = on_page.newest;
+    for (newest, back) in [(last - 1, Some(100)), (last, Some(99)), (last, None)] {
+        assert!(store.see_thread("home", &id, newest, back).await?);
+        assert_eq!(desk.thread(&id).await?.back, Some(100), "{newest} {back:?}");
+    }
+    assert!(store.see_thread("home", &id, last, Some(100)).await?);
     assert_eq!(desk.thread(&id).await?.back, None);
     assert_eq!(place(5).await?, ThreadPlace::Yours);
     // The tap arrives once more, and it is an old one.
