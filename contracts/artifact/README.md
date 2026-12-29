@@ -116,7 +116,7 @@ A source with several copies of its data can answer with an older state after a 
 |---|---|
 | **Earlier than before** | It refuses the whole answer. The last reading stays, nothing is news, no wait ends and nothing is done by itself until the next right answer. The page says why. If nothing newer comes for an hour, the clock of the source went back. Then Orchard takes the state as a first reading, which wakes nobody. |
 | Later than before | It is a new state, also if somebody pushed an earlier commit again. |
-| **Missing, or the same time with another version** | Nobody can say which one is newer. It becomes the reading all the same. News about a `perVersion` field of that version ends no wait, and comes once for each version and value. So "the checks passed" never lets an agent go on for the wrong version. What changes later at the same version is news as always. |
+| **Missing, or the same time with another version** | Nobody can say which one is newer. It becomes the reading all the same. News about a `perVersion` field of that version ends no wait, and comes once for each version and value. So "the checks passed" never lets an agent go on for the wrong version. What changes later at the same version is news as always, and so is each new `version` itself, because a text or a switch can really go back and forth. |
 
 **So give `changedAt` if a field is `perVersion` and the source has it.** Otherwise a wait goes on if the checks of a new version had ended before the first look at it.
 

@@ -85,6 +85,18 @@ impl Desk {
         see(&self.host, "home", &ids.artifact, now, letter).await
     }
 
+    /// The same, and which events it told.
+    async fn tells(&self, ids: &LinkIds, now: i64, letter: &Letter) -> Result<Vec<String>> {
+        let count = self.see(ids, now, letter).await?;
+        let there = self.artifact("home", &ids.artifact).await?.unwrap();
+        let mut news = there.news;
+        news.retain(|one| one.reading == there.artifact.reading);
+        assert_eq!(news.len(), count);
+        let mut events: Vec<_> = news.into_iter().map(|one| one.event).collect();
+        events.sort();
+        Ok(events)
+    }
+
     /// What waits for the next agent, and what for the owner.
     async fn queues(&self, phase: &str) -> Result<(usize, usize)> {
         let task = task_of(&self.host, "home", phase).await?;
@@ -384,7 +396,8 @@ async fn a_push_back_to_an_earlier_version_is_news_and_ends_a_wait() -> Result<(
     desk.see(&ids, 2, &wrong(1, Some(10), 5)).await?;
     desk.see(&ids, 3, &wrong(2, Some(20), 0)).await?;
     desk.wait(&worker, (&ids, 3), &["wrong"], 4).await?;
-    assert_eq!(desk.see(&ids, SECOND, &wrong(1, Some(21), 5)).await?, 1);
+    let back = desk.tells(&ids, SECOND, &wrong(1, Some(21), 5)).await?;
+    assert_eq!(back, ["drafted", "wrong"]);
     assert_eq!(desk.end(31 * SECOND).await?, ["write"]);
     assert_eq!(desk.why("write").await?, None);
     Ok(())
@@ -397,21 +410,26 @@ async fn what_nobody_can_put_in_order_ends_no_wait_and_is_told_once() -> Result<
         let desk = Desk::open().await?;
         let (worker, ids) = desk.working(phase).await?;
         desk.see(&ids, 2, &wrong(2, at, 0)).await?;
-        desk.wait(&worker, (&ids, 2), &["wrong"], 3).await?;
-        for (now, news) in [(10, 1), (30, 0)] {
-            assert_eq!(
-                desk.see(&ids, now, &wrong(1, at, 5)).await?,
-                news,
-                "{phase}"
-            );
-            assert_eq!(desk.ends_at(phase).await?, None, "{phase}");
-            assert_eq!(desk.see(&ids, now + 10, &wrong(2, at, 0)).await?, 0);
+        // The news can also come while the agent still works.
+        let waits = || desk.wait(&worker, (&ids, 2), &["wrong"], 3);
+        if at.is_none() {
+            assert_eq!(waits().await?, Waiting::Began);
         }
-        // The agent that looks at the other one and waits again finds the same.
-        assert_eq!(desk.queues(phase).await?, (1, 0));
+        let told: [(_, &[&str]); 2] = [(10, &["drafted", "wrong"]), (30, &["drafted"])];
+        for (now, told) in told {
+            let old = desk.tells(&ids, now, &wrong(1, at, 5)).await?;
+            assert_eq!(old, told, "{phase}");
+            let there = desk.tells(&ids, now + 10, &wrong(2, at, 0)).await?;
+            assert_eq!(there, ["drafted"], "{phase}");
+        }
+        if at.is_some() {
+            assert_eq!(waits().await?, Waiting::Began);
+        }
+        assert_eq!(desk.ends_at(phase).await?, None, "{phase}");
         assert!(desk.end(HOUR).await?.is_empty(), "{phase}");
         // What changes at the version that is there is as always.
-        assert_eq!(desk.see(&ids, HOUR, &wrong(2, at, 1)).await?, 1);
+        let its = desk.tells(&ids, HOUR, &wrong(2, at, 1)).await?;
+        assert_eq!(its, ["wrong"]);
         assert_eq!(desk.end(HOUR + 30 * SECOND).await?, [phase]);
     }
     Ok(())
@@ -445,7 +463,8 @@ async fn a_source_that_only_answers_older_for_an_hour_begins_anew_without_news()
     assert_eq!((now.why, now.began_again), (None, None));
     assert_eq!(now.version, "draft-1");
     // From here on its new clock counts.
-    assert_eq!(desk.see(&ids, 11 + HOUR, &wrong(3, Some(6), 5)).await?, 1);
+    let new = desk.tells(&ids, 11 + HOUR, &wrong(3, Some(6), 5)).await?;
+    assert_eq!(new, ["drafted", "wrong"]);
     assert_eq!(desk.see(&ids, 12 + HOUR, &wrong(1, Some(5), 5)).await?, 0);
     assert_eq!(there().await?.version, "draft-3");
     Ok(())
