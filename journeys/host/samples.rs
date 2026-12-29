@@ -27,6 +27,7 @@ pub fn run() -> Run {
         last_sign: Some(s(AT)),
         ended_at: None,
         ending: None,
+        at_limit: None,
         detail: None,
         set_aside: None,
         kept: None,
@@ -57,6 +58,7 @@ pub fn ended(ending: Ending) -> Run {
         last_sign: None,
         ended_at: Some(s(AT)),
         ending: Some(ending),
+        at_limit: Some(true),
         detail: Some(s("Usage limit reached until 23:08")),
         kept: Some(s("/Users/drew/Orchard/kept/p-1")),
         closing: Some(true),
@@ -173,6 +175,9 @@ pub fn phase() -> Phase {
         base_problem: None,
         newer_base: None,
         goes_on: None,
+        after_limit: None,
+        asks_at: None,
+        limit_is_over: None,
         tries: None,
         run: None,
         review: None,
@@ -338,6 +343,9 @@ pub fn full_phase() -> Phase {
             says: s("Build goes on with your answer on Codex."),
             stuck: Some(s("This account’s budget is used up.")),
         }),
+        after_limit: Some(after_limit(NextAtLimit::GoesOn)),
+        asks_at: Some(s(AT)),
+        limit_is_over: Some(true),
         tries: Some(Tries {
             all: vec![Try {
                 n: 1,
@@ -742,8 +750,40 @@ pub fn task(design: Design, phase_details: Vec<Phase>, requests: Vec<HelpRequest
         drafted_by: None,
         came_from: None,
         review: None,
+        optional: None,
+        off_steps: None,
         rollouts: vec![],
         rollout_plans: None,
+    }
+}
+
+pub fn optional() -> Optional {
+    Optional {
+        part: OptionalPart::Phase,
+        name: s("Rollout"),
+        worth: s("When members get the change behind a feature flag."),
+        may: s("An agent only reads here and changes no files."),
+        on: false,
+        advice: Some(optional_advice()),
+        fixed: Some(s("The task was sent without it. Make a new task for it.")),
+    }
+}
+
+pub fn optional_advice() -> OptionalAdvice {
+    OptionalAdvice {
+        on: true,
+        why: s("Members see it at once."),
+    }
+}
+
+pub fn off_step() -> OffStep {
+    OffStep {
+        id: s("p-3"),
+        name: s("Watch"),
+        after: 2,
+        generation: 0,
+        read_only: true,
+        part_of: Some(s("Rollout")),
     }
 }
 
@@ -843,6 +883,7 @@ pub fn pausing() -> Pausing {
         phase_id: s("p-2"),
         name: s("Build"),
         account_id: s("codex"),
+        after_limit: detail.map(|_| true),
         detail: detail.map(s),
     };
     Pausing {
@@ -1257,6 +1298,56 @@ pub fn kept_answer() -> KeptAnswer {
     }
 }
 
+/// At a limit, with everything that the page can hear of it.
+pub fn after_limit(next: NextAtLimit) -> AfterLimit {
+    let goes_on = next == NextAtLimit::GoesOn;
+    AfterLimit {
+        generation: 2,
+        next,
+        step: LimitStep::Reset,
+        account_id: s("codex"),
+        guessed: goes_on,
+        asks: Some(asks()),
+        at: goes_on.then(|| s("2026-12-27T14:00:00Z")),
+        says: (next == NextAtLimit::Asks).then(|| {
+            s("Orchard asks you, because the agent went on after two resets and saved nothing.")
+        }),
+        stuck: goes_on.then(|| s("Codex did not answer.")),
+    }
+}
+
+/// None that was ever made, one that holds, or one that ended.
+pub fn limit_choice(step: Option<LimitStep>, holds: bool) -> LimitChoice {
+    let made = step.is_some();
+    LimitChoice {
+        number: if made { 2 } else { 0 },
+        holds,
+        backups: match made {
+            true => vec![
+                LimitBackup {
+                    account_id: s("claude"),
+                    taps: true,
+                    why_not: None,
+                },
+                LimitBackup {
+                    account_id: s("second"),
+                    taps: false,
+                    why_not: Some(s("It is a plan of the same company.")),
+                },
+            ],
+            false => vec![],
+        },
+        locked: (!made).then(|| s("That is fixed for a Claude plan.")),
+        step,
+        account_id: made.then(|| s("claude")),
+        asks: made.then(asks),
+        at: made.then(|| s(AT)),
+        ended: (made && !holds).then(|| {
+            s("What you chose for this limit ended, because another person is signed in.")
+        }),
+    }
+}
+
 pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: bool) -> Account {
     Account {
         id: s("codex"),
@@ -1268,6 +1359,8 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         pays: s("Your plan"),
         budget,
         starts,
+        at_limit: (available || starts == Starts::Balanced)
+            .then(|| limit_choice(available.then_some(LimitStep::Backup), available)),
         cannot: Cannot {
             steer: s("It takes no words while it works."),
             interrupt: s("Orchard cannot do this yet."),
@@ -1606,11 +1699,13 @@ pub fn pack() -> Pack {
                 part_of: Some(s("Check")),
                 shares_agent: None,
                 review: Some(true),
+                optional: Some(true),
                 accept: Some(SuggestedAccept {
                     by: SuggestedWho::LeadWhenSure,
                     needs: vec![AcceptNeed::ChecksPassed, AcceptNeed::IndependentReview],
                 }),
             }],
+            optional: Some(vec![optional()]),
         }],
     }
 }
@@ -1772,6 +1867,12 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             json!({"requestId": "1", "budget": "no_limit", "was": "left"}),
         ),
         (
+            "SetAtLimit",
+            json!({"requestId": "1", "number": 2, "holds": true,
+            "then": {"step": "backup", "accountId": "acc-2", "asks": {"model": "big"},
+                "signedIn": "somebody-1", "theirs": "somebody-2"}}),
+        ),
+        (
             "NewProject",
             json!({"requestId": "1", "name": "n", "repo": "/r", "git": "/r/.git", "base": "main",
             "checks": [{"name": "test", "command": ["true"]}],
@@ -1855,7 +1956,16 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "stops": [{"phaseId": "p", "generation": 3}], "outdates": ["r"], "leftOut": "l",
             "startsItself": {"accountId": "a", "phases": [{"phaseId": "p", "generation": 3}], "pause": 2, "pace": 1, "signedIn": "m1", "before": {"number": 1, "holds": false},
             "asks": asks(), "startsFrom": "main", "tries": 3},
+            "optional": [{"part": "phase", "name": "Rollout", "on": true}],
             "rollouts": [{"says": "Orchard moves “menu” by itself.", "shown": "k1 k2"}]}),
+        ),
+        (
+            "ChosenOptional",
+            json!({"part": "step", "name": "Log check", "on": false}),
+        ),
+        (
+            "LineOptional",
+            json!({"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}),
         ),
         (
             "ReadPlan",
@@ -2083,6 +2193,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "WriteToLead",
             json!({"requestId": "1", "text": "What is left?", "accountId": "codex", "signedIn": "m1",
             "thread": {"threadId": "h1", "newest": 2}, "initiative": "i-1", "draft": 7,
+            "newInitiative": {"name": "n", "goal": "g", "reachedWhen": "r", "wantedBy": "2027-01-30"},
             "about": {"kind": "result", "taskId": "t-1", "id": "r-1", "says": "Result of Build: Alarms"},
             "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1}),
         ),
@@ -2094,7 +2205,8 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "AcceptProposal",
             json!({"requestId": "1", "proposal": 4, "leaves": ["button"], "base": "main", "flags": [{"taskId": "t-1", "flag": "new-export"}],
             "startsFrom": "main", "starts": [{"key": "format", "accountId": "a", "kind": "codex", "signedIn": "m1", "asks": asks()}],
-            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3}),
+            "usual": {"agent": {"accountId": "a", "asks": asks()}}, "pause": 1, "tries": 3,
+            "optional": [{"key": "format", "chosen": [{"part": "phase", "name": "Rollout", "on": true}]}]}),
         ),
         (
             "UsualAgent",
@@ -2153,6 +2265,7 @@ pub fn proposal_line(full: bool) -> ProposalLine {
         }),
         untouched: full.then(untouched),
         draft: full.then_some(7),
+        optional: full.then(|| vec![optional()]),
     }
 }
 
@@ -2512,6 +2625,8 @@ pub fn full_task() -> Task {
             last: Some(s("l-1")),
         }),
         drafted_by: Some(s("Claude Code")),
+        optional: Some(vec![optional()]),
+        off_steps: Some(vec![off_step()]),
         came_from: Some(CameFrom {
             thread_id: s("h-1"),
             begins: s("Why is the export slow?"),

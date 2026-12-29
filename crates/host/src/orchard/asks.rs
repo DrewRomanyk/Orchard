@@ -239,6 +239,7 @@ mod tests {
             by_use: None,
             plugin: None,
             limit: None,
+            at_limit: None,
         };
         let offers = |full: &str| {
             [OfferedModel {

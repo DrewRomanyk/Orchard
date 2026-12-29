@@ -1,3 +1,4 @@
+// Guards rights: what the owner allows differently, and takes back
 import { expect, test } from "./orchard.ts";
 
 test("the owner says what is different for them, and takes all of it away", async ({ page, orchard }) => {
