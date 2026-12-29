@@ -163,7 +163,7 @@ pub(super) fn changed_since(
     if !notes.is_dir() {
         return Ok(None);
     }
-    if notes.join(CLEARED).is_file() && !has_notes(prepared) {
+    if is_cleared(prepared) {
         return Ok(Some(
             "Orchard cleared the downloads of this project, because you asked for it in Storage or no \
              check had used them for long. That can be why. The command is in the project's settings."
@@ -183,6 +183,10 @@ pub(super) fn changed_since(
 
 /// Whether the owner prepared these with a command of Orchard's, so that the settings say how to do
 /// it again. How anything else came here nobody knows.
+fn is_cleared(prepared: &Path) -> bool {
+    prepared.join(NOTES).join(CLEARED).is_file() && !has_notes(prepared)
+}
+
 fn has_notes(prepared: &Path) -> bool {
     let notes = prepared.join(NOTES);
     let entries = fs::read_dir(notes).into_iter().flatten().flatten();
@@ -288,6 +292,13 @@ pub(super) fn clearable(places: &Places, goes_on: impl Fn() -> bool) -> Vec<(Str
         (!id.starts_with('.')).then_some((id, size))
     });
     found.collect()
+}
+
+/// Whether somebody cleared them already. `held` as for [`clear`], because for a moment they can be set
+/// aside and come back. Blocks.
+pub(super) fn are_gone(folder: &Path, held: &RwLock<()>) -> bool {
+    let _alone = held.write().unwrap_or_else(PoisonError::into_inner);
+    !is_folder(folder) || is_cleared(folder)
 }
 
 /// They stay if anybody used them since `size` was looked up. Blocks.

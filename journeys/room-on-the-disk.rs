@@ -1716,6 +1716,91 @@ fn what_the_system_does_not_remove_at_once_goes_later_and_is_counted() {
     until("the rest is removed", || halves(&world) == 0);
 }
 
+/// The page does not go on saying that it takes room, and hears when it is gone.
+#[test]
+fn what_was_left_counts_as_cleared_once_a_clean_up_removed_it() {
+    let mut world = World::new(PLENTY);
+    let project = world.project();
+    prepare(&world, &project);
+    world.stop();
+    let fail = world.place.path("fail");
+    let fails = format!("old removed={}", fail.display());
+    let (at, hold) = Hold::at(&world.place, "clean-up begins");
+    hold.on();
+    world.start(&[("ORCHARD_HOLD_AT", &at), ("ORCHARD_FAIL_AT", &fails)]);
+    hold.until_there();
+    let shown = storage(&world);
+    let size = shown["measured"]["clearable"][0]["bytes"].as_i64().unwrap();
+    assert!(size > 0);
+    fs::write(&fail, "").unwrap();
+    world.host().tap(CLEAR, &all_of(&shown));
+    let counts = |of: &Value| ["bytes", "later", "stayed"].map(|name| of[name].as_i64().unwrap());
+    assert_eq!(counts(&storage(&world)["cleared"]), [0, 1, 0]);
+
+    let told = world.host().events();
+    cleaned();
+    told.try_iter().for_each(drop);
+    hold.go_on();
+    let now = || counts(&world.host().get("/api/storage")["cleared"]);
+    until("it is gone", || now() == [size, 0, 0]);
+    let hears = Duration::from_secs(5);
+    let news = std::iter::from_fn(|| told.recv_timeout(hears).ok());
+    assert!(news.take(20).any(|line| line.starts_with("data: ")));
+}
+
+/// Both looked at the same copy, and one of them was first. The other neither makes it again nor says
+/// that it stayed.
+#[test]
+fn a_tap_and_a_clean_up_can_be_about_the_same_things() {
+    let mut world = World::new(PLENTY);
+    world.place.script("thread", ANSWERS);
+    let project = world.project();
+    read_a_folder(&world);
+    let copies = world.data("private/folders");
+    let limits = at_once();
+    let here = |world: &World| all(&world.place.path("hold.here"));
+
+    // The clean-up is about to compare the copy when the tap clears it.
+    world.stop();
+    let (at, hold) = Hold::at(&world.place, "read copy is to go");
+    hold.on();
+    world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_HOLD_AT", &at)]);
+    hold.until_there();
+    world.host().tap(CLEAR, &all_of(&storage(&world)));
+    assert_eq!(storage(&world)["cleared"]["stayed"], 0);
+    assert!(all(&copies).is_empty());
+    hold.go_on();
+    cleaned();
+    assert!(all(&copies).is_empty(), "it was made again");
+
+    // The clean-up clears everything between the tap and what it does.
+    world.stop();
+    world.start(&[]);
+    read_a_folder(&world);
+    world.stop();
+    let own = prepare(&world, &project);
+    let (at, hold) = Hold::at(&world.place, "clean-up begins|clearing began");
+    hold.on();
+    world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_HOLD_AT", &at)]);
+    hold.until_there();
+    let cleans = here(&world).remove(0);
+    let shown = storage(&world);
+    let of = shown["measured"]["clearable"].as_array().unwrap();
+    assert_eq!(of.len(), 2, "{shown}");
+    let bytes: i64 = of.iter().map(|one| one["bytes"].as_i64().unwrap()).sum();
+    hold.on();
+    world.host().tap(CLEAR, &all_of(&shown));
+    until("the tap waits", || here(&world).len() == 2);
+    fs::remove_file(&cleans).unwrap();
+    until("the clean-up was first", || {
+        all(&copies).is_empty() && !own.join("bun").exists()
+    });
+    hold.go_on();
+    let cleared = &storage(&world)["cleared"];
+    let counts = ["bytes", "later", "stayed"].map(|name| cleared[name].as_i64().unwrap());
+    assert_eq!(counts, [bytes, 0, 0]);
+}
+
 /// Somebody else has the copies just as one was compared. If Orchard waited for its turn, the owner could
 /// delete the branch meanwhile.
 #[test]

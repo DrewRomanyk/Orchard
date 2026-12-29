@@ -13,7 +13,10 @@ use orchard_runner::{Size, Tally};
 use tokio::time::Instant;
 
 use super::{
-    Orchard, Reply, SPACE, blocking, disk_room::Went, downloads, fault, lock, owner::outdated,
+    Orchard, Reply, SPACE, blocking,
+    disk_room::{Went, is_folder},
+    downloads, fault, lock,
+    owner::outdated,
     places::Places,
 };
 use crate::types::{
@@ -46,9 +49,38 @@ struct Now {
     clears: Option<String>,
     is_clearing: bool,
     cleared: Option<Cleared>,
+    /// What of it the system did not remove yet, and how much the disk has again once it is gone.
+    left: Vec<(PathBuf, i64)>,
+}
+
+impl Now {
+    /// True if some of what was left is gone now. Then it counts like the rest.
+    fn look_for_what_was_left(&mut self) -> bool {
+        let Some(cleared) = &mut self.cleared else {
+            return false;
+        };
+        let before = self.left.len();
+        self.left.retain(|(old, bytes)| {
+            let is_there = old.try_exists().unwrap_or(true);
+            if !is_there {
+                cleared.bytes += bytes;
+            }
+            is_there
+        });
+        cleared.later = self.left.len() as i64;
+        self.left.len() < before
+    }
 }
 
 impl Orchard {
+    /// Something that removes it was at work.
+    pub(super) fn look_for_what_was_left(&self) {
+        let went = lock(&self.storage.now).look_for_what_was_left();
+        if went {
+            self.everything_changed();
+        }
+    }
+
     /// Answers at once with what was measured last. The page hears when there is something newer.
     pub(super) fn storage_now(&self) -> Storage {
         let mut now = lock(&self.storage.now);
@@ -177,11 +209,11 @@ impl Orchard {
         let at = self.store.now().await?;
         let is_there = self.clearable().await?;
         fault::point("tap compared");
-        let same = |one: &ClearThis| {
-            let mut there = is_there.iter();
-            there.any(|it| (it.is, &it.id, it.version) == (one.is, &one.id, one.version))
+        let same = |it: &Clearable, one: &ClearThis| {
+            (it.is, &it.id, it.version) == (one.is, &one.id, one.version)
         };
-        if clear.of.is_empty() || !clear.of.iter().all(same) {
+        let is_as_it_was = |one: &ClearThis| is_there.iter().any(|it| same(it, one));
+        if clear.of.is_empty() || !clear.of.iter().all(is_as_it_was) {
             // The page needs the present list to decide again.
             {
                 let mut now = lock(&self.storage.now);
@@ -198,13 +230,15 @@ impl Orchard {
             now.clears = Some(tap);
             now.is_clearing = true;
         }
-        self.spawn(|orchard| async move { orchard.clear(clear.of, at).await });
+        let mut all = is_there;
+        all.retain(|it| clear.of.iter().any(|one| same(it, one)));
+        self.spawn(|orchard| async move { orchard.clear(all, at).await });
         Ok(())
     }
 
-    async fn clear(&self, all: Vec<ClearThis>, at: String) {
+    async fn clear(&self, all: Vec<Clearable>, at: String) {
         fault::point("clearing began");
-        let (mut bytes, mut later, mut stayed) = (0, 0, 0);
+        let (mut bytes, mut stayed, mut left) = (0, 0, vec![]);
         for one in all {
             let gone = match self.is_closing() {
                 true => return,
@@ -214,9 +248,9 @@ impl Orchard {
                 },
             };
             match gone {
-                Ok((Went::Yes, freed)) => bytes += number(freed),
-                Ok((Went::Later, _)) => later += 1,
-                Ok((Went::No, _)) => stayed += 1,
+                Ok(Went::Yes) => bytes += one.bytes,
+                Ok(Went::Later(old)) => left.push((old, one.bytes)),
+                Ok(Went::No) => stayed += 1,
                 Err(why) => {
                     eprintln!("Something could not be cleared: {}", why.message);
                     stayed += 1;
@@ -228,10 +262,13 @@ impl Orchard {
         let cleared = Cleared {
             at,
             bytes,
-            later,
+            later: 0,
             stayed,
         };
-        let done = |now: &mut Now| (now.is_clearing, now.cleared) = (false, Some(cleared));
+        let done = |now: &mut Now| {
+            (now.is_clearing, now.cleared, now.left) = (false, Some(cleared), left);
+            now.look_for_what_was_left();
+        };
         self.measure_storage(done).await;
     }
 
@@ -239,33 +276,36 @@ impl Orchard {
         downloads::clearable(&self.places, || !self.is_closing())
     }
 
-    /// Also how much the disk has again if they went.
-    async fn clear_downloads(&self, id: &str, was: i64) -> Reply<(Went, u64)> {
+    /// The clean-up can have cleared them since the tap.
+    async fn clear_downloads(&self, id: &str, was: i64) -> Reply<Went> {
         let (orchard, id) = (self.clone(), id.to_owned());
         blocking(move || {
             let all = orchard.clearable_downloads().into_iter();
             let mut found = all.filter(|(its, size)| *its == id && version(*size) == was);
-            let Some((id, size)) = found.next() else {
-                return (Went::No, 0);
-            };
-            let folder = orchard.places.prepared(&id);
-            let went = downloads::clear_one(&folder, &size, &orchard.disk_room.downloads);
-            (went, size.freed)
+            let (folder, held) = (orchard.places.prepared(&id), &orchard.disk_room.downloads);
+            let went = found.next().map_or(Went::No, |(_, size)| {
+                downloads::clear_one(&folder, &size, held)
+            });
+            match went {
+                Went::No if downloads::are_gone(&folder, held) => Went::Yes,
+                went => went,
+            }
         })
         .await
     }
 
-    async fn clear_copy(&self, id: &str, was: i64) -> Reply<(Went, u64)> {
+    async fn clear_copy(&self, id: &str, was: i64) -> Reply<Went> {
         let all = self.read_copies().await?.into_iter();
         let mut found = all.filter(|one| !one.kept.stays && id_of(&one.copy) == id);
         let Some(one) = found.next() else {
-            return Ok((Went::No, 0));
+            // The clean-up can have cleared it since the tap.
+            let is_there = is_folder(&self.places.read_copy(id));
+            return Ok(if is_there { Went::No } else { Went::Yes });
         };
-        let Some(size) = one.size.filter(|size| version(*size) == was) else {
-            return Ok((Went::No, 0));
-        };
-        let went = self.forget_read_copy(&one.folder, &one.copy).await?;
-        Ok((went, size.freed))
+        if one.size.is_none_or(|size| version(size) != was) {
+            return Ok(Went::No);
+        }
+        self.forget_read_copy(&one.folder, &one.copy).await
     }
 }
 
@@ -395,5 +435,33 @@ mod tests {
         write("prepared/p2/bun/file", 1);
         assert_eq!(downloads::clearable(&places, || true).len(), 1);
         assert!(downloads::clearable(&places, || false).is_empty());
+    }
+
+    #[test]
+    fn nothing_behind_a_link_and_nothing_half_removed_is_offered() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let places = Places::open(&root.join("data")).unwrap();
+        let fill = |folder: &Path| {
+            fs::create_dir_all(folder.join("orchard")).unwrap();
+            fs::create_dir_all(folder.join("bun")).unwrap();
+            fs::write(folder.join("orchard/bun.lock"), "1").unwrap();
+            fs::write(folder.join("bun/file"), "1").unwrap();
+        };
+        let offered = || {
+            let all = downloads::clearable(&places, || true).into_iter();
+            all.map(|(id, _)| id).collect::<Vec<_>>()
+        };
+        let prepared = places.root().join("prepared");
+        let elsewhere = root.join("elsewhere");
+        fill(&prepared.join("p1"));
+        fill(&prepared.join(".p2.12-0.old"));
+        fill(&elsewhere.join("p3"));
+        std::os::unix::fs::symlink(elsewhere.join("p3"), prepared.join("p3")).unwrap();
+        assert_eq!(offered(), ["p1"]);
+
+        fs::remove_dir_all(&prepared).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &prepared).unwrap();
+        assert!(offered().is_empty());
     }
 }

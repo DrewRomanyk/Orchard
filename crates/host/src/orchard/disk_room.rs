@@ -431,6 +431,7 @@ impl Orchard {
     /// Everything that has a limit, and what a crash or a failure left. What is in use, not saved or
     /// the only one of its kind has no limit, so nothing here looks at it.
     pub(super) async fn clean_up(self) {
+        fault::point("clean-up begins");
         let places = self.places.clone();
         let unnamed = fault::limit("half packs", room::HALF_PACKS);
         let swept = blocking(move || {
@@ -446,6 +447,7 @@ impl Orchard {
         if let Err(why) = swept.await {
             eprintln!("Leftovers were not looked for: {}", why.message);
         }
+        self.look_for_what_was_left();
         fault::point("halves swept");
         let Some(disk) = self.disk() else { return };
         let orchard = self.clone();
@@ -475,6 +477,7 @@ impl Orchard {
             let one = &mut all[at];
             // Whatever comes of it, it is looked at once.
             one.kept.stays = true;
+            fault::point("read copy is to go");
             if self.forget_read_copy(&one.folder, &one.copy).await? != Went::No {
                 all.remove(at);
             }
@@ -533,7 +536,10 @@ impl Orchard {
         folder: &orchard_store::Folder,
         copy: &Path,
     ) -> Reply<Went> {
-        let project = self.open_copy(copy.to_owned(), None).await?;
+        // A tap and the clean-up can both be about it.
+        let Some(project) = self.copy_if_there(copy).await? else {
+            return Ok(Went::Yes);
+        };
         let (path, git) = (PathBuf::from(&folder.path), PathBuf::from(&folder.git));
         let is_there = blocking(move || {
             project.is_all_in(Chosen {
@@ -569,11 +575,11 @@ impl Orchard {
 }
 
 /// What came of clearing something.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub(super) enum Went {
     Yes,
-    /// Nobody finds it any more, but it still takes room until a later clean-up removes it.
-    Later,
+    /// Nobody finds it any more, but it still takes room here until a later clean-up removes it.
+    Later(PathBuf),
     No,
 }
 
@@ -588,7 +594,7 @@ impl Went {
             Ok(()) => Self::Yes,
             Err(why) => {
                 eprintln!("Something that was cleared still takes room: {why}");
-                Self::Later
+                Self::Later(old.to_owned())
             }
         }
     }
