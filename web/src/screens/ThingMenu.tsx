@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ArtifactSummary, Project, TaskSummary, Thread } from "../api/types.ts";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLink, DropdownMenuSeparator } from "../components/dropdown-menu.tsx";
@@ -46,10 +46,14 @@ export function MenuArea({ near, children }: { near?: string; children: ReactNod
   // Whoever goes to another page leaves the menu too, and whatever a tap in it still waits for.
   const page = withPanel(usePlace().hash);
   const [at, stand] = useState<At>();
+  const count = useRef(0);
   const [open, setOpen] = useState(false);
+  // For good, or it would open by itself once they come back.
+  if (at && at.page !== page) stand(undefined);
   const show = (event: MouseEvent | KeyboardEvent, from: HTMLElement, about: string, place: DOMRect) => {
     event.preventDefault();
-    stand((was) => ({ n: (was?.n ?? 0) + 1, about, from, place, page }));
+    count.current++;
+    stand({ n: count.current, about, from, place, page });
     setOpen(true);
   };
   const find = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>("[data-menu]") : null);
@@ -73,7 +77,7 @@ export function MenuArea({ near, children }: { near?: string; children: ReactNod
       }}>
       {children}
       {near !== undefined && <div className="absolute inset-x-2.5 bottom-2.5 z-1 empty:hidden"><Place id={near} /></div>}
-      {at?.page === page && <Of key={at.n} at={at} near={near} open={open} setOpen={setOpen} />}
+      {at && <Of key={at.n} at={at} near={near} open={open} setOpen={setOpen} />}
     </div>
   );
 }

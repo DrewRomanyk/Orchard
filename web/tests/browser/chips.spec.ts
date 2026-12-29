@@ -299,6 +299,20 @@ test("a thing that goes away takes its menu with it, and the next menu opens", a
   await openMenu(page, (await sidebar(page)).locator('[data-thread="h2"]'));
 });
 
+test("a menu does not outlive its page, also not for whoever comes back", async ({ page, orchard }) => {
+  await orchard.open("settings");
+  await page.goto(`${orchard.url}#/projects`);
+  await openMenu(page, (await sidebar(page)).locator('[data-task="t-late"]'));
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/settings/);
+  await noMenu(page);
+  await page.goForward();
+  await expect(page).toHaveURL(/#\/projects$/);
+  await noMenu(page);
+  await openMenu(page, (await sidebar(page)).locator('[data-thread="h1"]'));
+  await expect(entry(page, "Settle")).toBeVisible();
+});
+
 test("an address that changes while the page asks about it opens the one that the owner read", async ({ page, orchard }) => {
   const last = await leadSays(page, orchard, `Look at ${PULL}`);
   await openMenu(page, chip(last, /^Pull request/));
