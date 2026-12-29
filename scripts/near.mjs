@@ -1,12 +1,13 @@
 // The quickest answer after a change: its types, and the tests that stand nearest to it.
 //
-//   node scripts/near.mjs    what nobody committed yet, or else what differs from origin/next
+//   node scripts/near.mjs    what nobody committed yet, or else what differs from origin/main
 //
 // It leaves out most of what a change can break. `check.mjs --changed` belongs before the handoff.
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { brief } from "./first-wrong.mjs";
 import { nearest, touched } from "./nearest.mjs";
+import { ORIGINS } from "./trunk.mjs";
 import { changedFiles } from "./what-to-check.mjs";
 
 const cwd = fileURLToPath(new URL("../", import.meta.url));
@@ -16,7 +17,7 @@ const seconds = from => ((performance.now() - from) / 1000).toFixed(1) + " s";
 const began = performance.now();
 let since = "HEAD", files = changedFiles(cwd, since);
 if (files.length === 0) {
-  since = ask("git", "merge-base", "origin/next", "HEAD").trim();
+  since = ask("git", "merge-base", ORIGINS, "HEAD").trim();
   files = changedFiles(cwd, since);
 }
 const { packages } = JSON.parse(ask("cargo", "metadata", "--format-version=1", "--locked", "--no-deps"));

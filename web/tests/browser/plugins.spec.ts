@@ -1,6 +1,7 @@
 import { attached, offered, roomy } from "../../mock/story.ts";
 import type { Account } from "../../src/api/types.ts";
 import { about, audit, dock, expect, more, needsYou, standing, test, type Orchard, takes, asksFor, chosen, effortOf, picker, beside } from "./orchard.ts";
+import { CANNOT } from "../../mock/fates.ts";
 
 const FULL = "The agent can read and change everything that you can, not only its project.";
 
@@ -11,7 +12,7 @@ function confirmed(orchard: Orchard) {
   const theirs = offered();
   Object.assign(plugin, { agreedAt: "2026-12-23T09:00:00Z", yesAt: "2026-12-23T09:00:00Z", accounts: [{ ...theirs, account: "plugin-t3-code", confirmedAt: "2026-12-23T09:30:00Z" }] });
   const account: Account = {
-    id: "plugin-t3-code", name: theirs.name, kind: "codex", available: true, budget: "not_set", starts: "ask", pays: theirs.pays, reach: FULL, plugin: plugin.id, signedIn: "confirmed-0", confirmedAt: "2026-12-23T09:30:00Z",
+    id: "plugin-t3-code", name: theirs.name, kind: "codex", cannot: CANNOT, available: true, budget: "not_set", starts: "ask", pays: theirs.pays, reach: FULL, plugin: plugin.id, signedIn: "confirmed-0", confirmedAt: "2026-12-23T09:30:00Z",
     risk: { number: 0, says: "T3 Code can't prove that every program has ended." },
   };
   mock.world.accounts.push(account);
@@ -438,7 +439,7 @@ test("a start notices that the owner took a risk back", async ({ page, orchard }
 
 test("a Lead through a plugin says what it can reach, where it is chosen and where it is asked", async ({ page, orchard }) => {
   confirmed(orchard);
-  await orchard.open("projects/prj-pack/settings");
+  await orchard.open("projects/prj-pack/settings/lead");
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await takes(page, /Codex through t3-code/);
   await expect(page.getByRole("main")).toContainText(FULL);
@@ -460,7 +461,7 @@ test("what the program in a closed room printed is folded away, and open at once
   lines.push({ ...last, n: last.n + 1, kind: "room", text: "Connected as orchard-c8b79fe7" }, { ...last, n: last.n + 2, text: "The worker ended." });
   phase.run!.ending = "finished";
   await orchard.open("tasks/t-drafts");
-  await page.getByRole("link", { name: /Conversation$/ }).first().click();
+  await page.getByRole("link", { name: /Thread$/ }).first().click();
   const title = page.getByText("What the program in the closed room printed (1 line)");
   const line = page.getByText("Connected as orchard-c8b79fe7");
   await expect(title).toBeVisible();
@@ -484,8 +485,8 @@ for (const many of [300, 1200]) test(`a problem before ${many} lines of the clos
   mock.world.logs.set(phase.id, [{ n: 1, run: 1, at, kind: "problem", text: "It lost some lines." }, ...room]);
   phase.run!.ending = "finished";
   await orchard.open("tasks/t-drafts");
-  await page.getByRole("link", { name: /Conversation$/ }).first().click();
-  const log = beside(page, "Conversation");
+  await page.getByRole("link", { name: /Thread$/ }).first().click();
+  const log = beside(page, "Thread");
   await expect(log.getByText("It lost some lines.")).toBeInViewport();
   await log.getByText(/^What the program in the closed room printed/).click();
   await expect(log.getByText(`Connected ${many}.`)).toBeAttached();

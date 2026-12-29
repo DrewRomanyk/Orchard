@@ -188,7 +188,7 @@ test("only the owner ends a draft, and an older choice for that stays in sight u
   const { artifacts } = orchard.mock;
   // It was made before that was so.
   const ends = artifacts.kind(PULL).actions.find(({ name }) => name === "make_ready")!;
-  ends.onlyYou = undefined;
+  delete ends.onlyYou;
   lets(orchard, "make_ready");
   ends.onlyYou = true;
   const { id, acted } = await drafted(page, orchard);

@@ -187,7 +187,7 @@ struct Allowed {
 /// All of them. Whoever adds a table or a column with such a yes adds it here too, or going back brings
 /// it back after the owner took it away. The end is the one that the owner's own tap has, so the older
 /// Orchard knows it.
-const ALLOWED: [Allowed; 18] = [
+const ALLOWED: [Allowed; 19] = [
     // With its tries, and with an answer that lets a phase go on.
     Allowed {
         table: "beforehand",
@@ -200,6 +200,13 @@ const ALLOWED: [Allowed; 18] = [
         columns: &["ended_by", "ended_at"],
         ends: "UPDATE action_rules SET ended_by='Orchard',
             ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
+    },
+    // What was moved since is only in the newer data.
+    Allowed {
+        table: "rollouts",
+        columns: &["ended", "ended_by", "ended_at"],
+        ends: "UPDATE rollouts SET ended='over', ended_by='Orchard',
+            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended IS NULL",
     },
     // It can have a rule in it, and that would count again with the next yes to the kind.
     Allowed {
@@ -470,7 +477,7 @@ mod tests {
     use crate::Store;
 
     /// One row of each, and what says that it still counts.
-    const COUNTS: [(&str, &str); 17] = [
+    const COUNTS: [(&str, &str); 18] = [
         (
             "INSERT INTO beforehand(space,task,at,by,account,publication,revision,plan)
             VALUES ('s','t',1,'Drew','a',1,1,0)",
@@ -481,6 +488,12 @@ mod tests {
                 set_at)
             VALUES ('s','p',1,'k','merge','by_itself','{}','','','Drew',1)",
             "SELECT count(*) FROM action_rules WHERE ended_at IS NULL",
+        ),
+        (
+            "INSERT INTO rollouts(space,id,task,publication,newest,artifact,numbers,schedule,says,
+                digest,set_by,set_at,share,since,read_to,asked_at)
+            VALUES ('s','o','t',1,1,'f','[]','','','','Drew',1,10,1,1,1)",
+            "SELECT count(*) FROM rollouts WHERE ended IS NULL",
         ),
         (
             "INSERT INTO kind_overrides(space,kind,number,text,files,set_by,set_at)
@@ -673,6 +686,9 @@ mod tests {
             for (file, more) in [(&copy, &vec![]), (&newer, &since)] {
                 Store::open(file).await.unwrap().0.close().await;
                 let mut data = there(file).foreign_keys(false).connect().await.unwrap();
+                // Each row stands for itself here too.
+                let rule = "DROP TRIGGER a_question_is_about_an_approval";
+                sqlx::query(rule).execute(&mut data).await.unwrap();
                 for sql in ACCEPTED.iter().chain(&before).chain(more) {
                     sqlx::query(sql).execute(&mut data).await.unwrap();
                 }

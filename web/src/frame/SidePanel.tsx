@@ -1,15 +1,17 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { Button } from "../components/button.tsx";
 import { Close, Narrow, Widen } from "../components/icons.tsx";
-import { instead, isField, onTop, title } from "../ui/focus.ts";
+import { Tabs, TabsContent } from "../components/tabs.tsx";
+import { arrive, closed, instead, isField, onTab, onTop, title } from "../ui/focus.ts";
 import { Title } from "../ui/parts.tsx";
-import { closePanel, fillWithPanel, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
+import { cameBack, closePanel, fillWithPanel, openerOf, openPanel, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
 import { useWide } from "../ui/use.ts";
-import { useWalk } from "./lines.ts";
+import { TabStrip, type OpenTabs } from "./Tabs.tsx";
 
-// What stands at the right beside any page. The address has it as `panel=lead.prj-1`, so it can be kept, and Back closes it.
-// To add one: a line in `PANELS` of routes.tsx, a `PanelTitle` in what it draws, and a `PanelLink` that opens it.
+// What stands at the right beside any page, each in a tab of its own. The address has the one that is seen as `panel=lead.prj-1`,
+// so it can be kept, and Back leads to the one before or closes it.
+// To add one: a line in `PANELS` of routes.tsx, its tab in OpenTabs.tsx, a `PanelTitle` in what it draws, and a `PanelLink` that opens it.
 
 export interface Panel {
   /** For the address: another one is another panel. */
@@ -21,24 +23,27 @@ export interface Panel {
   body: ReactNode;
   /** Whether it has the place of the page too. Absent if it never can. */
   full?: boolean;
+  tabs: OpenTabs;
 }
 
 /** Whether there is room for the panel beside the page. Without it, the panel is there in place of the page. */
 export const useRoomForPanel = (): boolean => useWide("(min-width: 60rem)");
 
 const Whole = createContext(false);
-/** Whether the panel has the place of the page too, or could. */
-const Full = createContext<boolean | undefined>(undefined);
+/** Whether this stands in a panel that has the place of the page, because there is no room beside it. */
+export const useInPlace = (): boolean => useContext(Whole);
+/** Whether the panel has the place of the page too. */
+const Full = createContext(false);
 
-/** Stays at the top of the panel, beside the button that closes it. In place of a page it is that page's title. `end` stands at its right. */
+/** Says in full what the tab above it says in a word, and stays there. In place of a page it is that page's title. `end` stands at its right. */
 export function PanelTitle({ name, end, children }: { name: string; end?: ReactNode; children: ReactNode }) {
-  const [walks, full] = [useWalk() !== undefined, useContext(Full)];
   // The page has one title, and its own cannot be seen then.
-  const Heading = full ? "h1" : "h2";
-  const corner = full !== undefined ? walks ? "pr-42.5 touch:pr-46" : "pr-22.5 touch:pr-27" : walks ? "pr-33" : "pr-13";
+  const Heading = useContext(Full) ? "h1" : "h2";
+  const [comes] = useState(() => !onTab());
+  const looks = "min-w-0 font-sans text-base font-semibold tracking-normal";
   return (
-    <div className={`sticky top-(--panel-top) z-1 flex min-h-(--bar) items-center justify-between gap-2 border-b border-border bg-background py-2 pl-4 ${corner}`}>
-      {useContext(Whole) ? <Title name={name} className="font-sans text-lg font-semibold tracking-normal">{children}</Title> : <Heading className="font-sans text-lg font-semibold tracking-normal">{children}</Heading>}
+    <div className="sticky top-(--panel-top) z-1 flex min-h-11 items-center justify-between gap-2 border-b border-border bg-background px-4 py-1.5">
+      {useContext(Whole) ? <Title name={name} focus={comes} className={looks}>{children}</Title> : <Heading className={looks}>{children}</Heading>}
       {end}
     </div>
   );
@@ -57,37 +62,58 @@ export function PanelLink({ panel, open, onClick, ...props }: Omit<ComponentProp
   );
 }
 
+/** From a menu. On a phone the panel hides the page, and a menu of a hidden page never finishes closing. So the panel comes after it, and the focus can go back to the button. */
+export function afterMenu(panel: string): void {
+  const at = location.hash;
+  void closed().then(() => {
+    if (location.hash !== at) return;
+    openPanel(panel);
+  });
+}
+
 /** Whether the Lead of this project is open beside the page, whatever it is asked about. Its field is the only one then. */
 export function useLeadOpen(project: string): boolean {
   const at = usePlace().query.get("panel") ?? "";
   return at === `lead.${project}` || at.startsWith(`lead.${project}.`);
 }
 
-/** `walk` leads on to the next decision, for whoever came here from Home. It lies over the title, where a link of the panel can stand too. */
-const Corner = ({ walk, full, className }: { walk: ReactNode; full?: boolean | undefined; className: string }) => <div className={`pointer-events-none flex items-center justify-end gap-1.5 *:pointer-events-auto ${className}`}>{walk}{full !== undefined && <FillIt full={full} />}<CloseIt /></div>;
+/** The tabs, and beside them what counts for the whole panel. `walk` leads on to the next decision, for whoever came here from Home. */
+const Head = ({ tabs, walk, full, className }: { tabs: OpenTabs; walk: ReactNode; full?: boolean | undefined; className: string }) => (
+  <div className={`flex shrink-0 items-center gap-1.5 border-b border-border bg-background pr-2 pl-2 [&_button]:-scroll-mt-20 ${className}`}>
+    <TabStrip tabs={tabs} className="flex-1" />
+    {walk}{full !== undefined && <FillIt full={full} />}<CloseIt />
+  </div>
+);
 
-const CloseIt = () => <Button variant="ghost" size="icon" className="-scroll-mt-20" aria-label="Close the panel" title="Close the panel (Esc)" onClick={closePanel}><Close /></Button>;
+const CloseIt = () => <Button variant="ghost" size="icon" aria-label="Close the panel" title="Close the panel, its tabs stay (Esc)" onClick={closePanel}><Close /></Button>;
 
 function FillIt({ full }: { full: boolean }) {
   const says = full ? "Back beside the page" : "Use the whole width";
   return <Button variant="ghost" size="icon" aria-label={says} title={full ? `${says} (Esc)` : says} onClick={() => fillWithPanel(!full)}>{full ? <Narrow /> : <Widen />}</Button>;
 }
 
+/** All tabs scroll with the window there, so each begins at its top. It stands before what it is for, because a thread then goes to its end. */
+function FromTop() {
+  useLayoutEffect(() => { if (!cameBack()) scrollTo(0, 0); }, []);
+  return null;
+}
+
 /** In place of the page, where there is no room beside it. */
-export function PanelPage({ panel, walk }: { panel: Panel; walk?: ReactNode }) {
+export function PanelPage({ panel: { at, body, tabs }, walk }: { panel: Panel; walk?: ReactNode }) {
   useEscape();
   return (
     <Whole value={true}>
-      <div className="flex grow flex-col font-sans text-base *:shrink-0 [--panel-top:var(--bar)]">
-        <Corner walk={walk} className="sticky top-[calc(var(--bar)+.5rem)] z-2 mr-2 -mb-8 h-8 touch:top-[calc(var(--bar)+2px)] touch:-mb-11 touch:h-touch" />
-        {panel.body}
-      </div>
+      <Tabs value={tabs.at} onValueChange={tabs.show} className="flex grow flex-col font-sans text-base [--panel-top:calc(var(--bar)+3rem)]">
+        <FromTop key={at} />
+        <Head tabs={tabs} walk={walk} className="sticky top-(--bar) z-2 h-12" />
+        <TabsContent key={at} value={tabs.at} className="flex grow flex-col *:shrink-0">{body}</TabsContent>
+      </Tabs>
     </Whole>
   );
 }
 
 /** `above` is what a page says on top, for one that has the page's place. */
-export function SidePanel({ panel: { at, name, body, full }, walk, above }: { panel: Panel; walk?: ReactNode; above?: ReactNode }) {
+export function SidePanel({ panel: { at, name, body, full, tabs }, walk, above }: { panel: Panel; walk?: ReactNode; above?: ReactNode }) {
   const box = useRef<HTMLElement>(null);
   useEscape(box, full);
   // The title of the page would take the focus of an address that begins like this, and it cannot be seen.
@@ -96,10 +122,10 @@ export function SidePanel({ panel: { at, name, body, full }, walk, above }: { pa
     <aside ref={box} aria-label={name} tabIndex={-1} data-panel="" className={`fixed inset-y-0 right-0 flex flex-col bg-background font-sans text-base outline-none [--panel-top:0px] ${full ? "left-(--side)" : "w-(--panel) border-l border-border"}`}>
       {!full && <Edge of={box} />}
       {above}
-      <div className="relative min-h-0 flex-1">
-        <Corner walk={walk} full={full} className="absolute top-2 right-2 z-2 h-8" />
-        <div key={at} className="flex h-full flex-col overflow-y-auto overscroll-contain *:shrink-0"><Full value={full}>{body}</Full></div>
-      </div>
+      <Tabs value={tabs.at} onValueChange={tabs.show} className="flex min-h-0 flex-1 flex-col">
+        <Head tabs={tabs} walk={walk} full={full} className="h-(--bar)" />
+        <TabsContent key={at} value={tabs.at} className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain *:shrink-0"><Full value={full === true}>{body}</Full></TabsContent>
+      </Tabs>
     </aside>
   );
 }
@@ -119,6 +145,10 @@ function useEscape(box?: RefObject<HTMLElement | null>, full = false): void {
   }, [box, full]);
 }
 
+let elsewhere = false;
+/** Right before a panel closes: what it did says itself where the focus goes, and that is not its button. */
+export const goesElsewhere = (): void => { elsewhere = true; };
+
 /** The focus goes into a panel that the owner opens on a page, and back to where it was. A page that brings one along keeps it. */
 export function usePanelFocus(open: Panel | undefined, page: string, room: boolean): void {
   const { at: panel, link: address } = open ?? {};
@@ -128,9 +158,22 @@ export function usePanelFocus(open: Panel | undefined, page: string, room: boole
   useLayoutEffect(() => {
     const was = last.current;
     last.current = { panel, address, page, room };
-    if (was.panel === panel || was.page !== page || !was.room || !room) return;
+    if (was.panel === panel || was.page !== page) return;
+    const leads = elsewhere;
+    elsewhere = false;
+    if (!was.room || !room) {
+      // The page was away meanwhile, and its title takes the focus as it comes back. What has a name of its own gets it again after that.
+      if (panel !== undefined && was.panel === undefined) opener.current = { was: openerOf(address), at: hash };
+      else if (panel === undefined && !room && !leads && opener.current?.was?.id) {
+        // A page that comes back can take it for its own field, and on a phone that brings the keyboard.
+        const { id } = opener.current.was;
+        void closed().then(() => arrive(document.getElementById(id), {}));
+      }
+      return;
+    }
     if (panel !== undefined) {
-      if (was.panel === undefined) opener.current = { was: document.activeElement, at: hash };
+      if (was.panel === undefined) opener.current = { was: openerOf(address), at: hash };
+      if (onTab()) return;
       document.querySelector<HTMLElement>("[data-panel]")?.focus({ preventScroll: true });
       return;
     }
@@ -142,7 +185,9 @@ export function usePanelFocus(open: Panel | undefined, page: string, room: boole
     // After the page loaded again nobody knows what opened it, but what leads to it is there.
     const at = from?.at ?? withPanel(hash, was.address);
     const link = [...document.querySelectorAll<HTMLElement>("a[href]")].find((one) => one.getAttribute("href") === at);
-    const back = from?.was !== document.body && from?.was?.isConnected ? from.was as HTMLElement : link ?? instead();
+    // What stands beside a task made room for the panel, and is drawn anew.
+    const again = from?.was?.id ? document.getElementById(from.was.id) : null;
+    const back = from?.was !== document.body && from?.was?.isConnected ? from.was as HTMLElement : again ?? link ?? instead();
     back?.focus({ preventScroll: true });
   }, [panel, address, page, room, hash]);
 }

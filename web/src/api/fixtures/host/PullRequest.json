@@ -86,6 +86,7 @@
         "part": "roll-out"
       },
       "name": "set_percent",
+      "onlyYou": true,
       "possibleIf": [
         {
           "field": "test",

@@ -3,7 +3,9 @@ import * as paths from "../api/paths.ts";
 import type { ArchivedProject, ArchiveProject, Archiving, BringProjectBack, DeleteProject, Project } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/dialog.tsx";
+import { DialogFooter, DialogHeader } from "../components/dialog.tsx";
+import { PopoverClose } from "../components/popover.tsx";
+import { Question, QuestionText, QuestionTitle } from "../components/question.tsx";
 import { Close } from "../components/icons.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
@@ -205,28 +207,28 @@ function Delete({ project }: { project: ArchivedProject }) {
   const change = useChange();
   const shown = useShown({ pause, name, tasks, onlyHere }, { pause: "when it was archived", name: "its name", tasks: "how many tasks it has", onlyHere: "how much of its work is not in your repository" });
   return (
-    <Dialog open={open} onOpenChange={(next) => { setOpen(next); set(""); }}>
-      <DialogTrigger render={<Button variant="ghost" size="sm" className="touch:min-h-touch" />}>Delete…</DialogTrigger>
-      <DialogContent>
+    <>
+      <Button variant="ghost" size="sm" className="touch:min-h-touch" onClick={() => setOpen(true)}>Delete…</Button>
+      <Question open={open} close={() => { setOpen(false); set(""); }} className="w-112">
         <DialogHeader>
-          <DialogTitle>Delete <ProjectName of={project} />?</DialogTitle>
-          <DialogDescription>
-            {tasks > 0 ? `${count(tasks, "task")} and all conversations go` : "All conversations go"}, with everything else that Orchard has of it. Only a copy from before an upgrade still has them. Your repository stays as it is.
-          </DialogDescription>
+          <QuestionTitle>Delete <ProjectName of={project} />?</QuestionTitle>
+          <QuestionText>
+            {tasks > 0 ? `${count(tasks, "task")} and all threads go` : "All threads go"}, with everything else that Orchard has of it. Only a copy from before an upgrade still has them. Your repository stays as it is.
+          </QuestionText>
           {onlyHere > 0 && <p className="font-semibold">{count(onlyHere, "task")} {onlyHere === 1 ? "has" : "have"} work that is not in your repository. That work is lost.</p>}
         </DialogHeader>
         <Field label={`Write “${plain(name)}” to go on`}>
           {(ids) => <input {...ids} value={typed} autoComplete="off" spellCheck={false} onChange={(e) => set(e.target.value)} />}
         </Field>
         <DialogFooter>
-          <DialogClose render={<Button variant="outline" />}>Keep it</DialogClose>
+          <PopoverClose render={<Button variant="outline" />}>Keep it</PopoverClose>
           <Act look="stop" change={change} shown={shown} off={typed.trim() !== plain(name).trim() && "First write its name."} onAct={(was) =>
             void change.send<ArchivedProject[], DeleteProject>(at(id, "delete"), { pause: was.pause, name: was.name, onlyHere: was.onlyHere }, {
               say: `${name} is deleted`, shows: paths.read.archived, done: () => setOpen(false), focus: ["archived", "title"],
             })}>Delete</Act>
         </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      </Question>
+    </>
   );
 }
 

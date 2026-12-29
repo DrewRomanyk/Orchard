@@ -218,7 +218,10 @@ impl Known {
 
     /// The title of another action here that these words would trigger as well, see [`same_as`].
     pub fn same_as(&self, there: &ArtifactView, what: (&Effective, &Values)) -> Option<String> {
-        same_as(&self.kind.actions, self.over()?, self.place(there), what)
+        let over = self.over()?;
+        let (action, given) = what;
+        let body = action.draft_body(given, super::acting::posting_name(there).as_deref());
+        same_as(&self.kind.actions, over, self.place(there), (action, &body))
     }
 
     /// Why this cannot work now, as far as the last look knows.
@@ -373,6 +376,31 @@ pub(super) struct AllKinds {
     /// What is different for the owner at kinds that are not in `known`, such as one whose folder somebody
     /// edits right now.
     lost: Vec<(String, Override)>,
+}
+
+/// Every artifact that belongs to a task, with the kinds if there is one.
+pub(super) struct Linked {
+    artifacts: Vec<ArtifactView>,
+    kinds: Option<AllKinds>,
+}
+
+impl Linked {
+    /// The kinds with changed files that the owner used so far.
+    pub fn standing(&self) -> Vec<String> {
+        let known = self.kinds.iter().flat_map(|all| &all.known);
+        let standing = known.filter(|known| {
+            let mut there = self.artifacts.iter();
+            known.asks_again() && there.any(|one| one.kind == known.kind.name)
+        });
+        standing.map(|known| known.kind.name.clone()).collect()
+    }
+
+    pub fn pull_requests(&self) -> impl Iterator<Item = &ArtifactView> {
+        self.artifacts.iter().filter(|one| {
+            let known = self.kinds.as_ref().and_then(|all| all.named(&one.kind));
+            known.is_some_and(|known| known.kind.icon.as_deref() == Some("pull_request"))
+        })
+    }
 }
 
 impl AllKinds {
@@ -543,19 +571,15 @@ impl Orchard {
         }
     }
 
-    /// The kinds with changed files that the owner used so far.
-    pub(super) async fn standing_kinds(&self) -> Reply<Vec<String>> {
-        let there = self.store.artifacts(SPACE).await?;
-        if there.iter().all(|one| one.links.is_empty()) {
-            return Ok(vec![]);
-        }
-        let standing = self.all_kinds().await?.known.into_iter();
-        let standing = standing.filter(|known| {
-            let mut there = there.iter();
-            known.asks_again()
-                && there.any(|one| one.kind == known.kind.name && !one.links.is_empty())
-        });
-        Ok(standing.map(|known| known.kind.name.clone()).collect())
+    /// Reads the files of every kind, so only if something is linked at all.
+    pub(super) async fn linked(&self) -> Reply<Linked> {
+        let mut artifacts = self.store.artifacts(SPACE).await?;
+        artifacts.retain(|one| !one.links.is_empty());
+        let kinds = match artifacts.is_empty() {
+            true => None,
+            false => Some(self.all_kinds().await?),
+        };
+        Ok(Linked { artifacts, kinds })
     }
 
     /// The panel out of the files that the owner agreed to.
@@ -775,6 +799,7 @@ fn action(known: &Known, action: Effective) -> KindAction {
         name: name.clone(),
         value: scalar(value),
     };
+    let only_you = known.is_yes_after_draft(&action).then_some(true);
     KindAction {
         input: input.collect(),
         shown: known.shown(&action),
@@ -798,7 +823,7 @@ fn action(known: &Known, action: Effective) -> KindAction {
         unprotected: action.unprotected,
         unsure: action.may_differ.then(|| UNSURE.into()),
         rests: action.rests.clone(),
-        only_you: known.is_yes_after_draft(&action).then_some(true),
+        only_you,
         name: action.name,
         title: action.title,
         says: action.says,

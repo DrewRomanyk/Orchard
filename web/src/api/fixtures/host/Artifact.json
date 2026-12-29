@@ -61,6 +61,16 @@
       }
     ],
     "actsAs": "kim",
+    "afterDraft": {
+      "byItself": [
+        {
+          "action": "set_percent",
+          "shown": "3f9a",
+          "title": "Change the switch"
+        }
+      ],
+      "still": true
+    },
     "asks": 1,
     "beganAgainAt": "2026-12-21T22:20:00Z",
     "byItself": [
@@ -125,6 +135,7 @@
           "part": "roll-out"
         },
         "name": "set_percent",
+        "onlyYou": true,
         "possibleIf": [
           {
             "field": "test",
@@ -222,7 +233,6 @@
     "link": "https://shop.test/new-menu",
     "links": [
       {
-        "beforeYes": true,
         "by": "agent",
         "byItself": [
           {
@@ -454,6 +464,7 @@
           "part": "roll-out"
         },
         "name": "set_percent",
+        "onlyYou": true,
         "possibleIf": [
           {
             "field": "test",
@@ -549,7 +560,6 @@
     "kindId": "example/switch-file",
     "links": [
       {
-        "beforeYes": true,
         "by": "agent",
         "byItself": [
           {

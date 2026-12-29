@@ -145,6 +145,7 @@ impl Post {
             proposal: draft,
             again_of: None,
             names: &[],
+            retry_of: None,
         };
         self.desk.store.begin_action(tap(), new, 1).await
     }
@@ -844,6 +845,7 @@ async fn random_order(seed: u64, reached: &mut Reached) -> Result<()> {
                         proposal: None,
                         again_of,
                         names: &[],
+                        retry_of: None,
                     };
                     store.begin_action(named(&request), new, 1)
                 };
@@ -964,6 +966,7 @@ async fn owner_does(
         proposal: None,
         again_of: None,
         names: &[],
+        retry_of: None,
     };
     let id = done(post.desk.store.begin_action(tap(), new, 1).await?);
     let end = ActionEnd {
@@ -1260,6 +1263,7 @@ async fn what_was_sent_stays_known_whatever_the_owner_changes_meanwhile() -> Res
         proposal: None,
         again_of: None,
         names: &[],
+        retry_of: None,
     };
     let id = done(post.desk.store.begin_action(tap(), new, 1).await?);
     let kept = post.desk.store.action("home", &id).await?.unwrap();

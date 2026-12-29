@@ -842,6 +842,8 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
     mine["actions"]["delete"] = json!({"hide": true});
     mine["actions"]["thank"] = json!({"title": "Say thanks", "does": "comment",
         "starts": {"text": "Thank you"}, "who": {"may": "worker"}});
+    mine["actions"]["greet"] = json!({"title": "Greet", "does": "comment",
+        "with": {"text": "From the team"}});
     mine["actions"]["ping"] = json!({"title": "Ask everybody", "does": "comment",
         "with": {"text": "@acme-bot ping everybody"}});
     let old = desk.host.get(&at(&ticket, ""));
@@ -856,7 +858,10 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
         .iter()
         .map(|one| one["action"].clone())
         .collect();
-    assert_eq!(names, ["finish", "move", "comment", "ping", "thank"]);
+    assert_eq!(
+        names,
+        ["finish", "move", "comment", "greet", "ping", "thank"]
+    );
     let propose = |action: &str, input: Value| {
         ask(
             "propose_action",
@@ -871,6 +876,7 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
         ("I would `/finish` it.", "Finish"),
         ("Dear @acme-bot, thank you", "Ask everybody"),
         ("Thank you too", "Say thanks"),
+        ("From the team", "Greet"),
     ] {
         let draft = propose("comment", words(order)).unwrap();
         assert_eq!(draft["state"], "asks", "{order}: {draft}");
@@ -878,6 +884,7 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
         let mut drafts = now["actions"].as_array().unwrap().iter();
         let shown = drafts.find(|one| one["id"] == draft["id"]).unwrap();
         assert_eq!(shown["sameAs"], same_as, "{shown}");
+        assert_eq!(shown["input"], words(&format!("From Orchard\n\n{order}")));
     }
     assert_eq!(propose("thank", words("/finish")).unwrap()["state"], "asks");
     assert_eq!(propose("finish", json!([])).unwrap()["state"], "asks");
@@ -889,7 +896,10 @@ fn an_agent_cannot_go_around_what_the_owner_changed() {
     assert_eq!(thanks["state"], "did", "{thanks}");
     assert_eq!(
         desk.comments("menu"),
-        ["Thank you all", "I would finish it."]
+        [
+            "From Orchard\n\nThank you all",
+            "From Orchard\n\nI would finish it."
+        ]
     );
 
     // Nobody can reach a hidden one: no agent, no page from before, no rule.
@@ -927,6 +937,44 @@ fn a_kind_proposes_only_what_somebody_can_do_here() {
         (now["actions"].as_array()?.len() >= 2).then_some(now)
     });
     let drafts = shown["actions"].as_array().unwrap();
+    let comment = drafts
+        .iter()
+        .find(|one| one["action"] == "comment")
+        .unwrap();
+    let mut approve = yes(&shown, "comment", comment["input"].clone());
+    approve["proposal"] = comment["id"].clone();
+    let mut stripped = approve.clone();
+    stripped["input"][0]["value"] = "Thanks".into();
+    let path = at(&ticket, "/act");
+    assert!(
+        desk.host
+            .refused(&path, &stripped)
+            .1
+            .contains("From Orchard")
+    );
+    desk.change("menu", json!({"refuse": true}));
+    let mut previous = desk.host.tap(&path, &approve);
+    assert_eq!(previous["id"], comment["id"]);
+    for attempt in 1..=2 {
+        assert_eq!(previous["state"], "refused", "{previous}");
+        let mut retry = yes(&shown, "comment", previous["input"].clone());
+        retry["retryOf"] = previous["id"].clone();
+        let mut stripped = retry.clone();
+        stripped["input"][0]["value"] = "Thanks".into();
+        assert!(
+            desk.host
+                .refused(&path, &stripped)
+                .1
+                .contains("From Orchard")
+        );
+        if attempt == 2 {
+            desk.change("menu", json!({"refuse": false}));
+        }
+        retry["requestId"] = new_id().into();
+        previous = desk.host.tap(&path, &retry);
+        assert_eq!(desk.host.tap(&path, &retry)["id"], previous["id"]);
+    }
+    assert_eq!(desk.comments("menu"), ["From Orchard\n\nThanks"]);
     let mut drafts: Vec<_> = drafts
         .iter()
         .map(|one| (text(&one["title"]), text(&one["changes"])))
@@ -935,7 +983,13 @@ fn a_kind_proposes_only_what_somebody_can_do_here() {
     let bot = ("Finish with the bot", "This stands there: /finish");
     assert_eq!(
         drafts,
-        [bot, ("Write a comment", "This stands there: Thanks")]
+        [
+            bot,
+            (
+                "Write a comment",
+                "This stands there: From Orchard\n\nThanks"
+            )
+        ]
     );
     desk.host.stop();
 }

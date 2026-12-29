@@ -259,6 +259,7 @@ impl World {
             data: "null".into(),
             place: self.place.get().map(Into::into),
             contains: None,
+            measured: None,
             parts: runs.map(|runs| Followed {
                 asked: asked.collect(),
                 runs,
@@ -403,6 +404,7 @@ impl World {
             proposal: None,
             again_of,
             names: &[],
+            retry_of: None,
         };
         (self.desk.store)
             .begin_action(tap(), new, self.now.get())
@@ -1429,6 +1431,7 @@ async fn whoever_comes_at_the_same_moment_only_one_asks() -> Result<()> {
                     proposal: None,
                     again_of: None,
                     names: &[],
+                    retry_of: None,
                 };
                 Ok(match store.begin_action(tap(), new, now).await? {
                     Tapped::Done(_) => true,

@@ -13,8 +13,10 @@ use std::{
 
 use orchard_core::{
     artifact::{
-        Contained, Contains, Drafted, FAILED, GAP, GONE, LEFT, Of, Type, Value, Values, shown,
+        Contained, Contains, Drafted, FAILED, GAP, GONE, LEFT, Measured, Of, Type, Value, Values,
+        shown,
     },
+    moment::moment_of,
     request::State,
 };
 use orchard_packs::{
@@ -101,6 +103,8 @@ struct Parts {
     present: Vec<(String, bool)>,
     /// Changes that tasks merged, if its kind can tell whether it contains them.
     contains: Vec<String>,
+    /// The time that somebody wants to know the number of.
+    measure: Option<(i64, i64)>,
 }
 
 impl Parts {
@@ -126,6 +130,7 @@ impl Parts {
             settings: self.settings.clone(),
             follow,
             contains: self.contains.clone(),
+            measure: self.measure,
         }
     }
 }
@@ -276,11 +281,18 @@ impl Orchard {
             }
             all = still;
         }
-        self.look_in_turn(known, all).await
+        Ok(self.look_in_turn(known, all, None).await?.0)
     }
 
-    /// The same for whoever has the turn of each.
-    async fn look_in_turn(&self, known: &Arc<Known>, all: Vec<ToLook>) -> Reply<Vec<i64>> {
+    /// The same for whoever has the turn of each. With a time, it also says how the number of the last one
+    /// was in it.
+    async fn look_in_turn(
+        &self,
+        known: &Arc<Known>,
+        all: Vec<ToLook>,
+        measure: Option<(i64, i64)>,
+    ) -> Reply<(Vec<i64>, Option<Measured>)> {
+        let measure = measure.filter(|_| known.kind.measures);
         let mut begun = Vec::new();
         for one in all {
             if let Some(look) = self.store.begin_look(SPACE, &one.id, now()).await? {
@@ -288,7 +300,7 @@ impl Orchard {
             }
         }
         if begun.is_empty() {
-            return Ok(vec![]);
+            return Ok((vec![], None));
         }
         let looks: Vec<_> = begun.iter().map(|(_, look)| *look).collect();
         // Each with what its program needs to know where it is.
@@ -296,7 +308,9 @@ impl Orchard {
         for (one, _) in &begun {
             let there = self.store.artifact(SPACE, &one.id).await?;
             let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
-            parts.push(self.parts_of(known, &there).await?);
+            let mut of = self.parts_of(known, &there).await?;
+            of.measure = measure;
+            parts.push(of);
             views.push(there);
         }
         let first = parts.iter().map(|one| one.at(&one.version)).collect();
@@ -310,7 +324,8 @@ impl Orchard {
             };
             let mut now = there.clone();
             now.place = there.place.after(look.place.as_deref());
-            let now = self.parts_of(known, &now).await?;
+            let mut now = self.parts_of(known, &now).await?;
+            now.measure = measure;
             let version = &look.reading.version;
             if now.settings != before.settings {
                 anew.insert(there.theirs.clone());
@@ -338,13 +353,16 @@ impl Orchard {
             let why = "Orchard is stopping, so nobody looked.";
             return Err(Refusal::new(Problem::Blocked, why));
         }
-        let mut different = Vec::new();
+        let (mut different, mut measured) = (Vec::new(), None);
         for ((one, look), there) in begun.into_iter().zip(views) {
             let missing = || {
                 let why = why.clone();
                 Seen::Unknown(why.unwrap_or_else(|| "Nobody looked at it.".into()), None)
             };
             let said = seen.remove(&one.theirs).unwrap_or_else(missing);
+            if let Seen::Reading(look) = &said {
+                measured = look.measured;
+            }
             let said = match &said {
                 Seen::Reading(look) => store::Seen::Reading(look),
                 Seen::Unknown(why, until) => {
@@ -366,7 +384,7 @@ impl Orchard {
         if !different.is_empty() {
             self.follow_soon(different);
         }
-        Ok(looks)
+        Ok((looks, measured))
     }
 
     /// What a look has to say and to ask besides the artifact itself.
@@ -378,6 +396,7 @@ impl Orchard {
             asked: vec![],
             present: vec![],
             contains: vec![],
+            measure: None,
         };
         if known.kind.contains {
             for change in self.store.changes_for(SPACE, &there.id).await? {
@@ -442,10 +461,21 @@ impl Orchard {
     /// The same for whoever goes on with the turn of this one, and which look it was.
     pub(super) async fn look_with(
         &self,
-        _turn: &OwnedMutexGuard<()>,
+        turn: &OwnedMutexGuard<()>,
         all: &AllKinds,
         id: &str,
     ) -> Reply<i64> {
+        Ok(self.look_measuring(turn, all, id, None).await?.0)
+    }
+
+    /// The same, and how its number was from the first to the second time.
+    pub(super) async fn look_measuring(
+        &self,
+        _turn: &OwnedMutexGuard<()>,
+        all: &AllKinds,
+        id: &str,
+        measure: Option<(i64, i64)>,
+    ) -> Reply<(i64, Option<Measured>)> {
         let there = self.store.artifact(SPACE, id).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
         let known = all.usable(&there.kind)?;
@@ -457,8 +487,9 @@ impl Orchard {
             asked_at: there.asked_at,
             not_before: there.not_before,
         };
-        if let Some(look) = self.look_in_turn(known, vec![one]).await?.pop() {
-            return Ok(look);
+        let (looks, measured) = self.look_in_turn(known, vec![one], measure).await?;
+        if let Some(look) = looks.first() {
+            return Ok((*look, measured));
         }
         let there = self.store.artifact(SPACE, id).await?;
         let there = there.ok_or_else(|| nothing_here("artifact"))?.artifact;
@@ -1179,22 +1210,6 @@ pub(super) fn news(
     }
 }
 
-/// The other way around than [`moment`]. `None` if there is no such day or hour.
-fn moment_of(text: &str) -> Option<i64> {
-    let part = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
-    let (year, month, day) = (part(0..4)?, part(5..7)?, part(8..10)?);
-    let (hour, minute, second) = (part(11..13)?, part(14..16)?, part(17..19)?);
-    // Counted from a March 1, as in `moment`.
-    let from_march = (month + 9).rem_euclid(12);
-    let year = year - i64::from(month <= 2);
-    let (era, of_era) = (year.div_euclid(400), year.rem_euclid(400));
-    let of_year = (153 * from_march + 2) / 5 + day - 1;
-    let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468;
-    let at = (((days * 24 + hour) * 60 + minute) * 60 + second) * 1000;
-    // A day that is not there comes back as another one.
-    (moment(at).get(..19) == text.get(..19)).then_some(at)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1212,17 +1227,6 @@ mod tests {
         let bare = ["gh", "auth", "token"];
         assert!(is(&bare, "github.com") && !is(&bare, "git.example.com"));
         assert!(!is(&["pass", "github.com"], "github.com") && !is(&[], "github.com"));
-    }
-
-    #[test]
-    fn a_time_of_a_source_is_the_moment_that_it_names() {
-        for at in [0, 951_782_400_000, 1_709_251_199_000, 4_107_542_400_000] {
-            assert_eq!(moment_of(&moment(at)), Some(at));
-        }
-        assert_eq!(moment_of("2026-12-25T08:00:00Z"), Some(1_798_185_600_000));
-        for wrong in ["2026-02-30T00:00:00Z", "2026-12-25T25:00:00Z", "2026", ""] {
-            assert_eq!(moment_of(wrong), None, "{wrong}");
-        }
     }
 
     #[test]

@@ -24,6 +24,7 @@ use crate::{
     overrides::{self, BY_ITSELF},
     pauses::{For, pace},
     requests_outside::{self, Bound, Held},
+    rollouts::is_moved,
     tasks::project_of,
     values::{from_json, json, new_id},
 };
@@ -153,6 +154,8 @@ pub enum NotNow {
     Unsure,
     /// It can only ask, and nobody may now.
     Held(Held),
+    /// Orchard moves this flag by the schedule of a design, and nobody beside it but the owner.
+    HasSchedule,
     /// The kind does not take this input.
     Input(String),
     Rule(No),
@@ -162,7 +165,7 @@ impl NotNow {
     /// It can be over without anybody deciding anew.
     fn passes(&self) -> bool {
         match self {
-            Self::Unknown | Self::Held(_) | Self::Input(_) => true,
+            Self::Unknown | Self::Held(_) | Self::Input(_) | Self::HasSchedule => true,
             // The reading that a rule is compared with next says whether a condition passes.
             Self::Rule(no) => !matches!(no, No::NotTheirs | No::Condition(_)),
             _ => false,
@@ -1179,6 +1182,9 @@ async fn allowed(
     };
     if there.look != wanted.look {
         return Ok(Err(NotNow::NotLooked));
+    }
+    if is_moved(tx, space, wanted.what.artifact).await? {
+        return Ok(Err(NotNow::HasSchedule));
     }
     let place = Place {
         space,

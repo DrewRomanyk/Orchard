@@ -233,12 +233,12 @@ pub fn agree_to(orchard: &Orchard, kind: &str) {
 
 /// The owner lets the project merge by itself.
 pub fn merges_by_itself(orchard: &Orchard, project: &str) {
-    let rule = by_itself(orchard, "merge");
+    let rule = rule_by_itself(orchard, "merge");
     orchard.tap(&format!("/api/projects/{project}/rules"), &rule);
 }
 
 /// It happens as soon as the pull request is open.
-pub fn by_itself(orchard: &Orchard, action: &str) -> Value {
+pub fn rule_by_itself(orchard: &Orchard, action: &str) -> Value {
     let kind = kind(orchard, KIND);
     let mut all = kind["actions"].as_array().unwrap().iter();
     let one = all.find(|one| one["name"] == action).unwrap();

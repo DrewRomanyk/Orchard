@@ -547,6 +547,7 @@ async fn the_right_does_nothing_with_what_is_there_already() -> Result<()> {
         proposal: None,
         again_of: None,
         names: &[],
+        retry_of: None,
     };
     done(store.begin_action(tap(), new, 1).await?);
     let grounds: i64 = sqlx::query_scalar("SELECT count(*) FROM rule_grounds")
@@ -778,10 +779,11 @@ impl Office {
             shown: "files",
             kind: &kind(),
             words: &words(),
-            operation: "one",
+            operation: &outside::request(),
             proposal: None,
             again_of: None,
             names: &["Print it".into()],
+            retry_of: None,
         };
         self.desk.store.begin_action(tap(), new, 9).await
     }
@@ -855,10 +857,15 @@ impl Office {
         let open: Vec<_> = (now.pull_requests.iter())
             .map(|one| (one.task.clone(), one.number))
             .collect();
+        let running = now.running.iter();
+        let stops: Vec<_> = running
+            .map(|one| (one.phase.clone(), one.generation))
+            .collect();
         let seen = SeenArchiving {
             newest: now.newest,
             open_tasks: now.open_tasks,
             pull_requests: &open,
+            stops: &stops,
             ..SeenArchiving::default()
         };
         done(store.archive_project(tap(), project, seen).await?);
@@ -1586,6 +1593,7 @@ async fn opening_the_work_again_ends_the_yes_after_a_draft() -> Result<()> {
                         left_out: left_out.as_ref().map(|one| &*one.id),
                         starts: None,
                         drafts: None,
+                        rollouts: &[],
                     };
                     done(store.approve(tap(), &task, shown).await?);
                 }
@@ -1605,7 +1613,7 @@ async fn opening_the_work_again_ends_the_yes_after_a_draft() -> Result<()> {
 async fn a_draft_of_somebody_else_is_one_too() -> Result<()> {
     let (office, _, _) = with_a_rule().await?;
     let store = &office.desk.store;
-    let task = office.desk.ready("Mine").await?;
+    let task = office.drafts("Mine").await?;
     let id = office
         .adds(&task, KIND, "8", "https://github.com/tide/timer/pull/8")
         .await?;
@@ -1639,12 +1647,12 @@ async fn a_draft_stays_one_after_its_project_is_deleted() -> Result<()> {
         (false, OTHER_KIND, "seven", RENAMED, "sent"),
     ] {
         let when = format!("{had_it} {of} {at} {commit}");
-        let (office, task, other) = with_a_rule().await?;
-        let (desk, store) = (&office.desk, &office.desk.store);
-        let elsewhere = new_project(store).await?;
-        let moves = sqlx::query("UPDATE tasks SET project=? WHERE id=?");
-        let moves = moves.bind(&elsewhere).bind(&other);
-        moves.execute(&desk.raw).await?;
+        let (mut office, task, _) = with_a_rule().await?;
+        let elsewhere = new_project(&office.desk.store).await?;
+        let own = std::mem::replace(&mut office.desk.project, elsewhere.clone());
+        let other = office.desk.ready("There").await?;
+        office.desk.project = own;
+        let desk = &office.desk;
         office.lets_print(&elsewhere).await?;
         office.has_a_draft(&task).await?;
         if had_it {

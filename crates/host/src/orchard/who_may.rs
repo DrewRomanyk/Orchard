@@ -283,11 +283,16 @@ impl Orchard {
                 holds: one.holds(&fields),
             });
             let from = action.and_then(|one| from_you(*one.from.get("who")?));
+            let ends_the_draft = action.is_some_and(|one| known.is_yes_after_draft(one));
             all.push(RuleHere {
                 from: from.filter(|_| rule.number == 0),
                 conditions: conditions.collect(),
                 waits_for,
-                rests: rests(&rule.choice, standing),
+                rests: if ends_the_draft {
+                    Some(ONLY_YOU.to_owned())
+                } else {
+                    rests(&rule.choice, standing)
+                },
                 who: who(rule.choice.who),
                 project_id: rule.project,
                 number: rule.number,
@@ -623,6 +628,9 @@ impl Orchard {
         let said = |given: &Values, version: &str| {
             if by_agent && let Some(same) = known.same_as(&there, (&action, given)) {
                 return Err(format!("This does the same as “{same}”."));
+            }
+            if by_agent {
+                action.check_credit(given, super::acting::posting_name(&there).as_deref())?;
             }
             let input = action.sent(given, version)?;
             nameable.check(&action, given)?;

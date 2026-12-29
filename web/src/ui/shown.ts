@@ -41,13 +41,15 @@ export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.strin
  *
  * What the owner saved themselves is no news to them. So nobody begins to read right after it, while the page can
  * still show what was there before. Whoever had begun already is told, because more than that can come with it.
+ *
+ * `began` is what the owner read when they began, if that was before this was on the page.
  */
-export function useShown<T extends object>(now: T | undefined, names: Names<T>): Shown<T> {
+export function useShown<T extends object>(now: T | undefined, names: Names<T>, began = now): Shown<T> {
   const [held, hold] = useState<Held<T>>();
   const renewing = useRenewing();
   let next = held;
   if (now && !held && renewing && Object.keys(names).length) next = undefined;
-  else if (now && !held) next = { facts: now, latest: now, changed: [], round: 0 };
+  else if (now && !held) next = { facts: began ?? now, latest: began ?? now, changed: [], round: 0 };
   else if (now && held && !same(held.latest, now)) {
     const changed = (Object.keys(names) as (keyof T)[])
       .filter((key) => !same(held.facts[key], now[key]))

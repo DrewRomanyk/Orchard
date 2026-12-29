@@ -1,12 +1,13 @@
 import type { Account, LeftOf } from "../../src/api/types.ts";
 import { audit, dock, expect, test, takes } from "./orchard.ts";
+import { CANNOT } from "../../mock/fates.ts";
 
 const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
 
 test("the page says how to pay by use, and an account that is gone only says that", async ({ page, orchard }) => {
   const why = "It was not among your accounts when Orchard started.";
   orchard.mock.world.accounts.push({
-    id: "by-use-0123456789ab", name: "Old work", kind: "codex", available: false, why, budget: "not_set", starts: "ask", pays: "", reach: "",
+    id: "by-use-0123456789ab", name: "Old work", kind: "codex", cannot: CANNOT, available: false, why, budget: "not_set", starts: "ask", pays: "", reach: "",
   });
   await orchard.open("accounts");
   await page.getByText("Details", { exact: true }).click();
@@ -22,7 +23,7 @@ test("the page says how to pay by use, and an account that is gone only says tha
 
 test("an account that is paid by use starts by itself only after the owner allowed that, and says what is missing", async ({ page, orchard }) => {
   const account: Account = {
-    id: "by-use-0123456789ab", name: "Work", kind: "claude", available: true, budget: "not_set", starts: "ask", byUse: { mark: "m1", number: 0 },
+    id: "by-use-0123456789ab", name: "Work", kind: "claude", cannot: CANNOT, available: true, budget: "not_set", starts: "ask", byUse: { mark: "m1", number: 0 },
     pays: "By use, whoever gets the bill of https://gateway.example.", reach: "Its own copy of the repository.",
   };
   orchard.mock.world.accounts.push(account);
@@ -50,7 +51,7 @@ test("an account that is paid by use starts by itself only after the owner allow
   await expect(work).toContainText("This account asks you first.");
 
   // The project's own yes can be given before, and says what else it needs.
-  await orchard.open("projects/prj-pack/settings");
+  await orchard.open("projects/prj-pack/settings/lead");
   await page.getByRole("button", { name: "Change the Lead" }).click();
   await takes(page.getByRole("region", { name: "Project Lead" }), /Work/);
   await page.getByRole("checkbox", { name: "A worker’s question may start the Lead" }).check();
@@ -184,6 +185,8 @@ test("every limit has a bar and says in words whether it is used faster than its
     // The owner wants bars that stay as they are. Only the word for the pace has another color for each.
     const fills = await codex.getByRole("meter").evaluateAll((all) => all.flatMap((svg) => [...svg.querySelectorAll("rect + rect")].map((one) => getComputedStyle(one).fill)));
     expect([fills.length, new Set(fills).size]).toEqual([4, 1]);
+    const parts = fills[0]!.match(/\d+/g)!.map(Number);
+    expect(Math.max(...parts) - Math.min(...parts), `${fills[0]} is a gray`).toBeLessThanOrEqual(10);
     const words = await codex.getByText(/^(Under|On|Over) pace$|^[↓≈↑] (Under|On|Over) pace$/).evaluateAll((all) => all.map((one) => `${one.textContent} ${getComputedStyle(one).color}`));
     expect([words.length, new Set(words).size, new Set(words.map((one) => one.replace(/^.*pace /, ""))).size]).toEqual([4, 3, 3]);
     await audit(page);

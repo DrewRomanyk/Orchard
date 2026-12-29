@@ -201,6 +201,15 @@ impl OwnerDesk for Desk {
         Ok(samples::kinds())
     }
 
+    async fn begin_with_lead(&self, owner: &str, new: BeginWithLead) -> Reply<Begun> {
+        self.note(format!(
+            "{owner} begin_with_lead {}",
+            new.request_id.as_str()
+        ));
+        let project_id = "p-1".into();
+        Ok(Begun { project_id })
+    }
+
     async fn link_artifact(&self, owner: &str, new: LinkArtifact) -> Reply<Artifact> {
         self.note(format!("{owner} link_artifact {}", new.request_id.as_str()));
         Ok(samples::artifact())
@@ -261,6 +270,8 @@ impl OwnerDesk for Desk {
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
 
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
+        read new_folder(name: &str) -> NewFolder = NewFolder { path: "/home/owner/garden".into() };
+        read draft(draft: &str) -> Draft = samples::draft();
         read find_artifact(text: &str) -> Found = samples::found();
         read would_act(task: &str, kind: &str, theirs: &str, place: &str) -> WouldAct = samples::would_act();
         read artifact(artifact: &str) -> Artifact = samples::artifact();
@@ -276,6 +287,7 @@ impl OwnerDesk for Desk {
         read lead_step(project: &str, n: i64) -> AgentStep = samples::a_step();
         read thread_step(thread: &str, n: i64) -> AgentStep = samples::a_step();
         read newer_base(phase: &str, of: &str, save: i64) -> WouldBring = samples::would_bring();
+        read could_wait(task: &str) -> CouldWait = samples::could_wait();
         read review_text(task: &str) -> ReviewText = samples::review_text();
         read thread(thread: &str) -> Thread = samples::thread(LeadStatus::Idle);
         read lead_notes(project: &str) -> Changes = samples::changes();
@@ -324,15 +336,19 @@ impl OwnerDesk for Desk {
         tap take_back_plugin(TakeBackYes) -> Plugin = samples::plugin();
         tap take_back_account(TakeBackYes) -> Account = samples::an_account();
         tap write_in_thread(WriteInThread) -> Thread = samples::thread(LeadStatus::Idle);
+        tap change_words_in_thread(ChangeWords) -> Thread = samples::thread(LeadStatus::Idle);
         tap stop_thread(Stop) -> Thread = samples::thread(LeadStatus::Idle);
         tap see_thread(SeeThread) -> Thread = samples::thread(LeadStatus::Idle);
         tap put_away(PutAway) -> Thread = samples::thread(LeadStatus::Idle);
         tap stop_lead(Stop) -> Project = samples::project(None);
         tap refresh_lead(RefreshLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
+        tap change_words_to_lead(ChangeWords) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
+        tap let_move(LetMove) -> Task = samples::full_task();
+        tap move_rollout(MoveRollout) -> Task = samples::full_task();
         tap set_agent(SetAgent) -> Project = samples::project(None);
         tap set_upstream(SetUpstream) -> Project = samples::project(None);
         tap set_identity(SetIdentity) -> Project = samples::project(None);
@@ -366,6 +382,7 @@ impl OwnerDesk for Desk {
         tap end_drafts(EndDrafts) -> Task = samples::full_task();
         tap stop(Stop) -> Task = samples::full_task();
         tap add_note(Note) -> Task = samples::full_task();
+        tap change_note(ChangeNote) -> Task = samples::full_task();
         tap decide_result(ResultDecision) -> Task = samples::full_task();
         tap reopen(Reopen) -> Task = samples::full_task();
         tap add_branch(AddBranch) -> Task = samples::full_task();
@@ -602,6 +619,7 @@ impl WorkerDesk for Desk {
             conversation_left_out: 0,
             conversation_more: 0,
             threads: vec![],
+            drafts: vec![],
         })
     }
 

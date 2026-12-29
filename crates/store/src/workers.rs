@@ -526,7 +526,8 @@ impl Store {
         withdraw_refused(&mut tx, worker, policy).await?;
         withdraw_settled(&mut tx, space, phase).await?;
         sqlx::query(
-            "UPDATE deliveries SET state='leased', generation=?
+            "UPDATE deliveries SET state='leased', generation=?,
+                given=strftime('%Y-%m-%dT%H:%M:%fZ','now')
             WHERE space=? AND phase=? AND state='pending'
             AND seq NOT IN (SELECT seq FROM resting_questions WHERE space=deliveries.space)",
         )

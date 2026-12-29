@@ -266,6 +266,21 @@ impl Place {
         });
     }
 
+    /// Says that this commit of this task was merged. No result and no pull request is there for it.
+    pub fn merged(&self, task: &str, commit: &str) {
+        self.in_database(async |database| {
+            let merged = format!(
+                "PRAGMA foreign_keys=OFF;
+                INSERT INTO sendings(space,id,task,result,kind,host,repository,public,base,branch,parent,files,
+                    author,title,text,credit,at,sent_by,commit_id,state,request_there,number,stood,merged_as)
+                VALUES((SELECT space FROM tasks LIMIT 1),'{commit}','{task}','r','github','github.com',
+                    'cafe/shop',0,'main','b','p','[]','Kim','A','','',1,'Kim','w','opened','yes',1,
+                    'merged','{commit}')"
+            );
+            sqlx::raw_sql(&merged).execute(database).await.unwrap();
+        });
+    }
+
     /// The data of an older program, before Orchard starts here.
     pub fn new_database(&self, dump: &str) {
         let private = self.data().join("private");
@@ -1010,6 +1025,13 @@ impl Orchard {
     pub fn stop_with(mut self, signal: &str) -> ExitStatus {
         self.signal(signal);
         self.program.wait().unwrap()
+    }
+
+    /// It dies by itself, maybe before anybody can sign in.
+    pub fn dies(place: &Place, variables: &[(&str, &str)]) {
+        let program = own(env!("CARGO_BIN_EXE_orchard"));
+        let mut command = Self::command(&program, place, variables);
+        wait_for_death(&mut command.stdout(Stdio::null()).spawn().unwrap());
     }
 
     /// It stopped answering, which only SIGKILL explains.

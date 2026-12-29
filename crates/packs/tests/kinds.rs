@@ -9,7 +9,7 @@ use std::{
 };
 
 use orchard_core::{
-    artifact::{Contains, Value as Plain, Values},
+    artifact::{Contains, Measured, Value as Plain, Values},
     effective::{Place, resolve},
 };
 use orchard_packs::{
@@ -80,7 +80,7 @@ fn the_example_fits() {
 #[cfg_attr(on_a_mac_too, doc = "One of them locks and replaces a file")]
 fn the_kinds_of_orchard_fit() {
     let path = std::env::var("PATH").unwrap();
-    for kind in ["flag-file", "pull-request"] {
+    for kind in ["flag-file", "number-file", "pull-request"] {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
         let work = TempDir::new().unwrap();
         let fits = check_kind_of_artifact(&folder.join(kind), work.path(), &path);
@@ -120,20 +120,33 @@ fn a_kind_can_say_what_a_draft_is_and_which_action_ends_it() {
     });
     let draft = Kind::load(folder.path()).unwrap().draft.unwrap();
     assert_eq!((&*draft.field, &*draft.ends), ("draft", "set_percent"));
+    // A schedule moves a share by itself, and only the owner ends a draft.
+    change(&folder, "kind.json", |kind| {
+        kind["share"] = json!({"field": "percent",
+            "set": {"action": "set_percent", "input": "percent"},
+            "off": {"when": [{"field": "state", "is": "off"}], "action": "set_percent",
+                "input": {"percent": 0}}});
+    });
+    let why = Kind::load(folder.path()).unwrap_err().to_string();
+    assert!(why.contains("ends a draft"), "{why}");
     let own = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
     let draft = |kind| Kind::load(&own.join(kind)).unwrap().draft;
     assert_eq!(draft("pull-request").unwrap().ends, "make_ready");
     assert!(draft("flag-file").is_none());
 }
 
+fn values(all: Value) -> Values {
+    let all = all.as_object().unwrap().iter();
+    all.map(|(name, value)| (name.clone(), value_of(value).unwrap()))
+        .collect()
+}
+
 fn steps(kind: &str, now: Value) -> Vec<bool> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds");
     let kind = Kind::load(&folder.join(kind)).unwrap();
-    let now = now.as_object().unwrap().iter();
-    let now: Values = now
-        .map(|(name, value)| (name.clone(), value_of(value).unwrap()))
-        .collect();
-    kind.steps_at(&now).map(|(_, reached)| reached).collect()
+    kind.steps_at(&values(now))
+        .map(|(_, reached)| reached)
+        .collect()
 }
 
 #[test]
@@ -383,6 +396,7 @@ fn a_kind_is_asked_about_a_part_only_if_it_knows_parts() {
             settings: Values::new(),
             follow,
             contains: vec![],
+            measure: None,
         };
         let mut seen = asked(|ask| kind.look(ask, &[asks]).unwrap());
         (
@@ -506,6 +520,116 @@ fn a_kind_is_asked_about_a_change_only_if_it_can_tell() {
     change(&folder, "kind.json", |kind| kind["contains"] = json!(false));
     let (_, seen) = look(&[], Some(json!([])));
     assert!(matches!(seen, Seen::Unknown(..)), "{seen:?}");
+}
+
+/// An answer about another time than the one that somebody asked for is no answer.
+#[test]
+fn a_kind_is_asked_how_a_number_was_only_if_it_measures() {
+    let folder = example();
+    fs::remove_file(folder.path().join("main.mjs")).unwrap();
+    fs::write(folder.path().join("main.cjs"), RECORDS).unwrap();
+    change(&folder, "kind.json", |kind| {
+        kind["command"] = json!(["node", "./main.cjs"]);
+        kind["measures"] = json!(true);
+    });
+    const FROM: i64 = 1_798_185_600_000;
+    let look = |measure: Option<(i64, i64)>, measured: Option<Value>| {
+        let mut reading = json!({"title": "A", "version": "2", "fields": {}});
+        if let Some(measured) = measured {
+            reading["measured"] = measured;
+        }
+        let lines = json!([{"id": "a", "reading": reading}]);
+        fs::write(folder.path().join("says.json"), lines.to_string()).unwrap();
+        let asks = ToLook {
+            id: "a".into(),
+            measure,
+            ..ToLook::default()
+        };
+        let kind = Kind::load(folder.path()).unwrap();
+        let mut seen = asked(|ask| kind.look(ask, &[asks]).unwrap());
+        (
+            read(&folder.path().join("question.json")),
+            seen.remove("a").unwrap(),
+        )
+    };
+    let hour = Some((FROM, FROM + 3_600_000));
+    let good = json!({"highest": 0.5, "lowest": 0, "samples": 9,
+        "from": "2026-12-25T08:00:00.250Z", "until": "2026-12-25T09:00:00Z"});
+    let (question, seen) = look(hour, Some(good.clone()));
+    assert_eq!(
+        question["artifacts"][0]["measure"],
+        json!({"from": "2026-12-25T08:00:00.000Z", "until": "2026-12-25T09:00:00.000Z"})
+    );
+    let Seen::Reading(there) = seen else {
+        panic!("{seen:?}");
+    };
+    let expected = Measured {
+        highest: 0.5,
+        lowest: 0.0,
+        samples: 9.0,
+        from: FROM + 250,
+        until: FROM + 3_600_000,
+    };
+    assert_eq!(there.measured, Some(expected));
+    let (question, seen) = look(None, None);
+    assert_eq!(question["artifacts"], json!([{"id": "a"}]));
+    assert!(matches!(seen, Seen::Reading(look) if look.measured.is_none()));
+
+    let refused = |measure, given: Value| {
+        let (_, seen) = look(measure, Some(given.clone()));
+        assert!(matches!(seen, Seen::Unknown(..)), "{given}: {seen:?}");
+    };
+    refused(None, good.clone());
+    for (name, value) in [
+        ("from", json!("2026-12-25T07:59:59Z")),
+        ("until", json!("2026-12-25T09:00:01Z")),
+        ("until", json!("2026-12-25T08:00:00Z")),
+        ("until", json!("2026-02-30T08:00:00Z")),
+        ("highest", json!(-1)),
+        ("highest", Value::Null),
+        ("samples", json!(-1)),
+        ("limit", json!(1)),
+    ] {
+        let mut bad = good.clone();
+        bad[name] = value;
+        refused(hour, bad);
+    }
+    change(&folder, "kind.json", |kind| kind["measures"] = json!(false));
+    refused(hour, good);
+}
+
+/// Whoever moves it needs both ways, and nothing that only asks for it.
+#[test]
+fn a_share_names_a_way_to_give_it_and_one_to_take_it_away() {
+    let folder = example();
+    let share = json!({
+        "field": "percent",
+        "set": {"action": "set_percent", "input": "percent"},
+        "off": {"when": [{"field": "percent", "atMost": 0}], "action": "set_percent", "input": {"percent": 0}}
+    });
+    change(&folder, "kind.json", |kind| kind["share"] = share.clone());
+    let kind = Kind::load(folder.path()).unwrap();
+    let way = kind.share.unwrap();
+    let now = |fields: Value| way.now(&values(fields));
+    assert_eq!(now(json!({"percent": 25})), Some(25.0));
+    assert_eq!(now(json!({"percent": 0})), Some(0.0));
+    assert_eq!(now(json!({"state": "on"})), None);
+    change(&folder, "kind.json", |kind| {
+        kind["actions"][0]["later"] = json!({"happened": [{"field": "state", "is": "on"}]});
+    });
+    assert!(Kind::load(folder.path()).is_err());
+}
+
+/// Whoever cannot tell whether it is off cannot tell its share.
+#[test]
+fn a_flag_that_is_off_has_no_share_whatever_its_rule_says() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kinds/flag-file");
+    let way = Kind::load(&folder).unwrap().share.unwrap();
+    let now = |fields: Value| way.now(&values(fields));
+    assert_eq!(now(json!({"state": "off", "percent": 50})), Some(0.0));
+    assert_eq!(now(json!({"state": "on", "percent": 50})), Some(50.0));
+    assert_eq!(now(json!({"percent": 50})), None);
+    assert_eq!(now(json!({"state": "on"})), None);
 }
 
 /// Whoever writes a kind that can tell has to show each answer, and both turns.
@@ -893,6 +1017,7 @@ fn heard(kind: &Kind, over: Option<&str>) -> Vec<String> {
         settings: settings.clone(),
         follow: vec![],
         contains: vec![],
+        measure: None,
     };
     let asked = |asks: &dyn Fn(Ask<'_>)| {
         asked(|ask| asks(Ask { env: &env, ..ask }));

@@ -5,23 +5,23 @@ import { together } from "../api/host.ts";
 import * as paths from "../api/paths.ts";
 import type { Account, PutAway, SeeThread, StartThread, Thread, ThreadMessage } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/dialog.tsx";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
-import { Again, Dots, Outside, Settled, Snoozed, ToTask } from "../components/icons.tsx";
+import { Calendar } from "../components/calendar.tsx";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
+import { Again, ChevronDown, ChevronRight, Dots, Outside, Settled, Snoozed, ToTask } from "../components/icons.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/popover.tsx";
 import { BarEnd } from "../frame/Bar.tsx";
-import { PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
+import { afterMenu, PanelLink, PanelTitle } from "../frame/SidePanel.tsx";
 import { CLEANS_UP, Composer, Field, Known, notesOf, ROUND, SEND, Tool, useWritten, type Answers } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { Inert } from "../text/Text.tsx";
-import { arrive } from "../ui/focus.ts";
+import { arrive, onTab, staysThere } from "../ui/focus.ts";
 import { Act, Place, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
-import { go, href, openPanel } from "../ui/route.ts";
-import { useClock } from "../ui/settings.ts";
+import { go, href } from "../ui/route.ts";
+import { useClock, useSettings } from "../ui/settings.ts";
 import { useConfirmed, useShown } from "../ui/shown.ts";
-import { chosenTime, laterFrom, typedAs } from "../ui/snooze.ts";
+import { lastDay, laterFrom, MORNING, timeOn, TIMES } from "../ui/snooze.ts";
 import { useChange, useDemo, useDraft, useHost, useRead, useSending, useStatus, useUnsure } from "../ui/use.ts";
-import { accountName, tooLong } from "../ui/words.ts";
+import { accountName, clockOnly, tooLong } from "../ui/words.ts";
 import { NotListed } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { chosenAccount, notReady } from "./facts.ts";
@@ -61,7 +61,7 @@ function Begin({ last }: { last: Thread | undefined }) {
   const [told, tell] = useDraft<Omit<StartThread, "requestId">>("new-thread sent");
   const over = told !== undefined && !unsure && !sending;
   useEffect(() => { if (over) tell(undefined); }, [over, tell]);
-  useEffect(() => { arrive(document.getElementById("new-thread")); }, []);
+  useEffect(() => { if (!staysThere()) arrive(document.getElementById("new-thread")); }, []);
   const set = (more: Partial<Draft>) => {
     const next = { ...draft, ...more };
     keep(next.text || next.folder ? next : undefined);
@@ -139,7 +139,7 @@ function ThreadTool({ accounts, of: { payer: { account }, choosing, agent }, sen
 
 export const theAgent = ({ id, status, run }: Thread): Answers => ({
   is: "agent", talk: paths.read.threadTalk(id), answers: paths.read.thread(id), log: paths.read.threadLog(id), atWork: status === "working", run,
-  stop: { path: `${paths.thread(id)}/stop`, shows: paths.read.thread(id) },
+  stop: { path: `${paths.thread(id)}/stop`, shows: paths.read.thread(id) }, rewords: { path: `${paths.read.threadTalk(id)}/change`, shows: paths.read.thread(id), longest: LONGEST_MESSAGE },
 });
 
 export function ThreadPage({ id }: { id: string }) {
@@ -150,7 +150,7 @@ export function ThreadPage({ id }: { id: string }) {
       {({ thread, talk }) => (
         <div className={TALK}>
           <Title name={thread.begins} focus={false} className="sr-only"><Inert text={thread.begins} /></Title>
-          <Tools thread={thread} newest={talk.at(-1)?.n ?? thread.newest} accounts={accounts} />
+          <Tools thread={thread} newest={talk.at(-1)?.n ?? thread.newest} />
           <Place id="thread-tools" />
           <Became thread={thread} />
           <Conversation to={theAgent(thread)} talk={talk} accounts={accounts} foot={<Reply thread={thread} talk={talk} accounts={accounts} />} />
@@ -180,6 +180,24 @@ export function ThreadPanel({ id }: { id: string }) {
   );
 }
 
+/** Every line of what its agent did, beside the thread. */
+export function LogPanel({ id }: { id: string }) {
+  const accounts = useAccounts().value;
+  return (
+    <WaitPage of={useRead(paths.read.thread(id))} name="thread">
+      {({ status, run, reads, begins }) => (
+        <>
+          <PanelTitle name={`The log of its runs: ${begins}`}>The log of its runs</PanelTitle>
+          <div className="mx-auto grid w-full max-w-232 grid-cols-[minmax(0,1fr)] gap-4 px-4 pt-4 pb-10">
+            {reads && <Reads reads={reads} />}
+            <Conversation to={{ is: "worker", log: paths.read.threadLog(id), atWork: status === "working", run }} accounts={accounts} opened />
+          </div>
+        </>
+      )}
+    </WaitPage>
+  );
+}
+
 /** On a small screen, and beside a panel, only its sign. */
 const WORDS = "@max-3xl/bar:sr-only";
 const SIZE = "min-h-8 no-underline @max-3xl/bar:w-8 @max-3xl/bar:px-0 touch:min-w-touch";
@@ -192,9 +210,8 @@ const IN_MENU = "hidden max-[20rem]:flex";
 const RESTS_NOT = "threads-at-work";
 
 /** What the owner does with the thread as a whole. */
-function Tools({ thread, newest, accounts }: { thread: Thread; newest: number; accounts: Account[] | undefined }) {
-  const { id, status, place, reads } = thread;
-  const [log, open] = useState(false);
+function Tools({ thread, newest }: { thread: Thread; newest: number }) {
+  const { id, status, place } = thread;
   const [snoozing, snooze] = useState(false);
   const [sign, menu] = [useRef<HTMLButtonElement>(null), useRef<HTMLButtonElement>(null)];
   const { busy, put } = usePutAway(thread, newest);
@@ -218,22 +235,15 @@ function Tools({ thread, newest, accounts }: { thread: Thread; newest: number; a
         <Button variant="outline" className={cn(IN_BAR, ROOM)} disabled={works || busy} focusableWhenDisabled {...why} onClick={() => put(!settled)}>{settled ? <Again /> : <Settled />}<span className={WORDS}>{settle}</span></Button>
         <PanelLink panel={turn} className={cn(buttonVariants(), SIZE, TURN, ROOM)}><ToTask /><span className={WORDS}>Turn into a task</span></PanelLink>
         <DropdownMenu>
-          <DropdownMenuTrigger ref={menu} render={<Button variant="ghost" size="icon" aria-label="More about this thread" />}><Dots /></DropdownMenuTrigger>
+          <DropdownMenuTrigger ref={menu} id="more-thread" render={<Button variant="ghost" size="icon" aria-label="More about this thread" />}><Dots /></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => snooze(true)}>{snoozes}…</DropdownMenuItem>
             <DropdownMenuItem className={IN_MENU} disabled={works || busy} onClick={() => put(!settled)}>{settle}</DropdownMenuItem>
-            <DropdownMenuItem className={IN_MENU} onClick={() => openPanel(turn)}>Turn into a task</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => open(true)}>The log of its runs</DropdownMenuItem>
+            <DropdownMenuItem className={IN_MENU} onClick={() => afterMenu(turn)}>Turn into a task</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => afterMenu(`log.${id}`)}>The log of its runs</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </BarEnd>
-      <Dialog open={log} onOpenChange={open}>
-        <DialogContent className="max-w-3xl">
-          <DialogHeader><DialogTitle>The log of its runs</DialogTitle></DialogHeader>
-          {reads && <Reads reads={reads} />}
-          <Conversation to={{ is: "worker", log: paths.read.threadLog(id), atWork: status === "working", run: thread.run }} accounts={accounts} opened />
-        </DialogContent>
-      </Dialog>
     </>
   );
 }
@@ -260,35 +270,53 @@ function usePutAway({ id, status, run: { generation } }: Thread, newest: number)
   return { busy: change.busy, put };
 }
 
+/** Opens a long menu where its choice is, and not at midnight. */
+function showIt(row: HTMLElement | null) {
+  requestAnimationFrame(() => {
+    const menu = row?.closest("[role=menu]");
+    if (row && menu) menu.scrollTop += row.getBoundingClientRect().top - menu.getBoundingClientRect().top - (menu.clientHeight - row.offsetHeight) / 2;
+  });
+}
+
 /** Until when. Without a time it is back now. */
 function Until({ place, until, put }: { place: Thread["place"]; until: string | undefined; put: (until?: Date) => void }) {
   const host = useHost();
   const clock = useClock();
+  const { hours } = useSettings();
+  const timeName = (at: Date) => clockOnly(at, hours);
   // What the Host takes for now, in the time zone of this device.
   const now = () => new Date(host.time() ?? Date.now());
   const [later] = useState(() => laterFrom(now()));
-  const [typed, type] = useState(() => typedAs(later[later.length - 2]!.at));
+  const [other, choose] = useState(false);
+  const [day, setDay] = useState(later[later.length - 2]!.at);
+  const [minutes, setMinutes] = useState(MORNING * 60);
   const [tried, setTried] = useState(false);
-  const chosen = chosenTime(typed, now());
-  const wrong = tried && typeof chosen === "string" ? chosen : undefined;
+  const chosen = timeOn(day, minutes);
+  const over = chosen <= now();
   const id = useId();
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-1">
       {place === "snoozed" && until !== undefined && <p className="px-2 pt-1 text-sm text-muted-foreground">Snoozed until <When at={until} />.</p>}
       {place !== "yours" && <Button variant="ghost" className={ONE} onClick={() => put()}>Take it back now</Button>}
       {later.map(({ name, at }) => <Button key={name} variant="ghost" className={ONE} onClick={() => put(at)}>{name}<span className="ml-auto text-sm text-muted-foreground"><span className="sr-only">, </span>{clock(at)}</span></Button>)}
-      <form noValidate className="field mt-1 border-t border-border px-2 pt-2 pb-1" onSubmit={(event) => {
-        event.preventDefault();
-        setTried(true);
-        if (typeof chosen !== "string") put(chosen);
-      }}>
-        <label htmlFor={id}>Or until</label>
-        <div className="flex flex-wrap gap-2">
-          <input id={id} type="datetime-local" value={typed} onChange={(event) => type(event.target.value)} aria-invalid={wrong !== undefined} aria-describedby={wrong && `${id}-wrong`} className="w-auto! min-w-52 flex-1" />
-          <Button type="submit" variant="outline">Snooze</Button>
+      <Button variant="ghost" className={ONE} aria-expanded={other} aria-controls={other ? id : undefined} onClick={() => choose(!other)}>Another day or time<ChevronRight className={cn("ml-auto size-4 text-muted-foreground", other && "rotate-90")} /></Button>
+      {other && (
+        <div id={id} className="grid grid-cols-[minmax(0,1fr)] gap-2 border-t border-border px-2 pt-2 pb-1">
+          <Calendar value={day} first={now()} last={lastDay(now())} onChange={setDay} />
+          <div className="flex items-center gap-2">
+            <DropdownMenu>
+              <DropdownMenuTrigger aria-label={`Time: ${timeName(chosen)}`} render={<Button variant="outline" className="flex-1 justify-between border-input font-normal" />}>{timeName(chosen)}<ChevronDown /></DropdownMenuTrigger>
+              <DropdownMenuContent className="max-h-60">
+                <DropdownMenuRadioGroup value={minutes} onValueChange={(next: number) => setMinutes(next)}>
+                  {TIMES.map((one) => <DropdownMenuRadioItem key={one} value={one} ref={one === minutes ? showIt : undefined}>{timeName(timeOn(day, one))}</DropdownMenuRadioItem>)}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button aria-describedby={tried && over ? `${id}-wrong` : undefined} onClick={() => { setTried(true); if (!over) put(chosen); }}>Snooze</Button>
+          </div>
+          {tried && over && <p id={`${id}-wrong`} role="alert" className="text-sm text-destructive">This time is over already.</p>}
         </div>
-        {wrong && <p id={`${id}-wrong`} role="alert" className="text-sm text-destructive">{wrong}</p>}
-      </form>
+      )}
     </div>
   );
 }
@@ -343,7 +371,7 @@ function Reply({ thread, talk, accounts }: { thread: Thread; talk: ThreadMessage
   });
   // An agent at work gets the words without the choice, which stays for the next one.
   const starts = written.told ? !written.told.working : !works;
-  useEffect(() => { arrive(document.getElementById(FIELD)); }, [id]);
+  useEffect(() => { if (!staysThere() && !onTab()) arrive(document.getElementById(FIELD)); }, [id]);
   return (
     <Composer to={theAgent(thread)} talk={talk} written={written} id={FIELD} label="Write back" placeholder="Write to the agent…" change={change} payer={paying.payer}
       off={isEnding ? CLEANS_UP : undefined} reads={reads && FOLDER_SAYS} {...(starts && { done: paying.choosing.drop })}

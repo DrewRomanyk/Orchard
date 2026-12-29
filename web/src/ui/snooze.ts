@@ -2,7 +2,8 @@
 
 export interface Later { name: string; at: Date }
 
-const MORNING = 9;
+/** The hour at which a day begins. */
+export const MORNING = 9;
 
 /** The usual times, the next one first. */
 export function laterFrom(now: Date): Later[] {
@@ -20,16 +21,11 @@ export function laterFrom(now: Date): Later[] {
   ];
 }
 
-/** What stands in a field for a day and a time, which knows no time zone. */
-export const typedAs = (at: Date): string => new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+/** The Host takes a moment from now until 366 days on. A day less leaves room for the hour of summer time, so every time of the last day is one. */
+export const lastDay = (now: Date): Date => new Date(now.getFullYear(), now.getMonth(), now.getDate() + 364);
 
-/** The Host takes a moment from now until a year on. */
-const DAYS = 366;
+/** The times of a day to choose from, in minutes after midnight. */
+export const TIMES = Array.from({ length: 48 }, (_, i) => i * 30);
 
-/** Why this cannot be the time, or the moment that it means. */
-export function chosenTime(typed: string, now: Date): Date | string {
-  const at = new Date(typed);
-  if (Number.isNaN(at.getTime())) return "Choose a day and a time.";
-  if (at <= now) return "This time is over already.";
-  return at.getTime() > now.getTime() + DAYS * 24 * 60 * 60 * 1000 ? "That is more than a year from now." : at;
-}
+/** That time on that day, by the clock of this device. */
+export const timeOn = (day: Date, minutes: number): Date => new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(minutes / 60), minutes % 60);

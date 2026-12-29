@@ -782,6 +782,7 @@ fn a_part_that_was_asked_about_is_missing_only_if_the_program_answered() {
         signed: vec![],
         data: String::new(),
         contains: None,
+        measured: None,
         parts,
     };
     let of_version = |version: &str, runs: Option<Vec<Part>>| {

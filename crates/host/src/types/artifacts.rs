@@ -960,6 +960,8 @@ received! {
         again_of: Option<Id>,
         /// `AfterDraft.by_itself` as on screen, for the action with `KindAction.onlyYou`.
         by_itself: Option<Vec<ActsThen>>,
+        /// The unsuccessful action whose text was brought back for a new attempt.
+        retry_of: Option<Id>,
     }
 
     struct DeclineAction { request_id: RequestId, }

@@ -34,7 +34,7 @@ const MOST_SHOWN: i64 = 200;
 const MOST_NEWS: i64 = 100;
 
 /// What the store has to know of a kind, as it is for one artifact.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct OfKind {
     /// All of its files, see [`crate::KindYes::digest`].
     pub digest: String,

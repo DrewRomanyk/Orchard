@@ -1,6 +1,7 @@
 import type { InitiativeSummary, Project, TaskSummary, Thread } from "../api/types.ts";
 import { taskName } from "../ui/identity.ts";
-import { href } from "../ui/route.ts";
+import { toSettings } from "../ui/groups.ts";
+import { href, NEW, promptAt } from "../ui/route.ts";
 import { byUrgency, isQuiet, type State } from "./state.ts";
 
 export interface Hit {
@@ -35,7 +36,7 @@ const PLACES: [name: string, page: string, words: string][] = [
   ["Agents and plans", "accounts", "accounts settings budget limit agent"],
   ["Workflows", "packs", "settings skills packs bundles"],
   ["Artifact types", "kinds", "settings kinds artifact pull request flag panel program folder"],
-  ["Connected tools", "connected-tools", "settings read mcp claude code codex conversation disconnect"],
+  ["Connected tools", "connected-tools", "settings read mcp claude code codex conversation thread disconnect"],
   ["All projects", "projects", "settings list repositories"],
 ];
 
@@ -63,6 +64,9 @@ function rankTask(query: string, words: string[], task: TaskSummary, project: Pr
 const best = <T>(all: T[], rankOf: (one: T) => number | undefined): T[] => all
   .flatMap((one) => { const at = rankOf(one); return at === undefined ? [] : [{ one, at }]; })
   .sort((a, b) => a.at - b.at).map(({ one }) => one);
+
+/** Of these alone, by their names. Without words it is all of them, in the order they come. */
+export const findNamed = <T extends { name: string }>(query: string, all: T[]): T[] => { const words = wordsOf(query); return best(all, ({ name }) => rankFor(words, name)); };
 
 /** Of these tasks alone, to choose one of them. Without words it is all of them, in the order they come. */
 export function findTasks(query: string, projects: Project[], tasks: TaskSummary[]): { label: string; tasks: { task: TaskSummary; beside: Project | undefined }[] }[] {
@@ -92,9 +96,9 @@ export function find(query: string, { projects = [], tasks = [], initiatives, th
     return { to: href(["tasks", task.id]), name: task.title, short: task.shortName, ...(beside && { beside }), ...(state && { state }) };
   };
   const start: [Hit, string][] = [
-    ...(target === undefined ? [] : [[{ to: href(["projects", target, "new"]), name: "New task", starts: true }, "create add write"] satisfies [Hit, string]]),
+    ...(target === undefined ? [] : [[{ to: promptAt(target), name: "New task", starts: true }, "create add write"] satisfies [Hit, string]]),
     ...(projects.find((project) => project.id === target)?.upstream ? [[{ to: href(["projects", target!, "review"]), name: "Review a pull request", starts: true }, "github link others look"] satisfies [Hit, string]] : []),
-    [{ to: href(["projects", "new"]), name: "New project", starts: true }, "create add folder repository"],
+    [{ to: promptAt(NEW), name: "New project", starts: true }, "create add folder repository"],
     [{ to: href(["threads", "new"]), name: "New thread", starts: true }, "create ask talk think chat"],
   ];
   const words = wordsOf(query);
@@ -114,7 +118,7 @@ export function find(query: string, { projects = [], tasks = [], initiatives, th
   return [
     ...group("Start", best(start, ([one, more]) => rank(one.name, more)).map(([one]) => one)),
     ...group("Projects", best(projects, (project) => rank(project.name, project.identity.key)).map((of) => ({ to: href(["projects", of.id]), name: of.name, of })), 6),
-    ...group("Settings of projects", best(settings, ({ name }) => rank(name, "settings checks branch commands")).map((of) => ({ to: href(["projects", of.id, "settings"]), name: `Settings of ${of.name}`, of })), 6),
+    ...group("Settings of projects", best(settings, ({ name }) => rank(name, "settings checks branch commands")).map((of) => ({ to: toSettings(of.id, rank(of.name, "settings") === undefined ? "work" : "general"), name: `Settings of ${of.name}`, of })), 6),
     ...group("Who accepts results", best(near, ({ name }) => rank(`Who accepts results in ${name}`, "approve decide")).map((of) => ({ to: href(["projects", of.id, "accepts"]), name: `Who accepts results in ${of.name}`, of })), 6),
     ...group("Leads", best(leads, ({ name }) => rank(`The Lead of ${name}`, "write message talk ask")).map((of) => ({ to: href(["projects", of.id], { panel: `lead.${of.id}` }), name: `The Lead of ${of.name}`, of })), 6),
     ...group("Initiatives", best(initiatives?.value ?? [], (one) => rank(one.name, of.get(one.projectId)?.name)).map(({ id, name, projectId }) => {

@@ -38,11 +38,11 @@ The price is a border that a panel cannot cross even where it would be nice, and
 
 ## Who may trigger an action
 
-The owner chooses for each project and action: only me, the Lead, the worker of the task, or by itself under conditions. The words are those of [decision 012](012-who-decides.md), the two do not share a table: accepting a result is about a commit of Orchard's, and this is about something outside.
+The owner chooses for each project and action: only me, the Lead, the worker of the task, or by itself under conditions. The words are those of [decision 012](012-who-decides.md), the two do not share a table: accepting a result is about a commit of Orchard's, and this is about something outside. A flag that opens in steps has a right of its own, see [020](020-rollout.md).
 
 - **Nothing is special about a merge.** It is one action of one kind. A path of its own would be code that knows GitHub.
 - **A rule compares closed fields only.** A text could be written by anybody.
-- **A rule rests on the fields that it names and not on the version.** Two switches in one file share a version. If each new version were a reason, somebody who edits one switch would move the other. A kind cannot repair that, because its version has to protect the whole file.
+- **A rule rests on the fields that it names and not on the version.** Several artifacts can share a version, such as two switches in one file. If each new version were a reason, somebody who edits one would move the other. The kinds that come along give each switch a version of its own, but Orchard cannot rely on that for the kind of a stranger.
 - **No rule acts at a draft,** nor after it without a yes of the owner to exactly that version ([why](014-publishing.md#nothing-acts-at-a-draft-by-itself)).
 - **A rule counts only for links that the owner made or confirmed.** Otherwise a comment could talk an agent into linking somebody else's pull request, and the rule would merge it. What an action made waits for the same yes, because nobody read before which rules count for the new one. It does not take over the yes of the artifact that it came from, also not at the same place: that saves one tap and needs a second rule.
 - **What happens by itself goes on after the result is accepted.** “Merge when it is ready” is most useful exactly then. The Lead and the worker are through with the task, so their right ends there. Nobody acts for a dropped task, a complete initiative or an ended link.

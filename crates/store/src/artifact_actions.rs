@@ -135,6 +135,7 @@ pub struct NewAction<'a> {
     pub again_of: Option<&'a str>,
     /// What the owner read that their rules do here from then on, if it ends a draft.
     pub names: &'a [String],
+    pub retry_of: Option<&'a str>,
 }
 
 /// What the owner's page sent for it. The same again is the same tap.
@@ -148,15 +149,21 @@ pub struct SentYes<'a> {
     pub shown: &'a str,
     pub proposal: Option<&'a str>,
     pub again_of: Option<&'a str>,
+    pub retry_of: Option<&'a str>,
 }
 
 impl SentYes<'_> {
     fn what(&self) -> String {
-        json(&(
+        // Keep earlier tap keys byte for byte when there is no retry.
+        let key = json(&(
             ("act", self.artifact, self.action, values_json(self.given)),
             (self.version, self.reading, self.shown),
             (self.proposal, self.again_of),
-        ))
+        ));
+        match self.retry_of {
+            Some(previous) => json(&(key, previous)),
+            None => key,
+        }
     }
 }
 
@@ -171,6 +178,7 @@ impl<'a> NewAction<'a> {
             shown: self.shown,
             proposal: self.proposal,
             again_of: self.again_of,
+            retry_of: self.retry_of,
         }
     }
 }
@@ -314,6 +322,24 @@ impl Store {
         only_archived(&self.0, space, artifact).await
     }
 
+    /// Approval and edits can change who decided, but the proposal stays in the history.
+    pub async fn retry_of_draft(
+        &self,
+        space: &str,
+        artifact: &str,
+        action: &str,
+        previous: &str,
+    ) -> Result<bool> {
+        sqlx::query_scalar(
+            "WITH RECURSIVE tries(id) AS (
+                SELECT ?4 UNION SELECT a.again_of FROM artifact_actions a JOIN tries ON a.id=tries.id
+                WHERE a.space=?1 AND a.artifact=?2 AND a.action=?3 AND a.again_of IS NOT NULL
+            ) SELECT EXISTS(SELECT 1 FROM artifact_actions a JOIN tries ON tries.id=a.id
+                WHERE a.space=?1 AND a.artifact=?2 AND a.action=?3
+                AND (a.proposed_by IS NOT NULL OR a.moment IS NOT NULL OR a.by IN ('agent','lead','kind')))"
+        ).bind(space).bind(artifact).bind(action).bind(previous).fetch_one(&self.0).await
+    }
+
     /// The owner's yes. It is saved as running, and only then its program may start. There is no
     /// second one of the same action while nobody knows whether the first happened, unless the owner
     /// names that one, and none if it was done since the reading on screen.
@@ -366,6 +392,18 @@ impl Store {
             return Ok(Refusal::AlreadyAsked(at).into());
         }
         let open: Vec<_> = open.iter().map(|(id, _)| &**id).collect();
+        if let Some(previous) = new.retry_of {
+            let failed: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM artifact_actions a
+                 LEFT JOIN action_requests r ON r.space=a.space AND r.action=a.id
+                 WHERE a.space=? AND a.artifact=? AND a.action=? AND a.id=?
+                 AND (a.state IN ('refused','outdated','did_not') OR (a.state='asked' AND r.state='failed')))"
+            ).bind(tap.space).bind(new.artifact).bind(new.action).bind(previous)
+             .fetch_one(&mut *tx).await?;
+            if !failed || new.again_of.is_some() || new.proposal.is_some() {
+                return Ok(Refusal::Outdated.into());
+            }
+        }
         match new.again_of {
             None if !open.is_empty() => return Ok(Refusal::StillUnsure.into()),
             // Another one is unsure now than on screen, or none.
@@ -430,7 +468,7 @@ impl Store {
                 .bind(new.operation)
                 .bind(now)
                 .bind(tap.owner)
-                .bind(new.again_of)
+                .bind(new.again_of.or(new.retry_of))
                 .bind(new.runs)
                 .bind(values_json(&new.kind.settings))
                 .execute(&mut *tx)

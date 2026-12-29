@@ -100,6 +100,10 @@ desk! {
         decline_action(owner: &str, action: &str, no: DeclineAction) -> ArtifactAction;
         /// Whether one happened of which nobody knows it.
         settle_action(owner: &str, action: &str, said: SettleAction) -> ArtifactAction;
+        /// Orchard moves the flags of the approved design from now on.
+        let_move(owner: &str, task: &str, new: LetMove) -> Task;
+        /// What the owner wants with a flag that Orchard moves. Off answers once that was tried.
+        move_rollout(owner: &str, rollout: &str, new: MoveRollout) -> Task;
         /// What the task wants to hear of it. It also confirms a link of an agent.
         change_link(owner: &str, link: &str, new: ChangeLink) -> Artifact;
         unlink(owner: &str, link: &str, un: Unlink) -> Artifact;
@@ -110,6 +114,8 @@ desk! {
         repository(folder: &str) -> Repository;
         /// The folders in one of this computer. Without one, where the owner's projects are.
         folders(at: Option<String>) -> Folders;
+        /// Where a new project with this name would go. This makes nothing.
+        new_folder(name: &str) -> NewFolder;
         project_tasks(project: &str) -> Vec<TaskSummary>;
         /// Those of every project.
         tasks() -> Vec<TaskSummary>;
@@ -129,6 +135,8 @@ desk! {
         /// `of` is `Phase.newerBase` and `save` the number of the newest save, or 0. An answer about
         /// other ones is refused.
         newer_base(phase: &str, of: &str, save: i64) -> WouldBring;
+        /// What one more wait of this task would be about now.
+        could_wait(task: &str) -> CouldWait;
         /// For the owner to copy. This asks nobody.
         review_text(task: &str) -> ReviewText;
         /// What would be sent. This asks the project's place, and changes nothing there. `accepting`
@@ -175,6 +183,8 @@ desk! {
         thread_step(thread: &str, n: i64) -> AgentStep;
         /// What connected tools wrote down for the owner, the oldest first.
         drafts() -> Vec<Draft>;
+        /// One that waits, or that the owner gave to a Lead.
+        draft(draft: &str) -> Draft;
         /// Commands the owner tried since Orchard started, newest first.
         trials(project: &str) -> Vec<Trial>;
         /// How the owner prepares what its checks download, for the lock files on its base branch.
@@ -195,6 +205,8 @@ desk! {
         previews() -> Vec<Preview>;
 
         add_project(owner: &str, new: NewProject) -> Project;
+        /// The first words to the Lead of a project that has none, or that this makes.
+        begin_with_lead(owner: &str, new: BeginWithLead) -> Begun;
         change_project(owner: &str, project: &str, change: ChangeProject) -> Project;
         set_upstream(owner: &str, project: &str, set: SetUpstream) -> Project;
         set_how_to_try(owner: &str, project: &str, set: SetHowToTry) -> Project;
@@ -234,6 +246,8 @@ desk! {
         /// Starts nothing. It stops a Lead at work, if the owner saw that it was.
         refresh_lead(owner: &str, project: &str, refresh: RefreshLead) -> Vec<LeadMessage>;
         write_to_lead(owner: &str, project: &str, write: WriteToLead) -> Vec<LeadMessage>;
+        /// What the owner wrote and no agent got yet gets another wording, or is taken back.
+        change_words_to_lead(owner: &str, project: &str, change: ChangeWords) -> Vec<LeadMessage>;
         accept_proposal(owner: &str, project: &str, accept: AcceptProposal) -> Vec<Proposal>;
         decline_proposal(owner: &str, project: &str, decline: DeclineProposal) -> Vec<Proposal>;
         add_task(owner: &str, project: &str, new: NewTask) -> Task;
@@ -249,6 +263,7 @@ desk! {
         resume(owner: &str, phase: &str, resume: Continue) -> Task;
         stop(owner: &str, phase: &str, stop: Stop) -> Task;
         add_note(owner: &str, phase: &str, note: Note) -> Task;
+        change_note(owner: &str, phase: &str, change: ChangeNote) -> Task;
         decide_result(owner: &str, phase: &str, decision: ResultDecision) -> Task;
         reopen(owner: &str, phase: &str, reopen: Reopen) -> Task;
         take_result(owner: &str, phase: &str, take: TakeResult) -> Task;
@@ -279,6 +294,7 @@ desk! {
         take_back_reader(owner: &str, reader: &str, take: TakeBackReader) -> Vec<Reader>;
         start_thread(owner: &str, start: StartThread) -> Thread;
         write_in_thread(owner: &str, thread: &str, write: WriteInThread) -> Thread;
+        change_words_in_thread(owner: &str, thread: &str, change: ChangeWords) -> Thread;
         stop_thread(owner: &str, thread: &str, stop: Stop) -> Thread;
         /// Its answers are read up to this message.
         see_thread(owner: &str, thread: &str, see: SeeThread) -> Thread;
@@ -855,6 +871,9 @@ told! {
         /// Only for a Lead. The threads that the owner handed over in that conversation.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         threads: Vec<ThreadToRead>,
+        /// Only for a Lead. The drafts of connected tools that the owner gave it in that conversation.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        drafts: Vec<DraftToRead>,
     }
 
     /// What the owner or one of these agents wrote. It names a thread only by its ID, because the
@@ -875,9 +894,29 @@ told! {
         /// Where the owner wants what they ask for.
         #[serde(skip_serializing_if = "Option::is_none")]
         initiative: Option<Id>,
+        /// The draft that they gave with it, by its number in `drafts`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        draft: Option<i64>,
     }
 
     struct HandedThread { thread_id: Id, newest: i64, }
+
+    /// What a connected tool wrote down. The tool also reads what workers wrote, so any of it can be
+    /// from outside.
+    struct DraftToRead {
+        draft: i64,
+        /// What it is, before the agent reads it.
+        note: &'static str,
+        tool: String,
+        title: String,
+        outcome: String,
+        /// Left out if the tool wrote none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        design: Option<String>,
+        /// How many characters at the end of the design are left out.
+        #[serde(skip_serializing_if = "is_zero")]
+        left_out: i64,
+    }
 
     /// A talk of the owner with an agent that knows no project.
     struct ThreadToRead {
@@ -914,8 +953,9 @@ told! {
     struct Question {
         #[serde(flatten)]
         request: HelpRequest,
-        /// The approval the question is about.
-        design: ApprovedDesign,
+        /// The approval the question is about. Absent if an earlier question of the same task has it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        design: Option<ApprovedDesign>,
         /// As in the brief of a worker there.
         #[serde(skip_serializing_if = "Option::is_none")]
         origin: Option<String>,
@@ -1089,6 +1129,9 @@ told! {
         state: ProposalState,
         why: String,
         titles: Vec<String>,
+        /// Those of `titles` that the owner left out when they accepted the list. They are no tasks.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        left_out: Vec<String>,
     }
 
     struct PlannedTask {
@@ -1219,6 +1262,9 @@ taken! {
         options: Vec<Choice>,
         requested_scope: Option<String>,
         presentation: Option<Presentation>,
+        /// The first one is the call itself.
+        #[serde(default)]
+        more_questions: Vec<RequestHelp>,
     }
 
     struct DesignRef { artifact_ref: String, revision: Option<String>, }
@@ -1350,7 +1396,8 @@ taken! {
         why: String,
     }
 
-    struct ProposedDesign { text: String, accept: bool, }
+    /// It has either `text` or `draft`.
+    struct ProposedDesign { text: Option<String>, draft: Option<i64>, accept: bool, }
 
     struct ProposedStarts { account: Id, phases: Vec<String>, }
 

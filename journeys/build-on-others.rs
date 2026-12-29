@@ -293,6 +293,8 @@ fn a_phase_without_the_merge_says_so_and_asks_the_owner_once_if_nobody_can_tell(
     let (path, mut back) = decide(&orchard.task(&doors), "Verify", "send_back");
     back["note"] = "Look again.".into();
     orchard.tap(&path, &back);
+    // A page says only now that the edits of the last run are not kept yet.
+    orchard.until_status(&doors, "Verify", "continue");
     orchard.resume(&doors, "Verify");
     ends("Verify", true);
     orchard.accept(&doors, "Verify", true);
@@ -1070,7 +1072,11 @@ fn finished_work_is_sent_with_a_tap_and_its_merge_is_seen() {
 }
 
 /// The data as version 16 had it, when a task could have only one pull request.
-const ONE_FOR_EACH_TASK: &str = "ALTER TABLE sendings DROP COLUMN onto; DROP INDEX sent_once;
+const ONE_FOR_EACH_TASK: &str = "DROP TRIGGER drafts_marked_insert; DROP TRIGGER drafts_marked_update;
+    DROP TRIGGER drafts_marked_same; DROP TRIGGER drafts_marked_sent; DROP TRIGGER drafts_marked_known;
+    DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_new_design; DROP TRIGGER draft_yes_brought_back;
+    DROP TRIGGER draft_yes_dropped; DROP VIEW artifacts_of_tasks; DROP VIEW artifacts_sent_as_drafts;
+    DROP VIEW drafts_sent; ALTER TABLE sendings DROP COLUMN onto; DROP INDEX sent_once;
     ALTER TABLE sendings DROP COLUMN joined;
     ALTER TABLE sendings DROP COLUMN later;
     CREATE UNIQUE INDEX sent_once ON sendings (space, task) WHERE state <> 'set_aside';

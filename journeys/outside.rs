@@ -94,6 +94,7 @@ impl Letter {
                 all.iter().map(one).collect()
             }),
             place: self.place.map(Into::into),
+            measured: None,
         }
     }
 }

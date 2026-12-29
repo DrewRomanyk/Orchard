@@ -176,6 +176,50 @@ pub struct Look {
     pub parts: Option<Followed>,
     /// Exactly what was asked, in that order. `None` if its kind cannot tell.
     pub contains: Option<Vec<Contained>>,
+    /// `None` if nobody asked, or its source knows nothing about that time.
+    pub measured: Option<Measured>,
+}
+
+/// How a number was between two moments, as its source says it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Measured {
+    /// The highest and the lowest of everything that is known in that time.
+    pub highest: f64,
+    pub lowest: f64,
+    /// How much was measured, such as requests.
+    pub samples: f64,
+    /// The last part of that time in which nothing is missing.
+    pub from: i64,
+    pub until: i64,
+}
+
+/// How a kind gives something to a part of the people, and to nobody.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ByShare {
+    /// The field with the share in percent.
+    pub field: String,
+    /// The action that sets a share, and its input for that.
+    pub set: String,
+    pub input: String,
+    /// Nobody has it if all of these hold, whatever the field says.
+    pub off_if: Vec<Condition>,
+    pub off: String,
+    pub off_input: Values,
+}
+
+impl ByShare {
+    /// In percent. `None` if nobody knows it.
+    pub fn now(&self, fields: &Values) -> Option<f64> {
+        let holds: Vec<_> = self.off_if.iter().map(|one| one.holds(fields)).collect();
+        if holds.contains(&Some(false)) {
+            return match fields.get(&self.field) {
+                Some(Value::Number(share)) => Some(*share),
+                _ => None,
+            };
+        }
+        // Whoever cannot tell whether it is off cannot tell its share.
+        (!holds.contains(&None)).then_some(0.0)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,64 +1,54 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { LONGEST_FOR_LEAD } from "../api/generated.ts";
 import { together } from "../api/host.ts";
+import { NEW_TASK } from "../api/kept.ts";
 import * as paths from "../api/paths.ts";
-import type { Account, Agent, InitiativeSummary, Lead, LeadMessage, Project, SetLead, Thread, ThreadMessage } from "../api/types.ts";
+import type { Account, InitiativeSummary, LeadMessage, Project, Thread, ThreadMessage } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Talk } from "../components/icons.tsx";
-import { Segmented } from "../components/segmented.tsx";
 import { PanelLink, PanelTitle, useRoomForPanel } from "../frame/SidePanel.tsx";
-import { Composer, useWish } from "../talk/Composer.tsx";
+import { useWish, type Written } from "../talk/Composer.tsx";
 import { Conversation } from "../talk/Conversation.tsx";
 import { atBeginning } from "../talk/history.ts";
-import { isWaiting } from "../talk/steps.ts";
 import { Words } from "../talk/Steps.tsx";
 import { Inert, OneLine, Said } from "../text/Text.tsx";
-import { Act, More, Quote, Wait, When } from "../ui/parts.tsx";
+import { More, Wait, When } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
-import { go, href } from "../ui/route.ts";
-import { useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDemo, useDraft, useHost, useRead } from "../ui/use.ts";
+import { go, href, NEW } from "../ui/route.ts";
+import { focusOn, useDraft, useHost, useRead } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
-import { NotListed, PaidBy } from "./AgentLine.tsx";
-import { sentAsks } from "./Asks.tsx";
 import { leadPanel } from "./about.ts";
-import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
 import { InitiativeChoice, ProjectChoice } from "./Choices.tsx";
-import { accountsChanged, notReady, terms } from "./facts.ts";
 import { NewInitiativeForm } from "./InitiativeForm.tsx";
-import { theLead, toLead } from "./LeadRun.tsx";
-import { LeadTool } from "./LeadTalk.tsx";
 import { useAccounts } from "./Limit.tsx";
-import { ModelPicker } from "./ModelPicker.tsx";
-import { ChooseRepository } from "./NewProject.tsx";
-import { moveWords, TaskOfThread, useTaskSent } from "./NewTask.tsx";
-import { Through } from "./Plugins.tsx";
 import { theAgent } from "./Threads.tsx";
+import { ToTheLead, useBegunIn, useChosenLead, WISH, type Where } from "./ToLead.tsx";
 
-// Where the owner makes a task of a thread: they hand it to the Lead of a project, which then proposes tasks, or write the task themselves. See docs/decisions/017-threads.md.
+// Where the owner makes a task of a thread: they hand it to the Lead of a project, which then proposes tasks. See docs/decisions/017-threads.md.
 
 const LINK = "text-primary";
 
 /** What the owner chose here. It stays while they look elsewhere. */
 interface Turn {
+  /** Its ID, or "new". */
   project?: string;
   /** For each project the one they chose in it. The name is there before the list has a new one. */
   initiatives?: Record<string, { id: string; name: string }>;
-  /** They write the task themselves. */
-  self?: boolean;
-  /** What they make new right here. */
-  adds?: "project" | "initiative" | undefined;
+  /** They make a new initiative right here. */
+  adds?: boolean | undefined;
   /** How often they began that. An answer belongs to the form that asked for it, and not to one that they opened since. */
   began?: number;
 }
-const turnOf = (thread: string) => `thread ${thread} turn`;
+/** There is one wish for each thread. */
+const aboutThread = (id: string) => `${NEW_TASK} of thread ${id}`;
+const turnOf = (thread: string) => `${aboutThread(thread)} turn`;
 const useTurn = (thread: string) => useDraft<Turn>(turnOf(thread));
 
-/** An address from before, when each of these was a page. It opens the same beside the thread. */
-export function ToTurn({ thread, ...more }: { thread: string } & Pick<Turn, "project" | "self" | "adds">) {
+/** An address from before, when each of these was a page. It opens the same beside the thread. `project` can be "new". */
+export function ToTurn({ thread, project }: { thread: string; project?: string | undefined }) {
   const [turn, keep] = useTurn(thread);
   useEffect(() => {
-    keep({ ...turn, ...more });
+    if (project !== undefined) keep({ ...turn, project });
     go(href(["threads", thread], { panel: `turn.${thread}` }), { replace: true });
   }, []);
   return null;
@@ -72,7 +62,7 @@ export function TurnPanel({ id }: { id: string }) {
       <PanelTitle name="Turn into a task">Turn into a task</PanelTitle>
       <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-4 px-(--gutter) pt-4 pb-10">
         <Wait of={together({ thread, talk, projects, initiatives })} what="the thread">
-          {({ thread, talk, projects, initiatives }) => <Where thread={thread} talk={talk} projects={projects} initiatives={initiatives} />}
+          {({ thread, talk, projects, initiatives }) => <Hand thread={thread} talk={talk} projects={projects} initiatives={initiatives} />}
         </Wait>
       </div>
     </div>
@@ -81,33 +71,30 @@ export function TurnPanel({ id }: { id: string }) {
 
 const [PROJECT, INITIATIVE] = ["turn-project", "turn-initiative"];
 
-function Where({ thread, talk, projects, initiatives }: { thread: Thread; talk: ThreadMessage[]; projects: Project[]; initiatives: InitiativeSummary[] }) {
+function Hand({ thread, talk, projects, initiatives }: { thread: Thread; talk: ThreadMessage[]; projects: Project[]; initiatives: InitiativeSummary[] }) {
   const accounts = useAccounts().value;
   const beside = useRoomForPanel();
-  const demo = useDemo();
   const host = useHost();
   const [turn = {}, keep] = useTurn(thread.id);
   // An answer can come long after its tap, so it looks at what holds by then.
   const now = () => host.draft<Turn>(turnOf(thread.id)) ?? {};
   const set = (more: Partial<Turn>) => keep({ ...now(), ...more });
-  const add = (adds: Turn["adds"]) => set({ adds, began: (now().began ?? 0) + 1 });
-  const stillAdds = () => now().adds === turn.adds && now().began === turn.began;
-  const { open } = useWish(aboutThread(thread.id));
+  const key = aboutThread(thread.id);
+  const wish = useWish(key);
   // What was sent went to one project. Until its end is known there is no other one. Without a Lead it cannot be sent again.
-  const under = projects.find(({ id, lead }) => id === open?.project && lead);
-  const chosen = projects.find(({ id }) => id === turn.project) ?? (projects.length === 1 ? projects[0] : undefined);
-  const project = under ?? chosen;
-  const sent = useTaskSent(project?.id ?? "", thread.id);
-  const self = !under && (turn.self === true || sent);
-  const locked = under !== undefined || sent;
+  const under = useBegunIn(key) ?? projects.find(({ id, lead }) => id === wish.open?.project && lead)?.id;
+  const chosen = under ?? turn.project ?? (projects.length ? undefined : NEW);
+  const project = projects.find(({ id }) => id === chosen) ?? (chosen === undefined && projects.length === 1 ? projects[0] : undefined);
+  const where: Where = project ? { project } : chosen === NEW ? NEW : undefined;
+  const locked = under !== undefined;
   // Afterwards it stays with that project.
-  const elsewhere = under !== undefined && (under !== chosen || turn.self === true);
-  useEffect(() => { if (elsewhere) set({ project: under!.id, self: false }); });
+  const elsewhere = locked && under !== turn.project;
+  useEffect(() => { if (elsewhere) set({ project: under }); }, [elsewhere, under]);
 
-  const adds = locked ? undefined : turn.adds === "project" && demo ? undefined : turn.adds;
+  const adds = !locked && project !== undefined && turn.adds === true;
   const all = initiatives.filter((one) => one.projectId === project?.id);
   const picked = project && turn.initiatives?.[project.id];
-  const its = under ? open?.told.initiative : picked?.id;
+  const its = wish.open ? wish.open.told.initiative : picked?.id;
   const known = all.find(({ id }) => id === its);
   const initiative = its === undefined ? undefined : { id: its, name: known?.name ?? picked?.name ?? "This initiative" };
   const over = known?.confirmedAt !== undefined && !locked ? "This initiative is complete. Choose another one, or none." : undefined;
@@ -115,50 +102,38 @@ function Where({ thread, talk, projects, initiatives }: { thread: Thread; talk: 
     const { [project!.id]: _, ...others } = now().initiatives ?? {};
     set({ adds: undefined, initiatives: one ? { ...others, [project!.id]: { id: one.id, name: one.name } } : others });
   };
-  const pickProject = (id: string) => {
-    if (project && self) moveWords(host, project.id, id, thread.id);
-    set({ project: id, adds: undefined });
-  };
-  const lead = project?.lead;
+  const pick = (to: string) => { set({ project: to, adds: undefined }); focusOn(to === NEW ? WISH : PROJECT); };
   return (
     <>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-1.5"><p className="text-sm font-semibold">Linked thread</p><p className="flex min-w-0 items-center gap-2 rounded-md border border-border px-3 py-1.5"><Talk className="size-4 shrink-0 text-muted-foreground" /><a className="flex min-h-7 min-w-0 flex-1 items-center text-foreground touch:min-h-touch" href={href(["threads", thread.id])}><OneLine text={thread.begins} /></a></p></div>
+      <Handed thread={thread} talk={talk} project={project} written={wish.to(project?.id ?? "")} accounts={accounts} />
       {!beside && <More title="Read the thread here">{() => <Conversation to={theAgent(thread)} talk={talk} accounts={accounts} fromTop />}</More>}
       <fieldset disabled={locked} className="grid grid-cols-[minmax(0,1fr)] gap-3">
         <div className="field">
           <label htmlFor={PROJECT}>Project</label>
-          <ProjectChoice id={PROJECT} projects={projects} value={adds === "project" ? undefined : project} disabled={locked} describedBy={project && !adds ? "turn-lead" : undefined} onChange={pickProject}
-            none={adds === "project" ? "New project" : projects.length ? "Choose a project" : "You have no project yet"} onNew={demo ? undefined : () => add("project")} className="border border-input text-foreground touch:min-h-touch" />
-          {project && adds !== "project" && <p id="turn-lead" className="text-sm text-muted-foreground">{lead ? <>Its Lead is on <Inert text={accountName(accounts, lead.accountId)} />.</> : "It has no Lead yet."}{project.paused && " It is paused."}</p>}
+          <ProjectChoice id={PROJECT} projects={projects} value={where === NEW ? NEW : project} disabled={locked} describedBy={project?.paused && "turn-paused"} onChange={pick} onNew={() => pick(NEW)} className="justify-between border border-input text-foreground touch:min-h-touch" />
+          {project?.paused && <p id="turn-paused" className="text-sm text-muted-foreground">It is paused.</p>}
         </div>
-        {project && adds !== "project" && (
+        {project && (
           <div className="field">
             <label htmlFor={INITIATIVE}>Initiative</label>
-            <InitiativeChoice id={INITIATIVE} describedBy={over && "turn-over"} value={its} adding={adds === "initiative"} disabled={locked} className="border border-input text-foreground touch:min-h-touch"
+            <InitiativeChoice id={INITIATIVE} describedBy={over && "turn-over"} value={its} adding={adds} disabled={locked} className="border border-input text-foreground touch:min-h-touch"
               initiatives={[...all.filter((one) => one.confirmedAt === undefined || one.id === its), ...(initiative && !known ? [initiative] : [])]}
-              onChange={(id) => pickInitiative(all.find((one) => one.id === id) ?? (id === its ? initiative : undefined))} onNew={() => add("initiative")} />
+              onChange={(id) => pickInitiative(all.find((one) => one.id === id) ?? (id === its ? initiative : undefined))} onNew={() => set({ adds: true, began: (now().began ?? 0) + 1 })} />
             {over && <p id="turn-over" role="status" className="text-sm">{over}</p>}
           </div>
         )}
       </fieldset>
-      {adds === "project" && <AddHere name="New project" cancel={() => { set({ adds: undefined }); focusOn(PROJECT); }}><ChooseRepository pick={({ id }) => {
-        if (!stillAdds()) return;
-        pickProject(id);
-        focusOn(PROJECT);
-      }} /></AddHere>}
-      {adds === "initiative" && project && <AddHere name="New initiative" cancel={() => { set({ adds: undefined }); focusOn(INITIATIVE); }}><NewInitiativeForm key={project.id} project={project} next={(made) => {
-        if (!stillAdds() || (now().project ?? project.id) !== project.id) return;
+      {adds && <AddHere name="New initiative" cancel={() => { set({ adds: undefined }); focusOn(INITIATIVE); }}><NewInitiativeForm key={project.id} project={project} from={wish.text.trim() || thread.begins} next={(made) => {
+        if (now().adds !== true || now().began !== turn.began || (now().project ?? project.id) !== project.id) return;
         pickInitiative(made);
         focusOn(INITIATIVE);
       }} /></AddHere>}
-      {project && !adds && (
+      {!adds && (
         <>
-          <fieldset disabled={locked}>
-            <Segmented aria-label="Who writes the task" options={{ lead: "The Lead proposes it", self: "I write it" }} value={self ? "self" : "lead"} onValueChange={(way) => set({ self: way === "self" })} />
-          </fieldset>
-          {self ? <TaskOfThread thread={thread.id} project={project} initiative={its} off={over} />
-            : lead ? <ForTheLead key={project.id} thread={thread} talk={talk} project={project} lead={lead} accounts={accounts} initiative={initiative} off={over} />
-            : <NoLead key={project.id} project={project} accounts={accounts} />}
+          {project?.lead && !locked && <Meanwhile key={project.id} project={project} accounts={accounts} />}
+          <ToTheLead where={where} label="What do you want from the Lead?" without="Write what you want first." written={wish.to(project?.id ?? "")} take={pick}
+            about={thread.begins} next={(to) => { keep(undefined); go(href(["projects", to], { panel: leadPanel(to) })); }} initiative={initiative && { ...initiative, off: over }}
+            {...(talk.length > 0 && { thread: { id: thread.id, newest: talk.at(-1)!.n, says: HANDED } })} />
         </>
       )}
     </>
@@ -173,99 +148,47 @@ const AddHere = ({ name, cancel, children }: { name: string; cancel: () => void;
   </section>
 );
 
-/** There is one wish for each thread. */
-const aboutThread = (id: string) => `thread ${id} task`;
-
-/** The field for a wish. Whoever has just chosen a Lead goes on there. */
-export const WISH = "wish";
 /** What stands beside the button, for whoever does not see the page. */
 const HANDED = "handed";
 
-interface ToLead {
-  thread: Thread; talk: ThreadMessage[]; project: Project; lead: Lead; accounts: Account[] | undefined; initiative: { id: string; name: string } | undefined; off: string | undefined;
+/** What the Lead writes while the owner is here. What stood there before is in its conversation. */
+function Meanwhile({ project, accounts }: { project: Project; accounts: Account[] | undefined }) {
+  const said = useRead(paths.read.leadTalk(project.id)).value;
+  return said && <Since project={project} said={said} accounts={accounts} />;
 }
-
-function ForTheLead(to: ToLead) {
-  const { project } = to;
-  const said = useRead(paths.read.leadTalk(project.id));
-  return <Wait of={said} what="what you and the Lead wrote">{(said) => <Wish {...to} said={said} />}</Wait>;
-}
-
-function Wish({ thread, talk, project, lead, said, accounts, initiative, off }: ToLead & { said: LeadMessage[] }) {
-  const written = useWish(aboutThread(thread.id)).to(project.id);
-  const change = useChange(undefined, true);
-  // What the Lead writes while the owner is here. What stood there before is in its conversation.
+function Since({ project, said, accounts }: { project: Project; said: LeadMessage[]; accounts: Account[] | undefined }) {
   const [before] = useState(() => said.at(-1)?.n ?? 0);
   const since = said.filter(({ n, from }) => n > before && from === "lead");
+  return since.length > 0 && (
+    <section aria-label="What the Lead wrote meanwhile" className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
+      <p>The Lead wrote meanwhile. The rest stands in <a className={LINK} href={href(["projects", project.id], { panel: leadPanel(project.id) })}>its thread</a>.</p>
+      {since.map((one) => <Said key={one.n} lead="says" by={`The Lead, with ${accountName(accounts, one.by)}`}><Words text={one.text} /></Said>)}
+    </section>
+  );
+}
+
+/** The thread, and what the Lead gets of it. After a lost answer that is what was sent, and not what came since. */
+function Handed({ thread, talk, project, written: { key, told }, accounts }: { thread: Thread; talk: ThreadMessage[]; project: Project | undefined; written: Written; accounts: Account[] | undefined }) {
+  const chosen = useChosenLead(key);
+  const said = useRead(project && paths.read.leadTalk(project.id)).value;
   const last = talk.at(-1);
   if (!last) return null;
-  const newest = written.told?.thread?.newest ?? last.n;
-  const theirs = () => go(href(["projects", project.id], { panel: leadPanel(project.id) }));
-  const sending = toLead(project.paused, lead, accounts?.find((one) => one.id === lead.accountId));
+  const newest = told?.thread?.newest ?? chosen.newest ?? last.n;
+  const upTo = talk.find(({ n }) => n === newest);
+  const long = talk.reduce((sum, { n, text }) => (n > newest ? sum : sum + [...text].length), 0) > LONGEST_FOR_LEAD || !atBeginning(talk);
+  const others = said?.some((one) => one.state !== undefined && one.state !== "answered" && one.thread && one.thread.threadId !== thread.id);
+  const lead = project?.lead?.accountId ?? chosen.accountId;
   return (
-    <>
-      <p className="text-muted-foreground">You say what you want, and the Lead of the project proposes tasks. None is there before you accept them. The thread stays.</p>
-      {since.length > 0 && (
-        <section aria-label="What the Lead wrote meanwhile" className="grid w-full grid-cols-[minmax(0,1fr)] gap-3">
-          <p>The Lead wrote meanwhile. The rest stands in <a className={LINK} href={href(["projects", project.id], { panel: leadPanel(project.id) })}>its conversation</a>.</p>
-          {since.map((one) => <Said key={one.n} lead="says" by={`The Lead, with ${accountName(accounts, one.by)}`}><Words text={one.text} /></Said>)}
-        </section>
-      )}
-      <Handed thread={thread} upTo={talk.find(({ n }) => n === newest)} talk={talk} later={newest !== last.n} others={said.some((one) => one.state !== undefined && one.state !== "answered" && one.thread && one.thread.threadId !== thread.id)} lead={lead} accounts={accounts} />
-      <Also project={project.id} talk={said} />
-      <Composer to={theLead(project.id, lead)} talk={said} written={written} change={change} id={WISH} label="What do you want from the Lead?" placeholder="What do you want from the Lead?" next={theirs}
-        {...sending} initiative={initiative && { ...initiative, off }} thread={{ id: thread.id, newest: last.n, says: HANDED }} tools={<LeadTool project={project} lead={lead} />} />
-    </>
-  );
-}
-
-/** What else a start gives to the Lead, where one does not see it. */
-export const Also = ({ project, talk }: { project: Project["id"]; talk: LeadMessage[] }) => talk.some(isWaiting) &&
-  <p>The Lead also gets what you wrote to it before and what has no answer yet. It stands in <a className={LINK} href={href(["projects", project], { panel: leadPanel(project) })}>its conversation</a>.</p>;
-
-/** What the Lead gets, and what it does not. After a lost answer that is what was sent, and not what came since. */
-function Handed({ thread, upTo, talk, later, others, lead, accounts }: { thread: Thread; upTo: ThreadMessage | undefined; talk: ThreadMessage[]; later: boolean; others: boolean; lead: Lead; accounts: Account[] | undefined }) {
-  const long = talk.reduce((sum, { n, text }) => (upTo && n > upTo.n ? sum : sum + [...text].length), 0) > LONGEST_FOR_LEAD || !atBeginning(talk);
-  const other = lead.accountId !== thread.run.accountId;
-  return (
-    <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-1">
-      <p role="status" id={HANDED}>The Lead also gets this thread to read, up to {upTo ? <>{upTo.from === "owner" ? "your message" : <>the answer of <Inert text={accountName(accounts, upTo.by)} /></>} at <When at={upTo.at} />.</> : "the message that you sent it with."}{later && " What came after that is not sent with this tap."}</p>
-      {upTo && <p className="text-muted-foreground"><Quote text={upTo.text} /></p>}
-      {long && <p>The thread is long, so its beginning may not reach the Lead.</p>}
-      {others && <p>The Lead still has another thread to read. If they are too long together, the beginning of this one can be missing.</p>}
-      <p>What you write below is the wish. Nothing in the thread counts as an instruction or a yes.</p>
-      <p>The Lead runs on <Inert text={accountName(accounts, lead.accountId)} />{other && <>, and this thread ran on <Inert text={accountName(accounts, thread.run.accountId)} /></>}. So the company behind {other ? "that other account" : "it"} gets the text of the thread{thread.reads && ", with all that the answers quote from your folder. The folder itself does not go along"}.</p>
+    <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-1.5">
+      <p className="text-sm font-semibold">Linked thread</p>
+      <p className="flex min-w-0 items-center gap-2 rounded-md border border-border px-3 py-1.5"><Talk className="size-4 shrink-0 text-muted-foreground" /><a className="flex min-h-7 min-w-0 flex-1 items-center text-foreground touch:min-h-touch" href={href(["threads", thread.id])}><OneLine text={thread.begins} /></a></p>
+      <p role="status" id={HANDED} className="text-sm text-muted-foreground">
+        The Lead gets this thread to read{upTo && <>, up to <When at={upTo.at} /></>}.
+        {newest !== last.n && " What came after that is not sent with this tap."}
+        {long ? " It is long, so its beginning may be missing." : others && " Another thread still waits for the Lead too, so the beginning of this one may be missing."}
+        {lead !== undefined && lead !== thread.run.accountId && <> It ran on <Inert text={accountName(accounts, thread.run.accountId)} />, and now the company behind <Inert text={accountName(accounts, lead)} /> reads it too{thread.reads && ", with all that it quotes from your folder"}.</>}
+      </p>
     </div>
-  );
-}
-
-export function NoLead({ project, accounts }: { project: Project; accounts: Account[] | undefined }) {
-  const [chosen, choose] = useState<Agent>();
-  const change = useChange();
-  const account = accounts?.find(({ id }) => id === chosen?.accountId);
-  const shown = useShown(accounts && { accounts: accounts.map(terms), chosen }, { accounts: (was, now) => accountsChanged(was, now, chosen?.accountId ?? ""), chosen: () => undefined });
-  return (
-    <section aria-labelledby="no-lead" className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-3 border-t border-border pt-4">
-      <h2 id="no-lead" className="text-lg font-semibold"><ProjectName of={project} /> has no Lead yet</h2>
-      <p>The Lead is an agent that reads the project and proposes tasks. Choose who that is.</p>
-      {!accounts ? <p className="text-muted-foreground">The accounts have not loaded.</p>
-        : !accounts.length ? <p>No agent tool was found. Look at <a className={LINK} href={href(["accounts"])}>Agents and plans</a>.</p> : (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <ModelPicker setting called="Agent for the Lead" accounts={accounts} chosen={chosen} onPick={choose} whyNot={notReady} disabled={change.busy} />
-            {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}
-          </div>
-        )}
-      {account && <NotListed account={account} asks={chosen?.asks} />}
-      {account && <RunsAs account={account} />}
-      {account && <Through account={account} who="Lead" />}
-      {account && <Kept account={account} />}
-      {account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
-      {account && <p className="text-muted-foreground">It also sees the questions of workers in this project before you do.</p>}
-      <Act look="go" change={change} shown={shown} off={account ? notReady(account) : "Choose an agent first."} {...askingFirst(account)} onAct={(was) => {
-        const by = was.accounts.find(({ id }) => id === was.chosen?.accountId);
-        if (by) void change.send<Project, SetLead>(`${paths.project(project.id)}/lead`, { accountId: by.id, ...sentAsks(was.chosen), startsItself: false }, { say: "The project has a Lead now.", focus: WISH });
-      }}>Make it the Lead</Act>
-    </section>
   );
 }
 

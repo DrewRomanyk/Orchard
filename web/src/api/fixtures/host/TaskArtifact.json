@@ -20,7 +20,6 @@
       "link": "https://shop.test/new-menu",
       "links": [
         {
-          "beforeYes": true,
           "by": "agent",
           "byItself": [
             {

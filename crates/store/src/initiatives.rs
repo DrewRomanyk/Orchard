@@ -16,6 +16,7 @@ use crate::{
     commands::{Refusal, Tap, Tapped, Touches},
     drops::cancel,
     home::Priorities,
+    rollouts::{RolloutsOf, watched},
     tasks::project_of,
     values::{PhaseFacts, json, new_id},
 };
@@ -110,20 +111,7 @@ impl Store {
         if !exists {
             return Ok(Refusal::Missing.into());
         }
-        let id = new_id(&mut tx, "i").await?;
-        sqlx::query(
-            "INSERT INTO initiatives(space,id,project,name,goal,reached_when,wanted_by)
-            VALUES (?,?,?,?,?,?,?)",
-        )
-        .bind(tap.space)
-        .bind(&id)
-        .bind(project)
-        .bind(aim.name)
-        .bind(aim.goal)
-        .bind(aim.reached_when)
-        .bind(aim.wanted_by)
-        .execute(&mut *tx)
-        .await?;
+        let id = create(&mut tx, tap.space, project, aim).await?;
         tap.record(&mut tx, &what, &id, Some(project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(id))
@@ -268,6 +256,9 @@ impl Store {
             Ok(drops) if current => drops,
             _ => return Ok(Refusal::Outdated.into()),
         };
+        if let Some(title) = watched(&mut tx, space, RolloutsOf::Initiative(id)).await? {
+            return Ok(Refusal::FlagIsOpen(title).into());
+        }
         // The oldest first, so the news come in that order too.
         let oldest = board.tasks.iter().map(|known| &known.id);
         let drops: Vec<_> = oldest.filter(|id| drops.contains(id)).collect();
@@ -397,7 +388,7 @@ impl Store {
 }
 
 impl Aim<'_> {
-    fn fields(&self) -> [Option<&str>; 4] {
+    pub(crate) fn fields(&self) -> [Option<&str>; 4] {
         let Self {
             name,
             goal,
@@ -493,6 +484,30 @@ impl Found {
             confirmed,
         }))
     }
+}
+
+/// Gives its ID.
+pub(crate) async fn create(
+    tx: &mut SqliteConnection,
+    space: &str,
+    project: &str,
+    aim: Aim<'_>,
+) -> Result<String> {
+    let id = new_id(&mut *tx, "i").await?;
+    sqlx::query(
+        "INSERT INTO initiatives(space,id,project,name,goal,reached_when,wanted_by)
+        VALUES (?,?,?,?,?,?,?)",
+    )
+    .bind(space)
+    .bind(&id)
+    .bind(project)
+    .bind(aim.name)
+    .bind(aim.goal)
+    .bind(aim.reached_when)
+    .bind(aim.wanted_by)
+    .execute(tx)
+    .await?;
+    Ok(id)
 }
 
 /// Why this project's work cannot go into the initiative: it has no such one, or that is complete.

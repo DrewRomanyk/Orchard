@@ -16,6 +16,14 @@ const OPEN: Record<string, (page: Page) => Promise<Locator>> = {
     await page.getByRole("button", { name: "Search ⌘K" }).click();
     return page.getByRole("dialog", { name: "Search" });
   },
+  "search on its button": async (page) => {
+    await page.getByRole("button", { name: "Wait for a task" }).click();
+    return page.getByRole("dialog", { name: "Task to wait for" });
+  },
+  question: async (page) => {
+    await page.getByRole("button", { name: "Delete…" }).click();
+    return page.getByRole("dialog", { name: "Delete this project?" });
+  },
   dialog: async (page) => {
     await page.getByRole("button", { name: "Send it back" }).click();
     return page.getByRole("dialog", { name: "Send this result back?" });
@@ -250,7 +258,7 @@ test("nothing moves for whoever asked for less motion", async ({ page }) => {
 });
 
 orchardTest("the classes of a component win over the present screens' own look", async ({ page, orchard }) => {
-  await orchard.open("projects/prj-pack/settings");
+  await orchard.open("projects/prj-pack/settings/lead");
   await page.getByRole("button", { name: /^(Change the|Choose a) Lead$/ }).click();
   const cancel = page.getByRole("main").getByRole("button", { name: "Cancel" });
   await expect(cancel).toHaveCSS("color", "rgb(23, 42, 37)");

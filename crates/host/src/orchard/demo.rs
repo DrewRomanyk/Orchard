@@ -35,6 +35,7 @@ const PULL_REQUEST: Files = kind!("pull-request": "kind.json" "main.mjs" "look.m
 /// These are real, but `demo.mjs` stands before them. It begins the small server of the kind's own tests.
 const JIRA: Files = kind!("jira-ticket": "kind.json" "main.mjs" "look.mjs" "act.mjs" "jira.mjs" "words.mjs" "stand-in.mjs" "panel.html");
 const SLACK: Files = kind!("slack-thread": "kind.json" "main.mjs" "look.mjs" "act.mjs" "slack.mjs" "words.mjs" "stand-in.mjs" "panel.html");
+const NUMBER_FILE: Files = kind!("number-file": "kind.json" "main.mjs");
 const DEPLOYMENT: Files =
     kind!("deployment": "kind.json" "main.mjs" "look.mjs" "runs.mjs" "github.mjs" "stand-in.mjs");
 /// Slack names a conversation after the moment of its first message, so the demo has to choose it.
@@ -91,13 +92,21 @@ impl Demo {
         unpack("gh/", &demo.scripts())?;
         let gh = demo.scripts().join("gh");
         fs::set_permissions(gh, fs::Permissions::from_mode(0o700))?;
-        let [pull_request, flag_file, jira, slack, deployment] = demo.kinds();
+        let [
+            pull_request,
+            flag_file,
+            jira,
+            slack,
+            deployment,
+            number_file,
+        ] = demo.kinds();
         write(&flag_file, FLAG_FILE.iter().copied())?;
         for (folder, files, own, outside) in [
             (pull_request, PULL_REQUEST, "github/", "GitHub"),
             (jira, JIRA, "jira/", "Jira"),
             (slack, SLACK, "slack/", "Slack"),
             (deployment, DEPLOYMENT, "deployment/", "GitHub"),
+            (number_file, NUMBER_FILE, "numbers/", "what a gym measures"),
         ] {
             write(&folder, files.iter().copied())?;
             unpack(own, &folder)?;
@@ -161,13 +170,14 @@ impl Demo {
         self.folder.join("kinds")
     }
 
-    fn kinds(&self) -> [PathBuf; 5] {
+    fn kinds(&self) -> [PathBuf; 6] {
         [
             "pull-request",
             "flag-file",
             "jira-ticket",
             "slack-thread",
             "deployment",
+            "number-file",
         ]
         .map(|kind| self.own_kinds().join(kind))
     }
@@ -314,6 +324,36 @@ mod tests {
         serde_json::from_slice(first).unwrap()
     }
 
+    /// While one waits, the owner can write to it, and then Orchard refuses its end until it read that.
+    #[test]
+    fn a_worker_that_waits_reads_its_messages_before_it_finishes() {
+        let mut waiting = 0;
+        for (name, bytes) in files::FILES {
+            let text = std::str::from_utf8(bytes).unwrap_or_default();
+            let is_script = name.ends_with(".txt");
+            for run in text.split("\n== run ").filter(|_| is_script) {
+                let Some((_, end)) = run.rsplit_once("\nwait ") else {
+                    continue;
+                };
+                waiting += 1;
+                let mut steps = end.lines();
+                for step in [
+                    "from-here",
+                    "call take_messages {}",
+                    "if messages say I read your message.",
+                    "if messages call save_progress {",
+                    "call finish_phase {",
+                    "again refused",
+                    "finish",
+                ] {
+                    let found = steps.any(|line| line.starts_with(step));
+                    assert!(found, "{name} does not {step} after its last wait");
+                }
+            }
+        }
+        assert_eq!(waiting, 2);
+    }
+
     /// The demo has its own part in one of them, so a change of the kind could leave it behind.
     /// A task without a script of its own would get the one that builds nothing, and nobody would notice.
     #[test]
@@ -370,7 +410,7 @@ mod tests {
         let path = std::env::var("PATH").unwrap();
         let demo = Demo::at(&temporary.path().join("demo"), &path).unwrap();
         let loaded = orchard_packs::load_kinds(&demo.kinds());
-        assert_eq!((loaded.ready.len(), loaded.refused.len()), (5, 0));
+        assert_eq!((loaded.ready.len(), loaded.refused.len()), (6, 0));
         let files = || loaded.ready.iter().map(|kind| kind.files().unwrap().len());
         let before: Vec<_> = files().collect();
         let kind = loaded
@@ -379,7 +419,7 @@ mod tests {
             .find(|kind| kind.name == "orchard/pull-request");
         orchard_packs::read_override(kind.unwrap(), OVERRIDES).unwrap();
 
-        let [pull, flag, jira, slack, deployment] = demo.kinds();
+        let [pull, flag, jira, slack, deployment, number] = demo.kinds();
         let node = &["node", "main.mjs"];
         // Orchard opens this one once its task is that far, and then two people and a bot write there.
         let open = json!({
@@ -509,6 +549,21 @@ mod tests {
         let fields = &reading["fields"];
         assert_eq!(fields["variant"], "shown", "{reading}");
         assert_eq!(fields["percent"], 15.0, "{reading}");
+
+        // A gym goes on measuring, also up to a day that the demo's clock is turned to.
+        fs::write(demo.scripts().join("clock"), "86400000").unwrap();
+        let measured = demo.folder().join("flags/failed-bookings.jsonl");
+        let id = json!(measured);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let now = i64::try_from(now.as_millis()).unwrap();
+        let time = orchard_core::moment::moment;
+        let measure = json!({ "from": time(now), "until": time(now + 86_400_000) });
+        let settings = json!({ "seconds_apart": 300 });
+        let look = json!({ "question": "look",
+            "artifacts": [{ "id": id, "settings": settings, "measure": measure }] });
+        let reading = ask(&number, &["node", "demo.mjs"], &look)["reading"].clone();
+        assert_eq!(reading["measured"]["highest"], 0.03, "{reading}");
+        assert_eq!(reading["measured"]["samples"], 288 * 40, "{reading}");
 
         // What the owner does in one question is still there in the next.
         let conversation = Story::named(demo.folder(), "{conversation}");

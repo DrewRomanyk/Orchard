@@ -5,18 +5,18 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { GUARDS, GUARDS_OF_PAGE, guardsOf as guardsAmong, OTHERS, SLOW, testsOfHost } from "./quick.mjs";
+import { EVERY_TIME, GUARDS, GUARDS_OF_PAGE, guardsOf as guardsAmong, OTHERS, SLOW, testsOfHost } from "./quick.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const { packages } = JSON.parse(execFileSync("cargo", ["metadata", "--format-version=1", "--locked", "--no-deps"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }));
 const programs = packages.flatMap(one => one.targets).filter(one => one.kind[0] === "test").map(one => one.name);
 const known = () => false, guardsOf = (files, isUnknown) => guardsAmong(files, isUnknown, programs);
-const placed = [...Object.values(GUARDS).flat(), ...SLOW, ...OTHERS];
+const placed = [...Object.values(GUARDS).flat(), ...SLOW, ...OTHERS, ...EVERY_TIME];
 
 test("each guard is there, so that a new name does not leave one out without a word", () => {
   for (const name of placed) assert(programs.includes(name), `${name} is no program of tests`);
   for (const name of GUARDS_OF_PAGE) assert(existsSync(`${root}web/tests/browser/${name}.spec.ts`), name);
-  assert(existsSync(`${root}web/tests/host/stranger.spec.ts`));
+  for (const file of testsOfHost(["crates/store/src/home.rs"])) assert(existsSync(root + file), file);
 });
 
 test("a program of tests that nobody gave a place runs with whatever has guards", () => {
@@ -51,7 +51,14 @@ test("what touches the room, a right or somebody outside has the guards of that,
   assert(both.includes("right-repository") && both.includes("sign-in"));
 });
 
-test("a change of the Host's own code asks what a stranger can do", () => {
-  assert.deepEqual(testsOfHost(["crates/host/src/door.rs", "web/tests/host/ask.spec.ts", "web/tests/host/orchard.ts"]), ["web/tests/host/ask.spec.ts", "web/tests/host/stranger.spec.ts"]);
+test("every change of the Host and of the store has the small tests that found something again and again", () => {
+  for (const file of ["crates/host/src/orchard/feed.rs", "crates/host/src/panel.rs", "crates/store/src/home.rs"]) for (const name of EVERY_TIME) assert(guardsOf([file], known).includes(name), `${file} needs ${name}`);
+  assert(!guardsOf(["crates/packs/src/lib.rs"], known).includes("right-repository"));
+});
+
+test("a change of the Host or the store asks a real Host what a stranger can do, and to answer in a thread", () => {
+  assert.deepEqual(testsOfHost(["crates/host/src/door.rs", "web/tests/host/ask.spec.ts", "web/tests/host/orchard.ts"]), ["web/tests/host/ask.spec.ts", "web/tests/host/stranger.spec.ts", "web/tests/host/thread.spec.ts"]);
+  assert.deepEqual(testsOfHost(["crates/store/src/home.rs"]), ["web/tests/host/stranger.spec.ts", "web/tests/host/thread.spec.ts"]);
+  assert.deepEqual(testsOfHost(["crates/host/README.md"]), []);
   assert.deepEqual(testsOfHost(["crates/core/src/lib.rs"]), []);
 });

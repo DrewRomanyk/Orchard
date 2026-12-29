@@ -9,7 +9,6 @@
   --blush: var(--color-destructive-soft);
   --paper: light-dark(#fff, #111b17);
   --ground: light-dark(#f7faf7, #0c1411);
-  --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
   --serif: Georgia, "Times New Roman", serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   /* One content column: same left edge (--gutter) and at most two widths: reading and table. */
@@ -40,7 +39,7 @@ option { padding: 0 2px 1px; }
 
 * { box-sizing: border-box; }
 html { scroll-padding: calc(24px + var(--bar)) 24px 24px; }
-body { margin: 0; background: var(--background); color: var(--ink); font: .9375rem/1.5 var(--sans); text-wrap: pretty; }
+body { margin: 0; background: var(--background); color: var(--ink); font: .9375rem/1.5 var(--font-sans); text-wrap: pretty; }
 h1, h2, h3, h4, h5, h6, p, ul, ol, dl, dd, blockquote, pre, fieldset { margin: 0; padding: 0; }
 fieldset { border: 0; min-width: 0; }
 h1 { font: 600 var(--text-xl)/var(--text-xl--line-height) var(--font-sans); letter-spacing: -.01em; text-wrap: balance; }
@@ -103,12 +102,9 @@ time { white-space: nowrap; }
 .changed { display: grid; gap: 10px; justify-items: start; padding: 12px 14px; margin-bottom: 8px; border: 1.5px solid var(--edge); border-radius: var(--radius-lg); background: var(--paper); color: var(--ink); }
 .trouble { display: grid; gap: 6px; justify-items: start; margin-bottom: 8px; }
 .trouble:focus { outline: 2px solid var(--red); outline-offset: 2px; }
-.whole { display: contents; }
 .hint { font-size: .8125rem; color: var(--sub); }
 input:not([type="radio"], [type="checkbox"]), textarea, select { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: var(--radius-md); background: var(--paper); }
 textarea { display: block; line-height: 1.5; resize: vertical; }
-/* A text by somebody else: all of it in sight. A browser without this takes the rows. */
-textarea.grows { field-sizing: content; }
 .design-text { font-family: var(--mono); font-size: .875rem; }
 input[type="radio"], input[type="checkbox"] { appearance: none; flex: none; width: 18px; height: 18px; margin: 2px 0 0; border: 1.5px solid var(--ink); border-radius: 50%; display: grid; place-content: center; background: var(--paper); }
 input[type="checkbox"] { border-radius: 5px; }
@@ -116,17 +112,6 @@ input:checked::before { content: ""; width: 10px; height: 10px; border-radius: i
 input[type="checkbox"]:checked::before { border-radius: 2px; }
 input:disabled { opacity: .5; }
 .field { display: grid; gap: 6px; width: 100%; }
-.form { max-width: calc(var(--col-reading) + 2 * var(--gutter)); justify-items: start; }
-.form fieldset { display: grid; gap: 12px; width: 100%; justify-items: start; }
-.options { width: 100%; }
-.options li { border-top: 1px solid var(--line); }
-.options li:last-child { border-bottom: 1px solid var(--line); }
-.options label { font-weight: 400; }
-.options li:not(:has(label)) { padding: 9px 0; }
-.options label { display: flex; gap: 12px; padding: 10px 4px; min-height: 44px; cursor: pointer; }
-.options label:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
-.options b { font-weight: 650; }
-.options small { display: block; color: var(--sub); font-size: .875rem; }
 .tick { display: flex; gap: 12px; align-items: flex-start; padding: 10px 4px; min-height: 44px; font-weight: 600; cursor: pointer; }
 
 .note { padding: 10px 14px; border: 1px solid var(--line); background: var(--muted); border-radius: 8px; font-size: .875rem; }

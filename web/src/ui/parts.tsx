@@ -1,19 +1,19 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { Loaded } from "../api/host.ts";
-import type { Check } from "../api/types.ts";
+import type { Check, Command } from "../api/types.ts";
 import { Button, buttonVariants } from "../components/button.tsx";
 import { ChevronRight } from "../components/icons.tsx";
 import { Inert } from "../text/Text.tsx";
 import { firstFailure } from "./failure.ts";
 import { useCopy } from "./copy.ts";
-import { arrive, isUnheard } from "./focus.ts";
+import { arrive, isUnheard, staysThere } from "./focus.ts";
 import { NEEDS_YOU } from "./route.ts";
 import { useClock, useSettings } from "./settings.ts";
-import type { Shown } from "./shown.ts";
+import { useNothingShown, type Shown } from "./shown.ts";
 import { useMoved } from "./moved.ts";
 import { FRAME } from "./trouble.ts";
-import { VoiceContext, useHost, useStatus, type Change, type Words } from "./use.ts";
+import { VoiceContext, useHost, useSent, useStatus, type Change, type Words } from "./use.ts";
 import { nameWindow } from "./window.ts";
 import { exactly, list, shortly } from "./words.ts";
 import { cn } from "cn";
@@ -28,7 +28,7 @@ const LOOKS = { go: "default", plain: "outline", first: "outline", stop: "destru
  * read. `off` is that reason. `about` is the ID of a heading
  * that says what it is about, where several buttons have the same name. `sending` is what it says meanwhile, and `late` what it says instead after a
  * few seconds, for something that can take long. `second` is for a button beside another one with the same `shown` and
- * `change`: that one already says what changed and what the Host refused. `hush` keeps the reason for a screen reader, where nobody has to be told.
+ * `change`: that one already says what changed and what the Host refused. `hush` keeps the reason for a screen reader, where nobody has to be told, and "all" does so also with what holds for every button.
  */
 export function Act<T extends object>({ children, shown, onAct, change, off, about, look = "plain", size, title, also = [], sending = "Sending…", late, second = false, hush = false, className, button: given }: {
   children: ReactNode;
@@ -45,7 +45,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
   sending?: string | undefined;
   late?: string | undefined;
   second?: boolean;
-  hush?: boolean;
+  hush?: boolean | "all";
   className?: string;
   button?: RefObject<HTMLButtonElement | null>;
 }) {
@@ -95,7 +95,7 @@ export function Act<T extends object>({ children, shown, onAct, change, off, abo
       {!second && <Place id={change.place} />}
       {!second && changed.length > 0 && <Changed shown={shown} then={button} about={own} why={id} />}
       {also.length ? <div className="flex max-w-full flex-wrap gap-1.5">{all.map(draw)}</div> : all.map(draw)}
-      {reason ? <span className={hush && reason === off ? "sr-only" : "hint"} id={id}>{reason}</span>
+      {reason ? <span className={hush === "all" || hush && reason === off ? "sr-only" : "hint"} id={id}>{reason}</span>
         : missed && <span className="hint" role="status">The page had just moved this button, so nothing was sent.</span>}
       {!second && change.busy && <Sending text={sending} late={late} />}
     </div>
@@ -112,7 +112,7 @@ function Sending({ text, late }: { text: string; late: string | undefined }) {
 }
 
 /** Named after the button that it is about, because there can be several. While the page is offline, that button says so, and `why` is where. */
-function Changed({ shown, then, about, why }: { shown: Shown<object>; then: RefObject<HTMLButtonElement | null>; about: string; why: string }) {
+export function Changed({ shown, then, about, why }: { shown: Shown<object>; then: RefObject<HTMLElement | null>; about: string; why: string }) {
   const id = useId();
   const { online } = useStatus();
   const box = useRef<HTMLDivElement>(null);
@@ -206,6 +206,23 @@ export function Unsure({ at, what, where }: { at: string; what: string; where: s
   );
 }
 
+/**
+ * The button of every form that shows `Unsure`, so that its promise holds. `send` gets what `make` says, or what was sent before,
+ * unchanged, until it is known what became of that. Nothing that the form reads meanwhile can withdraw or change it.
+ */
+export function Create<T extends object, B extends Command>({ at, shown, off, make, send, ...button }: {
+  at: string; shown: Shown<T>; off?: string | undefined; make: (was: T) => Omit<B, "requestId"> | undefined; send: (body: Omit<B, "requestId">) => void; change: Change; children: ReactNode;
+}) {
+  const sent = useSent<B>(at);
+  const nothing = useNothingShown();
+  const all = { look: "go", ...button } as const;
+  if (sent) return <Act key="create" {...all} shown={nothing} onAct={() => send(sent)} />;
+  return <Act key="create" {...all} shown={shown} off={off} onAct={(was) => {
+    const body = make(was);
+    if (body) send(body);
+  }} />;
+}
+
 /** Words written for something that has changed since. */
 export function OldWords({ words, set }: { words: Words; set: (next: Partial<Words>) => void }) {
   if (!words.old) return null;
@@ -237,11 +254,11 @@ export function Shortly({ at }: { at: string }) {
   return <time dateTime={at} title={exactly(at, hours)}>{shortly(at, hours)}</time>;
 }
 
-/** The page's own heading. It takes the focus when the page opens, and names the tab. */
+/** The page's own heading. It takes the focus when the page opens, unless the owner writes beside it, and names the tab. */
 export function Title({ children, name, focus = true, className }: { children: ReactNode; name: string; focus?: boolean; className?: string }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (focus) arrive(heading.current);
+    if (focus && !staysThere()) arrive(heading.current);
   }, [focus]);
   useEffect(() => nameWindow(name), [name]);
   // Only the page that is seen has it. One that stays unseen behind a panel has no effects, but still its elements.
@@ -281,9 +298,9 @@ export function Missing({ title, why, children }: { title: string; why?: string 
 }
 
 /** What one taps to unfold a `details`. The browser opens and closes it, and a screen reader says which. */
-export function Summary({ className, children }: { className?: string; children: ReactNode }) {
+export function Summary({ id, className, children }: { id?: string; className?: string; children: ReactNode }) {
   return (
-    <summary className={cn("flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-sm font-sans text-base font-semibold hover:underline touch:min-h-touch [&::-webkit-details-marker]:hidden", className)}>
+    <summary id={id} className={cn("flex min-h-8 cursor-pointer list-none items-center gap-1.5 rounded-sm font-sans text-base font-semibold hover:underline touch:min-h-touch [&::-webkit-details-marker]:hidden", className)}>
       <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform duration-100 [[open]>summary>&]:rotate-90" />
       <span className="min-w-0">{children}</span>
     </summary>
@@ -368,7 +385,7 @@ export function Output({ text, state, live = false }: { text: string; state: Che
 }
 
 export function Field({ label, hint, children }: {
-  label: string;
+  label: ReactNode;
   hint?: ReactNode;
   children: (ids: { id: string; "aria-describedby"?: string }) => ReactNode;
 }) {

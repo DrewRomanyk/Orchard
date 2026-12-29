@@ -1,0 +1,15 @@
+[
+  {
+    "actionId": "x-1",
+    "at": "2026-12-21T22:20:00Z",
+    "says": "10% → off",
+    "seen": true,
+    "why": "errors.jsonl was 0.4"
+  },
+  {
+    "actionId": "x-1",
+    "at": "2026-12-21T22:20:00Z",
+    "says": "10% → off",
+    "seen": true
+  }
+]

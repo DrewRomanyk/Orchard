@@ -1,15 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { ActOnArtifact, Artifact, ArtifactAction, ArtifactEntry, DeclineAction, InputValue, Kind, KindAction, KindInput, SettleAction } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { cardVariants } from "../components/card.tsx";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/dialog.tsx";
+import { DialogFooter, DialogHeader } from "../components/dialog.tsx";
+import { Question as OnButton, QuestionText, QuestionTitle } from "../components/question.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { openRequest, requestNeedsYou, requestSaid } from "../ui/asked.ts";
 import { changesSaid, clean, fixedNow, fromWord, impossible, notSo, valueSaid, versionSaid, wrong } from "../ui/kinds.ts";
-import { arrive } from "../ui/focus.ts";
 import { Act, Facts, Field, More, Quote, When } from "../ui/parts.tsx";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange, useDraft } from "../ui/use.ts";
@@ -36,24 +36,14 @@ export interface Question {
 export const keyOf = (artifact: Artifact, { action, from, againOf, after }: Question) => `act ${artifact.id} ${action.name} ${typeof from === "string" ? from : from.id} ${againOf ?? after ?? ""}`;
 
 export function AskToAct({ artifact, kind, question, close, tell }: { artifact: Artifact; kind: Kind; question: Question | undefined; close: () => void; tell: (came: string) => void }) {
-  const opened = question !== undefined;
-  const from = useRef<Element>(null);
-  useLayoutEffect(() => { if (opened) from.current = document.activeElement; }, [opened]);
   return (
-    <Dialog open={opened} onOpenChange={(open) => {
-      if (open) return;
+    // A draft goes away with its button once it is sent.
+    <OnButton open={question !== undefined} instead={() => document.getElementById("artifact")} close={() => {
       question?.answered?.({ state: "declined", says: "" });
       close();
     }}>
-      <DialogContent className="max-w-lg" finalFocus={() => {
-        // A draft goes away with its button once it is sent.
-        if (from.current?.isConnected) return true;
-        arrive(document.getElementById("artifact"));
-        return false;
-      }}>
-        {question && <Asked key={keyOf(artifact, question)} artifact={artifact} kind={kind} question={question} close={close} tell={tell} />}
-      </DialogContent>
-    </Dialog>
+      {question && <Asked key={keyOf(artifact, question)} artifact={artifact} kind={kind} question={question} close={close} tell={tell} />}
+    </OnButton>
   );
 }
 
@@ -113,10 +103,10 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
   return (
     <>
       <DialogHeader>
-        <DialogTitle><Inert text={action.title} /></DialogTitle>
-        <DialogDescription render={<p />}>
+        <QuestionTitle><Inert text={action.title} /></QuestionTitle>
+        <QuestionText render={<p />}>
           {from === "panel" ? "Suggested by the panel." : draft ? <>{whoProposed(draft)} drafted this.</> : action.says !== action.title ? <Inert text={action.says} /> : <Inert text={artifact.title} />}
-        </DialogDescription>
+        </QuestionText>
       </DialogHeader>
       {draft?.why && <p className="border-l-3 border-input pl-3 text-sm"><Quote text={draft.why} /></p>}
       {draft && <SameAs draft={draft} />}
@@ -147,7 +137,7 @@ function Asked({ artifact, kind, question, close, tell }: { artifact: Artifact; 
         {draft && <Dismiss draft={draft} done={() => { answered?.({ state: "declined", says: "" }); close(); }} />}
         <Act change={change} shown={shown} off={off ?? early} look="go" sending="Sending…" late="Still working…" onAct={(was) =>
           void change.send<ArtifactAction, ActOnArtifact>(`${paths.artifact(artifact.id)}/act`, {
-            action: action.name, input: sent, version: was.version, reading, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }), ...(action.onlyYou && { byItself: was.byItself }),
+            action: action.name, input: sent, version: was.version, reading, shown: was.files, ...(draft && { proposal: draft.id }), ...(againOf !== undefined && { againOf }), ...(question.after !== undefined && { retryOf: question.after }), ...(action.onlyYou && { byItself: was.byItself }),
           }, {
             say: became, sent: key,
             done: (ended) => {

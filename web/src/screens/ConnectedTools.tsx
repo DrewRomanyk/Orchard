@@ -9,7 +9,7 @@ import { Segmented } from "../components/segmented.tsx";
 import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { Fields } from "../ui/form.tsx";
-import { Act, Field, Summary, ToCopy, Unsure, Wait, When } from "../ui/parts.tsx";
+import { Act, Create, Field, Summary, ToCopy, Unsure, Wait, When } from "../ui/parts.tsx";
 import { NEEDS_YOU } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
 import { useChange, useDraft, useRead, useUnsure } from "../ui/use.ts";
@@ -85,15 +85,16 @@ function Connect({ connected }: { connected: (id: string, kind: ToolKind) => voi
         Shares names, titles, questions and summaries from every project with your model provider.
       </p>
       {unsure && <Unsure at={paths.readers} what="connection" where="the list below" />}
-      <Act
-        look="go"
+      <Create<object, AllowReader>
+        at={paths.readers}
         change={change}
         shown={useNothingShown()}
         off={off}
-        onAct={() => {
+        make={() => ({ name: clean })}
+        send={(body) => {
           const kind = draft.kind;
-          void change.send<Reader[], AllowReader>(paths.readers, { name: clean }, {
-            say: `${clean} may read now.`,
+          void change.send<Reader[], AllowReader>(paths.readers, body, {
+            say: `${body.name} may read now.`,
             sent: DRAFT,
             shows: paths.read.readers,
             done: (all) => connected(all.at(-1)!.id, kind),
@@ -102,7 +103,7 @@ function Connect({ connected }: { connected: (id: string, kind: ToolKind) => voi
         }}
       >
         Allow reading
-      </Act>
+      </Create>
     </section>
   );
 }
@@ -166,7 +167,7 @@ function Command({ command, first }: { command: string[]; first: ToolKind }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 pt-2">
       <Segmented aria-label="Command format" className="w-fit" options={TOOLS} value={kind} onValueChange={pick} />
-      <p className="text-sm text-muted-foreground">Run once in a terminal, then start a new conversation.{kind === "claude" && <> If it says that <code>orchard</code> already exists, run <code>claude mcp remove --scope user orchard</code> first.</>}</p>
+      <p className="text-sm text-muted-foreground">Run once in a terminal, then open the tool again.{kind === "claude" && <> If it says that <code>orchard</code> already exists, run <code>claude mcp remove --scope user orchard</code> first.</>}</p>
       <ToCopy text={PREFIX[kind] + inShell(command)} what="command" />
     </div>
   );
@@ -200,7 +201,7 @@ function MayDraft({ reader: { id, name, mayDraft, choice } }: { reader: Reader }
       <Summary className="text-sm font-medium text-muted-foreground">Allow task drafts</Summary>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 pt-2">
         <p className="text-sm text-muted-foreground">
-          They wait for you and start nothing. This tool reads what workers wrote, so a worker’s words can end up in a draft. Read all of it before you create the task.
+          They wait for you and start nothing. This tool reads what workers wrote, so a worker’s words can end up in a draft. Read all of it before you give it to a Lead.
         </p>
         <Act change={change} shown={shown} onAct={set(true)}>
           <span>Allow <Inert text={name} /> to leave drafts</span>

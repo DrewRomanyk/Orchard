@@ -317,11 +317,11 @@ fn only_the_owner_ends_the_draft_and_they_read_what_acts_then() {
     fs::write(&file, before.to_string()).unwrap();
     agree(&orchard);
     let rules = format!("/api/projects/{project}/rules");
-    orchard.tap(&rules, &by_itself(&orchard, "ready"));
+    orchard.tap(&rules, &rule_by_itself(&orchard, "ready"));
     fs::write(&file, knows).unwrap();
     agree(&orchard);
     merges_by_itself(&orchard, &project);
-    let (_, why) = orchard.refused(&rules, &by_itself(&orchard, "ready"));
+    let (_, why) = orchard.refused(&rules, &rule_by_itself(&orchard, "ready"));
     assert!(why.contains("always your own tap"), "{why}");
 
     let task = drafts(&orchard, &project, "Alarms");
