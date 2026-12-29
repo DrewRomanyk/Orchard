@@ -33,7 +33,6 @@ import { isDivided, kindOf, readPart, secondsOfRust, secondsOfStep, share, WEIGH
 import { heldBy, judge as judgeFailures, keyOf, LIMITS, MOST_TRIED, touches, TRIES, verdict } from "./chance.mjs";
 import { brief, firstWrong } from "./first-wrong.mjs";
 import { ALSO_ON_A_MAC, buildOf, hasTest, markedPrograms, needsAMac, taggedRuns, unmarked } from "./on-a-mac.mjs";
-import { split } from "./lane.mjs";
 import { nearest, touched } from "./nearest.mjs";
 import { EVERY_TIME, GUARDS_OF_PAGE, guardsOf, hostTestsThatSay, needsTheService, SLOW, testsOfHost } from "./quick.mjs";
 import { byHow, changedPageTests, changedRustTests, eachChanged, repeatsOfJoining, testsOfPages, worth } from "./repeat.mjs";
@@ -156,7 +155,7 @@ function filesSince(given) {
 const leftOut = [];
 const steps = [];
 /**
- * `after` names steps that have to pass first. `isBehindRust` ones wait until all of Rust has ended, but for what is `last`.
+ * `after` names steps that have to pass first.
  * `alone` waits until nothing else runs. `parts` is what a result names: the step itself, or each file of tests in it.
  * `only` makes the command for some of them. `isBrief` ones take seconds, so they begin first. `last` ones begin only once
  * all others have passed, which in a divided lane are those of its side. In a quick check `budget` says what of a step may
@@ -323,15 +322,6 @@ else leftOut.push("Contracts");
 for (const name of need.kinds) step(`Kind: ${name}`, [process.execPath, `kinds/${name}/check.mjs`], { isBrief });
 const still = EVERY_KIND.filter(name => !need.kinds.includes(name));
 if (still.length > 0) leftOut.push(`The own tests of the kinds ${still.join(", ")}`);
-if (need.runners) {
-  // These have limits of a few seconds, which a computer that is too small to be divided missed beside Rust.
-  const isBehindRust = !split();
-  step("T3 Code plugin: answers", [...python, "--with", "jsonschema", "runners/t3-code/trial/answers.py"], { isBehindRust });
-  step("T3 Code plugin: log", [process.execPath, "--disable-warning=ExperimentalWarning", "--test", "runners/t3-code/trial/log.test.mjs"], { isBrief, isBehindRust });
-  step("Omnigent plugin: accounts", [...python, "--with", "jsonschema", "runners/omnigent/trial/accounts.py"], { isBrief, isBehindRust });
-  step("Omnigent plugin: contract", ["env", "ORCHARD_RUNNER_BENCH=runners/omnigent/trial/bench.py", ...python, "--locked", "scripts/check-contracts.py", "RunnerCases"], { isBehindRust });
-  leftOut.push("What needs T3 Code itself. If the change can matter there, runners/t3-code/README.md has the commands.");
-} else leftOut.push("The own tests of the plugins for T3 Code and Omnigent");
 if (need.pack) step("Skill pack", [...python, "--no-project", "scripts/pack-engineering.py", "--check"], { isBrief });
 else leftOut.push("Skill pack");
 if (need.join) step("Script: try", [process.execPath, "--test", "scripts/github/asks.test.mjs", "scripts/try.test.mjs", "scripts/wait.test.mjs", "scripts/failed-once.test.mjs"]);
@@ -595,11 +585,9 @@ function fit(one) {
   if (folder && !listOf(folder)) return true;
   const rivals = steps.filter(other => other.budget && (other === one || !other.is && Boolean(other.last) === Boolean(one.last)
     && (!isSplit || isOfPages(one) && (isOfPages(other) || isOfNone(other)))));
-  // The steps that wait for the end of Rust come before the pages, and nothing leaves them out.
-  const behind = one.budget.wants ? steps.filter(other => other.isBehindRust && !other.is).map(other => timesOfPages().steps[other.name] ?? UNTIMED.plugin) : [];
   // What a step needs beside its tests, such as the start of a server.
   const now = process.uptime(), time = hasNoLimit ? secondsLeft(now, repeatsFrom[sideOf(one)] ??= now) : secondsLeft(now, built);
-  const left = time - Math.max(0, ...behind, sum(behind) / MOST) - rivals.reduce((all, other) => all + (folderOf(other) ? timesOfPages().steps[keptAs(other)] ?? (keptAs(other) === other.name ? 0 : UNTIMED.build) : 0), 0);
+  const left = time - rivals.reduce((all, other) => all + (folderOf(other) ? timesOfPages().steps[keptAs(other)] ?? (keptAs(other) === other.name ? 0 : UNTIMED.build) : 0), 0);
   const fits = isWhole ? new Set(itemsOf(one)) : fitting(rivals.flatMap(itemsOf), left, item => !one.last && item.rank === CHANGED);
   if (one.budget.wants) {
     // rust-tests.mjs chooses by itself, because it knows at each moment what time is left.
@@ -625,7 +613,6 @@ function fit(one) {
 
 /** How long each test took, for the next quick check, and whether all ran that were chosen. */
 function look(one, report, took) {
-  if (one.isBehindRust && flags.quick && one.is === "pass") keepTimes({ steps: { [one.name]: took } });
   if (!one.isPlaywright) {
     if (part) one.share = readReport(one, report)?.share;
     return;
@@ -845,7 +832,6 @@ function next() {
       one.is = "not run";
       continue;
     }
-    if (one.isBehindRust && steps.some(other => other.name.startsWith("Rust: ") && !other.last && (!other.is || running.has(other)))) continue;
     // In a whole check that builds the same Host. It only has to end: these tests build their Host themselves if it is missing.
     if (isOfNone(one) && steps.some(other => other.name === "Rust: build the tests" && (!other.is || running.has(other)))) continue;
     if (isOfNone(one)) one.side = freeFor(one);
