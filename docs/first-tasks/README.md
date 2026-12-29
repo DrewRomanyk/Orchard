@@ -61,6 +61,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `build-on-others` | The same |
 | `one-tap` | The same |
 | `tries-again` | The same |
+| `every-claude-start-asks` | The same |
 | `after-a-limit` | The same |
 | `same-agent` | The same |
 | `interrupt-and-go-on` | The same |
@@ -75,7 +76,6 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `long_answers` | A local port, and Codex. Without Codex it tries nothing and says so. |
 | `conversations` | A local port, and Codex. Without Codex it leaves out the one test that needs it. |
 | `real` | A real agent tool. Only started by hand. |
-| `real-omnigent` | Omnigent, Codex and a sandbox. Only started by hand. On macOS it is empty. |
 | `as-a-service` | A systemd that runs for you, where it makes units of its own. So checks play it only on GitHub's computers, and you start it by hand. On macOS it is empty. |
 | `self_check` | The network, and to start a sandbox. Only started by hand. |
 
@@ -118,7 +118,6 @@ Install the web packages once with `mise exec -- pnpm --dir web install --frozen
 - On a Mac a check also runs the tests of a panel's closed frame if the change needs them, without `--browser`. Elsewhere Safari's engine may not start, and then the check names it as left out.
 - A changed journey runs alone, and a changed part of several journeys runs all of those.
 - `--changed` leaves out `killed-host` where that seldom matters, because it takes the longest. It says so and names the command.
-- No check runs the contract cases against T3 Code itself. Run them by hand before each new build for the owner, and after a change of `scripts/runner_cases.py` or `runners/t3-code`: `ORCHARD_RUNNER_BENCH=runners/t3-code/trial/bench.py mise exec -- uv run --python 3.13.12 --locked scripts/check-contracts.py RunnerCases`. That starts a second T3 Code beside the owner's and asks no model.
 - `--changed` names the browser tests that fit. Add `--browser` to run them too. Which files need what is a table in [`what-to-check.mjs`](../../scripts/what-to-check.mjs). What stands in no row needs everything.
 
 **After a change to the sandbox, to the tests or to the lists above,** commit it and run the table the way Orchard does. Outside the sandbox everything can pass while a check inside it fails. It prepares its own downloads and prints a result for each check.
