@@ -5869,3 +5869,9 @@ async fn a_lead_that_somebody_stops_is_not_named_as_overdue() -> Result<()> {
     assert_eq!(team.one.hand_up_overdue("home").await?, []);
     Ok(())
 }
+
+#[test]
+fn a_trial_that_fails_now_and_then() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    assert!((now.subsec_nanos() / 1000).is_multiple_of(2), "a coin");
+}

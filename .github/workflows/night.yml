@@ -3,14 +3,14 @@
 name: The search at night
 on:
   # At an odd minute, because GitHub leaves out what everybody starts at the full hour. Only `main` has a schedule.
-  schedule:
-    - cron: "41 7 * * *"
+  push:
+    branches: [o/trial-259]
 permissions:
   contents: read
 # What a test leaves behind can come into no cache that a check reads.
 cache-mode: none
 concurrency:
-  group: night
+  group: trial-259
   cancel-in-progress: false
 defaults:
   run:

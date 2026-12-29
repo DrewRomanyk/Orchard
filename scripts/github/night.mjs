@@ -19,7 +19,7 @@ import { env as usual, partsOf } from "./parts.mjs";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 export const HOWS = ["normal", "slowed"];
 /** Of each part `EACH` jobs play `ROUNDS` rounds in both ways, so all of `main` 20 times. A job that is cut loses only its last round. */
-export const EACH = 2, ROUNDS = 5;
+export const EACH = 1, ROUNDS = 2;
 /** How many times slower a page is in a slowed round, see web/tests/slowed.ts. */
 export const SLOWER = 6;
 /** Without a new issue for more tests than this in one night: then something bigger is wrong, and everybody can read them. */
@@ -27,7 +27,7 @@ export const MOST_NEW = 20;
 
 /** The jobs of a night. What builds or reads only the code fails always or never. */
 export function jobsOf(plan) {
-  const { behind, alone } = partsOf(plan), parts = [...behind, ...alone].filter(one => readPart(one).kind !== "lint");
+  const { behind, alone } = partsOf(plan), parts = [...behind, ...alone].filter(one => /^(rust:1|pages:1|small)/.test(one));
   // Those of one way beside those of the other, so that a night that is cut has some of both.
   return Array.from({ length: EACH }, (_, at) => parts.flatMap(part => HOWS.map(how => ({ part, how, nth: at + 1 })))).flat();
 }
@@ -84,12 +84,12 @@ export function publicly(text, most = SAID) {
 /** Nobody but GitHub ends a block, and it calls nobody by a name in it. */
 const block = text => `~~~~~~~~\n${text.replaceAll("~~~~~~~~", "~~~~~~~").trim() || "It said nothing."}\n~~~~~~~~`;
 
-export const LABEL = "night", GUARDS = "v6";
+export const LABEL = "night-trial", GUARDS = "night-trial-red";
 /** The issue about the search itself. */
 const ITSELF = "the search itself";
 const ISSUES = "repos/{owner}/{repo}/issues", LAST = 14;
 const isRed = one => one.normal > 0 && isGuarding(one.file);
-const titleOf = key => key === ITSELF ? "The search for rare failures at night has a problem" : `Fails at night: ${publicly(key, 10_000).replaceAll("\n", " ")}`;
+const titleOf = key => key === ITSELF ? "The search for rare failures at night has a problem" : `A trial of the search, ignore this: fails at night: ${publicly(key, 10_000).replaceAll("\n", " ")}`;
 const cut = (text, most) => text.length <= most ? text : `${text.slice(0, most - 1)}…`;
 
 /** The whole text of an issue. `about` stands at its end for the next night. */
@@ -205,7 +205,7 @@ async function play(part, how, nth) {
 function tell() {
   const files = existsSync(FOLDER) ? readdirSync(FOLDER).filter(one => one !== "plan.json") : [], jobs = existsSync(PLAN) ? read(PLAN).jobs : [];
   const its = JSON.parse(ask(["api", `repos/${repository}/actions/runs/${run}`])), at = its.created_at;
-  const { workflow_runs: runs } = JSON.parse(ask(["api", `repos/${repository}/actions/workflows/${its.workflow_id}/runs?event=schedule&per_page=5`]));
+  const { workflow_runs: runs } = JSON.parse(ask(["api", `repos/${repository}/actions/workflows/${its.workflow_id}/runs?branch=o/trial-259&per_page=5`]));
   const { tests, problems } = summed(jobs, files.map(one => read(path(FOLDER, one))), commit), before = runs.map(one => one.created_at).filter(one => one < at).toSorted().at(-1);
   if (jobs.length === 0) problems.push("Nobody planned this night, so nothing was played.");
   const kept = putDown(ask, { commit, at, tests, problems: [...missed(before, at), ...problems] });
