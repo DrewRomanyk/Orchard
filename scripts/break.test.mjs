@@ -15,6 +15,7 @@ for(const [script,original,broken,file,name] of [
  ['rust-tests','isNew ? weightOf(one)','isNew ? 1','rust-tests','a fresh computer starts'],
  ['rust-tests','length: times','length: 1','rust-tests','the demos get separate'],
  ['rust-tests','times === 1 && ran.length','times === 2 && ran.length','rust-tests','a fresh computer starts'],
+ ['check','one.repeats ? item.seconds : secondsOfPage','secondsOfPage','check','a long Host test leaves'],
  ['check','secondsOfPage(keyOf(item), weights)','item.seconds','check','page and Host tests follow'],
  ['check','if (isDividedWhole && !one.repeats)','if (false)','check','page and Host tests follow'],
  ['divide','WEIGHTS.pages[key] ?? 1','WEIGHTS.pages[key] ?? 2',parts,'the last successful whole check'],
