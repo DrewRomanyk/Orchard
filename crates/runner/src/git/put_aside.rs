@@ -208,12 +208,16 @@ impl Project {
             .collect())
     }
 
+    /// Not by `rev-list`, which gives up early if the agent's commits have the date of a wrong clock.
     fn is_behind(&self, git: Git, last: &Commit, at: &str) -> Result<bool> {
-        let past = format!("^{at}");
-        let rest = git
-            .args(["rev-list", "--max-count=1", last.as_str(), &past])
-            .run_within(LOOK, b"")?;
-        Ok(rest.is_empty())
+        let output = git
+            .args(["merge-base", "--is-ancestor", last.as_str(), at])
+            .output_within(LOOK, b"")?;
+        match output.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => failed("Git did not say what the commit of the folder comes from"),
+        }
     }
 }
 

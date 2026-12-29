@@ -482,6 +482,29 @@ fn commit(folder: &Path, note: &str) -> String {
     git(folder, &["rev-parse", "HEAD"]).trim().to_owned()
 }
 
+/// Commits one after the other, each with its branch, the text of a file and its date.
+fn history(folder: &Path, commits: &[(&str, &str, &str)]) {
+    let mut from = git(folder, &["rev-parse", "HEAD"]).trim().to_owned();
+    let mut all = String::new();
+    for (n, (branch, text, date)) in commits.iter().enumerate() {
+        all += &format!("commit refs/heads/{branch}\nmark :{}\n", n + 1);
+        all += &format!("committer Someone <someone@localhost> {date}\ndata 0\n\nfrom {from}\n");
+        all += &format!("M 100644 inline work.txt\ndata {}\n{text}\n", text.len());
+        from = format!(":{}", n + 1);
+    }
+    let list = folder.join(".git/import");
+    fs::write(&list, all).unwrap();
+    let format = if commits[0].2 == "now" { "now" } else { "raw" };
+    let made = Command::new("git")
+        .arg("-C")
+        .arg(folder)
+        .args(["fast-import", "--quiet"])
+        .arg(format!("--date-format={format}"))
+        .stdin(fs::File::open(&list).unwrap())
+        .status();
+    assert!(made.unwrap().success());
+}
+
 /// The agent's only copy lies in the git of its folder. Each of these stood in no save and went with it.
 #[test]
 fn what_an_agent_put_aside_in_its_own_git_is_kept_and_named() {
@@ -558,6 +581,10 @@ fn what_an_agent_put_aside_in_its_own_git_is_kept_and_named() {
             fs::write(folder.join("a.txt"), "changed").unwrap();
             commit(folder, "Changed");
             git(folder, &["checkout", "-q", "HEAD~", "--", "."]);
+            named("the branch orchard of its git", Reason::Branch)
+        }),
+        ("the same, by a clock that is wrong", &|folder| {
+            history(folder, &[("orchard", "one", "1 +0000"); 20]);
             named("the branch orchard of its git", Reason::Branch)
         }),
         ("a branch that went on after git packed it", &|folder| {
@@ -768,25 +795,8 @@ fn a_git_with_nothing_that_is_not_saved_goes() {
         (
             "a branch that was merged very many commits ago",
             &|folder| {
-                let from = git(folder, &["rev-parse", "HEAD"]);
-                let one = |branch: &str, text: &str, from: &str| {
-                    let start =
-                        format!("commit refs/heads/{branch}\ncommitter A <a@localhost> 1 +0000");
-                    let len = text.len();
-                    format!("{start}\ndata 0\n{from}M 100644 inline work.txt\ndata {len}\n{text}\n")
-                };
-                let all = one("trial", "one", &format!("from {from}"))
-                    + &one("orchard", "two", "from refs/heads/trial\n")
-                    + &one("orchard", "two", "").repeat(20_000);
-                let list = folder.join(".git/import");
-                fs::write(&list, all).unwrap();
-                let made = Command::new("git")
-                    .arg("-C")
-                    .arg(folder)
-                    .args(["fast-import", "--quiet"])
-                    .stdin(fs::File::open(&list).unwrap())
-                    .status();
-                assert!(made.unwrap().success());
+                let many = [("orchard", "two", "now"); 20_001];
+                history(folder, &[&[("trial", "one", "now")], &many[..]].concat());
                 git(folder, &["reset", "-q", "--hard"]);
             },
         ),
@@ -811,6 +821,17 @@ fn a_git_with_nothing_that_is_not_saved_goes() {
             git(folder, &["fetch", "-q", server, all]);
             assert_eq!(git(folder, &["tag"]), "v2\n");
             // It names only what the newest fetch brought.
+            fs::remove_file(folder.join(".git/FETCH_HEAD")).unwrap();
+        }),
+        ("a tag with words on what Orchard has", &|folder| {
+            let root = folder.ancestors().nth(2).unwrap();
+            let server = root.join("owner");
+            fs::write(server.join("newer.txt"), "Newer").unwrap();
+            commit(&server, "Newer");
+            let from = ["fetch", "-q", server.to_str().unwrap(), "main"];
+            git(&root.join("private/project.git"), &from);
+            git(folder, &from);
+            git(folder, &["tag", "-am", "With words", "newer", "FETCH_HEAD"]);
             fs::remove_file(folder.join(".git/FETCH_HEAD")).unwrap();
         }),
         ("a look at what a server has", &|folder| {
