@@ -181,17 +181,23 @@ impl Work {
         Ok(self.desk.phases(&self.task).await?[step].1)
     }
 
+    /// Whoever comes after the change works from its accepted commit.
+    async fn starts_at(&self) -> Result<String> {
+        let view = self.view().await?;
+        let built = view.summary.phases[BUILD].result.as_ref();
+        Ok(built.map_or("base".into(), |built| built.commit.clone()))
+    }
+
     /// “Start”, or “Continue” with what is there.
     async fn starts(&self, step: usize) -> Result<Tapped<Handed>> {
         let phases = self.desk.phases(&self.task).await?;
         let ran = phases[step].2;
         let view = self.view().await?;
-        let built = view.summary.phases[BUILD].result.as_ref();
-        // Whoever comes after the change works from its accepted commit.
         let base = match step {
-            BUILD => "base",
-            _ => built.map_or("base", |built| &*built.commit),
+            BUILD => "base".into(),
+            _ => self.starts_at().await?,
         };
+        let base = &*base;
         let order = Order {
             pause: self.desk.sees(&self.task).await?,
             plan: self.desk.plan(&self.task).await?.version,
@@ -359,13 +365,14 @@ impl Work {
     /// What the Host does all the time.
     async fn goes_on(&self) -> Result<Vec<Handed>> {
         let mut all = Vec::new();
+        let base = self.starts_at().await?;
         for one in self.desk.store.to_start("home").await? {
             let order = Order {
                 plan: self.desk.plan(&self.task).await?.version,
                 ..order()
             };
             let store = &self.desk.store;
-            let start = store.start_approved("home", &one.phase, "base", order, Some("drew"));
+            let start = store.start_approved("home", &one.phase, &base, order, Some("drew"));
             let handed = start.await?.expect("it may start");
             store.runs_for(&handed.worker, "drew").await?;
             all.push(handed);
