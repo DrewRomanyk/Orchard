@@ -1370,6 +1370,7 @@ pub fn inbox_item(section: Section, kind: InboxKind, full: bool) -> InboxItem {
         artifact_id: full.then(|| s("artifact-1")),
         action_id: full.then(|| s("action-1")),
         questions: full.then_some(3),
+        unreviewed: full.then_some(true),
         why: full.then(|| s("The test passed.")),
         step: full.then(|| latest_step(LogKind::Ran)),
     }

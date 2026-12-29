@@ -143,7 +143,7 @@ pub struct Step {
     )]
     pub phase_optional: Option<String>,
     /// Set to true for each step of the phase in which an agent designs. Like `phase`, only a snapshot
-    /// has it. See decision 021.
+    /// has it. See decision 022.
     #[serde(
         default,
         deserialize_with = "not_null",
@@ -510,7 +510,7 @@ fn in_order(phases: Vec<PhaseFile>) -> Result<(Vec<Step>, Vec<String>), String> 
 }
 
 /// The phase in which an agent designs comes before everything that needs a design, and changes
-/// nothing. See decision 021.
+/// nothing. See decision 022.
 fn check_design_phase(phases: &[PhaseFile]) -> Checked {
     for (phase, number) in phases.iter().zip(1..) {
         ensure(phase.designs != Some(false), || {

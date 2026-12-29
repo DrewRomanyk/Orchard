@@ -2701,6 +2701,7 @@ fn item(task: &store::TaskSummary) -> InboxItem {
         artifact_id: None,
         action_id: None,
         questions: None,
+        unreviewed: None,
         why: None,
         step: None,
     }
@@ -2753,6 +2754,7 @@ fn about_design(task: &store::TaskSummary, now: &store::Designing) -> Vec<InboxI
         id: format!("{}:design", task.id),
         section: Section::NeedsYou,
         kind: InboxKind::ApproveDesign,
+        unreviewed: unread.then_some(true),
         detail: match approved {
             None if unread => format!(
                 "Design v{n} is ready to read, and nobody reviewed it since it changed. Nothing is built \
