@@ -1,0 +1,22 @@
+[
+  {
+    "choice": "follow",
+    "finding": 1,
+    "words": "Does the switch wait too?"
+  },
+  {
+    "choice": "follow",
+    "finding": 2,
+    "words": "Does the switch wait too?"
+  },
+  {
+    "choice": "ask",
+    "finding": 3,
+    "words": "Does the switch wait too?"
+  },
+  {
+    "choice": "set_aside",
+    "finding": 4,
+    "words": "Does the switch wait too?"
+  }
+]

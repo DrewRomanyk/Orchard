@@ -501,7 +501,7 @@ fn a_review_ends_with_a_word_that_fits_what_it_found() {
         let list = json!([{ "weight": "small", "place": { "file": "gone.txt" }, "text": "A", "evidence": "B" }]);
         let given = json!({ "summary": "Done", "gaps": [], "findings": list });
         let why = call(&place, &now, "finish_phase", &given).unwrap_err();
-        assert!(why.contains("Only the review of a pull request"), "{why}");
+        assert!(why.contains("This phase is no review"), "{why}");
         finish(&now, None, &["No phone"]).unwrap();
         let done = orchard.until_status(&task, name, "result");
         assert_eq!(phase(&done, name)["result"]["review"], Value::Null);
@@ -516,7 +516,7 @@ fn a_review_ends_with_a_word_that_fits_what_it_found() {
         (None, &[][..], "`review` is missing"),
         (None, &["No phone"], "`review` is missing"),
         (Some("clear"), &["No phone"], "keep it and say `findings`"),
-        (Some("findings"), &[], "`gaps` is empty"),
+        (Some("findings"), &[], "needs one that is more than `small`"),
         (Some("fine"), &[], "must be one of"),
     ] {
         let why = finish(&review, word, gaps).unwrap_err();
