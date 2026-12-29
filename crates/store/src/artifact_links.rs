@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orchard_core::{
-    Disposition, Pace, RoutePolicy, RunFor, Trigger,
+    Budget, Disposition, Pace, RoutePolicy, RunFor, Trigger,
     artifact::{ARRIVED, How, IN_A_ROW, LEFT, ends_at, has_ended},
     handoff::{Asker, Blocked},
     needs_person::Action,
@@ -636,6 +636,29 @@ impl Store {
                 all.push(one);
             }
         }
+        Ok(all)
+    }
+
+    /// The phases that go on as soon as the owner allows this account without a limit, because only its
+    /// budget holds them. The page names them before that tap.
+    pub async fn continues_when_allowed(
+        &self,
+        space: &str,
+        account: &str,
+    ) -> Result<Vec<ToContinue>> {
+        let mut tx = self.0.begin().await?;
+        let Some(policy) = stored_policy(&mut tx, space, account).await? else {
+            return Ok(vec![]);
+        };
+        let goes_on = |budget| {
+            let then = RoutePolicy { budget, ..policy }.evaluate(Trigger::Awaited, Pace::Runs);
+            then == Disposition::EligibleForDispatch
+        };
+        if goes_on(policy.budget) || !goes_on(Budget::NoLimit) {
+            return Ok(vec![]);
+        }
+        let mut all = awaited(&mut tx, space, None).await?;
+        all.retain(|one| one.account == account && one.needs.is_none());
         Ok(all)
     }
 

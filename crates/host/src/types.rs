@@ -457,6 +457,15 @@ sent! {
         says: String,
     }
 
+    /// What allowing an account without a limit would let start now. Empty if its budget holds nothing.
+    struct Allowing {
+        /// Approved before to start by itself.
+        starts: Vec<StartsThen>,
+        /// Without an approval, because the news came that its agent waited for, and work may start by
+        /// itself on this account.
+        goes_on: Vec<GoesOnThen>,
+    }
+
     /// What archiving the project would be about now. All of it goes back with the tap.
     struct Archiving {
         /// The newest pause, also one that ended, or 0.
@@ -4254,5 +4263,7 @@ received! {
         budget: BudgetChoice,
         /// The setting on screen before the change.
         was: Budget,
+        /// `Allowing.starts` on screen. Absent, nothing may start with it.
+        starts: Option<Vec<SeenStart>>,
     }
 }

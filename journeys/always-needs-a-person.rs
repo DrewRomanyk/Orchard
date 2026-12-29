@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cuts::{Cuts, cut_short};
 use desk::*;
 use orchard_core::{
+    Budget,
     handoff::Blocked,
     lead::Skip,
     needs_person::{Action, Level},
@@ -546,13 +547,7 @@ async fn a_lead_that_gets_ready_begins_for_a_message_of_the_owner() -> Result<()
         working: true,
         ..TalkShown::default()
     };
-    let word = Some(Word {
-        says: "What is left?",
-        thread: None,
-        about: None,
-        initiative: None,
-        draft: None,
-    });
+    let word = Some(Word::from("What is left?"));
     let wrote = store.write_to_lead(tap(), &desk.project, word, shown, "base", order());
     assert_eq!(done(wrote.await?), None);
     assert_eq!(store.start_is_kept(&lead).await?, None);
@@ -1124,5 +1119,27 @@ async fn a_start_in_an_archived_project_is_named_with_the_pause() -> Result<()> 
             assert_eq!(free, usize::from(chosen), "first: {archived_first}");
         }
     }
+    Ok(())
+}
+
+/// Only its budget and the setting hold it. Allowing the account does not start it, so that page does not name
+/// it, and the one that ends the setting still does.
+#[tokio::test]
+async fn allowing_an_account_names_nothing_that_a_person_starts() -> Result<()> {
+    let desk = Desk::open().await?;
+    let store = &desk.store;
+    let none = store.set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit);
+    done(none.await?);
+    let task = desk.approved("Rests").await?;
+    assert_eq!(store.starts_when_allowed("home", "codex").await?.len(), 1);
+    let number = desk.keeps(desk.here(), Action::Start).await?;
+    assert_eq!(store.starts_when_allowed("home", "codex").await?, []);
+    done(store.allow(tap(), "codex", Budget::NotSet, &[]).await?);
+    assert_eq!(desk.free().await?, [""; 0]);
+    assert_eq!(desk.starts(&task, 0).await?, Some(HELD));
+    let shown = desk.then(number).await?;
+    assert_eq!(shown.len(), 1);
+    desk.ends(desk.here(), number, &shown).await?;
+    assert_eq!(desk.free().await?, [task]);
     Ok(())
 }

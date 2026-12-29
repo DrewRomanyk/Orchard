@@ -15,6 +15,7 @@ const ANSWERS: Record<string, string> = {
   "/api/accounts/*/models": "Models",
   "/api/accounts/*/left": "WhatIsLeft",
   "/api/accounts/*/at-work": "RunsNow",
+  "/api/accounts/*/budget": "Allowing",
   "/api/plugins": "Plugins",
   "/api/plugins/*/at-work": "RunsNow",
   "/api/readers": "Reader",

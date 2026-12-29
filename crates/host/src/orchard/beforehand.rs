@@ -331,6 +331,32 @@ impl Orchard {
         Ok(())
     }
 
+    /// Why this does not start as soon as the owner lets it, from what is known already and in the order
+    /// of the start itself. Nobody is asked.
+    pub(super) async fn why_not_right_then(
+        &self,
+        one: &ToStart,
+        account: &AccountView,
+    ) -> Option<String> {
+        if let Err(why) = may_use(one, account) {
+            return Some(why.message);
+        }
+        let why = self.why_no_agent(account, &one.asks).await;
+        why.or_else(|| self.why_not_as_approved(one, account))
+    }
+
+    /// The same about the account and its tool alone.
+    pub(super) async fn why_no_agent(
+        &self,
+        account: &AccountView,
+        asks: &store::Asks,
+    ) -> Option<String> {
+        match self.is_known_to_have(account, asks).await {
+            Ok(()) => self.why_not_start(&account.id),
+            Err(why) => Some(why.message),
+        }
+    }
+
     /// The store ends an approval at the start if it was for somebody else, or for other settings of
     /// an account that is paid by use. This says so before.
     pub(super) fn why_not_as_approved(

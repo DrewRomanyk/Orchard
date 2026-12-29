@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cuts::cut_short;
 use desk::*;
 use orchard_core::{
+    Budget,
     artifact::{Asker, Choice, Condition, How, IN_A_ROW, Limit, No, Of, Test, Value, Values, Who},
     effective::{Later, Place, Where},
     needs_person::{Action, Level},
@@ -1787,6 +1788,23 @@ async fn news_of_what_the_owner_put_aside_is_not_named() -> Result<()> {
         }
         assert_eq!(store.to_continue("home").await?, [], "{how}");
     }
+    Ok(())
+}
+
+/// Its account may spend nothing either. Allowing that does not let it go on, so that page does not name it
+/// before the setting ends.
+#[tokio::test]
+async fn news_that_rested_is_not_named_where_its_account_is_allowed() -> Result<()> {
+    let post = Post::open().await?;
+    let (desk, store) = (&post.desk, &post.desk.store);
+    let rests = NewsRests::begin(&post, true).await?;
+    let none = store.set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit);
+    done(none.await?);
+    assert_eq!(store.continues_when_allowed("home", "codex").await?, []);
+    assert_eq!(rests.setting_ends(desk, false).await?, [], "it asks anyway");
+    let named = store.continues_when_allowed("home", "codex").await?;
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].phase, rests.phase);
     Ok(())
 }
 
