@@ -1,5 +1,7 @@
 import type { Host } from "../api/host.ts";
-import { startOf } from "../api/kept.ts";
+import { NEW_INITIATIVE, startOf } from "../api/kept.ts";
+import type { NewAim } from "../api/types.ts";
+import { guess, UNNAMED_INITIATIVE } from "../screens/named.ts";
 
 // What a tap took of the owner's words for a new task or initiative, until its end is known. Every window has these in the
 // same place, so beside the tap of one window the words of another can stand, and they were not sent.
@@ -10,7 +12,7 @@ export const toldOf = (key: string) => `${key} sent`;
 /** The same to a Lead that begins with it. */
 export const tappedOf = (key: string) => `${key} begun`;
 
-type Drafts = Pick<Host, "draft" | "setDraft" | "wentWith">;
+type Drafts = Pick<Host, "draft" | "setDraft" | "wentWith" | "catchUp">;
 
 interface Sent { text?: string }
 
@@ -27,14 +29,45 @@ export function sentAway(host: Drafts, key: string, tap: string): void {
   for (const one of [...gone, tap]) host.setDraft(one, undefined);
 }
 
+/** Words below those that stand there. */
+export const beside = (there: string, words: string): string => (there.trim() ? `${there.trimEnd()}\n\n${words}` : words);
+
+const lines = (text: string) => `\n${text.trim().replace(/[^\S\n]+$/gm, "")}\n`;
+/** Whether they stand there already: as lines of their own, or at the beginning, where the owner went on from them. A piece of another word is not them. */
+const standsIn = (there: string, words: string) => lines(there).includes(lines(words)) || there.trim().startsWith(words.trim()) && !/^[\p{L}\p{N}]/u.test(there.trim().slice(words.trim().length));
+
+/**
+ * Gives the owner the words of a tap that did not arrive, beside what another window wrote there since. What else they said
+ * about a new initiative comes back where nothing stands now. A name that is only the guess from these words does not. If all of
+ * it is there nothing is written: the tap can arrive after all, and then these go with it.
+ */
+export function giveBack(host: Drafts, key: string, { text, newInitiative: aim }: { text?: string; newInitiative?: NewAim } = {}): void {
+  if (!text?.trim()) return;
+  host.catchUp(key);
+  const kept = host.draft<string | { goal?: string }>(key);
+  const there = (typeof kept === "object" ? kept.goal : kept) ?? "";
+  const words = standsIn(there, text) ? there : beside(there, text);
+  if (!key.startsWith(NEW_INITIATIVE)) return words === there ? undefined : host.setDraft(key, words);
+  const { name, reachedWhen, wantedBy } = aim ?? {};
+  // A field that was emptied keeps an empty text, and nothing stands there either.
+  const stands = Object.fromEntries(Object.entries(kept ?? {}).filter(([, one]) => one.trim()));
+  const next = {
+    ...(name && ![guess(text, true), UNNAMED_INITIATIVE].includes(name) && { name }), ...(reachedWhen && { reachedWhen }), ...(wantedBy && { wantedBy }),
+    ...stands, goal: words,
+  };
+  if (Object.entries(next).some(([field, one]) => one !== (stands as Record<string, string>)[field])) host.setDraft(key, next);
+}
+
 /**
  * Lets go of a tap without knowing its end. The folder of a new project stays the one that was sent: if it was made after all,
- * the next tap is refused, and does not make a second one beside it.
+ * the next tap is refused, and does not make a second one beside it. What was chosen since goes first.
  */
 export function letGo(host: Drafts, key: string): void {
   const tap = tappedOf(key);
-  const project = host.draft<{ body: { project?: { name: string; folder: string } } }>(tap)?.body.project;
-  const others = [key, startOf(key)].some((one) => host.draft(one) !== undefined && !went(host, one, key, tap));
-  if (project && !others) host.setDraft(startOf(key), { ...host.draft<object>(startOf(key)), name: project.name, folder: project.folder });
+  host.catchUp(key);
+  const body = host.draft<{ body: { text?: string; newInitiative?: NewAim; project?: { name: string; folder: string } } }>(tap)?.body, project = body?.project;
+  const isChosen = host.draft(startOf(key)) !== undefined && !went(host, startOf(key), key, tap);
+  giveBack(host, key, body);
+  if (project && !isChosen) host.setDraft(startOf(key), { ...host.draft<object>(startOf(key)), name: project.name, folder: project.folder });
   host.setDraft(tap, undefined);
 }

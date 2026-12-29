@@ -18,7 +18,7 @@ import { useShown } from "../ui/shown.ts";
 import { useGoesOnTyping } from "../ui/focus.ts";
 import { focusOn, useChange, useDraft, useHost, useSending, useStatus, useUnsure, VoiceContext, type Change } from "../ui/use.ts";
 import { GOES_ON_SOON, isGoingOn, tooLong } from "../ui/words.ts";
-import { sentAway, toldOf } from "./sent.ts";
+import { giveBack, sentAway, toldOf } from "./sent.ts";
 import { isWaiting } from "./steps.ts";
 import type { Line, Partner } from "./Conversation.tsx";
 import { useWays } from "./Ways.tsx";
@@ -203,7 +203,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   // Without its ID another session cannot repeat the very same tap, so it promises nothing. What did not arrive is the owner's to change again.
   // While the page finds out whether the session is over it decides nothing: the choice to interrupt would be left without its tap.
   const over = online && told !== undefined && !change.busy && !arrived && talk !== undefined && !unsure && !sending;
-  const anew = useEffectEvent(() => { if (isOld && told?.interrupt) clear(); tell(undefined); });
+  const anew = useEffectEvent(() => { if (isOld && told?.interrupt) clear(); giveBack(host, key, told); tell(undefined); });
   useEffect(() => { if (over && !host.isUnsure(at)) anew(); }, [host, at, over]);
   const before = useRef(told);
   useEffect(() => {
@@ -367,7 +367,11 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
         at,
         say: told.interrupt ? `${begins ? "The initiative is there. " : ""}Interrupted. ${GOES_ON_SOON}` : begins ? `The initiative is there. The Lead ${starts ? "has started with your words" : "gets your words when it has finished what it does now"}` : starts ? `The ${to.is} has started and gets your message` : `Sent. The ${to.is} gets it when it has finished what it does now`, shows: to.answers, focus, done: () => { sentAway(host, written.key, toldOf(written.key)); done?.(told.about); },
         // Without an ID the page lets go of it after signing in, see `anew`. One with an ID would stay unknown, though a first one that nobody looked at did not happen.
-        refused: (why) => { if (why.error !== "signed_out" || requestId !== undefined) over(); }, again: written.told !== undefined,
+        refused: (why) => {
+          if (why.error === "signed_out" && requestId === undefined) return;
+          giveBack(host, written.key, tapped);
+          over();
+        }, again: written.told !== undefined,
         copies: starts && reads !== undefined, ...(next && { next: (said) => next(Array.isArray(said) ? (said as Line[]).findLast((one) => one.from === "owner" && isWhatWasSent(one, words)) : undefined) }),
       });
     }}>{says ?? SEND}</Act>

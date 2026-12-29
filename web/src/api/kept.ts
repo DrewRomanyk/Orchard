@@ -13,9 +13,17 @@ export interface Kept {
    * Puts these parts in the place of what stands there, or takes that away if nothing is left. Not if another window wrote
    * something there that this page never read: nobody would know that it is lost. If the page says by itself for which `project`
    * these words are, or takes a part away, that is no writing, and it brings nothing back that is gone.
+   *
+   * A tap whose end nobody knows has all in itself that went out with it. So once nothing else stands there, another window can
+   * put its words in their place, beside the tap. That stays the one of whoever sent it.
    */
   write(whose: Whose, words: string, parts: Parts, project?: boolean): void;
-  /** Whether the page can go without losing any of this: it is still there, or it was only read here and whoever changed it had read it too. */
+  /**
+   * What another window wrote in the place of what this page knew there, if any. From then on this page has read that. Nothing
+   * if any of these `parts` is only in the page, unless it went out with their tap.
+   */
+  catchUp(whose: Whose, words: string, parts: Parts): Parts | undefined;
+  /** Whether the page can go without losing any of this: it is still there, if only in the tap that sent it, or it was only read here and whoever changed it had read it too. */
   holds(whose: Whose, words: string, parts: Parts): boolean;
   /** What was only read here stands nowhere else any more, so the page cannot go without losing it. */
   isLast(): void;
@@ -103,8 +111,36 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
   const names = (from: string) => quietly((all) => Array.from({ length: all.length }, (_, i) => all.key(i) ?? "").filter((name) => name.startsWith(from))) ?? [];
   const there = (name: string) => quietly((all) => all.getItem(name)) ?? undefined;
   const put = (name: string, text: string) => quietly((all) => { all.setItem(name, text); return true; }) ?? false;
-  /** What this page knows to have been there, and whether it only read it. It is `older` if it still stands as pages from before kept it. */
-  const last = new Map<string, { text: string; read: boolean; older?: boolean }>();
+  /**
+   * What this page knows to have been there, and whether it only read it. It is `older` if it still stands as pages from before
+   * kept it. `beside` names the taps of another window that this page never showed.
+   */
+  const last = new Map<string, { text: string; read: boolean; older?: boolean; beside?: string[] }>();
+  const tapsIn = (text: string | undefined) => Object.entries(parsed(text).beside ?? {}).filter(([end, one]) => isTap(` ${end}`) && one?.value !== undefined);
+  const isSame = (a: Part | undefined, b: Part | undefined) => JSON.stringify(a) === JSON.stringify(b);
+  /** Those that stand there, by whether this page sent or showed them. */
+  const taps = (name: string, now: string | undefined, own: boolean) => {
+    const known = last.get(name);
+    return tapsIn(now).filter(([end, one]) => own === (known !== undefined && !known.beside?.includes(end) && isSame(parsed(known.text).beside?.[end], one)));
+  };
+  /** All that is there went out with a tap. */
+  const isSent = (text: string) => {
+    const { value, mark, beside } = parsed(text);
+    const marks = tapsIn(text).map(([, one]) => one.mark);
+    return Object.values({ "": { value, mark }, ...beside }).every((one) => one?.value === undefined || one.mark !== undefined && marks.includes(one.mark));
+  };
+  const without = (text: string, ends: string[]) => {
+    const { beside = {}, ...rest } = parsed(text);
+    return JSON.stringify({ ...rest, beside: Object.fromEntries(Object.entries(beside).filter(([end]) => !ends.includes(end))) });
+  };
+  /** What this page writes, beside the taps of others that stand there. With a tap of its own it leaves the place to them. */
+  const joined = (whose: Whose, words: string, parts: Parts, now: string | undefined) => {
+    const own = written(whose, words, parts);
+    const theirs = taps(place(whose) + words, now, false);
+    if (theirs.length === 0 || [...parts.keys()].some(isTap)) return { own, next: own, beside: [], inTheWay: theirs.length > 0 };
+    const { beside, ...rest } = own === undefined ? { owner: whose.owner, began: parsed(now).began } : parsed(own);
+    return { own, next: JSON.stringify({ ...rest, beside: { ...beside, ...Object.fromEntries(theirs) } }), beside: theirs.map(([end]) => end), inTheWay: false };
+  };
   const remove = (name: string) => {
     last.delete(name);
     quietly((all) => all.removeItem(name));
@@ -145,8 +181,14 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
     },
     write: (whose, words, parts, project = false) => {
       const name = place(whose) + words;
-      const [now, next, known] = [standing(whose, words), written(whose, words, parts), last.get(name)];
-      const others = now !== undefined && !isWithin(now, known?.text);
+      const [now, known] = [standing(whose, words), last.get(name)];
+      const { own, next, beside, inTheWay } = joined(whose, words, parts, now);
+      const others = now !== undefined && (inTheWay || !isWithin(now, known?.text) && !(own !== undefined && beside.length > 0 && isSent(now)));
+      if (others) {
+        // What this page sent goes also from beside the words that another window wrote since.
+        const gone = taps(name, now, true).map(([end]) => end).filter((end) => !parts.has(`${words} ${end}`));
+        if (gone.length > 0) put(name, without(now, gone));
+      }
       if (!next) {
         if (known?.older && !others) removeOlder(whose, words);
         if (others) last.delete(name);
@@ -162,14 +204,24 @@ export function keptIn(storage: () => Pick<Storage, "getItem" | "setItem" | "rem
       const isKept = put(name, next);
       if (isKept && known?.older) removeOlder(whose, words);
       const text = isKept ? next : now;
-      if (text !== undefined) last.set(name, { text, read: (known?.read ?? false) && (isKept || project), older: !isKept && known?.older === true });
+      if (text !== undefined) last.set(name, { text, read: (known?.read ?? false) && (isKept || project), older: !isKept && known?.older === true, beside: isKept ? beside : known?.beside ?? [] });
+    },
+    catchUp: (whose, words, parts) => {
+      const name = place(whose) + words;
+      const [now, known] = [standing(whose, words), last.get(name)];
+      const own = written(whose, words, parts);
+      if (now === undefined || !known || isWithin(now, known.text) || own && !isWithin(own, known.text) && !isSent(own)) return undefined;
+      last.set(name, { text: now, read: true, beside: taps(name, now, false).map(([end]) => end) });
+      return found(words, parsed(now));
     },
     holds: (whose, words, parts) => {
       const name = place(whose) + words;
-      const [now, next, known] = [standing(whose, words), written(whose, words, parts), last.get(name)];
+      const [now, known] = [standing(whose, words), last.get(name)];
+      const { own, next } = joined(whose, words, parts, now);
       // If nobody else wrote since, another project there means that there was no room for this one.
       if (rest(now) === rest(next)) return now !== known?.text || JSON.stringify(parsed(now).in) === JSON.stringify(parts.get(inOf(words))?.value);
-      return known?.read === true;
+      const sent = tapsIn(own);
+      return known?.read === true || own !== undefined && sent.length > 0 && isSent(own) && sent.every(([end, one]) => isSame(parsed(now).beside?.[end], one));
     },
     isLast: () => { for (const one of last.values()) one.read = false; },
     forget: (whose, goes) => [...names(place(whose, 1)), ...names(place(whose))].filter((name) => goes({ began: parsed(there(name)).began })).forEach(remove),
@@ -181,4 +233,4 @@ export const wordsInBrowser: Kept = keptIn(() => localStorage);
 export const answersInTab: Kept = keptIn(() => sessionStorage);
 
 /** It keeps nothing, so nobody is told that it does. */
-export const keptNowhere: Kept = { read: () => new Map(), write: () => {}, holds: () => false, isLast: () => {}, forget: () => {} };
+export const keptNowhere: Kept = { read: () => new Map(), write: () => {}, catchUp: () => undefined, holds: () => false, isLast: () => {}, forget: () => {} };

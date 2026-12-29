@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Host } from "../../src/api/host.ts";
-import { letGo, sentAway, startOf, tappedOf } from "../../src/talk/sent.ts";
+import { giveBack, letGo, sentAway, startOf, tappedOf } from "../../src/talk/sent.ts";
 
 const KEY = "new task";
 const TAP = tappedOf(KEY);
@@ -44,5 +44,27 @@ test("letting go of a tap keeps the folder that was sent, but not in place of wh
   assert.deepEqual(after(go, "Paint", mine), ["Paint", { ...mine, ...project }]);
   assert.deepEqual(after(go, "Paint", undefined), ["Paint", project]);
   assert.deepEqual(after(go, "Paint", mine, (host) => host.setDraft(startOf(KEY), other)), ["Paint", other]);
-  assert.deepEqual(after(go, "Paint", undefined, (host) => host.setDraft(KEY, "Ring")), ["Ring", undefined]);
+  assert.deepEqual(after(go, "Paint", undefined, (host) => host.setDraft(KEY, "Ring")), ["Ring\n\nPaint", project]);
+});
+
+test("what a lost tap said about an initiative comes back only where nothing stands now", () => {
+  const key = "new initiative", tap = tappedOf(key), host = new Host();
+  const aim = { goal: "Calm nights", name: "Rest", reachedWhen: "No call.", wantedBy: "2027-01-31" };
+  host.setDraft(key, { goal: "Fewer bells", reachedWhen: "Nobody hears one.", wantedBy: "" });
+  giveBack(host, key, { text: "Calm nights", newInitiative: aim });
+  assert.deepEqual(host.draft(key), { ...aim, goal: "Fewer bells\n\nCalm nights", reachedWhen: "Nobody hears one." });
+  host.setDraft(tap, { body: { text: "Calm nights", newInitiative: aim } });
+  giveBack(host, key, { text: "Calm nights", newInitiative: aim });
+  assert.equal(host.wentWith(key, tap), true, "all of it is there, so nobody wrote it");
+  giveBack(host, key, { text: "Quiet" });
+  assert.equal(host.wentWith(key, tap), false);
+});
+
+test("words that are given back and stand there still go with the tap if it arrives after all", () => {
+  const host = new Host();
+  host.setDraft(KEY, "Paint\n");
+  host.setDraft(TAP, { body: { text: "Paint" } });
+  giveBack(host, KEY, { text: "Paint" });
+  sentAway(host, KEY, TAP);
+  assert.equal(host.draft(KEY), undefined);
 });

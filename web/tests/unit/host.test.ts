@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { Host, together, type Read } from "../../src/api/host.ts";
 import { keptIn, type Kept } from "../../src/api/kept.ts";
 import { inMemory } from "../../src/api/key.ts";
-import { letGo, sentAway, tappedOf, toldOf } from "../../src/talk/sent.ts";
+import { giveBack, letGo, sentAway, tappedOf, toldOf } from "../../src/talk/sent.ts";
 import type { LogLine } from "../../src/api/types.ts";
 import { storage } from "./storage.ts";
 import { ended, tab } from "./tab.ts";
@@ -288,6 +288,39 @@ test("after the owner's change it says until when the page can still show what w
   wire.reads().at(-1)!.answer(200, { n: 3 });
   await settle();
   assert.deepEqual([host.status().online, host.isRenewing()], [true, false]);
+});
+
+test("while everything loads after the owner's change, only what replaces an answer from after it is news of somebody else", async () => {
+  const { wire, host } = await open();
+  host.watch(THING);
+  host.watch("/api/slow");
+  await settle();
+  const event = (n: number) => wire.streams.at(-1)!.send(`id: ${n}\ndata: {"tasks":[],"projects":[],"threads":[]}\n\n`);
+  event(1);
+  await settle();
+  assert.equal(host.news(), 0, "at any other time every difference is news");
+  wire.held.add("GET /api/slow");
+  wire.thing = 2;
+  await host.change("/api/act", {}, THING);
+  await settle();
+  assert.deepEqual([host.peek(THING).value, host.isRenewing(), host.news()], [{ n: 2 }, true, 0], "that is the owner's own change");
+  wire.thing = 3;
+  event(2);
+  await settle();
+  assert.deepEqual([host.peek(THING).value, host.isRenewing(), host.news()], [{ n: 3 }, true, 1]);
+  await host.change("/api/act", {}, THING);
+  await settle();
+  assert.equal(host.news(), 1, "what was there is from before this one");
+
+  wire.held.add(`GET ${THING}`).add("POST /api/act");
+  const tap = host.change("/api/act", {}, THING);
+  wire.posts().at(-1)!.answer(200, { n: 4 });
+  await tap;
+  await settle();
+  assert.deepEqual([host.peek(THING).value, host.news()], [{ n: 4 }, 1]);
+  wire.reads().at(-1)!.answer(200, { n: 5 });
+  await settle();
+  assert.deepEqual([host.peek(THING).value, host.isRenewing(), host.news()], [{ n: 5 }, true, 2], "the answer to the tap was read too");
 });
 
 test("whoever comes after a change gets nothing from before it, also if a load for nobody was still on its way", async () => {
@@ -1205,6 +1238,43 @@ test("words that the browser does not take count as ones that would be lost", as
   assert.equal(host.hasDrafts(), true);
 });
 
+test("a page goes on with what another window wrote there, unless that is gone or its own words are only here", async () => {
+  let room = true;
+  const box = storage(() => room);
+  const { host } = await open({ words: keptIn(() => box) });
+  const other = keptIn(() => box), whose = { owner: "Drew", demo: false };
+  const writes = (value: string) => {
+    other.read(whose);
+    other.write(whose, "new task", new Map([["new task", { value, began: 1, mark: value }], ["new task start", { value: { name: value }, began: 1, mark: value }]]));
+  };
+  host.setDraft("new task", "Ring");
+  host.setDraft("new task way", "interrupt");
+  host.setDraft("new task sent", { text: "Ring" });
+  writes("Fewer bells");
+  assert.equal(host.draft("new task"), "Ring");
+  host.catchUp("new task");
+  assert.deepEqual([host.draft("new task"), host.draft("new task start"), host.draft("new task way")], ["Fewer bells", { name: "Fewer bells" }, undefined]);
+  assert.deepEqual(host.draft("new task sent"), { text: "Ring" }, "the tap is its own");
+  host.setDraft("new task sent", undefined);
+  assert.equal(host.hasDrafts(), false);
+
+  other.read(whose);
+  other.write(whose, "new task", new Map());
+  host.catchUp("new task");
+  assert.equal(host.draft("new task"), "Fewer bells", "it is still here");
+
+  host.setDraft("new task", "Ring");
+  room = false;
+  host.setDraft("new task", "Ring only by day");
+  room = true;
+  writes("Later");
+  host.catchUp("new task");
+  assert.equal(host.draft("new task"), "Ring only by day", "it stands nowhere else");
+  host.setDraft("note", "half a sen");
+  host.catchUp("note");
+  assert.equal(host.draft("note"), "half a sen");
+});
+
 test("signing out takes the kept words along", async () => {
   const kept = words();
   const { host } = await open({ words: kept });
@@ -1590,12 +1660,12 @@ test("what one window sends leaves what was chosen for the words that another on
   await settled();
   there.setDraft("new task", "Paint the bells");
   for (const key of Object.keys(sent)) here.setDraft(key, undefined);
-  const others: Partial<typeof sent> = { ...sent, "new task": "Paint the bells" };
+  const { "new task begun": _, ...others } = { ...sent, "new task": "Paint the bells" };
   assert.deepEqual(foundIn(shared), others);
   // It showed the tap too, so it also finds out that it arrived.
   sentAway(there, "new task", tappedOf("new task"));
-  delete others["new task begun"];
   assert.deepEqual(foundIn(shared), others);
+  assert.equal(there.hasDrafts(), false);
 });
 
 test("a window that only looks at another project keeps nobody from writing on", async () => {
@@ -1699,6 +1769,48 @@ test("a window that sends again what it only found there is told if that is not 
   here.setDraft("new task", undefined);
   there.setDraft(tappedOf("new task"), { ...tap });
   assert.deepEqual([foundIn(shared), there.hasDrafts()], [{ "new task": "Paint", "new task begun": tap }, false]);
+  // Another window lets it arrive, and then this one sends the very same again.
+  const last = another();
+  await last.open();
+  await settled();
+  sentAway(last, "new task", tappedOf("new task"));
+  assert.deepEqual(foundIn(shared), {});
+  there.setDraft(tappedOf("new task"), { ...tap });
+  assert.deepEqual([foundIn(shared), there.hasDrafts()], [{ "new task": "Paint", "new task begun": tap }, false]);
+});
+
+for (const [how, end] of [["the owner changes it", tappedOf], ["Orchard refuses it", toldOf]] as const) test(`the words of a tap that did not arrive come back below what another window wrote since, and what it chose stays, if ${how}`, async () => {
+  const { hosts: [here], another, shared } = await twoWindows();
+  const there = another();
+  await there.open();
+  await settled();
+  const body = { text: "Paint", project: { name: "Tower", folder: "/tower" } };
+  here.setDraft("new task", "Paint");
+  here.setDraft("new task start", { name: "Tower" });
+  here.setDraft(end("new task"), end === tappedOf ? { body } : body);
+  there.setDraft("new task", "Ring");
+  there.setDraft("new task start", { name: "Bells", folder: "/bells" });
+  assert.deepEqual([here, there].map((host) => host.hasDrafts()), [false, false]);
+  if (end === tappedOf) letGo(here, "new task");
+  else {
+    giveBack(here, "new task", body);
+    here.setDraft(end("new task"), undefined);
+  }
+  assert.deepEqual(foundIn(shared), { "new task": "Ring\n\nPaint", "new task start": { name: "Bells", folder: "/bells" } });
+  assert.deepEqual([here, there].map((host) => host.hasDrafts()), [false, true]);
+});
+
+test("a page that goes on with the words of another window leaves it its tap", async () => {
+  const { hosts: [here], another, shared } = await twoWindows();
+  here.setDraft("new task", "Paint");
+  const there = another();
+  await there.open();
+  await settled();
+  there.setDraft(toldOf("new task"), { text: "Paint" });
+  here.catchUp("new task");
+  assert.equal(here.draft(toldOf("new task")), undefined);
+  here.setDraft("new task", "Ring");
+  assert.deepEqual(foundIn(shared), { "new task": "Ring", "new task sent": { text: "Paint" } });
 });
 
 test("a tap or letting go of it that finds no room leaves what was there before whole, and is told", async () => {
@@ -1924,16 +2036,12 @@ test("a page that finds a tap whose end was unknown takes away what it sent, and
     write(there, "Run tests\n", "prj-2");
     there.setDraft("new task", "Run tests");
     if (first !== "the tap") tap();
-    const kept = there.hasDrafts();
+    assert.equal(there.hasDrafts(), false);
     const later = another();
     await later.open();
     await settled();
     sentAway(later, "new task", toldOf("new task"));
-    const found = ["new task", "new task in", "new task start"].map((key) => later.draft(key));
-    // Either the window says that its words are not kept, or they are there.
-    if (kept) assert.deepEqual([found[0], found[2]], [undefined, undefined]);
-    else assert.deepEqual(found, ["Run tests", "prj-2", { name: "prj-2" }]);
-    assert.equal(kept, first === "the tap");
+    assert.deepEqual(["new task", "new task in", "new task start"].map((key) => later.draft(key)), ["Run tests", "prj-2", { name: "prj-2" }]);
     assert.equal(later.draft(toldOf("new task")), undefined);
   }
 });
@@ -2464,6 +2572,41 @@ test("a lost answer to signing out of a newer session is not confirmed by the en
   assert.deepEqual([host.status().phase, host.draft("new task")], [{ kind: "signed_out", ended: "itself" }, "Ring only by day"]);
 });
 
+test("a lost answer to signing out says nothing about the end of a session that began since", async () => {
+  for (const asks of ["after its key came", "before its key came"] as const) {
+    const { wire, host, asked } = await loading();
+    wire.held.add("DELETE /api/session");
+    if (asks === "before its key came") wire.held.add("GET /api/session");
+    const lost = host.signOut();
+    if (asks === "after its key came") wire.keep.write("another");
+    wire.signedOut = true;
+    asked()[0]!.drop();
+    assert.deepEqual(await lost, { kind: "unknown" });
+    await settle();
+    if (asks === "before its key came") {
+      wire.keep.write("another");
+      wire.held.clear();
+      wire.calls.filter(({ method, path }) => method === "GET" && path === "/api/session").at(-1)!.answer(200, { signedIn: false });
+    }
+    await settle();
+    await settle();
+    assert.deepEqual([host.status().phase, host.draft("new task")], [{ kind: "signed_out", ended: "itself" }, "Ring only by day"], asks);
+  }
+});
+
+test("Orchard says that the owner signed out of a newer session whose answer was lost, so its key goes too", async () => {
+  const { wire, host, asked } = await loading();
+  elsewhere(wire);
+  wire.held.add("DELETE /api/session");
+  const lost = host.signOut();
+  Object.assign(wire, { signedOut: true, left: true, leftOf: { key: "another", demo: false } });
+  asked()[0]!.drop();
+  assert.deepEqual(await lost, { kind: "unknown" });
+  await settle();
+  await settle();
+  assert.deepEqual([host.status().phase, wire.keep.read()], [{ kind: "signed_out" }, undefined]);
+});
+
 test("a lost answer to signing out of a newer session is confirmed by the end of that one", async () => {
   const { wire, host, isGone, asked } = await loading();
   elsewhere(wire);
@@ -2566,6 +2709,37 @@ for (const first of ["this page", "another tab"] as const) test(`what the owner 
   assert.deepEqual([host.draft("new task"), host.hasDrafts()], ["Ring only by day, and", true]);
   await host.signOut();
   assert.equal(host.draft("new task"), undefined, "that was for the lost one");
+});
+
+test("what the owner wrote on after a lost answer goes with the next time that they sign out", async () => {
+  for (const next of ["its session is there", "it is in the next one", "the owner taps again"] as const) {
+    const { wire, host, asked, news } = await loading();
+    wire.held.add("DELETE /api/session");
+    if (next === "the owner taps again") wire.held.add("GET /api/session");
+    const lost = host.signOut();
+    asked()[0]!.drop();
+    await lost;
+    host.setDraft("new task", "Ring only by day, and");
+    if (next === "it is in the next one") {
+      Object.assign(wire, { signedOut: true, left: true });
+      wire.streams.at(-1)!.drop();
+      await settle();
+      await settle();
+      assert.deepEqual([host.status().phase.kind, host.draft("new task")], ["signed_out", "Ring only by day, and"]);
+      Object.assign(wire, { signedOut: false, left: false });
+      await host.signIn("code");
+    }
+    if (next === "the owner taps again") {
+      wire.held.delete("DELETE /api/session");
+      await host.signOut();
+    } else {
+      wire.held.clear();
+      await settle();
+      await settle();
+      news("ended");
+    }
+    assert.deepEqual([host.status().phase.kind, host.draft("new task")], ["signed_out", undefined], next);
+  }
 });
 
 test("a lost answer to signing out counts no more once the owner writes on", async () => {

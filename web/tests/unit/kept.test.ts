@@ -1,7 +1,7 @@
 // Guards rights, data: somebody else reads nothing of what was kept, and no window loses what another one wrote
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keptIn, type Kept, type Parts, type Whose } from "../../src/api/kept.ts";
+import { keptIn, type Kept, type Parts, type Whose, type Written } from "../../src/api/kept.ts";
 import { storage } from "./storage.ts";
 
 const drew = { owner: "Drew", demo: false };
@@ -287,6 +287,109 @@ test("the same tap once more is kept again, also if another window took all of i
   one.write(drew, "new task", none);
   two.write(drew, "new task", tapped);
   assert.deepEqual([found(keptIn(() => box)), two.holds(drew, "new task", tapped)], [{ "new task": "Paint", "new task sent": { text: "Paint" } }, true]);
+});
+
+/** Words with a mark, as a page writes them, and a tap that took them and the choice beside them along. */
+const says = (value: string, mark: string): Parts => new Map([["new task", { value, mark }]]);
+const taps = (value: string, mark: string): Parts => new Map([...says(value, mark), ["new task start", { value: { name: "Tower" }, mark }], ["new task sent", { value: { text: value }, mark }]]);
+const alone = { "new task sent": { text: "Paint" } };
+
+test("once all that stands there went out with a tap, the words of another window stand beside it, and each takes away only its own", () => {
+  for (const arrives of [true, false]) {
+    const box = storage();
+    const [one, two] = windows(box);
+    const now = () => found(keptIn(() => box));
+    one.write(drew, "new task", taps("Paint", "1"));
+    two.write(drew, "new task", says("Ring", "2"));
+    assert.deepEqual(now(), { "new task": "Ring", ...alone });
+    two.write(drew, "new task", says("Ring by day", "3"));
+    assert.deepEqual(now(), { "new task": "Ring by day", ...alone });
+    one.write(drew, "new task", taps("Paint", "1"));
+    assert.deepEqual(now(), { "new task": "Ring by day", ...alone }, "the same tap once more");
+    assert.deepEqual([one.holds(drew, "new task", taps("Paint", "1")), two.holds(drew, "new task", says("Ring by day", "3"))], [true, true], "the tap has the words that it sent");
+    assert.equal(one.holds(drew, "new task", new Map([...taps("Paint", "1"), ...says("Paint it", "4")])), false, "and no others");
+    if (arrives) {
+      one.write(drew, "new task", none);
+      assert.deepEqual(now(), { "new task": "Ring by day" });
+      assert.equal(two.holds(drew, "new task", says("Ring by day", "3")), true);
+      two.write(drew, "new task", none);
+    } else {
+      two.write(drew, "new task", none);
+      assert.deepEqual(now(), alone);
+      assert.equal(one.holds(drew, "new task", taps("Paint", "1")), true);
+      one.write(drew, "new task", none);
+    }
+    assert.equal(box.all.size, 0);
+  }
+});
+
+test("there is room for one tap, so a second one is told and takes only its own words along", () => {
+  const box = storage();
+  const [one, two] = windows(box);
+  one.write(drew, "new task", taps("Paint", "1"));
+  two.write(drew, "new task", says("Ring", "2"));
+  for (const end of ["sent", "begun"]) {
+    const second: Parts = new Map([...says("Ring", "3"), [`new task ${end}`, { value: { text: "Ring" }, mark: "3" }]]);
+    two.write(drew, "new task", second);
+    assert.equal(two.holds(drew, "new task", second), false);
+    assert.deepEqual(found(keptIn(() => box)), { "new task": "Ring", ...alone });
+  }
+  two.write(drew, "new task", none);
+  assert.deepEqual(found(keptIn(() => box)), alone);
+});
+
+test("nothing goes for the words of another window that no tap sent", () => {
+  const sent = taps("Paint", "1");
+  const all: Parts[] = [["new task", { value: "Paint it", mark: "2" }], ["new task start", { value: { name: "Bells" }, mark: "2" }], ["new task way", { value: "interrupt", mark: "2" }], ["new task", { value: "Paint" }]].map((since) => new Map([...sent, since as [string, Written]]));
+  // Nobody knows what a tap from before there were marks took.
+  for (const stood of [...all, task("Paint", alone)]) {
+    const box = storage();
+    const [one, two] = windows(box);
+    one.write(drew, "new task", stood);
+    const stands = [...box.all];
+    two.write(drew, "new task", says("Ring", "3"));
+    assert.deepEqual([[...box.all], two.holds(drew, "new task", says("Ring", "3"))], [stands, false]);
+  }
+});
+
+test("a page finds what another window wrote there since, once, and then writes on from it", () => {
+  const box = storage();
+  const [one, two] = windows(box);
+  const sent = taps("Paint", "1");
+  assert.equal(one.catchUp(drew, "new task", sent), undefined);
+  one.write(drew, "new task", sent);
+  assert.equal(one.catchUp(drew, "new task", sent), undefined);
+  two.write(drew, "new task", says("Ring", "2"));
+  assert.deepEqual(one.catchUp(drew, "new task", sent), new Map([["new task", { value: "Ring", began: undefined, mark: "2" }], ["new task sent", { value: { text: "Paint" }, began: undefined, mark: "1" }]]));
+  assert.equal(one.catchUp(drew, "new task", sent), undefined);
+  one.write(drew, "new task", says("Ring\n\nPaint", "3"));
+  assert.deepEqual(found(keptIn(() => box)), { "new task": "Ring\n\nPaint" });
+  assert.deepEqual([one.holds(drew, "new task", says("Ring\n\nPaint", "3")), two.holds(drew, "new task", says("Ring", "2"))], [true, false]);
+});
+
+test("a tap that a page finds beside such words stays the other window's", () => {
+  const box = storage();
+  const [one, two] = windows(box);
+  one.write(drew, "new task", says("Paint", "0"));
+  two.read(drew);
+  two.write(drew, "new task", taps("Paint", "1"));
+  assert.equal(one.catchUp(drew, "new task", says("Paint", "0"))?.size, 3);
+  one.write(drew, "new task", says("Ring", "2"));
+  assert.deepEqual(found(keptIn(() => box)), { "new task": "Ring", ...alone });
+});
+
+test("words that are only in the page are not given up for those of another window, unless a tap has them", () => {
+  let room = true;
+  const [one, two] = windows(storage(() => room));
+  one.write(drew, "new task", says("Paint", "0"));
+  two.read(drew);
+  room = false;
+  one.write(drew, "new task", taps("Paint it", "1"));
+  room = true;
+  two.write(drew, "new task", says("Ring", "2"));
+  assert.equal(one.holds(drew, "new task", taps("Paint it", "1")), false);
+  assert.equal(one.catchUp(drew, "new task", says("Paint it", "1")), undefined);
+  assert.deepEqual(one.catchUp(drew, "new task", taps("Paint it", "1"))?.get("new task")?.value, "Ring");
 });
 
 test("only the very same in the same place and session is what a window knows, and goes for what it writes", () => {

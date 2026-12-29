@@ -61,6 +61,8 @@ interface Entry {
   again: boolean;
   /** Goes up when answers on their way must not be shown any more. */
   round: number;
+  /** How many changes of the owner's went out before it was asked for what is here. */
+  after: number;
   loaded: Loaded<unknown>;
 }
 
@@ -94,6 +96,9 @@ interface Options {
 }
 
 const NOTHING: Loaded<never> = {};
+
+export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
 /** The key of a session that began in another tab comes some milliseconds after the news of it, or never, if the browser keeps none. */
 const KEY_COMES = 1000;
 /** So that a day of looking at results does not fill the memory. */
@@ -182,6 +187,7 @@ export class Host {
   /** How many changes the owner sent, and up to which of them everything on screen was loaded again. */
   #changes = 0;
   #renewed = 0;
+  #news = 0;
   /** Aborted when the session ends. Its identity also tells old answers from new ones. */
   #life = new AbortController();
   /** Whether this page is finding out who is signed in, and whether somebody signed in elsewhere since it asked. */
@@ -254,6 +260,19 @@ export class Host {
    */
   draft<T>(key: string): T | undefined {
     return this.#drafts.get(key)?.value as T | undefined;
+  }
+
+  /**
+   * Shows what another window wrote in the place of these words since, with what it chose for them. What this page could not
+   * write there is only here, and what stands there is older.
+   */
+  catchUp(key: string): void {
+    const words = wordsOf(key);
+    const theirs = this.#whose && this.#keptAt(key)?.catchUp(this.#whose, words, this.#parts(words));
+    if (!theirs) return;
+    for (const one of partsOf(words)) if (!isTap(one)) this.#drafts.delete(one);
+    for (const [one, part] of theirs) if (!isTap(one)) this.#drafts.set(one, part);
+    this.#tell();
   }
 
   setDraft(key: string, value: unknown): void {
@@ -584,7 +603,7 @@ export class Host {
       if (!isMine()) return { kind: "ignored" };
       this.#unsure.delete(at);
       void this.#changed();
-      if (shows !== undefined) this.#entry(shows).loaded = this.#understood(shows, value);
+      if (shows !== undefined) Object.assign(this.#entry(shows), { loaded: this.#understood(shows, value), after: this.#changes });
       return { kind: "done", value };
     } catch {
       if (life !== this.#life) return { kind: "ignored" };
@@ -723,7 +742,7 @@ export class Host {
   #entry(path: string): Entry {
     let entry = this.#entries.get(path);
     if (!entry) {
-      entry = { users: 0, again: false, round: 0, loaded: NOTHING };
+      entry = { users: 0, again: false, round: 0, after: 0, loaded: NOTHING };
       this.#entries.set(path, entry);
     }
     return entry;
@@ -753,12 +772,14 @@ export class Host {
     try {
       do {
         entry.again = false;
-        const round = entry.round;
+        const [round, after] = [entry.round, this.#changes];
         const next = isLog(path) ? await this.#follow(path, entry, line.signal) : await this.#read(path, line.signal);
         if (life !== this.#life || line !== this.#line) return false;
         if (next === "signed_out") throw new Error("Signed out");
         if (next && round === entry.round) {
+          if (this.isRenewing() && entry.loaded.value !== undefined && entry.after === after && !same(entry.loaded, next)) this.#news++;
           entry.loaded = next;
+          entry.after = after;
           this.#tell();
         } else if (round !== entry.round && isLook(path)) entry.again = true; // Nothing else asks for a look again.
       } while (entry.again && entry.users > 0);
@@ -882,6 +903,13 @@ export class Host {
    * before, so nobody begins to decide on that.
    */
   isRenewing = (): boolean => this.#renewed < this.#changes;
+
+  /**
+   * Goes up when, in that time, something is different that was already from after the owner's change. So it comes from
+   * somebody else, or from their next tap if its event is here before its answer. Nobody can tell that apart yet, and
+   * one word too many costs less than one too few.
+   */
+  news = (): number => this.#news;
 
   #changed(): Promise<boolean> {
     this.#changes += 1;
