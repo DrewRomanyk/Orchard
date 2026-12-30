@@ -551,7 +551,12 @@ fn codex_removes_one_conversation_and_never_another() {
         } else {
             its.clone()
         };
-        assert_eq!(forget(&none, &found, &first), (true, from_there));
+        assert_eq!(forget(&none, &found, &first), (true, from_there.clone()));
+        // The owner puts it there between the two looks.
+        assert_eq!(
+            forget(&found, &found, &first).1.is_empty(),
+            from_there.is_empty()
+        );
         // They went on with it in a copy, which has the name of the first client.
         let copy = read(OTHER.into());
         assert_eq!(forget(&found, &none, &copy), (true, vec![]));

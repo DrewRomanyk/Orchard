@@ -31,6 +31,9 @@ pub(super) enum Ear {
     /// Its agent has not begun. It takes its messages before it does anything.
     #[default]
     Before,
+    /// Its process begins right now, and can have taken its messages already. What it should hear waits
+    /// here until it can be told.
+    Begins(Option<OwnerWords>),
     /// Weak, because whoever watches the run decides how long it is kept.
     Open(Weak<Run>),
     /// Why not, in one sentence.
@@ -51,7 +54,7 @@ impl Hearing {
         Hears {
             why_not: match &self.ear {
                 Ear::Closed(why) => Some(why.clone()),
-                Ear::Before | Ear::Open(_) => None,
+                Ear::Before | Ear::Begins(_) | Ear::Open(_) => None,
             },
             told_at: self.last.as_ref().map(|(at, _)| moment(*at)),
             not_told: self.not.clone(),
@@ -68,12 +71,25 @@ impl Live {
         }
     }
 
-    /// Its agent works from now on. A reason why it hears nothing stays.
-    pub(super) fn opens(&self, worker: &Worker, run: &Arc<Run>) {
+    /// Its process begins now. A reason why it hears nothing stays.
+    pub(super) fn can_hear_soon(&self, worker: &Worker) {
         if let Some(one) = lock(&self.0).get_mut(&key(worker))
             && matches!(one.told.ear, Ear::Before)
         {
+            one.told.ear = Ear::Begins(None);
+        }
+    }
+
+    /// From now on it can be told while it works.
+    pub(super) fn opens(&self, worker: &Worker, run: &Arc<Run>) {
+        if let Some(one) = lock(&self.0).get_mut(&key(worker))
+            && let Ear::Begins(waits) = &mut one.told.ear
+        {
+            let is_out = waits.take().is_none_or(|words| run.steer(words));
             one.told.ear = Ear::Open(Arc::downgrade(run));
+            if !is_out {
+                one.told.not = Some(ABOUT_TO_END.into());
+            }
         }
     }
 
@@ -87,7 +103,7 @@ impl Live {
         };
         match &one.told.ear {
             Ear::Closed(why) => Some(why.clone()),
-            Ear::Before | Ear::Open(_) => None,
+            Ear::Before | Ear::Begins(_) | Ear::Open(_) => None,
         }
     }
 
@@ -101,8 +117,12 @@ impl Live {
             id: tap.into(),
             text: SOMETHING_WAITS.into(),
         };
-        let is_out = match &one.told.ear {
+        let is_out = match &mut one.told.ear {
             Ear::Before => true,
+            Ear::Begins(waits) => {
+                *waits = Some(words);
+                true
+            }
             Ear::Open(run) => run.upgrade().is_some_and(|run| run.steer(words)),
             Ear::Closed(_) => false,
         };

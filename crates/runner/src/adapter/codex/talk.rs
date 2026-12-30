@@ -293,7 +293,9 @@ pub(super) struct TalkReader {
     is_over: bool,
     /// They came before the turn began.
     early: Vec<OwnerWords>,
-    /// The ID of a message for each request that is not answered yet.
+    /// The requests that are not answered yet, except those with words.
+    waits: Vec<i64>,
+    /// The ID of a message for each request with words that is not answered yet.
     asked: HashMap<i64, String>,
     next: i64,
     /// Sent, and neither repeated nor refused.
@@ -316,6 +318,7 @@ impl TalkReader {
             turn: None,
             is_over: false,
             early: Vec::new(),
+            waits: Vec::new(),
             asked: HashMap::new(),
             next: FIRST_WORDS,
             open: Vec::new(),
@@ -333,6 +336,7 @@ impl TalkReader {
     }
 
     fn ask(&mut self, id: i64, method: &str, params: &Value) {
+        self.waits.push(id);
         self.say(&json!({ "id": id, "method": method, "params": params }));
     }
 
@@ -360,7 +364,7 @@ impl TalkReader {
         self.next += 1;
         let params = json!({ "threadId": self.thread, "expectedTurnId": self.turn,
             "clientUserMessageId": words.id, "input": input(&words.text) });
-        self.ask(id, "turn/steer", &params);
+        self.say(&json!({ "id": id, "method": "turn/steer", "params": params }));
         self.asked.insert(id, words.id.clone());
         self.open.push(words.id);
     }
@@ -372,6 +376,18 @@ impl TalkReader {
                 self.refuse(words);
             }
             return;
+        }
+        // Nothing more is asked or begun after the end, whatever still comes in.
+        if self.is_over {
+            return;
+        }
+        let before = self.waits.len();
+        self.waits.retain(|one| *one != id);
+        if self.waits.len() == before {
+            // Whoever waits for the right one could wait forever. And nobody knows what this one means.
+            self.reader.may_have_asked = true;
+            let why = "Codex answered something that Orchard did not ask";
+            return self.fails(Ending::unsure(Failure::Unknown, why));
         }
         // Without its title the conversation goes on as well.
         if id == TITLE {
@@ -393,11 +409,7 @@ impl TalkReader {
             }
             // The owner can have changed them since Orchard looked. Codex reads them once more when the thread
             // begins, so what changes in that moment can start a tool server of theirs. No model hears of it.
-            SETTINGS | SETTINGS_AGAIN if !self.are_as_before(&result["layers"]) => {
-                let why =
-                    "The settings of Codex changed while it started, so no agent began. Try again";
-                self.fails(Ending::unsure(Failure::Changed, why));
-            }
+            SETTINGS | SETTINGS_AGAIN if !self.are_as_before(&result["layers"]) => self.changed(),
             SETTINGS => self.begin(),
             SETTINGS_AGAIN => self.begin_turn(),
             THREAD => {
@@ -419,11 +431,7 @@ impl TalkReader {
                 self.ask(SETTINGS_AGAIN, ASKS_SETTINGS, &about);
             }
             TURN => self.turn_began(at(result, "/turn/id")),
-            // Whoever waits for the right one could wait forever.
-            _ => {
-                let why = "Codex answered something that Orchard did not ask";
-                self.fails(Ending::unsure(Failure::Unknown, why));
-            }
+            _ => {}
         }
     }
 
@@ -455,6 +463,11 @@ impl TalkReader {
         now.as_ref() == Ok(leaves_out) && rules.none().is_ok()
     }
 
+    fn changed(&mut self) {
+        let why = "The settings of Codex changed while it started, so no agent began. Try again";
+        self.fails(Ending::unsure(Failure::Changed, why));
+    }
+
     fn begin_turn(&mut self) {
         // Codex shows such a conversation among the owner's own, so they have to know it there.
         if self.begins.is_kept && self.begins.earlier.is_none() {
@@ -481,6 +494,15 @@ impl TalkReader {
 
     fn told(&mut self, event: &Value) -> Vec<LogLine> {
         let params = &event["params"];
+        // Only Orchard's own belongs to a run. Another one can have come into the settings and left them again
+        // between the two looks. Codex names it before it answers the second one.
+        let is_a_server = at(event, "/method") == "mcpServer/startupStatus/updated";
+        if is_a_server && at(params, "/name") != "orchard" {
+            if !self.is_over {
+                self.changed();
+            }
+            return Vec::new();
+        }
         // A helper has a thread of its own, and does not speak for the agent. A run offers none.
         let other = params["threadId"].as_str();
         if other.is_some_and(|id| !self.thread.is_empty() && id != self.thread) {
@@ -965,12 +987,19 @@ mod tests {
 
     #[test]
     fn an_answer_to_nothing_that_was_asked_ends_the_run() {
-        for id in [json!(0), json!(77), json!("1")] {
+        // The title and the turn were not asked for yet.
+        for id in [json!(0), json!(77), json!("1"), json!(TITLE), json!(TURN)] {
             let mut reader = reader();
             hears(&mut reader, &json!({ "id": id, "result": {} }));
             assert!(reader.has_said_all(), "{id}");
-            assert!(reader.did_nothing());
+            assert!(!reader.did_nothing(), "nobody knows, so nobody else begins");
         }
+        // The right one comes after that, in one piece with it.
+        let mut reader = reader();
+        with_a_thread(&mut reader, "thread/start");
+        hears(&mut reader, &json!({ "id": 77, "result": {} }));
+        are(&mut reader, SETTINGS_AGAIN, &json!({}));
+        assert_eq!(requests(&mut reader), [] as [Value; 0]);
         // Its own word for what it was told last can come after the end.
         let mut reader = at_work();
         begins(&mut reader);
@@ -1137,6 +1166,23 @@ mod tests {
                 }
             );
             assert!(is_changed, "{ending:?}");
+        }
+    }
+
+    #[test]
+    fn a_tool_server_that_is_not_orchards_ends_the_run_before_any_word_to_a_model() {
+        let starts = |name: &str| {
+            json!({ "method": "mcpServer/startupStatus/updated",
+                "params": { "threadId": THREAD_ID, "name": name, "status": "starting" } })
+        };
+        for (name, ends) in [("orchard", false), ("mine", true)] {
+            let mut reader = reader();
+            with_a_thread(&mut reader, "thread/start");
+            hears(&mut reader, &starts(name));
+            are(&mut reader, SETTINGS_AGAIN, &json!({}));
+            assert_eq!(requests(&mut reader).is_empty(), ends, "{name}");
+            assert_eq!(reader.has_said_all(), ends, "{name}");
+            assert_eq!(reader.did_nothing(), ends, "{name}");
         }
     }
 

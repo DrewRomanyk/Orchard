@@ -1161,6 +1161,7 @@ impl Orchard {
         }
         self.is_as_agreed_at_limit(worker, account).await?;
         fault::point("asked again");
+        self.live.can_hear_soon(worker);
         let last = told.clone();
         let go = move || {
             // A stop can come together with the answer of the tool, or since.
