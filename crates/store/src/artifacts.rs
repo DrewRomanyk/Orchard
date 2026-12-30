@@ -292,7 +292,7 @@ impl Store {
     /// somebody holds the same change is there as long as that is, or a word from long ago would hold it.
     pub async fn to_look(&self, space: &str, now: i64) -> Result<Vec<ToLook>> {
         let rows = sqlx::query(&format!(
-            "WITH needed AS (SELECT a.id, a.same_as FROM artifacts a
+            "WITH needed AS (SELECT a.id FROM artifacts a
             WHERE a.space=?1 AND (EXISTS (SELECT 1 FROM action_requests q
                 WHERE q.space=a.space AND q.artifact=a.id AND q.replaced=0
                 AND q.state IN ('asked','running'))
@@ -316,7 +316,8 @@ impl Store {
                     AND j.project=t.project))))
             SELECT o.id, o.kind, o.theirs, o.version, o.asked_at, o.not_before FROM artifacts o
             WHERE o.space=?1 AND (o.id IN (SELECT id FROM needed) OR o.hold IS NOT 'none'
-                AND o.same_as IN (SELECT same_as FROM needed) AND {STILL_READ})
+                AND o.id IN (SELECT s.other FROM needed n JOIN same_changes s
+                    ON s.space=?1 AND s.artifact=n.id) AND {STILL_READ})
             ORDER BY coalesce(o.asked_at,0), o.id"
         ))
         .bind(space)
@@ -558,14 +559,11 @@ async fn keep_reading(
         news.extend(turned);
     }
     let contains = contained::to_text(now_has.as_deref());
-    let was_at = row.try_get::<Option<&str>, _>("link")?;
-    // A source that names no address takes none away, or nobody would know what else is the same change.
-    let link = look.link.as_deref().or(was_at);
     let same = *number > 0
         && !before.gone
         && !entries
         && row.try_get::<&str, _>("title")? == look.title
-        && was_at == link
+        && row.try_get::<Option<&str>, _>("link")? == look.link.as_deref()
         && row.try_get::<Option<&str>, _>("acts_as")? == look.acts_as.as_deref()
         && before.version == reading.version
         && row.try_get::<&str, _>("fields")? == fields
@@ -585,7 +583,7 @@ async fn keep_reading(
         WHERE space=?14 AND id=?15",
     )
     .bind(&look.title)
-    .bind(link)
+    .bind(&look.link)
     .bind(&look.acts_as)
     .bind(number)
     .bind(&reading.version)

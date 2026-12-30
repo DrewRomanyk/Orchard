@@ -24,6 +24,7 @@ use sqlx::Result;
 const MERGE: &str = "merge";
 const READY: &str = "make_ready";
 const ADDRESS: &str = "https://github.com/tide/timer/pull/7";
+const OTHER: &str = "https://github.com/tide/timer/pull/8";
 /// When the owner says yes.
 const THEN: i64 = 1_000;
 /// Long enough after a draft ended.
@@ -580,7 +581,36 @@ async fn a_hold_ends_the_yes_wherever_it_was_set() -> Result<()> {
     change.reads(&label).await?;
     change.ends_as(Ended::Held, false).await?;
     change.reads(&good("one")).await?;
-    change.ends_as(Ended::Held, true).await
+    change.ends_as(Ended::Held, true).await?;
+
+    // A card names this change and another one. What holds the other one is no hold here, and what holds the card is.
+    let change = Change::waits().await?;
+    let store = &change.desk.store;
+    let known = async |kind: &str, theirs: &str, link: &str| {
+        let mut new = outside::letter(theirs, &change.task);
+        (new.kind, new.link) = (kind, Some(link));
+        Ok::<_, sqlx::Error>(outside::link(store, "home", new).await?.artifact)
+    };
+    let card = known("card", "card-7", ADDRESS).await?;
+    let other = known("letter", "8", OTHER).await?;
+    let mut look = good("one");
+    look.link = Some(OTHER.into());
+    for held in [false, true] {
+        if held {
+            done(store.hold_merge(tap(), &other).await?);
+        }
+        outside::see_as(store, ("home", &card), 1, &change.kind, &look).await?;
+    }
+    change.reads(&good("one")).await?;
+    assert!(change.merges().await?.is_some());
+
+    let change = Change::waits().await?;
+    let store = &change.desk.store;
+    let mut new = outside::letter("card-7", &change.task);
+    (new.kind, new.link) = ("card", Some(ADDRESS));
+    let card = outside::link(store, "home", new).await?.artifact;
+    done(store.hold_merge(tap(), &card).await?);
+    change.ends_as(Ended::Held, false).await
 }
 
 #[tokio::test]

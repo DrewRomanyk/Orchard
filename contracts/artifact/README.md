@@ -214,7 +214,7 @@ Some things take the work of somebody in, and nobody can take that back. With `m
   - Fields in `same` have to say what they said on screen, numbers in `notMore` may not rise and those in `notLess` may not fall. If one does, or one of `unopposed` or `endsIf` speaks against it, nothing is merged and the owner is asked again. Name in `endsIf` what waiting does not help with.
   - It waits for `checked`, for each review that the workflow asks for, and for all of `waitsFor`. `noChecks` stands in for `checked` only if there was no check on screen either. `reviewed` is not needed, because the owner said yes.
   - Once one of `over` holds, there is nothing left to do. A value that nobody knows neither merges nor ends anything.
-- If two kinds give the same `link`, Orchard takes both for the same change, and a hold at one of them counts for both. Two artifacts of one kind are always two.
+- If two kinds ever gave the same `link`, Orchard takes both for the same change from then on, and a hold at one of them counts for both. Two artifacts of one kind are always two.
 - If one of `underWay` holds, the source goes on without Orchard, and the page says that a hold there stops nothing.
 - Which actions merge is what [021](../../docs/decisions/021-needs-a-person.md#what-counts-as-a-merge-and-as-a-flag) says. Without `merge`, one of them happens by itself only for a version that Orchard sent, checked and reviewed. A hold of the owner in Orchard works for every kind. Without `asksBefore` it counts only until the program starts.
 
