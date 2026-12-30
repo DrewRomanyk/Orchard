@@ -78,7 +78,7 @@ test("the owner says no, and reads why one waits or is out of date", async ({ pa
   await orchard.open("tasks/t-index");
   await expect(await open(asked(page))).toContainText("Waits for your tap once the task is accepted.");
   mock.asks(task, WORDS, { state: "waits", allowed: true });
-  await expect(asked(page)).toContainText("Opens automatically once the task is accepted.");
+  await expect(asked(page)).toContainText("Opens automatically once the task is accepted, unless you choose “Only accept”.");
   mock.asks(task, {}, { by: "rule", problem: "No check ran on it." });
   await expect(card(page)).toContainText("Project rule waiting for you: No check ran on it.");
   await expect(card(page).getByRole("button", { name: "Use Orchard’s wording" })).toHaveCount(0);
@@ -284,4 +284,13 @@ test("after a no the page proposes only to accept, and the owner can choose the 
   await tapRow(page.getByRole("menuitemradio", { name: "Accept and open the pull request" }));
   await expect(dock(page).getByRole("button", { name: "Accept and open the pull request" })).toBeVisible();
   await expect(result(page)).not.toContainText("proposed this pull request");
+});
+
+test("after a decline the preselected Only accept also reserves publication", async ({ page, orchard }) => {
+  orchard.mock.asks(handedIn(orchard), WORDS, { state: "waits" });
+  await orchard.open("tasks/t-index");
+  await (await open(asked(page))).getByRole("button", { name: "Decline" }).click();
+  await expect(no(page)).toBeVisible();
+  await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
+  await expect.poll(() => orchard.sent().find(({ path }) => path.endsWith("/result"))?.body).toMatchObject({ decision: "only_accept" });
 });

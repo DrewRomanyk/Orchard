@@ -571,7 +571,8 @@ const RIGHTS: &str = "SELECT * FROM (
     JOIN action_rules a ON a.space=t.space AND a.project=t.project AND a.binds IS NOT NULL
         AND a.ended_at IS NULL
     LEFT JOIN result_decisions d ON d.space=t.space AND d.result=t.result
-    WHERE NOT EXISTS (SELECT 1 FROM create_wishes n WHERE n.space=t.space AND n.task=t.task
+    WHERE coalesce(d.only_accept,0)=0
+    AND NOT EXISTS (SELECT 1 FROM create_wishes n WHERE n.space=t.space AND n.task=t.task
         AND n.state='declined' AND n.back IS NULL)
     AND NOT EXISTS (SELECT 1 FROM pauses p WHERE p.space=t.space AND p.project=t.project
         AND p.ended_at IS NULL)

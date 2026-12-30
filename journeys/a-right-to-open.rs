@@ -1700,3 +1700,59 @@ async fn a_choice_prepared_while_connected_cannot_be_saved_after_disconnect() ->
     assert_eq!(office.number().await?, 0);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_later_request_cannot_publish_an_only_accept_result() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let desk = &office.desk;
+    let task = desk.ready("Reserve publication").await?;
+    let last = PHASES.len() - 1;
+    for position in 0..last {
+        desk.accept(&task, position).await?;
+    }
+    let handed = done(desk.start(&task, last).await?);
+    desk.store.lease(&handed.worker, order().policy).await?;
+    let result = desk.propose(&handed).await?;
+    let request = office.asks(&office.lead, &task, "Open it.").await?;
+    office.declines(&task, &request.id).await?;
+    let only = orchard_store::Decide {
+        result: &result,
+        commit: "base",
+        publication: 1,
+        checks: &[],
+        verdict: orchard_store::Verdict::OnlyAccept {
+            despite_checks: false,
+        },
+        note: "",
+    };
+    done(desk.store.decide(tap(), only).await?);
+    let rule = office.number().await?;
+    done(
+        desk.store
+            .let_rule_count(tap(), &task, (&request.id, rule))
+            .await?,
+    );
+    assert_eq!(office.due(&task).await?, None);
+    office.allow(Who::ByItself).await?;
+    let wish = office.asks(&office.lead, &task, "Please publish.").await?;
+    assert_eq!(wish.state, WishState::Asks);
+    assert_eq!(office.due(&task).await?, None);
+    desk.take_back(&task).await?;
+    let replacement = desk.accept_all(&task).await?;
+    assert_ne!(result, replacement);
+    assert_eq!(office.due(&task).await?.unwrap().result, replacement);
+    Ok(())
+}
+
+#[tokio::test]
+async fn old_acceptances_keep_their_publication_setting() -> Result<()> {
+    let mut office = Office::open(Who::ByItself).await?;
+    let task = office.accepted("Before the upgrade").await?;
+    let before = office.due(&task).await?.unwrap();
+    sqlx::raw_sql("ALTER TABLE result_decisions DROP COLUMN only_accept; PRAGMA user_version=74;")
+        .execute(&office.desk.raw)
+        .await?;
+    office.desk.restart().await?;
+    assert_eq!(office.due(&task).await?, Some(before));
+    Ok(())
+}

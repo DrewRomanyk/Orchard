@@ -5747,7 +5747,7 @@ export type UsualAgent = {
   agent?: Agent,
 };
 
-export type Verdict = "accept" | "send_back";
+export type Verdict = "accept" | "only_accept" | "send_back";
 
 /** Which thing at the host, in a part of it. */
 export type VersionOf = {
@@ -6408,7 +6408,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TryCheck: { check: "CheckCommand" },
   TryStep: ["later", "again", "interrupted", "owner"],
   UsualAgent: { agent: "Agent" },
-  Verdict: ["accept", "send_back"],
+  Verdict: ["accept", "only_accept", "send_back"],
   Wait: { step: "StepKind", until: "Point", reads: "PointRead" },
   WaitLine: { until: "Point" },
   Wanted: { how: "How" },
