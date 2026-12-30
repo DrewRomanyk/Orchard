@@ -12,7 +12,8 @@ mod switch;
 use std::{
     collections::BTreeMap,
     fs,
-    path::Path,
+    os::unix::fs::MetadataExt,
+    path::{Component, Path},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -599,6 +600,17 @@ fn a_question_starts_no_lead() {
     }
 }
 
+/// Whether one of them is or holds the other, however it is spelled and whatever link leads there.
+fn overlap(one: &Path, other: &Path) -> bool {
+    let [one, other] = [one, other].map(|path| {
+        assert!(!path.components().any(|part| part == Component::ParentDir));
+        let path = fs::canonicalize(path).unwrap_or(path.to_owned());
+        let is = |path| fs::metadata(path).map(|is| (is.dev(), is.ino())).ok();
+        path.ancestors().map(is).collect::<Vec<_>>()
+    });
+    one[0].is_some() && other.contains(&one[0]) || other[0].is_some() && one.contains(&other[0])
+}
+
 /// What Claude Code received at one start.
 struct Received {
     flags: Vec<String>,
@@ -623,6 +635,8 @@ fn received(world: &World, task: &str, start: u32) -> Received {
     let scratch = data.join("scratch").join(&run);
     assert_eq!(Path::new(folder), data.join("work").join(run));
     assert_eq!(fs::canonicalize(temporary).unwrap(), scratch);
+    let is_link = Path::new(temporary) != scratch;
+    assert_eq!(is_link, !cfg!(target_os = "linux"), "{temporary}");
     let mut settings = None;
     let mut flags = Vec::new();
     while let Some(arg) = args.next() {
@@ -643,15 +657,14 @@ fn received(world: &World, task: &str, start: u32) -> Received {
                 let files = &mut given["sandbox"]["filesystem"];
                 assert_eq!(files["allowWrite"].take(), json!([scratch]));
                 let mut own = vec![json!(folder), json!(scratch)];
-                if Path::new(temporary) != scratch {
+                if is_link {
                     own.push(json!(temporary));
                 }
                 let open = files["allowRead"].as_array_mut().unwrap();
                 assert_eq!(open.drain(..own.len()).collect::<Vec<_>>(), own);
                 // Neither what is around the folders and links of all runs nor anything in there.
                 for all in [data.as_path(), Path::new(temporary).parent().unwrap()] {
-                    let reaches = |path: &Path| path.starts_with(all) || all.starts_with(path);
-                    assert!(!open.iter().any(|path| reaches(Path::new(text(path)))));
+                    assert!(!open.iter().any(|path| overlap(Path::new(text(path)), all)));
                 }
 
                 let rest = given.to_string();
