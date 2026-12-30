@@ -766,6 +766,28 @@ test.describe("without a service worker, which can take a request past the route
   });
 });
 
+test("a link beside words that may have arrived has room for a finger in any font", async ({ page, orchard }) => {
+  test.skip(test.info().project.name !== "phone", "Only a finger needs it.");
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  await page.getByRole("textbox", { name: FIELD }).fill("Do this too");
+  orchard.mock.leavesAtTap = true;
+  await page.getByRole("button", { name: SEND }).click();
+  await expect(page.getByRole("alert")).toContainText("not known whether this happened");
+  orchard.mock.up = true;
+  const link = page.getByRole("button", { name: "Change it", exact: true });
+  await expect(link).toBeVisible();
+  // Another font gives the line another height, and what stands above it moves it by parts of a pixel, which the browser rounds.
+  const missed = await link.evaluate((el) => [16, 17, 18, 19, 19.56, 20, 21, 22].flatMap((height) => [0, 0.25, 0.5, 0.75].flatMap((moved) => {
+    el.style.lineHeight = `${height}px`;
+    el.parentElement!.style.marginTop = `${moved}px`;
+    el.scrollIntoView({ block: "center" });
+    const { left, top, height: now } = el.getBoundingClientRect();
+    if (Math.abs(now - height) > 0.1) return [`${height} px became ${now}`];
+    return [-20, 20].filter((d) => document.elementFromPoint(left + 20, top + now / 2 + d) !== el).map((d) => `${height} px high and moved by ${moved}: ${d}`);
+  })));
+  expect(missed).toEqual([]);
+});
+
 test("a message to the Lead whose answer was lost arrives once, whatever happens meanwhile", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
