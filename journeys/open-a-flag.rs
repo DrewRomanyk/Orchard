@@ -546,7 +546,11 @@ fn an_open_flag_whose_kind_lost_its_yes_stays_in_the_inbox() {
     until_seen(&host, &task, |one| one.get("share").is_none());
     let told = waits_for_owner(&host);
     assert_eq!(told.len(), 1, "{told:?}");
-    assert!(told[0].contains("cannot be used any more"), "{told:?}");
+    assert_eq!(
+        told[0],
+        "The artifact type changed or is no longer available. Agree to it, approve another \
+         version, or move the flag yourself."
+    );
 
     // "Off" is there, and says that only the owner can do it now.
     let off = taps(&host, &rollout(&host, &task), "off");
