@@ -14,7 +14,7 @@ import { useNothingShown, useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDemo, useDraft, useHandsOver, useHost, useRead, useRenewing, useSending, useSettled } from "../ui/use.ts";
 import { tooLong } from "../ui/words.ts";
 import { leadPanel } from "./about.ts";
-import { NotListed, PaidBy } from "./AgentLine.tsx";
+import { NotListed } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { sentAsks } from "./Asks.tsx";
 import { accountsChanged, chosenAccount, notReady, pauseFor, terms } from "./facts.ts";
@@ -365,7 +365,6 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
       {more && accounts?.length === 0 && <p>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>. Your words stay here.</p>}
       {more && account && (
         <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 text-sm">
-          <p className="text-muted-foreground"><PaidBy account={account} /></p>
           <NotListed account={account} asks={agent?.asks} />
           <Known account={account} who="Lead" below />
           {text && (notReady(account) !== undefined || account.limit) && <Stays />}

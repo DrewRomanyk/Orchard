@@ -15,7 +15,7 @@ const start = (page: Page) => page.getByRole("button", { name: /^Review #12/ });
 /** An account that works outside of the sandbox. */
 function outside({ mock }: Orchard) {
   mock.world.accounts.push({
-    id: "plugin-t3-code", name: "Codex through t3-code", kind: "codex", cannot: CANNOT, available: true, budget: "no_limit", starts: "ask", pays: "The plugin says: your plan.", reach: "Everything that you can reach.", plugin: "t3-code", signedIn: "confirmed-0",
+    id: "plugin-t3-code", name: "Codex through t3-code", kind: "codex", cannot: CANNOT, available: true, budget: "no_limit", starts: "ask", billed: "plan", pays: "The plugin says: your plan.", reach: "Everything that you can reach.", plugin: "t3-code", signedIn: "confirmed-0",
   });
 }
 

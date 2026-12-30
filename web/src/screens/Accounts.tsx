@@ -64,7 +64,7 @@ function Budget({ account, budget, allowing = NOTHING, children }: { account: Ac
   const { ready: _, ...rests } = terms(account);
   const shown = useShown({ ...rests, now: allowing.starts, goesOn: allowing.goesOn }, {
     now: newStarts.starts, goesOn: newStarts.goesOn,
-    id: "the account", name: "the name", pays: "who pays",
+    id: "the account", name: "the name", pays: "who pays", billed: "who pays",
     reach: "what it can reach", budget: "the budget",
     // None of these says anything about what it may spend. Only the owner changes how it starts.
     starts: () => undefined, risk: () => undefined, signedIn: () => undefined, runsAs: () => undefined, plugin: () => undefined,

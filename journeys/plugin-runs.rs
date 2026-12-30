@@ -721,7 +721,9 @@ fn an_account_that_says_something_else_is_confirmed_again() {
     };
     let plugin = plugin_when(&host, "ready", is_ready);
     let id = text(&confirm(&plugin["accounts"][0])["account"]).to_owned();
-    assert!(text(&account_of(&host, &id)["pays"]).starts_with("The plugin says: "));
+    let account = account_of(&host, &id);
+    assert!(text(&account["pays"]).starts_with("The plugin says: "));
+    assert_eq!(account["billed"], "nobody");
 
     // An update of the tool behind it means nothing here.
     // Nor does one more call.

@@ -23,7 +23,7 @@ test("the owner chooses the model and the effort of a start, and the page always
   await orchard.open("tasks/t-logs");
   const card = start(page);
   await says(card, "Codex chooses the model");
-  await expect(card).toContainText("On your ChatGPT plan");
+  await expect(card).toContainText("ChatGPT plan");
   await asksFor(card, "GPT Large");
   await says(card, "Codex, GPT Large");
   const open = await picker(card);
@@ -50,8 +50,11 @@ test("an effort goes along to a model that has it, and falls away with one that 
   // Another tool has other models, and one without efforts keeps none.
   await asksFor(card, "Haiku 9");
   await says(card, "Claude Code, Haiku 9");
-  await expect(card).toContainText("On your Claude plan");
-  await expect(await picker(card)).toContainText("This model has no choice of effort.");
+  await expect(card).toContainText("Claude plan");
+  // Nothing stands where there is nothing to choose.
+  const open = await picker(card);
+  await expect(open.getByRole("region", { name: "Claude Code", exact: true })).toBeVisible();
+  await expect(open.getByRole("region", { name: "Effort" })).toHaveCount(0);
 });
 
 test("a start asks for exactly what stands there, and then nothing is left of the choice", async ({ page, orchard }) => {
@@ -96,10 +99,10 @@ test("an effort that the model does not have any more can be taken away", async 
   const panel = page.getByRole("region", { name: "Continue Build" });
   await says(panel, "Codex, gpt-large · high");
   const open = await picker(panel);
-  await expect(open).toContainText("Codex does not list the effort high for it now.");
+  await expect(open).toContainText("high is not listed now");
   await open.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: "Auto" }).click();
   await says(panel, "Codex, gpt-large");
-  await expect(open).toContainText("This model has no choice of effort.");
+  await expect(open).toContainText("No choice of effort");
   await expect(open.getByRole("radiogroup", { name: "Effort" })).toHaveCount(0);
   // What had the focus is gone, and the picker keeps it.
   await expect(open.locator(":focus")).toHaveCount(1);
@@ -225,7 +228,7 @@ test("a tap starts exactly the model that its button names, by its full name, al
   // The tool says which one it takes by itself, so nobody reads that it chooses.
   await says(card, "Codex, GPT Large");
   const open = await picker(card);
-  await expect(open.getByRole("button", { name: "Codex, GPT Large · usual for Codex" })).toHaveAttribute("aria-current", "true");
+  await expect(open.getByRole("button", { name: "Codex, GPT Large · usual" })).toHaveAttribute("aria-current", "true");
   await expect(open.getByRole("button", { name: "Codex chooses the model" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await dock(page).getByRole("button", { name: "Start with Codex" }).click();
@@ -626,7 +629,7 @@ test("a saved model or effort that the tool does not list any more is named, and
   const lead = (words: string) => expect(chosen(panel)).toHaveAccessibleName(`Agent for the Lead: ${words}`);
   await lead("Codex, gpt-old · high");
   const open = await picker(panel);
-  await expect(open).toContainText("Codex does not list gpt-old now.");
+  await expect(open).toContainText("gpt-old is not listed now");
   await expect(open.locator("[data-row][aria-current]")).toHaveCount(0);
   await audit(page);
   // The model is back, but without that effort.
@@ -636,10 +639,10 @@ test("a saved model or effort that the tool does not list any more is named, and
   await lead("Codex, GPT Old · high");
   await picker(panel);
   await expect(open.getByRole("button", { name: "Codex, GPT Old", exact: true })).toHaveAttribute("aria-current", "true");
-  await expect(open).toContainText("Codex does not list the effort high for it now.");
+  await expect(open).toContainText("high is not listed now");
   await expect(open.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { checked: true })).toHaveCount(0);
   await open.getByRole("radio", { name: "low" }).check();
-  await expect(open).not.toContainText("does not list the effort");
+  await expect(open).not.toContainText("is not listed now");
   await lead("Codex, GPT Old · low");
 });
 

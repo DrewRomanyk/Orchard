@@ -1,6 +1,6 @@
 import type { Account, Agent, Asks, Favorite, LeftOf, Models, OfferedModel, WhatIsLeft } from "../api/types.ts";
 import { defaultOf, exactName, isGone, listed, modelName, realName } from "../talk/models.ts";
-import { hasLimits, lowest, stillLeft } from "./whatIsLeft.ts";
+import { lowest, stillLeft } from "./whatIsLeft.ts";
 
 // What stands in the one place to choose a model. The tools say all of it, and nothing here is made up.
 
@@ -141,8 +141,9 @@ const shares = (of: string, { says, mark, model }: Row) => parts(of).filter((wor
 /** Never a number that the tool did not say. */
 export function shareOf(one: Row, left: WhatIsLeft | undefined, refused: boolean, now: number | undefined): Share {
   const { account } = one;
-  if (!hasLimits(account)) return { is: "free" };
-  if (account.byUse !== undefined) return { is: "by_use" };
+  if (account.billed === "nobody") return { is: "free" };
+  if (account.billed === "by_use") return { is: "by_use" };
+  if (account.billed === "unknown") return { is: "unknown" };
   if (account.limit) return { is: "used_up", until: account.limit.until, ...(account.limit.guessed && { probably: true }) };
   if (!account.available) return { is: "unknown" };
   if (!left) return refused ? { is: "unknown" } : { is: "asking" };

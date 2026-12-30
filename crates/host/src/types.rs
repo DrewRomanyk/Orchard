@@ -244,6 +244,13 @@ words! {
     enum DeliveryState { Waiting, Delivered, Failed, }
     enum AccountKind { StandIn, Codex, Antigravity, Claude, }
     enum Budget { NotSet, NoLimit, Left, Spent, }
+    /// Who pays for a run, as far as the Host knows it now.
+    ///
+    /// - `plan`: the owner's own plan at the maker of the tool.
+    /// - `by_use`: each run costs money.
+    /// - `nobody`: a script, which asks no model.
+    /// - `unknown`: nothing that the Host has says it.
+    enum Billed { Plan, ByUse, Nobody, Unknown, }
     /// The two amounts an owner can choose in the MVP.
     enum BudgetChoice { NotSet, NoLimit, }
     enum Starts { Ask, Balanced, }
@@ -2132,6 +2139,9 @@ sent! {
         /// Plain words shown before Start: what it can reach and who pays.
         reach: String,
         pays: String,
+        /// The page takes who pays from this and never from something that is missing. `pays` has the details, and is
+        /// empty where the Host does not have them.
+        billed: Billed,
         /// Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP.
         budget: Budget,
         /// "ask" means that only what the owner approved beforehand starts by itself on this account.

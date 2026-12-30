@@ -451,6 +451,10 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     accounts.extend(all(Budget::ALL, |b| {
         account(codex, b, Starts::Balanced, false)
     }));
+    accounts.extend(all(Billed::ALL, |billed| Account {
+        billed,
+        ..account(codex, Budget::Left, Starts::Ask, false)
+    }));
     accounts.push(Account {
         asking: Some(true),
         limit: None,

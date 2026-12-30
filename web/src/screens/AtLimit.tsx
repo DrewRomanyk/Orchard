@@ -10,10 +10,11 @@ import { lastOfAgent } from "../ui/phases.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { useChange } from "../ui/use.ts";
 import { accountName } from "../ui/words.ts";
-import { AgentWords, NextAgent, NotListed, Paid } from "./AgentLine.tsx";
+import { AgentWords, NextAgent, NotListed } from "./AgentLine.tsx";
 import { sentAsks, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
+import { Paid } from "./Paid.tsx";
 
 const NAME = "When its limit is reached";
 const ASKS = "Waits until the reset, then asks you";
@@ -130,13 +131,13 @@ function Choosing({ now, account, accounts }: { now: LimitChoice; account: Accou
 }
 
 /** Every other tool says it when Orchard asks for it, also one that names nobody by itself. */
-const isSilent = ({ kind, byUse }: Account) => kind === "antigravity" && byUse === undefined;
+const isSilent = ({ kind, billed }: Account) => kind === "antigravity" && billed === "plan";
 
 /** Who goes on after a limit, as the owner chose it. In short, because it stands in a line of its own. */
 export function NextAfterLimit({ phase, task, accounts }: { phase: Phase; task: Task; accounts: Account[] | undefined }) {
   const after = phase.afterLimit!;
   const account = accounts && byId(accounts, after.accountId);
-  return account ? <NextAgent brief account={account} asks={after.asks} goesOn={after.step === "reset" ? lastOfAgent(task, phase) : undefined} /> : <Inert text={after.accountId} />;
+  return account ? <NextAgent account={account} asks={after.asks} goesOn={after.step === "reset" ? lastOfAgent(task, phase) : undefined} /> : <Inert text={after.accountId} />;
 }
 
 /** In one line: what happens next with a phase whose run ended at a limit, and when. */

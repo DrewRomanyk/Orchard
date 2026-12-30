@@ -126,7 +126,7 @@ test("one tap in the row lets the worker go on, and sends what the page of the q
 const only = (change: (codex: Account, mock: Mock) => void) => (mock: Mock) => change(mock.world.accounts.find(({ id }) => id === "acc-codex")!, mock);
 /** Whatever the page of the question says a word about before the start. */
 const UNUSUAL: Record<string, (mock: Mock) => void> = {
-  "the account is paid by use": only((codex) => (codex.byUse = { mark: "m1", number: 1 })),
+  "the account is paid by use": only((codex) => (codex.billed = "by_use")),
   "the account is at its limit": only((codex) => (codex.limit = { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } as NonNullable<Account["limit"]>)),
   "little is left of a limit": only((_, mock) => mock.left.set("acc-codex", { limits: [{ name: "5 hours", left: 9 }] } as never)),
   "what the owner allowed is used up": only((codex) => (codex.budget = "spent")),

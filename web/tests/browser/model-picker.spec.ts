@@ -1,7 +1,7 @@
 // Guards tap: which model a tap chooses
 import type { Locator, Page } from "@playwright/test";
 
-import { audit, chosen, dock, expect, picker, styled, takeRow, tapRow, test, type Orchard } from "./orchard.ts";
+import { audit, chosen, dock, expect, picker, styled, takeRow, takes, tapRow, test, type Orchard } from "./orchard.ts";
 
 const start = (page: Page) => page.getByRole("region", { name: "Start Build" });
 const opens = async (page: Page) => { await chosen(start(page)).click(); return page.getByRole("dialog", { name: "Agent and model" }); };
@@ -25,7 +25,7 @@ const until = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOS
 test("a favorite stands on top in every browser, and the rest of the list is folded", async ({ page, orchard, browser }) => {
   await orchard.open("tasks/t-logs");
   let open = await opens(page);
-  await expect(open).toContainText("No favorites yet. A star keeps a model here.");
+  await expect(open.getByRole("region", { name: "Favorites" })).toHaveCount(0);
   const all = open.getByRole("button", { name: /^All models \(4\)/ });
   // Without a favorite there would be nothing to see.
   await expect(all).toHaveAttribute("aria-expanded", "true");
@@ -63,9 +63,11 @@ test("favorites that come late do not turn round what the owner is about to tap"
   const open = await opens(page);
   const all = open.getByRole("button", { name: /^All models/ });
   await expect(all).toHaveAttribute("aria-expanded", "false");
+  const came = page.waitForResponse("**/api/favorites");
   come();
-  // There are none, and a list that is opened then stands open.
-  await expect(open).toContainText("No favorites yet.");
+  await (await came).finished();
+  // There are none, and nothing unfolds by itself.
+  await page.waitForTimeout(300);
   await expect(all).toHaveAttribute("aria-expanded", "false");
   await takeRow(all);
   await expect(row(open, "Codex, GPT Large")).toBeVisible();
@@ -174,7 +176,7 @@ test("each line says what is left as its tool said it, and nobody guesses the re
   await expect(row(open, "Codex, GPT Large")).toHaveAccessibleDescription("Used up");
   // A limit that starts again while the owner looks on says so by itself.
   await page.keyboard.press("Escape");
-  codex!.byUse = {} as never;
+  codex!.billed = "by_use";
   mock.changed();
   await opens(page);
   await expect(row(open, "Codex, GPT Large")).toHaveAccessibleDescription("Paid by use");
@@ -220,9 +222,9 @@ test("everything works with the keyboard alone, and the focus returns to the but
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await expect(row(open, "Claude Code, Opus 9")).toBeFocused();
-  await page.keyboard.press("ArrowLeft");
-  await expect(star(open, "Claude Code, Opus 9")).toBeFocused();
   await page.keyboard.press("ArrowRight");
+  await expect(star(open, "Claude Code, Opus 9")).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("Enter");
   await expect(open).toHaveCount(0);
   await expect(button).toBeFocused();
@@ -394,8 +396,9 @@ for (const [side, late, path] of [["top", "the list of the chosen tool", "**/acc
     const field = open.getByRole("searchbox"), all = open.getByRole("button", { name: /^All models/ }), low = open.getByRole("radio", { name: "low", exact: true });
     const at = async () => ({ field: (await field.boundingBox())!.y, ...(path.endsWith("models") ? { all: (await all.boundingBox())!.y } : { low: (await low.boundingBox())!.y }) });
     const before = await at();
+    const came = page.waitForResponse(path);
     come();
-    if (path.endsWith("models")) await expect(low).toBeVisible(); else await expect(open).toContainText("No favorites yet.");
+    if (path.endsWith("models")) await expect(low).toBeVisible(); else await (await came).finished();
     await page.waitForTimeout(300);
     expect(await at()).toEqual(before);
     // Also what the owner chose themselves.
@@ -490,4 +493,62 @@ test("the picker stays above its button if the page moves on in the same moment"
     window.scrollBy(0, from.getBoundingClientRect().bottom - (innerHeight - 212));
   }));
   expect(sides).toEqual(["top"]);
+});
+
+test("one line says whose money it is, and a plan stands there only if Orchard knows that it pays", async ({ page, orchard }) => {
+  const [codex] = orchard.mock.world.accounts;
+  const why = "Orchard could not read your accounts that are paid by use when it started.";
+  await orchard.open("tasks/t-logs");
+  // Whoever took it before keeps it on screen when it is gone.
+  await takes(start(page), "Codex");
+  for (const [billed, says] of [["plan", "ChatGPT plan"], ["by_use", "Paid by use"], ["nobody", "Costs nothing"], ["unknown", "Payer unknown"]] as const) {
+    Object.assign(codex!, { billed, ...(billed === "unknown" && { available: false, why, pays: "" }) });
+    orchard.mock.changed();
+    await expect(start(page).getByText(says, { exact: true })).toBeVisible();
+    const open = await picker(start(page));
+    const codexs = open.getByRole("region", { name: "Codex", exact: true });
+    await expect(codexs.getByText(says, { exact: true })).toBeVisible();
+    if (billed !== "plan") await expect(codexs).not.toContainText("plan");
+    if (billed !== "unknown") { await page.keyboard.press("Escape"); await expect(open).toHaveCount(0); continue; }
+    // It stays there by its name with the reason, and nothing starts on it.
+    await expect(codexs).toContainText(why);
+    await expect(codexs.locator("[data-row]").first()).toHaveAttribute("aria-disabled", "true");
+    await page.keyboard.press("Escape");
+    await expect(dock(page).getByRole("button", { name: /^Start/ })).toHaveAttribute("aria-disabled", "true");
+  }
+  await audit(page);
+});
+
+test("what is left of a plan stands once beside its account, and at a line only where lines differ", async ({ page, orchard }) => {
+  orchard.mock.left.set("acc-codex", { limits: [{ name: "Weekly", left: 12, resets: until(30) }] });
+  await orchard.open("tasks/t-logs");
+  const open = await picker(start(page));
+  const codexs = open.getByRole("region", { name: "Codex", exact: true });
+  await expect(codexs.getByText("12% left").filter({ visible: true }).first()).toBeVisible();
+  // One in the head. The others are there for whoever hears them.
+  expect(await codexs.getByText("12% left").evaluateAll((all) => all.filter((one) => one.closest(".sr-only") === null).length)).toBe(1);
+  await expect(row(open, "Codex, GPT Large")).toHaveAccessibleDescription("12% left");
+  // With a mark both stand among those of other accounts, so there each one says it.
+  await star(open, "Codex, GPT Large").click();
+  await expect(open.getByRole("region", { name: "Favorites" }).getByText("12% left")).toBeInViewport();
+});
+
+test("a model without a choice of effort leaves no room for one, and one whose list comes late moves nothing", async ({ page, orchard }) => {
+  orchard.mock.offers.set("acc-codex", [{ name: "gpt-large", title: "GPT Large", isDefault: true, efforts: [] }]);
+  let come = () => {};
+  const may = new Promise<void>((done) => (come = done));
+  await page.route("**/acc-codex/models", async (route) => { await may; await route.continue(); });
+  await orchard.open("tasks/t-logs");
+  const open = await opens(page), effort = open.getByRole("region", { name: "Effort" }), all = open.getByRole("button", { name: /^All models/ });
+  await expect(effort).toContainText("Asking Codex how much effort there is…");
+  await page.waitForTimeout(300);
+  const before = (await all.boundingBox())!.y;
+  come();
+  await expect(effort).toHaveText("No choice of effort");
+  expect((await all.boundingBox())!.y).toBe(before);
+  await page.keyboard.press("Escape");
+  await expect(open).toHaveCount(0);
+  await opens(page);
+  await expect(row(open, "Codex, GPT Large · usual")).toBeVisible();
+  await expect(effort).toHaveCount(0);
 });

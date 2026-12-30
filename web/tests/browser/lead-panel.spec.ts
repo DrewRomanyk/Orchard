@@ -384,7 +384,7 @@ test("the owner chooses another Lead where they write to it, and a line says fro
   // Another plan pays, so that is asked first. Until then nothing is saved, and the button says who it is now.
   await takes(page, "Claude Code");
   await expect(asks(page)).toContainText("Make Claude Code the Lead?");
-  await expect(asks(page)).toContainText("Who pays: Your Claude plan.");
+  await expect(asks(page)).toContainText("Claude plan");
   await expect(who).toBeVisible();
   await audit(page);
   expect(orchard.sent()).toEqual([]);
@@ -523,7 +523,7 @@ test("an effort that the owner only went to is not shown as chosen while they ta
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   const open = await picker(page);
   const effort = (name: string) => open.getByRole("radio", { name, exact: true });
-  await expect(open).toContainText("A tap saves it for the whole project, from the next run on.");
+  await expect(open.getByRole("searchbox")).toHaveAccessibleDescription("Model for the whole project");
   await effort("high").focus();
   await page.keyboard.press("ArrowLeft");
   await expect(effort("medium")).toBeChecked();

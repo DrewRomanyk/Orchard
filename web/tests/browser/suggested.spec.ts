@@ -63,7 +63,11 @@ test("a task unfolds in place to its whole brief, from its card and with the key
   // What the tap approves was on screen, so it is open at first.
   await expect(line(page, FORMAT)).toContainText("A spreadsheet opens it, with one line for each day.");
   await expect(line(page, FORMAT)).toContainText("WorkflowBuild and reviewWaits forNo other task");
-  await expect(line(page, FORMAT)).toContainText("On your ChatGPT plan");
+  await expect(line(page, FORMAT)).toContainText("ChatGPT plan");
+  // Who starts comes from the project here, and with the first one from the Lead.
+  await expect(line(page, FORMAT)).toContainText("The Lead suggests this");
+  await expect(line(page, KEPT)).toContainText("Project default");
+  await expect(line(page, FORMAT)).not.toContainText("Project default");
   await expect(line(page, BUTTON)).not.toContainText("The file has the month on screen.");
   if (phone()) await brief(page, BUTTON).focus();
   else await card(page, BUTTON).getByRole("button", { name: BUTTON }).focus();

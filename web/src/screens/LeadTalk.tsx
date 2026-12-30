@@ -16,10 +16,10 @@ import { DoneContext, focusOn, useChange, useHost, useRead, useSending, useStatu
 import { isGoingOn } from "../ui/words.ts";
 import { aboutSays, leadPanel, TO_LEAD, type Thing } from "./about.ts";
 import { Settings } from "./Lead.tsx";
-import { MayGo, NotListed } from "./AgentLine.tsx";
+import { NotListed } from "./AgentLine.tsx";
 import { sentAsks } from "./Asks.tsx";
 import { notReady } from "./facts.ts";
-import { toLead, Starts, theLead } from "./LeadRun.tsx";
+import { toLead, theLead } from "./LeadRun.tsx";
 import { isListed } from "./picking.ts";
 import { hasLimits } from "./whatIsLeft.ts";
 import { useAccounts } from "./Limit.tsx";
@@ -194,11 +194,10 @@ function Choosing({ project, lead }: { project: Project; lead: Lead }) {
     <>
       <Tool account={account}>
         {accounts ? (
-          <ModelPicker id={who} quiet setting saves="A tap saves it for the whole project, from the next run on." disabled={saving || !online} called="Who answers" none="The Lead" accounts={accounts} chosen={now} onPick={pick} whyNot={notReady} alone={lead.startsItself}
+          <ModelPicker id={who} quiet setting saves="Model for the whole project" disabled={saving || !online} called="Who answers" none="The Lead" accounts={accounts} chosen={now} onPick={pick} whyNot={notReady} alone={lead.startsItself}
             others={[{ title: "Nobody", says: "Every question comes straight to you.", chosen: false, onPick: () => later(null) }]}>
-            {account && <><Starts account={account} /><Known account={account} who="Lead" /></>}
-            {account && lead.startsItself && lead.asks?.model !== undefined && <MayGo name={account.name} />}
-            <p className="text-muted-foreground">{!lead.startsItself ? "It starts only when you tap." : account && (account.starts === "ask" || account.budget === "not_set") ? "It is set to start by itself when a worker asks, but its account does not allow that yet." : "It is set to start by itself when a worker asks."} <a className="text-primary" href={href(["projects", project.id, "settings"])}>Change that in the project’s settings</a>.</p>
+            {account && <Known account={account} who="Lead" />}
+            <p><a className="text-primary" href={href(["projects", project.id, "settings"])}>Automatic starts: {!lead.startsItself ? "off" : account && (account.starts === "ask" || account.budget === "not_set") ? "on, but not allowed for this account yet" : "on"}</a></p>
           </ModelPicker>
         ) : <span>The accounts have not loaded.</span>}
         {saving && <span>Saving…</span>}

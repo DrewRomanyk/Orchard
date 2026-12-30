@@ -29,7 +29,7 @@ import { COPYING, FOLDER_SAYS, FolderField, folderChanged, Goes, notFound, Reads
 import { Became } from "./HandOver.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { type Paying, Pays, usePayer } from "./Payer.tsx";
+import { type Paying, usePayer } from "./Payer.tsx";
 
 // Where the owner thinks something over with an agent, before it is a task. See docs/decisions/017-threads.md.
 
@@ -122,7 +122,7 @@ function ThreadTool({ accounts, of: { payer: { account }, choosing, agent }, sen
   return (
     <Tool account={account}>
       <ModelPicker quiet setting={sent} called="Who answers" none="Choose who answers" accounts={accounts} chosen={agent} onPick={choosing.pick} whyNot={notReady} disabled={disabled}>
-        {account && <><Pays account={account} /><Known account={account} who="thread" /></>}
+        {account && <Known account={account} who="thread" />}
       </ModelPicker>
       {account && <NotListed brief account={account} asks={agent?.asks} />}
     </Tool>

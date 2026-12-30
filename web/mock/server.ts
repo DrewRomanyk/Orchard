@@ -962,7 +962,7 @@ export class Mock {
     const why = kind === "accounts" ? NOT_CONFIRMED
       : `You took back your yes to the plugin ${id}. Agree to it again on the Agents and plans page first, and then confirm this account again. Nothing starts on it before.`;
     for (const account of accounts) {
-      Object.assign(account, { available: false, budget: "not_set", pays: "", reach: "", why });
+      Object.assign(account, { available: false, budget: "not_set", pays: "", billed: "unknown", reach: "", why });
       for (const gone of ["confirmedAt", "signedIn", "risk"] as const) delete account[gone];
     }
     for (const one of plugin?.accounts ?? []) {
@@ -1613,7 +1613,7 @@ export class Mock {
     }
     const number = this.#takenBack;
     const account: T.Account = {
-      id, name: one.name, kind: "codex", cannot: fates.CANNOT_GO_ON, available: one.room === undefined, budget: "not_set", starts: "ask", pays: one.pays, reach: one.reach, plugin: plugin.id, signedIn: `confirmed-${number}`, confirmedAt: one.confirmedAt!,
+      id, name: one.name, kind: "codex", cannot: fates.CANNOT_GO_ON, available: one.room === undefined, budget: "not_set", starts: "ask", pays: one.pays, billed: "plan", reach: one.reach, plugin: plugin.id, signedIn: `confirmed-${number}`, confirmedAt: one.confirmedAt!,
       ...(one.room && { why: NO_START }),
       risk: { number, says: "T3 Code closes the agent's thread, but can't prove that every program it started has ended." },
     };

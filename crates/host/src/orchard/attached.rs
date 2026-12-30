@@ -35,7 +35,7 @@ use super::{
 };
 use crate::{
     hash, secret,
-    types::{self, Account, FolderKind, Models, OfferedModel, Refused, Starts},
+    types::{self, Account, Billed, FolderKind, Models, OfferedModel, Refused, Starts},
 };
 
 /// How long a plugin may take to describe itself. It can have to ask its product first.
@@ -1153,10 +1153,9 @@ impl Orchard {
             true => rooms::REACH.into(),
             false => reach(reached.unwrap_or(Reached::Unknown)),
         };
-        shown.pays = PAYS
-            .into_iter()
-            .find(|one| word(one) == known.pays)
-            .map_or_else(String::new, pays);
+        let paid = PAYS.into_iter().find(|one| word(one) == known.pays);
+        shown.billed = paid.filter(|_| known.holds).map_or(Billed::Unknown, billed);
+        shown.pays = paid.map_or_else(String::new, pays);
         shown.confirmed_at = known.holds.then(|| known.confirmed_at.clone());
         if !known.holds {
             // As with a tool that is gone. Earlier work still names it.
@@ -1349,6 +1348,15 @@ fn plan(pays: Pays) -> Option<Plan> {
         Pays::GooglePlan => Some(Plan::Antigravity),
         Pays::Nobody => Some(Plan::StandIn),
         Pays::ApiKey | Pays::Unknown => None,
+    }
+}
+
+fn billed(pays: Pays) -> Billed {
+    match pays {
+        Pays::ClaudePlan | Pays::ChatgptPlan | Pays::GooglePlan => Billed::Plan,
+        Pays::ApiKey => Billed::ByUse,
+        Pays::Nobody => Billed::Nobody,
+        Pays::Unknown => Billed::Unknown,
     }
 }
 

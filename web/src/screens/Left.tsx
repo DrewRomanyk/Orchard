@@ -108,7 +108,7 @@ const paceWord = (limit: LeftOf, readAt: string, now: number | undefined) => {
  */
 export function LeftOn({ account }: { account: Account }) {
   const { known, asking, few, readAt, now } = useLittle(account);
-  if (!known) return !asking && account.available && account.byUse === undefined && <p className="text-sm text-muted-foreground">Orchard does not know what is left on <b><Inert text={account.name} /></b>.</p>;
+  if (!known) return !asking && account.available && account.billed === "plan" && <p className="text-sm text-muted-foreground">Orchard does not know what is left on <b><Inert text={account.name} /></b>.</p>;
   return readAt !== undefined && few.length > 0 && (
     <p className="text-sm text-muted-foreground">
       Little is left on <b><Inert text={account.name} /></b>: {few.map((one, i) => (

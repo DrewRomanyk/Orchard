@@ -30,7 +30,7 @@ test("that somebody wrote to the agent is news, and that nobody can tell is none
 test("the first answer of a tool is no change, but everything the owner could rely on is one", () => {
   const asked: Account = {
     id: "a", kind: "codex", cannot: CANNOT, name: "Codex", available: false, asking: true, why: "Orchard is still asking this tool.",
-    pays: "Your plan.", reach: "Its own copy.", budget: "not_set", starts: "balanced",
+    pays: "Your plan.", billed: "plan", reach: "Its own copy.", budget: "not_set", starts: "balanced",
   };
   const { asking: _, why: __, ...rest } = asked;
   const ready: Account = { ...rest, available: true };

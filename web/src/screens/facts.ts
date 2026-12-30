@@ -101,16 +101,15 @@ export const instructions = (waiting: Message[]) =>
 export const notReady = ({ available, why, limit }: Account) =>
   (available || limit ? undefined : why ? plain(why) : "This account is not available.");
 
-/** Whether a run on it uses the owner's Claude plan, also through a plugin, whose kind is that of the plan that pays.
- *  Of an account whose settings Orchard could not read, nobody knows who pays. */
-export const onClaudePlan = ({ kind, byUse, pays }: Account) => kind === "claude" && byUse === undefined && pays !== "";
+/** Whether a run on it uses the owner's Claude plan, also through a plugin, whose kind is that of the plan that pays. */
+export const onClaudePlan = ({ kind, billed }: Account) => kind === "claude" && billed === "plan";
 
 /** Why an account never reads what somebody else wrote. The Host refuses it for the same reason. */
 export const tooOpen = ({ plugin }: Account, whose: Whose | undefined): string | undefined =>
   (whose === "others_copy" && plugin !== undefined ? "An agent through a plugin works outside of Orchard’s sandbox. So it never reads what comes from somebody else’s copy." : undefined);
 
 /** What an account costs and may do, as shown before a start. */
-export type Terms = Pick<Account, "id" | "name" | "pays" | "reach" | "budget" | "starts" | "runsAs" | "plugin"> & {
+export type Terms = Pick<Account, "id" | "name" | "pays" | "billed" | "reach" | "budget" | "starts" | "runsAs" | "plugin"> & {
   /** Absent while Orchard is still asking its tool. Nobody could rely on anything until then. */
   ready?: { available: boolean; why: string | undefined; limit: UsageLimit | undefined };
   /** What nobody can prove about the end of a run, and whether the owner accepts that now. */
@@ -119,8 +118,8 @@ export type Terms = Pick<Account, "id" | "name" | "pays" | "reach" | "budget" | 
   signedIn?: string;
 };
 
-export const terms = ({ id, name, available, why, pays, reach, budget, starts, runsAs, signedIn, plugin, asking, limit, risk }: Account): Terms =>
-  ({ id, name, pays, reach, budget, starts, ...(runsAs !== undefined && { runsAs }), ...(signedIn !== undefined && { signedIn }), ...(plugin !== undefined && { plugin }), ...(asking ? {} : { ready: { available, why, limit } }), ...(risk && { risk: { says: risk.says, accepted: risk.acceptedAt !== undefined } }) });
+export const terms = ({ id, name, available, why, pays, billed, reach, budget, starts, runsAs, signedIn, plugin, asking, limit, risk }: Account): Terms =>
+  ({ id, name, pays, billed, reach, budget, starts, ...(runsAs !== undefined && { runsAs }), ...(signedIn !== undefined && { signedIn }), ...(plugin !== undefined && { plugin }), ...(asking ? {} : { ready: { available, why, limit } }), ...(risk && { risk: { says: risk.says, accepted: risk.acceptedAt !== undefined } }) });
 
 /** The account of a tap, for whoever was signed in, or whatever was confirmed, on screen. */
 export const chosenAccount = ({ id, signedIn }: Terms) => ({ accountId: id, ...(signedIn !== undefined && { signedIn }) });

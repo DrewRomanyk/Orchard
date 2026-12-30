@@ -29,7 +29,7 @@ use crate::{
     data::temporary_around,
     secret::{Deadline, hash},
     types::{
-        Account, AccountKind, Cannot, KeptAnswer, Models, OfferedModel, PaidByUse, Problem,
+        Account, AccountKind, Billed, Cannot, KeptAnswer, Models, OfferedModel, PaidByUse, Problem,
         Refusal, Starts, UsageLimit,
     },
 };
@@ -1059,6 +1059,7 @@ impl Tools {
             available: why.is_none(),
             reach: tool.map_or("", |tool| &tool.reach).into(),
             pays: tool.map_or("", |tool| &tool.pays).into(),
+            billed: billed(&account.id, kind, tool.is_some()),
             budget: show::budget(account.budget),
             starts: if account.balanced && (kind != AccountKind::Claude || by_use.is_some()) {
                 Starts::Balanced
@@ -1091,6 +1092,16 @@ impl Tools {
             runs_as: (!account.kind.says_who() && self.who(&account.id).is_none())
                 .then(|| runs_as(&account.name)),
         }
+    }
+}
+
+/// An ID says for good that an account is paid by use, also when its settings cannot be read or are gone.
+fn billed(id: &str, kind: AccountKind, is_known: bool) -> Billed {
+    match kind {
+        _ if id.starts_with(BY_USE) => Billed::ByUse,
+        AccountKind::StandIn => Billed::Nobody,
+        _ if is_known => Billed::Plan,
+        _ => Billed::Unknown,
     }
 }
 
@@ -1581,6 +1592,21 @@ mod tests {
     fn plain() -> Tools {
         let nowhere = Path::new("/nowhere");
         Tools::new("/nowhere", nowhere, None, nowhere, &All::default())
+    }
+
+    #[test]
+    fn a_plan_is_named_only_if_the_host_knows_that_it_pays() {
+        let work = format!("{BY_USE}0123456789ab");
+        for (id, kind, is_known, is) in [
+            ("codex", AccountKind::Codex, true, Billed::Plan),
+            (&*work, AccountKind::Claude, true, Billed::ByUse),
+            // Its settings cannot be read, or it was taken away.
+            (&*work, AccountKind::Claude, false, Billed::ByUse),
+            ("else", AccountKind::Codex, false, Billed::Unknown),
+            (STAND_IN, AccountKind::StandIn, false, Billed::Nobody),
+        ] {
+            assert_eq!(billed(id, kind, is_known), is, "{id} {is_known}");
+        }
     }
 
     #[test]

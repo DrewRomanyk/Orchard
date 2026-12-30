@@ -12,12 +12,13 @@ import { focusOn, useChange, useDraft, useHost, useRead } from "../ui/use.ts";
 import { afterInterrupt, count, modelWord, runWord } from "../ui/words.ts";
 import { standing } from "./acceptDraft.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
-import { MayGo, NotListed, PaidBy } from "./AgentLine.tsx";
+import { MayGo, NotListed } from "./AgentLine.tsx";
 import { sentAsks, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
+import { PaidBy } from "./Paid.tsx";
 import { Through } from "./Plugins.tsx";
 import { ListsWait } from "./Proposal.tsx";
 import { href } from "../ui/route.ts";
@@ -151,7 +152,7 @@ export function Settings({ project, accounts, close, asked, place = "lead" }: { 
         <>
           <h2 className="text-base font-semibold">{!account ? "Go on without a Lead?" : account.id === now?.accountId ? "Save this for the Lead?" : <>Make <Inert text={account.name} /> the Lead?</>}</h2>
           {!account && <p>Every question then comes straight to you.</p>}
-          {account && <p><Shown account={account} of={nextAs(asked?.asks)} listed />. Who pays: <Inert text={account.pays} /></p>}
+          {account && <p><Shown account={account} of={nextAs(asked?.asks)} listed /> <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span></p>}
           {account && account.id === now?.accountId && now.asks?.effort !== undefined && asked?.asks?.effort === undefined && (
             <p>The effort <Inert text={now.asks.effort} /> does not go along. <Inert text={account.name} /> then chooses how much, and that can cost more.</p>
           )}
@@ -184,7 +185,7 @@ export function Settings({ project, accounts, close, asked, place = "lead" }: { 
           <p className="note">
             {itself ? "When you save this, " : "If you turn this on, "}
             a worker’s question may start the Lead on <Inert text={account.name} /> without asking you, up to 10 times
-            without an action from you. A result that you let it accept may do so too, and counts as well. Who pays: <Inert text={account.pays} />
+            without an action from you. A result that you let it accept may do so too, and counts as well.
           </p>
           {itself && account.starts === "ask" && (
             <p className="note">This account asks you first, so the Lead will not start by itself until you <a href={href(["accounts"])}>allow that for the account</a> too.</p>

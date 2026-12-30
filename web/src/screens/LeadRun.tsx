@@ -2,7 +2,6 @@ import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Account, Lead, Paused, Project } from "../api/types.ts";
 import { CLEANS_UP, type Answers, type Payer } from "../talk/Composer.tsx";
-import { Inert } from "../text/Text.tsx";
 import { accountsChanged, terms } from "./facts.ts";
 
 // The Lead of a project, as whom the owner writes to.
@@ -16,11 +15,6 @@ export const theLead = (project: Project["id"], lead: Lead | undefined): Answers
   is: "Lead", talk: paths.read.leadTalk(project), answers: paths.read.leadTalk(project), log: lead && paths.read.leadLog(project),
   atWork: lead?.status === "working", run: lead?.run, stop: { path: `${paths.project(project)}/lead/stop` }, rewords: { path: `${paths.leadTalk(project)}/change`, shows: paths.read.leadTalk(project), longest: LONGEST_MESSAGE },
 });
-
-/** Who pays for the Lead, shown behind the button that names it. */
-export function Starts({ account }: { account: Account }) {
-  return <p className="text-muted-foreground">Paid by: <Inert text={account.pays} /></p>;
-}
 
 /** What sending to the Lead rests on, wherever that is. */
 export const toLead = (paused: Paused | undefined, lead: Lead, account: Account | undefined): { paused: Paused | undefined; off: string | undefined; payer: Payer } => ({

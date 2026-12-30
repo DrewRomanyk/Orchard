@@ -50,7 +50,7 @@ test("a new task is one prompt, and after it one sees the Lead at work on it", a
   await expect(send(page)).toHaveAccessibleDescription(/(^| )Claude plan( |$)/);
   await expect(page.getByText(/^(Paid by|On your)/)).toHaveCount(0);
   await page.getByRole("button", { name: /^Who answers: Claude Code/ }).click();
-  await expect(page.getByRole("dialog").getByText(/^Paid by: Your Claude plan/)).toBeVisible();
+  await expect(page.getByRole("dialog").getByRole("link", { name: "About Claude Code" })).toBeVisible();
   await audit(page);
   await page.keyboard.press("Escape");
   await expect(wish(page)).toHaveValue("Say in one line when a council is worth it");
@@ -102,7 +102,7 @@ test("a project without a Lead gets one with the tap that sends, on the model th
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await expect(send(page)).toHaveAccessibleDescription(/Choose a model for the Lead first\./);
   await asksFor(page, "GPT Large", "high");
-  await expect(page.getByText("On your ChatGPT plan", { exact: true })).toBeVisible();
+  await expect(page.getByText("ChatGPT plan", { exact: true })).toBeVisible();
   await audit(page);
   expect(orchard.sent()).toEqual([]);
   await send(page).click();
@@ -245,9 +245,10 @@ test("what costs money for each use, and what is in the way, stands in front of 
   const account = orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!;
   account.pays = "Your own key. About $3 for an hour.";
   account.byUse = { mark: "m", number: 1 };
+  account.billed = "by_use";
   await orchard.open("projects/prj-pack/new");
   await wish(page).fill("Ring only by day");
-  await expect(page.getByText("Costs money: Your own key. About $3 for an hour.")).toBeVisible();
+  await expect(page.getByText("Paid by use", { exact: true })).toBeVisible();
   account.available = false;
   account.why = "Signed out.";
   await page.reload();
