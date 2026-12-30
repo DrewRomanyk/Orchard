@@ -116,9 +116,9 @@ test("the colors of code can be read on every ground of a change, and none looks
       const has = contrast(color, its.get(`${state}-soft`)![i]!);
       assert.ok(has >= 4.5, `${states}, ${scheme}: ${name} on ${state}-soft has ${has.toFixed(2)}`);
     }
-    for (const state of ["done", "destructive", "needs"]) {
-      const far = apart(color, meaning.get(state)![i]!, EYES.usual!);
-      assert.ok(far >= 6, `${scheme}: ${name} and ${state} are ${far.toFixed(1)} apart`);
+    for (const [states, its] of Object.entries(STATES)) for (const state of ["done", "destructive", "needs", "working"]) {
+      const far = apart(color, its.get(state)![i]!, EYES.usual!);
+      assert.ok(far >= 6, `${states}, ${scheme}: ${name} and ${state} are ${far.toFixed(1)} apart`);
     }
   }
 });

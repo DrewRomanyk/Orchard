@@ -82,7 +82,7 @@ export function Patch({ text, path }: { text: string; path: string }) {
     <>
       <div ref={box} className="border-t border-border py-1.5 font-mono text-xs leading-5">
         {Array.from({ length: Math.ceil(shown / TOGETHER) }, (_, i) => (
-          <Block key={i} lines={lines} from={i * TOGETHER} parts={parts} colored={Math.min(parts.length, (i + 1) * TOGETHER)} far={shown > MOST} />
+          <Block key={i} lines={lines} from={i * TOGETHER} parts={parts} colored={Math.max(0, Math.min(parts.length - i * TOGETHER, TOGETHER))} far={shown > MOST} />
         ))}
       </div>
       {shown < lines.length && (

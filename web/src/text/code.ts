@@ -41,6 +41,8 @@ const ABOVE: Partial<Record<Language, (first: string) => string | undefined>> = 
 /** Beyond this a line is no code that somebody reads. */
 const LONGEST_LINE = 2000;
 const AT_ONCE = 25;
+/** So many parts are drawn for each line, and what some lines leave is there for others. Each costs the page time, and a stranger can put one into every sign. */
+const EACH = 24, SAVED = 600;
 
 const load = async (language: Language) => createShikiPrimitiveAsync({ themes: [THEME], langs: [GRAMMARS[language]()], engine: createJavaScriptRegexEngine({ forgiving: true }) });
 const loaded = new Map<Language, ReturnType<typeof load>>();
@@ -62,6 +64,7 @@ export async function* partsOf(language: Language, lines: string[]): AsyncGenera
     return code === undefined ? undefined : read([code], undefined).state;
   };
   let before = above(0), now = before;
+  let left = SAVED;
   for (let from = 0, to = 0; from < lines.length; from = to) {
     if (lines[from]!.startsWith("@@")) before = now = above(from + 1);
     while (to < lines.length && to < from + AT_ONCE && (to === from || !lines[to]!.startsWith("@@"))) to++;
@@ -77,7 +80,12 @@ export async function* partsOf(language: Language, lines: string[]): AsyncGenera
     // What stands in both gets its colors from the text as it is now, which comes second.
     before = side("+", before);
     now = side("-", now);
-    yield out;
+    yield out.map((parts) => {
+      left = Math.min(SAVED, left + EACH);
+      const drawn = parts.slice(0, 2 * left);
+      left -= drawn.length / 2;
+      return drawn;
+    });
   }
 }
 

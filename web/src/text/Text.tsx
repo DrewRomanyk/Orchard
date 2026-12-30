@@ -43,10 +43,10 @@ export const Inert = memo(function Inert({ text, parts = [] }: { text: string; p
   return <span className="inert" dir="auto">{colored}<Marks text={text.slice(at)} /></span>;
 });
 
-/** A line of a change with its sign, which is a word for who does not see it. */
+/** A line of a change with its sign, which is a word for who does not see it. Who copies the line gets only the sign. */
 export function ChangedLine({ text, parts }: { text: string; parts: Parts | undefined }) {
   const word = text.startsWith("+") ? "Added: " : text.startsWith("-") ? "Removed: " : undefined;
-  return <>{word && <span className="unseen">{word}</span>}<Inert text={text || " "} parts={parts} /></>;
+  return <>{word && <span className="unseen select-none">{word}</span>}<Inert text={text || " "} parts={parts} /></>;
 }
 
 /** Where something is, such as `github.com/tide/timer`. A line ends behind a slash, and within a name only if that is longer than a line. */

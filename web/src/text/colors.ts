@@ -11,8 +11,9 @@ export interface Asked { language: Language; lines: string[] }
 export interface Answer { parts: Parts[]; end?: true }
 
 const ENDINGS: Record<string, Language> = {
-  rs: "rust", ts: "typescript", mts: "typescript", cts: "typescript", js: "typescript", mjs: "typescript", cjs: "typescript",
-  tsx: "tsx", jsx: "tsx", css: "css", json: "json", md: "markdown",
+  rs: "rust", ts: "typescript", mts: "typescript", cts: "typescript", css: "css", json: "json", md: "markdown",
+  // JavaScript can have elements in it whatever its file is called.
+  tsx: "tsx", jsx: "tsx", js: "tsx", mjs: "tsx", cjs: "tsx",
 };
 
 export function languageOf(path: string): Language | undefined {
@@ -26,7 +27,7 @@ let worker: Worker | undefined;
 let last: Promise<void> = Promise.resolve();
 
 /** One change after the other. Whatever goes wrong, its lines stay as they are. */
-function ask(asked: Asked, got: (parts: Parts[]) => void, wanted: () => boolean): void {
+function ask(asked: Asked, got: (answer: Answer) => void, wanted: () => boolean): void {
   last = last.then(() => new Promise<void>((done) => {
     if (!wanted()) return done();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -41,7 +42,7 @@ function ask(asked: Asked, got: (parts: Parts[]) => void, wanted: () => boolean)
     } catch { return done(); }
     worker.onerror = (event) => { event.preventDefault(); end(true); };
     worker.onmessage = ({ data }: MessageEvent<Answer>) => {
-      got(data.parts);
+      got(data);
       // Nobody looks at it any more, and the rest of a long one would hold up the next.
       if (data.end) end(false);
       else if (!wanted()) end(true);
@@ -61,15 +62,21 @@ export function useColors(path: string, text: string): { box: RefObject<HTMLDivE
   const language = languageOf(path);
   const about = useMemo(() => ({ language, text }), [language, text]);
   const [found, find] = useState<{ about: object; parts: readonly Parts[] }>({ about, parts: [] });
+  const whole = useRef<object>(undefined);
   useEffect(() => {
     const { language, text } = about;
-    if (!language || !box.current) return;
+    if (!language || !box.current || whole.current === about) return;
     let gone = false;
+    // A page that was hidden meanwhile asks again from the first line, so what came before counts for nothing.
+    let parts: readonly Parts[] = [];
     const sight = new IntersectionObserver((seen) => {
       if (!seen.some((one) => one.isIntersecting)) return;
       sight.disconnect();
-      ask({ language, lines: text.split("\n") }, (more) => {
-        if (!gone) find((was) => ({ about, parts: was.about === about ? [...was.parts, ...more] : more }));
+      ask({ language, lines: text.split("\n") }, ({ parts: more, end }) => {
+        if (gone) return;
+        parts = [...parts, ...more];
+        if (end) whole.current = about;
+        find({ about, parts });
       }, () => !gone);
     }, { rootMargin: "400px" });
     sight.observe(box.current);

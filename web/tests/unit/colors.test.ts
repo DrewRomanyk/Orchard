@@ -67,7 +67,19 @@ test("the parts never reach beyond their line, whatever is in it", async () => {
   assert.equal(said(lines[1]!, parts[1]!)[0], "keyword:let", "also where lines end as on Windows");
 });
 
+test("however dense the code is, the page never gets more parts than it can draw", async () => {
+  const count = (all: Parts[]) => all.reduce((sum, parts) => sum + parts.length / 2, 0);
+  const dense = Array.from({ length: 640 }, () => `+${"1,".repeat(50)}`);
+  for (const lines of [dense, dense.flatMap((line) => ["@@ -1 +1 @@", line]), Array.from({ length: 32 }, () => `+${"1,".repeat(990)}`)]) {
+    const has = count(await colored("typescript", lines));
+    assert.ok(has <= 600 + 24 * lines.length, `${lines.length} lines have ${has} parts`);
+  }
+  // One dense line among usual ones keeps all of its colors.
+  const [, , one] = await words("typescript", ["+const a = 1;", "+const b = 2;", `+const all = [${"1, ".repeat(200)}];`, "+const c = 3;"]);
+  assert.equal(one!.length, 201);
+});
+
 test("the ending of a name says the language, and any other stays plain", () => {
-  assert.deepEqual(["a/b.rs", "x.d.ts", "Page.TSX", "s.mjs", "p.css", "package.json", "README.md"].map(languageOf), ["rust", "typescript", "tsx", "typescript", "css", "json", "markdown"]);
+  assert.deepEqual(["a/b.rs", "x.d.ts", "Page.TSX", "s.mjs", "p.css", "package.json", "README.md"].map(languageOf), ["rust", "typescript", "tsx", "tsx", "css", "json", "markdown"]);
   assert.deepEqual(["Makefile", "a.py", "rs", "x.constructor", "x.__proto__", ""].map(languageOf), Array(6).fill(undefined));
 });
