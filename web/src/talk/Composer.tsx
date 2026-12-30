@@ -24,7 +24,7 @@ import { isHeld } from "../ui/keys.ts";
 import { GOES_ON_SOON, isGoingOn, tooLong } from "../ui/words.ts";
 import { isWaiting } from "./steps.ts";
 import type { Line, Partner } from "./Conversation.tsx";
-import { againOf, halfOf, keyOf, useWays, wayOf, type Ways } from "./Ways.tsx";
+import { againOf, halfOf, isWay, keyOf, useWays, wayOf, type Ways } from "./Ways.tsx";
 
 // Where the owner writes to an agent. The Lead of a project and the agent of a thread go by the same rules, so there is
 // one piece of code for both.
@@ -184,12 +184,16 @@ export function Field({ id, label, placeholder, written: { text, set, told }, bu
   // Words can come from elsewhere, such as from another window beside those of a tap that got lost. While that tap was open,
   // nobody could write what goes with them either.
   const [words, beside, open] = [text.trim(), JSON.stringify(begins?.aim), told !== undefined];
-  const known = useRef({ words, beside, open });
+  // The button can also do something else with them by then, or because of what another window chose. The owner's own tap can
+  // bring that, and so can their first letter after a tap that got lost.
+  const known = useRef<{ words: string; beside: string | undefined; open: boolean; says?: string | null | undefined }>({ words, beside, open });
   useLayoutEffect(() => {
-    const was = known.current;
-    if (words && (words !== was.words || was.open && beside !== was.beside) && tap.current) renews(tap.current);
-    known.current = { words, beside, open };
-  }, [words, beside, open, tap]);
+    const was = known.current, says = tap.current?.textContent;
+    const areOther = words !== "" && (words !== was.words || was.open && beside !== was.beside);
+    const doesOther = (words !== "" || draft) && was.says !== undefined && says !== was.says && (was.open || isWay(says));
+    if ((areOther || doesOther) && tap.current) renews(tap.current);
+    known.current = { words, beside, open, says };
+  });
   return (
     <div data-slot="words" className="grid grid-cols-[minmax(0,1fr)] gap-1 rounded-lg border border-input bg-popover p-1.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary">
       {above}

@@ -183,12 +183,20 @@ export function useMoved(button: RefObject<HTMLElement | null>, who?: string): M
     if (!isOther && !hasMoved(was, now)) return;
     rests(el, rest.current, isOther);
   });
+  const stands = useRef<HTMLElement>(undefined);
+  useLayoutEffect(() => {
+    // Another one can take its place, such as one without a menu beside it. It is new for as long as the last one was.
+    const [was, el] = [stands.current, button.current];
+    if (!el || el === was) return;
+    stands.current = el;
+    looks.set(el, { look: look.current, rest: rest.current });
+    if (was?.dataset.moved !== undefined) rests(el, rest.current, was.dataset.new !== undefined);
+  });
   useLayoutEffect(() => {
     if (reaches.current !== who && !owns && button.current) rests(button.current, rest.current, true);
     reaches.current = who;
   }, [who, button]);
   useLayoutEffect(() => {
-    if (button.current) looks.set(button.current, { look: look.current, rest: rest.current });
     if (button.current && (letsGo || !owns && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words], [data-slot=tray]")))) rests(button.current, rest.current, true);
     return goes;
   }, [button]);

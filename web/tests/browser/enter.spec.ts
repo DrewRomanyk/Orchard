@@ -1,7 +1,7 @@
 // Guards tap, rights: Enter sends nothing until the owner could read who gets it
 import type { Page } from "@playwright/test";
 import type { Mock } from "../../mock/server.ts";
-import { addProject, expect, NOTHING_SENT, pickInitiative, picker, rested, SEND, takeRow, takes, test, turning, usually } from "./orchard.ts";
+import { addProject, expect, NOTHING_SENT, pickInitiative, picker, rested, SEND, sendAs, takeRow, takes, test, turning, usually } from "./orchard.ts";
 
 // Enter sends like a tap: only what the owner can have read, and to whom they can have read. Where a finger types it begins a new line.
 test.beforeEach(() => test.skip(test.info().project.name === "phone", "A finger types a new line."));
@@ -312,27 +312,61 @@ for (const [what, button, why] of [["the longer key", "longer", TOO_NEW], ["a wa
     await heldBack(page, orchard.sent, why);
   });
 
-test("the longer key right after another window changed what it does sends nothing", async ({ page, orchard }) => {
-  await usually(page, "queue");
-  await orchard.open("tasks/t-pays?panel=talk.t-pays.t-pays-review");
-  const field = page.locator("[data-slot=words] textarea"), button = page.locator("[data-slot=words]").getByRole("button", { name: "Queue", exact: true });
-  await field.fill("Ring by day");
-  await expect(button).toHaveAttribute("title", / Steer: /);
-  await rested(button);
-  await page.evaluate(() => {
-    localStorage.setItem("orchard.settings", "{}");
+/** Presses Enter in the words as soon as the page has drawn what this brings, faster than anybody can read what the button does now. */
+const enterAfter = (page: Page, brings: { sends: string } | { tap: string } | { types: string }, longer = false) => page.evaluate(({ brings, longer }) => {
+  const field = document.querySelector<HTMLTextAreaElement>("[data-slot=words] textarea")!, mac = /^(Mac|iP)/.test(navigator.platform);
+  if ("sends" in brings) {
+    localStorage.setItem("orchard.settings", JSON.stringify(brings));
     dispatchEvent(new StorageEvent("storage", { key: "orchard.settings" }));
-    const field = document.querySelector("[data-slot=words] textarea")!, mac = /^(Mac|iP)/.test(navigator.platform);
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      const button = [...field.closest("[data-slot=words]")!.querySelectorAll("button")].find((one) => one.textContent === "Queue");
-      document.body.dataset.pressed = `Send off: ${button?.getAttribute("aria-disabled")}`;
-      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
-    }));
+  } else if ("tap" in brings) [...document.querySelectorAll("button")].find((one) => one.textContent === brings.tap)!.click();
+  else {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, brings.types);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const button = [...document.querySelectorAll("[data-slot=words] button")].find((one) => /^(Send|Queue|Steer|Interrupt)$/.test(one.textContent!));
+    document.body.dataset.pressed = `Send off: ${button?.getAttribute("aria-disabled")}`;
+    document.body.dataset.does = button?.textContent ?? "";
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: longer && mac, ctrlKey: longer && !mac, bubbles: true, cancelable: true }));
+  }));
+}, { brings, longer });
+
+/** Where an agent is at work, and none of them can be steered. */
+const AT_WORK = { "a thread": "threads/h3", "the Lead": "projects/prj-orchard/lead", "a worker": "tasks/t-pays?panel=talk.t-pays.t-pays-review" };
+for (const [who, at] of Object.entries(AT_WORK)) {
+  // With the first one the button looks the same, and the key would interrupt now.
+  for (const [key, sends, says, longer] of [["the longer key", "steer", "Queue", true], ["Enter", "interrupt", "Interrupt", false]] as const)
+    test(`${key} to ${who} right after another window changed what it does sends nothing`, async ({ page, orchard }) => {
+      orchard.mock.threads.start({ text: "Think long about this", accountId: "acc-codex" });
+      await usually(page, "queue");
+      await orchard.open(at);
+      await page.locator("[data-slot=words] textarea").fill("Ring by day");
+      await expect(send(page)).toHaveText("Queue");
+      await rested(send(page));
+      await enterAfter(page, { sends }, longer);
+      await expect(page.locator("body")).toHaveAttribute("data-does", says);
+      await heldBack(page, orchard.sent);
+    });
+
+  test(`Enter to ${who} right after words that got lost can be sent in another way sends nothing`, async ({ page, orchard }) => {
+    orchard.mock.threads.start({ text: "Think long about this", accountId: "acc-codex" });
+    await usually(page, "interrupt");
+    await orchard.open(at);
+    const field = page.locator("[data-slot=words] textarea"), posts = /\/(messages|notes)$/;
+    await field.fill(who === "a worker" ? "Ring by da" : "Ring by day");
+    await page.route(posts, (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
+    await sendAs(page, "Queue");
+    await expect(page.getByText(/not known whether/).first()).toBeVisible();
+    await expect(send(page)).toHaveText("Queue");
+    await page.unroute(posts);
+    const tried = orchard.sent().length;
+    await rested(send(page));
+    // A worker's field stays open, and one more letter makes it another note.
+    await enterAfter(page, who === "a worker" ? { types: "Ring by day" } : { tap: "Change it" });
+    await expect(page.locator("body")).toHaveAttribute("data-does", "Interrupt");
+    await heldBack(page, () => orchard.sent().slice(tried));
   });
-  // It looks the same, and the key would interrupt now.
-  await expect(button).toHaveAttribute("title", / Interrupt: /);
-  await heldBack(page, orchard.sent);
-});
+}
 
 const INITIATIVE = "Nothing is lost when a worker stops";
 const renamed = (mock: Mock) => { mock.world.initiatives.find(({ name }) => name === INITIATIVE)!.name = "Ring twice"; mock.changed([], ["prj-orchard"]); };

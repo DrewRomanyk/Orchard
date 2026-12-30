@@ -15,6 +15,8 @@ import { otherWay, usualWay, type Way } from "./way.ts";
 // one message in another way. Nothing stays switched, so nobody ends a run because of an earlier choice.
 
 export const NAMES: Record<Way, string> = { queue: "Queue", steer: "Steer", interrupt: "Interrupt" };
+/** Whether a button that says this sends words to an agent at work. */
+export const isWay = (says: string | null | undefined): boolean => Object.values(NAMES).some((name) => name === says);
 const DOES: Record<Way, string> = {
   queue: "It gets this when it has finished what it does now. If it ends before that, this waits for the next one and does not start it.",
   steer: "It reads this at its next step and goes on with its work.",
