@@ -4679,6 +4679,8 @@ export type SetBudget = {
   starts?: Array<SeenStart>,
   /** `Allowing.goesOn` on screen. Absent, nothing may go on with it. */
   goesOn?: Array<SeenWorker>,
+  /** `Allowing.later` on screen. Refused if it is true by now and was not there. */
+  later?: boolean,
 };
 
 export type SetFavorite = {
