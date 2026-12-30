@@ -130,6 +130,11 @@ export type Account = {
   /** Plain words shown before Start: what it can reach and who pays. */
   reach: string,
   pays: string,
+  /**
+   * The page takes who pays from this and never from something that is missing. `pays` has the details, and is
+   * empty where the Host does not have them.
+   */
+  billed: Billed,
   /** Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP. */
   budget: Budget,
   /**
@@ -945,6 +950,16 @@ export type Begun = {
   /** The initiative that it made with the message. */
   initiativeId?: string,
 };
+
+/**
+ * Who pays for a run, as far as the Host knows it now.
+ * - `plan`: the owner's own plan at the maker of the tool, as the tool or its plugin said last.
+ * - `by_use`: each run costs money.
+ * - `nobody`: a script, which asks no model.
+ * - `unknown`: nothing says it, such as before the first answer, of a tool that is signed out, or of a
+ * plugin that can start nothing now.
+ */
+export type Billed = "plan" | "by_use" | "nobody" | "unknown";
 
 export type BringBack = {
   requestId: string,
@@ -5881,6 +5896,11 @@ export type WhoAccepts = {
   /** The newest one of each workflow, also one that was taken back. */
   settings: Array<AcceptSetting>,
   /**
+   * The Lead may do something else without a tap, such as an action of an artifact or opening a
+   * pull request. Another Lead or none ends that, like what this one may accept.
+   */
+  leadActs: boolean,
+  /**
    * Absent also if the project has no Lead. As long as it is there, every result comes to the
    * owner, whatever they set.
    */
@@ -6161,7 +6181,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", optional: "LineOptional" },
   AcceptSetting: { phases: "AcceptBy", since: "SinceSet", changes: "WorkflowChange" },
   AcceptWho: ["owner", "lead_when_sure"],
-  Account: { kind: "AccountKind", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", atLimit: "LimitChoice", keeps: "KeepsRest", risk: "Risk", lost: "LostRun", byUse: "PaidByUse" },
+  Account: { kind: "AccountKind", billed: "Billed", budget: "Budget", starts: "Starts", cannot: "Cannot", kept: "KeptAnswer", limit: "UsageLimit", atLimit: "LimitChoice", keeps: "KeepsRest", risk: "Risk", lost: "LostRun", byUse: "PaidByUse" },
   AccountKind: ["stand_in", "codex", "antigravity", "claude"],
   ActOnArtifact: { input: "InputValue" },
   ActionBy: ["owner", "agent", "lead", "kind", "rule"],
@@ -6196,6 +6216,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   AskedWhy: ["real", "flaky", "unknown", "silent", "unended", "passed"],
   Becomes: { byItself: "ActsThen" },
   BeginWithLead: { project: "FreshProject", thread: "UpTo", newInitiative: "NewAim", asks: "Asks" },
+  Billed: ["plan", "by_use", "nobody", "unknown"],
   Budget: ["not_set", "no_limit", "left", "spent"],
   BudgetChoice: ["not_set", "no_limit"],
   Bundle: { later: "BundlePart" },

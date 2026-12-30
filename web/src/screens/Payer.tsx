@@ -1,10 +1,7 @@
-import type { ReactNode } from "react";
 import type { Account, Agent, Asks, Run } from "../api/types.ts";
 import { useAgentSays } from "../talk/Agent.tsx";
 import type { Payer } from "../talk/Composer.tsx";
 import { nextAs } from "../talk/models.ts";
-import { Inert } from "../text/Text.tsx";
-import { Facts } from "../ui/parts.tsx";
 import { type Choosing, sentAsks, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, terms } from "./facts.ts";
 
@@ -43,12 +40,3 @@ export function usePayer({ about, accounts, before, reader, told }: {
   };
   return { payer, choosing, agent };
 }
-
-/** Who pays and what the agent can do as the owner. */
-export const Pays = ({ account }: { account: Account }) => (
-  <Facts rows={[
-    ["Who pays", <Inert text={account.pays} />],
-    // One of a plugin says it in full size.
-    ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />] as [string, ReactNode]] : []),
-  ]} />
-);

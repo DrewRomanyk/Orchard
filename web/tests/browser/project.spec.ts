@@ -66,7 +66,7 @@ test("the settings name the agent for new work, and the owner chooses another or
   project(orchard).agent = { accountId: "acc-codex", asks: { effort: "low" } };
   await orchard.open("projects/prj-orchard/settings/work");
   const area = page.getByRole("region", { name: "Agent for new tasks" });
-  await expect(area).toContainText("Codex chooses the model · low. Chosen already for all new tasks.");
+  await expect(area).toContainText("Codex chooses the model · low. The default for new tasks.");
   await area.getByRole("button", { name: "Change the agent for new tasks" }).click();
   await expect(area.getByRole("button", { name: "Save this agent" })).toHaveAccessibleDescription("Nothing is changed.");
   await audit(page);
@@ -898,13 +898,14 @@ test("the field for the Lead is locked while a message is sent, and stays in vie
   await expect(field).toBeFocused();
 });
 
-test("a message goes to a Lead at work whatever a start would cost, and the line below the field says who pays", async ({ page, orchard }) => {
+test("a message goes to a Lead at work whatever a start would cost, and the line at the field says who pays", async ({ page, orchard }) => {
   const { mock } = orchard;
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   const field = page.getByRole("textbox", { name: FIELD });
   await field.fill("One more thing");
   const codex = mock.world.accounts.find((one) => one.id === "acc-codex")!;
-  codex.pays = "Your ChatGPT plan, which has changed.";
+  codex.pays = "Paid by use, which has changed.";
+  codex.billed = "by_use";
   mock.changed();
   const send = page.getByRole("button", { name: SEND });
   await expect.poll(() => page.evaluate(() => fetch("/api/accounts", { headers: { "x-orchard-page-key": localStorage.getItem("orchard.page-key")! } }).then((answer) => answer.text()))).toContain("which has changed");
@@ -913,7 +914,7 @@ test("a message goes to a Lead at work whatever a start would cost, and the line
   mock.leadReplies("prj-orchard", "Done.");
   await expect(page.getByRole("log").getByText("Done.")).toBeVisible();
   await page.getByRole("button", { name: /^Who answers: Codex/ }).click();
-  await expect(page.getByRole("dialog").getByText("Paid by: Your ChatGPT plan, which has changed.")).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("Paid by use, which has changed.")).toBeVisible();
 });
 
 test("the owner says how a result is tried, changes it and takes it away", async ({ page, orchard }) => {

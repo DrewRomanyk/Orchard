@@ -1,7 +1,7 @@
 // Guards tap, rights: Enter sends nothing until the owner could read who gets it
 import type { Page } from "@playwright/test";
 import type { Mock } from "../../mock/server.ts";
-import { addProject, expect, NOTHING_SENT, pickInitiative, picker, rested, SEND, sendAs, takeRow, takes, test, turning, usually } from "./orchard.ts";
+import { addProject, expect, NOTHING_SENT, pickInitiative, picker, reads, rested, SEND, sendAs, takeRow, takes, test, turning, usually } from "./orchard.ts";
 
 // Enter sends like a tap: only what the owner can have read, and to whom they can have read. Where a finger types it begins a new line.
 test.beforeEach(() => test.skip(test.info().project.name === "phone", "A finger types a new line."));
@@ -190,23 +190,76 @@ test("Enter right after the page could first say who becomes the Lead sends noth
   await expect(wish(page)).toHaveValue("Ring by day");
   await expect(send(page)).toBeDisabled();
   await rested(send(page));
-  await sendAtOnce(page, "On your ChatGPT plan");
+  await sendAtOnce(page, "ChatGPT plan");
   come();
   await heldBack(page, orchard.sent);
 });
 
-test("Enter right after the first Lead began to cost more, while nothing was written yet, sends nothing", async ({ page, orchard }) => {
-  const { mock } = orchard;
-  withoutLead(mock);
+for (const [where, address] of [["the first Lead", "projects/prj-pack/new"], ["the Lead", "projects/prj-pack?panel=lead.prj-pack"], ["a new thread", "threads/new"]] as const)
+  test(`another bill for ${where} has to be read before Enter sends, also if it came while nothing was written yet`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    const codex = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
+    Object.assign(codex, { byUse: { mark: "m", number: 1 }, billed: "by_use", pays: "Your company, by use." });
+    if (where === "the first Lead") withoutLead(mock);
+    else mock.project("prj-pack").lead!.accountId = codex.id;
+    await orchard.open(address);
+    if (where !== "the Lead") await takes(page, /^Codex/);
+    const field = page.locator("[data-slot=words] textarea"), read = page.getByRole("button", { name: "I read what changed" });
+    // Beside the field stands one word for both, and the whole bill behind it.
+    await expect(page.getByText("Paid by use", { exact: true }).first()).toBeVisible();
+    await expect(read).toHaveCount(0);
+    codex.pays = "Costs ten times as much now.";
+    mock.changed();
+    await expect(read).toBeVisible();
+    await expect(await picker(page)).toContainText(codex.pays);
+    await page.keyboard.press("Escape");
+    await field.fill("Ring by day");
+    await rested(send(page));
+    await field.press("Enter");
+    await expect(page.getByText("Send was off when you pressed Enter, so nothing was sent.")).toBeVisible();
+    await expect(field).toHaveValue("Ring by day");
+    expect(orchard.sent()).toEqual([]);
+    await read.click();
+    await expect(read).toHaveCount(0);
+    // With words there, a new bill is still one change and stands there once.
+    codex.pays = "Costs less again.";
+    mock.changed();
+    await expect(page.getByRole("status").filter({ hasText: "Changed while you were here" })).toHaveText("Changed while you were here: what Codex costs or may do. Nothing was sent.");
+    await read.click();
+    await rested(send(page));
+    await field.press("Enter");
+    await expect.poll(() => orchard.sent().length).toBe(1);
+  });
+
+for (const who of ["the Lead", "a thread"]) test(`another bill that came while ${who} was at work holds back no message to that run, and has to be read before the next one starts`, async ({ page, orchard }) => {
+  const { mock } = orchard, isLead = who === "the Lead";
   const codex = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
-  codex.byUse = { mark: "m", number: 1 };
-  await orchard.open("projects/prj-pack/new");
-  await takes(page, /^Codex/);
+  Object.assign(codex, { byUse: { mark: "m", number: 1 }, billed: "by_use", pays: "Your company, by use." });
+  const { id } = isLead ? { id: "" } : mock.threads.start({ text: "One", accountId: codex.id });
+  await orchard.open(isLead ? "projects/prj-orchard?panel=lead.prj-orchard" : `threads/${id}`);
+  const field = page.locator("[data-slot=words] textarea"), read = page.getByRole("button", { name: "I read what changed" });
+  await field.fill("One more thing");
   await rested(send(page));
-  await sendAtOnce(page, "ten times as much", { words: "Ring by day" });
-  codex.pays = "Costs ten times as much now.";
-  mock.changed();
-  await heldBack(page, orchard.sent);
+  await reads(page, "/api/accounts", () => {
+    codex.pays = "Costs ten times as much now.";
+    mock.changed();
+  });
+  await rested(send(page));
+  await field.press("Enter");
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  await expect(read).toHaveCount(0);
+  if (isLead) mock.leadReplies("prj-orchard", "Done.");
+  else mock.agentReplies(id, "Done.");
+  await expect(page.getByRole("log").getByText("Done.")).toBeVisible();
+  await expect(read).toBeVisible();
+  await field.fill("And another");
+  await field.press("Enter");
+  await expect(page.getByText("Send was off when you pressed Enter, so nothing was sent.")).toBeVisible();
+  expect(orchard.sent()).toHaveLength(1);
+  await read.click();
+  await rested(send(page));
+  await field.press("Enter");
+  await expect.poll(() => orchard.sent().length).toBe(2);
 });
 
 test("Enter right after the page could first say where a new project comes sends nothing", async ({ page, orchard }) => {

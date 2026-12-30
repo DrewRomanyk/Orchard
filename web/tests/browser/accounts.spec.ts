@@ -8,7 +8,8 @@ const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOStri
 test("the page says how to pay by use, and an account that is gone only says that", async ({ page, orchard }) => {
   const why = "It was not among your accounts when Orchard started.";
   orchard.mock.world.accounts.push({
-    id: "by-use-0123456789ab", name: "Old work", kind: "codex", cannot: CANNOT, available: false, why, budget: "not_set", starts: "ask", pays: "", reach: "",
+    id: "by-use-0123456789ab", name: "Old work", kind: "codex", cannot: CANNOT, available: false, why, budget: "not_set", starts: "ask", pays: "", billed: "by_use", reach: "",
+    runsAs: "Orchard cannot tell who is signed in to Old work, so it runs as whoever that is then.",
   });
   await orchard.open("accounts");
   await page.getByText("Details", { exact: true }).click();
@@ -17,15 +18,62 @@ test("the page says how to pay by use, and an account that is gone only says tha
   const gone = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Old work" }) });
   await expect(gone).toContainText(why);
   await expect(gone).not.toContainText("Who pays");
+  await expect(gone).not.toContainText("it runs as");
   await expect(gone.getByRole("button", { name: "Allow without a limit" })).toHaveCount(0);
-  await expect(page.getByText("Who pays").first()).toBeVisible();
+  await expect(gone).toContainText("Paid by use");
+  await expect(gone.getByText("Access and billing")).toHaveCount(0);
   await audit(page);
+});
+
+test("beside each account one word says whose money it is, and the rest is folded unless each run costs money", async ({ page, orchard }) => {
+  orchard.mock.world.accounts.push({
+    id: "by-use-0123456789ab", name: "Work", kind: "claude", cannot: CANNOT, available: true, budget: "not_set", starts: "ask", byUse: { mark: "m1", number: 0 },
+    pays: "By use, whoever gets the bill of https://gateway.example.", billed: "by_use", reach: "Its own copy of the repository.",
+  });
+  await orchard.open("accounts");
+  const row = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) });
+  await expect(row("Codex")).toContainText(/^Codex\s*ChatGPT plan/);
+  await expect(row("Work")).toContainText(/^Work\s*Paid by use/);
+  // Who gets the bill, and where that account leads, stand in front of the yes to it. Of a plan both are one tap away.
+  await expect(row("Work")).toContainText("Who paysBy use, whoever gets the bill of https://gateway.example.");
+  for (const words of ["Who pays", "Can reach"]) await expect(row("Codex")).not.toContainText(words);
+  await row("Codex").getByText("Access and billing", { exact: true }).click();
+  for (const words of ["Who pays", "Can reach", "When you tap, or where you approved it beforehand."]) await expect(row("Codex")).toContainText(words);
+  await expect(row("Work")).toContainText("Can reachIts own copy of the repository.");
+  // While nobody knows who pays, both stand in front of that yes too.
+  Object.assign(orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!, { billed: "unknown", budget: "not_set" });
+  orchard.mock.changed();
+  await expect(row("Claude Code")).toContainText(/^Claude Code\s*Payer unknown/);
+  for (const words of ["Would pay", "Can reach"]) await expect(row("Claude Code")).toContainText(words);
+  await audit(page);
+});
+
+test("the first answer of a tool holds back no choice of the budget, and another payer does", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const codex = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
+  Object.assign(codex, { billed: "unknown", budget: "no_limit" });
+  await orchard.open("accounts");
+  const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex", exact: true }) });
+  const off = row.getByRole("button", { name: "Turn off automatic starts" });
+  await expect(row).toContainText("Payer unknown");
+  await expect(off).toBeEnabled();
+  codex.billed = "plan";
+  mock.changed();
+  await expect(row).toContainText("ChatGPT plan");
+  await expect(off).toBeEnabled();
+  Object.assign(codex, { billed: "by_use", pays: "By use, with a key." });
+  mock.changed();
+  await expect(row).toContainText("who pays");
+  await expect(off).toHaveAttribute("aria-disabled", "true");
+  await row.getByRole("button", { name: "I read what changed" }).click();
+  await expect(off).toBeEnabled();
+  expect(orchard.sent()).toEqual([]);
 });
 
 test("an account that is paid by use starts by itself only after the owner allowed that, and says what is missing", async ({ page, orchard }) => {
   const account: Account = {
     id: "by-use-0123456789ab", name: "Work", kind: "claude", cannot: CANNOT, available: true, budget: "not_set", starts: "ask", byUse: { mark: "m1", number: 0 },
-    pays: "By use, whoever gets the bill of https://gateway.example.", reach: "Its own copy of the repository.",
+    pays: "By use, whoever gets the bill of https://gateway.example.", billed: "by_use", reach: "Its own copy of the repository.",
   };
   orchard.mock.world.accounts.push(account);
   await orchard.open("accounts");

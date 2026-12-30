@@ -178,24 +178,24 @@ export function story(now = Date.now()): World {
     {
       id: "acc-codex", name: "Codex", kind: "codex", cannot: CANNOT, available: true, budget: "no_limit", starts: "balanced",
       runsAs: "Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.",
-      pays: "Your ChatGPT plan. Each run uses its limits.",
+      pays: "Your ChatGPT plan. Each run uses its limits.", billed: "plan",
       reach: "Only the folder that Orchard gives it, for a task a copy of the project. No network, and none of your other tools.",
     },
     {
       id: "acc-claude", name: "Claude Code", kind: "claude", cannot: CANNOT, available: true, budget: "not_set", starts: "ask",
       signedIn: "somebody-1",
-      pays: "Your Claude plan. Each run uses its limits.",
+      pays: "Your Claude plan. Each run uses its limits.", billed: "plan",
       reach: "Only the folder that Orchard gives it, for a task a copy of the project. No network, and none of your other tools.",
     },
     {
       id: "acc-google", name: "Antigravity", kind: "antigravity", cannot: CANNOT_GO_ON, available: false, why: "Signed out. Open Antigravity and sign in.",
-      budget: "not_set", starts: "balanced", pays: "Your Google plan.", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
+      budget: "not_set", starts: "balanced", pays: "Your Google plan.", billed: "unknown", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
       runsAs: "Orchard cannot tell who is signed in to Antigravity, so it runs as whoever that is then.",
     },
     {
       id: "acc-demo", name: "Stand-in", kind: "stand_in", cannot: CANNOT, available: true, budget: "no_limit", starts: "balanced",
       signedIn: "somebody-1",
-      pays: "Nobody. It is a small script for trying things out.", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
+      pays: "Nobody. It is a small script for trying things out.", billed: "nobody", reach: "Only the folder that Orchard gives it, for a task a copy of the project.",
     },
   ];
 

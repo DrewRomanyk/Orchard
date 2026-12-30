@@ -35,7 +35,7 @@ use super::{
 };
 use crate::{
     hash, secret,
-    types::{self, Account, FolderKind, Models, OfferedModel, Refused, Starts},
+    types::{self, Account, Billed, FolderKind, Models, OfferedModel, Refused, Starts},
 };
 
 /// How long a plugin may take to describe itself. It can have to ask its product first.
@@ -1153,10 +1153,13 @@ impl Orchard {
             true => rooms::REACH.into(),
             false => reach(reached.unwrap_or(Reached::Unknown)),
         };
-        shown.pays = PAYS
-            .into_iter()
-            .find(|one| word(one) == known.pays)
-            .map_or_else(String::new, pays);
+        let paid = PAYS.into_iter().find(|one| word(one) == known.pays);
+        // While anything is in the way, nobody can count on what the plugin said before.
+        let broken = self.why_no_plugin(&known);
+        shown.billed = paid
+            .filter(|_| broken.is_none())
+            .map_or(Billed::Unknown, billed);
+        shown.pays = paid.map_or_else(String::new, pays);
         shown.confirmed_at = known.holds.then(|| known.confirmed_at.clone());
         if !known.holds {
             // As with a tool that is gone. Earlier work still names it.
@@ -1182,7 +1185,6 @@ impl Orchard {
         // The account's ID stands for who is signed in. The plugin watches that, see decision 008.
         shown.runs_as = None;
         shown.signed_in = self.mark_of(&account.id);
-        let broken = self.why_no_plugin(&known);
         // Waiting does not help against anything else.
         let limit = account.limit.as_ref().filter(|_| broken.is_none());
         shown.why = broken.or_else(|| limit.map(|limit| limit.said.clone()));
@@ -1349,6 +1351,15 @@ fn plan(pays: Pays) -> Option<Plan> {
         Pays::GooglePlan => Some(Plan::Antigravity),
         Pays::Nobody => Some(Plan::StandIn),
         Pays::ApiKey | Pays::Unknown => None,
+    }
+}
+
+fn billed(pays: Pays) -> Billed {
+    match pays {
+        Pays::ClaudePlan | Pays::ChatgptPlan | Pays::GooglePlan => Billed::Plan,
+        Pays::ApiKey => Billed::ByUse,
+        Pays::Nobody => Billed::Nobody,
+        Pays::Unknown => Billed::Unknown,
     }
 }
 

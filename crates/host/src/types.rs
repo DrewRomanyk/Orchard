@@ -260,6 +260,14 @@ words! {
     enum DeliveryState { Waiting, Delivered, Failed, }
     enum AccountKind { StandIn, Codex, Antigravity, Claude, }
     enum Budget { NotSet, NoLimit, Left, Spent, }
+    /// Who pays for a run, as far as the Host knows it now.
+    ///
+    /// - `plan`: the owner's own plan at the maker of the tool, as the tool or its plugin said last.
+    /// - `by_use`: each run costs money.
+    /// - `nobody`: a script, which asks no model.
+    /// - `unknown`: nothing says it, such as before the first answer, of a tool that is signed out, or of a
+    ///   plugin that can start nothing now.
+    enum Billed { Plan, ByUse, Nobody, Unknown, }
     /// The two amounts an owner can choose in the MVP.
     enum BudgetChoice { NotSet, NoLimit, }
     enum Starts { Ask, Balanced, }
@@ -2260,6 +2268,9 @@ sent! {
         /// Plain words shown before Start: what it can reach and who pays.
         reach: String,
         pays: String,
+        /// The page takes who pays from this and never from something that is missing. `pays` has the details, and is
+        /// empty where the Host does not have them.
+        billed: Billed,
         /// Amounts come later. The owner can only choose "not_set" or "no_limit" in the MVP.
         budget: Budget,
         /// "ask" means that only what the owner approved beforehand starts by itself on this account.
@@ -2693,6 +2704,9 @@ sent! {
     struct WhoAccepts {
         /// The newest one of each workflow, also one that was taken back.
         settings: Vec<AcceptSetting>,
+        /// The Lead may do something else without a tap, such as an action of an artifact or opening a
+        /// pull request. Another Lead or none ends that, like what this one may accept.
+        lead_acts: bool,
         ;
         /// Absent also if the project has no Lead. As long as it is there, every result comes to the
         /// owner, whatever they set.

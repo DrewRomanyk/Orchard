@@ -24,12 +24,12 @@ import { useChange, useCreation, useDemo, useDraft, useHost, useRead, useSending
 import { accountName, clockOnly, isGoingOn, tooLong } from "../ui/words.ts";
 import { NotListed } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
-import { chosenAccount, notReady, whoGets } from "./facts.ts";
+import { billChanged, chosenAccount, notReady, whoGets } from "./facts.ts";
 import { COPYING, FOLDER_SAYS, FolderField, folderChanged, Goes, notFound, Reads, useFolder } from "./Folder.tsx";
 import { Became } from "./HandOver.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { type Paying, Pays, usePayer } from "./Payer.tsx";
+import { type Paying, usePayer } from "./Payer.tsx";
 
 // Where the owner thinks something over with an agent, before it is a task. See docs/decisions/017-threads.md.
 
@@ -72,7 +72,7 @@ function Begin({ last }: { last: Thread | undefined }) {
   // While nobody knows what became of a tap, it is about the commit that was sent.
   const reads = !told ? folder.shown : told.folder === undefined ? undefined : { ...folder.shown, path: told.folder, ...(told.git !== undefined && { git: told.git }), ...(told.commit !== undefined && { commit: told.commit }) };
   const shown = useShown(accounts && { payer: payer.facts, folder: reads }, {
-    payer: (was, now) => (text ? payer.changed(was, now, true) : undefined),
+    payer: (was, now) => (text ? payer.changed(was, now, true) : billChanged(payer.of(was), payer.of(now))),
     // What was sent goes out again as it was, and the page names what is newer beside it. If the Host refuses that, the newer
     // one is a change like any other.
     folder: (was, now) => (told ? undefined : folderChanged(was, now)),
@@ -122,7 +122,7 @@ function ThreadTool({ accounts, of: { payer: { account }, choosing, agent }, sen
   return (
     <Tool account={account}>
       <ModelPicker quiet setting={sent} called="Who answers" none="Choose who answers" accounts={accounts} chosen={agent} onPick={choosing.pick} whyNot={notReady} disabled={disabled}>
-        {account && <><Pays account={account} /><Known account={account} who="thread" /></>}
+        {account && <Known account={account} who="thread" />}
       </ModelPicker>
       {account && <NotListed brief account={account} asks={agent?.asks} />}
     </Tool>

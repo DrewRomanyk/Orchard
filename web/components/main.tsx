@@ -261,8 +261,8 @@ function ChoiceParts() {
       <fieldset className="w-full max-w-lg">
         <legend className="font-semibold">Which agent does it?</legend>
         <Choices>
-          <Choice group="agent" checked={one === "a"} onChoose={() => choose("a")} title="Codex">Who pays: Your ChatGPT plan.</Choice>
-          <Choice group="agent" checked={one === "b"} onChoose={() => choose("b")} title="Claude Code">Who pays: Your Claude plan.</Choice>
+          <Choice group="agent" checked={one === "a"} onChoose={() => choose("a")} title="Codex">ChatGPT plan</Choice>
+          <Choice group="agent" checked={one === "b"} onChoose={() => choose("b")} title="Claude Code">Claude plan</Choice>
           <Choice group="agent" checked={false} disabled onChoose={() => {}} title="Antigravity">Signed out. Open Antigravity and sign in.</Choice>
         </Choices>
         <Tick checked={yes} onTick={tick}>I looked at what the last worker did</Tick>

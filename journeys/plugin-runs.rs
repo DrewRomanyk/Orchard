@@ -595,13 +595,16 @@ fn an_account_of_a_plugin_counts_once_the_owner_confirmed_what_it_is() {
     });
     let account = account_of(&host, &id);
     assert!(text(&account["why"]).contains("does not offer this account now"));
+    assert_eq!(account["billed"], "unknown", "of this one it says nothing");
     fs::write(&file, product).unwrap();
     host.stop();
 
     // Without the plugin the account stays, and with it all is as before.
     fs::rename(place.path("runners"), place.path("elsewhere")).unwrap();
     let host = Orchard::start(&place);
-    assert!(text(&account_of(&host, &id)["why"]).contains("is not attached"));
+    let account = account_of(&host, &id);
+    assert!(text(&account["why"]).contains("is not attached"));
+    assert_eq!(account["billed"], "unknown", "nobody says it any more");
     host.stop();
     fs::rename(place.path("elsewhere"), place.path("runners")).unwrap();
     let host = Orchard::start(&place);
@@ -626,7 +629,9 @@ fn an_account_of_a_plugin_counts_once_the_owner_confirmed_what_it_is() {
     ]);
     assert_eq!(more["changed"], different);
     assert_eq!(more["accounts"], json!([]));
-    assert!(text(&account_of(&host, &id)["why"]).contains("You have not agreed"));
+    let account = account_of(&host, &id);
+    assert!(text(&account["why"]).contains("You have not agreed"));
+    assert_eq!(account["billed"], "unknown", "it is another one by now");
     host.stop();
 }
 
@@ -721,7 +726,9 @@ fn an_account_that_says_something_else_is_confirmed_again() {
     };
     let plugin = plugin_when(&host, "ready", is_ready);
     let id = text(&confirm(&plugin["accounts"][0])["account"]).to_owned();
-    assert!(text(&account_of(&host, &id)["pays"]).starts_with("The plugin says: "));
+    let account = account_of(&host, &id);
+    assert!(text(&account["pays"]).starts_with("The plugin says: "));
+    assert_eq!(account["billed"], "nobody");
 
     // An update of the tool behind it means nothing here.
     // Nor does one more call.
@@ -750,8 +757,10 @@ fn an_account_that_says_something_else_is_confirmed_again() {
         assert!(text(&offered["changed"]).contains(what), "{offered:#}");
         let account = account_of(&host, &id);
         assert!(text(&account["why"]).contains("confirm it again"));
+        assert_eq!(account["billed"], "unknown", "until the owner's next yes");
         let again = confirm(offered);
         assert_eq!(again["account"], id);
+        assert_eq!(account_of(&host, &id)["billed"], "nobody");
         assert!(again["changed"].is_null(), "{again:#}");
     }
 
@@ -793,6 +802,11 @@ fn an_account_that_says_something_else_is_confirmed_again() {
     });
     let changed = text(&changed["accounts"][0]["changed"]).to_owned();
     assert!(changed.contains("who pays"), "{changed}");
+    let account = account_of(&host, &id);
+    assert_eq!(
+        account["billed"], "unknown",
+        "neither the old word nor the new one"
+    );
     host.stop();
 }
 

@@ -1,14 +1,14 @@
 // Guards tap: whatever folds a part of the page opens it with one tap, also if the page moves it between the press and the release
 import type { Locator, Page } from "@playwright/test";
 import type { LogLine } from "../../src/api/types.ts";
-import { chosen, expect, holdRequest, presses, sidebar, takeRow, test, type Orchard } from "./orchard.ts";
+import { chosen, expect, holdRequest, presses, reads, sidebar, takeRow, test, type Orchard } from "./orchard.ts";
 
 /** Presses it, lets the page move it away from under the finger, and lets go where it was. Nothing else takes a tap there. */
-async function pressedAsItMoves(page: Page, one: Locator): Promise<void> {
+async function pressedAsItMoves(page: Page, one: Locator, to: "up" | "down" = "up"): Promise<void> {
   await one.scrollIntoViewIfNeeded();
   const { x, y, width, height } = (await one.boundingBox())!;
   const lift = await presses(page, { x: x + width / 2, y: y + height / 2 });
-  await one.evaluate((el: HTMLElement) => { Object.assign(el.style, { position: "relative", top: `-${el.offsetHeight + 4}px`, zIndex: "9" }); });
+  await one.evaluate((el: HTMLElement, to) => { Object.assign(el.style, { position: "relative", top: `${to === "up" ? "-" : ""}${el.offsetHeight + 4}px`, zIndex: "9" }); }, to);
   await page.evaluate(() => { Object.assign(window, { heard: new Promise<void>((done) => addEventListener("click", () => setTimeout(done), { once: true })) }); });
   await lift();
   await page.evaluate(() => (window as unknown as { heard: Promise<void> }).heard);
@@ -32,8 +32,8 @@ async function allModels(page: Page, orchard: Orchard) {
   const dialog = page.getByRole("dialog");
   const all = dialog.getByRole("button", { name: /^All models/ });
   await expect(all).toHaveAttribute("aria-expanded", "false");
-  favorites.release();
-  await expect(dialog).toContainText("No favorites yet.");
+  // There is none, and the picker says nothing of that.
+  await reads(page, "/api/favorites", favorites.release);
   await expect(all).toHaveAccessibleName(/^All models \(\d+\)/);
   await takeRow(all);
   await expect(all).toHaveAttribute("aria-expanded", "true");
@@ -54,7 +54,6 @@ for (const [what, finds] of Object.entries<(page: Page, orchard: Orchard) => Pro
   "what is over": async (page, orchard) => { await orchard.open("work"); return page.getByRole("main").getByRole("button", { name: "1 done" }); },
   "all models": async (page, orchard) => {
     const { all, list } = await allModels(page, orchard);
-    // Leave room for the heading to move up without disappearing behind the top of the list.
     await list.evaluate((el) => el.scrollTo({ top: 0 }));
     return all;
   },
@@ -62,7 +61,8 @@ for (const [what, finds] of Object.entries<(page: Page, orchard: Orchard) => Pro
 })) test(`one tap folds or unfolds it, also if the page moves it meanwhile: ${what}`, async ({ page, orchard }) => {
   const fold = await finds(page, orchard);
   const was = await fold.getAttribute("aria-expanded");
-  await pressedAsItMoves(page, fold);
+  // Nothing stands above that heading in its list, so further up it would be out of sight.
+  await pressedAsItMoves(page, fold, what === "all models" ? "down" : "up");
   await expect(fold).toHaveAttribute("aria-expanded", was === "true" ? "false" : "true");
   // At rest it counts once as well.
   await fold.evaluate((el) => el.removeAttribute("style"));

@@ -1077,6 +1077,7 @@ pub fn accept_setting(since: SinceSet) -> AcceptSetting {
 
 pub fn who_accepts(why: OnlyByTap) -> WhoAccepts {
     WhoAccepts {
+        lead_acts: true,
         settings: all(SinceSet::ALL, accept_setting),
         only_by_tap: Some(why),
     }
@@ -1460,6 +1461,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         asking: None,
         reach: s("Its worktree"),
         pays: s("Your plan"),
+        billed: Billed::Plan,
         budget,
         starts,
         at_limit: (available || starts == Starts::Balanced)

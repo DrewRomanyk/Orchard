@@ -17,11 +17,12 @@ import { same, useConfirmed, useNothingShown, useShown, type Shown } from "../ui
 import { VoiceContext, focusOn, useCreation, useDraft, useHost, useLook, useRead, useSettled, useStatus, type Change } from "../ui/use.ts";
 import { count, list, short } from "../ui/words.ts";
 import { AskAgain, askingFirst, Kept, RunsAs } from "./AskAgain.tsx";
-import { NotListed, PaidBy } from "./AgentLine.tsx";
+import { NotListed } from "./AgentLine.tsx";
 import { type Choosing, sentAsks, type Takes, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, chosenAccount, notReady, pauseChanged, pauseFor, terms, tooOpen, type InThePause, type Terms } from "./facts.ts";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
+import { PaidBy } from "./Paid.tsx";
 import { Through } from "./Plugins.tsx";
 import { projectPullLink, prState } from "./pullRequestView.ts";
 

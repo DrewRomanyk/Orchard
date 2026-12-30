@@ -13,7 +13,7 @@ function confirmed(orchard: Orchard) {
   const theirs = offered();
   Object.assign(plugin, { agreedAt: "2026-12-23T09:00:00Z", yesAt: "2026-12-23T09:00:00Z", accounts: [{ ...theirs, account: "plugin-t3-code", confirmedAt: "2026-12-23T09:30:00Z" }] });
   const account: Account = {
-    id: "plugin-t3-code", name: theirs.name, kind: "codex", cannot: CANNOT, available: true, budget: "not_set", starts: "ask", pays: theirs.pays, reach: FULL, plugin: plugin.id, signedIn: "confirmed-0", confirmedAt: "2026-12-23T09:30:00Z",
+    id: "plugin-t3-code", name: theirs.name, kind: "codex", cannot: CANNOT, available: true, budget: "not_set", starts: "ask", pays: theirs.pays, billed: "plan", reach: FULL, plugin: plugin.id, signedIn: "confirmed-0", confirmedAt: "2026-12-23T09:30:00Z",
     risk: { number: 0, says: "T3 Code can't prove that every program has ended." },
   };
   mock.world.accounts.push(account);
@@ -46,6 +46,7 @@ test("the owner agrees to a plugin, takes its account and accepts how a run on i
 
   const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex through t3-code", level: 2 }) });
   await expect(row).toContainText(FULL);
+  await row.getByText("Access and billing", { exact: true }).click();
   await expect(row).toContainText("When you tap, or where you approved it beforehand. A project’s Lead never starts by itself on it.");
   await expect(row).toContainText("can't prove that every program it started has ended.");
   await row.getByRole("button", { name: "Accept that for Codex through t3-code" }).click();
@@ -399,7 +400,7 @@ test("a list of a plugin that leaves models out helps, and another name still go
   const card = page.getByRole("region", { name: "Start Build" });
   await asksFor(card, "<b>Large</b>", "high");
   await expect(chosen(card)).toHaveAccessibleName("Agent and model: Codex through t3-code · <b>Large</b> · high");
-  await expect(card).toContainText("Who pays: The plugin says: your ChatGPT plan, within its limits");
+  await expect(card).toContainText("ChatGPT plan, as its plugin says");
   const open = await picker(card);
   await expect(open).toContainText("T3 Code does not list all models. Search for the name of another one.");
   const efforts = open.getByRole("radiogroup", { name: "Effort" });
@@ -410,7 +411,7 @@ test("a list of a plugin that leaves models out helps, and another name still go
   await expect(open).toHaveCount(0);
   // Nobody knows what this one has, so the list of the others does not limit it.
   await picker(card);
-  await expect(open).toContainText("Nobody told Orchard which of these this model has.");
+  await expect(open).toContainText("Effort (unconfirmed)");
   await effortOf(card, "medium");
   await dock(page).getByRole("button", { name: "Start with Codex through t3-code" }).click();
   await expect.poll(() => orchard.sent()[0]?.body.asks).toEqual({ model: "gpt-older", effort: "medium" });

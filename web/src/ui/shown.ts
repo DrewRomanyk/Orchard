@@ -67,7 +67,8 @@ export function useShown<T extends object>(now: T | undefined, names: Names<T>, 
         return (typeof name === "string" ? name : name(facts[key], now[key])) ?? [];
       });
     if (!changed.length && !held.changed.length && (held.news !== undefined || !same(facts, now))) next = { ...held, facts: now, latest: now, ...(held.news !== undefined && { news, began }) };
-    else next = { facts, latest: now, changed: changed.length ? changed : held.changed, round: held.round + 1 };
+    // Two facts can have the same name for one change.
+    else next = { facts, latest: now, changed: changed.length ? [...new Set(changed)] : held.changed, round: held.round + 1 };
   }
   if (next !== held) hold(next);
   const read = useCallback((round: number) => {

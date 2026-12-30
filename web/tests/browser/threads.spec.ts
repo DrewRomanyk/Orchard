@@ -1,6 +1,6 @@
 // Guards tap, data: a thread starts once, on the account that was read
 import type { Page } from "@playwright/test";
-import { audit, expect, newThings, sidebar, tapRow, test, type Orchard, asksFor, chosen, takes, SEND, tray } from "./orchard.ts";
+import { audit, expect, newThings, picker, sidebar, tapRow, test, type Orchard, asksFor, chosen, takes, SEND, tray } from "./orchard.ts";
 
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
 /** Threads whose agent is at work are folded, and counted there. */
@@ -34,7 +34,7 @@ test("the owner begins a thread, sees who pays, and reads the answer", async ({ 
   // It goes on with the account of the last thread, and says so before anything starts.
   await expect(who(page, "Claude Code")).toBeVisible();
   await who(page, "Claude Code").click();
-  await expect(page.getByRole("dialog").getByText("Who pays", { exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog").getByRole("link", { name: "About Claude Code" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByLabel("What do you want to think over?").fill("Is one list enough?\nI doubt it.");
   await expect(send(page)).toHaveAccessibleDescription("Claude plan");
@@ -177,11 +177,13 @@ test("the end of a run on another account is news to a tap that would then start
 
 test("what costs, what is used up and what goes out without words stand on the button too", async ({ page, orchard }) => {
   const account = orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!;
-  Object.assign(account, { byUse: { mark: "m", number: 1 }, limit: { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } });
+  Object.assign(account, { billed: "by_use", byUse: { mark: "m", number: 1 }, limit: { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } });
   await orchard.open("threads/h2");
   await field(page).fill("The folder.");
+  await expect(await picker(page)).toContainText(`Who pays${account.pays}`);
+  await page.keyboard.press("Escape");
   const tries = page.getByRole("button", { name: "Try anyway" });
-  await expect(tries).toHaveAccessibleDescription(/^Costs money: .* Used up, probably until /);
+  await expect(tries).toHaveAccessibleDescription(/^Paid by use Used up, probably until /);
   await audit(page);
   await tries.click();
   await works(page);
@@ -203,9 +205,10 @@ test("whoever writes back on their Claude plan reads that beside the button, and
   await field(page).fill("And three?");
   await expect(send(page)).toHaveAccessibleDescription(/(^| )Claude plan( |$)/);
   // The account is gone, so nobody knows any more who paid for it.
-  Object.assign(orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!, { available: false, pays: "", why: "It was not among your accounts when Orchard started." });
+  Object.assign(orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!, { available: false, pays: "", billed: "unknown", why: "It was not among your accounts when Orchard started." });
   orchard.mock.changed();
   await expect(page.getByText("Claude plan", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Payer unknown", { exact: true })).toBeVisible();
 });
 
 test("an agent that ends while the owner only watches leaves nothing to confirm", async ({ page, orchard }) => {

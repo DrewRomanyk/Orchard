@@ -8,15 +8,16 @@ import { ArrowUp, Close, Square } from "../components/icons.tsx";
 import { Textarea } from "../components/textarea.tsx";
 import { AskAgain, askingFirst, Kept, RunsAs } from "../screens/AskAgain.tsx";
 import type { Takes } from "../screens/Asks.tsx";
-import { chosenAccount, notReady, onClaudePlan, whoGets, type Terms } from "../screens/facts.ts";
+import { billChanged, chosenAccount, notReady, onClaudePlan, whoGets, type Terms } from "../screens/facts.ts";
 import { COPYING } from "../screens/Folder.tsx";
 import { Limit } from "../screens/Limit.tsx";
 import { guess, UNNAMED_INITIATIVE } from "../screens/named.ts";
+import { PaidBy } from "../screens/Paid.tsx";
 import { Through } from "../screens/Plugins.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, When } from "../ui/parts.tsx";
-import { usePlace } from "../ui/route.ts";
-import { useShown } from "../ui/shown.ts";
+import { href, usePlace } from "../ui/route.ts";
+import { same, useShown } from "../ui/shown.ts";
 import { useGoesOnTyping } from "../ui/focus.ts";
 import { isNew, renews } from "../ui/moved.ts";
 import { focusOn, useChange, useDraft, useHost, useSending, useUnsure, VoiceContext, type Change } from "../ui/use.ts";
@@ -169,7 +170,7 @@ const In = createContext({ id: "", ready: false });
 /** What the owner should know before a tap, such as what it costs. The button names those that `notesOf` finds. */
 export const Note = ({ of, children }: { of: "cost" | "limit" | "pause"; children: ReactNode }) => <span id={`${useContext(In).id}-${of}`}>{children}</span>;
 export const notesOf = (id: string, account: Account | undefined, paused?: Paused) =>
-  [account && (account.byUse !== undefined || onClaudePlan(account)) && "cost", account?.limit && "limit", paused && "pause"].filter(Boolean).map((of) => `${id}-${of}`).join(" ");
+  [account && (account.billed === "by_use" || account.billed === "unknown" || onClaudePlan(account)) && "cost", account?.limit && "limit", paused && "pause"].filter(Boolean).map((of) => `${id}-${of}`).join(" ");
 
 /** The field with what stands in its frame. A key sends like the button at `tap`, but not where a finger types. `undo` lets go of what was sent. `waits` says that a tap sends something also without words. `ways` is what can happen with them while an agent works, or once it has ended. With a `draft` the key sends also without words. */
 export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, above, undo, ways, waits = false, draft = false, begins, children }: {
@@ -366,15 +367,18 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
   // The inbox can be ahead of what is read here, which still says that it is at work: nothing to decide on yet.
   const starts = !atWork;
   const text = written.text.trim();
-  // Until there is something to send, nobody decides about anything, so nothing can change under them.
+  // Until there is something to send, nobody decides about anything, so nothing can change under them but the bill.
   const idle = !text && !draft && (without !== undefined || isGoingOn(run) || thread !== undefined || !(starts && talk.some(isWaiting)));
   const silent = () => undefined;
+  // What a start costs is nothing to a message that starts none. So the bill stands still during a run, and one that came meanwhile has to be read after it.
+  const payee = payer.of(payer.facts), [bill, keep] = useState(payee);
+  if (!same(bill, payee) && (starts || bill?.id !== payee?.id)) keep(payee);
   const shown = useShown(account ? {
-    payer: payer.facts, run: { working: !starts, ...ranAs(run) }, newest: talk.at(-1)?.n ?? 0, pause: paused && { pause: paused.number }, thread: thread && { newest: written.told?.thread?.newest ?? thread.newest },
+    payer: payer.facts, bill: starts ? payee : bill, run: { working: !starts, ...ranAs(run) }, newest: talk.at(-1)?.n ?? 0, pause: paused && { pause: paused.number }, thread: thread && { newest: written.told?.thread?.newest ?? thread.newest },
     about: about && { ...about.of, says: about.says }, mark: markBelow(talk), draft: draft && { number: draft.number },
     initiative: initiative && { id: initiative.id, name: initiative.name }, begins: begins?.aim,
   } : undefined, {
-    payer: (was, now) => (idle ? undefined : payer.changed(was, now, starts)),
+    payer: (was, now) => (idle ? undefined : payer.changed(was, now, starts)), bill: billChanged,
     // How the last run ended stands in the conversation.
     run: silent, newest: silent,
     // A line across the conversation says it too.
@@ -446,7 +450,7 @@ export function Send({ to, talk, payer, paused, written, focus, change, tap, off
 /** All there is to know of who answers, behind the button that names them. `below` the field, `Tool` has said already as whom it runs. */
 export const Known = ({ account, who, below = false }: { account: Account; who: "Lead" | "thread"; below?: boolean }) => (
   <>
-    {!below && <RunsAs account={account} />}
+    {!below && <><RunsAs account={account} /><p><a className="text-primary" href={href(["accounts"])}>About <Inert text={account.name} /></a></p></>}
     <Through account={account} who={who} />
     <Limit account={account} />
     <Kept account={account} />
@@ -460,8 +464,7 @@ export function Tool({ account, children }: { account: Account | undefined; chil
   return (
     <>
       {children}
-      {account?.byUse !== undefined && <Note of="cost">Costs money: <Inert text={account.pays} /></Note>}
-      {account && onClaudePlan(account) && <Note of="cost">Claude plan</Note>}
+      {account && <Note of="cost"><PaidBy account={account} /></Note>}
       {ready && account?.runsAs !== undefined && <span><Inert text={account.runsAs} /></span>}
       {account?.limit && <Note of="limit">Used up, probably until <When at={account.limit.until} />.</Note>}
     </>
