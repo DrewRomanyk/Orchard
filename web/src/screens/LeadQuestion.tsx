@@ -19,7 +19,7 @@ import { TO_LEAD } from "./about.ts";
 import { standing } from "./acceptDraft.ts";
 import { sentAsks, takesChanged, useTakes } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
-import { PaidBy } from "./Paid.tsx";
+import { Bill, hasBill, PaidBy } from "./Paid.tsx";
 import { Through } from "./Plugins.tsx";
 
 /**
@@ -113,6 +113,7 @@ export function ChangeLead({ project, lead, accounts, asked, close, on }: { proj
       act={<Change {...{ project, lead, accounts, account, stays, what }} {...of} />}>
       {!of.next ? <p>Every question then comes straight to you.</p>
         : account && <p><Shown account={account} of={nextAs(of.next.asks)} listed /> <span className="text-muted-foreground"><PaidBy account={account} /></span></p>}
+      {account && !stays && hasBill(account) && <Bill account={account} />}
       {account && stays && wasAsked.effort !== undefined && asks.effort === undefined && (
         <p>The effort <Inert text={wasAsked.effort} /> does not go along. <Inert text={account.name} /> then chooses how much, and that can cost more.</p>
       )}

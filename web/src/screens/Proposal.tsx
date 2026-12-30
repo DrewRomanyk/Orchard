@@ -411,7 +411,7 @@ function Starting({ line, accounts, usual, own, starter, sure, later, why, disab
             <ModelPicker alone called={`Who starts “${line.title}”`} accounts={accounts} chosen={starter ?? undefined} onPick={choose} whyNot={whyNotItself} disabled={disabled}
               others={[{ title: "Ask me first", says: "You start each phase with a tap.", chosen: starter === null, onPick: () => choose(null) }]} {...(lead && { before: { title: "The Lead suggests", agents: [lead] } })} />
             {account && starter && <span className="text-sm"><PaidBy account={account} /></span>}
-            {lead ? starter?.accountId === lead.accountId && <span className="text-sm">The Lead suggests this</span> : own && starter && same(starter, usual) && <span className="text-sm">Project default</span>}
+            {starter && <span className="text-sm">{lead && starter.accountId === lead.accountId ? "The Lead suggests this" : !same(starter, usual) ? "Your choice" : own ? "Project default" : "As last time"}</span>}
           </div>
           {account && starter && <NotListed account={account} asks={starter.asks} alone />}
           {starter !== null && why !== undefined && <p className="text-muted-foreground">{account && <><Inert text={account.name} />: </>}<Inert text={why} /> Nothing of it starts.</p>}

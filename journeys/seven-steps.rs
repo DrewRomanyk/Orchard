@@ -1394,6 +1394,7 @@ fn a_tool_that_fails_once_keeps_its_good_answer_and_starts_nothing() {
     let shown = ask();
     assert_eq!(shown["available"], false);
     assert_eq!(shown["why"], "Codex is signed out. Run codex login.");
+    assert_eq!(shown["billed"], "unknown", "no plan is there to pay");
     assert_eq!(shown["kept"], Value::Null);
 
     // Nobody asks from here on, and reading the accounts does so only once a minute.

@@ -128,8 +128,8 @@ export const chosenAccount = ({ id, signedIn }: Terms) => ({ accountId: id, ...(
 export const termsChanged = (was: Terms | undefined, now: Terms | undefined) =>
   (was && now && !was.ready ? !same(withoutAnswer(was), withoutAnswer(now)) : !same(was, now));
 
-/** What does not come from the tool itself. */
-const withoutAnswer = ({ ready: _, signedIn: __, ...rests }: Terms) => rests;
+/** What does not come from the tool itself. Who could pay stands in `pays` before it answers. */
+const withoutAnswer = ({ ready: _, signedIn: __, billed: ___, ...rests }: Terms) => rests;
 
 const withoutWho = ({ signedIn: _, runsAs: __, ...rests }: Terms) => rests;
 

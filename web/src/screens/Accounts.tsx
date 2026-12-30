@@ -18,7 +18,7 @@ import { AllLeft } from "./Left.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelsOf } from "./Models.tsx";
 import { atOnce, newStarts, ThatStarts } from "./Pause.tsx";
-import { PaidBy } from "./Paid.tsx";
+import { hasBill, PaidBy, payRow, reachRow } from "./Paid.tsx";
 import { FullAccess, Lost, Plugins, RiskOf } from "./Plugins.tsx";
 import { TakeBack } from "./TakeBack.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
@@ -80,7 +80,8 @@ function Budget({ account, budget, allowing = NOTHING, children }: { account: Ac
   const { ready: _, ...rests } = terms(account);
   const shown = useShown({ ...rests, now: allowing.starts, goesOn: allowing.goesOn }, {
     now: newStarts.starts, goesOn: newStarts.goesOn,
-    id: "the account", name: "the name", pays: "who pays", billed: "who pays",
+    id: "the account", name: "the name", pays: "who pays", // Said with that.
+    billed: (_, __) => undefined,
     reach: "what it can reach", budget: "the budget",
     // None of these says anything about what it may spend. Only the owner changes how it starts.
     starts: () => undefined, risk: () => undefined, signedIn: () => undefined, runsAs: () => undefined, plugin: () => undefined,
@@ -125,8 +126,8 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
   // Those of the owner's choices that start something here. A backup that waits for a tap starts nothing by itself.
   const backs = accounts.filter(({ atLimit }) => atLimit?.holds && atLimit.step === "backup" && atLimit.accountId === account.id
     && atLimit.backups.some(({ accountId, taps }) => accountId === account.id && !taps));
-  const folds = account.billed === "plan" || account.billed === "nobody";
-  const pays: [string, ReactNode] = ["Who pays", <Inert text={account.pays} />];
+  // Who gets a bill, and where the account leads, stands in front of the yes to it.
+  const bill = [payRow(account), ...reachRow(account)], shows = hasBill(account);
   return (
     <li>
       <div className="flex flex-wrap items-baseline gap-x-2">
@@ -141,8 +142,7 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
       {account.pays !== "" && (
         <>
           <Facts rows={[
-            // Who gets the bill of each run stands in front of the yes to it.
-            ...(folds ? [] : [pays]),
+            ...(shows ? bill : []),
             ["Budget", budgetWord[account.budget]],
             // A tool that is not ready is not asked.
             ...((account.available || account.limit) && hasLimits(account) ? [["What is left", <AllLeft account={account} />]] as [string, ReactNode][] : []),
@@ -150,9 +150,8 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
           {backs.length > 0 && <p>It also goes on by itself with work that reached the limit of <Inert text={list(backs.map(({ name }) => name))} />, as you chose there.</p>}
           <More title="Access and billing">{() => (
             <Facts rows={[
-              ...(folds ? [pays] : []),
+              ...(shows ? [] : bill),
               ...(account.runsAs === undefined ? [] : [["Runs as", <Inert text={account.runsAs} />]] as [string, ReactNode][]),
-              ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />]] as [string, ReactNode][] : []),
               ["Starts", account.starts === "ask" && account.byUse !== undefined
                 ? "When you tap, or where you approved it beforehand. A project’s Lead does not start by itself on it, unless you allow that below."
                 : account.starts === "ask"

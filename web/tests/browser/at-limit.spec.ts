@@ -172,6 +172,7 @@ test("that a backup is paid by use stands in the one line about what happens nex
   await orchard.open("accounts");
   await expect(part(page, "Paid")).toContainText("Asks you at once. That is fixed for Codex paid by use, because it never says for certain when a limit resets.");
   await expect(part(page, "Paid").getByRole("button")).toHaveCount(0);
+  await expect(page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Paid", exact: true }) })).toContainText(`Who pays${pays}`);
 });
 
 test("a plan that is used up is no failure, and everything else that failed says so", async ({ page, orchard }) => {

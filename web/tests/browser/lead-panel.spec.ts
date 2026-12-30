@@ -527,7 +527,7 @@ test("an effort that the owner only went to is not shown as chosen while they ta
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   const open = await picker(page);
   const effort = (name: string) => open.getByRole("radio", { name, exact: true });
-  await expect(open.getByRole("searchbox")).toHaveAccessibleDescription("Model for the whole project");
+  await expect(open.getByRole("searchbox")).toHaveAccessibleDescription("Saves for the whole project");
   await effort("high").focus();
   await page.keyboard.press("ArrowLeft");
   await expect(effort("medium")).toBeChecked();
@@ -643,6 +643,20 @@ test("one question hangs on the button before another Lead, says all that it end
   expect(last(orchard)).toMatchObject({ path: LEAD, body: { accountId: "acc-claude", working: 4 } });
   // It starts nobody. The words are still the owner's.
   expect(mock.project("prj-orchard").lead!.status).toBe("stopped");
+});
+
+test("before an account that is paid by use answers as the Lead, the question says whose bill that is and what it can reach", async ({ page, orchard }) => {
+  const claude = orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!;
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  await takes(page, "Claude Code");
+  await expect(asks(page)).toContainText("Claude plan");
+  await expect(asks(page)).not.toContainText(/Who pays|Can reach/);
+  await page.keyboard.press("Escape");
+  Object.assign(claude, { billed: "by_use", byUse: { mark: "m", number: 1 }, pays: "By use, whoever gets the bill of gateway.example.", reach: "Its own copy, through your proxy." });
+  orchard.mock.changed();
+  await takes(page, "Claude Code");
+  await expect(asks(page)).toContainText("Who paysBy use, whoever gets the bill of gateway.example.Can reachIts own copy, through your proxy.");
+  await audit(page);
 });
 
 test("a yes to another Lead counts for the run, the right and the account that stood there, and for no later one", async ({ page, orchard }) => {

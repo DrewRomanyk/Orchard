@@ -1,6 +1,6 @@
 // Guards tap, data: a prompt starts one Lead, the one that it names, and once
 import type { Page } from "@playwright/test";
-import { asksFor, audit, expect, pickProject, projectChoice, takes, test, type Orchard, SEND, usually } from "./orchard.ts";
+import { asksFor, audit, expect, picker, pickProject, projectChoice, takes, test, type Orchard, SEND, usually } from "./orchard.ts";
 
 // A new task is one prompt to the Lead of its project.
 
@@ -252,6 +252,9 @@ test("what costs money for each use, and what is in the way, stands in front of 
   await orchard.open("projects/prj-pack/new");
   await wish(page).fill("Ring only by day");
   await expect(page.getByText("Paid by use", { exact: true })).toBeVisible();
+  // Whose bill it is stands behind the name.
+  await expect(await picker(page)).toContainText("Who paysYour own key. About $3 for an hour.");
+  await page.keyboard.press("Escape");
   account.available = false;
   account.why = "Signed out.";
   await page.reload();

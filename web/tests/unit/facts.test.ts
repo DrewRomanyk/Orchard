@@ -35,12 +35,15 @@ test("the first answer of a tool is no change, but everything the owner could re
   const { asking: _, why: __, ...rest } = asked;
   const ready: Account = { ...rest, available: true };
   const missing: Account = { ...rest, why: "It is not installed." };
+  const says = "what Codex costs or may do";
   const changed = (was: Account[], now: Account[]) => accountsChanged(was.map(terms), now.map(terms));
   assert.equal(changed([asked], [ready]), undefined);
   assert.equal(changed([asked], [missing]), undefined);
+  // Only the tool says whether the plan pays, and whose plan it would be stood there before.
+  assert.equal(changed([{ ...asked, billed: "unknown" }], [ready]), undefined);
+  assert.equal(changed([ready], [{ ...ready, billed: "by_use" }]), says);
   const risk = { says: "It may go on.", number: 0 };
   assert.equal(changed([{ ...asked, risk }], [{ ...ready, risk, signedIn: "m1" }]), undefined);
-  const says = "what Codex costs or may do";
   assert.equal(changed([asked], [{ ...ready, pays: "Your own card." }]), says);
   assert.equal(changed([ready], [missing]), says);
   assert.equal(changed([missing], [ready]), says);

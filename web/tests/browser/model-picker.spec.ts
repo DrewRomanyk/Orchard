@@ -536,6 +536,69 @@ test("what is left of a plan stands once beside its account, and at a line only 
   await expect(marked).not.toHaveClass(/sr-only/);
 });
 
+test("behind the button stands whose bill it is and what the account can reach, unless a plan pays", async ({ page, orchard }) => {
+  const [codex] = orchard.mock.world.accounts;
+  const theirs = structuredClone(codex!);
+  await orchard.open("tasks/t-logs");
+  await takes(start(page), "Codex");
+  const bill = `Who pays${(codex!.pays = "By use, whoever gets the bill of gateway.example.")}Can reach${(codex!.reach = "Its own copy. It goes there only through your proxy.")}`;
+  // A plugin says in full size elsewhere what it can reach.
+  for (const [now, has, not] of [
+    [{ billed: "plan" }, "ChatGPT plan", /Who pays|Would pay|Can reach/],
+    [{ billed: "by_use" }, bill, /Would pay/],
+    [{ billed: "unknown", plugin: "workshop" }, `Would pay${codex!.pays}`, /Who pays|Can reach/],
+  ] as const) {
+    Object.assign(codex!, { plugin: undefined }, now);
+    orchard.mock.changed();
+    const open = await picker(start(page));
+    await expect(open).toContainText(has);
+    await expect(open).not.toContainText(not);
+    await page.keyboard.press("Escape");
+    await expect(open).toHaveCount(0);
+  }
+  Object.assign(codex!, theirs);
+});
+
+test("a long name of an account stays whole on a narrow phone, and what is left moves nothing when it comes", async ({ page, orchard }) => {
+  const [codex] = orchard.mock.world.accounts;
+  codex!.name = "Codex of the whole workshop beside the harbour";
+  let come = () => {};
+  const may = new Promise<void>((done) => (come = done));
+  await page.route("**/acc-codex/left", async (route) => { await may; await route.continue(); });
+  await page.setViewportSize({ width: 360, height: 780 });
+  await orchard.open("tasks/t-logs");
+  const open = await picker(start(page));
+  const theirs = open.getByRole("region", { name: codex!.name, exact: true }), name = theirs.getByRole("heading");
+  await expect(theirs.getByText("Asking…").filter({ visible: true }).first()).toBeVisible();
+  const lines = () => theirs.locator("[data-row]").evaluateAll((all) => all.map((one) => one.getBoundingClientRect().y));
+  await page.waitForTimeout(300);
+  const before = await lines();
+  // Not a word for each line.
+  expect((await name.boundingBox())!.width).toBeGreaterThan(110);
+  expect(await open.evaluate((el) => [el, ...el.querySelectorAll("*")].every((one) => one.closest(".sr-only") !== null || one.getBoundingClientRect().right <= innerWidth))).toBe(true);
+  come();
+  await expect(theirs.getByText(/% left/).filter({ visible: true }).first()).toBeVisible();
+  expect(await lines()).toEqual(before);
+});
+
+test("above its button the list keeps its height where a tool that is not ready can be asked again", async ({ page, orchard }) => {
+  const [codex] = orchard.mock.world.accounts;
+  await orchard.open(`threads/${orchard.mock.world.threads[0]!.id}`);
+  await picker(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  Object.assign(codex!, { available: false, why: "Codex is signed out." });
+  orchard.mock.changed();
+  const open = await picker(page);
+  await expect(open).toHaveAttribute("data-side", "top");
+  await expect(open.locator("[data-tall]")).toHaveCount(1);
+  const { y } = await drawn(open);
+  Object.assign(codex!, { available: true, why: undefined });
+  orchard.mock.changed();
+  await expect(row(open, "Codex, GPT Large")).toBeAttached();
+  expect((await drawn(open)).y).toBe(y);
+});
+
 test("above its button a list that is all there is only as high as below it", async ({ page, orchard }) => {
   await orchard.open(`threads/${orchard.mock.world.threads[0]!.id}`);
   const open = await picker(page);

@@ -1,6 +1,6 @@
 // Guards tap, data: a thread starts once, on the account that was read
 import type { Page } from "@playwright/test";
-import { audit, expect, newThings, sidebar, tapRow, test, type Orchard, asksFor, chosen, takes, SEND, tray } from "./orchard.ts";
+import { audit, expect, newThings, picker, sidebar, tapRow, test, type Orchard, asksFor, chosen, takes, SEND, tray } from "./orchard.ts";
 
 const row = async (page: Page, id: string) => (await sidebar(page)).locator(`[data-thread="${id}"]`);
 /** Threads whose agent is at work are folded, and counted there. */
@@ -180,6 +180,8 @@ test("what costs, what is used up and what goes out without words stand on the b
   Object.assign(account, { billed: "by_use", byUse: { mark: "m", number: 1 }, limit: { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } });
   await orchard.open("threads/h2");
   await field(page).fill("The folder.");
+  await expect(await picker(page)).toContainText(`Who pays${account.pays}`);
+  await page.keyboard.press("Escape");
   const tries = page.getByRole("button", { name: "Try anyway" });
   await expect(tries).toHaveAccessibleDescription(/^Paid by use Used up, probably until /);
   await audit(page);

@@ -32,12 +32,12 @@ test("beside each account one word says whose money it is, and the rest is folde
   const row = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { name, exact: true }) });
   await expect(row("Codex")).toContainText(/^Codex\s*ChatGPT plan/);
   await expect(row("Work")).toContainText(/^Work\s*Paid by use/);
-  // Who gets the bill stands in front of the yes to it, and what an account can reach is one tap away.
+  // Who gets the bill, and where that account leads, stand in front of the yes to it. Of a plan both are one tap away.
   await expect(row("Work")).toContainText("Who paysBy use, whoever gets the bill of https://gateway.example.");
   for (const words of ["Who pays", "Can reach"]) await expect(row("Codex")).not.toContainText(words);
   await row("Codex").getByText("Access and billing", { exact: true }).click();
   for (const words of ["Who pays", "Can reach", "When you tap, or where you approved it beforehand."]) await expect(row("Codex")).toContainText(words);
-  await expect(row("Work")).not.toContainText("Can reach");
+  await expect(row("Work")).toContainText("Can reachIts own copy of the repository.");
   await audit(page);
 });
 
