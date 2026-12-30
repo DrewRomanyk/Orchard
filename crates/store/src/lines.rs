@@ -241,7 +241,8 @@ impl Store {
             known AS MATERIALIZED (SELECT line, artifact FROM changes_of_artifacts
                     WHERE space=?1 AND task=(SELECT task FROM own)
                 UNION ALL SELECT line, artifact FROM linked_changes
-                    WHERE space=?1 AND task=(SELECT task FROM own))
+                    WHERE space=?1 AND task=(SELECT task FROM own) AND artifact IN (SELECT artifact
+                        FROM artifact_links WHERE space=?1 AND task=(SELECT task FROM own) AND ended IS NULL))
             SELECT DISTINCT artifact FROM known WHERE line<>(SELECT line FROM own)
                 AND artifact NOT IN (SELECT artifact FROM known WHERE line=(SELECT line FROM own))",
         )

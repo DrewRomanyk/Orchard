@@ -162,4 +162,5 @@ WHEN new.taken_back IS NOT NULL AND old.taken_back IS NULL BEGIN
 END;
 
 DROP VIEW linked_changes;
+DROP VIEW linked_steps;
 DROP VIEW changes_of_artifacts;

@@ -1897,40 +1897,40 @@ SELECT p.space, p.id AS phase, p.project, p.task, p.line, p.position,
 FROM phases p
 WHERE NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = p.space AND x.phase = p.id);
 
--- Of which changes a pull request is that Orchard did not open: those of the steps that the owner has it at, also
--- under another kind or for another task. This is apart from `changes_of_artifacts`, because SQLite would
--- read a `UNION` of both as a whole for each row outside of it.
-CREATE VIEW IF NOT EXISTS linked_changes AS
+-- Of which changes the steps are at which the owner has an artifact, also under another kind or for another
+-- task. Without statistics SQLite would begin with every step, and `CROSS JOIN` keeps this order.
+CREATE VIEW IF NOT EXISTS linked_steps AS
 SELECT b.space, p.task, p.line, b.id AS artifact FROM artifacts b
-JOIN artifact_links k ON k.space = b.space AND k.ended IS NULL AND k.confirmed = 1 AND (k.artifact = b.id
-    OR k.artifact IN (SELECT m.other FROM same_changes m WHERE m.space = b.space AND m.artifact = b.id))
-JOIN phases p ON p.space = k.space AND p.id = k.phase AND p.line IS NOT NULL
-WHERE NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = b.space AND c.artifact = b.id);
+CROSS JOIN artifact_links k ON k.space = b.space AND k.ended IS NULL AND k.confirmed = 1 AND k.artifact IN
+    (SELECT b.id UNION ALL SELECT m.other FROM same_changes m WHERE m.space = b.space AND m.artifact = b.id)
+CROSS JOIN phases p ON p.space = k.space AND p.id = k.phase AND p.line IS NOT NULL;
+
+-- Of which changes a pull request is that Orchard did not open. This is apart from `changes_of_artifacts`,
+-- because SQLite would read a `UNION` of both as a whole for each row outside of it.
+CREATE VIEW IF NOT EXISTS linked_changes AS
+SELECT space, task, line, artifact FROM linked_steps k
+WHERE NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = k.space AND c.artifact = k.artifact);
 
 -- Which phase gets the news of a link: its own as long as that is not over, and otherwise the first
--- one of its change that is not. That is the one that it is the pull request of, also if somebody linked it
--- to a step of another one, or else the one of the phase, or of another link to the same. NULL after the last
--- one, and then the owner gets it, because the agent of another change is about something else.
+-- one of its change that is not. That is one of those that it is the pull request of, also if somebody linked it
+-- to a step of another one, or else the one of the phase. NULL after the last one, and then the owner gets
+-- it, because the agent of another change is about something else.
 CREATE VIEW IF NOT EXISTS link_phases AS
 SELECT l.space, l.id AS link, l.task, l.artifact, coalesce(
     (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.phase = l.phase
-        AND f.accepted = 0 AND f.left_out = 0 AND (f.line IS NULL
-            OR f.line IN (SELECT c.line FROM changes_of_artifacts c
-                WHERE c.space = l.space AND c.task = l.task AND c.artifact = l.artifact)
-            OR NOT EXISTS (SELECT 1 FROM changes_of_artifacts c
-                WHERE c.space = l.space AND c.task = l.task AND c.artifact = l.artifact))),
+        AND f.accepted = 0 AND f.left_out = 0 AND (f.line IS NULL OR l.of IS NULL
+            OR f.line IN (SELECT value FROM json_each(l.of)))),
     (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.task = l.task
-        AND f.accepted = 0 AND f.left_out = 0 AND iif(EXISTS (SELECT 1 FROM changes_of_artifacts c
-            WHERE c.space = l.space AND c.task = l.task AND c.artifact = l.artifact),
-        f.line IN (SELECT c.line FROM changes_of_artifacts c
-            WHERE c.space = l.space AND c.task = l.task AND c.artifact = l.artifact),
-        coalesce(f.line = (SELECT p.line FROM phases p WHERE p.space = l.space AND p.id = l.phase),
-            f.line IS NULL OR f.line IN (SELECT k.line FROM linked_changes k
-                WHERE k.space = l.space AND k.task = l.task AND k.artifact = l.artifact)
-            OR NOT EXISTS (SELECT 1 FROM linked_changes k
-                WHERE k.space = l.space AND k.task = l.task AND k.artifact = l.artifact)))
+        AND f.accepted = 0 AND f.left_out = 0 AND iif(l.of IS NULL,
+            coalesce(f.line = (SELECT p.line FROM phases p WHERE p.space = l.space AND p.id = l.phase), 1),
+            f.line IN (SELECT value FROM json_each(l.of)))
         ORDER BY f.position LIMIT 1)) AS phase
-FROM artifact_links l WHERE l.ended IS NULL;
+FROM (SELECT k.space, k.id, k.task, k.artifact, k.phase, coalesce(
+        (SELECT json_group_array(c.line) FROM changes_of_artifacts c
+            WHERE c.space = k.space AND c.task = k.task AND c.artifact = k.artifact HAVING count(*) > 0),
+        (SELECT json_group_array(c.line) FROM linked_steps c
+            WHERE c.space = k.space AND c.task = k.task AND c.artifact = k.artifact HAVING count(*) > 0)) AS of
+    FROM artifact_links k WHERE k.ended IS NULL) l;
 
 -- Every check that counts for a phase's current save, with its state there. One that did not run
 -- yet, or ran as another command, still waits. `counts` is 0 if its row is about another command.
@@ -3491,8 +3491,12 @@ WHEN new.superseded > old.superseded OR new.decision = 'sent_back' BEGIN
             WHERE p.space = new.space AND p.id = new.phase
             AND (EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
                     AND c.artifact = t.artifact AND c.line = p.line)
+                OR EXISTS (SELECT 1 FROM linked_changes c WHERE c.space = t.space
+                    AND c.artifact = t.artifact AND c.line = p.line)
                 OR NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
-                    AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)));
+                        AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)
+                    AND NOT EXISTS (SELECT 1 FROM linked_changes c WHERE c.space = t.space
+                        AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)));
 END;
 
 CREATE TRIGGER IF NOT EXISTS draft_yes_new_design AFTER INSERT ON publications BEGIN
@@ -3509,8 +3513,12 @@ WHEN new.taken_back IS NOT NULL AND old.taken_back IS NULL BEGIN
             WHERE t.space = new.space AND t.task = new.task
             AND (EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
                     AND c.artifact = t.artifact AND c.line = p.line)
+                OR EXISTS (SELECT 1 FROM linked_changes c WHERE c.space = t.space
+                    AND c.artifact = t.artifact AND c.line = p.line)
                 OR NOT EXISTS (SELECT 1 FROM changes_of_artifacts c WHERE c.space = t.space
-                    AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)));
+                        AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)
+                    AND NOT EXISTS (SELECT 1 FROM linked_changes c WHERE c.space = t.space
+                        AND c.artifact = t.artifact AND c.task = p.task AND c.line <> p.line)));
 END;
 
 CREATE TRIGGER IF NOT EXISTS draft_yes_dropped AFTER INSERT ON drops BEGIN

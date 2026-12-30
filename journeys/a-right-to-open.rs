@@ -1984,6 +1984,16 @@ async fn opening_one_change_again_leaves_the_yes_to_another() -> Result<()> {
         done(desk.decide(store, tap(), &result).await?);
         office.accepts_the_rest(&task, &[4, 5], "two").await?;
         let other = office.has_a_yes(&task, &sent, 8).await?;
+        // Somebody opened one more by hand, and the owner linked that to a step of the same change.
+        let nine = "https://github.com/tide/timer/pull/9";
+        let by_hand = office.adds(&task, KIND, "9", nine).await?;
+        let its = "UPDATE artifact_links SET at=5, phase=(SELECT id FROM phases WHERE position=4) WHERE artifact=?";
+        let its = sqlx::query(its).bind(&by_hand).execute(&desk.raw).await?;
+        assert_eq!(its.rows_affected(), 1);
+        for draft in [true, false] {
+            office.reads(&by_hand, nine, "own", Some(draft)).await?;
+        }
+        done(office.says_yes(&by_hand, "own").await?);
 
         let first = office.hands_in(&task, "one").await?;
         if how == "brought back" {
@@ -1996,19 +2006,19 @@ async fn opening_one_change_again_leaves_the_yes_to_another() -> Result<()> {
             let of = office.due(&task).await?.expect("it is due");
             let sent = office.opens_as(&of, "one", 7).await?;
             office.has_a_yes(&task, &sent, 7).await?;
-            assert_eq!(office.acts().await?, [&*task, &*task]);
+            assert_eq!(office.acts().await?, [&*task; 3]);
             if how == "taken back" {
                 office.accepts(&task, &first).await?;
-                assert_eq!(office.acts().await?.len(), 2, "accepting ends nothing");
+                assert_eq!(office.acts().await?.len(), 3, "accepting ends nothing");
                 office.takes_back(&task, &first).await?;
             } else {
                 office.send_back(&first, "one").await?;
             }
         }
-        assert_eq!(office.acts().await?, [&*task], "{how}");
-        let left = "SELECT artifact FROM draft_yeses WHERE ended IS NULL";
+        assert_eq!(office.acts().await?, [&*task; 2], "{how}");
+        let left = "SELECT artifact FROM draft_yeses WHERE ended IS NULL ORDER BY rowid";
         let left: Vec<String> = sqlx::query_scalar(left).fetch_all(&desk.raw).await?;
-        assert_eq!(left, [other], "{how}");
+        assert_eq!(left, [other, by_hand], "{how}");
     }
     Ok(())
 }

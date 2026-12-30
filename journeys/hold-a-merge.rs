@@ -452,10 +452,23 @@ async fn a_rule_leaves_the_pull_request_of_a_change_that_is_out_alone() -> Resul
         .await?;
     let not_its = change.desk.store.of_other_changes("home", &next).await?;
     assert_eq!(not_its, [first.clone(), card.clone()].into());
-    let news: Vec<Option<String>> = sqlx::query_scalar("SELECT phase FROM link_phases")
-        .fetch_all(raw)
+    let news = async || -> Result<Vec<Option<String>>> {
+        let all = "SELECT phase FROM link_phases";
+        sqlx::query_scalar(all).fetch_all(raw).await
+    };
+    let nobody = [None, None];
+    assert_eq!(news().await?, nobody, "the next change hears nothing of it");
+    // Also if its agent says that it is of their step.
+    let asks = "UPDATE artifact_links SET phase=?, confirmed=0, by='agent' WHERE artifact=?";
+    let asks = sqlx::query(asks)
+        .bind(&next)
+        .bind(&card)
+        .execute(raw)
         .await?;
-    assert_eq!(news, [None, None], "the next change hears nothing of it");
+    assert_eq!(asks.rows_affected(), 1);
+    assert_eq!(news().await?, nobody);
+    let back = "UPDATE artifact_links SET phase=NULL, confirmed=1, by='owner' WHERE phase=?";
+    sqlx::query(back).bind(&next).execute(raw).await?;
     // The same for another task that has it.
     let other = change.desk.task("Colors").await?;
     let moves = format!("UPDATE artifact_links SET task='{other}' WHERE artifact='{card}'");
@@ -2172,7 +2185,7 @@ async fn data_from_before_takes_a_hold() -> Result<()> {
         .fetch_one(&change.desk.raw)
         .await?;
     let before = "DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_brought_back;
-        DROP VIEW link_phases; DROP VIEW linked_changes; DROP VIEW changes_of_artifacts; DROP VIEW actions_for_owner;
+        DROP VIEW link_phases; DROP VIEW linked_changes; DROP VIEW linked_steps; DROP VIEW changes_of_artifacts; DROP VIEW actions_for_owner;
         CREATE VIEW actions_for_owner AS SELECT x.space, x.id, x.artifact FROM open_actions x
             WHERE x.state IN ('asks', 'unsure');
         DROP TRIGGER needs_person_insert; DROP TRIGGER needs_person_update;
