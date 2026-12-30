@@ -20,7 +20,7 @@ use orchard_store::{
     InterruptView, Interrupted, Interrupting, KnownAs, LeadStarted, Left, NewDraft, NewLimitChoice,
     NewPhase, NewTask, NewWords, Now, Optional, Order, Over, OwnWords, Part, PauseShown, Process,
     Progress, Reach, Receiver, Refusal, RunView, Running, Saving, SetAside, StartsShown, Store,
-    TalkShown, Tap, Tapped, Undoes, Until, Word, Worker,
+    TalkShown, Tap, Tapped, Undoes, Until, WaitingWords, Word, Worker,
 };
 use sqlx::Result;
 
@@ -1047,6 +1047,187 @@ async fn the_words_can_change_until_the_agent_goes_on() -> Result<()> {
         scene.is_over(None).await?;
         assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Overtaken));
         assert_eq!(scene.runs().await?, 1);
+    }
+    Ok(())
+}
+
+impl Scene {
+    /// Words that wait in line, and their number.
+    async fn queues(&self) -> Result<i64> {
+        let (store, shown) = (&self.desk.store, self.shown().await?);
+        match self.kind {
+            Kind::Task => {
+                let receiver = Receiver {
+                    generation: shown.generation,
+                    working: shown.working,
+                    outdates: None,
+                };
+                done((store.note(tap(), &self.agent.phase, WORDS, 1, receiver)).await?);
+            }
+            Kind::Lead => {
+                let word = Some(Word::from(WORDS));
+                let wrote = store.write_to_lead(tap(), &self.of, word, shown, "base", order());
+                assert_eq!(done(wrote.await?), None);
+            }
+            Kind::Thread => {
+                let finds = Finds {
+                    base: "empty",
+                    reads: None,
+                };
+                let words = Some(WORDS);
+                let wrote = store.write_in_thread(tap(), &self.of, words, shown, finds, order());
+                assert_eq!(done(wrote.await?), None);
+            }
+        }
+        let newest = match self.kind {
+            Kind::Task => "SELECT max(id) FROM deliveries",
+            Kind::Lead => "SELECT max(seq) FROM lead_messages",
+            Kind::Thread => "SELECT max(seq) FROM thread_messages",
+        };
+        sqlx::query_scalar(newest).fetch_one(&self.desk.raw).await
+    }
+
+    fn waiting(&self, message: i64) -> WaitingWords<'_> {
+        WaitingWords {
+            of: words(self),
+            message,
+            was: WORDS,
+            generation: self.agent.generation,
+        }
+    }
+}
+
+/// The owner first let the words wait, and then thinks better of it.
+#[tokio::test]
+async fn words_that_wait_already_can_interrupt_too() -> Result<()> {
+    for kind in ALL {
+        let scene = Scene::begin(kind).await?;
+        let store = &scene.desk.store;
+        let message = scene.queues().await?;
+        let (once, with) = (named("once"), scene.waiting(message));
+        let stopped = store.interrupt_with_waiting(once, with, now()).await?;
+        assert_eq!(done(stopped), scene.agent, "{kind:?}");
+        let again = store.interrupt_with_waiting(once, with, now()).await?;
+        assert!(matches!(again, Tapped::Repeat(_)), "{again:?}");
+        let other = store.interrupt_with_waiting(tap(), with, now()).await?;
+        assert_eq!(other, Refusal::Outdated.into(), "from another page");
+        assert_eq!(scene.message().await?, message, "no second message");
+        assert_eq!(scene.run().await?.interrupt, Some(InterruptView::GoesOn));
+        assert_eq!(scene.runs().await?, 1, "its end is not proven");
+
+        scene.is_over(None).await?;
+        let next = scene.goes_on(goes_on()).await?.expect("it goes on").worker;
+        scene.talks(&next, Agent::Same).await?;
+        let gets = scene.gets(&next).await?;
+        assert_eq!(gets.last().unwrap(), WORDS, "{kind:?}");
+        assert_eq!(scene.fate().await?, FateState::Got);
+        assert_eq!(scene.goes_on(goes_on()).await?, Err(Over::Overtaken));
+        assert_eq!(scene.runs().await?, 2);
+
+        // By then an agent has them, so they stop nobody any more.
+        let with = WaitingWords {
+            generation: 2,
+            ..with
+        };
+        let late = store.interrupt_with_waiting(tap(), with, now()).await?;
+        assert_eq!(late, Refusal::AlreadyGiven.into(), "{kind:?}");
+        assert_eq!(scene.run().await?.interrupt, None, "{kind:?}");
+    }
+    Ok(())
+}
+
+/// Whatever is different from what was on screen, or could not go on, leaves the agent at work and the words
+/// in line.
+#[tokio::test]
+async fn waiting_words_interrupt_only_what_was_on_screen() -> Result<()> {
+    for kind in ALL {
+        let scene = Scene::begin(kind).await?;
+        let store = &scene.desk.store;
+        let message = scene.queues().await?;
+        let right = scene.waiting(message);
+        let elsewhere = match kind {
+            Kind::Task => OwnWords::Note {
+                phase: &scene.agent.phase,
+                publication: 2,
+            },
+            Kind::Lead => OwnWords::Lead("elsewhere"),
+            Kind::Thread => OwnWords::Thread("elsewhere"),
+        };
+        let approval = match kind {
+            Kind::Task => Refusal::Outdated,
+            _ => Refusal::Missing,
+        };
+        let mut closed = now();
+        closed.policy.grant_active = false;
+        let robin = Interrupting {
+            signed_in: Some("robin"),
+            ..now()
+        };
+        let other_words = WaitingWords {
+            was: "Use the disk.",
+            ..right
+        };
+        let other_run = WaitingWords {
+            generation: 2,
+            ..right
+        };
+        let other_place = WaitingWords {
+            of: elsewhere,
+            ..right
+        };
+        for (with, how, why) in [
+            (scene.waiting(message + 90), now(), Refusal::Missing),
+            (other_words, now(), Refusal::Outdated),
+            (other_run, now(), Refusal::Outdated),
+            (other_place, now(), approval),
+            (right, robin, Refusal::SomebodyElse),
+            (right, closed, Refusal::Handoff(Blocked::Denied)),
+        ] {
+            let tried = store.interrupt_with_waiting(tap(), with, how).await?;
+            assert_eq!(tried, why.clone().into(), "{kind:?} {with:?}");
+            let run = scene.run().await?;
+            assert_eq!((run.ending, run.interrupt), (None, None), "{with:?}");
+            assert!(store.standing(&scene.agent).await?.is_some(), "{with:?}");
+            assert_eq!(scene.fate().await?, FateState::Waits, "{kind:?} {why:?}");
+        }
+
+        // Taken back, they interrupt nobody either.
+        let back = NewWords {
+            of: words(&scene),
+            message,
+            was: WORDS,
+            says: None,
+        };
+        done(store.change_words(tap(), back).await?);
+        let tried = store.interrupt_with_waiting(tap(), right, now()).await?;
+        assert_eq!(tried, Refusal::Outdated.into(), "{kind:?}");
+
+        // Nor does it once the owner stopped the agent.
+        let scene = Scene::begin(kind).await?;
+        let message = scene.queues().await?;
+        Between::Stops.happens(&scene).await?;
+        let with = scene.waiting(message);
+        let tried = (scene.desk.store).interrupt_with_waiting(tap(), with, now());
+        assert_eq!(tried.await?, Refusal::Outdated.into(), "{kind:?}");
+        assert_eq!(scene.desk.store.interrupts("home").await?, []);
+
+        // A note that says why the owner decided something stays with that decision. A Lead or an agent of a
+        // thread whose time is up ends without going on.
+        let scene = Scene::begin(kind).await?;
+        let message = scene.queues().await?;
+        let past = match kind {
+            Kind::Task => {
+                "UPDATE events SET key='r-1' WHERE seq=(SELECT seq FROM deliveries WHERE id=?)"
+            }
+            _ => "UPDATE runs SET started_at='2026-01-01T00:00:00Z' WHERE ?>0",
+        };
+        let past = sqlx::query(past).bind(message).execute(&scene.desk.raw);
+        past.await?;
+        let with = scene.waiting(message);
+        let tried = (scene.desk.store).interrupt_with_waiting(tap(), with, now());
+        assert_eq!(tried.await?, Refusal::Outdated.into(), "{kind:?}");
+        assert_eq!(scene.run().await?.interrupt, None, "{kind:?}");
+        assert_eq!(scene.desk.store.interrupts("home").await?, []);
     }
     Ok(())
 }

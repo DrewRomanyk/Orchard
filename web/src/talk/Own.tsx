@@ -1,13 +1,18 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import type { Read } from "../api/host.ts";
 import type { ChangeNote, ChangeWords, Fate, Run } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Textarea } from "../components/textarea.tsx";
+import { aboutPlace } from "../screens/about.ts";
+import { AboutChip, ThreadNamed } from "../screens/Chip.tsx";
 import { type Approved, designChanged } from "../screens/facts.ts";
+import { Inert, InertLinked } from "../text/Text.tsx";
 import { Act } from "../ui/parts.tsx";
+import { href } from "../ui/route.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useDraft } from "../ui/use.ts";
 import { howItEnded, isGoingOn, tooLong } from "../ui/words.ts";
+import type { Line } from "./Conversation.tsx";
 import { Time } from "./Time.tsx";
 
 // What became of the owner's words to an agent, and what the owner can still do with them. The Host says both.
@@ -28,8 +33,22 @@ export function Became({ fate, written, run, atWork, over = false }: { fate: Fat
 /** Beside a note from before the current brief or design. To agents the Host says which of them counts. */
 export const OUTDATED = "Said before your newest yes, or before earlier work was reopened. Where it differs, what you said yes to counts.";
 
+/** A message of the owner, with what they sent along. */
+export function OwnWords({ message }: { message: Line }) {
+  return (
+    <>
+      {"about" in message && message.about && <p className="text-sm text-muted-foreground">About <AboutChip about={message.about} else={<a className="text-primary" href={href(...aboutPlace(message.about))}><Inert text={message.about.says} /></a>} /></p>}
+      <p><InertLinked text={message.text} /></p>
+      {message.outdated && <p className="text-sm">{OUTDATED}</p>}
+      {"thread" in message && message.thread && <p className="text-sm">With the thread <ThreadNamed id={message.thread.threadId} else={<a className="text-primary" href={href(["threads", message.thread.threadId])}><Inert text={message.thread.begins} /></a>} /></p>}
+      {"draft" in message && message.draft && <p className="text-sm">With the draft <a className="text-primary" href={href(["drafts", String(message.draft.number)])}><Inert text={message.draft.title} /></a> of <Inert text={message.draft.tool} /></p>}
+      {"initiative" in message && message.initiative && <p className="text-sm">For the initiative <a className="text-primary" href={href(["initiatives", message.initiative.initiativeId])}><Inert text={message.initiative.name} /></a></p>}
+    </>
+  );
+}
+
 /** Where a change of the owner's words goes, and what the Host answers with. */
-export interface Rewords { path: string; shows?: Read<unknown> | undefined; over?: boolean; /** The words count under the one that the owner saw. */ design?: Approved | undefined; /** The Host takes no longer words there. */ longest?: number }
+export interface Rewords { path: string; /** Where an agent at work ends and goes on with one that waits. */ interrupts: string; shows?: Read<unknown> | undefined; over?: boolean; /** The words count under the one that the owner saw. */ design?: Approved | undefined; /** The Host takes no longer words there. */ longest?: number }
 
 /** `first` is the ID that the message had before it got other words, if those gave it another one. */
 interface Mine { message: string; first?: string | undefined; text: string; fate: Fate; to: Rewords }
@@ -41,8 +60,8 @@ const useRewording = ({ path }: Rewords) => useDraft<Draft>(`change ${path}`);
 /** A note to a phase counts under the approval on screen, and other messages have none. */
 const under = (design: Approved | undefined) => design && { publication: design.number };
 
-/** Another wording, or none, for as long as no agent got it. */
-export function Reword(mine: Mine) {
+/** Another wording, or none, for as long as no agent got it. The buttons in `children` stand beside these, unless the owner is writing. */
+export function Reword({ children, ...mine }: Mine & { children?: ReactNode }) {
   const { message, first = message, text, fate, to } = mine;
   const id = useId();
   const [draft, set] = useRewording(to);
@@ -52,6 +71,7 @@ export function Reword(mine: Mine) {
       {/* What the owner began to write elsewhere is not thrown away for this. */}
       {fate.mayChange && !draft && <Button variant="outline" size="sm" onClick={() => { set({ message: first, was: text, text, design: to.design }); focusOn(id); }}>Change</Button>}
       {fate.mayTakeBack && <TakeBack {...mine} />}
+      {children}
     </div>
   );
 }
@@ -61,8 +81,19 @@ const TOO_LATE = "An agent has the earlier words already. Copy these into a new 
 const HAS_THEM = "Your message has these words already.";
 const AWAY = "The message that you were changing does not wait any more. Look whether an agent got these words before you copy them into a new one.";
 
-/** A new wording whose message is not `here` any more, because it was handled or taken back meanwhile. `handled` are those that the page still knows. */
-export function LateWording({ to, here, handled = [] }: { to: Rewords; here: string[]; handled?: { id: string; first?: string; text: string }[] }) {
+/** The ID that a message had first. It keeps it, whatever words it gets. */
+export const idOf = ({ first, id, n }: Line) => first ?? id ?? `${n}`;
+/** Messages that the owner sees, so a new wording stands with them. */
+const hereIn = (all: Line[]) => all.flatMap((one) => (one.fate && one.fate.state !== "taken_back" ? [idOf(one)] : []));
+
+/** Whether there is a new wording whose message is not here any more. */
+export function useIsLate(to: Rewords, all: Line[]): boolean {
+  const [draft] = useRewording(to);
+  return draft !== undefined && !hereIn(all).includes(draft.message);
+}
+
+/** A new wording whose message is not `here` any more, or not among `all` that are, because it was handled or taken back meanwhile. `handled` are those that the page still knows. */
+export function LateWording({ to, all = [], here = hereIn(all), handled = [] }: { to: Rewords; all?: Line[]; here?: string[]; handled?: { id: string; first?: string; text: string }[] }) {
   const id = useId();
   const [draft, set] = useRewording(to);
   const hasThem = draft && handled.some(({ id, first = id, text }) => first === draft.message && text === draft.text.trim());

@@ -111,7 +111,7 @@ pub use limits::{
 };
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;
-pub use own_words::{Fate, FateState, NewWords, OwnWords};
+pub use own_words::{Fate, FateState, NewWords, OwnWords, WaitingWords};
 pub use pauses::{ENDED_BY_PAUSE, PauseShown, PauseView, Paused, Running};
 pub use plugins::{
     KnownPlugin, Named, Offered, PluginAccount, PluginFolder, PluginRun, Steered, TakenBack, Wrote,
