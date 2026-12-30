@@ -1920,18 +1920,25 @@ async fn at_the_backup(news: bool, manual: bool) -> Result<()> {
     assert_eq!(desk.next(&task).await?, rule(Rule::Stepped));
     assert_eq!(desk.go_on().await?, []);
     // An older Host left the return to the first account ready to start.
-    sqlx::raw_sql(
-        "UPDATE after_limits SET asks=NULL,
-        choice=(SELECT number FROM limit_choices WHERE account='google') WHERE generation=3;
-        ALTER TABLE after_limits DROP COLUMN continued;
-        DROP TABLE plan_limits;
-        PRAGMA user_version=75;",
-    )
-    .execute(&desk.raw)
-    .await?;
-    desk.restart().await?;
-    assert_eq!(desk.next(&task).await?, rule(Rule::Stepped));
-    assert_eq!(desk.go_on().await?, []);
+    // The first builds with person settings and log readers also predated the switch history.
+    for version in [75, 77, 78, 79, 80, 81, 82] {
+        sqlx::raw_sql(&format!(
+            "UPDATE after_limits SET asks=NULL,
+            choice=(SELECT number FROM limit_choices WHERE account='google') WHERE generation=3;
+            ALTER TABLE after_limits DROP COLUMN continued;
+            DROP TABLE plan_limits;
+            PRAGMA user_version={version};"
+        ))
+        .execute(&desk.raw)
+        .await?;
+        desk.restart().await?;
+        assert_eq!(
+            desk.next(&task).await?,
+            rule(Rule::Stepped),
+            "data {version}"
+        );
+        assert_eq!(desk.go_on().await?, []);
+    }
 
     let again = done(desk.start_on(&task, 0, "google", &Asks::NOTHING).await?).worker;
     desk.store.runs_for(&again, "drew").await?;
