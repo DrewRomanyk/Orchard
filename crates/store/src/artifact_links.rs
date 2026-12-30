@@ -1061,6 +1061,16 @@ pub(crate) async fn hand_on(
     Ok(())
 }
 
+/// Whether an agent waits for news of this artifact.
+pub(crate) async fn is_waited_for(
+    tx: &mut SqliteConnection,
+    space: &str,
+    artifact: &str,
+) -> Result<bool> {
+    let open = waits(tx, space, None, true).await?;
+    Ok((open.iter().flat_map(|wait| &wait.on)).any(|one| one.artifact == artifact))
+}
+
 /// Give a worker the news for its phase, with what may send itself on this account. It stays with the
 /// worker until its run is over, see `news_goes_back` in the schema.
 pub(crate) async fn take_news(

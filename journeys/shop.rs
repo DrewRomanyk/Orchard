@@ -192,8 +192,12 @@ impl Shop {
 
 /// The design with a log, which is linked. Nobody approved it yet.
 pub fn with_logs(shop: &Shop, host: &Orchard) -> (String, String) {
+    with_logs_from(shop, host, LOG)
+}
+
+pub fn with_logs_from(shop: &Shop, host: &Orchard, kind: &str) -> (String, String) {
     host.allow_spending();
-    agree(host, LOG);
+    agree(host, kind);
     shop.logs_at(shop.now() - MINUTE, "The shop opens");
     let task = shop.task(host);
     let log = format!(
@@ -204,7 +208,7 @@ pub fn with_logs(shop: &Shop, host: &Orchard) -> (String, String) {
     let new = json!({ "after": 1, "text": text });
     host.tap(&format!("/api/tasks/{task}/design"), &new);
     shop.link_all(host, &task);
-    let log = shop.link(host, LOG, "shop.log", &task);
+    let log = shop.link(host, kind, "shop.log", &task);
     (task, log)
 }
 

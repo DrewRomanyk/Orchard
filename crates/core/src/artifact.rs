@@ -144,6 +144,8 @@ pub type Values = BTreeMap<String, Value>;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reading {
     pub version: String,
+    /// When its source last changed it, in milliseconds, if the source says so.
+    pub source_at: Option<i64>,
     pub fields: Values,
     pub entries: Vec<Entry>,
     /// There are older entries than these.
@@ -370,6 +372,8 @@ pub struct Signed {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Known {
     pub version: String,
+    /// See [`Reading::source_at`].
+    pub source_at: Option<i64>,
     /// The last value of each field that anybody knew.
     pub fields: Values,
     /// The text of every entry that was ever read.
@@ -397,6 +401,16 @@ pub struct OfEntry {
 }
 
 impl Known {
+    /// Whether its source may now say how it was before this. A push back to an earlier version is a new
+    /// change with a later time. A source that never gave a time is believed, as nothing puts it in order.
+    pub fn may_be_after(&self, now: &Reading) -> bool {
+        match (self.source_at, now.source_at) {
+            (Some(last), Some(at)) => at < last || at == last && now.version != self.version,
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
+    }
+
     /// The next one to remember, and what is different. Without one before, the reading is only the
     /// state. `anew` says the same because the files of the kind changed. Its entries stay known.
     pub fn compare(
@@ -411,6 +425,7 @@ impl Known {
         let moved = before.is_some_and(|known| known.version != now.version);
         let mut next = Self {
             version: now.version.clone(),
+            source_at: now.source_at,
             fields: Values::new(),
             entries: before
                 .map(|known| known.entries.clone())

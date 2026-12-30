@@ -779,11 +779,23 @@ test("a panel that takes the keyboard while the owner types is closed, and their
   await page.getByText("Leave a note for the worker of Review").click();
   const note = page.getByLabel("Note", { exact: true }).last();
   await note.click();
-  await page.keyboard.type("Look at the flag first", { delay: 60 });
+  const all = "Look at the flag first";
+  // Chrome can lose the reply to a keyup when its frame closes (https://github.com/Zulbi-Labs/Orchard/issues/531).
+  // Until that is fixed, send each key once and wait through the keyboard report before checking where it went.
+  for (const letter of all) {
+    const hadPanel = page.frames().length > 1;
+    const sent = page.keyboard.type(letter, { delay: 60 });
+    if (hadPanel) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), 5000); });
+      const waiting = await Promise.race([sent.then(() => false), late]).finally(() => clearTimeout(timer));
+      if (waiting && await note.evaluate((field) => document.visibilityState === "visible" && document.activeElement === field && !document.querySelector("iframe"))) continue;
+    }
+    await sent;
+  }
   // On a phone the browser seldom lets a panel take it.
   if (!page.viewportSize() || page.viewportSize()!.width > 1000) await expect(page.getByText("The panel took the keyboard while you were typing")).toBeVisible();
   // One key can fall into the moment before the page has the keyboard back. Everything after it arrives.
-  const all = "Look at the flag first";
   const without = [...all].map((_, i) => all.slice(0, i) + all.slice(i + 1));
   expect([all, ...without]).toContain(await note.inputValue());
   await page.keyboard.type(", please");

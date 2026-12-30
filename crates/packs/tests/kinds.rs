@@ -553,6 +553,57 @@ fn a_kind_is_asked_about_a_change_only_if_it_can_tell() {
     assert!(matches!(seen, Seen::Unknown(..)), "{seen:?}");
 }
 
+/// Orchard refuses that answer, so its number shows nothing.
+#[test]
+fn a_number_in_an_older_answer_is_no_case_of_one() {
+    let folder = example();
+    let program = r#"
+        const fs = require("node:fs");
+        const { artifacts } = JSON.parse(fs.readFileSync(0, "utf8"));
+        const says = (one) => console.log(JSON.stringify(one));
+        for (const { id } of artifacts) says({ id, reading: JSON.parse(fs.readFileSync(id, "utf8")) });
+        says({ done: true });
+    "#;
+    fs::write(folder.path().join("main.cjs"), program).unwrap();
+    change(&folder, "kind.json", |kind| {
+        kind["command"] = json!(["node", "./main.cjs"]);
+        kind["measures"] = json!(true);
+    });
+    let time = |minute: i64| format!("2026-12-25T08:{minute:02}:00Z");
+    for (changed, shows) in [(1, false), (3, true)] {
+        let step = |reading: Value, measure: Option<Value>| {
+            let mut one = json!({"id": "{folder}/a.json"});
+            one.as_object_mut()
+                .unwrap()
+                .extend(measure.map(|measure| ("measure".to_owned(), measure)));
+            json!({"files": {"a.json": reading.to_string()},
+                "ask": {"question": "look", "artifacts": [one]},
+                "answers": [{"id": "{folder}/a.json", "reading": reading}]})
+        };
+        let first = json!({"title": "A", "version": "1", "changedAt": time(2), "fields": {}});
+        let time_of = json!({"from": time(0), "until": time(1)});
+        let measured =
+            json!({"highest": 1, "lowest": 1, "samples": 1, "from": time(0), "until": time(1)});
+        let second = json!({"title": "A", "version": "2", "changedAt": time(changed), "fields": {},
+            "measured": measured});
+        let mut steps = [step(first, None), step(second, Some(time_of))];
+        if shows {
+            steps[1]["events"] = json!(["changed"]);
+        }
+        let case = json!({"why": "An older answer", "steps": steps});
+        fs::remove_dir_all(folder.path().join("cases")).unwrap();
+        fs::create_dir(folder.path().join("cases")).unwrap();
+        fs::write(folder.path().join("cases/older.json"), case.to_string()).unwrap();
+        let wrong: Vec<_> = (check(&folder).unwrap_err().iter())
+            .map(|one| format!("{}: {}", one.place, one.why))
+            .collect();
+        let all = wrong.join("\n");
+        assert!(!all.contains("older.json"), "{all}");
+        let missing = all.contains("No case shows how a number was in a time.");
+        assert_eq!(missing, !shows, "{all}");
+    }
+}
+
 /// An answer about another time than the one that somebody asked for is no answer.
 #[test]
 fn a_kind_is_asked_how_a_number_was_only_if_it_measures() {

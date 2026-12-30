@@ -22,6 +22,7 @@
                 "readied": { "filteredCount": 0 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:00:00Z",
                 "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
                 "headRefName": "new-menu",
                 "baseRefName": "main",
@@ -104,6 +105,7 @@
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "changedAt": "2026-12-01T08:00:00Z",
             "actsAs": "sam",
             "fields": {
               "state": "open",
@@ -209,6 +211,7 @@
                 "readied": { "filteredCount": 0 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:01:00Z",
                 "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
                 "headRefName": "new-menu",
                 "baseRefName": "main",
@@ -291,6 +294,7 @@
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "changedAt": "2026-12-01T08:01:00Z",
             "actsAs": "sam",
             "fields": {
               "state": "open",
@@ -396,6 +400,7 @@
                 "readied": { "filteredCount": 0 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:02:00Z",
                 "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
                 "headRefName": "new-menu",
                 "baseRefName": "main",
@@ -490,6 +495,7 @@
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "changedAt": "2026-12-01T08:02:00Z",
             "actsAs": "sam",
             "fields": {
               "state": "open",
@@ -603,6 +609,7 @@
                 "readied": { "filteredCount": 0 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:03:00Z",
                 "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
                 "headRefName": "new-menu",
                 "baseRefName": "main",
@@ -697,6 +704,7 @@
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "changedAt": "2026-12-01T08:03:00Z",
             "actsAs": "sam",
             "fields": {
               "state": "open",
@@ -804,12 +812,218 @@
                 "number": 12,
                 "title": "New menu",
                 "url": "https://github.com/cafe/shop/pull/12",
+                "body": "Shows the soups first.",
+                "state": "OPEN",
+                "isDraft": true,
+                "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:02:00Z",
+                "headRefOid": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+                "headRefName": "new-menu",
+                "baseRefName": "main",
+                "isCrossRepository": false,
+                "additions": 40,
+                "deletions": 2,
+                "changedFiles": 1,
+                "mergeable": "UNKNOWN",
+                "mergeStateStatus": "DRAFT",
+                "reviewDecision": null,
+                "isInMergeQueue": false,
+                "author": { "__typename": "User", "login": "kim", "databaseId": 101 },
+                "headRepositoryOwner": { "login": "cafe" },
+                "repository": {
+                  "nameWithOwner": "cafe/shop",
+                  "defaultBranchRef": { "name": "main" },
+                  "mergeCommitAllowed": false,
+                  "squashMergeAllowed": true,
+                  "rebaseMergeAllowed": true
+                },
+                "baseRef": { "branchProtectionRule": null, "refUpdateRule": null, "rules": { "pageInfo": { "hasNextPage": false }, "nodes": [] } },
+                "autoMergeRequest": null,
+                "mergeQueueEntry": null,
+                "labels": { "nodes": [] },
+                "reviewRequests": { "totalCount": 0, "nodes": [] },
+                "comments": {
+                  "pageInfo": { "hasPreviousPage": false },
+                  "nodes": [
+                    {
+                      "fullDatabaseId": "301",
+                      "isMinimized": false,
+                      "body": "Where are the desserts?",
+                      "url": "https://github.com/cafe/shop/pull/12#issuecomment-301",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "author": { "__typename": "User", "login": "lou", "databaseId": 102 }
+                    }
+                  ]
+                },
+                "reviews": { "pageInfo": { "hasPreviousPage": false }, "nodes": [] },
+                "statusCheckRollup": {
+                  "commit": {
+                    "checkSuites": {
+                      "pageInfo": { "hasNextPage": false },
+                      "nodes": [{ "conclusion": "FAILURE", "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7 } } }]
+                    }
+                  },
+                  "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [
+                      {
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "isRequired": false,
+                        "detailsUrl": "https://ci.example/build",
+                        "url": "https://github.com/cafe/shop/runs/1",
+                        "startedAt": "2026-12-01T09:00:00Z",
+                        "completedAt": "2026-12-01T09:05:00Z",
+                        "checkSuite": {
+                          "app": { "databaseId": 15368, "name": "GitHub Actions" },
+                          "workflowRun": { "runNumber": 1, "event": "pull_request", "workflow": { "databaseId": 7, "name": "CI" } }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "threads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "asked": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "opinions": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+                "files": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": null },
+                  "nodes": [{ "path": "src/menu.js", "changeType": "MODIFIED", "additions": 40, "deletions": 2 }]
+                },
+                "potentialMergeCommit": null
+              }
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": { "data": { "node": { "number": 12, "baseRef": { "compare": { "behindBy": 0 } }, "repository": { "above": { "nodes": [] } } } } }
+        }
+      ],
+      "answers": [
+        {
+          "id": "github.com/PR_kwDOAAAB2s4AAAAM",
+          "reading": {
+            "place": "github.com/cafe/shop",
+            "title": "New menu",
+            "link": "https://github.com/cafe/shop/pull/12",
+            "version": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "changedAt": "2026-12-01T08:02:00Z",
+            "actsAs": "sam",
+            "fields": {
+              "state": "open",
+              "draft": true,
+              "checks": "failed",
+              "checks_ended_well": false,
+              "not_passed": "build",
+              "merge": "draft",
+              "review": "not_needed",
+              "approvals": 0,
+              "older_approvals": 0,
+              "changes_requested": 0,
+              "reviews_awaited": 0,
+              "asked_without_approval": 0,
+              "open_conversations": 0,
+              "conflicts": null,
+              "behind": 0,
+              "stacked": false,
+              "in_queue": false,
+              "auto_merge": false,
+              "from_fork": false,
+              "files": 1,
+              "added": 40,
+              "removed": 2,
+              "number": 12,
+              "repository": "cafe/shop",
+              "base": "main",
+              "head": "new-menu",
+              "author": "kim",
+              "labels": "",
+              "merge_methods": "squash, rebase"
+            },
+            "entries": [
+              {
+                "id": "description",
+                "type": "description",
+                "by": { "name": "kim", "id": "github.com/101" },
+                "text": "Shows the soups first.",
+                "at": "2026-12-01T08:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12"
+              },
+              {
+                "id": "comment-301",
+                "type": "comment",
+                "by": { "name": "lou", "id": "github.com/102" },
+                "text": "Where are the desserts?",
+                "at": "2026-12-02T09:00:00Z",
+                "link": "https://github.com/cafe/shop/pull/12#issuecomment-301"
+              }
+            ],
+            "data": {
+              "account": "user-sam",
+              "checks": [
+                {
+                  "name": "build",
+                  "on": "head",
+                  "app": "GitHub Actions",
+                  "workflow": "CI",
+                  "state": "failed",
+                  "required": false,
+                  "says": "failure",
+                  "link": "https://ci.example/build",
+                  "started": "2026-12-01T09:00:00Z",
+                  "finished": "2026-12-01T09:05:00Z"
+                }
+              ],
+              "files": [{ "path": "src/menu.js", "change": "modified", "added": 40, "removed": 2 }],
+              "reviews": [],
+              "awaited": [],
+              "conversations": [],
+              "chain": [
+                {
+                  "number": 12,
+                  "title": "New menu",
+                  "link": "https://github.com/cafe/shop/pull/12",
+                  "head": "new-menu",
+                  "base": "main",
+                  "draft": true,
+                  "here": true
+                }
+              ],
+              "queue": null,
+              "sums": { "checks": { "failed": 1, "missing": 0, "running": 0, "skipped": 0, "passed": 0 }, "conversations": { "open": 0, "resolved": 0 } },
+              "cut": []
+            }
+          }
+        }
+      ],
+      "events": []
+    },
+    {
+      "ask": { "question": "look", "artifacts": [{ "id": "github.com/PR_kwDOAAAB2s4AAAAM" }] },
+      "outside": [
+        {
+          "method": "POST",
+          "url": "https://api.github.com/graphql",
+          "sends": { "variables": { "id": "PR_kwDOAAAB2s4AAAAM" } },
+          "status": 200,
+          "body": {
+            "data": {
+              "viewer": { "login": "sam", "id": "user-sam" },
+              "node": {
+                "number": 12,
+                "title": "New menu",
+                "url": "https://github.com/cafe/shop/pull/12",
                 "body": "Shows the soups first, then the desserts.",
                 "state": "OPEN",
                 "isDraft": false,
                 "readied": { "filteredCount": 1 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:04:00Z",
                 "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
                 "headRefName": "new-menu",
                 "baseRefName": "main",
@@ -904,6 +1118,7 @@
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "changedAt": "2026-12-01T08:04:00Z",
             "actsAs": "sam",
             "fields": {
               "state": "open",
@@ -1017,6 +1232,7 @@
                 "readied": { "filteredCount": 1 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:05:00Z",
                 "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
                 "headRefName": "new-menu",
                 "baseRefName": "main",
@@ -1170,6 +1386,7 @@
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "changedAt": "2026-12-01T08:05:00Z",
             "actsAs": "sam",
             "fields": {
               "state": "open",
@@ -1313,6 +1530,7 @@
                 "readied": { "filteredCount": 1 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:06:00Z",
                 "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
                 "headRefName": "new-menu",
                 "baseRefName": "winter",
@@ -1470,6 +1688,7 @@
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "changedAt": "2026-12-01T08:06:00Z",
             "actsAs": "sam",
             "fields": {
               "state": "open",
@@ -1613,6 +1832,7 @@
                 "readied": { "filteredCount": 1 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:07:00Z",
                 "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
                 "headRefName": "new-menu",
                 "baseRefName": "winter",
@@ -1781,6 +2001,7 @@
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "changedAt": "2026-12-01T08:07:00Z",
             "actsAs": "sam",
             "fields": {
               "state": "open",
@@ -1933,6 +2154,7 @@
                 "readied": { "filteredCount": 1 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:08:00Z",
                 "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
                 "headRefName": "new-menu",
                 "baseRefName": "winter",
@@ -2101,6 +2323,7 @@
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "changedAt": "2026-12-01T08:08:00Z",
             "actsAs": "sam",
             "fields": {
               "state": "open",
@@ -2253,6 +2476,7 @@
                 "readied": { "filteredCount": 1 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:09:00Z",
                 "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
                 "headRefName": "new-menu",
                 "baseRefName": "winter",
@@ -2410,6 +2634,7 @@
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "changedAt": "2026-12-01T08:09:00Z",
             "actsAs": "sam",
             "fields": {
               "state": "closed",
@@ -2562,6 +2787,7 @@
                 "readied": { "filteredCount": 1 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:10:00Z",
                 "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
                 "headRefName": "new-menu",
                 "baseRefName": "winter",
@@ -2730,6 +2956,7 @@
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "changedAt": "2026-12-01T08:10:00Z",
             "actsAs": "sam",
             "fields": {
               "state": "open",
@@ -2882,6 +3109,7 @@
                 "readied": { "filteredCount": 1 },
                 "redrafted": { "filteredCount": 0 },
                 "createdAt": "2026-12-01T08:00:00Z",
+                "updatedAt": "2026-12-01T08:11:00Z",
                 "headRefOid": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
                 "headRefName": "new-menu",
                 "baseRefName": "winter",
@@ -3039,6 +3267,7 @@
             "title": "New menu",
             "link": "https://github.com/cafe/shop/pull/12",
             "version": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "changedAt": "2026-12-01T08:11:00Z",
             "actsAs": "sam",
             "fields": {
               "state": "merged",

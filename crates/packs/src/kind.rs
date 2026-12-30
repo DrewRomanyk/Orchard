@@ -1218,9 +1218,21 @@ impl Kind {
     }
 
     fn reading(&self, asked: &ToLook, body: &Json) -> Result<Look, String> {
-        const KNOWN: [&str; 13] = [
-            "title", "link", "version", "fields", "entries", "more", "data", "actsAs", "place",
-            "parts", "contains", "measured", "logs",
+        const KNOWN: [&str; 14] = [
+            "title",
+            "link",
+            "version",
+            "changedAt",
+            "fields",
+            "entries",
+            "more",
+            "data",
+            "actsAs",
+            "place",
+            "parts",
+            "contains",
+            "measured",
+            "logs",
         ];
         let body = fields_of(body, &KNOWN)?;
         let version = line_of(body.get("version"), "version", 200)?;
@@ -1287,6 +1299,7 @@ impl Kind {
             acts_as: acts_as.map(|name| one_line(&name)),
             reading: Reading {
                 version,
+                source_at: body.get("changedAt").map(changed_at).transpose()?,
                 fields,
                 entries,
                 more,
@@ -1709,6 +1722,10 @@ fn time_of(value: &Json) -> Result<String, String> {
         "a time must look like 2026-12-25T08:00:00Z".into()
     })?;
     Ok(time.into())
+}
+
+fn changed_at(value: &Json) -> Result<i64, String> {
+    moment_of(&time_of(value)?).ok_or_else(|| "changedAt is no day or hour that there is".into())
 }
 
 fn field_value(field: &Titled, value: &Json) -> Result<Value, String> {

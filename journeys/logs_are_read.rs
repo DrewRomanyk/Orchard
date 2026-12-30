@@ -453,3 +453,33 @@ fn a_log_with_a_gap_starts_nobody() {
     assert_eq!(shop.flag(), (true, 10));
     host.stop();
 }
+
+#[test]
+fn a_log_from_an_older_answer_reaches_no_agent() {
+    let shop = Shop::new();
+    let kind = "cafe/dated-log";
+    add_dated_source(&shop, "log-file", kind);
+    plays(&shop, &[&says("clear", "Nothing is new.")]);
+    let host = shop.host();
+    let (task, log) = with_logs_from(&shop, &host, kind);
+    lets_go(&host, &task, &log, true);
+    host.tap(&format!("/api/tasks/{task}/approve"), &chosen(&host, &task));
+    shop.merged(&task);
+    shop.passes(HOUR, 0.01);
+    until_share(&shop, &host, &task, 10);
+
+    fs::write(shop.path("changed"), "2026-01-01T08:00:00Z").unwrap();
+    shop.passes(DAY, 0.01);
+    let one = until_seen(&host, &task, |one| !readings(one).is_empty());
+    assert_eq!(readings(&one), ["cannot_tell"], "{one}");
+    assert_eq!(one["logs"]["used"], 0);
+    assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(0));
+    assert_eq!(shop.flag(), (true, 10));
+
+    fs::remove_file(shop.path("changed")).unwrap();
+    shop.passes(HOUR, 0.01);
+    let current = until_share(&shop, &host, &task, 50);
+    assert_eq!(readings(&current), ["clear", "cannot_tell"], "{current}");
+    assert_eq!(shop.place.number("SELECT count(*) FROM runs"), Some(1));
+    host.stop();
+}

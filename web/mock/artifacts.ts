@@ -189,7 +189,7 @@ function deployment(): Kept {
 
 const PANELS: Record<string, string> = { [PULL]: "../../kinds/pull-request/panel.html", [FLAG]: "../../kinds/flag-file/panel.html" };
 
-const needs = ({ state, request }: T.ArtifactAction): boolean => state === "asks" || state === "unsure" || (state === "asked" && request !== undefined && requestNeedsYou(request));
+const needs = ({ state, request }: T.ArtifactAction): boolean => state === "asks" || state === "unsure" || (request !== undefined && requestNeedsYou(request));
 
 const ONLY_YOU = "Only you can do this now, because your rules act there from then on.";
 const RESTS = {

@@ -78,7 +78,7 @@ pub use artifact_links::{
 };
 pub use artifact_moments::{KindProposes, MomentView};
 pub use artifacts::{
-    ArtifactNewsView, ArtifactView, CanAct, ChosenOver, EntryView, Kept, OfEvent, OfKind,
+    ArtifactNewsView, ArtifactView, CanAct, ChosenOver, EntryView, Kept, OLDER, OfEvent, OfKind,
     OwnAction, Seen, ToLook, WholeArtifact,
 };
 pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
@@ -780,6 +780,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         ("phases", "rollout", "TEXT"),
         ("rollouts", "found", "TEXT"),
         ("tasks", "number", "INTEGER"),
+        ("artifacts", "source_at", "INTEGER"),
+        ("artifacts", "older_since", "INTEGER"),
+        ("artifacts", "older_held", "INTEGER NOT NULL DEFAULT 0"),
+        ("still_resting", "uncertain_through", "INTEGER"),
         (
             "artifact_actions",
             "kept",
@@ -905,7 +909,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // of the one of now, so its end has to be the same too.
     let made: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
-        AND name IN ('steps_off','step_yeses','phase_facts','task_results','check_states','phase_owners')",
+        AND name IN ('steps_off','step_yeses','phase_facts','task_results','check_states','phase_owners','actions_for_owner')",
     )
     .fetch_all(&mut *tx)
     .await?;

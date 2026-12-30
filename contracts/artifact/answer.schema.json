@@ -97,6 +97,10 @@
               "$ref": "#/$defs/text",
               "maxLength": 200
             },
+            "changedAt": {
+              "description": "When its source last changed it. Leave it out if the source does not say that.",
+              "$ref": "#/$defs/time"
+            },
             "fields": {
               "type": "object",
               "propertyNames": {

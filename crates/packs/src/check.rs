@@ -702,6 +702,9 @@ impl<'a> Play<'a> {
             let (known, gone) = self.known.entry(id.clone()).or_default();
             match seen {
                 Seen::Reading(mut look) => {
+                    if (known.as_ref()).is_some_and(|known| known.may_be_after(&look.reading)) {
+                        continue;
+                    }
                     let asked = artifacts.iter().find(|one| one.id == id);
                     if asked.is_some_and(|one| one.measure.is_some()) {
                         shown.measured |= look.measured.is_some();
