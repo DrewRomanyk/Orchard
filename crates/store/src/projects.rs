@@ -464,6 +464,10 @@ impl Store {
         if upstream(&mut tx, tap.space, project).await?.as_ref() != was {
             return Ok(Refusal::Outdated.into());
         }
+        // An older Host could leave the right behind while disconnected.
+        if new.is_none() || was.is_none() {
+            crate::wishes::end_create_rule(&mut tx, tap, project, None).await?;
+        }
         sqlx::query("DELETE FROM upstreams WHERE space=? AND project=?")
             .bind(tap.space)
             .bind(project)

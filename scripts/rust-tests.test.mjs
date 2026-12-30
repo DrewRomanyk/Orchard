@@ -316,3 +316,14 @@ test("what another computer built runs here without Cargo", () => {
   assert.equal(status, 0, said);
   assert.match(said, /^test result: ok\. 1 passed/m);
 });
+
+test("each part reports every copy it played, including repeats", () => {
+  const report = join(root, "copies.json"), programs = { one: { a: "true", b_demo: "true", c_demo: "true" } };
+  const shares = [1, 2].map(at => {
+    const { status, said } = run(programs, "--part", `${at}/2`, "--times", "5", "--write", report);
+    assert.equal(status, 0, said);
+    return JSON.parse(readFileSync(report, "utf8")).share;
+  });
+  assert.deepEqual(shares.map(one => one.ran.filter(key => key.endsWith("_demo")).length), [5, 5]);
+  assert.deepEqual(shares.flatMap(one => one.ran).sort(), shares[0].all.flatMap(key => Array(5).fill(key)));
+});

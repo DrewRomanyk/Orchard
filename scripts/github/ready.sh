@@ -72,14 +72,20 @@ rust() {
 beside rust "${1:-}"
 GITHUB_TOKEN=$asks patiently "$bin/mise" install node pnpm uv
 if [ "${1:-}" = room ]; then
-  # Two programs of tests run the real Codex against a played model. Without it they say "Not tried". It may not stand beside Node,
-  # where the journeys want no agent. npm ends well without the program for this system, so only a Codex that answers counts.
-  codex() {
-    rm -rf "$HOME/.local/share/codex" && "$bin/mise" exec -- npm install --global --prefix "$HOME/.local/share/codex" --silent --ignore-scripts @openai/codex@0.179.0 \
-      && "$bin/mise" exec -- "$HOME/.local/share/codex/bin/codex" --version > /dev/null
+  # Tests use public clients against a scripted server. Keep them away from Node, where some journeys expect no agents.
+  # npm can silently skip a platform package. Both programs must answer before a test starts.
+  tools="$HOME/.local/share/orchard-check-tools"
+  claude="$tools/node_modules/@anthropic-ai/claude-code-${kind/macos/darwin}/claude"
+  clients() {
+    rm -rf "$tools" && mkdir -p "$tools" &&
+      cp "${0%/*}/tools/package.json" "${0%/*}/tools/package-lock.json" "$tools/" &&
+      "$bin/mise" exec -- npm ci --prefix "$tools" --ignore-scripts --no-audit --no-fund --silent &&
+      "$bin/mise" exec -- "$tools/node_modules/.bin/codex" --version > /dev/null &&
+      chmod +x "$claude" && "$bin/mise" exec -- "$claude" --version > /dev/null
   }
-  patiently codex
-  ln -s "$HOME/.local/share/codex/bin/codex" "$bin/codex"
+  patiently clients
+  ln -s "$tools/node_modules/.bin/codex" "$bin/codex"
+  ln -s "$claude" "$bin/claude"
 fi
 for one in "${all[@]}"; do wait "$one"; done
 # Whatever else mise.toml names one day.
