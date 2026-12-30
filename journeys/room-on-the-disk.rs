@@ -1847,8 +1847,8 @@ fn downloads_that_cannot_be_moved_away_stay_where_they_are() {
     assert_eq!(all_of(&now)["of"].as_array().unwrap().len(), 1);
 }
 
-/// The owner moves one of Orchard's folders to another place and leaves a link, while something in it was
-/// looked at. Nothing in it changed, but it is not Orchard's to remove any more.
+/// The owner moves a folder to another place and leaves a link, while Orchard looks at it or at something
+/// in it. Nothing in it changed, but it is not Orchard's to remove any more.
 #[test]
 fn nothing_goes_behind_a_link_that_came_after_the_last_look() {
     let mut world = World::new(PLENTY);
@@ -1861,14 +1861,13 @@ fn nothing_goes_behind_a_link_that_came_after_the_last_look() {
     let (at, hold) = Hold::at(&world.place, "downloads looked at|read copy compared");
     let limits = format!("{LIMITS}|just asked=0");
     world.start(&[("ORCHARD_LIMITS", &limits), ("ORCHARD_HOLD_AT", &at)]);
-    for (is, inside) in [
-        ("downloads", own.join("bun/large")),
-        ("copy", copy.join("HEAD")),
+    // The two kinds in turn, because the list after one of them was read while the link was there.
+    for (is, folder) in [
+        ("downloads", world.data("prepared")),
+        ("copy", world.data("private/folders")),
+        ("downloads", own.clone()),
+        ("copy", copy.clone()),
     ] {
-        let folder = match is {
-            "downloads" => world.data("prepared"),
-            _ => world.data("private/folders"),
-        };
         let shown = storage(&world);
         let of = shown["measured"]["clearable"].as_array().unwrap();
         let one = of.iter().find(|one| one["is"] == is).unwrap();
@@ -1882,8 +1881,8 @@ fn nothing_goes_behind_a_link_that_came_after_the_last_look() {
         hold.go_on();
         let cleared = &storage(&world)["cleared"];
         let counts = ["gone", "later", "stayed"].map(|name| cleared[name].as_i64().unwrap());
-        assert_eq!(counts, [0, 0, 1], "{is}");
-        assert!(inside.exists(), "{is}");
+        assert_eq!(counts, [0, 0, 1], "{}", folder.display());
+        assert!(own.join("bun/large").exists() && copy.join("HEAD").exists());
         fs::remove_file(&folder).unwrap();
         fs::rename(&moved, &folder).unwrap();
     }

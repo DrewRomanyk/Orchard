@@ -415,6 +415,8 @@ fn sizes(places: &Places, goes_on: impl Fn() -> bool) -> Option<(Vec<StorageUse>
         true => all.extend((tally.inside(&private).into_iter()).map(|path| named(path, true))),
         false => tally.is_short = true,
     }
+    let is_ours = |is: &StorageOf| *is != StorageOf::Other;
+    tally.is_short |= (all.iter()).any(|(is, path)| is_ours(is) && path.is_symlink());
     let mut uses = Vec::new();
     for is in StorageOf::ALL {
         let mut bytes: u64 = 0;
@@ -500,6 +502,19 @@ mod tests {
         write("prepared/p2/bun/file", 1);
         assert_eq!(downloads::clearable(&places, || true).len(), 1);
         assert!(downloads::clearable(&places, || false).is_empty());
+
+        // The owner's own link is all that they put there. One in the place of a folder of Orchard's hides it.
+        let is_short = || sizes(&places, || true).unwrap().1;
+        let at = |name: &str| places.root().join(name);
+        symlink(at("of-the-owner"), at("link-of-the-owner")).unwrap();
+        assert!(!is_short());
+        for ours in ["prepared", "private/folders"] {
+            fs::rename(at(ours), at("moved")).unwrap();
+            symlink(at("moved"), at(ours)).unwrap();
+            assert!(is_short(), "{ours}");
+            fs::remove_file(at(ours)).unwrap();
+            fs::rename(at("moved"), at(ours)).unwrap();
+        }
 
         // The other half cannot be read, and then it is not Orchard's own any more.
         let private = places.private();
