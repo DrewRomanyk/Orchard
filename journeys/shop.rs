@@ -190,6 +190,24 @@ impl Shop {
     }
 }
 
+/// The design with a log, which is linked. Nobody approved it yet.
+pub fn with_logs(shop: &Shop, host: &Orchard) -> (String, String) {
+    host.allow_spending();
+    agree(host, LOG);
+    shop.logs_at(shop.now() - MINUTE, "The shop opens");
+    let task = shop.task(host);
+    let log = format!(
+        "50% for 24 hours, 100% for 24 hours\nlogs: {}, at most 3 reads, ask me after 2 hours",
+        shop.path("shop.log").display()
+    );
+    let text = shop.design().replace("100% for 24 hours", &log);
+    let new = json!({ "after": 1, "text": text });
+    host.tap(&format!("/api/tasks/{task}/design"), &new);
+    shop.link_all(host, &task);
+    let log = shop.link(host, LOG, "shop.log", &task);
+    (task, log)
+}
+
 pub fn read_plans(task: &Value) -> Value {
     let plans = task["rolloutPlans"]["plans"].as_array().unwrap().iter();
     plans
