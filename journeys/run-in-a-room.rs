@@ -599,6 +599,19 @@ fn a_lead_works_in_a_closed_room() {
     };
     until(written, || "the Lead wrote nothing".into());
     until(|| shop.works(), || "nothing runs in the room".into());
+    // Nobody can tell it anything while it works, and the owner's words never wait without a word.
+    let kept = || shop.place.number("SELECT count(*) FROM lead_messages");
+    let before = kept();
+    let message = json!({
+        "text": "Look at the flag.", "steer": true, "generation": 1, "working": true, "newest": 1,
+    });
+    let (path, body) = shop.on_it((path, message));
+    let (_, said) = shop.host.refused(&path, &body);
+    assert_eq!(
+        said,
+        "This plugin cannot pass on words while its agent works."
+    );
+    assert_eq!(kept(), before);
     // Closing ends the room, and the next Host finishes what is left.
     shop.host.stop();
     shop.host = again(&shop.place, &[]);

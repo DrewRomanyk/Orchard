@@ -19,6 +19,7 @@ mod hidden;
 pub mod in_room;
 pub mod leash;
 pub mod limits;
+mod mouth;
 mod only_gateway;
 mod port;
 mod private;
@@ -39,10 +40,11 @@ mod way_out;
 mod written_program;
 
 pub use adapter::{
-    Adapter, Answer, Answered, Antigravity, Assignment, Availability, ByUse, Claude, Codex,
+    Adapter, Answer, Answered, Antigravity, Assignment, Availability, Became, ByUse, Claude, Codex,
     Conversation, Effort, Ending, Exit, Failure, Heard, Kind, LONGEST_ANSWER, LONGEST_CALL, LeftOf,
-    LineKind, LogLine, McpCommand, Model, Person, Reader, Reset, StandIn, Stream, TokenCommand,
-    WhatIsLeft, WhyNot, is_a_model, is_an_id, run_to_end, steers, told_to_stop, tool_log_says_why,
+    LineKind, LogLine, McpCommand, Model, OwnerWords, Person, Reader, Reset, StandIn, Steered,
+    Stream, Talks, TokenCommand, WhatIsLeft, WhyNot, is_a_model, is_an_id, run_to_end, steers,
+    told_to_stop, tool_log_says_why,
 };
 pub use agent_room::{AgentRoom, Needs, end_room};
 pub use attempt::Attempt;
