@@ -542,7 +542,7 @@ function makesReady(words, { fails, waits = [], free = 85e6, computer = "Linux x
   const home = mkdtempSync(path(tmpdir(), "ready-")), bin = path(home, "stand-ins"), asked = path(home, "asked");
   try {
     mkdirSync(bin);
-    for (const real of ["bash", "mkdir", "chmod", "ln", "rm", "cat", "awk", "grep"]) symlinkSync(execFileSync("/bin/sh", ["-c", `command -v ${real}`], { encoding: "utf8" }).trim(), path(bin, real));
+    for (const real of ["bash", "mkdir", "chmod", "ln", "rm", "cat", "cp", "awk", "grep"]) symlinkSync(execFileSync("/bin/sh", ["-c", `command -v ${real}`], { encoding: "utf8" }).trim(), path(bin, real));
     const stands = `#!/bin/bash
 name=\${0##*/}
 says="$name $*"
@@ -556,6 +556,12 @@ fi
 case $name in
   uname) [ "$1" = -s ] && echo "\${COMPUTER% *}" || echo "\${COMPUTER#* }" ;;
   df) echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; echo "/dev/root 150000000 1 $FREE 42% /" ;;
+  mise) if [ "$3 $4" = "npm ci" ]; then
+    for arch in linux-x64 darwin-arm64; do
+      dir="$6/node_modules/@anthropic-ai/claude-code-$arch"
+      mkdir -p "$dir" && : > "$dir/claude"
+    done
+    fi ;;
   shasum) cat > /dev/null ;;
   curl) while [ "$1" != -o ]; do shift; done; cat "$0" > "$2" ;;
 esac
@@ -569,7 +575,7 @@ esac
     rmSync(home, { recursive: true });
   }
 }
-const PACKAGES = "sudo apt-get install -y -qq bubblewrap socat tmux", CODEX = "mise exec -- npm install", CRATES = "mise exec -- cargo fetch --quiet --locked", TOOLCHAIN = "mise install rust", NODE = "mise install node pnpm";
+const PACKAGES = "sudo apt-get install -y -qq bubblewrap socat tmux", CODEX = "mise exec -- npm ci", CRATES = "mise exec -- cargo fetch --quiet --locked", TOOLCHAIN = "mise install rust", NODE = "mise install node pnpm";
 const has = (asked, start) => asked.some(line => line.replace(/^token /, "").startsWith(start));
 
 test("each job gets the tools that it needs, and only mise has the token", () => {
@@ -602,6 +608,10 @@ test("a Mac of GitHub gets its own mise and nothing of Linux, and any other comp
   for (const one of [TOOLCHAIN, `${NODE} uv`, CODEX, CRATES]) assert(has(asked, one), one);
   assert(!has(asked, "sudo"));
   const loaded = some => some.find(line => line.startsWith("curl ")).split("/").at(-1);
+  for (const [calls, platform] of [[asked, "darwin-arm64"], [makesReady(["room"]).asked, "linux-x64"]]) {
+    assert(calls.some(line => line.endsWith(`/@anthropic-ai/claude-code-${platform}/claude --version`)));
+    assert(calls.some(line => line.startsWith(CODEX) && line.includes("--ignore-scripts")));
+  }
   assert.match(loaded(asked), /-macos-arm64$/);
   assert.match(loaded(makesReady(["room"]).asked), /-linux-x64$/);
   for (const computer of ["Darwin x86_64", "Linux aarch64"]) {
@@ -620,7 +630,7 @@ test("a job whose tools are not all there does not begin, whichever of them is m
   assert.match(makesReady(["room"], { fails: "^curl" }).stderr, /That failed, so it runs once more in 60 seconds: curl/);
   // How often each is asked for: every download five times, and new lists of packages stand between two of them.
   for (const [fails, times] of [["^curl", 5], ["^shasum", 1], ["^sudo sysctl", 1], ["^sudo apt-get install", 10], ["^sudo apt-get", 10], ["^mise install rust", 5], ["^mise install node", 5], ["^mise exec -- npm", 5],
-    ["^mise exec -- .*codex --version$", 5], ["^mise exec -- cargo fetch", 5], ["^mise install$", 5]]) {
+    ["^mise exec -- .*codex --version$", 5], ["^mise exec -- .*claude --version$", 5], ["^mise exec -- cargo fetch", 5], ["^mise install$", 5]]) {
     const { status, asked } = makesReady(["room"], { fails });
     assert.notEqual(status, 0, `${fails} failed, and nobody noticed`);
     assert.equal(asked.filter(line => new RegExp(fails).test(line.replace(/^token /, ""))).length, times, fails);
@@ -648,19 +658,19 @@ test("new lists of packages and the deletion of 8 GB take time only where they a
   assert(has(makesReady(["room"], { free: 30e6 }).asked, "sudo rm -rf /usr/share/dotnet /opt/hostedtoolcache/CodeQL"));
 });
 
-test("Codex counts only once it answers, and each try begins anew", () => {
+test("both clients count only once they answer, and each try begins anew", () => {
   const ready = readFileSync(new URL("ready.sh", import.meta.url), "utf8"), [patiently] = /^patiently\(\) \{\n[^]*?^\}\n/m.exec(ready);
-  const [codex] = /^ {2}codex\(\) \{\n[^]*?^ {2}\}\n(?= {2}patiently codex\n)/m.exec(ready), home = mkdtempSync(path(tmpdir(), "codex-"));
+  const [clients] = /^ {2}clients\(\) \{\n[^]*?^ {2}\}\n(?= {2}patiently clients\n)/m.exec(ready), home = mkdtempSync(path(tmpdir(), "codex-"));
   try {
-    writeFileSync(path(home, "mise"), `#!/bin/bash\nif [ "$3" = npm ]; then echo npm; [ ! -e "$HOME/.local/share/codex" ] || exit 9; mkdir -p "$HOME/.local/share/codex"; else echo asks >> "$HOME/asked"; [ "$(wc -l < "$HOME/asked")" -gt 2 ]; fi\n`, { mode: 0o755 });
-    const { status, stdout } = spawnSync("bash", ["-euo", "pipefail", "-c", `sleep() { echo "pause $1"; }; bin=$HOME\n${patiently}${codex}patiently codex || exit 7; echo ready`], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: home } });
+    writeFileSync(path(home, "mise"), `#!/bin/bash\nif [ "$3" = npm ]; then echo npm; [ ! -e "$tools/done" ] || exit 9; touch "$tools/done" "$tools/claude"; elif [[ "$3" = */claude ]]; then echo asks >> "$HOME/asked"; [ "$(wc -l < "$HOME/asked")" -gt 2 ]; fi\n`, { mode: 0o755 });
+    const { status, stdout } = spawnSync("bash", ["-euo", "pipefail", "-c", `sleep() { echo "pause $1"; }; bin=$HOME; tools=$HOME/tools; export tools; claude=$tools/claude\n${patiently}${clients}patiently clients || exit 7; echo ready`, fileURLToPath(new URL("ready.sh", import.meta.url))], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: home } });
     assert.deepEqual([status, stdout], [0, "npm\npause 5\nnpm\npause 15\nnpm\nready\n"]);
   } finally {
     rmSync(home, { recursive: true });
   }
   // Whoever adds a download has to give it the time too, and none may fail without a word.
   const [packages] = /^ {2}packages\(\) \{\n[^]*?^ {2}\}\n(?= {2}beside patiently packages\n)/m.exec(ready);
-  const loads = ready.replace(codex, "").replace(packages, "").split("\n").filter(line => !line.trim().startsWith("#") && /\b(curl|apt-get|mise" install|npm install|codex|packages|cargo fetch|wget|gh api)\b/.test(line) && !line.trim().startsWith("ln -s"));
+  const loads = ready.replace(clients, "").replace(packages, "").split("\n").filter(line => !line.trim().startsWith("#") && /\b(curl|apt-get|mise" install|npm (install|ci)|clients|packages|cargo fetch|wget|gh api)\b/.test(line) && !line.trim().startsWith("ln -s"));
   assert.equal(loads.length, 8);
   assert.deepEqual(loads.filter(line => !/^ *(beside |GITHUB_TOKEN=\$asks |\[ "\$1" != room \] \|\| )?patiently /.test(line) || /patiently .*\|\|/.test(line)), []);
   assert.match(ready, /^#![^\n]*\n(#[^\n]*\n)*set -euo pipefail\n/, "the first that fails ends it");
