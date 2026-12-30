@@ -62,7 +62,6 @@ function gitHub(path) {
     answer({ workflow_runs: now.runs.slice(size * (page - 1), size * page) });
   }
   else if (what.includes("/actions/jobs/")) answer(now.logs[/jobs\/(\d+)\/logs/.exec(what)[1]]);
-  else if (what.includes("/actions/runs/")) answer({ jobs: now.jobs[/runs\/(\d+)\/jobs/.exec(what)[1]].slice(what.includes("filter=all") ? 0 : -1) });
   else if (what === "graphql") {
     const one = now.pulls.find(one => args.includes(`number=${one.number}`));
     if (!/itemTypes:\[HEAD_REF_FORCE_PUSHED_EVENT,HEAD_REF_DELETED_EVENT\]/.test(fields.query)) process.exit(1);
@@ -71,7 +70,7 @@ function gitHub(path) {
   } else if (group === "api" && what.includes("/pulls/")) {
     const one = now.pulls.find(one => what.endsWith(`/pulls/${one.number}`)), here = { id: 7, full_name: "somebody/some" };
     answer({ state: one.state === "OPEN" ? "open" : "closed", user: { login: "somebody" }, ...one.asked, head: { sha: one.headRefOid, repo: here, ...one.asked?.head }, base: { repo: here, ...one.asked?.base } });
-  } else if (/\/actions\/runs\/\d+\/jobs\?/.test(what)) answer({ jobs: now.runs.find(one => what.includes(`/${one.id}/`))?.jobs });
+  } else if (/\/actions\/runs\/\d+\/jobs\?/.test(what)) answer({ jobs: now.runs.find(one => what.includes(`/${one.id}/`))?.jobs ?? now.jobs[/runs\/(\d+)\/jobs/.exec(what)[1]]?.slice(what.includes("filter=all") ? 0 : -1) });
   else if (/\/actions\/runs\/\d+$/.test(what)) answer(now.runs.find(one => what.endsWith(`/${one.id}`)) ?? {});
   else if (what.includes("/collaborators/")) answer({ permission: now.may[/collaborators\/(.+)\/permission$/.exec(what)[1]] ?? "none" });
   else if (group === "api") {
@@ -591,7 +590,7 @@ test("a guarding test that failed once closes trunk until it passed 20 times at 
   refuses(/^trunk is closed, because this test guards something .*It failed again when it was repeated at rest: https:\/\/example\.test\/actions\/runs\/906\. Until that is over only a repair merges\. If this is one: merge 1 --repairs "<how>"$/m);
   assert.match(run("status").out, /^trunk is closed, .*\nOnly a repair merges now\.$/m);
   // Its repair merges, if it has the commit in it. What this script says of that is no review that nobody can read.
-  works("merge", "1", "--repairs", "One tap is one tap");
+  assert.match(works("merge", "1", "--repairs", "One tap is one tap"), /^trunk is closed, because this test guards something /m);
   assert.match(hub().said[0], /^trunk is closed, .*says whoever merges: One tap is one tap$/);
   change(now => Object.assign(now.pulls[0], { state: "OPEN" }).comments.push({ authorAssociation: "OWNER", createdAt: ago(0), body: now.said[0] }));
   works("merge", "1", "--repairs", "One tap is one tap");
