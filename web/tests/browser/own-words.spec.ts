@@ -2,7 +2,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { amid } from "./typing.ts";
 import { CANNOT_GO_ON } from "../../mock/fates.ts";
-import { asksFor, audit, expect, more, NOTHING_SENT, type Orchard, presses, rested, SEND, sendAs, sidebar, slowly, test, tray, usually } from "./orchard.ts";
+import { asksFor, audit, expect, more, NOTHING_SENT, type Orchard, presses, rested, SEND, sendAs, sidebar, slowly, takes, test, tray, usually } from "./orchard.ts";
 
 // What the owner can do with their words while an agent works: one button in two halves, wherever they write to one.
 
@@ -1083,6 +1083,28 @@ test("another model for an interrupted Lead is asked about first, because that L
   await expect(asks.getByRole("button", { name: "Change the model" })).toHaveAttribute("aria-disabled", "true");
   await asks.getByRole("button", { name: "Cancel" }).click();
   await expect(asks).toHaveCount(0);
+  expect(orchard.sent()).toHaveLength(had);
+});
+
+test("in the settings too another model for an interrupted Lead says that it then does not go on", async ({ page, orchard }) => {
+  await interrupts(page, orchard, "the Lead");
+  await interrupt(page);
+  await expect(page.getByRole("log").getByText(SOON)).toBeVisible();
+  const had = orchard.sent().length;
+  await page.goto(`${orchard.url}#/projects/prj-orchard/settings/lead`);
+  await page.getByRole("button", { name: "Change the Lead" }).click();
+  const form = page.locator(".panel").filter({ hasText: "Who sees questions first?" });
+  await expect(form).not.toContainText("You interrupted the Lead");
+  await asksFor(form, "GPT Large");
+  await expect(form).toContainText("You interrupted the Lead, and it is about to go on with your words. Saving this keeps it from that. Questions that it was looking at come to you. Your words go to it with your next tap on Send.");
+  await audit(page);
+  // It went on while they read. The same account then lets it work.
+  orchard.mock.goesOnIn(IDS["the Lead"]);
+  await expect(form).toContainText("whether the Lead goes on");
+  await expect(form).toContainText("The Lead at work goes on with what it has.");
+  await expect(form).not.toContainText("keeps it from that");
+  await takes(form, "Claude Code");
+  await expect(form).toContainText("The Lead is at work, and saving this stops it now. Questions that it was looking at come to you.");
   expect(orchard.sent()).toHaveLength(had);
 });
 

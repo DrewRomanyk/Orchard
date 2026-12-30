@@ -7,6 +7,7 @@ import { Conversation } from "../talk/Conversation.tsx";
 import { Place, Wait } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { closed } from "../ui/focus.ts";
+import { toSettings } from "../ui/groups.ts";
 import { go, href, swapPanel } from "../ui/route.ts";
 import { same } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, useRead, useSending, useStatus } from "../ui/use.ts";
@@ -124,8 +125,9 @@ function Choosing({ project, lead }: { project: Project; lead: Lead }) {
   const saving = useSending(path);
   const offered = useRead(now.asks && account && hasLimits(account) && (account.available || account.limit !== undefined) ? paths.read.models(account.id) : undefined).value;
   // The Host starts nothing by itself with what the tool does not list. So whatever is taken in its place lets questions start it again,
-  // unless something else keeps it from that, such as how its last run ended.
-  const wakes = lead.startsItself && lead.detail === undefined && !isGoingOn(lead.run) && !isListed(now.asks ?? {}, offered);
+  // unless it needs something else of the owner first: a yes for the account, or their words after a run that stopped or was interrupted.
+  const asksFirst = account?.starts === "ask" || account?.budget === "not_set";
+  const wakes = lead.startsItself && !asksFirst && lead.status !== "stopped" && !isGoingOn(lead.run) && !isListed(now.asks ?? {}, offered);
   // It hangs on the button of the list, which has the focus again once that is gone.
   const later = (next: Agent | null) => void closed().then(() => ask({ next }));
   const pick = (next: Agent, effort?: true) => {
@@ -154,7 +156,7 @@ function Choosing({ project, lead }: { project: Project; lead: Lead }) {
           <ModelPicker id={who} quiet setting saves="for the project" disabled={saving || !online} called="Who answers" none="The Lead" accounts={accounts} chosen={now} onPick={pick} whyNot={notReady} alone={lead.startsItself}
             others={[{ title: "Nobody", says: "Every question comes straight to you.", chosen: false, onPick: () => later(null) }]}>
             {account && <Known account={account} who="Lead" />}
-            <p><a className="text-primary" href={href(["projects", project.id, "settings"])}>Automatic starts: {!lead.startsItself ? "off" : account && (account.starts === "ask" || account.budget === "not_set") ? "on, but not allowed for this account yet" : "on"}</a></p>
+            <p><a className="text-primary" href={toSettings(project.id, "lead")}>Automatic starts: {!lead.startsItself ? "off" : asksFirst ? "on, but not allowed for this account yet" : "on"}</a></p>
           </ModelPicker>
         ) : <span>The accounts have not loaded.</span>}
         {saving && <span>Saving…</span>}

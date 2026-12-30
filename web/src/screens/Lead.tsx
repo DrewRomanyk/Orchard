@@ -17,7 +17,7 @@ import { sentAsks, takesChanged, useChosen, useTakes } from "./Asks.tsx";
 import { accountsChanged, notReady, terms } from "./facts.ts";
 import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
-import { EndsRights, RIGHTS, useRights } from "./LeadQuestion.tsx";
+import { Ends, ENDS, endsOf, EndsRights, RIGHTS, useRights } from "./LeadQuestion.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { Bill, hasBill, PaidBy } from "./Paid.tsx";
 import { Through } from "./Plugins.tsx";
@@ -133,12 +133,13 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
   // The setting keeps what the owner chose. What that means now is news all the same, if it changes while they look at it.
   const takes = useTakes(agent, accounts);
   const ends = now !== undefined && now.accountId !== chosen;
+  const changes = now !== undefined && !same(agent, { accountId: now.accountId, ...sentAsks(now) });
   const rights = useRights(project, now);
   const shown = useShown(rights === undefined ? undefined : {
     lead: now && { accountId: now.accountId, startsItself: now.startsItself, ...(now.asks && { asks: now.asks }) },
-    working: now?.status === "working" ? now.run?.generation : undefined,
+    ...endsOf(now),
     accounts: accounts.map(terms), takes, chose: agent ?? undefined, rights,
-  }, { rights: () => (ends ? RIGHTS : undefined), takes: takesChanged, chose: () => undefined, lead: "the Lead of this project", working: "whether the Lead is at work", accounts: (was, now) => accountsChanged(was, now, chosen) });
+  }, { rights: () => (ends ? RIGHTS : undefined), takes: takesChanged, chose: () => undefined, lead: "the Lead of this project", ...ENDS, waits: () => (ends ? ENDS.waits : undefined), accounts: (was, now) => accountsChanged(was, now, chosen) });
   const account = accounts.find((a) => a.id === chosen);
   // The owner can change that for an account that is paid by use.
   const never = account?.starts === "ask" && account.byUse === undefined;
@@ -182,10 +183,12 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
           )}
         </>
       )}
-      {now?.status === "working" && chosen !== now.accountId && (
-        <p className="note"><b>Saving this stops the Lead,</b> which is at work now. Its open questions come to you.</p>
+      {changes && (
+        <div className="note grid gap-2 empty:hidden">
+          <Ends by="saving this" lead={now} stays={!ends} next={!agent ? undefined : ends ? "the new Lead" : "it"} />
+          {ends && <EndsRights by="saving this" project={project.id} rights={rights} />}
+        </div>
       )}
-      {ends && <div className="note grid gap-2 empty:hidden"><EndsRights by="Saving this" project={project} lead={now} /></div>}
       {account && now?.status === "working" && chosen === now.accountId && !same(agent?.asks ?? {}, now.asks ?? {}) && (
         <p className="note">The Lead at work goes on with what it has. Its next run asks for this.</p>
       )}

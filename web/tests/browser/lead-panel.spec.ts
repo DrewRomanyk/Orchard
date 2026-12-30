@@ -467,7 +467,12 @@ test("no question says that the Lead can start again while something else keeps 
   await asksFor(page, "GPT Small");
   const act = asks(page).getByRole("button", { name: "Change the model" });
   await expect(act).toBeEnabled();
-  lead.detail = "The Lead’s last run failed.";
+  // Its limit passes by itself, and then a question starts it. So that still has to be said.
+  lead.detail = "The Lead’s account is at its usage limit, so the Lead did not start by itself.";
+  mock.changed([], ["prj-orchard"]);
+  await expect(asks(page)).toContainText("can then start the Lead again");
+  await expect(act).toBeEnabled();
+  lead.status = "stopped";
   mock.changed([], ["prj-orchard"]);
   await expect(act).toHaveAttribute("aria-disabled", "true");
   await expect(asks(page)).toContainText("what starts the Lead");
@@ -478,6 +483,55 @@ test("no question says that the Lead can start again while something else keeps 
   await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex, GPT Small");
   await expect(asks(page)).toHaveCount(0);
   expect(orchard.sent()).toHaveLength(1);
+  // The same where its account asks the owner first.
+  Object.assign(mock.project("prj-orchard").lead!, { status: "idle", asks: { model: "gpt-old" } });
+  mock.world.accounts.find(({ id }) => id === "acc-codex")!.starts = "ask";
+  mock.changed([], ["prj-orchard"]);
+  await expect(chosen(page)).toHaveAccessibleName(/gpt-old/);
+  await asksFor(page, "GPT Large");
+  await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex, GPT Large");
+  await expect(asks(page)).toHaveCount(0);
+  expect(orchard.sent()).toHaveLength(2);
+});
+
+test("questions that wait for a Lead that rests come to the owner with another one, and the question says so", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  rests(orchard);
+  const lead = mock.project("prj-orchard").lead!;
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  await takes(page, "Claude Code");
+  const act = asks(page).getByRole("button", { name: "Change the Lead" });
+  await expect(act).toBeEnabled();
+  await expect(asks(page)).not.toContainText("Questions that");
+  lead.waiting = [{ id: "m-1", kind: "question", text: "Which one?", at: new Date().toISOString() }];
+  mock.changed([], ["prj-orchard"]);
+  await expect(asks(page)).toContainText("Questions that wait for the Lead come to you.");
+  await expect(act).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+  await expect(asks(page)).toHaveCount(0);
+  // Another model keeps them.
+  await asksFor(page, "GPT Large");
+  await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex, GPT Large");
+  await expect(asks(page)).toHaveCount(0);
+});
+
+test("the question says for whom the other account runs, and nothing else while it goes away after the tap", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  rests(orchard);
+  Object.assign(mock.project("prj-orchard").lead!, { accountId: "acc-claude", startsItself: false });
+  await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+  await takes(page, "Codex");
+  await expect(asks(page)).toContainText("Orchard cannot tell who is signed in to Codex, so it runs as whoever that is then.");
+  await page.evaluate(() => {
+    const said = new Set<string>();
+    Object.assign(window, { said });
+    new MutationObserver(() => { for (const one of document.querySelectorAll("[role=dialog] h2, [role=dialog] [role=status]")) if (one.textContent) said.add(one.textContent); }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await asks(page).getByRole("button", { name: "Change the Lead" }).click();
+  await expect(chosen(page)).toHaveAccessibleName(/^Who answers: Codex/);
+  await expect(asks(page)).toHaveCount(0);
+  const said = await page.evaluate(() => [...(window as unknown as { said: Set<string> }).said]);
+  expect(said.filter((one) => /Changed while|Change the effort/.test(one))).toEqual([]);
 });
 
 test.describe("while an answer is held back", () => {
@@ -621,6 +675,7 @@ test("the right to start by itself never goes along to another account, and none
   await asks(page).getByRole("button", { name: "Cancel" }).click();
   await takes(page, "Stand-in");
   await expect(asks(page)).toContainText("A worker’s question does not start this Lead before you allow that in the settings.");
+  await expect(asks(page).getByRole("link", { name: "the settings" })).toHaveAttribute("href", "#/projects/prj-orchard/settings/lead");
   await expect(asks(page).getByRole("checkbox")).toHaveCount(0);
   await asks(page).getByRole("button", { name: "Change the Lead" }).click();
   await expect(asks(page)).toHaveCount(0);
@@ -686,7 +741,7 @@ test("what the Lead may do without a tap ends with it, and the question and the 
   const { mock } = orchard;
   rests(orchard);
   mock.project("prj-orchard").upstream = { host: "github.com", repository: "tide/timer", branch: "next", readAt: "2026-12-21T09:00:00Z" };
-  const ENDS = "ends what else the Lead may do without asking you. It then waits for you, until you allow it again.";
+  const ENDS = "ends what else you allowed this Lead to do without asking you.";
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   await takes(page, "Claude Code");
   await expect(asks(page).getByRole("button", { name: "Change the Lead" })).toBeEnabled();
