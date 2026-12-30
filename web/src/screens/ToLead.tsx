@@ -3,7 +3,8 @@ import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Agent, BeginWithLead, Begun, LeadMessage, Project, WriteToLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { beside, DRAFT_GONE, DraftChip, Composer, giveBack, hasLines, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, putAway, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
+import { DRAFT_GONE, DraftChip, Composer, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
+import { beside, giveBack, hasLines, letGo, sentAway, startOf, tappedOf, toldOf } from "../talk/sent.ts";
 import { useAgentSays } from "../talk/Agent.tsx";
 import { nextAs } from "../talk/models.ts";
 import { isWaiting } from "../talk/steps.ts";
@@ -57,8 +58,6 @@ type Changes = { [K in keyof Start]?: Start[K] | undefined };
  */
 interface Tapped { requestId: string; body: Omit<BeginWithLead, "requestId">; newest: number }
 
-const startOf = (key: string) => `${key} start`;
-const tappedOf = (key: string) => `${key} begun`;
 const sentFrom = (key: string) => `${paths.beginnings} ${key}`;
 
 /** Where such a tap went, if nobody knows its end: a project's ID, or "new". Until then these words go nowhere else. */
@@ -76,6 +75,7 @@ export function useChosenLead(key: string): { accountId: string | undefined; new
 
 /** Adds the owner's words for one thing to those for another, with what they chose there. Nothing that stands there is lost. */
 export function moveWords(host: ReturnType<typeof useHost>, from: string, to: string): void {
+  host.catchUp(to);
   const words = host.draft<string>(from) ?? "";
   if (words.trim()) seenWith(from, to, !host.draft<string>(to)?.trim());
   addWords(host, to, words);
@@ -84,25 +84,9 @@ export function moveWords(host: ReturnType<typeof useHost>, from: string, to: st
   for (const one of [from, startOf(from)]) host.setDraft(one, undefined);
 }
 export function addWords(host: ReturnType<typeof useHost>, to: string, words: string): void {
+  host.catchUp(to);
   const there = host.draft<string>(to) ?? "";
   if (words.trim() && !hasLines(there, words)) host.setDraft(to, beside(there, words));
-}
-
-/**
- * Lets go of a tap without knowing its end. The folder of a new project stays the one that was sent: if it was made after all,
- * the next tap is refused, and does not make a second one beside it.
- */
-function letGo(host: ReturnType<typeof useHost>, key: string): void {
-  const body = host.draft<Tapped>(tappedOf(key))?.body, project = body?.project;
-  giveBack(host, key, body);
-  if (project) host.setDraft(startOf(key), { ...host.draft<Start>(startOf(key)), name: project.name, folder: project.folder });
-  host.setDraft(tappedOf(key), undefined);
-}
-
-/** Nothing of a tap that arrived is left to send. */
-function gone(host: ReturnType<typeof useHost>, key: string, { body }: Tapped): void {
-  putAway(host, key, body.text);
-  for (const one of [startOf(key), tappedOf(key)]) host.setDraft(one, undefined);
 }
 
 interface Goes {
@@ -180,7 +164,7 @@ function HasLead({ project, label, without, written, quiet = false, next, back, 
   return (
     <>
       {talk && !quiet && <Also project={project.id} talk={talk} />}
-      <Composer {...field} to={theLead(project.id, lead)} talk={talk} change={change} without={without} done={() => host.setDraft(startOf(written.key), undefined)} next={(arrived) => next(project.id, madeFor(arrived))} {...(back && { back })} {...(thread && { thread })} draft={draft} initiative={initiative} begins={begins}
+      <Composer {...field} to={theLead(project.id, lead)} talk={talk} change={change} without={without} next={(arrived) => next(project.id, madeFor(arrived))} {...(back && { back })} {...(thread && { thread })} draft={draft} initiative={initiative} begins={begins}
         {...rests} tools={<>{tools}<LeadTool project={project} lead={lead} /></>} />
       {account && (notReady(account) !== undefined || account.limit) && written.text && <Stays />}
     </>
@@ -206,7 +190,7 @@ function useArrival(key: string, next: Goes["next"]): void {
   useEffect(() => {
     if (to !== undefined) {
       host.forget(at);
-      gone(host, key, tapped!);
+      sentAway(host, key, tappedOf(key));
       next(to, made);
     }
   }, [host, key, at, to]);
@@ -225,11 +209,7 @@ function useLeftOver(project: Project | undefined, { key, told, tell }: Written,
   const change = useChange(undefined, true);
   const busy = useSending(at) || change.busy;
   const known = !useRenewing() && !busy && said !== undefined;
-  const done = () => {
-    tell(undefined);
-    putAway(host, key, told?.text);
-    host.setDraft(startOf(key), undefined);
-  };
+  const done = () => sentAway(host, key, toldOf(key));
   const free = () => {
     giveBack(host, key, told);
     tell(undefined);
@@ -331,7 +311,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
     void change.send<Begun, BeginWithLead>(paths.beginnings, sent.body, {
       say: fresh ? "The project is there, and its Lead has started with your words" : begins ? "The initiative is there. The Lead has started with your words" : "The Lead has started and gets your words", at,
       // Whatever became of the page, nothing of this is left to send.
-      done: () => gone(host, key, sent),
+      done: () => sentAway(host, key, tappedOf(key)),
       refused: () => { giveBack(host, key, sent.body); tell(undefined); },
       again: tapped !== undefined,
       next: ({ projectId, initiativeId }) => next(projectId, initiativeId),

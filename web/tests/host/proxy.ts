@@ -102,7 +102,8 @@ export class Proxy {
       if (!change) res.on("close", () => asked.destroy());
       asked.end(body);
     });
-    if (change && this.loseAnswers !== false && (this.loseAnswers === true || path.endsWith(this.loseAnswers))) {
+    const signOut = req.method === "DELETE" && path === "/api/session" && this.loseAnswers === path;
+    if ((change || signOut) && this.loseAnswers !== false && (this.loseAnswers === true || path.endsWith(this.loseAnswers))) {
       await buffer(answer);
       return void res.destroy();
     }

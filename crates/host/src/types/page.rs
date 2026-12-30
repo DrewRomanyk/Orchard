@@ -234,6 +234,9 @@ const BYTES: &str = "bytes free reserve whole";
 /// A moment in milliseconds, which the page sends. The Host refuses one that is more than a year away.
 const MOMENT: &str = "until";
 
+/// The same by this computer's clock, one higher at most for each session that began since. `door.rs` makes it.
+const BEGAN: &str = "began";
+
 /// A moment in milliseconds on the store's one clock, which never runs more than one step for each write
 /// ahead of the time.
 const CLOCK: &str = "since";
@@ -244,6 +247,11 @@ const CLOCK: &str = "since";
 fn no_number_loses_digits_in_the_page() {
     let microseconds_in_a_year = 365 * 24 * 60 * 60 * 1_000_000;
     assert_eq!(EXACT / microseconds_in_a_year, 285);
+    assert_eq!(
+        EXACT / (microseconds_in_a_year / 1000),
+        285_616,
+        "years for a clock in milliseconds"
+    );
 
     let types = fs::read_to_string(FILE).unwrap();
     let is_number = |of: &str| {
@@ -262,7 +270,7 @@ fn no_number_loses_digits_in_the_page() {
         .chain(SMALL.split_whitespace())
         .chain(SHOWN.split_whitespace())
         .chain(BYTES.split_whitespace())
-        .chain([WRITTEN, MOMENT, CLOCK])
+        .chain([WRITTEN, MOMENT, CLOCK, BEGAN])
         .chain(outside)
         .collect();
     assert_eq!(numbers, known, "what keeps a new one below {EXACT}?");

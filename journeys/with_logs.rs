@@ -344,7 +344,37 @@ async fn a_schedule_that_ends_does_not_answer_what_an_agent_found() -> Result<()
     Ok(())
 }
 
-/// Whoever takes the flag over has decided about it.
+#[tokio::test]
+async fn allowing_an_unwatched_flag_again_does_not_restore_log_access() -> Result<()> {
+    let mut menu = Menu::reads().await?;
+    assert!(menu.answers(Says::Found, "Prices are missing.").await?);
+    menu.tick().await?;
+    let schedule = menu.view().await?.schedule.text;
+    menu.went_back().await?;
+    done(menu.lets_go("codex", false).await?);
+    menu.now += HOUR;
+    menu.sees_who_has().await?;
+    assert_eq!(menu.left_behind().await?, (1, true));
+    let one = [(&*menu.flag, &*schedule)];
+    let refused = lets(&menu, (1, 1), &one).await?;
+    assert!(
+        matches!(refused, Tapped::Refused(Refusal::Schedule(_))),
+        "{refused:?}"
+    );
+    assert_eq!(menu.left_behind().await?, (1, true));
+    done(menu.lets_go("codex", true).await?);
+    done(lets(&menu, (1, 1), &one).await?);
+    assert_eq!(menu.left_behind().await?, (0, false));
+    assert_eq!(
+        menu.view().await?.found.as_deref(),
+        Some("Prices are missing.")
+    );
+    assert_eq!(menu.later(DAY).await?, Next::Asks(Ask::LogsFound(50.0)));
+    assert_eq!(menu.agents().await?, 1);
+    assert_eq!(menu.wrote, [10.0]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn taking_the_flag_over_answers_what_an_agent_found() -> Result<()> {
     let mut menu = Menu::reads().await?;

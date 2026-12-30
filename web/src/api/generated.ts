@@ -4493,6 +4493,8 @@ export type RolloutPlan = {
   before?: string,
   /** What else has to happen after it is off, if that is not enough. */
   notEnough?: string,
+  /** The one of `Task.rollouts` that nobody watches now, and that this yes lets Orchard move again. */
+  again?: string,
   /**
    * Set if an agent reads a log before each further step, once that log is linked.
    * `ReadPlan.reader` says which agent.
@@ -4514,7 +4516,8 @@ export type RolloutPlans = {
  * - `off`: Orchard turns it off, or tries that again.
  * - `replaced`: another design was approved.
  * - `left`: the owner moves the flag now.
- * - `over`: its task was dropped, or an older Orchard came back.
+ * - `over`: its task was dropped, or an older Orchard came back. If `can` has `leave` then, somebody can
+ * have the flag, nobody watches it, and the owner did not say how it goes on.
  */
 export type RolloutState = "waits" | "opens" | "stands" | "asks" | "off" | "done" | "replaced" | "left" | "over";
 
@@ -4974,6 +4977,18 @@ export type Session = {
   pageKey?: string,
   /** Only stand-ins work here, and everything is gone when Orchard stops. */
   demo?: boolean,
+  /**
+   * Higher than for every session that began before this one, unless the computer's clock was
+   * set back and Orchard started again between the two. A browser cannot order them itself,
+   * because what it remembers can be thrown away.
+   */
+  began?: number,
+  /**
+   * The owner signed out of the session whose cookie and key came with this. Any other end
+   * is not said. This one is forgotten when the session would have run out, after several
+   * newer ones, and when Orchard stops.
+   */
+  left?: boolean,
 };
 
 /**

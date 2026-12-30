@@ -56,6 +56,7 @@ pub struct Desk {
     pub lead: Mutex<Option<Lead>>,
     /// What a real Host keeps in its folder, so it survives a restart as this desk does.
     pub key: HostKey,
+    pub demo: bool,
 }
 
 #[derive(Default)]
@@ -983,7 +984,7 @@ impl Running {
                 files: Files::read(&web).unwrap(),
                 limits: limits.clone(),
                 key: behind.key.clone(),
-                demo: false,
+                demo: behind.demo,
             };
             // A Host that was just stopped may hold its port a moment longer.
             let deadline = tokio::time::Instant::now() + Duration::from_secs(5);

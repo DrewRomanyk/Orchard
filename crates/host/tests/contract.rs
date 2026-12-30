@@ -33,12 +33,24 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
                 owner: None,
                 page_key: None,
                 demo: None,
+                began: None,
+                left: None,
+            }),
+            json(&Session {
+                signed_in: false,
+                owner: None,
+                page_key: None,
+                demo: Some(true),
+                began: Some(1_798_502_400_000),
+                left: Some(true),
             }),
             json(&Session {
                 signed_in: true,
                 owner: Some(s("Drew")),
                 page_key: Some(s("c")),
                 demo: Some(true),
+                began: Some(1_798_502_400_001),
+                left: None,
             }),
         ],
     );
@@ -198,6 +210,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         shown: None,
         before: None,
         not_enough: None,
+        again: None,
         logs: None,
         ..rollout_plan()
     };
