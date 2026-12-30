@@ -514,10 +514,10 @@ impl Store {
         &self,
         space: &str,
         usable: &BTreeSet<String>,
-        now: i64,
+        now: Clock<'_>,
     ) -> Result<Vec<String>> {
         let mut tx = self.write().await?;
-        let ended = end_over(&mut tx, space, Over::Any(usable), now).await?;
+        let ended = end_over(&mut tx, space, Over::Any(usable), now()).await?;
         tx.commit().await?;
         Ok(ended)
     }

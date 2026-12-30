@@ -1356,7 +1356,7 @@ async fn a_dropped_task_stands_still() -> Result<()> {
     assert_eq!(waited, Waiting::Began);
     see(3, &signed).await?;
     let kinds = BTreeSet::from(["letter".to_owned()]);
-    assert_eq!(store.end_waits("home", &kinds, 60_000).await?.len(), 1);
+    assert_eq!(store.end_waits("home", &kinds, &|| 60_000).await?.len(), 1);
     assert_eq!(store.to_continue("home").await?.len(), 1);
     let held = store.news_of_task("home", &half).await?.remove(0).held;
     let held = [held[0].id];

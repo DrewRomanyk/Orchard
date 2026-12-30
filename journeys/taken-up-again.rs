@@ -163,7 +163,7 @@ const CLOCK: Clock<'static> = &|| LATER;
 /// The Host looks at the clock.
 async fn host_looks(store: &Store) -> Result<Vec<String>> {
     let kinds = BTreeSet::from(["letter".to_owned()]);
-    store.end_waits("home", &kinds, LATER).await
+    store.end_waits("home", &kinds, CLOCK).await
 }
 
 /// A page that said everything and named these agents.
@@ -510,7 +510,7 @@ async fn what_an_ended_wait_missed_starts_no_other_agent() -> Result<()> {
             Over::Late => {
                 let kinds = BTreeSet::from(["letter".to_owned()]);
                 let ended = store
-                    .end_waits("home", &kinds, 8 * 24 * 60 * 60_000)
+                    .end_waits("home", &kinds, &|| 8 * 24 * 60 * 60_000)
                     .await?;
                 assert_eq!(ended, std::slice::from_ref(&later.phase));
             }
@@ -992,36 +992,48 @@ async fn allowing_an_account_ends_no_wait_of_another_one() -> Result<()> {
     Ok(())
 }
 
-/// The tap waited for another writer, and news came meanwhile. It is not from the future, so the agent still waits, and
-/// the pause that holds it takes nothing from it.
+/// The Host's look or the tap waited for another writer, and news came meanwhile. It is not from the future, so the
+/// agent still waits, and the pause that holds it takes nothing from it.
 #[tokio::test]
-async fn allowing_an_account_looks_at_the_clock_only_when_it_may_write() -> Result<()> {
-    let desk = free().await?;
-    let store = &desk.store;
-    done(
-        store
-            .set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit)
-            .await?,
-    );
-    let waits = Waits::begin(&desk, desk.ready("A").await?, 0).await?;
-    done((store.pause(tap(), &desk.project, 0, Running::MayFinish)).await?);
-    let news = Letter {
-        signed: true,
-        ..Letter::default()
-    };
-    outside::see(store, "home", &waits.letter.artifact, 5_000, &news).await?;
-    let clock = AtomicI64::new(4_000);
-    let now = || clock.load(Ordering::SeqCst);
-    let writer = desk.raw.begin_with("BEGIN IMMEDIATE").await?;
-    let tapped = store.allow(tap(), "codex", Budget::NotSet, names(&[]), &now);
-    let (tapped, freed) = tokio::join!(tapped, async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        clock.store(6_000, Ordering::SeqCst);
-        writer.rollback().await
-    });
-    freed?;
-    done(tapped?);
-    let wait = store.news_waits("home", Some(&waits.task)).await?.remove(0);
-    assert_eq!((wait.ended, wait.why), (None, None));
+async fn a_wait_meets_the_clock_only_once_nobody_else_can_write() -> Result<()> {
+    for by_tap in [false, true] {
+        println!("by a tap: {by_tap}");
+        let desk = free().await?;
+        let store = &desk.store;
+        done(
+            store
+                .set_budget(tap(), "codex", Budget::NotSet, Budget::NoLimit)
+                .await?,
+        );
+        let waits = Waits::begin(&desk, desk.ready("A").await?, 0).await?;
+        done((store.pause(tap(), &desk.project, 0, Running::MayFinish)).await?);
+        let news = Letter {
+            signed: true,
+            ..Letter::default()
+        };
+        outside::see(store, "home", &waits.letter.artifact, 5_000, &news).await?;
+        let clock = AtomicI64::new(4_000);
+        let now = || clock.load(Ordering::SeqCst);
+        let kinds = BTreeSet::from(["letter".to_owned()]);
+        let looks = async {
+            if by_tap {
+                let tapped = store.allow(tap(), "codex", Budget::NotSet, names(&[]), &now);
+                done(tapped.await?);
+            } else {
+                assert!(store.end_waits("home", &kinds, &now).await?.is_empty());
+            }
+            Ok::<_, sqlx::Error>(())
+        };
+        let writer = desk.raw.begin_with("BEGIN IMMEDIATE").await?;
+        let (looked, freed) = tokio::join!(looks, async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            clock.store(6_000, Ordering::SeqCst);
+            writer.rollback().await
+        });
+        freed?;
+        looked?;
+        let wait = store.news_waits("home", Some(&waits.task)).await?.remove(0);
+        assert_eq!((wait.ended, wait.why), (None, None));
+    }
     Ok(())
 }
