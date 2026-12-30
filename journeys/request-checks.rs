@@ -791,6 +791,15 @@ async fn what_was_left_to_the_owner_does_not_go_back_by_itself() -> Result<()> {
     (trial.sees_with("sent one", FAILED, MINUTE, why, &kind())).await?;
     trial.nothing_starts().await?;
 
+    // Without a reason it only waits for a yes, so one that fails late uses a try.
+    let (mut trial, _) = sent(3).await?;
+    trial.sees("sent one", PASSED, MINUTE).await?;
+    trial.sees("sent one", PASSED, SETTLES).await?;
+    trial.counts().await?;
+    (trial.sees_with("sent one", FAILED, MINUTE, why, &kind())).await?;
+    let (name, again, _) = trial.starts().await?;
+    assert_eq!((&*name, again), ("Implement", true));
+
     // As long as a check of the project says no, nobody was asked, and it goes back.
     let trial = Trial::open().await?;
     let task = trial.task(true, true, 3).await?;

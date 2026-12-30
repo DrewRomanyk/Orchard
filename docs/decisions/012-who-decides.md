@@ -74,9 +74,9 @@ The [rule](../../crates/core/src/accept.rs) and the [step](../../crates/store/sr
 **Why one that does not run stops nothing.** Many projects run their large checks only once a pull request is no draft any more, and this repository is one of them. Orchard opens only drafts, so asking then would ask at every task, and nobody would read it after the third time. The project's own checks passed on the same files, and whatever the place demands still has to pass before the merge, where nothing changes.
 
 - **Never without the project's own checks.** They have to pass on exactly that commit, or the owner is asked.
-- **What did not run is named** beside the step, and again beside the question at the end. If it runs later and fails before the owner accepted the end, no further step is accepted by itself and the owner reads its name.
+- **What did not run is named** beside the step, and again beside the question at the end. If it runs later and fails before the owner accepted the end, it counts as a failed one: no further step is accepted by itself, and the owner reads its name. Work whose last step to change files nobody accepted yet can still go back.
 - **Orchard asks for the end of a log once for each time that a commit fails,** and only for a yes that can send the work back.
-- **What was left to the owner stays theirs.** A check that ends or fails later does not take it from them. That holds also if a try is left, if the Lead left it to them, and if they then sent the commit themselves.
+- **What was left to the owner for a reason stays theirs.** A check that ends or fails later does not take it from them. That holds also if a try is left, if the Lead left it to them, and if they then sent the commit themselves. A result without such a reason only waits for their yes, and a check that fails late can use a try.
 - **Once the yes has ended nothing waits for them.** What failed or did not run is still named, and the Lead accepts nothing past one that failed.
 - **Work without a pull request waits for none.**
 
