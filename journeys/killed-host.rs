@@ -1259,6 +1259,59 @@ fn a_project_with_edits_that_could_not_be_kept_is_not_deleted() {
     assert_eq!(folders_of(&place, &project), Vec::<PathBuf>::new());
 }
 
+/// The worker fails to keep its edits and leaves the live list between the folder check and deletion.
+#[test]
+fn a_run_that_leaves_during_deletion_does_not_hide_a_failed_save() {
+    let place = Place::new();
+    place.script("implement", "write quiet.txt Hush.\nhang\n");
+    let (at, hold) = Hold::at(&place, "run stopped|deletion checked edits|run released");
+    let fail = place.path("fail");
+    let failing = format!("edits kept={}", fail.display());
+    let program = PathBuf::from(env!("CARGO_BIN_EXE_orchard"));
+    let host = Orchard::start_with(
+        &program,
+        &place,
+        &[("ORCHARD_HOLD_AT", &at), ("ORCHARD_FAIL_AT", &failing)],
+    );
+    let project = host.add_project_with(&place, &json!([]));
+    let task = host.add_task(&project, "Quiet hours");
+    host.start_phase(&task, "Implement");
+    until("its edit", || !folders_of(&place, "quiet.txt").is_empty());
+    fs::write(&fail, "").unwrap();
+    hold.on();
+    let archived = archive(&host, &project);
+    hold.until_there();
+    let waiting = || {
+        fs::read_dir(place.path("hold.here"))
+            .unwrap()
+            .flatten()
+            .collect::<Vec<_>>()
+    };
+    let worker = waiting()[0].path();
+    let path = format!("/api/projects/{project}/delete");
+    let (status, why) = std::thread::scope(|scope| {
+        hold.on();
+        let tap = scope.spawn(|| host.refused(&path, &deleting(&archived)));
+        until("deletion left the edits to the worker", || {
+            waiting().len() == 2
+        });
+        hold.on();
+        fs::remove_file(worker).unwrap();
+        until("the worker left", || waiting().len() == 2);
+        assert!(!fail.exists());
+        hold.go_on();
+        tap.join().unwrap()
+    });
+    assert_eq!(status, 503, "{why}");
+    assert!(why.contains("is still stopping"), "{why}");
+    fs::write(&fail, "").unwrap();
+    let (status, why) = delete(&host, &archived).unwrap();
+    assert_eq!(status, 422, "{why}");
+    assert!(why.contains("A test wants this to fail."), "{why}");
+    assert_eq!(delete(&host, &archived).unwrap().0, 409);
+    assert_eq!(host.get("/api/archived-projects")[0]["onlyHere"], 1);
+}
+
 /// Orchard tries it again by itself, and the owner reads why no new worker can start, but not each time.
 #[test]
 fn what_orchard_itself_cannot_finish_is_in_the_log_once() {

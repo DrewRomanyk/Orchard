@@ -890,6 +890,7 @@ impl Orchard {
         };
         self.settle_or_again(&worker, end, remains).await;
         self.live.remove(&worker);
+        fault::point("run released");
         self.programs.forget(&worker);
         self.changed();
         self.spawn(|orchard| async move { orchard.forget_conversations().await });

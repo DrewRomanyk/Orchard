@@ -1788,6 +1788,7 @@ impl OwnerDesk for Orchard {
             return Err(refused(No::StillRuns));
         }
         self.keep_what_is_left(project).await?;
+        fault::point("deletion checked edits");
         let name = delete.name.trim();
         let archived = self.store.archived_projects(SPACE).await?;
         let on_branches = match archived.iter().find(|one| one.id == project) {
