@@ -1,7 +1,7 @@
 // Guards nothing
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { connected, drafted } from "../../mock/story.ts";
-import { audit, dock, expect, pick, sidebar, styled, test, turning, type Orchard } from "./orchard.ts";
+import { audit, dock, doing, expect, more, pick, sidebar, styled, test, turning, type Orchard } from "./orchard.ts";
 
 // What comes by itself never takes the keyboard out of what the owner is in. Each test types on after it came.
 
@@ -710,4 +710,108 @@ for (const stays of [true, false]) test(`who ${stays ? "writes" : "left the fiel
     await page.waitForTimeout(500);
     await expect(wish).not.toBeFocused();
   }
+});
+
+/** And what each of them began. The page itself waits for one. */
+const twoFrames = (page: Page) => page.evaluate(async () => { for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(() => setTimeout(done))); });
+
+/** Drops a task while the browser takes its time with the step back that closes the panel, and waits until the page could have given up on it. */
+async function dropsAndWaits(page: Page, orchard: Orchard): Promise<() => Promise<void>> {
+  await orchard.open("tasks/t-aside");
+  const panel = await more(page, "Drop this task…");
+  await page.evaluate(() => {
+    const steps: (() => void)[] = [];
+    const real = history.go.bind(history);
+    history.go = (by) => { steps.push(() => real(by)); };
+    history.back = () => history.go(-1);
+    Object.assign(window, { letStep: () => { for (const step of steps.splice(0)) step(); }, stepsHeld: () => steps.length });
+  });
+  await panel.getByRole("button", { name: "Drop this task" }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { stepsHeld: () => number }).stepsHeld())).toBe(1);
+  await twoFrames(page);
+  return () => page.evaluate(() => { (window as unknown as { letStep: () => void }).letStep(); });
+}
+const dropped = (page: Page) => page.getByRole("main").getByRole("heading", { name: "This task is dropped" });
+
+test("what a drop leads to gets the focus, however late the browser closes the panel", async ({ page, orchard }) => {
+  const letStep = await dropsAndWaits(page, orchard);
+  await letStep();
+  await expect(page).not.toHaveURL(/panel=/);
+  await expect(dropped(page)).toBeFocused();
+});
+
+test("a key and a tap that lead nowhere before the panel closes leave the focus to what the drop leads to", async ({ page, orchard }) => {
+  const letStep = await dropsAndWaits(page, orchard);
+  await page.keyboard.press("Shift");
+  await doing(page).locator("p").first().click();
+  await letStep();
+  await expect(page).not.toHaveURL(/panel=/);
+  await expect(dropped(page)).toBeFocused();
+});
+
+for (const key of [true, false]) test(`${key ? "who went elsewhere with a key before the panel closed stays there" : "what moved the focus by itself before the panel closed does not keep it"}`, async ({ page, orchard }) => {
+  test.skip(phone(), "There the page comes back only then, and the title of a page that comes takes the focus from a button anyway.");
+  const letStep = await dropsAndWaits(page, orchard);
+  const to = (await sidebar(page)).getByRole("link").first();
+  // As Tab does, without counting what lies between.
+  if (key) await page.keyboard.press("Shift");
+  await to.focus();
+  await letStep();
+  await expect(dropped(page)).toBeVisible();
+  await twoFrames(page);
+  await expect(key ? to : dropped(page)).toBeFocused();
+});
+
+test("who went to another page before the panel closed gets nothing of the drop there", async ({ page, orchard }) => {
+  test.skip(phone(), "The sidebar is a window there, which has the focus until it is gone.");
+  const late = orchard.mock.task("t-late");
+  late.stage = "dropped";
+  late.plan.dropped = { at: new Date().toISOString(), by: "Sam" };
+  await dropsAndWaits(page, orchard);
+  await page.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = "#/tasks/t-late";
+    document.body.append(link);
+    link.click();
+  });
+  await expect(title(page)).toHaveText(late.title);
+  await expect(dropped(page)).toBeVisible();
+  await twoFrames(page);
+  await expect(title(page)).toBeFocused();
+});
+
+/** Goes to and fro between two tabs until the browser has forgotten the steps before them. The drop is the second one, and is open. */
+async function pastWhatIsKept(page: Page, orchard: Orchard): Promise<Locator> {
+  await orchard.open("tasks/t-aside");
+  await more(page, "Add an artifact…");
+  // On a phone the menu is on the page. Back leaves the tab open.
+  await page.goBack();
+  await more(page, "Drop this task…");
+  const tabs = page.getByRole("tab");
+  await expect(tabs).toHaveCount(2);
+  // Each is a step, and Chrome keeps 50.
+  for (let i = 0; i < 52; i++) await tabs.nth(i % 2).evaluate((tab: HTMLElement) => tab.click());
+  return tabs;
+}
+
+test("a panel closes after a drop also if the browser has forgotten the step before it", async ({ page, orchard }) => {
+  await pastWhatIsKept(page, orchard);
+  await doing(page).getByRole("button", { name: "Drop this task" }).click();
+  await expect(page).not.toHaveURL(/panel=/);
+  await expect(dropped(page)).toBeFocused();
+});
+
+test("Back ends at the page if all that the browser still knows are steps to closed tabs, and a drop after that works as ever", async ({ page, orchard }) => {
+  const tabs = await pastWhatIsKept(page, orchard);
+  await tabs.nth(0).press("Delete");
+  await expect(tabs).toHaveCount(1);
+  await tabs.press("Delete");
+  await expect(tabs).toHaveCount(0);
+  await page.goBack();
+  // Not only until the next of them.
+  await expect.poll(() => page.evaluate(() => (history.state as { at: number }).at)).toBeLessThan(10);
+  await expect(page).not.toHaveURL(/panel=/);
+  await (await more(page, "Drop this task…")).getByRole("button", { name: "Drop this task" }).click();
+  await expect(page).not.toHaveURL(/panel=/);
+  await expect(dropped(page)).toBeFocused();
 });
