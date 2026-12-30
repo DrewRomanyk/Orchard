@@ -578,5 +578,5 @@ test("the yes to several briefs names each task and lets an agent only design", 
   await audit(page);
   await accept(page).click();
   await expect.poll(() => lists(orchard).length).toBe(1);
-  expect(lists(orchard)[0]!.body).toMatchObject({ starts: [{ key: "format", accountId: "acc-codex" }, { key: "kept", accountId: "acc-codex" }] });
+  expect(lists(orchard)[0]!.body).toMatchObject({ starts: [{ key: "format", accountId: "acc-claude" }, { key: "kept", accountId: "acc-codex" }] });
 });

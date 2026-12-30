@@ -485,7 +485,6 @@ async fn new_words_and_the_yes_to_them_are_one_step() -> Result<()> {
     };
     // Whatever is not as it was on screen, nothing of the tap happens.
     let moved = by_itself(&design, "another branch");
-    let nobody = ["p-9".into()];
     let old = [
         AcceptBrief {
             revision: 1,
@@ -502,7 +501,7 @@ async fn new_words_and_the_yes_to_them_are_one_step() -> Result<()> {
             ..shown
         },
         AcceptBrief {
-            undoes: &nobody,
+            undoes: &["p-9".into()],
             ..shown
         },
         AcceptBrief {
@@ -510,9 +509,10 @@ async fn new_words_and_the_yes_to_them_are_one_step() -> Result<()> {
             ..shown
         },
     ];
-    for (at, old) in old.into_iter().enumerate() {
-        let sent = taps(&work, &format!("old {at}"), old).await?;
-        assert_eq!(sent, no(Refusal::Outdated), "{at}");
+    let names: Vec<_> = (0..old.len()).map(|at| format!("old {at}")).collect();
+    for (name, old) in names.iter().zip(old) {
+        let sent = taps(&work, name, old).await?;
+        assert_eq!(sent, no(Refusal::Outdated), "{name}");
     }
     assert_eq!(work.view().await?.revisions.len(), 3);
 
