@@ -465,6 +465,7 @@ mod tests {
         assert_eq!((cleared.gone, cleared.bytes), (2, (1 << 53) - 1));
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Rights, links, and what a file takes on its disk")]
     #[test]
     fn everything_in_the_data_folder_counts_once_and_under_its_name() {
         let dir = tempfile::tempdir().unwrap();

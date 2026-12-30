@@ -1,6 +1,5 @@
 //! What the owner wants from a project that has no Lead yet, or that is not there yet. One tap makes
 //! what is missing and starts the Lead with their words.
-#![cfg_attr(on_a_mac_too, doc = "A name that is not text makes no folder there")]
 
 use std::{
     env,
@@ -334,6 +333,7 @@ mod tests {
         assert_eq!(next, dir.path().join("garden-5"));
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Its temporary folders have two names")]
     #[test]
     fn a_new_folder_has_a_full_path_in_one_that_is_there() {
         let dir = tempfile::tempdir().unwrap();
