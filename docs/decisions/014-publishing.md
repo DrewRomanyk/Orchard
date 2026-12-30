@@ -205,7 +205,7 @@ Decided on 2026-12-27 for now, and it can change later. A pull request that Orch
 - The yes does not ask whether the work was accepted. The page of the task says that beside it.
 - While nobody knows whether Orchard opened a draft, each pull request of that repository that nobody read before counts as that draft. So an ordinary one can need one yes too many.
 - If the number of times ever falls, nothing acts there by itself any more until it is as high again. The owner still merges with a tap.
-- If somebody takes out a later commit of Orchard, and a kind at the same address still names it, such as one that shows the last commit with a review, each of its looks ends the yes to the commit before it.
+- An extra kind at the same address can name an older or a removed commit of Orchard, such as the last one with a review. If the owner's yes is to the commit before a removed one, or to one of somebody else, each look of that kind ends it. The same happens if another repository takes the old name of this one and has a pull request with the same number.
 - A GitHub that does not know these entries of the history cannot be read by this kind at all. We only tried github.com.
 
 **What it cannot know:**
@@ -215,9 +215,11 @@ Decided on 2026-12-27 for now, and it can change later. A pull request that Orch
 - Whether “Make ready for review” happened, if its answer was lost. It stays the owner's yes to that commit until they say that it did not happen.
 - That two entries are one pull request, if two kinds write its address in different ways and read it at different commits. Opening the work again then ends the yes under one of them only.
 - That a commit was taken out again before any look found it, or if only a kind found it that writes the address in another way. The owner cannot say yes to the earlier one then, until another commit is there.
-- That a commit of somebody else was there and is gone again, if only another kind saw it that had not read the one of the yes right before that, or that writes the address in another way. A rule then still acts only at exactly the commit that the owner said yes to.
+- That another commit was there and is gone again, if only another kind saw it. For one of somebody else, that kind must have read the commit of the yes right before it, at an address that both know. For one of Orchard, it must know the address that Orchard sent to, or the one of the kind with the yes. A kind that was linked after the repository got another name knows neither. A rule then still acts only at exactly the commit that the owner said yes to.
 - Whether the program of a kind tells the truth. The owner agrees to its files.
 - That something is a pull request, if its kind names no `draft` and gives no address, or one that does not look like GitHub's.
+
+**One repair is left for later,** because an address is a weak way to tell that two entries are one pull request. It is for the extra kind that names another commit, the old name that another repository takes, and the later commit of Orchard that only a kind with the new name saw. Of the kinds that come with Orchard only one stands for a pull request, so two of them never meet, and the old name does not let anything through. The repair: a yes remembers which sending, and which try of it, was the newest when it was given. A look at any address that finds the commit of a later one ends it, and nothing older does. Whoever builds the one yes that merges begins there.
 
 ## A part of Orchard, or a kind of artifact?
 
