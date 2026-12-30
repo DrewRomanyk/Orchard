@@ -58,7 +58,7 @@ test("a comment goes on over many lines, and ends with its piece of the file", a
 });
 
 test("the parts never reach beyond their line, whatever is in it", async () => {
-  const lines = ["@@ -1 +1 @@ fn", "+let a = 1;\r", "-\u202E\"x\u0000 `${", "\\ No newline at end of file", "", "+", "+" + "a".repeat(5000), "+שלום 🍎 = `", " \u2028let b"];
+  const lines = ["@@ -1 +1 @@ fn", "+let a = 1;\r", "-\u202E\"x\u0000 `${", "\\ No newline at end of file", "", "+", "+" + "let a = 1; ".repeat(300), "+שלום 🍎 = `", " \u2028let b"];
   const parts = await colored("typescript", lines);
   assert.equal(parts.length, lines.length);
   parts.forEach((one, i) => assert.ok(one.reduce((sum, n, at) => (at % 2 ? sum : sum + n), 0) <= lines[i]!.length, `line ${i}`));
