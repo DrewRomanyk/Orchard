@@ -25,7 +25,7 @@ use super::{
     acting::{Asked, Last, account_of, can_happen, operation, words},
     artifacts::LookAs,
     fault,
-    kinds::{AllKinds, Known, number, said_by_owner, scalar, value},
+    kinds::{AllKinds, Known, number, scalar, value},
     kinds_different::from_you,
     needs_person, nothing_here,
     owner::{did, outdated, tap},
@@ -715,7 +715,12 @@ impl Orchard {
                 return Ok(());
             };
             fault::point("a rule began");
-            (Some(id), version, input, Last::Already)
+            (
+                Some(id),
+                version,
+                input,
+                Last::Began(Box::new(of_kind.clone())),
+            )
         };
         let merges = store::merges((&known.kind.name, &of_kind), what.action, &input);
         let asked = Asked {
@@ -940,7 +945,7 @@ fn shown(
                 runs: &action.runs,
                 later: action.later.as_ref(),
                 share: known.and_then(|known| known.kind.share.as_ref()),
-                said: [&said_by_owner(action), &choice.says_already()],
+                said: [&action.fixed_at(None), &choice.says_already()],
             };
             does.all().iter().find_map(|one| kept.get(one)).cloned()
         }),

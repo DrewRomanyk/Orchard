@@ -103,7 +103,7 @@ async function play(step, folder = HERE, reply = { yes: true }) {
   for (const token of Object.values(TOKENS)) assert(!`${said}${log}`.includes(token), "It told a token");
   const lines = said.trim().split("\n").map((line) => JSON.parse(line));
   if (lines[0]?.mayI) assert.deepEqual(lines.shift(), { mayI: true });
-  else if (step.ask.question === "act") assert(lines[0]?.refused || lines[0]?.accountChanged, "An action succeeded without asking.");
+  else if (step.ask.question === "act") assert(lines[0]?.refused || lines[0]?.held || lines[0]?.accountChanged, "An action succeeded without asking.");
   assert.deepEqual(lines.pop(), { done: true }, log);
   return lines;
 }
@@ -163,13 +163,16 @@ const FAULTS = [
   ["parts.json", "look.mjs", "=> !required && follow", "=> follow"],
   ["hold.json", "act.mjs", 'merges || action === "merge"', "merges"],
   ["hold.json", "act.mjs", "if (merges ||", "if ("],
-  ["hold.json", "act.mjs", "if (on) no(", "if (false) no("],
+  ["hold.json", "act.mjs", "if (on) throw", "if (false) throw"],
+  ["hold.json", "act.mjs", "if (error instanceof Held)", "if (false)"],
   ["hold.json", "act.mjs", "if (on === null) no(", "if (false) no("],
   ["hold.json", "labels.mjs", '!hidden.has("labels") && pr.labels && shown.length === pr.labels.totalCount', "true"],
   ["hold.json", "labels.mjs", " && shown.length === pr.labels.totalCount", ""],
   ["hold.json", "labels.mjs", "shown.some((_, from) => shown.some((_, to) => shown.slice(from, to + 1).join(\"\") === all))", 'shown.join("").includes(all)'],
   ["hold.json", "labels.mjs", "shown.some((_, from) => shown.some((_, to) => shown.slice(from, to + 1).join(\"\") === all))", '` ${shown.join(" ")} `.includes(` ${words(wanted).join(" ")} `)'],
-  ["hold.json", "act.mjs", "if (node?.headRefOid !== version) no(", "if (false) no("],
+  ["hold-and-push.json", "act.mjs", "if (node?.headRefOid !== version) no(", "if (false) no("],
+  ["hold-and-push.json", "act.mjs", "      await stillFree();\n      no(", "      no("],
+  ["hold-and-push.json", "act.mjs", "  const { on, by } = heldBy(", '  if (node?.headRefOid !== version) no("Another one.");\n  const { on, by } = heldBy('],
   ["hold.json", "labels.mjs", "label.includes(wanted)", "false"],
   ["hold.json", "labels.mjs", "findLast", "find"],
   ["merge-queue.json", "act.mjs", ".mergeQueueEntry.position}.`, version, asked: true }", ".mergeQueueEntry.position}.`, version }"],

@@ -1436,3 +1436,140 @@ fn a_condition_that_an_update_takes_away_lets_one_action_rest() {
     assert_eq!(desk.act(&ticket, "finish", json!([]))["state"], "did");
     desk.host.stop();
 }
+
+/// "Finish" writes these words, and a bot reads them.
+fn finish_says(text: &str) -> String {
+    let finish = json!({"title": "Finish with the bot", "does": "comment", "with": {"text": text}});
+    over(json!({"actions": {"finish": finish}}), json!({}))
+}
+
+/// The owner's words name the version, so only what is sent tells what they do.
+#[test]
+fn words_that_order_a_merge_only_with_the_version_are_held_too() {
+    let desk = Desk::open(Orchard::start);
+    desk.set(&finish_says("/{version}"));
+    desk.agree();
+    desk.write("menu", json!({"version": "merge"}));
+    let ticket = desk.link("menu");
+    let now = desk.host.tap(&at(&ticket, "/hold"), &no_more());
+    let rests = |now: &Value| can(now, "finish").unwrap()["rests"].clone();
+    assert!(text(&rests(&now)).contains("on hold in Orchard"), "{now}");
+    desk.change("menu", json!({"version": "later"}));
+    assert_eq!(rests(&desk.look(&ticket)), Value::Null);
+    desk.host.stop();
+}
+
+/// Its program asks nothing before it writes. So Orchard asks as the last thing before it starts it, and by
+/// then the tap is written down already.
+#[test]
+fn a_hold_after_the_tap_stops_a_program_that_asks_nothing() {
+    let (desk, hold) = Desk::and_hold_at("a merge starts");
+    desk.set(&finish_says("/merge"));
+    desk.agree();
+    desk.write("menu", no_more());
+    let ticket = desk.link("menu");
+    assert_eq!(ticket["hold"]["underWay"], false, "{ticket}");
+    let tap = yes(&ticket, "finish", json!([]));
+    hold.on();
+    let ended = std::thread::scope(|scope| {
+        let ended = scope.spawn(|| desk.host.tap(&at(&ticket, "/act"), &tap));
+        hold.until_there();
+        desk.host.tap(&at(&ticket, "/hold"), &no_more());
+        hold.go_on();
+        ended.join().unwrap()
+    });
+    assert_eq!(ended["state"], "refused", "{ended}");
+    assert_eq!(desk.comments("menu"), [""; 0]);
+
+    let now = desk.look(&ticket);
+    let own = &now["hold"]["own"]["number"];
+    desk.host
+        .tap(&at(&ticket, "/hold/end"), &json!({"number": own}));
+    let done = desk.act(&ticket, "finish", json!([]));
+    assert_eq!(done["state"], "did", "{done}");
+    assert_eq!(desk.comments("menu"), ["/merge"]);
+    desk.host.stop();
+}
+
+/// A comment is there for its bot, whatever Orchard says from there on. The bot takes the version that the
+/// words name, or whatever is there once it gets to it.
+#[test]
+fn a_bot_that_was_asked_can_still_merge_what_is_on_hold() {
+    let desk = Desk::open(Orchard::start);
+    for (words, later_too) in [("/merge {version}", false), ("/merge", true)] {
+        desk.set(&finish_says(words));
+        desk.agree();
+        let name = format!("menu-{later_too}");
+        desk.write(&name, json!({"version": "v1"}));
+        let ticket = desk.link(&name);
+        assert_eq!(desk.act(&ticket, "finish", json!([]))["state"], "did");
+        let now = desk.host.tap(&at(&ticket, "/hold"), &no_more());
+        assert_eq!(now["hold"]["underWay"], true, "{words}: {now}");
+        desk.change(&name, json!({"version": "v2"}));
+        let now = desk.look(&ticket);
+        assert_eq!(now["hold"]["underWay"], later_too, "{words}: {now}");
+    }
+    desk.host.stop();
+}
+
+/// Another kind knows the same change and sees a label there. The page names whoever set that.
+#[test]
+fn a_label_that_another_kind_sees_says_who_set_it() {
+    const BY: &str = "the label “hold”, set by lee";
+    let desk = Desk::open(|place| {
+        let folder = |name: &str| place.data().join("kinds").join(name);
+        let (ticket, board) = (folder("ticket"), folder("board"));
+        let put = |file: PathBuf, text: &str, change: (&str, &str)| {
+            let new = text.replace(change.0, change.1);
+            assert_ne!(new, text);
+            fs::write(file, &new).unwrap();
+            new
+        };
+        fs::create_dir(&board).unwrap();
+        let link = (
+            "data: {},",
+            "data: {}, link: \"https://acme.example/menu\",",
+        );
+        let program = fs::read_to_string(ticket.join("main.mjs")).unwrap();
+        let program = put(ticket.join("main.mjs"), &program, link);
+        let held = format!("fields: {{ held: true, held_by: \"{BY}\" }}");
+        let says = ("fields: { state, ready, agreed }", &*held);
+        put(board.join("main.mjs"), &program, says);
+        let kind = fs::read(ticket.join("kind.json")).unwrap();
+        let mut kind: Value = serde_json::from_slice(&kind).unwrap();
+        for none in ["actions", "events", "moments"] {
+            kind[none] = json!([]);
+        }
+        kind["name"] = "acme/board".into();
+        kind["fields"] = json!([
+            {"name": "held", "title": "Held", "type": "yes_no"},
+            {"name": "held_by", "title": "Who holds it", "type": "text"},
+            {"name": "fine", "title": "Fine", "type": "yes_no", "perVersion": true}]);
+        let fine = json!([{"field": "fine", "is": true}]);
+        kind["merge"] = json!({"hold": "held", "heldBy": "held_by", "unopposed": fine,
+            "checked": fine, "reviewed": fine});
+        fs::write(board.join("kind.json"), kind.to_string()).unwrap();
+        Orchard::start(place)
+    });
+    desk.set(&finish_says("/merge"));
+    desk.agree();
+    desk.write("menu", no_more());
+    let ticket = desk.link("menu");
+    let all = desk.host.get("/api/kinds");
+    let mut all = all["attached"].as_array().unwrap().iter();
+    let board = all.find(|one| one["id"] == "acme/board").unwrap();
+    let agree = json!({"shown": board["shown"]});
+    desk.host.tap("/api/kinds/acme%2Fboard/agree", &agree);
+    let board = json!({"kindId": "acme/board", "theirs": desk.file("menu"), "taskId": desk.task,
+        "role": "Its board", "wants": [], "place": "acme/shop", "byItself": []});
+    let board = desk.host.tap("/api/artifacts", &board);
+    // Nothing of Orchard merges it here, and still the owner can hold it.
+    assert_eq!(board["hold"]["there"], BY, "{board}");
+    let now = desk.host.get(&at(&ticket, ""));
+    let there = format!("{BY}, as “menu” says, which is the same change in Orchard");
+    assert_eq!(now["hold"]["there"], there, "{now}");
+    let tap = yes(&now, "finish", json!([]));
+    let (code, why) = desk.host.refused(&at(&ticket, "/act"), &tap);
+    assert!(code == 422 && why.contains(BY), "{code} {why}");
+    desk.host.stop();
+}

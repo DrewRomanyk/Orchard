@@ -598,7 +598,8 @@ impl<'a> Play<'a> {
                         shown.did.insert(name)
                     }
                     Acted::AccountChanged(_) | Acted::Refused(_) => shown.refused.insert(name),
-                    Acted::Unsure(_) | Acted::DidNot(_) => false,
+                    // It says nothing about an older version.
+                    Acted::Held(_) | Acted::Unsure(_) | Acted::DidNot(_) => false,
                 };
             }
             Question::DidIt(act) => {
@@ -611,7 +612,7 @@ impl<'a> Play<'a> {
                     Acted::Did { .. } => shown.did_it.insert(name),
                     // Without proof an unsure one is the right answer.
                     Acted::DidNot(_) | Acted::Unsure(_) => shown.did_not.insert(name),
-                    Acted::AccountChanged(_) | Acted::Refused(_) => false,
+                    Acted::AccountChanged(_) | Acted::Refused(_) | Acted::Held(_) => false,
                 };
             }
             Question::Create { place, .. } => {
@@ -620,7 +621,7 @@ impl<'a> Play<'a> {
                     Acted::AccountChanged(_) | Acted::Refused(_) => {
                         shown.refused.insert(CREATE.into())
                     }
-                    Acted::Unsure(_) | Acted::DidNot(_) => false,
+                    Acted::Held(_) | Acted::Unsure(_) | Acted::DidNot(_) => false,
                 };
             }
             Question::Moment {

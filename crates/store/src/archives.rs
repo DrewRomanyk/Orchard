@@ -190,6 +190,7 @@ impl Store {
         }
         hand_up(&mut tx, space, project, Which::All, Skip::Paused).await?;
         hand_up_held(&mut tx, space, project).await?;
+        holds::mark_work(&mut tx, space, ("t.project", project)).await?;
         sqlx::query("INSERT INTO archives(pause) VALUES (?)")
             .bind(pause)
             .execute(&mut *tx)

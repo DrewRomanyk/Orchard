@@ -380,11 +380,11 @@ pub(crate) async fn forget_drafts(
     Ok(())
 }
 
-fn mark_of_id(kind: &str, theirs: &str) -> String {
+pub(crate) fn mark_of_id(kind: &str, theirs: &str) -> String {
     mark(&format!("id\n{kind}\n{theirs}"))
 }
 
-fn mark_of_link(link: &str) -> String {
+pub(crate) fn mark_of_link(link: &str) -> String {
     mark(&format!("link\n{}", link.to_lowercase()))
 }
 
