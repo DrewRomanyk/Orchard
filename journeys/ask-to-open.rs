@@ -2082,8 +2082,8 @@ fn the_owner_still_sends(restart: bool) {
         orchard.died();
         Orchard::start(&desk.place)
     } else {
-        desk.place.sql(
-            "CREATE TRIGGER fail_write BEFORE INSERT ON sendings WHEN NEW.id LIKE '%.2'
+        desk.place.rows(
+            "CREATE TRIGGER fail_write BEFORE INSERT ON sendings WHEN NEW.allowed_by IS NULL
             BEGIN SELECT RAISE(ABORT, 'cannot record the sending'); END",
         );
         let (_, why) = orchard.refused(&path, &body);
@@ -2091,7 +2091,7 @@ fn the_owner_still_sends(restart: bool) {
             why.starts_with("The result is accepted. Nothing was sent yet:"),
             "{why}"
         );
-        desk.place.sql("DROP TRIGGER fail_write");
+        desk.place.rows("DROP TRIGGER fail_write");
         orchard
     };
     assert_eq!(orchard.task(&task)["stage"], "on_its_way");

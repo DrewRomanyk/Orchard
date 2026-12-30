@@ -735,5 +735,5 @@ fn a_pause_does_not_hide_the_loss_of_the_only_measurement() {
     assert_eq!(shop.flag(), (true, 10));
     assert_eq!(paused["paused"], true);
     assert_eq!(paused["numbers"][0]["is"], "unknown");
-    assert_eq!(waits_for_owner(&host).len(), 1, "{paused}");
+    assert_eq!(waits_for_owner(&host).len(), 1);
 }

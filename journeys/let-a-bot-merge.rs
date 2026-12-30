@@ -472,7 +472,7 @@ export const { send, Refused } = await import("./writer.mjs");
         .unwrap();
     doors.host.tap(
         "/api/kinds/orchard%2Fpull-request/agree",
-        &json!({"shown": kind["shown"], "over": kind["over"]["number"]}),
+        &json!({"shown": kind["shown"], "override": kind["override"]["number"]}),
     );
     let at = doors.add(number);
     let settled = |now: &Value| {
