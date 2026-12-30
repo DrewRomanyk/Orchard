@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type MouseEventHandler, type ReactNode, type RefObject } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import type { Read } from "../api/host.ts";
 import type { About, Account, NewAim, Paused, Run, WriteInThread, WriteToLead } from "../api/types.ts";
@@ -136,7 +136,7 @@ export const notesOf = (id: string, account: Account | undefined, paused?: Pause
 /** The field with what stands in its frame. A key sends like the button at `tap`, but not where a finger types. `undo` lets go of what was sent. `waits` says that a tap sends something also without words. `ways` is what can happen with them while an agent works, or once it has ended. With a `draft` the key sends also without words. */
 export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, above, undo, ways, waits = false, draft = false, begins, children }: {
   /** What else goes out with the words and stands elsewhere on the page. */ begins?: Begins | undefined;
-  above?: ReactNode; ways?: Pick<Ways, "sendOther" | "clicks" | "says"> & { sendUsual?: () => void }; undo?: () => void; waits?: boolean; draft?: boolean; id: string; label: string; placeholder: string; written: Pick<Written, "text"> & { told: unknown; set: (text: string | undefined) => void }; busy: boolean; tap: RefObject<HTMLButtonElement | null>; tools: ReactNode; children: ReactNode;
+  above?: ReactNode; ways?: Pick<Ways, "sendOther" | "clicks" | "says"> & { sendUsual?: () => void }; undo?: MouseEventHandler<HTMLButtonElement>; waits?: boolean; draft?: boolean; id: string; label: string; placeholder: string; written: Pick<Written, "text"> & { told: unknown; set: (text: string | undefined) => void }; busy: boolean; tap: RefObject<HTMLButtonElement | null>; tools: ReactNode; children: ReactNode;
 }) {
   const place = usePlace();
   const field = useRef<HTMLTextAreaElement>(null);
@@ -226,7 +226,14 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
   // Without its ID another session cannot repeat the very same tap, so it promises nothing. What did not arrive is the owner's to change again.
   // While the page finds out whether the session is over it decides nothing: the choice to interrupt would be left without its tap.
   const over = online && told !== undefined && !change.busy && !arrived && talk !== undefined && !unsure && !sending;
-  const anew = useEffectEvent(() => { giveBack(host, key, told); tell(undefined); });
+  const changing = useRef<HTMLButtonElement>(null);
+  const anew = useEffectEvent(() => {
+    const edit = changing.current !== null && changing.current === document.activeElement;
+    changing.current = null;
+    giveBack(host, key, told);
+    tell(undefined);
+    if (edit) focusOn(id);
+  });
   useEffect(() => { if (over && !host.isUnsure(at)) anew(); }, [host, at, over]);
   const before = useRef(told);
   useEffect(() => {
@@ -245,7 +252,7 @@ export function Composer({ to, talk, written, id, label, placeholder, tools, don
       <Field id={id} label={label} placeholder={placeholder} written={written} begins={send.begins} busy={change.busy} tap={tap} above={<>
         {about && <Chip id={`${id}-about`} says={about.says} {...(!about.sent && !change.busy && { take: send.about!.take })} />}
         {send.draft && <DraftChip id={`${id}-draft`} draft={send.draft} sent={told !== undefined || change.busy} />}
-      </>} tools={tools} draft={send.draft !== undefined} ways={again ? ways.again(wayOf(told)) : ways} undo={() => { host.forget(at); focusOn(id); }} waits={below && !to.atWork && !isGoingOn(to.run) && Boolean(talk?.some(isWaiting))}>
+      </>} tools={tools} draft={send.draft !== undefined} ways={again ? ways.again(wayOf(told)) : ways} undo={(event) => { changing.current = event.currentTarget; host.forget(at); }} waits={below && !to.atWork && !isGoingOn(to.run) && Boolean(talk?.some(isWaiting))}>
         {/* What was on screen belongs to one conversation. In the prompt for a new task the owner picks another. */}
         {below && (to.atWork || isGoingOn(to.run)) && <Stop key={`${to.stop.path} ${to.run?.generation}`} to={to} focus={id} />}
         <Send key={to.stop.path} to={to} talk={talk ?? []} written={written} change={change} tap={tap} focus={id} ways={ways} {...send} {...(done && { done })} />
