@@ -5839,7 +5839,7 @@ export type WatchedFlag = {
   id: string,
   artifactId: string,
   flag: string,
-  /** The store increments this revision once per rollout update. */
+  /** The rollout counter. A fresh observation can change the share without advancing it. Use shown for handover. */
   revision: number,
   /** As on Rollout. An action still needs the rights on that task. */
   shown: string,

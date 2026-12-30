@@ -461,7 +461,7 @@ sent! {
         id: Id,
         artifact_id: Id,
         flag: String,
-        /// The store increments this revision once per rollout update.
+        /// The rollout counter. A fresh observation can change the share without advancing it. Use shown for handover.
         revision: i64,
         /// As on Rollout. An action still needs the rights on that task.
         shown: String,
