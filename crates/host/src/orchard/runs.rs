@@ -1853,7 +1853,23 @@ impl Orchard {
             let last = laid_out(&copy, &standing)?;
             // What was built there can be what filled the disk. If this does not work, saving says why.
             let _ = copy.drop_ignored(&folder, &last);
-            match copy.set_aside(&folder, &last, &phase, run) {
+            let save = || {
+                // Room can return between Git's failed write and its exit.
+                let crowded = orchard.is_crowded();
+                match copy.set_aside(&folder, &last, &phase, run) {
+                    Err(orchard_runner::Error::Failed(why)) if crowded || orchard.is_crowded() => {
+                        Err(orchard_runner::Error::NoRoom(why))
+                    }
+                    result => result,
+                }
+            };
+            let mut saved = save();
+            // Both looks can miss a full disk. Give an unexplained failure one more try.
+            if matches!(saved, Err(orchard_runner::Error::Failed(_))) {
+                std::thread::sleep(Duration::from_millis(200));
+                saved = save();
+            }
+            match saved {
                 Ok(aside) => {
                     let kept = aside.kept.map(|kept| {
                         let changes = copy.changes(&last, &kept.commit)?;
@@ -1871,13 +1887,7 @@ impl Orchard {
                 }
                 // The folder can be read, so it is no loss, only later. This frees the room of all that
                 // was built in there, which the folder would keep for good if it was moved.
-                // Not every program says that this was why. A rule that said no says so again however
-                // much room there is.
-                Err(error)
-                    if matches!(error, orchard_runner::Error::NoRoom(_))
-                        || matches!(error, orchard_runner::Error::Failed(_))
-                            && orchard.is_crowded() =>
-                {
+                Err(orchard_runner::Error::NoRoom(_)) => {
                     // The same words each time, so that the log has them once.
                     let why = "The disk of this computer is nearly full. What it left unsaved stays \
                                in its folder until there is room, and Orchard tries again every \
@@ -2413,6 +2423,29 @@ pub(super) async fn orchard_in(data: &std::path::Path) -> Orchard {
     })
     .await
     .unwrap()
+}
+
+/// The end of the Host would end it too, only later and without an answer for whoever waits.
+#[cfg_attr(on_a_mac_too, doc = "A guard finds what is left in another way")]
+#[tokio::test]
+async fn an_orchard_that_closes_ends_a_command_for_a_token_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = orchard_in(dir.path()).await;
+    let began = dir.path().join("began");
+    let script = format!("echo > '{}'; sleep 60; echo made-up", began.display());
+    let command = ["sh", "-c", &script].map(String::from);
+    let asked = tokio::spawn({
+        let host = host.clone();
+        async move { host.tokens.fresh(&command).await }
+    });
+    while !began.exists() {
+        assert!(!asked.is_finished(), "it never began");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    host.close(Duration::from_secs(10)).await;
+    let answer = tokio::time::timeout(Duration::from_secs(20), asked).await;
+    let why = answer.expect("it goes on").unwrap().unwrap_err();
+    assert_eq!(why, "The command for the token was ended.");
 }
 
 #[tokio::test]
