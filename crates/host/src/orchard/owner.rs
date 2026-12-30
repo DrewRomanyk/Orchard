@@ -628,19 +628,18 @@ impl Orchard {
             return Err(outdated("This phase has another result now."));
         }
         let checks = seen_checks(decision.checks);
-        let accepts = decision.decision == Verdict::Accept;
+        let despite_checks = decision.despite_checks.unwrap_or(false);
+        let verdict = match decision.decision {
+            Verdict::Accept => store::Verdict::Accept { despite_checks },
+            Verdict::OnlyAccept => store::Verdict::OnlyAccept { despite_checks },
+            Verdict::SendBack => store::Verdict::SendBack,
+        };
         let decide = Decide {
             result: &decision.result_id,
             commit: &decision.commit,
             publication: decision.publication,
             checks: &checks,
-            verdict: if accepts {
-                store::Verdict::Accept {
-                    despite_checks: decision.despite_checks.unwrap_or(false),
-                }
-            } else {
-                store::Verdict::SendBack
-            },
+            verdict,
             note: decision.note.as_deref().unwrap_or_default(),
         };
         let done = match &decision.continues {
@@ -657,7 +656,7 @@ impl Orchard {
         };
         did(done)?;
         drop(turn);
-        if accepts {
+        if decision.decision != Verdict::SendBack {
             fault::point("accept recorded");
             // Before anyone hears of it, because the page then says that the branch is there.
             self.give_result(&decision.result_id).await;
@@ -2594,6 +2593,14 @@ impl OwnerDesk for Orchard {
         mut decision: ResultDecision,
     ) -> Reply<Task> {
         let task = self.task_of(phase).await?;
+        if decision.decision == Verdict::OnlyAccept
+            && (decision.sends.is_some() || decision.continues.is_some())
+        {
+            return Err(Refusal::new(
+                Problem::Invalid,
+                "Only accept cannot send or continue.",
+            ));
+        }
         let done = match decision.sends.take() {
             None => self.decide(owner, phase, decision).await,
             Some(then) => (self.accept_and_send(owner, (&task, phase), decision, then)).await,

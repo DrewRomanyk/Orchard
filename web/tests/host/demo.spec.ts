@@ -1,6 +1,6 @@
 // Guards nothing
 import type { Page } from "@playwright/test";
-import { asksFor, needsYou, pick, pickProject, sidebar, turning, turnIntoTask } from "../browser/orchard.ts";
+import { asksFor, needsYou, pick, pickProject, sidebar, tapRow, turning, turnIntoTask } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 /**
@@ -125,6 +125,39 @@ async function lookNow(page: Page, waiting: string) {
   }).toPass({ timeout: 30_000, intervals: [1000] });
 }
 
+async function decide(page: Page, name: string) {
+  // A check can end while the result is on screen, and then the page asks to read that first.
+  const [yes, read] = [page.getByRole("button", { name, exact: true }), page.getByRole("button", { name: "I read what changed" })];
+  await expect(async () => {
+    if (await read.isVisible()) await read.click();
+    await expect(yes).toBeEnabled({ timeout: 500 });
+  }).toPass({ timeout: 30_000 });
+  await yes.click();
+}
+
+test("Only accept leaves the pull request for a separate tap", async ({ page, start, wrong }) => {
+  await open(page, start);
+  await task(page, "ridgeline-web", "Say what to bring to a class");
+  for (const phase of ["Implement", "Verify"]) {
+    await expect(page.getByRole("region", { name: `Result of ${phase}` })).toBeVisible();
+    await decide(page, "Accept");
+    await tap(page, /^Start with /);
+  }
+  await expect(page.getByRole("button", { name: "Accept and open the pull request" })).toBeVisible();
+  await tap(page, "Other ways");
+  await tapRow(page.getByRole("menuitemradio", { name: "Only accept" }));
+  const choice = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/result"));
+  await decide(page, "Accept");
+  expect((await choice).postDataJSON()).toMatchObject({ decision: "only_accept" });
+  const manual = page.getByRole("button", { name: "Open pull request", exact: true });
+  await expect(manual).toBeVisible();
+  await page.reload();
+  await expect(manual).toBeVisible();
+  await manual.click();
+  await expect(page.getByRole("main").getByRole("heading", { name: /#213$/ })).toBeVisible();
+  wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^409 .*\/pull-request\?result=\w+$/.test(what)));
+});
+
 test("a pull request goes out and is merged, and what waited for it has a page to try", async ({ page, start, wrong }) => {
   test.setTimeout(240_000);
   await open(page, start);
@@ -158,25 +191,16 @@ test("a pull request goes out and is merged, and what waited for it has a page t
 
   // The agent asked for a pull request on its way. That leaves nothing before all of it is accepted.
   await expect(main.getByRole("group", { name: "Requested pull request" })).toContainText("requests a pull request");
-  const decide = async (name: string) => {
-    // A check can end while the result is on screen, and then the page asks to read that first.
-    const [yes, read] = [page.getByRole("button", { name, exact: true }), page.getByRole("button", { name: "I read what changed" })];
-    await expect(async () => {
-      if (await read.isVisible()) await read.click();
-      await expect(yes).toBeEnabled({ timeout: 500 });
-    }).toPass({ timeout: 30_000 });
-    await yes.click();
-  };
-  await decide("Accept");
+  await decide(page, "Accept");
   await tap(page, /^Start with /);
   await expect(page.getByRole("region", { name: "Result of Verify" })).toBeVisible();
-  await decide("Accept");
+  await decide(page, "Accept");
   await tap(page, /^Start with /);
   // One tap accepts the last of it and opens the pull request, with the words of the agent that are shown.
   await expect(main.getByText("Its title and text are filled in below.")).toBeVisible();
   await main.getByText(/ goes to ridgeline\/web as /).click();
   await expect(page.getByLabel("Title")).toHaveValue("Show the day pass as a code for the door");
-  await decide("Accept and open the pull request");
+  await decide(page, "Accept and open the pull request");
   await expect(main.getByText("#214 at ridgeline/web").or(main.getByRole("heading", { name: /#214$/ })).first()).toBeVisible();
   // While it goes out, the page asks once more what would, and Orchard says that it goes out right now, or that this result is decided already.
   wrong.splice(0, wrong.length, ...wrong.filter((what) => !/^(422 .*\/pull-request|409 .*\/pull-request\?result=\w+)$/.test(what)));

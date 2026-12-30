@@ -100,6 +100,9 @@ test("the last accepted result leads to its pull request", async ({ page, orchar
   await tapRow(page.getByRole("menuitemradio", { name: "Only accept" }));
   await dock(page).getByRole("button", { name: "Accept", exact: true }).click();
   await isAt(page, "Pull request");
+  const choice = orchard.sent().find(({ path }) => path.endsWith("/result"))!.body;
+  expect(choice).toMatchObject({ decision: "only_accept" });
+  expect(choice).not.toHaveProperty("sends");
   await expect(dock(page).getByRole("button", { name: "Open pull request" })).toBeVisible();
 });
 

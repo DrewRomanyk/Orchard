@@ -3151,6 +3151,7 @@ export class Mock {
     }
     if (what === "result") {
       const b = body as T.ResultDecision;
+      if (b.decision === "only_accept" && (b.sends || b.continues)) throw new Refused("invalid", "Only accept cannot send or continue.");
       const result = phase.result;
       if (!result || result.decision || phase.status !== "result" || result.id !== b.resultId || result.commit !== b.commit) throw outdated("This is not the newest result any more.");
       if (b.publication !== publication) throw outdated("The brief was approved again after this result was made.");

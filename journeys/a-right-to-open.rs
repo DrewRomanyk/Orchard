@@ -559,3 +559,51 @@ async fn the_right_does_nothing_with_what_is_there_already() -> Result<()> {
     assert_eq!(store.to_look("home", far).await?, []);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_later_request_cannot_publish_an_only_accept_result() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let desk = &office.desk;
+    let task = desk.ready("Reserve publication").await?;
+    let last = PHASES.len() - 1;
+    for position in 0..last {
+        desk.accept(&task, position).await?;
+    }
+    let handed = done(desk.start(&task, last).await?);
+    desk.store.lease(&handed.worker, order().policy).await?;
+    let result = desk.propose(&handed).await?;
+    let only = orchard_store::Decide {
+        result: &result,
+        commit: "base",
+        publication: 1,
+        checks: &[],
+        verdict: orchard_store::Verdict::OnlyAccept {
+            despite_checks: false,
+        },
+        note: "",
+    };
+    done(desk.store.decide(tap(), only).await?);
+    assert_eq!(office.due(&task).await?, None);
+    office.allow(Who::ByItself).await?;
+    let wish = office.asks(&office.lead, &task, "Please publish.").await?;
+    assert_eq!(wish.state, WishState::Asks);
+    assert_eq!(office.due(&task).await?, None);
+    desk.take_back(&task).await?;
+    let replacement = desk.accept_all(&task).await?;
+    assert_ne!(result, replacement);
+    assert_eq!(office.due(&task).await?.unwrap().result, replacement);
+    Ok(())
+}
+
+#[tokio::test]
+async fn old_acceptances_keep_their_publication_setting() -> Result<()> {
+    let mut office = Office::open(Who::ByItself).await?;
+    let task = office.accepted("Before the upgrade").await?;
+    let before = office.due(&task).await?.unwrap();
+    sqlx::query("ALTER TABLE result_decisions DROP COLUMN only_accept")
+        .execute(&office.desk.raw)
+        .await?;
+    office.desk.restart().await?;
+    assert_eq!(office.due(&task).await?, Some(before));
+    Ok(())
+}

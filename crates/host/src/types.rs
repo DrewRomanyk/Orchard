@@ -301,7 +301,7 @@ words! {
     /// `outdated` means that what was on screen is no longer current.
     /// `busy` means that the same can work in a moment.
     enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Busy, Failed, }
-    enum Verdict { Accept, SendBack, }
+    enum Verdict { Accept, OnlyAccept, SendBack, }
 }
 
 sent! {

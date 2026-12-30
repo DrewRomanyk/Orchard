@@ -2058,3 +2058,63 @@ fn new_readers_or_another_account_on_the_held_token_stop_the_push() {
         orchard.stop();
     }
 }
+
+#[test]
+fn only_accept_leaves_publication_to_the_owner() {
+    let desk = Desk::new();
+    follows_its_branch(&desk.there, &desk.github);
+    works(&desk, "", None);
+    let (orchard, hold) = Orchard::start_and_hold_at(&desk.place, "create chosen");
+    agree(&orchard);
+    let project = project(&orchard, &desk, PASSES);
+    allow(&orchard, &project, ("by_itself", true, false));
+    let (task, path, mut tap) = last_of(&orchard, &project);
+    tap["decision"] = "only_accept".into();
+    assert!(tap.as_object_mut().unwrap().remove("sends").is_some());
+    hold.on();
+    orchard.tap(&path, &tap);
+    drop(orchard);
+    nothing_left(&desk);
+
+    let orchard = Orchard::start(&desk.place);
+    let other = orchard.add_task(&project, "Later");
+    accept_all(&orchard, &other);
+    until("the rule has run", || {
+        [&task, &other]
+            .iter()
+            .any(|id| orchard.task(id)["pullRequest"]["state"] == "opened")
+    });
+    assert_eq!(orchard.task(&task)["pullRequest"], Value::Null);
+    desk.is_there_once(&orchard, &other);
+    orchard.stop();
+}
+
+#[test]
+fn only_accept_keeps_a_worker_request_for_a_later_manual_send() {
+    let (desk, orchard, project) = begun(None);
+    allow(&orchard, &project, ("by_itself", true, false));
+    let (task, path, mut body) = last_of(&orchard, &project);
+    body["decision"] = "only_accept".into();
+    assert!(orchard.refused(&path, &body).1.contains("Only accept"));
+    assert_eq!(orchard.task(&task)["stage"], "open");
+    body.as_object_mut().unwrap().remove("sends");
+    orchard.tap(&path, &body);
+    orchard.tap(&path, &body);
+    body["decision"] = "accept".into();
+    assert!(orchard.refused(&path, &body).1.contains("already sent"));
+    stays_so(&orchard, &desk, &task);
+    nothing_left(&desk);
+    let path = pull_request(&task);
+    let would = orchard.get(&path);
+    assert!(would["wish"]["id"].is_string());
+    let mut manual = with_id(&send_all(&would));
+    manual["wish"] = would["wish"]["id"].clone();
+    orchard.tap(&path, &manual);
+    orchard.tap(&path, &manual);
+    assert_eq!(
+        desk.is_there_once(&orchard, &task)["allowedBy"],
+        Value::Null
+    );
+    assert_eq!(desk.asked("create").len(), 1);
+    orchard.stop();
+}

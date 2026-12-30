@@ -294,10 +294,11 @@ function Decision({ result, phase, view, checks }: { result: PhaseResult; phase:
   const send = (was: Was, body: Pick<ResultDecision, "decision" | "note" | "despiteChecks" | "continues" | "sends">, say: string | ((now: Task) => string), sent: string) =>
     void change.send<Task, ResultDecision>(paths.phase(phase.id) + "/result", {
       resultId: was.result.id, commit: was.result.commit, publication: was.result.publication, checks: was.checks, ...body,
-    }, { say, shows: paths.read.task(task.id), sent, done: () => { if (body.decision === "accept") forgetTested(); }, next: () => view.open() });
+    }, { say, shows: paths.read.task(task.id), sent, done: () => { if (body.decision !== "send_back") forgetTested(); }, next: () => view.open() });
   const accept = (was: Was & Partial<Read>, more: Pick<ResultDecision, "despiteChecks"> = {}) => {
     const goes = sends && isReady(one) && was.sends ? one.body(was as Was & Read) : undefined;
-    send(was, { decision: "accept", ...more, ...(own && { note: own }), ...(goes && { sends: goes }) },
+    const decision = chose?.about === was.result.id && chose.only ? "only_accept" : "accept";
+    send(was, { decision, ...more, ...(own && { note: own }), ...(goes && { sends: goes }) },
       goes ? "Accepted, and Orchard is sending it" : task.review ? "Review accepted" : `Accepted commit ${short(was.result.commit)}`, goes ? one.key : `tested ${phase.id}`);
   };
   const leave = () => { yes.leave(); setReturning(undefined); focusOn(`r-${phase.id}`); };
