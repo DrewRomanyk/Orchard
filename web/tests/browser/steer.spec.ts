@@ -1,4 +1,4 @@
-// Guards start, tap, data: steering stops nobody, and the page never says that an agent got words which it did not get
+// Guards rights, tap, data: steering stops nobody, and the page never says that an agent got words which it did not get
 import type { Page } from "@playwright/test";
 import type { Fate, Run } from "../../src/api/types.ts";
 import { audit, expect, type Orchard, SEND, sendAs, test, tray, usually } from "./orchard.ts";

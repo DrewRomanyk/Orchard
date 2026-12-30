@@ -1,7 +1,6 @@
 // Guards room, rights, data: a later run keeps every limit, and what nobody keeps is gone
 //! How each tool begins a conversation, goes on with it and removes it. What Orchard relies on in the
 //! real Codex is tried against a server in the place of its model. Without Codex that test says so.
-#![cfg_attr(on_a_mac_too, doc = "Codex may be missing on the other computer")]
 
 #[path = "common/app_server.rs"]
 mod app_server;
@@ -234,6 +233,7 @@ fn a_strange_id_or_a_home_elsewhere_is_refused() {
 }
 
 /// With an account that is paid by use, all that a tool keeps is in Orchard's folder, closed to others.
+#[cfg_attr(on_a_mac_too, doc = "Rights of a folder")]
 #[test]
 fn a_tool_without_the_owners_sign_in_lives_with_its_conversation() {
     let place = Place::new();
@@ -723,6 +723,7 @@ fn ending(output: &Output, reader: &mut dyn Reader) -> Ending {
 /// Codex promises none of this: that a run without a terminal keeps its conversation, that a later one
 /// goes on with it in another folder with another token, and what happens to one that is missing. Which
 /// way a run takes can change from one to the next.
+#[cfg_attr(on_a_mac_too, doc = "Codex has another sandbox there")]
 #[test]
 fn the_real_codex_goes_on_with_a_conversation_in_another_folder() {
     if on_path("codex").is_none() {
@@ -838,6 +839,7 @@ fn asks_real(codex: &Path, method: &str, params: &Value) -> Value {
 }
 
 /// Codex keeps them beside the owner's, and a run can end before anybody heard the ID.
+#[cfg_attr(on_a_mac_too, doc = "Codex has another sandbox there")]
 #[test]
 fn the_real_codex_finds_what_orchard_began_in_a_folder_and_nothing_of_others() {
     let Some(program) = on_path("codex") else {
@@ -889,6 +891,7 @@ fn the_real_codex_finds_what_orchard_began_in_a_folder_and_nothing_of_others() {
 
 /// Whichever answers is up to the service, each time anew. If its name stayed with the conversation, a
 /// later run would ask for it by name, and nobody chose it.
+#[cfg_attr(on_a_mac_too, doc = "Codex has another sandbox there")]
 #[test]
 fn the_real_codex_keeps_the_model_that_was_asked_for() {
     let Some(program) = on_path("codex") else {

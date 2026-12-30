@@ -1,8 +1,7 @@
-// Guards room, start: the owner's words reach the turn at work and begin no other, in a room as closed as before
+// Guards room, rights: the owner's words reach the turn at work and begin no other, in a room as closed as before
 //! The owner's words on their way into the real Codex. In place of the model stands a server of this
 //! test, so nobody signs in and nothing is paid. Without Codex there is nothing to ask, and the test
 //! says so.
-#![cfg_attr(on_a_mac_too, doc = "Codex may be missing on the other computer")]
 
 #[path = "common/app_server.rs"]
 mod app_server;
@@ -184,6 +183,7 @@ fn until(events: &Receiver<Event>, text: &str) -> (Vec<Steered>, Vec<String>, Op
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Codex is ended in another way")]
 #[test]
 fn words_reach_the_model_in_the_same_turn_and_codex_ends_by_itself() {
     let Some(stage) = starts(|_| "sleep 3".into()) else {
@@ -215,6 +215,7 @@ fn words_reach_the_model_in_the_same_turn_and_codex_ends_by_itself() {
     assert!(!stage.run.steer(late), "And no other turn begins");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Codex has another sandbox there")]
 #[test]
 fn the_room_is_as_closed_as_with_exec() {
     let tries = |root: &Path| {
@@ -466,6 +467,7 @@ fn a_rule_lets_it_out(hides: bool) -> Option<bool> {
 
 /// `codex exec` ignores such rules, and the app server follows them. If this fails, take the version out of
 /// `RULES_STAY_INSIDE`. In a room that hides nothing the rule counts, so it is the room that holds.
+#[cfg_attr(on_a_mac_too, doc = "Codex has another sandbox there")]
 #[test]
 fn a_rule_of_the_owner_does_not_open_the_room() {
     let closed = a_rule_lets_it_out(true);
@@ -475,6 +477,7 @@ fn a_rule_of_the_owner_does_not_open_the_room() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Codex is ended in another way")]
 #[test]
 fn a_stop_ends_codex_also_while_words_are_on_their_way() {
     let Some(stage) = starts(|_| "sleep 60".into()) else {
