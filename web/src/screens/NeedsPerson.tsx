@@ -29,7 +29,7 @@ const toKept = ({ level, id, action }: KeptForPerson): string =>
 /** Why something rests or waits, in the Host's words. If a setting keeps it for a person, the way there stands with it. */
 export function Why({ text, kept }: { text: string; kept: KeptForPerson[] | undefined }) {
   const by = kept?.find(({ says }) => text.includes(says));
-  return <><Inert text={text} />{by && <> <a className="text-primary" href={toKept(by)}>Change this setting</a></>}</>;
+  return <><Inert text={text} />{by && <> <a className="text-primary touch:inline-flex touch:min-h-touch touch:items-center" href={toKept(by)}>Change this setting</a></>}</>;
 }
 
 const pathOf = (at: At): Read<NeedsPerson[]> => ("project" in at ? paths.read.needsPersonInProject(at.project) : "initiative" in at ? paths.read.needsPersonInInitiative(at.initiative) : paths.read.needsPerson);
@@ -68,7 +68,7 @@ function OneAction({ at, of: { action, title, here, above } }: { at: At; of: Nee
   };
   return (
     <Setting id={id} name={<>{title}
-      {above ? <> · {WIDER[above.level]} <a className="text-primary" href={toKept(above)}>Change it there</a>{here && " It is on here too."}</>
+      {above ? <> · {WIDER[above.level]} <a className="text-primary touch:inline-flex touch:min-h-touch touch:items-center" href={toKept(above)}>Change it there</a>{here && " It is on here too."}</>
         : here && <> · You turned this on <When at={here.at} />.</>}
     </>} end={(!above || here) && (
       <Segmented aria-label={`${title}: ${NEEDS_PERSON.toLowerCase()}`} options={SWITCH} value={here ? "on" : "off"} onValueChange={(to) => {
@@ -117,7 +117,7 @@ function Choose({ then, shown, title, change, close, send }: { then: WouldGoOn[]
                 <Tick checked={lets.has(one.id)} disabled={shown.changed.length > 0} onTick={(yes) => choose((was) => { const now = new Set(was); if (yes) now.add(one.id); else now.delete(one.id); return now; })}>
                   <Inert text={one.says} />
                 </Tick>
-                <a className="text-sm text-primary" href={href(["tasks", one.taskId])}><Inert text={one.title} /></a>
+                <a className="text-sm text-primary touch:inline-flex touch:min-h-touch touch:items-center" href={href(["tasks", one.taskId])}><Inert text={one.title} /></a>
               </li>
             ))}
           </ul>

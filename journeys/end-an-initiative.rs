@@ -1107,6 +1107,11 @@ const STILL: &[(&str, &str)] = &[
     ("accept_end", "about a run that ended"),
     ("add_to_end", "about a run that ended"),
     ("always_needs_person", "only takes a right away"),
+    ("start_is_kept", "only holds a log reader back"),
+    (
+        "answer_logs",
+        "refused after the rollout ends, see with_logs.rs",
+    ),
     (
         "needs_no_person",
         "starts nothing, and a dropped task has nothing that would go on",

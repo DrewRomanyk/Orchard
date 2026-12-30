@@ -434,6 +434,22 @@ async fn a_limit_that_is_crossed_meanwhile_turns_it_off_and_ends_the_reading() -
 }
 
 #[tokio::test]
+async fn a_reader_cannot_answer_after_the_owner_drops_the_task() -> Result<()> {
+    let menu = Menu::reads().await?;
+    done(menu.leaves().await?);
+    let shown = Dropping {
+        publication: 1,
+        ..Default::default()
+    };
+    let store = &menu.desk.store;
+    done(store.drop_task(tap(), &menu.task, shown).await?);
+    assert!(!menu.answers(Says::Found, "Too late.").await?);
+    assert_eq!(store.said_of_logs(menu.reader()).await?, None);
+    assert_eq!(menu.view().await?.found, None);
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_answer_after_its_time_does_not_count() -> Result<()> {
     let mut menu = Menu::reads().await?;
     let earlier = "UPDATE runs SET started_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-16 minutes')";
