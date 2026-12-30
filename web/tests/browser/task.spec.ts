@@ -1,7 +1,7 @@
 // Guards tap, data: only the newest changes have the button that accepts, and no words are lost
 import type { Page } from "@playwright/test";
 import type { LogLine, Phase } from "../../src/api/types.ts";
-import { audit, beside, dock, doing, expect, made, more, type Orchard, part, standing, step, styled, takes, tapRow, test } from "./orchard.ts";
+import { audit, beside, dock, doing, expect, made, more, type Orchard, part, presses, standing, step, styled, takes, tapRow, test } from "./orchard.ts";
 
 // While Orchard's service worker takes the page over, a request can go past `page.route`, and then nothing holds it back.
 test.use({ serviceWorkers: "block" });
@@ -55,6 +55,45 @@ test("a tap in the menu goes to the row that was pressed, also if another one co
   await expect(doing(page)).toHaveCount(0);
 });
 
+test("a finger that was down before a menu opened chooses no row of it", async ({ page, orchard }) => {
+  test.skip(test.info().project.name !== "phone", "A mouse gives no click to a row that it did not go down on.");
+  await orchard.open("tasks/t-pays");
+  const [button, menu, row] = [page.getByRole("button", { name: "More about this task" }), page.getByRole("menu"), page.getByRole("menuitem", { name: "Add an artifact…" })];
+  const opens = async () => {
+    await button.press("Enter");
+    await menu.evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
+    const { x, y, width, height } = (await row.boundingBox())!;
+    return { x: x + width / 2, y: y + height / 2 };
+  };
+  const at = await opens();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  const lift = await presses(page, at);
+  await opens();
+  expect(await row.evaluate((row, { x, y }) => row.contains(document.elementFromPoint(x, y)), at), "the finger is on the row now").toBe(true);
+  await lift();
+  await page.waitForTimeout(300);
+  await expect(menu).toBeVisible();
+  await expect(doing(page)).toHaveCount(0);
+  await row.tap();
+  await expect(doing(page)).toContainText("Paste a link or a path");
+});
+
+test("the mouse can go down on the button of a menu and be let go on a row", async ({ page, orchard }) => {
+  test.skip(test.info().project.name === "phone", "A finger taps twice.");
+  await orchard.open("tasks/t-pays");
+  await page.getByRole("button", { name: "More about this task" }).hover();
+  await page.mouse.down();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await menu.evaluate((menu) => Promise.all(menu.getAnimations().map((one) => one.finished)));
+  // The menu takes nothing that is let go right after it opened.
+  await page.waitForTimeout(400);
+  await page.getByRole("menuitem", { name: "Add an artifact…" }).hover();
+  await page.mouse.up();
+  await expect(doing(page)).toContainText("Paste a link or a path");
+});
+
 test("the head names no agent for a phase that nobody has started", async ({ page, orchard }) => {
   orchard.mock.phase("t-late-build")[0].checks.forEach((c) => (c.state = "pass"));
   await orchard.open("tasks/t-late");
@@ -79,6 +118,7 @@ test("what a worker asks stands there word for word, and a long block of code wh
   await orchard.open(`tasks/${task.id}`);
   await expect(page.getByRole("group", { name: /asks$/ }).getByText(request.situation)).toBeVisible();
   await expect(page.getByRole("group", { name: /asks$/ })).toContainText(`Asks to be allowed: “${request.requestedScope}”`);
+  await expect(page.getByText(/Your reply can’t give the tool more access/)).toBeVisible();
   // Whose words these are stands there for the eye too.
   await expect(page.getByText("The worker asks", { exact: true })).toBeVisible();
 
@@ -89,6 +129,54 @@ test("what a worker asks stands there word for word, and a long block of code wh
   const code = page.getByRole("group", { name: "What the worker says it made" }).locator("pre");
   await expect(code).toContainText("This deletes everything.");
   expect(await code.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+});
+
+test("a request for access offers a reply without suggesting a grant", async ({ page, orchard }) => {
+  const [request] = orchard.mock.request("req-keep");
+  request.kind = "permission";
+  request.requestedScope = "Bash";
+  const grant = "Grant Bash for this phase";
+  for (const words of [request, request.original!]) {
+    words.ask = "May I run Bash commands here?";
+    words.situation = "The tool refused my test command.";
+    words.options[0]!.label = grant;
+    words.options[0]!.consequence = "I can run the tests.";
+    words.recommendation = grant + ". I can then run the tests.";
+  }
+  await orchard.open("tasks/t-aside");
+  const card = page.getByRole("article", { name: request.ask });
+  await expect.soft(card.getByText("Your reply can’t give the tool more access, so anything it blocked will probably stay blocked.")).toBeVisible();
+  await expect.soft(card).not.toContainText(/Suggested|suggests:/);
+  await expect.soft(card).toContainText("The Lead wrote: “Grant Bash for this phase. I can then run the tests.”");
+  await expect.soft(card.getByRole("radio", { name: /Grant Bash/ })).toHaveAccessibleName(/^Reply “Grant Bash for this phase”/);
+  await card.getByRole("radio", { name: /What the worker asked/ }).check();
+  await expect.soft(card).not.toContainText(/Suggested|suggests:/);
+  await card.getByRole("radio", { name: /Something else/ }).check();
+  const note = "Try the test command on its own.";
+  await card.getByLabel("Your answer in your own words").fill(note);
+  await dock(page).getByRole("button", { name: "Send reply and run again" }).click();
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/requests/req-keep/answer", body: { wording: 1, note, continues: { plan: 0 } } });
+  expect(orchard.sent().at(-1)!.body).not.toHaveProperty("responseId");
+});
+
+test("a request for access can be left unanswered when the owner ends the work", async ({ page, orchard }) => {
+  const [request] = orchard.mock.request("req-keep");
+  delete request.original;
+  request.kind = "permission";
+  request.ask = "May I clear the cache?";
+  request.situation = "I have not tried to delete anything yet.";
+  request.requestedScope = "Delete the cache";
+  request.options = [];
+  delete request.leadNote;
+  request.recommendation = "Keep it until the tests pass.";
+  await orchard.open("tasks/t-aside");
+  const card = page.getByRole("article", { name: request.ask });
+  await expect(card.getByText(/anything it blocked will probably stay blocked/)).toBeVisible();
+  await expect(card).toContainText("The worker wrote: “Keep it until the tests pass.”");
+  await expect(card).not.toContainText(/Suggested|suggests:/);
+  await (await more(page, "Drop this task…")).getByRole("button", { name: "Drop this task" }).click();
+  await expect(page.getByRole("heading", { name: "This task is dropped" })).toBeVisible();
+  expect(orchard.sent().map(({ path }) => path)).toEqual(["/api/tasks/t-aside/drop"]);
 });
 
 test("a worker's summary keeps its lines, lists and code, and nothing in it becomes a link", async ({ page, orchard }) => {
@@ -718,7 +806,8 @@ test("a task opens at a design that waits, and one tap below the text decides ab
   await expect(page.getByText("r4 of the brief waits for you. The work goes on with r3 until then.")).toBeVisible();
   await page.getByRole("button", { name: "Read it", exact: true }).click();
   await expect(dock(page).getByRole("button", { name: "Approve and start" })).toBeVisible();
-  await page.getByLabel("Revision").selectOption("3");
+  await page.getByRole("button", { name: /^Revision: r4/ }).click();
+  await tapRow(page.getByRole("menuitemradio", { name: "r3 (approved)" }));
   await expect(part(page, "Brief")).toContainText("Approved r3");
   await expect(dock(page).getByRole("button", { name: /^Approve/ })).toHaveCount(0);
 });
@@ -923,7 +1012,7 @@ test("a newer revision takes the place of the one being read only when the owner
   mock.addRevision(task, task.design.latest.text + "\n## Release\n\nShip it to everyone.\n", "Sam");
   mock.changed(["t-replay"]);
   await expect(page.getByText("r5 is the newest revision and was saved after you opened this.")).toBeVisible();
-  await expect(page.getByLabel("Revision")).toHaveValue("4");
+  await expect(page.getByRole("button", { name: /^Revision: r4/ })).toBeVisible();
   await expect(dock(page).getByRole("button", { name: /^Approve/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Read r5" }).click();
   await expect(approve).toBeVisible();

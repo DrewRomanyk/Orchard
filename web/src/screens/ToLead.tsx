@@ -3,10 +3,13 @@ import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Agent, BeginWithLead, Begun, LeadMessage, Project, WriteToLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { DRAFT_GONE, DraftChip, Composer, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, putAway, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
+import { beside, DRAFT_GONE, DraftChip, Composer, giveBack, hasLines, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, putAway, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
+import { useAgentSays } from "../talk/Agent.tsx";
+import { nextAs } from "../talk/models.ts";
 import { isWaiting } from "../talk/steps.ts";
-import { wayOf } from "../talk/Ways.tsx";
+import { seenWith } from "../talk/Ways.tsx";
 import { Inert } from "../text/Text.tsx";
+import { comesNew } from "../ui/moved.ts";
 import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { href, NEW } from "../ui/route.ts";
@@ -17,9 +20,9 @@ import { leadPanel } from "./about.ts";
 import { NotListed, PaidBy } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { sentAsks } from "./Asks.tsx";
-import { accountsChanged, chosenAccount, notReady, pauseFor, terms } from "./facts.ts";
+import { accountsChanged, chosenAccount, notReady, pauseFor, terms, whoGets } from "./facts.ts";
 import { aimMeant, guessed, IntentFields, sentAim, wrongAim, type Intent } from "./InitiativeForm.tsx";
-import { theLead, toLead } from "./LeadRun.tsx";
+import { theLead, useToLead } from "./LeadRun.tsx";
 import { LeadTool } from "./LeadTalk.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
@@ -74,17 +77,15 @@ export function useChosenLead(key: string): { accountId: string | undefined; new
 /** Adds the owner's words for one thing to those for another, with what they chose there. Nothing that stands there is lost. */
 export function moveWords(host: ReturnType<typeof useHost>, from: string, to: string): void {
   const words = host.draft<string>(from) ?? "";
+  if (words.trim()) seenWith(from, to, !host.draft<string>(to)?.trim());
   addWords(host, to, words);
-  // What happens with words was chosen for them. Without any there is nothing to choose.
-  for (const chosen of words.trim() ? [startOf, wayOf] : [startOf]) {
-    const one = host.draft(chosen(from));
-    if (one && !host.draft(chosen(to))) host.setDraft(chosen(to), one);
-  }
-  for (const one of [from, startOf(from), wayOf(from)]) host.setDraft(one, undefined);
+  const start = host.draft<Start>(startOf(from));
+  if (start && !host.draft<Start>(startOf(to))) host.setDraft(startOf(to), start);
+  for (const one of [from, startOf(from)]) host.setDraft(one, undefined);
 }
 export function addWords(host: ReturnType<typeof useHost>, to: string, words: string): void {
   const there = host.draft<string>(to) ?? "";
-  if (words.trim() && !there.includes(words.trim())) host.setDraft(to, there.trim() ? `${there.trimEnd()}\n\n${words}` : words);
+  if (words.trim() && !hasLines(there, words)) host.setDraft(to, beside(there, words));
 }
 
 /**
@@ -92,7 +93,8 @@ export function addWords(host: ReturnType<typeof useHost>, to: string, words: st
  * the next tap is refused, and does not make a second one beside it.
  */
 function letGo(host: ReturnType<typeof useHost>, key: string): void {
-  const project = host.draft<Tapped>(tappedOf(key))?.body.project;
+  const body = host.draft<Tapped>(tappedOf(key))?.body, project = body?.project;
+  giveBack(host, key, body);
   if (project) host.setDraft(startOf(key), { ...host.draft<Start>(startOf(key)), name: project.name, folder: project.folder });
   host.setDraft(tappedOf(key), undefined);
 }
@@ -158,9 +160,20 @@ function HasLead({ project, label, without, written, quiet = false, next, back, 
   const field = { id, label, placeholder: label, written };
   // Before what was said is here, nobody knows what the Lead gets with it.
   const account = talk && accounts?.find((one) => one.id === lead.accountId);
+  const rests = useToLead(project.paused, lead, account);
+  const at = sentAt({ talk: paths.read.leadTalk(project.id) }, written.key, begins);
+  const sending = useSending(at);
+  // As in `Composer`, which has nothing to stand below here.
+  const letsGo = () => {
+    host.forget(at);
+    giveBack(host, written.key, written.told);
+    written.tell(undefined);
+    focusOn(id);
+    if (written.told?.about) back?.(written.told.about);
+  };
   if (!talk && said.refusal) return (
     <Hands to={id}>
-      <Words {...field} busy={false} tap={nothing} tools={tools}>{null}</Words>
+      <Words {...field} busy={sending} tap={nothing} tools={tools} undo={letsGo}>{null}</Words>
       <Wait of={said} what="what you and the Lead wrote">{() => null}</Wait>
     </Hands>
   );
@@ -168,7 +181,7 @@ function HasLead({ project, label, without, written, quiet = false, next, back, 
     <>
       {talk && !quiet && <Also project={project.id} talk={talk} />}
       <Composer {...field} to={theLead(project.id, lead)} talk={talk} change={change} without={without} done={() => host.setDraft(startOf(written.key), undefined)} next={(arrived) => next(project.id, madeFor(arrived))} {...(back && { back })} {...(thread && { thread })} draft={draft} initiative={initiative} begins={begins}
-        {...toLead(project.paused, lead, account)} tools={<>{tools}<LeadTool project={project} lead={lead} /></>} />
+        {...rests} tools={<>{tools}<LeadTool project={project} lead={lead} /></>} />
       {account && (notReady(account) !== undefined || account.limit) && written.text && <Stays />}
     </>
   );
@@ -217,21 +230,25 @@ function useLeftOver(project: Project | undefined, { key, told, tell }: Written,
     putAway(host, key, told?.text);
     host.setDraft(startOf(key), undefined);
   };
+  const free = () => {
+    giveBack(host, key, told);
+    tell(undefined);
+  };
   useEffect(() => {
     if (!told || !known) return;
     const arrived = said.findLast((one) => one.from === "owner" && one.n > told.newest && isWhatWasSent(one, told));
     if (arrived) { done(); next(id!, madeFor(arrived)); }
-    else if (told.requestId === undefined) tell(undefined);
+    else if (told.requestId === undefined) free();
   }, [host, key, told, known, said]);
   if (!told) return undefined;
   const { requestId, ...sent } = told;
   return {
     change: { ...change, busy },
-    undo: () => { host.forget(at); tell(undefined); },
+    undo: () => { host.forget(at); free(); },
     again: requestId === undefined ? undefined : () => {
       host.recall(at, sent, requestId);
       void change.send<LeadMessage[], WriteToLead>(to, sent, {
-        say: "Your words are with the project", at, again: true, refused: () => tell(undefined), done,
+        say: "Your words are with the project", at, again: true, refused: free, done,
         next: (now) => next(id!, madeFor(now.findLast((one) => one.from === "owner" && one.n > sent.newest && one.text === sent.text))),
       });
     },
@@ -276,6 +293,8 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
 
   const agent = tapped ? { accountId: tapped.body.accountId, ...(tapped.body.asks && { asks: tapped.body.asks }) } : start.agent;
   const account = accounts?.find((one) => one.id === agent?.accountId);
+  // As the line below the words says it.
+  const { says: model } = useAgentSays(account, { of: nextAs(agent?.asks), listed: true });
   const named = begins || !fresh ? undefined : aimMeant(start.aim);
   const aim = begins?.aim ?? (named && sentAim(named));
   const pause = pauseFor(project);
@@ -313,7 +332,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
       say: fresh ? "The project is there, and its Lead has started with your words" : begins ? "The initiative is there. The Lead has started with your words" : "The Lead has started and gets your words", at,
       // Whatever became of the page, nothing of this is left to send.
       done: () => gone(host, key, sent),
-      refused: () => tell(undefined),
+      refused: () => { giveBack(host, key, sent.body); tell(undefined); },
       again: tapped !== undefined,
       next: ({ projectId, initiativeId }) => next(projectId, initiativeId),
     });
@@ -331,13 +350,13 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   const says = !idle && fresh ? "Create and send" : !idle && account?.limit ? "Try anyway" : undefined;
   const nothing = useNothingShown();
   const button = {
-    look: "go" as const, change, hush: idle, button: tap, ...(says ? { size: "sm" as const } : { className: ROUND }), ...askingFirst(account),
+    look: "go" as const, change, hush: idle, button: tap, who: whoGets(account && terms(account), model, project?.id, fresh && folder, thread?.newest, initiative?.name, pause?.pause), ...(says ? { size: "sm" as const } : { className: ROUND }), ...askingFirst(account),
     about: [notesOf(id, account, project?.paused), thread?.says, draft && `${id}-draft`, fresh && (locked || !start.takes) && "new-project-what"].filter(Boolean).join(" "),
   };
   return (
     <>
-      <Words id={id} label={label} placeholder={label} written={{ text: words, set: written.set, told: tapped ?? written.told }} busy={change.busy} tap={tap} draft={draft !== undefined}
-        above={draft && <DraftChip id={`${id}-draft`} draft={draft} sent={locked} />} undo={() => { host.forget(at); leftOver?.undo(); letGo(host, key); focusOn(id); }}
+      <Words id={id} label={label} placeholder={label} begins={begins} written={{ text: words, set: written.set, told: tapped ?? written.told }} busy={change.busy} tap={tap} draft={draft !== undefined}
+        above={draft && <DraftChip id={`${id}-draft`} draft={draft} sent={locked} />} undo={() => { comesNew(); host.forget(at); leftOver?.undo(); letGo(host, key); focusOn(id); }}
         tools={<>{tools}{where !== undefined && accounts && accounts.length > 0 && (
           <Tool account={account}>
             <ModelPicker quiet setting called="Model for the Lead" none="Choose a model for the Lead" accounts={accounts} chosen={agent} onPick={(agent) => set({ agent })} whyNot={notReady} disabled={locked} />

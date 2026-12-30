@@ -79,8 +79,12 @@ impl Places {
 
     /// Orchard's own copy of a repository that threads read. `git` is where its branches really are.
     pub fn read_by_threads(&self, git: &str) -> PathBuf {
-        let name = format!("{}.git", secret::hash(git));
-        self.private().join("folders").join(name)
+        self.read_copy(&secret::hash(git))
+    }
+
+    /// The same by the name that it has there.
+    pub fn read_copy(&self, name: &str) -> PathBuf {
+        self.private().join("folders").join(format!("{name}.git"))
     }
 
     pub fn runs(&self) -> PathBuf {
@@ -336,7 +340,7 @@ pub fn is_trial(name: &str) -> bool {
 }
 
 /// Whether Orchard gives a copy of a repository this name, for a project or for a trial.
-fn is_copy(name: &str) -> bool {
+pub fn is_copy(name: &str) -> bool {
     let is_id = |id: &str| {
         let number = id.strip_prefix(|letter: char| letter.is_ascii_lowercase());
         number.is_some_and(|number| {
@@ -344,4 +348,10 @@ fn is_copy(name: &str) -> bool {
         })
     };
     is_trial(name) || name.strip_suffix(".git").is_some_and(is_id)
+}
+
+/// The same for what [`Places::read_by_threads`] gives.
+pub fn is_read_copy(name: &str) -> bool {
+    let hash = name.strip_suffix(".git").and_then(secret::from_hex);
+    hash.is_some_and(|hash| hash.len() == 32)
 }

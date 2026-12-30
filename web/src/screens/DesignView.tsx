@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useState } from "react";
 import { LONGEST_DESIGN } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { NewRevision, Task } from "../api/types.ts";
@@ -9,12 +9,13 @@ import { PanelLink } from "../frame/SidePanel.tsx";
 import { Doc, Inert } from "../text/Text.tsx";
 import { compare, condense, type Row } from "../ui/lines.ts";
 import { Act, Field, More, Place, Wait, When } from "../ui/parts.tsx";
-import { canChooseAgain, everyStep } from "../ui/optional.ts";
-import { useNothingShown, useShown } from "../ui/shown.ts";
+import { chosenOf, everyStep, switchingOf, type Switched, type Switching } from "../ui/optional.ts";
+import { same, useNothingShown, useShown } from "../ui/shown.ts";
 import { designPanel } from "../ui/tabs.ts";
 import { useChange, useDraft, useHost, useRead, useSent, useTapped, VoiceContext } from "../ui/use.ts";
 import { count, list, ONLY_YOU, tooLong } from "../ui/words.ts";
 import { WithChips } from "./Chip.tsx";
+import { OneOf } from "./Choices.tsx";
 import { Approve, useSwitched } from "./Approve.tsx";
 import { LeftToOwner, OPTIONAL } from "./Optional.tsx";
 import { leadTo } from "./Part.tsx";
@@ -34,29 +35,30 @@ const MOST = 2000;
 /** What gets the focus after a change to it. */
 const HEAD = "design";
 
-/** Which revision the owner has in front of them, and which was the newest when they opened it. */
+/** The revision in the address, if any, and the one in front of the owner. */
 interface Reading {
-  opened: number;
-  revision: number;
+  revision: number | undefined;
+  shown: number;
+  read: (n: number) => void;
+  canSwitch: boolean;
 }
 
 /**
  * The design, and what the owner decides about it, or its `exact` text. What is being read keeps its place, so that no other revision
  * takes it unseen. Something else can have the `bar`, and then this is only for reading.
  */
-export function DesignView({ view, revision, exact, bar }: { view: TaskView; revision: number | undefined; exact: boolean; bar: boolean }) {
+export function DesignView({ view, reading, exact, bar }: { view: TaskView; reading: Reading; exact: boolean; bar: boolean }) {
   const { task } = view;
   const { design } = task;
   const { latest, publication, edit } = design;
   const dropped = task.stage === "dropped";
-  // What is on screen stays on screen. A newer revision is offered, never swapped in under a tap.
-  const [at, setAt] = useState<Reading>({ opened: latest.number, revision: latest.number });
-  const { opened } = at;
+  const { revision, shown, canSwitch } = reading;
+  const [opened] = useState(latest.number);
   const [draft, setDraft] = useDraft<Draft>(`design ${task.id}`);
-  const [switched, setSwitched] = useSwitched(task.id);
+  const { kept, lapsed, switched, set: setSwitched } = useSwitched(task);
   const [picked, pick] = useState<Mode>();
   const [full, setFull] = useState(0);
-  const shown = revision ?? at.revision;
+  const revisionId = useId();
   const isLatest = shown === latest.number;
   const approved = publication?.revision === shown;
   const since = isLatest && edit && publication ? publication.revision : undefined;
@@ -68,22 +70,27 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
   const mode = exact ? "exact" : since === undefined ? "all" : picked ?? "changes";
   const written = design.revisions.find((r) => r.number === shown);
   const read = (n: number) => {
-    setAt({ ...at, revision: n });
+    reading.read(n);
     setFull(0);
     view.design({ rev: n, ...(exact && { read: "exact" }) });
   };
   const write = () => {
     if (!draft) setDraft({ after: latest.number, text: latest.text });
-    setAt({ ...at, revision: latest.number });
+    reading.read(latest.number);
     view.design();
   };
+
+  const { optional } = task;
+  const chosen = (by: Switched) => chosenOf(optional ?? [], by, true, everyStep(task));
+  // The owner's own approval chose just that, and is no news to them.
+  const missed = lapsed && !same(chosen(kept!.switched), chosen({}));
+  const isOver = lapsed && approved && !missed;
+  useEffect(() => { if (isOver) setSwitched(undefined); }, [isOver]);
 
   if (draft && revision === undefined && bar) {
     return <Editor task={task} draft={draft} setDraft={setDraft} saved={read} view={view} />;
   }
 
-  const { optional } = task;
-  const canSwitch = isLatest && !draft && canChooseAgain(task);
   const again = canSwitch && bar && switched !== undefined;
   const lines = text === undefined ? 0 : text.split("\n").length;
   const total = mode === "changes" ? (rows?.length ?? 0) : mode === "all" ? lines : 0;
@@ -103,14 +110,11 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
             )}
           </p>
           {design.revisions.length > 1 && (
-            <label className="flex max-w-full items-center gap-2 font-normal">
-              <span>Revision</span>
-              <select value={shown} onChange={(e) => read(Number(e.target.value))} className="min-h-7.5 w-auto min-w-0 rounded-md px-2 py-0.5 font-semibold text-foreground touch:min-h-touch">
-                {[...design.revisions].reverse().map((r) => (
-                  <option key={r.number} value={r.number}>{nameOf(r.number, publication?.revision, latest.number)}</option>
-                ))}
-              </select>
-            </label>
+            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 font-normal">
+              <label htmlFor={revisionId}>Revision</label>
+              <OneOf id={revisionId} label="Revision" align="end" className="w-auto font-semibold" value={String(shown)} onChange={(next) => read(Number(next))}
+                options={[...design.revisions].reverse().map((r) => ({ value: String(r.number), name: nameOf(r.number, publication?.revision, latest.number) }))} />
+            </div>
           )}
         </div>
       )}
@@ -149,6 +153,12 @@ export function DesignView({ view, revision, exact, bar }: { view: TaskView; rev
       {approved && optional && !again && (
         <section aria-label={OPTIONAL} className="grid max-w-184 grid-cols-[minmax(0,1fr)] justify-items-start gap-2">
           <h3 className="font-semibold">{OPTIONAL}</h3>
+          {missed && (
+            <p className="note" role="status">
+              <b>r{shown} was approved since you switched something here.</b> What you switched does not count any more. Below is what that approval chose.{" "}
+              <button type="button" className="link" onClick={() => setSwitched(undefined)}>Dismiss</button>
+            </p>
+          )}
           <LeftToOwner of={optional} steps={everyStep(task)} />
           {canSwitch && <Button variant="outline" onClick={() => { setSwitched(switched ?? {}); view.design(); setTimeout(() => leadTo("approve", "design")); }}>Change this</Button>}
         </section>
@@ -207,11 +217,17 @@ function Editor({ task, draft, setDraft, saved, view }: {
   const news = (what: string) => (_: number, now: number) => (now === latest.number && isNow(tapped) ? undefined : what);
   const shown = useShown({ after: draft.after, latest: latest.number }, { after: news("the revision you started from"), latest: news("the newest revision") });
   const nothing = useNothingShown();
+  // Their own save changes nothing about what they had switched for the brief before it. A newer revision than theirs is still news.
+  const keepsSwitched = (after: number) => {
+    const at = switchingOf(task.id), switching = host.draft<Switching>(at);
+    if (switching?.revision === after) host.setDraft(at, { ...switching, revision: after + 1 });
+  };
   useEffect(() => {
     // Whatever the owner typed since goes on from it, as after an answer.
     if (!arrived) return;
     host.forget(path);
     troubles.drop(path);
+    keepsSwitched(draft.after);
     setDraft({ ...draft, after: latest.number });
   });
   const behind = latest.number > draft.after && !again && !arrived;
@@ -228,6 +244,7 @@ function Editor({ task, draft, setDraft, saved, view }: {
       shows: paths.read.task(task.id), sent: key, focus: HEAD,
       // Whatever the owner typed meanwhile goes on from the revision that was just saved.
       done: () => {
+        keepsSwitched(body.after);
         const more = host.draft<Draft>(key);
         if (more?.after === body.after) host.setDraft(key, { ...more, after: number });
       },

@@ -1115,6 +1115,21 @@ impl Orchard {
         told.map_or_else(|| plugin.into(), |told| said(&told.name))
     }
 
+    /// The same for words that stay. Right after a start of Orchard nobody has asked the plugin yet. Only
+    /// the name of this answer counts, because its rooms cannot be found before Orchard listens.
+    pub(super) async fn product_once_asked(&self, plugin: &str) -> Reply<String> {
+        let has_said = |one: &Arc<Attached>| one.answer().is_ok();
+        if !self.plugin_called(plugin).is_ok_and(has_said)
+            && let Some(asked) = self.plugins.get(plugin)
+        {
+            let describe = move |limit: &Limit| asked.describe(limit);
+            if let Ok(told) = self.call(DESCRIBE, describe).await? {
+                return Ok(said(&told.name));
+            }
+        }
+        Ok(self.product_of(plugin))
+    }
+
     /// What a tap that starts something on this account was made for: the person whom its tool named,
     /// or for an account of a plugin what the owner confirmed. Each confirmation has another mark.
     pub(super) fn mark_of(&self, account: &str) -> Option<String> {
@@ -1150,7 +1165,7 @@ impl Orchard {
         shown.starts = Starts::Ask;
         shown.at_limit = known.holds.then(|| limits::choice(account, all));
         shown.keeps = known.holds.then(|| limits::keeps(account));
-        shown.cannot.steer = "This plugin cannot pass on words while its agent works.".into();
+        shown.cannot.steer = Some("This plugin cannot pass on words while its agent works.".into());
         shown.cannot.interrupt = Some(
             "Orchard cannot let the agent of a plugin go on in the same thread. You can stop it and then \
              write."

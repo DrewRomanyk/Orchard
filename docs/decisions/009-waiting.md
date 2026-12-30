@@ -32,7 +32,7 @@ Orchard approves designs and accepts results. It hears about merges and flags fr
 
 ## A task that others wait for is dropped
 
-A dropped task stands still until the owner takes it up. That brings back its design, its work, its questions and its news. It brings back no yes that let something start without a tap: what an agent waited for, an approved start, the choice at a limit and what no Lead has read yet all ask the owner now. The next agent that they start reads the news. The same holds for a phase that the owner went on without and brings back. A dropped task frees nothing, because nothing will come of its design and result. What was merged stays merged. Whoever waits for the rest is told once, and the Lead proposes another wait or none, which the owner decides. The tap names the workers it stops and the tasks that wait for it.
+A dropped task stands still until the owner takes it up. That brings back its design, its work, its questions and its news. It brings back no yes that let something start without a tap: what an agent waited for, an approved start, the choice at a limit and what no Lead has read yet all ask the owner now. The next agent that they start reads the news, and [the owner's rules ask first](003-dispatch.md#work-that-comes-back). The same holds for a phase that the owner went on without and brings back. A dropped task frees nothing, because nothing will come of its design and result. What was merged stays merged. Whoever waits for the rest is told once, and the Lead proposes another wait or none, which the owner decides. The tap names the workers it stops and the tasks that wait for it.
 
 ## When a design has to be read again
 

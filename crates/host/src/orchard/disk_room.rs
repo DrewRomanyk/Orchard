@@ -1,6 +1,5 @@
 //! Room on the owner's disk: whoever starts waits for it here, and what nobody needs any more goes.
 //! The numbers are in [`orchard_core::room`], and decision 020 says why it works like this.
-#![cfg_attr(on_a_mac_too, doc = "A check copies no downloads there")]
 
 use std::{
     collections::{HashMap, HashSet},
@@ -14,8 +13,8 @@ use orchard_core::{
     RunFor,
     room::{self, Disk, Kept, Lack},
 };
-use orchard_runner::{Chosen, SAVES_LEAVE, Size, halves, move_away, sweep_unnamed};
-use orchard_store::{Ending, LogKind, ProjectCheck, Reason, Worker};
+use orchard_runner::{Chosen, SAVES_LEAVE, Size, halves, move_away, sweep_copy};
+use orchard_store::{Begins, Ending, LogKind, ProjectCheck, Reason, Worker};
 use serde::{Deserialize, Serialize};
 use tokio::{
     sync::watch,
@@ -52,7 +51,7 @@ pub struct DiskRoom {
     /// Finished runs whose folders could not go yet.
     untidy: Mutex<Vec<Worker>>,
     /// A check that copies downloads holds this, and whoever clears some holds it alone.
-    downloads: RwLock<()>,
+    pub(super) downloads: RwLock<()>,
     /// When a thread asked last for the copy of a folder, by where the branches of that are.
     asked: Mutex<HashMap<String, Instant>>,
 }
@@ -173,15 +172,19 @@ impl Orchard {
         Ok(self.as_a_folder(copy).await)
     }
 
-    /// The door that every run passes before anything of it is made. `taken` is there if somebody
-    /// looked for it already.
+    /// The door that every run passes before anything of it is made. `again` if it passed already, but
+    /// the disk filled up before anything of it ran.
     pub(super) async fn wait_for_room(
         &self,
         worker: &Worker,
         account: &str,
         who: Option<&String>,
         told: &mut watch::Receiver<Option<Why>>,
+        again: bool,
     ) -> Door {
+        if again {
+            fault::point("back for room");
+        }
         let note = self.places.waits(worker);
         // By the last Host, which wrote it into the log too.
         let mut said = note.exists();
@@ -197,21 +200,53 @@ impl Orchard {
             }
             // If this fails, the start fails for the same reason and says it.
             let own = self.folder_needs(worker).await.unwrap_or(0);
-            let lack = match self.take_room(own) {
+            let line = match self.take_room(own) {
                 Ok(taken) => {
-                    self.live.holds(worker, taken);
-                    if said {
-                        self.begins_now(worker).await;
+                    // Pause and Hold read the live list under this same lock. No waiter may
+                    // disappear between that snapshot and the transaction that uses it.
+                    let turn = if said || again {
+                        Some(self.owner_turn.lock().await)
+                    } else {
+                        None
+                    };
+                    if told.borrow().is_some() {
+                        continue;
                     }
-                    // A crash after this is one of a start, as if it had never waited.
-                    self.forget_wait(worker);
-                    if self.live.waits(worker, None) {
-                        self.tell_of(worker).await;
+                    let begins = if turn.is_some() {
+                        self.check_wait(worker).await
+                    } else {
+                        Some(Begins::Now)
+                    };
+                    match begins {
+                        Some(Begins::Now) => {
+                            self.live.holds(worker, taken);
+                            // A crash after this is one of a start, as if it had never waited.
+                            self.forget_wait(worker);
+                            let changed = self.live.waits(worker, None);
+                            drop(turn);
+                            if changed {
+                                self.tell_of(worker).await;
+                            }
+                            fault::point("room found");
+                            return Door::Open;
+                        }
+                        Some(Begins::Paused) => return Door::Shut(Why::Paused),
+                        Some(Begins::No) => {
+                            drop(taken);
+                            drop(turn);
+                            return self.wait_ended(told).await;
+                        }
+                        None => {
+                            drop(taken);
+                            anew = Some(Instant::now());
+                            "Orchard could not check whether this run may still begin. It will check again.".into()
+                        }
                     }
-                    fault::point("room found");
-                    return Door::Open;
                 }
-                Err(lack) => lack,
+                Err(lack) => format!(
+                    "{}, so it starts by itself once there is room.",
+                    lack.words()
+                ),
             };
             if !noted {
                 let waiting = Waiting {
@@ -224,21 +259,31 @@ impl Orchard {
                     Err(why) => eprintln!("That a run waits was not written down: {why}"),
                 }
             }
-            let line = format!(
-                "{}, so it starts by itself once there is room.",
-                lack.words()
-            );
             if !said {
                 said = true;
                 self.write_down(worker, &[(LogKind::Orchard, &line)]).await;
             }
+            fault::point("before publishing the wait");
             if self.live.waits(worker, Some(line)) {
                 self.tell_of(worker).await;
             }
             fault::point("waits for room");
+            // After it is known that this one waits, so that no pause in between misses it.
             if anew.is_none_or(|at| at.elapsed() >= ANEW) {
-                anew = Some(Instant::now());
-                self.begins_now(worker).await;
+                // A stop records the fence and then tells this run why, in one owner turn.
+                let turn = self.owner_turn.lock().await;
+                if told.borrow().is_some() {
+                    continue;
+                }
+                match self.check_wait(worker).await {
+                    Some(Begins::Paused) => return Door::Shut(Why::Paused),
+                    Some(Begins::No) => {
+                        drop(turn);
+                        return self.wait_ended(told).await;
+                    }
+                    Some(Begins::Now) => anew = Some(Instant::now()),
+                    None => anew = None,
+                }
             }
             tokio::select! {
                 () = sleep(fault::limit("look for room", LOOK)) => {}
@@ -247,13 +292,36 @@ impl Orchard {
         }
     }
 
-    /// What a run may take counts only from when there is room.
-    async fn begins_now(&self, worker: &Worker) {
-        if let Err(error) = self.store.begins_now(worker).await {
-            eprintln!(
-                "That {} did not begin yet could not be recorded: {error}",
-                worker.phase
-            );
+    /// A message to an overdue Lead or thread can fence it before the regular pass tells it why.
+    /// Run that pass without holding room or the owner turn. A fence alone says nothing about who stopped it.
+    async fn wait_ended(&self, told: &watch::Receiver<Option<Why>>) -> Door {
+        if told.borrow().is_none() {
+            self.stop_overdue_leads().await;
+        }
+        Door::Shut(told.borrow().unwrap_or(Why::Fenced))
+    }
+
+    /// A failed comparison keeps the wait, even if there is room already.
+    async fn check_wait(&self, worker: &Worker) -> Option<Begins> {
+        let begins = if fault::fails("compare pause") {
+            Err(orchard_store::Error::PoolTimedOut)
+        } else {
+            self.store.begins_now(worker).await
+        };
+        match begins {
+            Ok(found) => {
+                if found == Begins::Paused {
+                    fault::point("ended by the pause");
+                }
+                if found != Begins::Now {
+                    self.forget_wait(worker);
+                }
+                Some(found)
+            }
+            Err(error) => {
+                eprintln!("Could not check the disk wait of {}: {error}", worker.phase);
+                None
+            }
         }
     }
 
@@ -280,7 +348,12 @@ impl Orchard {
             return false;
         };
         // Nobody could make room for it meanwhile, so this was not its time.
-        self.begins_now(worker).await;
+        if matches!(
+            self.check_wait(worker).await,
+            Some(Begins::Paused | Begins::No)
+        ) {
+            return false;
+        }
         if self.outside.get().is_some() {
             self.launch(worker.clone(), account, who);
         }
@@ -345,18 +418,11 @@ impl Orchard {
         }
     }
 
-    /// What a check needs: its folders, and on Linux the downloads, which are copied there.
+    /// What a check needs: its folders, and the downloads that are copied there.
     pub(super) async fn room_for_check(&self, project: &str) -> Result<Taken, Lack> {
         let own = self.as_a_folder(self.places.project(project)).await;
         let prepared = self.places.prepared(project);
-        let downloads = match cfg!(target_os = "macos") {
-            true => 0,
-            false => {
-                let size = blocking(move || Size::of(&prepared)).await;
-                let size = size.ok().and_then(Result::ok);
-                size.map_or(0, |size| size.bytes)
-            }
-        };
+        let downloads = blocking(move || copied(&prepared)).await.unwrap_or(0);
         self.take_room(own.saturating_add(downloads))
     }
 
@@ -417,6 +483,8 @@ impl Orchard {
     /// Everything that has a limit, and what a crash or a failure left. What is in use, not saved or
     /// the only one of its kind has no limit, so nothing here looks at it.
     pub(super) async fn clean_up(self) {
+        fault::point("clean-up begins");
+        let _alone = self.storage.clears_alone().await;
         let places = self.places.clone();
         let unnamed = fault::limit("half packs", room::HALF_PACKS);
         let swept = blocking(move || {
@@ -426,12 +494,13 @@ impl Orchard {
                 }
             }
             for copy in places.copies() {
-                sweep_unnamed(&copy, unnamed);
+                sweep_copy(&copy, unnamed);
             }
         });
         if let Err(why) = swept.await {
             eprintln!("Leftovers were not looked for: {}", why.message);
         }
+        self.look_for_what_was_left();
         fault::point("halves swept");
         let Some(disk) = self.disk() else { return };
         let orchard = self.clone();
@@ -452,37 +521,62 @@ impl Orchard {
     /// owner's repository goes, because otherwise it can be the last place that has them.
     async fn clear_read_copies(&self, disk: Disk) -> Reply<()> {
         let limit = with_age("read copies", room::read_copies(disk));
-        let mut all = Vec::new();
-        for one in self.store.folders_used(SPACE).await? {
-            let copy = self.places.read_by_threads(&one.folder.git);
-            if !self.places.is_inside(&copy) || !is_folder(&copy) {
-                continue;
-            }
-            let there = copy.clone();
-            let size = blocking(move || Size::of(&there)).await?;
-            let (bytes, unused) = size.map_or((0, Duration::ZERO), |size| {
-                (size.bytes, ago(size.touched, SystemTime::now()))
-            });
-            let stays = one.in_use || self.was_just_asked(&one.folder.git);
-            let kept = Kept {
-                bytes,
-                unused,
-                stays,
-            };
-            all.push((one.folder, copy, kept));
-        }
+        let mut all = self.read_copies().await?;
         loop {
-            let kept: Vec<_> = all.iter().map(|(.., kept)| *kept).collect();
+            let kept: Vec<_> = all.iter().map(|one| one.kept).collect();
             let Some(at) = limit.over(&kept).first().copied() else {
                 return Ok(());
             };
-            let (folder, copy, kept) = &mut all[at];
+            let one = &mut all[at];
             // Whatever comes of it, it is looked at once.
-            kept.stays = true;
-            if self.forget_read_copy(folder, copy).await? {
+            one.kept.stays = true;
+            fault::point("read copy is to go");
+            if self.forget_read_copy(&one.folder, &one.copy).await? != Went::No {
                 all.remove(at);
             }
         }
+    }
+
+    /// Those of which somebody knows what they are copies of: a thread, or only the copy itself. Such a
+    /// one is there after a first message that was refused, and after going back to older data.
+    pub(super) async fn read_copies(&self) -> Reply<Vec<ReadCopy>> {
+        let used = self.store.folders_used(SPACE).await?;
+        let places = self.places.clone();
+        let mut known: Vec<_> = (used.into_iter())
+            .map(|one| (one.folder, one.in_use))
+            .collect();
+        let noted = blocking(move || noted_copies(&places)).await?;
+        for folder in noted {
+            if known.iter().all(|(one, _)| one.git != folder.git) {
+                known.push((folder, false));
+            }
+        }
+        let mut all = Vec::new();
+        for (folder, in_use) in known {
+            let copy = self.places.read_by_threads(&folder.git);
+            if !self.places.is_inside(&copy) || !is_folder(&copy) {
+                continue;
+            }
+            let (orchard, there) = (self.clone(), copy.clone());
+            let goes_on = move || !orchard.is_closing();
+            let size = blocking(move || Size::of_while(&there, goes_on)).await?;
+            let size = size.ok();
+            let (bytes, unused) = size.map_or((0, Duration::ZERO), |size| {
+                (size.bytes, ago(size.touched, SystemTime::now()))
+            });
+            let kept = Kept {
+                bytes,
+                unused,
+                stays: in_use || self.was_just_asked(&folder.git),
+            };
+            all.push(ReadCopy {
+                folder,
+                copy,
+                size,
+                kept,
+            });
+        }
+        Ok(all)
     }
 
     fn was_just_asked(&self, git: &str) -> bool {
@@ -490,41 +584,137 @@ impl Orchard {
         asked.is_some_and(|at| at.elapsed() < fault::limit("just asked", JUST_ASKED))
     }
 
-    /// False if it has to stay.
-    async fn forget_read_copy(&self, folder: &orchard_store::Folder, copy: &Path) -> Reply<bool> {
+    pub(super) async fn forget_read_copy(
+        &self,
+        folder: &orchard_store::Folder,
+        copy: &Path,
+    ) -> Reply<Went> {
+        // Opening makes one where none is.
+        if !self.places.is_inside(copy) || !is_folder(copy) {
+            return Ok(Went::No);
+        }
         let project = self.open_copy(copy.to_owned(), None).await?;
         let (path, git) = (PathBuf::from(&folder.path), PathBuf::from(&folder.git));
+        let limit = fault::limit("compare copy", Duration::from_secs(60));
         let is_there = blocking(move || {
-            project.is_all_in(Chosen {
-                folder: &path,
-                confirmed: Some(&git),
-            })
+            project.is_all_in_within(
+                Chosen {
+                    folder: &path,
+                    confirmed: Some(&git),
+                },
+                limit,
+            )
         });
         // Also if the owner moved the repository or their disk is not there now.
-        if !matches!(is_there.await?, Ok(true)) {
-            return Ok(false);
+        match is_there.await? {
+            Ok(true) => {}
+            Ok(false) => {
+                eprintln!(
+                    "The thread copy in {} stays because Git could not confirm all its history in the original repository.",
+                    copy.display()
+                );
+                return Ok(Went::No);
+            }
+            Err(why) => {
+                eprintln!(
+                    "The thread copy in {} stays because comparison failed: {why}",
+                    copy.display()
+                );
+                return Ok(Went::No);
+            }
         }
         fault::point("read copy compared");
         // Nobody gets this copy as long as this is held. Whoever waited here could be too late: the
         // owner's git asks nobody. It is looked at again the next time.
         let Ok(mut copies) = self.copies.try_lock() else {
-            return Ok(false);
+            return Ok(Went::No);
         };
         let used = self.store.folders_used(SPACE).await?;
         let in_use = |one: &orchard_store::FolderUsed| one.folder.git == folder.git && one.in_use;
         if used.iter().any(in_use) || self.was_just_asked(&folder.git) {
-            return Ok(false);
+            return Ok(Went::No);
         }
         copies.remove(copy);
-        let place = copy.to_owned();
-        let old = blocking(move || move_away(&place)).await??;
+        let (places, place) = (self.places.clone(), copy.to_owned());
+        // Comparing can take minutes, and a link can stand there since.
+        let old = blocking(
+            move || match places.is_inside(&place) && is_folder(&place) {
+                true => move_away(&place),
+                false => Ok(None),
+            },
+        );
+        let old = old.await??;
         drop(copies);
         fault::point("read copy moved away");
-        if let Some(old) = old {
-            blocking(move || orchard_runner::remove(&old)).await??;
+        match old {
+            Some(old) => blocking(move || Went::once_removed(&old)).await,
+            None => Ok(Went::No),
         }
-        Ok(true)
     }
+}
+
+/// What came of clearing something.
+#[derive(PartialEq, Eq)]
+pub(super) enum Went {
+    Yes,
+    /// Nobody finds it any more, but it still takes room in these places until a later clean-up removes
+    /// them.
+    Later(Vec<PathBuf>),
+    No,
+}
+
+impl Went {
+    /// `old` was moved away to be removed. Blocks.
+    pub fn once_removed(old: &Path) -> Self {
+        let removed = match fault::fails("old removed") {
+            true => Err("It was to fail.".into()),
+            false => orchard_runner::remove(old).map_err(|error| error.to_string()),
+        };
+        match removed {
+            Ok(()) => Self::Yes,
+            Err(why) => {
+                eprintln!("Something that was cleared still takes room: {why}");
+                Self::Later(vec![old.to_owned()])
+            }
+        }
+    }
+}
+
+/// One copy of a folder that threads read or once could.
+pub(super) struct ReadCopy {
+    pub folder: orchard_store::Folder,
+    pub copy: PathBuf,
+    /// `None` if a part of it cannot be read.
+    pub size: Option<Size>,
+    pub kept: Kept,
+}
+
+/// In such a copy, what it is a copy of. Its own name is only a hash of that.
+const COPY_OF: &str = "orchard-copy-of";
+
+#[derive(Serialize, Deserialize)]
+struct CopyOf {
+    path: String,
+    git: String,
+}
+
+/// Before anything of the owner's repository arrives, so that a crash leaves none without it. Blocks.
+pub(super) fn note_copy_of(copy: &Path, folder: &orchard_store::Folder) -> io::Result<()> {
+    let of = CopyOf {
+        path: folder.path.clone(),
+        git: folder.git.clone(),
+    };
+    crate::data::replace(&copy.join(COPY_OF), serde_json::to_vec(&of)?)
+}
+
+fn noted_copies(places: &places::Places) -> Vec<orchard_store::Folder> {
+    let copies = places.inside(&places.private().join("folders"));
+    let noted = copies.into_iter().filter_map(|copy| {
+        let of = fs::read(copy.join(COPY_OF)).ok()?;
+        let CopyOf { path, git } = serde_json::from_slice(&of).ok()?;
+        Some(orchard_store::Folder { path, git })
+    });
+    noted.collect()
 }
 
 pub(super) fn for_a_check(lack: Lack) -> String {
@@ -551,13 +741,20 @@ fn with_age(name: &str, limit: room::Limit) -> room::Limit {
 }
 
 impl places::Places {
-    /// Every folder of git that is Orchard's own.
-    fn copies(&self) -> Vec<PathBuf> {
-        let folders = ["projects", "notes", "folders"].map(|name| self.private().join(name));
-        let folders = folders.into_iter().filter(|folder| is_folder(folder));
-        let entries = folders.flat_map(|folder| fs::read_dir(folder).into_iter().flatten());
-        let copies = entries.flatten().map(|entry| entry.path());
-        let copies = copies.chain([self.threads()]);
+    /// Every folder of git that is Orchard's own, by the names that it gives. The owner can have put
+    /// others beside them.
+    pub(super) fn copies(&self) -> Vec<PathBuf> {
+        let named = |folder: &str, is_own: fn(&str) -> bool| {
+            let folder = self.private().join(folder);
+            let entries = is_folder(&folder).then(|| fs::read_dir(folder));
+            let entries = entries.into_iter().flatten().flatten().flatten();
+            let own = entries.filter(move |entry| entry.file_name().to_str().is_some_and(is_own));
+            own.map(|entry| entry.path())
+        };
+        let copies = named("projects", places::is_copy)
+            .chain(named("notes", places::is_copy))
+            .chain(named("folders", places::is_read_copy))
+            .chain([self.threads()]);
         copies.filter(|copy| is_folder(copy)).collect()
     }
 
@@ -581,9 +778,27 @@ impl places::Places {
     }
 }
 
+/// What of these prepared downloads each check gets as a copy. A Mac copies none.
+fn copied(prepared: &Path) -> u64 {
+    match cfg!(target_os = "macos") {
+        true => 0,
+        false => Size::of(prepared).map_or(0, |size| size.bytes),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg_attr(on_a_mac_too, doc = "A check copies no downloads there")]
+    #[test]
+    fn only_downloads_that_are_copied_need_room() {
+        let prepared = tempfile::tempdir().unwrap();
+        fs::write(prepared.path().join("large"), vec![1; 1 << 20]).unwrap();
+        let bytes = copied(prepared.path());
+        assert_eq!(bytes == 0, cfg!(target_os = "macos"), "{bytes}");
+        assert_eq!(copied(&prepared.path().join("none")), 0);
+    }
 
     /// What one start took must be on the disk or still taken when the next one looks.
     #[test]

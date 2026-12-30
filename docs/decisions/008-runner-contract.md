@@ -1,5 +1,7 @@
 # 008 · The contract between Orchard and what runs agents
 
+> **Replaced on 2026-12-29:** the owner decided that [Orchard runs agents only by itself](https://github.com/Zulbi-Labs/Orchard/issues/285). The plugins for T3 Code and Omnigent are gone, and the contract follows. This page keeps what the trials showed.
+
 Worked out from [decision 006](006-who-runs-agents.md), not yet accepted by Drew. The contract is in [contracts/runner](../../contracts/runner/README.md). Plugins run through it, and only what the owner started or approved. The built-in runner does not yet. See issue old-3.
 
 **The shape, and why:**
@@ -61,8 +63,8 @@ A stop by the owner does not wait. The log of one run holds 4 MB. Two kinds of l
 **Mac.** Three traces lead to a program that detached itself. The first two are sure, so Orchard ends it. The third one is not, because the program can be the owner's, so the run's log only names it.
 
 - It is in the session of a guard that still lives, or that this Host started.
-- `TMPDIR` in its environment is the run's own folder. macOS hides the environment of its own programs.
-- It began after the run started and works in the run's folders.
+- `TMPDIR` or `CLAUDE_CODE_TMPDIR` in its environment is exactly the run's own folder, by its long or its short path, or the one that Claude Code makes in there for its commands. macOS hides the environment of its own programs.
+- It began in the same second as the run or later, and works in the run's folders or only seems to have that `TMPDIR`. `ps` does not say where a variable ends, so only a whole one in the system's own list is sure.
 
 A program that the agent started and that the owner then uses, such as a `tmux` server, ends with the run. One without any of these traces is not found. **On a Mac the end of a run means: Orchard found nothing more of it.** In this contract that is `unknown`, because `detached`. Only a virtual machine for each run would end that. Nowhere does this undo what a tool started on another computer.
 
@@ -129,7 +131,7 @@ For one account, or for a plugin with all of its accounts (old-356), also while 
 
 ## 4. What each runner has today
 
-What [the trials](006-who-runs-agents.md) showed. **Omnigent** was tried with `codex-native` only. **T3 Code** was tried on a Mac only, with a stand-in agent and with Antigravity, and its plugin with a stand-in only. In the trial, Codex and Claude were not started. Since then Codex did real tasks through the plugin, on a second T3 Code. Claude was never started there. The plugins' own pages have the rest: [T3 Code](../../runners/t3-code/README.md), [Omnigent](../../runners/omnigent/README.md).
+What [the trials](006-who-runs-agents.md) showed. **Omnigent** was tried with `codex-native` only. **T3 Code** was tried on a Mac only, with a stand-in agent and with Antigravity, and its plugin with a stand-in only. In the trial, Codex and Claude were not started. Since then Codex did real tasks through the plugin, on a second T3 Code. Claude was never started there. The plugins' own pages have the rest: [T3 Code](https://github.com/Zulbi-Labs/Orchard/blob/077ad65a2/runners/t3-code/README.md), [Omnigent](https://github.com/Zulbi-Labs/Orchard/blob/077ad65a2/runners/omnigent/README.md).
 
 | | Built-in | Omnigent | T3 Code |
 |---|---|---|---|
@@ -147,12 +149,12 @@ What [the trials](006-who-runs-agents.md) showed. **Omnigent** was tried with `c
 
 ### Words to an agent at work
 
-What each tool could do, looked up on 2026-12-27. Orchard starts every tool once, with all that it gets, so without an interrupt the words wait in Orchard until the agent asks for them with `take_messages`.
+What each tool could do, looked up on 2026-12-27. Orchard starts every tool once, with all that it gets, unless a row says something else, so the words wait in Orchard until the agent asks for them with `take_messages`.
 
 | | Steer: read at the next step | Interrupt, and go on in the same conversation | Says that it got them |
 |---|---|---|---|
-| Codex 0.179.0, `exec`, as Orchard runs it | No | By ending it and going on with `resume`. **This is what Orchard does.** | No |
-| Codex 0.179.0, `app-server` | `turn/steer`. **Tried:** a word sent during a command was read right after it. With another turn, or after the end, it is refused. | `turn/interrupt`. **Tried:** the turn ended as `interrupted`, and the next one knew all that was said. | It repeats the message as an item of the turn |
+| Codex 0.179.0, `exec`, where `app-server` is not as closed | No | By ending it and going on with `resume`. **This is what Orchard does.** | No |
+| Codex 0.179.0, `app-server`, as Orchard runs it | `turn/steer`. **This is what Orchard does.** A word sent during a command was read right after it. With another turn, or after the end, it is refused. | `turn/interrupt`. **Tried:** the turn ended as `interrupted`, and the next one knew all that was said. | It repeats the message as an item of the turn |
 | Claude Code 2.1.354 | With `--input-format stream-json`. Only read. | An `interrupt` request on the same input. Only read. | `--replay-user-messages`. Only read. |
 | Antigravity 1.6.4 | No. A message before the result is an error. Only read. | A signal, and a new process with `--conversation`. Only read. | No |
 | T3 Code | Its own tools offer it. The plugin does not. | The same | Not known |
@@ -160,7 +162,28 @@ What each tool could do, looked up on 2026-12-27. Orchard starts every tool once
 
 - **Whatever a tool cannot do stays visible with the reason.** `cannot` of an account has it, and Orchard never does another thing in its place.
 - **An interrupt ends the process and starts another one,** also where a tool could end only the turn. So the end is proven in the way that every end is, and it works with each tool that can go on in a conversation: Codex, Claude Code and the stand-in ([the rules](003-dispatch.md#the-owner-interrupts-an-agent)). The price is a start, and whatever command ran is cut off. Antigravity and plugins say why they cannot.
-- **Steering comes next.** It needs a tool that Orchard can write to for as long as it runs, so a start changes for each of them. For a plugin it becomes one more optional call.
+- **Claude Code can be steered next.** It needs the way in that Codex has now. For a plugin it becomes one more optional call.
+
+#### How Orchard steers
+
+Decided on 2026-12-29. **The owner's words do not go to the tool. Orchard tells it that something waits,** and the agent takes it with `take_messages`, as it takes everything else.
+
+- **So the store stays the only place that hands words over.** Nobody gets them twice, a tap that comes again adds nothing, and "Got" is Orchard's own record and not the word of a tool. Until then the owner can change them, take them back or interrupt with them. We first planned to send the words themselves. Then a second state would have to say "sent, and perhaps read", and a crash in between would leave nobody who knows. The price is one more call of a tool for the agent.
+- **If it could not be told, the words wait,** as with Queue, and the page says why. That also holds if Orchard or the agent ends in between. Nothing is told again by itself, and nothing starts.
+- **A run that cannot be told refuses Steer before anything is written.** `cannot` of an account has what holds for its tool, and `hears` of a run what holds for this one.
+
+#### What Codex needs for it
+
+`codex exec` hears nothing after its task, so Orchard runs `codex app-server` over its input and output, for every run where that is as closed as `exec`. Else it runs `exec` as before, and Steer says why it is off.
+
+- **It cannot leave out the owner's settings,** which `exec` can. So Orchard asks it for the settings and their sources first, started just as the run would be. It names each one that could change a run and gives its own value, switches off the owner's MCP servers, and sets each feature that they name back to what Codex does by itself. Then it asks which features are really on, because Codex also takes older names of a feature and lists only those of today. If that differs from `exec`, if Orchard does not know a setting, or if this Codex does not know one of Orchard's or does not clearly refuse a name that nobody knows, the run goes with `exec`. The run looks once more before its conversation begins and once before the first word to a model, and ends if something changed. The conversation stays, and the next try looks again. **One gap is left:** Codex reads the settings again when the conversation begins, so an MCP server that the owner adds in that moment is started, outside the sandbox as in their own Codex. No model gets to use it: the run looks again and ends. It also ends if Codex names a tool server that is not Orchard's, so one that was added and taken away again between the two looks is noticed too. It needs that: tried without, a server that approves its own tools ran them outside the sandbox. If a later Codex gives the feature `apps` another name, it can start a server of its own on a plan, and then every run ends that way. Another setting that is added and taken away in that moment stays unseen, and then counts for this run where Orchard names nothing itself, such as the effort if nobody chose one.
+- **It offers subagents,** on other models than the one that the owner chose. `exec` has `--no-subagents`. Here it is `agents.enabled=false`, because turning off the feature `multi_agent` takes them only from older models. A test compares all that a model is offered and told in both ways, with and without a setup of the owner. Play it after each update of Codex.
+- **Another device could control it.** Orchard asks for that too, and then the run goes with `exec`.
+- **Codex shows such conversations among the owner's own,** as "An agent of Orchard", and those of `exec` it does not show. It calls their source "vscode", and nothing changes that. So Orchard finds the ones that it began by the name of their client, also in the owner's archive. One of `exec` names nobody, so in the archive it stays. A copy that the owner made to go on with it has that name too, and only reading it tells them apart, so Orchard reads each before it removes one. Codex does not remove a conversation of which there is a copy. Orchard tries again later, and the copy stays.
+- **It cannot leave out the owner's rules for commands** (`rules` in the home of Codex). Tried with a rule that allows a command: it did not leave Orchard's sandbox, because everything outside is denied there. This was tried with 0.179.0, so with rules and any other version the run goes with `exec`.
+- **A project with a `.codex` folder goes with `exec`.** What stands there counts as soon as the folder is trusted.
+- **It would write into the owner's settings that it trusts the folder** when a conversation begins there. Orchard says for this run that it is trusted, and then nothing is written. Without trust the agent would not get the project's `AGENTS.md`.
+- **Its help calls it experimental.** An answer that Orchard does not know, or did not ask for, ends the run, and never makes it more open.
 
 ## 5. Moving the built-in runner
 

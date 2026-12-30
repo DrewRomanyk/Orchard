@@ -9,6 +9,7 @@ import { plain } from "../text/inert.ts";
 import { Inert } from "../text/Text.tsx";
 import { inOneLine, ofArtifact } from "../ui/chips.ts";
 import { closed } from "../ui/focus.ts";
+import { missOf } from "../ui/moved.ts";
 import { Place } from "../ui/parts.tsx";
 import { href, opensElsewhere, usePlace, withPanel } from "../ui/route.ts";
 import { readOf } from "../ui/tabs.ts";
@@ -73,7 +74,8 @@ export function MenuArea({ near, children }: { near?: string; children: ReactNod
       }}
       onClick={(event) => {
         const from = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-more]") : null;
-        if (from && !event.defaultPrevented) show(event, from, from.dataset["more"]!, touched(from));
+        // The menu does not show whose it is, so a finger that went down on another row opens none.
+        if (from && !missOf(from) && !event.defaultPrevented) show(event, from, from.dataset["more"]!, touched(from));
       }}>
       {children}
       {near !== undefined && <div className="absolute inset-x-2.5 bottom-2.5 z-1 empty:hidden"><Place id={near} /></div>}

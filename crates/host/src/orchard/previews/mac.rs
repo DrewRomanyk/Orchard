@@ -46,6 +46,7 @@ fn judge(who: Result<Listening>) -> Look {
 mod tests {
     use super::*;
 
+    #[cfg_attr(on_a_mac_too, doc = "Who has a port is found out in another way")]
     #[test]
     fn only_a_look_that_finds_nobody_else_is_open() {
         assert_eq!(judge(Ok(Listening::Ours)), Look::Open);

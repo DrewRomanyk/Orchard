@@ -15,12 +15,12 @@ As of December 29, 2026, in the middle of version 6. For whoever goes on here ne
 
 | Part | State |
 |---|---|
-| A task from the design to an accepted branch | With real agents: Codex and Antigravity built in, and Codex through T3 Code. Orchard opened and repaired pull requests of its own. |
+| A task from the design to an accepted branch | With real agents: Codex and Antigravity. Orchard opened and repaired pull requests of its own. |
 | A failed check | Goes back to its builder by itself, three times at most, if the owner approved that with the design |
 | Who decides, initiatives, threads, reviews of a pull request of somebody else | Built, with their pages. A review is copied by hand, nothing is sent. |
 | [Artifacts](decisions/018-artifacts.md): pull requests, deployments, flags, tickets, Slack threads | Built. Jira and Slack were only tried against stand-ins. |
 | Paid by use | The real tools worked against a stand-in gateway. Only Linux holds a run to its gateway. |
-| Closed rooms and [Omnigent](../runners/omnigent/README.md) | Linux only, and a trial. Attach only an Omnigent that nobody else can write to. |
+| Agents through a plugin | [On the way out](https://github.com/Zulbi-Labs/Orchard/issues/285). Those for T3 Code and Omnigent are gone, so nothing that comes along starts an agent without a sandbox any more, and Orchard shares no server for agents with others. |
 | Updates | There is a copy before each upgrade, and `orchard go-back`. |
 
 ## New in version 6, and not walked through by a person
@@ -29,7 +29,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 
 - A new task is one prompt to the Lead, also for a new project
 - Several conversations beside a page, as tabs, and starting fresh with a new Lead
-- A choice of what happens with your words while an agent works: they wait in the queue, or they [interrupt it](decisions/003-dispatch.md#the-owner-interrupts-an-agent) and the same agent goes on with them. [Steering](decisions/008-runner-contract.md#words-to-an-agent-at-work) is not built, and Antigravity and plugins cannot be interrupted.
+- [One button](decisions/017-threads.md#words-to-an-agent-at-work) for your words while an agent works: they [steer it](decisions/008-runner-contract.md#how-orchard-steers) and it goes on with its work, they wait in the queue, or they [interrupt it](decisions/003-dispatch.md#the-owner-interrupts-an-agent) and the same agent goes on with them. What it does without another choice is a setting under "Agents and plans", and what no agent has read stands above the field. Only Codex can be steered so far, and Antigravity and plugins cannot be interrupted either.
 - Several questions of an agent at once
 - Another model for the Lead, a project's settings in groups, and choices on a task without a window in the middle
 - The Lead's suggested tasks in the picture of what waits for what
@@ -41,13 +41,13 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 
 ## Not proven
 
-- Claude Code through Orchard, built in or through T3 Code
-- A built-in agent at real work on Linux, a real gateway, a real company proxy, a shared Omnigent
+- Claude Code through Orchard
+- A built-in agent at real work on Linux, a real gateway, a real company proxy
 - An older Orchard with real data, brought to version 6
 
 ## Known limits
 
-- **Only for repositories you trust.** Agents run with your sign-in, and an agent in T3 Code has no sandbox. Workers and checks can read the package caches that your projects share. The [runner's notes](../crates/runner/README.md#what-each-tools-sandbox-stops) have the rest.
+- **Only for repositories you trust.** Agents run with your sign-in. Workers and checks can read the package caches that your projects share. The [runner's notes](../crates/runner/README.md#what-each-tools-sandbox-stops) have the rest.
 - Orchard does not count what an account costs that is paid by use.
 - After a crash a person starts the next run. After a usage limit too, unless the owner chose something else for that account.
 
@@ -58,7 +58,7 @@ The issues and pull requests have the work. For now only the owner and their age
 1. [One task, many changes](proposals/many-changes.md): a change opens as a draft by itself, several pull requests in one task, and one yes that also merges. The [first step](proposals/first-step.md) says which part is built.
 2. Workflows that one can change on a page. Today the settings only show them.
 3. A design made together with an agent, and reviewed by agents
-4. Steering an agent
+4. Steering Claude Code
 
 **After version 6:** the [roadmap](roadmap.md) has the aim and the stages.
 
@@ -69,7 +69,7 @@ None holds up the work. Decisions [004](decisions/004-host-access.md), [008](dec
 ## How a change gets in
 
 - **Each change merges alone,** after a review by somebody who did not write it and a green quick check of its last commit. Data, rights and whatever starts an agent need more. [Merge a change](first-tasks/README.md#merge-a-change) has the steps, and [decision 005](decisions/005-join.md#one-change-at-a-time) the reasons.
-- **Where the checks run:** a computer of the owner checks `main` after a merge ([`check.yml`](../.github/workflows/check.yml)). It refuses every pull request, because a stranger's code must not run there. Computers of GitHub check those ([`github.yml`](../.github/workflows/github.yml)). A pull request from a fork never counts as checked. What needs a Mac is [started by hand](first-tasks/README.md#when-to-run-what).
+- **Where the checks run:** a computer of the owner checks `main` after a merge ([`check.yml`](../.github/workflows/check.yml)). It refuses every pull request, because a stranger's code must not run there. Computers of GitHub check those ([`github.yml`](../.github/workflows/github.yml)). A pull request from a fork never counts as checked. What needs a Mac is [started by hand](first-tasks/README.md#the-macs-part-at-github), and Macs of GitHub play it too ([`mac.yml`](../.github/workflows/mac.yml)).
 - **The limits that hold:** nothing is released, deployed or bought without the owner, and no global setting changes. Orchard starts nothing on a Claude plan without the owner's tap or an approval for exactly that work.
 
 ## Reading order

@@ -633,6 +633,8 @@ impl Orchard {
         did(agreed.await?)?;
         self.changed();
         self.look_soon.notify_one();
+        self.asks_anew_soon().await?;
+        self.create_soon();
         self.show_kinds().await
     }
 
@@ -688,6 +690,7 @@ fn show(
             .map(|one| KindFinds {
                 says: one.says.clone(),
                 example: one.example.clone(),
+                starts: one.starts.clone(),
             })
             .collect(),
         fields: shown_fields(known.fields_in(Place::Everywhere)),

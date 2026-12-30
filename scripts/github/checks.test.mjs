@@ -14,8 +14,8 @@ import { ORIGINS, TRUNK } from "../trunk.mjs";
 import { choose, judge, soFar } from "./checks.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const PRIVATE = { repository: { full_name: "DrewRomanyk/Orchard", private: true } };
-const ofPull = (ref, full_name = "DrewRomanyk/Orchard") => ({ ...PRIVATE, pull_request: { head: { ref, repo: { full_name } } } });
+const PRIVATE = { repository: { full_name: "Zulbi-Labs/Orchard", private: true } };
+const ofPull = (ref, full_name = "Zulbi-Labs/Orchard") => ({ ...PRIVATE, pull_request: { head: { ref, repo: { full_name } } } });
 const report = (rows, { runs = "only what the changes need", left = "The Mac's part. On a Mac: x" } = {}) => `${rows.map(([is, name, said]) => `\n== ${name}: do it\n${said}\n${is.padEnd(4)}    1.0 s  ${name}\n`).join("")}
 What ran: ${runs}, 1.0 s:
 ${rows.map(([is, name]) => `${is.padEnd(7)}    1.0 s  ${name}`).join("\n")}
@@ -223,6 +223,7 @@ test("the job leaves what failed by chance on next for merge.mjs, and lists what
 }));
 
 test("next gets the whole and a pull request the quick check, with all of an area that its text names", () => {
+  assert.deepEqual(choose({ merge_group: {} }), { branch: TRUNK, runs: "the whole", flags: ["--browser", "--row"], leaves: true });
   assert.deepEqual(choose(PRIVATE), { branch: TRUNK, runs: "the whole", flags: ["--browser"], leaves: true });
   const saying = (body) => ({ ...PRIVATE, pull_request: { ...ofPull("x").pull_request, body } });
   assert.deepEqual(choose(saying("Why\r\n\r\nStrict: rights, data\r\n")).flags, ["--quick", ORIGINS, "--browser", "--strict", "data,rights"]);
@@ -262,20 +263,21 @@ test("the workflow fetches the trunk where next is there, and where it is gone",
 test("the workflow has the least rights and puts nothing from outside into a command", () => {
   const text = readFileSync(join(ROOT, ".github/workflows/check.yml"), "utf8").replaceAll(/^ *#.*$/gm, "");
   assert.deepEqual(/^permissions:\n((?: .+\n)+)/m.exec(text)[1].trim().split(/\n */), ["contents: read", "statuses: write", "checks: write", "issues: read"]);
-  assert.equal(text.match(/permissions:/g).length, 1);
+  assert.equal(text.match(/permissions:/g).length, 2);
+  assert.match(text, /legacy:[^]*?permissions:\n      contents: read\n    outputs:/);
   assert.doesNotMatch(text, /pull_request_target|workflow_run|issue_comment|secrets|\buses:|self-hosted/);
-  assert.deepEqual([...text.matchAll(/^ {2}(\w+):$/gm)].map(([, name]) => name), ["pull_request", "push", "check"]);
-  assert.deepEqual([...text.matchAll(/runs-on: (.+)/g)].map(([, name]) => name), ["${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || github.event_name == 'push' && 'orchard-whole' || 'orchard-quick' }}"]);
+  assert.deepEqual([...text.matchAll(/^ {2}(\w+):$/gm)].map(([, name]) => name), ["pull_request", "push", "legacy", "check"]);
+  assert.deepEqual([...text.matchAll(/runs-on: (.+)/g)].map(([, name]) => name), ["ubuntu-24.04", "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || github.event_name == 'push' && 'orchard-whole' || 'orchard-quick' }}"]);
   // Every `run`, in one line or in a block.
   const commands = [...text.matchAll(/^( *)(?:- )?run: (?:\|\n((?:\1 {2,}.*\n)+)|(.+)\n)/gm)].map(([, , block, line]) => block ?? line);
   assert.equal(commands.length, text.match(/\brun: /g).length);
   for (const one of commands) assert.doesNotMatch(one, /\$\{\{/);
   // The variables that a step gets have only what GitHub makes itself, or one of four words.
   const given = [...text.matchAll(/^ +([A-Z_]+): (.+)$/gm)].map(([, name, value]) => `${name} ${value}`);
-  assert.deepEqual([...new Set(given)], ["SHA ${{ github.event.pull_request.head.sha || github.sha }}",
-    "KIND ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'fork' || github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}", "GH_TOKEN ${{ github.token }}"]);
+  assert.deepEqual([...new Set(given)], ["GH_TOKEN ${{ github.token }}", "SHA ${{ github.event.pull_request.head.sha || github.sha }}",
+    "KIND ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'fork' || github.event.action == 'labeled' && github.event.label.name != 'check' && 'nothing' || github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'check') && 'draft' || 'check' }}"]);
   // GitHub and gh count a job that was skipped as good, so it may happen for one reason only. parts.test.mjs has both sides of it.
-  assert.deepEqual([...text.matchAll(/^ {4}if: (.+)$/gm)].map(([, one]) => one), ["github.event_name == 'push' || github.event.repository.private"]);
+  assert.deepEqual([...text.matchAll(/^ {4}if: (.+)$/gm)].map(([, one]) => one), ["github.event_name == 'push' || github.event.repository.private", "needs.legacy.outputs.enabled == 'yes' && (github.event_name == 'push' || github.event.repository.private)"]);
 });
 
 test("each push and the label get one check, and nothing else gets or stops one", () => {
@@ -283,7 +285,7 @@ test("each push and the label get one check, and nothing else gets or stops one"
   assert.match(text, /^ {4}types: \[opened, reopened, synchronize, labeled\]$/m, "a draft that is ready starts no empty job before each merge");
   // Of what GitHub's expressions can do, these use only what JavaScript means by it too.
   const [group, name, kind, runsOn] = [/^ {2}group: \$\{\{ (.+) \}\}$/m, /^ {4}name: \$\{\{ (.+) \}\}$/m, /^ {6}KIND: \$\{\{ (.+) \}\}$/m, /^ {4}runs-on: \$\{\{ (.+) \}\}$/m].map(one => {
-    const expression = one.exec(text)[1].replaceAll("github.event.pull_request.labels.*.name", "labels").replaceAll(/(?<=[a-z_])\.(?=[a-z])/g, "?.");
+    const expression = one.exec(text.replace("    runs-on: ubuntu-24.04", ""))[1].replaceAll("github.event.pull_request.labels.*.name", "labels").replaceAll(/(?<=[a-z_])\.(?=[a-z])/g, "?.");
     return new Function("github", "labels", "contains", `return ${expression}`);
   });
   for (const [action, { draft = false, labels = [], label }, is, says] of [
@@ -414,7 +416,7 @@ test("a runner is installed with a token from the input, where nobody is signed 
   }
   const { status, stderr } = install("404", "abc\n", "--token-from-input");
   assert.equal(status, 0, stderr);
-  assert.match(read("config"), /^abc --unattended --url https:\/\/github\.com\/DrewRomanyk\/Orchard --name second --no-default-labels --labels orchard-quick /);
+  assert.match(read("config"), /^abc --unattended --url https:\/\/github\.com\/Zulbi-Labs\/Orchard --name second --no-default-labels --labels orchard-quick /);
   assert.equal(read("gh"), "");
   assert.match(read("systemctl"), /restart orchard-checks/);
   // Where a list says who may start something, a new version can come although everybody can read the repository.
@@ -442,6 +444,11 @@ test("only people whom GitHub knows come onto the list of who may start somethin
   assert.equal(existsSync(join(root, list)), false);
 }));
 
+test("what installs a runner and what looks before each job name the same repository", () => {
+  const named = (file, name) => new RegExp(`^${name}=(.+)$`, "m").exec(readFileSync(join(ROOT, "scripts/github", file), "utf8"))[1];
+  assert.equal(named("before-job.sh", "allowed"), named("runner.sh", "repository"));
+});
+
 test("before-job.sh runs a push of the branch that every change merges into", () => {
   assert.equal(/^trunk=(.+)$/m.exec(readFileSync(join(ROOT, "scripts/github/before-job.sh"), "utf8"))[1], TRUNK);
 });
@@ -455,7 +462,7 @@ test("one computer checks the trunk, and it has that label before the other one 
   }
   assert.doesNotMatch(read("gh"), /-X/);
   assert.equal(whole("server").status, 0);
-  assert.deepEqual(read("gh").split("\n").filter(line => line.includes("-X")), ["api -X POST repos/DrewRomanyk/Orchard/actions/runners/9/labels --silent -f labels[]=orchard-whole", "api -X DELETE repos/DrewRomanyk/Orchard/actions/runners/7/labels/orchard-whole --silent"]);
+  assert.deepEqual(read("gh").split("\n").filter(line => line.includes("-X")), ["api -X POST repos/Zulbi-Labs/Orchard/actions/runners/9/labels --silent -f labels[]=orchard-whole", "api -X DELETE repos/Zulbi-Labs/Orchard/actions/runners/7/labels/orchard-whole --silent"]);
 }));
 
 const isLinux = process.platform === "linux";
@@ -478,7 +485,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "a used disk", code: 1, http: "404", more: { LIGHT_MOST_USED: "0" } },
   ];
   // With the list of who may start something. These are what GitHub sends for a repository that everybody can read.
-  const LIST = "7 Owner\n8 second-one\n", OPEN = { id: 1, full_name: "DrewRomanyk/Orchard", private: false }, OWNER = { id: 7, login: "Owner" }, STRANGER = { id: 9, login: "stranger" };
+  const LIST = "7 Owner\n8 second-one\n", OPEN = { id: 1, full_name: "Zulbi-Labs/Orchard", private: false }, OWNER = { id: 7, login: "Owner" }, STRANGER = { id: 9, login: "stranger" };
   const pushed = { repository: OPEN, sender: OWNER, ref: `refs/heads/${TRUNK}`, deleted: false };
   const asked = (more = {}, repo = OPEN) => ({ repository: OPEN, sender: OWNER, pull_request: { head: { ref: "x", repo } }, ...more });
   const by = ({ id, login }, again = login) => ({ GITHUB_ACTOR_ID: `${id}`, GITHUB_ACTOR: login, GITHUB_TRIGGERING_ACTOR: again });
@@ -539,7 +546,7 @@ describe("on a computer", { concurrency: true, skip: !isLinux && "Only Linux has
     { name: "a public repository where the runner cannot be stopped", code: 1, http: "200", stops: true, fails: true },
     { name: "a public repository that a list allows, once that list is gone,", code: 1, http: "200", event: pushed, more: by(OWNER), stops: true },
   );
-  for (const { name, code, http, event = PRIVATE, kind = "push", repository = "DrewRomanyk/Orchard", stops = false, more, df, list, before, counts = false, isClosed, fails, worker = "Runner.Worker", files } of cases) {
+  for (const { name, code, http, event = PRIVATE, kind = "push", repository = "Zulbi-Labs/Orchard", stops = false, more, df, list, before, counts = false, isClosed, fails, worker = "Runner.Worker", files } of cases) {
     test(`before a job: ${name} is ${code === 0 ? "allowed" : "refused, and no step runs, also none with always()"}`, () => inside(async ({ root, write, read, env }) => {
       write("event.json", typeof event === "string" ? event : JSON.stringify(event));
       // Without an answer it fails as well.

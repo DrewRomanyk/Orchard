@@ -43,6 +43,8 @@ pub struct Desk {
     pub calls: Mutex<Vec<String>>,
     /// While set, a change waits this long before it happens.
     pub slow: Mutex<Duration>,
+    /// Set by `hold_the_next`.
+    held: Mutex<Option<oneshot::Receiver<()>>>,
     /// While set, a change that happened waits this long before it answers.
     pub slow_reply: Mutex<Duration>,
     /// So many calls find the Host too busy before one is taken.
@@ -73,9 +75,21 @@ impl Desk {
         self.done.lock().unwrap().clone()
     }
 
+    /// The next change that arrives happens only once the answer of this is used or dropped, and the
+    /// ones after it do not wait for that. So no test has to be quicker than a fixed time.
+    pub fn hold_the_next(&self) -> oneshot::Sender<()> {
+        let (go, held) = oneshot::channel();
+        *self.held.lock().unwrap() = Some(held);
+        go
+    }
+
     async fn arrived(&self, call: &str) {
         let slow = *self.slow.lock().unwrap();
+        let held = self.held.lock().unwrap().take();
         self.calls.lock().unwrap().push(call.into());
+        if let Some(held) = held {
+            let _ = held.await;
+        }
         tokio::time::sleep(slow).await;
     }
 
@@ -272,6 +286,7 @@ impl OwnerDesk for Desk {
         show artifacts() -> Vec<ArtifactSummary> = vec![samples::artifact_summary(ArtifactState::Known)];
         show archived_projects() -> Vec<ArchivedProject> = vec![samples::archived_project()];
         show previews() -> Vec<Preview> = vec![samples::preview(PreviewState::Open)];
+        show storage() -> Storage = samples::storage();
 
         read repository(folder: &str) -> Repository = samples::repository(Some("main"));
         read new_folder(name: &str) -> NewFolder = NewFolder { path: "/home/owner/garden".into() };
@@ -341,6 +356,7 @@ impl OwnerDesk for Desk {
         tap take_back_account(TakeBackYes) -> Account = samples::an_account();
         tap write_in_thread(WriteInThread) -> Thread = samples::thread(LeadStatus::Idle);
         tap change_words_in_thread(ChangeWords) -> Thread = samples::thread(LeadStatus::Idle);
+        tap interrupt_thread(InterruptWith) -> Thread = samples::thread(LeadStatus::Idle);
         tap stop_thread(Stop) -> Thread = samples::thread(LeadStatus::Idle);
         tap see_thread(SeeThread) -> Thread = samples::thread(LeadStatus::Idle);
         tap put_away(PutAway) -> Thread = samples::thread(LeadStatus::Idle);
@@ -348,6 +364,7 @@ impl OwnerDesk for Desk {
         tap refresh_lead(RefreshLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap write_to_lead(WriteToLead) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap change_words_to_lead(ChangeWords) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
+        tap interrupt_lead(InterruptWith) -> Vec<LeadMessage> = vec![samples::lead_message(None)];
         tap accept_proposal(AcceptProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap decline_proposal(DeclineProposal) -> Vec<Proposal> = vec![samples::proposal(ProposalState::Open)];
         tap change_project(ChangeProject) -> Project = samples::project(None);
@@ -387,6 +404,7 @@ impl OwnerDesk for Desk {
         tap stop(Stop) -> Task = samples::full_task();
         tap add_note(Note) -> Task = samples::full_task();
         tap change_note(ChangeNote) -> Task = samples::full_task();
+        tap interrupt_phase(InterruptWithNote) -> Task = samples::full_task();
         tap decide_result(ResultDecision) -> Task = samples::full_task();
         tap reopen(Reopen) -> Task = samples::full_task();
         tap add_branch(AddBranch) -> Task = samples::full_task();
@@ -399,6 +417,7 @@ impl OwnerDesk for Desk {
         tap change_initiative(ChangeInitiative) -> Initiative = samples::initiative();
         tap complete(Complete) -> Initiative = samples::initiative();
         tap open_initiative(OpenInitiative) -> Initiative = samples::initiative();
+        tap let_rules_act_for_all(LetRulesAct) -> Initiative = samples::initiative();
         tap move_task(MoveTask) -> Task = samples::full_task();
         tap set_project_priority(SetPriority) -> Project = samples::project(None);
         tap set_initiative_priority(SetPriority) -> Initiative = samples::initiative();
@@ -407,6 +426,7 @@ impl OwnerDesk for Desk {
         tap say_point(SayPoint) -> Task = samples::full_task();
         tap drop_task(DropTask) -> Task = samples::full_task();
         tap take_up(TakeUpTask) -> Task = samples::full_task();
+        tap let_rules_act(LetRulesAct) -> Task = samples::full_task();
         tap leave_out(LeaveOut) -> Task = samples::full_task();
         tap bring_back(BringBack) -> Task = samples::full_task();
         tap send_pull_request(SendPullRequest) -> Task = samples::full_task();
@@ -448,6 +468,13 @@ impl OwnerDesk for Desk {
             start.request_id.as_str()
         ));
         Ok(samples::thread(LeadStatus::Idle))
+    }
+
+    async fn clear_storage(&self, owner: &str, clear: ClearStorage) -> Reply<Storage> {
+        let (tap, all) = (clear.request_id.as_str(), clear.of.iter());
+        let all: Vec<_> = all.map(|one| format!("{:?} {}", one.is, one.id)).collect();
+        self.note(format!("{owner} clear_storage {} {tap}", all.join(" ")));
+        Ok(samples::storage())
     }
 
     async fn stop_preview(&self, owner: &str, stop: StopPreview) -> Reply<Vec<Preview>> {
@@ -988,11 +1015,7 @@ impl Running {
         headers: &[(&str, String)],
         body: &str,
     ) -> Answer {
-        let mut request = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
-        for (name, value) in headers {
-            request += &format!("{name}: {value}\r\n");
-        }
-        request += &format!("Content-Length: {}\r\n\r\n{body}", body.len());
+        let request = written(method, path, headers, body);
         let mut stream = self.connect().await;
         // The Host may refuse and close before it read everything.
         let _ = stream.write_all(request.as_bytes()).await;
@@ -1008,11 +1031,7 @@ impl Running {
         let code = self.door.new_code();
         let answer = self.try_code(&code).await;
         assert_eq!(answer.status, 200, "{}", answer.body);
-        let cookie = answer.header("set-cookie").unwrap();
-        Owner {
-            cookie: cookie.split(';').next().unwrap().into(),
-            page_key: answer.json()["pageKey"].as_str().unwrap().into(),
-        }
+        Owner::of(&answer)
     }
 
     pub async fn try_code(&self, code: &str) -> Answer {
@@ -1036,6 +1055,15 @@ impl Drop for Running {
     }
 }
 
+/// A whole request, as it goes over the connection.
+pub fn written(method: &str, path: &str, headers: &[(&str, String)], body: &str) -> String {
+    let mut request = format!("{method} {path} HTTP/1.1\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        request += &format!("{name}: {value}\r\n");
+    }
+    request + &format!("Content-Length: {}\r\n\r\n{body}", body.len())
+}
+
 /// What the page keeps, beside the cookie. Empty while nobody is signed in.
 pub const PAGE_KEY: &str = "X-Orchard-Page-Key";
 
@@ -1043,6 +1071,17 @@ pub const PAGE_KEY: &str = "X-Orchard-Page-Key";
 pub struct Owner {
     pub cookie: String,
     pub page_key: String,
+}
+
+impl Owner {
+    /// Whom the answer to a code let in.
+    pub fn of(answer: &Answer) -> Self {
+        let cookie = answer.header("set-cookie").unwrap();
+        Self {
+            cookie: cookie.split(';').next().unwrap().into(),
+            page_key: answer.json()["pageKey"].as_str().unwrap().into(),
+        }
+    }
 }
 
 /// The same headers with one replaced, or left out if the value is empty.

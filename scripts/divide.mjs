@@ -12,7 +12,7 @@ const KINDS = [
   ["pages", /^Browser: test:(browser|panel)\b/],
   ["lint", /^(Format|Rust: lint\b.*|Rust: in the documentation|Rust: what reads the page)$/],
   // These have limits of time against a played server, and beside the other small ones two processors were too few for them.
-  ["plugins", /^(Contracts|(T3 Code|Omnigent) plugin: .+)$/],
+  ["plugins", /^Contracts$/],
   ["small", /^(Repository|Skill pack|Web|(Kind|Script): .+)$/],
 ];
 export const PARTS = KINDS.map(([kind]) => kind);
@@ -36,14 +36,14 @@ export function readPart(text) {
 }
 export const sayPart = ({ kind, at, of }) => of === 1 ? kind : `${kind}:${at}/${of}`;
 
-/** The share of one part, with about as many seconds as the others have. The order in which they come changes nothing. */
-export function share(items, { at, of }, { keyOf, secondsOf }) {
+/** The share of one part, with about as many seconds as the others have. The order in which they come changes nothing. What `groupOf` calls the same goes to one part, because it proves something only together. */
+export function share(items, { at, of }, { keyOf, secondsOf, groupOf = keyOf, alone = () => false }) {
   const parts = Array.from({ length: of }, () => ({ seconds: 0, items: new Set() }));
-  const all = items.map(item => ({ item, key: keyOf(item), seconds: secondsOf(item) }));
-  for (const { item, seconds } of all.sort((a, b) => b.seconds - a.seconds || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
+  const all = [...Map.groupBy(items, groupOf)].map(([key, items]) => ({ items, key, alone: items.some(alone), seconds: items.reduce((sum, item) => sum + secondsOf(item), 0) }));
+  for (const { items, seconds } of all.sort((a, b) => b.alone - a.alone || b.seconds - a.seconds || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
     const least = parts.reduce((least, one) => one.seconds < least.seconds ? one : least);
     least.seconds += seconds;
-    least.items.add(item);
+    for (const item of items) least.items.add(item);
   }
   return items.filter(item => parts[at - 1].items.has(item));
 }

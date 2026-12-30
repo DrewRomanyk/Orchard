@@ -92,6 +92,7 @@ trait Limits {
     async fn chosen(&self) -> Result<Option<LimitChoiceView>>;
     async fn choose(&self, new: Option<NewLimitChoice<'_>>) -> Result<Tapped<()>>;
     async fn hits(&self, worker: &Worker, until: i64) -> Result<()>;
+    async fn before_default(&self, task: &str, who: &str) -> Result<Worker>;
     async fn starts_as(&self, task: &str, who: &str) -> Result<Worker>;
     async fn time_goes_by(&self) -> Result<()>;
     async fn minutes_go_by(&self, minutes: i64) -> Result<()>;
@@ -145,6 +146,12 @@ impl Limits for Desk {
     }
 
     async fn starts_as(&self, task: &str, who: &str) -> Result<Worker> {
+        let worker = self.before_default(task, who).await?;
+        large(self, &worker).await?;
+        Ok(worker)
+    }
+
+    async fn before_default(&self, task: &str, who: &str) -> Result<Worker> {
         let worker = done(self.start(task, 0).await?).worker;
         self.store.runs_for(&worker, who).await?;
         Ok(worker)
@@ -587,7 +594,7 @@ async fn a_guessed_moment_is_told_from_a_named_one() -> Result<()> {
         };
         assert!(!after().await?.1);
         desk.minutes_go_by(40).await?;
-        let second = desk.starts_as(&two, "drew").await?;
+        let second = desk.before_default(&two, BOTH.own.unwrap()).await?;
         let named = Named {
             model: SMALL.into(),
             answered: false,
@@ -631,13 +638,117 @@ async fn a_guess_counts_if_the_named_limit_was_over_early() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_late_default_does_not_retry_the_same_model() -> Result<()> {
+    let mut desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let task = desk.ready("Default").await?;
+    let worker = desk.before_default(&task, BOTH.own.unwrap()).await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    let named = Named {
+        model: SMALL.into(),
+        answered: false,
+    };
+    assert!(desk.store.name_model(&worker, &named).await?);
+    let before = desk.next(&task).await?;
+    // An earlier Host could already have promised to go on before it learned the default.
+    assert_eq!(desk.by_hand("UPDATE after_limits SET asks=NULL").await?, 1);
+    desk.time_goes_by().await?;
+    desk.restart().await?;
+    let after = desk.next(&task).await?;
+    let started = desk.go_on().await?.len();
+    let asks = rule(Rule::SameModel);
+    assert_eq!((before, after, started), (asks, asks, 0));
+    Ok(())
+}
+
+/// A default different from the chosen lighter model was confirmed before the decision.
+async fn large(desk: &Desk, worker: &Worker) -> Result<()> {
+    let named = Named {
+        model: "large".into(),
+        answered: false,
+    };
+    assert!(desk.store.name_model(worker, &named).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_agent_cannot_borrow_the_failed_resumes_default() -> Result<()> {
+    after_a_failed_resume(false).await?;
+    after_a_failed_resume(true).await
+}
+
+async fn after_a_failed_resume(confirmed: bool) -> Result<()> {
+    use orchard_core::same_agent::Why;
+    let mut desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let task = desk.ready("Lost conversation").await?;
+    let who = BOTH.own.unwrap();
+    let now = Now {
+        keeps: true,
+        person: Some(who),
+        had: Some("large"),
+    };
+    let first = desk.starts_as(&task, who).await?;
+    let store = &desk.store;
+    store.decide_agent(&first, now, || false).await?.unwrap();
+    store.name_conversation(&first, "previous").await?;
+    store.read_its_brief(&first).await?;
+    store.brief_arrived(&first).await?;
+    assert!(store.end_run(&first, Ending::Stopped, "", None).await?);
+    assert!(store.confirm_stopped(&first).await?);
+    store.set_aside(&first, None).await?;
+
+    let next = desk.before_default(&task, who).await?;
+    let same = store.decide_agent(&next, now, || false).await?.unwrap();
+    assert_eq!(same.agent, Agent::Same);
+    large(&desk, &next).await?;
+    let fresh = Now { had: None, ..now };
+    let new = store.begin_anew(&next, Why::Stuck, fresh, || false).await?;
+    assert_eq!(new.unwrap().conversation.unwrap().model, None);
+    if confirmed {
+        store.conversation_asks_for(&next, "large").await?;
+    }
+    desk.hits(&next, desk.soon().await?).await?;
+    if confirmed {
+        assert_eq!(desk.next(&task).await?, Some(NOW));
+        assert_eq!(desk.go_on().await?.len(), 1);
+        return Ok(());
+    }
+    // The new lookup failed. Only the previous conversation named a default.
+    let before = desk.next(&task).await?;
+    assert_eq!(desk.by_hand("UPDATE after_limits SET asks=NULL").await?, 1);
+    desk.time_goes_by().await?;
+    desk.restart().await?;
+    let after = desk.next(&task).await?;
+    let started = desk.go_on().await?.len();
+    let asks = rule(Rule::SameModel);
+    assert_eq!((before, after, started), (asks, asks, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missing_default_asks_even_if_a_different_model_is_named_later() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let task = desk.ready("Unknown default").await?;
+    let worker = desk.before_default(&task, BOTH.own.unwrap()).await?;
+    desk.hits(&worker, desk.soon().await?).await?;
+    assert_eq!(desk.next(&task).await?, rule(Rule::SameModel));
+    large(&desk, &worker).await?;
+    desk.time_goes_by().await?;
+    assert_eq!(desk.next(&task).await?, rule(Rule::SameModel));
+    assert!(desk.go_on().await?.is_empty());
+    Ok(())
+}
+
 /// Without a named model the tool takes one by itself, and that can be the lighter one already.
 #[tokio::test]
 async fn the_lighter_model_is_not_the_one_at_its_limit() -> Result<()> {
     let desk = desk().await?;
     done(desk.choose(Some(lighter())).await?);
     let (one, two) = (desk.ready("One").await?, desk.ready("Two").await?);
-    let first = desk.starts_as(&one, "drew").await?;
+    let first = desk.before_default(&one, BOTH.own.unwrap()).await?;
     let second = desk.starts_as(&two, "drew").await?;
     let named = Named {
         model: SMALL.into(),
@@ -679,6 +790,7 @@ async fn the_lighter_model_goes_on_and_the_first_one_waits_for_the_reset() -> Re
     let task = desk.ready("One").await?;
     done(desk.by_itself(&task, &[0, 1]).await?);
     let first = desk.start_approved().await?.remove(0).1.worker;
+    large(&desk, &first).await?;
     desk.store.runs_for(&first, "drew").await?;
     desk.hits(&first, desk.soon().await?).await?;
     assert_eq!(desk.next(&task).await?, Some(NOW));

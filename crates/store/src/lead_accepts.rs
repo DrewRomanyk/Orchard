@@ -408,6 +408,7 @@ impl Store {
             by: &account,
             note: "",
             despite_checks: false,
+            only_accept: false,
             role: "lead",
             permission: "setting",
             setting: Some(seen.setting.number),

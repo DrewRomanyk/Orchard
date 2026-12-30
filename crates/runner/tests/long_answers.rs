@@ -3,26 +3,28 @@
 //! whole, and each tool call names its session. In place of the model stands
 //! a server of this test, so nobody signs in and nothing is paid. Without Codex there is nothing to
 //! ask, and the test says so.
-#![cfg_attr(on_a_mac_too, doc = "Codex may be missing on the other computer")]
 
+#[path = "common/app_server.rs"]
+mod app_server;
 #[path = "common/model.rs"]
 mod model;
 
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output},
 };
 
 use model::in_place_of_a_model;
 use orchard_runner::{
-    Adapter, Assignment, ByUse, Codex, McpCommand, Name, RunFolder, TokenCommand, Toolbox,
+    Adapter, Assignment, ByUse, Codex, McpCommand, Name, RunFolder, Talks, TokenCommand, Toolbox,
 };
 use serde_json::{Value, json};
 
 /// Codex treats a model that it knows in another way than one that only a gateway knows.
 const MODELS: [&str; 2] = ["gpt-6-luna", "main.models.opus"];
 
+#[cfg_attr(on_a_mac_too, doc = "Codex has another sandbox there")]
 #[test]
 fn a_long_brief_reaches_the_model_whole() {
     if on_path("codex").is_none() {
@@ -35,8 +37,11 @@ fn a_long_brief_reaches_the_model_whole() {
     let brief: Vec<String> = (0..1300).map(line).collect();
     let brief = brief.join("\n");
 
-    for model in MODELS {
-        let (requests, _) = asked_by_codex(model, &brief, false);
+    for (model, way) in MODELS
+        .iter()
+        .flat_map(|model| [(model, Way::Exec), (model, Way::Talks)])
+    {
+        let (requests, _) = asked_by_codex(model, &brief, way);
         let offered = orchards(&requests[0]);
         assert_eq!(offered, ["get_brief"], "{model} calls it without a script");
         let last = &requests[requests.len() - 1];
@@ -53,13 +58,14 @@ fn a_long_brief_reaches_the_model_whole() {
 
 /// The Host tells the sessions in a closed room apart by this. Omnigent starts Codex with helpers,
 /// and each of them has an `orchard mcp` of its own.
+#[cfg_attr(on_a_mac_too, doc = "Codex has another sandbox there")]
 #[test]
 fn the_agent_and_its_helper_name_one_session() {
     if on_path("codex").is_none() {
         println!("Not tried: Codex is not installed.");
         return;
     }
-    let (_, log) = asked_by_codex(MODELS[0], "Short", true);
+    let (_, log) = asked_by_codex(MODELS[0], "Short", Way::ExecWithHelper);
     let named = log.lines().filter_map(|line| line.strip_prefix("session "));
     let named: Vec<(&str, &str)> = named.map(|one| one.split_once(" in ").unwrap()).collect();
     let [(helper, its_tools), (agent, tools)] = named[..] else {
@@ -75,8 +81,16 @@ fn on_path(name: &str) -> Option<PathBuf> {
     found.find_map(|one| one.canonicalize().ok())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    Exec,
+    ExecWithHelper,
+    Talks,
+}
+
 /// Everything that Codex sent to the model while it read its brief, and what its tools wrote down.
-fn asked_by_codex(model: &str, brief: &str, has_helper: bool) -> (Vec<Value>, String) {
+fn asked_by_codex(model: &str, brief: &str, way: Way) -> (Vec<Value>, String) {
+    let has_helper = way == Way::ExecWithHelper;
     let (path, node) = (env::var("PATH").unwrap(), on_path("node").unwrap());
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -129,6 +143,20 @@ fn asked_by_codex(model: &str, brief: &str, has_helper: bool) -> (Vec<Value>, St
         }),
         ..Codex::installed(&path)
     };
+    let told = |output: &Output| {
+        // A setting that a later Codex does not know ends here.
+        assert!(output.status.success(), "{output:?}");
+        fs::read_to_string(root.join("asked")).unwrap()
+    };
+    if way == Way::Talks {
+        let (launch, mut reader) = match codex.talks(&assignment).unwrap() {
+            Talks::Yes(launch, reader) => (launch, reader),
+            Talks::No(why) => panic!("{why}"),
+        };
+        let (output, _) = app_server::talk(launch, &mut *reader, "orchard");
+        let log = told(&output);
+        return (asked.try_iter().collect(), log);
+    }
     let mut launch = codex.prepare(&assignment).unwrap();
     if has_helper {
         // Orchard's own runner allows none. This comes after that, and counts.
@@ -144,9 +172,7 @@ fn asked_by_codex(model: &str, brief: &str, has_helper: bool) -> (Vec<Value>, St
         .stdin(fs::File::open(launch.stdin.unwrap()).unwrap())
         .output()
         .unwrap();
-    // A setting that a later Codex does not know ends here.
-    assert!(output.status.success(), "{output:?}");
-    let log = fs::read_to_string(root.join("asked")).unwrap();
+    let log = told(&output);
     (asked.try_iter().collect(), log)
 }
 

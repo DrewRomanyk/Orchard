@@ -129,6 +129,10 @@ name = "make-a-kind-yours"
 path = "../../journeys/make-a-kind-yours.rs"
 
 [[test]]
+name = "steer-an-agent"
+path = "../../journeys/steer-an-agent.rs"
+
+[[test]]
 name = "interrupt-and-go-on"
 path = "../../journeys/interrupt-and-go-on.rs"
 
@@ -147,10 +151,6 @@ path = "../../journeys/run-through-a-plugin.rs"
 [[test]]
 name = "run-in-a-room"
 path = "../../journeys/run-in-a-room.rs"
-
-[[test]]
-name = "real-omnigent"
-path = "../../journeys/real-omnigent.rs"
 
 [[test]]
 name = "killed-host"

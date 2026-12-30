@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
+import { dataOf, wrongNumber } from "./data-number.mjs";
+import { wrongUntried } from "./github/mac.mjs";
 import { wrongGuards } from "./guards.mjs";
 import { markedPrograms, needsAMac, taggedRuns, wrongMarks } from "./on-a-mac.mjs";
 import { testsWith } from "./rust-files.mjs";
@@ -101,21 +103,6 @@ function checkDocs() {
   }
 }
 
-// No plugin can import from another, because the owner agrees to the files of one folder. So a part
-// that two need is a copy between two marks, and it has to stay one.
-function checkCopies() {
-  const list = ["ls-files", "--cached", "--others", "--exclude-standard", "runners/*.mjs"];
-  for (const path of execFileSync("git", list, { encoding: "utf8" }).split("\n").filter(p => p && existsSync(p))) {
-    const [, ...parts] = read(path).split(/^\/\/ The same as /m);
-    for (const part of parts) {
-      const [, from, copy] = /^(\S+), from here\n([\s\S]+?)^\/\/ to here$/m.exec(part) ?? [];
-      assert(copy, path + " has a copy without its two marks");
-      const first = posix.join(posix.dirname(path), from);
-      assert(read(first).includes(copy), `${path} no longer has the same as ${first}. Repair both.`);
-    }
-  }
-}
-
 // Inside Orchard only a part of the tests can run. The owner reads there which ones, so every
 // one of them has to be named, as run or as left out.
 function checkInside() {
@@ -175,8 +162,6 @@ function checkChoice() {
     [["scripts/callers.mjs"], [], ["callers"], []],
     [["scripts/merge.test.mjs"], [], ["join"], []],
     [["scripts/tidy.test.mjs"], [], ["tidy"], []],
-    [["runners/t3-code/t3.mjs"], [], ["contracts", "runners"], []],
-    [["runners/omnigent/inside.sh"], [], ["contracts", "runners"], []],
     [["packs/orchard/skills/project-lead/SKILL.md"], some("host", "packs"), ["contracts", "pack"]],
     [["kinds/jira-ticket/words.mjs"], some("host", "packs"), ["contracts", "web"], EVERY_SPEC, ["jira-ticket"]],
     [["kinds/pull-request/README.md", "kinds/jira-ticket/cases/find.json"], some("host", "packs"), ["contracts", "web"], EVERY_SPEC, ["jira-ticket", "pull-request"]],
@@ -186,11 +171,11 @@ function checkChoice() {
     [["web/src/text/inert.ts"], [], ["page", "web"], EVERY_SPEC],
     [["web/src/api/generated.ts"], [], ["page", "web"], EVERY_SPEC],
     ...["Cargo.lock", "mise.toml", "scripts/check.mjs", "web/package.json", "new/thing.txt"]
-      .map(file => [["README.md", file], all, ["callers", "contracts", "join", "killed", "pack", "page", "runners", "tidy", "web"], EVERY_SPEC, EVERY_KIND]),
+      .map(file => [["README.md", file], all, ["callers", "contracts", "join", "killed", "pack", "page", "tidy", "web"], EVERY_SPEC, EVERY_KIND]),
   ]) {
     const need = whatToCheck(files, uses);
     assert.deepEqual(need.rust, rust, files.join());
-    assert.deepEqual(["callers", "contracts", "join", "killed", "pack", "page", "runners", "tidy", "web"].filter(name => need[name]), others, files.join());
+    assert.deepEqual(["callers", "contracts", "join", "killed", "pack", "page", "tidy", "web"].filter(name => need[name]), others, files.join());
     assert.deepEqual(need.kinds, kinds.toSorted(), files.join());
     if (specs) assert.deepEqual(need.browser, specs.toSorted(), files.join());
   }
@@ -242,7 +227,7 @@ function checkMarks() {
   // Whoever changes these has to try it on a Mac.
   const why = (...files) => whatToCheck(files, {}, undefined, file => needsAMac(root, packages, file)).mac;
   const mac = ["crates/runner/src/sandbox/mac.rs", "crates/runner/src/group.rs", "crates/host/src/data.rs", "journeys/run-through-a-plugin.rs",
-    "runners/t3-code/leftovers.mjs", "extensions/run-checks/main.mjs", "web/playwright.panel.config.ts"];
+    "extensions/run-checks/main.mjs", "web/playwright.panel.config.ts"];
   assert.deepEqual(why(...mac, "crates/runner/src/sandbox/linux.rs", "crates/runner/tests/way_in.rs", "crates/core/src/lib.rs", "README.md"), mac);
   assert.deepEqual(why("Cargo.lock"), ["Cargo.lock"]);
 }
@@ -277,26 +262,18 @@ function checkChanged() {
   }
 }
 
-/** What is wrong with the number of the data, next to how it was at some commits. */
-function wrongNumber(now, ...others) {
-  const numberOf = text => /^pub const VERSION: i64 = (\d+);/m.exec(text)?.[1], bare = text => text.replaceAll(/^\s*--.*$/gm, "").replaceAll(/\s+/g, " ").trim();
-  if (!/^pub const VERSION: i64 = \d+; \/\/ \S.*$/m.test(now.lib)) return "Behind the number of the data stands which change took it, so that Git finds two that took the same: pub const VERSION: i64 = 70; // Name of the change";
-  const same = others.find(one => numberOf(one.lib) === numberOf(now.lib) && bare(one.sql) !== bare(now.sql));
-  return same && `schema.sql or host.sql differ from ${same.at}, which has the number ${numberOf(now.lib)} too. Take the next free one, with the name of the change behind it.`;
-}
 function checkNumber() {
   const lib = (number, name = " // A change") => `x\npub const VERSION: i64 = ${number};${name}\n`, before = { at: "next", lib: lib(4, ""), sql: "-- Why\nCREATE TABLE a (b);\n" };
   for (const [now, is] of [
     [{ lib: lib(4), sql: before.sql }, undefined], [{ lib: lib(4), sql: "-- Another reason\n\nCREATE TABLE a (b);" }, undefined], [{ lib: lib(5), sql: "CREATE TABLE a (b, c);" }, undefined],
     [{ lib: lib(5, ""), sql: before.sql }, /^Behind the number/], [{ lib: lib(4), sql: "CREATE TABLE a (b, c);" }, /^schema\.sql or host\.sql differ from next, which has the number 4 too/],
   ]) is ? assert.match(wrongNumber(now, before) ?? "", is) : assert.equal(wrongNumber(now, before), is);
-  const files = ["lib.rs", "schema.sql", "host.sql"].map(name => `crates/store/src/${name}`), of = read => ({ lib: read(files[0]), sql: read(files[1]) + read(files[2]) });
   const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] });
   let others = [];
   try {
-    others = [[`the commit where this left ${TRUNK}`, git("merge-base", ORIGINS, "HEAD").trim()], [TRUNK, ORIGINS]].map(([at, commit]) => ({ at, ...of(file => git("show", `${commit}:${file}`)) }));
+    others = [[`the commit where this left ${TRUNK}`, git("merge-base", ORIGINS, "HEAD").trim()], [TRUNK, ORIGINS]].map(([at, commit]) => ({ at, ...dataOf(file => git("show", `${commit}:${file}`)) }));
   } catch { /* A copy inside of Orchard knows no trunk. */ }
-  assert.equal(wrongNumber(of(read), ...others), undefined);
+  assert.equal(wrongNumber(dataOf(read), ...others), undefined);
 }
 
 checkSkills();
@@ -305,9 +282,9 @@ checkChoice();
 checkChanged();
 checkMarks();
 checkGuards();
+assert.deepEqual(wrongUntried(read), [], "scripts/github/mac.mjs says which tests may leave something out on GitHub's Macs, by their names and this reason");
 checkCommands();
 checkBoundaries();
 checkDocs();
-checkCopies();
 checkInside();
 console.log("Workspace boundaries, context shims and local documentation links checked");

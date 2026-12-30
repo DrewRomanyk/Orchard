@@ -17,6 +17,8 @@ export const initiative = (id: T.Id) => `/api/initiatives/${segment(id)}`;
 export const account = (id: T.Id) => `/api/accounts/${segment(id)}`;
 export const plugin = (id: T.Id) => `/api/plugins/${segment(id)}`;
 
+export const clearStorage = "/api/storage/clear";
+
 export const readers = "/api/readers";
 export const reader = (id: T.Id) => `${readers}/${segment(id)}`;
 
@@ -83,6 +85,8 @@ export const read = {
   downloads: (id: T.Id) => `${project(id)}/downloads` as Read<T.Downloads>,
   /** The result that the owner tries, or the last one. One at most, of any project. */
   previews: "/api/previews" as Read<T.Preview[]>,
+  /** What takes room on the disk. Reading it lets the Host measure again if that was some minutes ago. */
+  storage: "/api/storage" as Read<T.Storage>,
   /** The newest ones, oldest first. */
   news: "/api/news" as Read<T.NewsLine[]>,
   revision: (id: T.Id, n: number) => `${task(id)}/design/${n}` as Read<T.DesignRevision>,

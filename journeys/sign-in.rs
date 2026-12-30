@@ -2,7 +2,6 @@
 //! Only the owner gets in, and only from Orchard's own page. Every case is a real request to a
 //! real Host. What is behind the Host is a stand-in.
 #![cfg(unix)]
-#![cfg_attr(on_a_mac_too, doc = "Rights of files, and other temporary folders")]
 
 mod host;
 mod lasting;
@@ -21,8 +20,8 @@ use std::{
 };
 
 use host::{
-    A_PANEL, Desk, LEAD, Owner, PAGE_KEY, PANEL, PICTURE, READER, Running, WORKER, read_answer,
-    samples, with,
+    A_PANEL, Answer, Desk, LEAD, Owner, PAGE_KEY, PANEL, PICTURE, READER, Running, WORKER,
+    read_answer, samples, with, written,
 };
 use lasting::lasting_folder;
 use orchard_host::{
@@ -416,28 +415,63 @@ async fn read_answer_of_nobody(mut stream: TcpStream) -> usize {
 
 #[tokio::test]
 async fn codes_and_sessions_run_out() {
+    for seconds in [1, 2, 4, 8, 16] {
+        if they_run_out_after(Duration::from_secs(seconds)).await {
+            return;
+        }
+    }
+    panic!("no code and no session worked, however long they live");
+}
+
+/// False if this computer was too slow to sign in and open the page within that time, which says
+/// nothing about Orchard. A refusal before that time does.
+async fn they_run_out_after(life: Duration) -> bool {
+    let session_life = life + Duration::from_millis(500);
     let host = Running::start(Limits {
-        code_life: Duration::from_millis(1000),
-        session_life: Duration::from_millis(1500),
+        code_life: life,
+        session_life,
         heartbeat: Duration::from_millis(100),
         ..Limits::default()
     });
-    let code = host.door.new_code();
-    let owner = host.sign_in().await;
-    let signed = host.signed(&owner);
-    let mut events = Events::open(&host, &signed, None).await;
-    assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
+    let replaced = host.door.new_code();
+    // Before the code and the session begin, so both end later than this says.
+    let since = Instant::now();
+    let too_slow_for = |life: Duration| {
+        assert!(since.elapsed() >= life, "refused before its time");
+        false
+    };
+    let entered = host.try_code(&host.door.new_code()).await;
+    if entered.status == 401 {
+        return too_slow_for(life);
+    }
+    assert_eq!(entered.status, 200, "{}", entered.body);
+    let signed = host.signed(&Owner::of(&entered));
+    let mut events = match Events::try_open(&host, &signed, None).await {
+        Ok(events) => events,
+        Err(head) => {
+            assert!(head.contains(" 401 "), "{head}");
+            return too_slow_for(session_life);
+        }
+    };
+    let inbox = host.ask("GET", "/api/inbox", &signed, "").await;
+    if inbox.status == 401 {
+        return too_slow_for(session_life);
+    }
+    assert_eq!(inbox.status, 200, "{}", inbox.body);
+    // Then at most a second and a half is left of the session, whatever its life.
+    sleep(life - Duration::from_secs(1)).await;
     // First, because the next request with this session would clear it away.
     events.closes().await;
-    assert_eq!(host.try_code(&code).await.status, 401);
+    assert_eq!(host.try_code(&replaced).await.status, 401);
     assert_eq!(
         host.ask("GET", "/api/inbox", &signed, "").await.refusal(),
         "signed_out"
     );
 
     let code = host.door.new_code();
-    sleep(Duration::from_millis(1100)).await;
+    sleep(life + Duration::from_millis(100)).await;
     assert_eq!(host.try_code(&code).await.status, 401);
+    true
 }
 
 /// A browser sends the cookie to every port of a name, so the owner's side has a name of its own.
@@ -827,6 +861,10 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/threads/:id/messages/change",
         "Drew change_words_in_thread x 1",
     ),
+    (
+        "POST /api/threads/:id/messages/interrupt",
+        "Drew interrupt_thread x 1",
+    ),
     ("POST /api/threads/:id/stop", "Drew stop_thread x 1"),
     ("POST /api/threads/:id/seen", "Drew see_thread x 1"),
     ("POST /api/threads/:id/away", "Drew put_away x 1"),
@@ -924,6 +962,11 @@ const DOES: &[(&str, &str)] = &[
     ),
     ("POST /api/phases/:id/result/take", "Drew take_result x 1"),
     ("GET /api/previews", ""),
+    ("GET /api/storage", ""),
+    (
+        "POST /api/storage/clear",
+        "Drew clear_storage Downloads p1 1",
+    ),
     ("POST /api/phases/:id/preview", "Drew start_preview x 1"),
     ("POST /api/previews/stop", "Drew stop_preview 1 1"),
     ("POST /api/projects/:id/trials", "Drew try_check x 1"),
@@ -946,6 +989,10 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/projects/:id/lead/messages/change",
         "Drew change_words_to_lead x 1",
     ),
+    (
+        "POST /api/projects/:id/lead/messages/interrupt",
+        "Drew interrupt_lead x 1",
+    ),
     ("POST /api/tasks/:id/design", "Drew edit_design x 1"),
     ("POST /api/tasks/:id/approve", "Drew approve x 1"),
     ("POST /api/tasks/:id/rollouts", "Drew let_move x 1"),
@@ -955,6 +1002,10 @@ const DOES: &[(&str, &str)] = &[
     ("POST /api/phases/:id/stop", "Drew stop x 1"),
     ("POST /api/phases/:id/notes", "Drew add_note x 1"),
     ("POST /api/phases/:id/notes/change", "Drew change_note x 1"),
+    (
+        "POST /api/phases/:id/notes/interrupt",
+        "Drew interrupt_phase x 1",
+    ),
     ("POST /api/phases/:id/result", "Drew decide_result x 1"),
     ("POST /api/phases/:id/reopen", "Drew reopen x 1"),
     ("POST /api/phases/:id/branch", "Drew add_branch x 1"),
@@ -969,11 +1020,19 @@ const DOES: &[(&str, &str)] = &[
         "POST /api/initiatives/:id/reopen",
         "Drew open_initiative x 1",
     ),
+    (
+        "POST /api/initiatives/:id/let-rules-act",
+        "Drew let_rules_act_for_all x 1",
+    ),
     ("POST /api/tasks/:id/initiative", "Drew move_task x 1"),
     ("POST /api/tasks/:id/waits", "Drew set_plan x 1"),
     ("POST /api/tasks/:id/points", "Drew say_point x 1"),
     ("POST /api/tasks/:id/drop", "Drew drop_task x 1"),
     ("POST /api/tasks/:id/take-up", "Drew take_up x 1"),
+    (
+        "POST /api/tasks/:id/let-rules-act",
+        "Drew let_rules_act x 1",
+    ),
     ("POST /api/tasks/:id/leave-out", "Drew leave_out x 1"),
     ("POST /api/tasks/:id/bring-back", "Drew bring_back x 1"),
     (
@@ -1052,6 +1111,7 @@ fn sample_of(answer: &str) -> Value {
         "Allowing" => json!(samples::allowing()),
         "Archiving" => json!(samples::archiving()),
         "ArchivedProject" => json!(samples::archived_project()),
+        "Storage" => json!(samples::storage()),
         "RunsNow" => json!(samples::runs_now(Some("t-1"))),
         "Project" => json!(samples::project(None)),
         "Folders" => json!(samples::folders(None)),
@@ -1384,6 +1444,7 @@ async fn a_service_worker_that_somebody_left_here_is_told_to_go() {
     );
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Links on its disk")]
 #[tokio::test]
 async fn no_address_reaches_a_file_outside_the_client() {
     let dir = tempfile::tempdir().unwrap();
@@ -1438,28 +1499,20 @@ async fn no_address_reaches_a_file_outside_the_client() {
 
 #[tokio::test]
 async fn large_and_slow_requests_are_cut_off() {
-    let limits = Limits {
+    let host = Running::start(Limits {
         body_bytes: 1000,
-        receive_time: Duration::from_millis(1000),
+        receive_time: Duration::from_secs(60),
         ..Limits::default()
-    };
-    let host = Running::start(limits);
+    });
     let owner = host.sign_in().await;
     let signed = host.signed(&owner);
     let large = format!("{{\"requestId\":\"{}\"}}", "x".repeat(1000));
     let answer = host.ask("POST", BUDGET, &signed, &large).await;
     assert_eq!((answer.status, answer.refusal().as_str()), (413, "invalid"));
 
-    let head = |rest: &str| {
-        let mut head = format!("POST {BUDGET} HTTP/1.1\r\nConnection: close\r\n");
-        for (name, value) in &signed {
-            head += &format!("{name}: {value}\r\n");
-        }
-        head + rest
-    };
     // No length is given, so only counting can notice it.
     let mut chunks = host.connect().await;
-    let endless = head("Transfer-Encoding: chunked\r\n\r\n") + "64\r\n";
+    let endless = head_of(&signed, "Transfer-Encoding: chunked\r\n\r\n") + "64\r\n";
     let _ = chunks.write_all(endless.as_bytes()).await;
     for _ in 0..30 {
         let chunk = "x".repeat(100) + "\r\n64\r\n";
@@ -1469,19 +1522,69 @@ async fn large_and_slow_requests_are_cut_off() {
     }
     assert_eq!(read_answer(&mut chunks).await.status, 413);
 
-    for (sent, status) in [
-        (head("Content-Length: 50\r\n\r\n{"), 408),
-        (head("X-Slow: "), 0),
-    ] {
-        let mut slow = host.connect().await;
-        slow.write_all(sent.as_bytes()).await.unwrap();
-        let since = Instant::now();
-        let answer = read_answer(&mut slow).await;
-        assert!([status, 408].contains(&answer.status), "{answer:?}");
-        assert!(since.elapsed() < Duration::from_secs(8));
-    }
     assert!(host.desk.done().is_empty());
     assert_eq!(host.ask("GET", "/api/inbox", &signed, "").await.status, 200);
+
+    // Below the usual ten seconds, so that a Host with only those is noticed.
+    for seconds in 1..=5 {
+        if slow_ones_are_cut_off_after(Duration::from_secs(seconds)).await {
+            return;
+        }
+    }
+    panic!("a slow request is cut off too late, or without an answer");
+}
+
+/// The beginning of a change, up to `rest`.
+fn head_of(headers: &[(&'static str, String)], rest: &str) -> String {
+    let mut head = format!("POST {BUDGET} HTTP/1.1\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        head += &format!("{name}: {value}\r\n");
+    }
+    head + rest
+}
+
+/// False if a cut came late, or if this computer was too slow for what had to arrive within that
+/// time. Whatever it sent in time gets its answer, however slow either side is after that.
+async fn slow_ones_are_cut_off_after(time: Duration) -> bool {
+    let host = Running::start(Limits {
+        receive_time: time,
+        ..Limits::default()
+    });
+    // The answer, and whether the request was there in time.
+    let ask = async |request: String| {
+        let since = Instant::now();
+        let mut stream = host.connect().await;
+        let _ = stream.write_all(request.as_bytes()).await;
+        let in_time = since.elapsed() < time / 2;
+        (read_answer(&mut stream).await, in_time)
+    };
+    let is_cut_off = |answer: &Answer| [0, 408].contains(&answer.status);
+    let code = format!("{{\"code\":\"{}\"}}", host.door.new_code());
+    let (entered, in_time) = ask(written("POST", "/api/session", &host.page(), &code)).await;
+    if is_cut_off(&entered) && !in_time {
+        return false;
+    }
+    assert_eq!(entered.status, 200, "{entered:?}");
+    let signed = host.signed(&Owner::of(&entered));
+    for (rest, told) in [("Content-Length: 50\r\n\r\n{", true), ("X-Slow: ", false)] {
+        let since = Instant::now();
+        let (answer, in_time) = ask(head_of(&signed, rest)).await;
+        assert!(is_cut_off(&answer), "{answer:?}");
+        if told && answer.status == 0 {
+            assert!(!in_time, "it was cut off without a word");
+            return false;
+        }
+        if since.elapsed() >= Duration::from_secs(8) {
+            return false;
+        }
+    }
+    assert!(host.desk.done().is_empty());
+    let (after, in_time) = ask(written("GET", "/api/inbox", &signed, "")).await;
+    if is_cut_off(&after) && !in_time {
+        return false;
+    }
+    assert_eq!(after.status, 200, "{after:?}");
+    true
 }
 
 /// An open event stream.
@@ -1496,6 +1599,16 @@ impl Events {
         headers: &[(&'static str, String)],
         cursor: Option<&str>,
     ) -> Self {
+        let events = Self::try_open(host, headers, cursor).await;
+        events.unwrap_or_else(|head| panic!("{head}"))
+    }
+
+    /// Or how the refusal begins.
+    async fn try_open(
+        host: &Running,
+        headers: &[(&'static str, String)],
+        cursor: Option<&str>,
+    ) -> Result<Self, String> {
         let mut request = "GET /api/events HTTP/1.1\r\nConnection: close\r\n".to_string();
         for (name, value) in headers {
             request += &format!("{name}: {value}\r\n");
@@ -1513,11 +1626,10 @@ impl Events {
             text: String::new(),
         };
         let head = events.until("\r\n\r\n").await;
-        assert!(
-            head.contains("200 OK") && head.contains("text/event-stream"),
-            "{head}"
-        );
-        events
+        match head.contains("200 OK") && head.contains("text/event-stream") {
+            true => Ok(events),
+            false => Err(head),
+        }
     }
 
     async fn until(&mut self, end: &str) -> String {
@@ -1701,6 +1813,7 @@ async fn sign_in_at(port: u16, code: &str) -> u16 {
     read_answer(&mut stream).await.status
 }
 
+#[cfg_attr(on_a_mac_too, doc = "A lock says whether a Host runs")]
 #[tokio::test]
 async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
     let dir = tempfile::tempdir().unwrap();
@@ -1766,6 +1879,7 @@ async fn the_program_shows_links_only_where_it_may_and_keeps_no_code() {
 }
 
 /// The sandbox of a worker of another Orchard can leave temporary folders open.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files, and other temporary folders")]
 #[tokio::test]
 async fn a_code_that_somebody_leaves_in_a_temporary_folder_lets_nobody_in() {
     let dir = tempfile::tempdir().unwrap();
@@ -1795,6 +1909,7 @@ async fn a_code_that_somebody_leaves_in_a_temporary_folder_lets_nobody_in() {
 }
 
 /// As for a service, which has no terminal.
+#[cfg_attr(on_a_mac_too, doc = "A lock says whether a Host runs")]
 #[tokio::test]
 async fn another_terminal_gets_a_link_to_the_orchard_that_runs() {
     // Not a temporary folder, because there it gives no links. The name needs quotes.
@@ -1997,6 +2112,7 @@ fn a_password_in_the_wrong_place_is_not_repeated() {
 }
 
 /// Otherwise the owner would count on something that does nothing.
+#[cfg_attr(on_a_mac_too, doc = "It has no closed rooms")]
 #[tokio::test]
 async fn a_proxy_for_closed_rooms_says_where_there_are_none() {
     let dir = lasting_folder("");
@@ -2012,6 +2128,7 @@ async fn a_proxy_for_closed_rooms_says_where_there_are_none() {
     assert_eq!(says, !cfg!(target_os = "linux"), "{errors}");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Rights of files, and other temporary folders")]
 #[tokio::test]
 async fn the_program_refuses_a_data_folder_that_is_not_private() {
     let dir = tempfile::tempdir().unwrap();
@@ -2038,6 +2155,7 @@ fn settings(port: u16) -> Settings {
 }
 
 /// A browser may use either address for Orchard's name, so neither may belong to someone else.
+#[cfg_attr(on_a_mac_too, doc = "Two addresses for one port")]
 #[tokio::test]
 async fn the_host_has_both_local_addresses_or_does_not_start() {
     let host = host();

@@ -44,7 +44,7 @@ function own(name: string): T.Kind {
   const { version, title, icon, description, reaches, finds, fields, entries = [], events, actions = [], command, token, moments = [], place, parts, creates, contains, name: id } = manifest(name);
   return {
     id, version, title, description, reaches, own: true, uses: [], folder: `/Users/you/orchard/kinds/${name}`, command: command.join(" "), shown: `files-of-${name}`, hasPanel: `orchard/${name}` in PANELS, changed: [], people: [], everyone: false, contains: contains === true,
-    agreedAt: at(6000), yesAt: at(6000), moments, creates: creates !== undefined, finds: finds.map(({ says, example }) => ({ says, example })), entries, settings: [], ...(place && { place }), ...(parts && { parts }), ...(icon !== undefined && { icon }), ...(token && { token: token.join(" ") }),
+    agreedAt: at(6000), yesAt: at(6000), moments, creates: creates !== undefined, finds: finds.map(({ says, example, starts }) => ({ says, example, starts })), entries, settings: [], ...(place && { place }), ...(parts && { parts }), ...(icon !== undefined && { icon }), ...(token && { token: token.join(" ") }),
     fields: fields.map(({ name: field, title: called, type, values = [], valueTitles = {} }) => ({ name: field, title: called, type, values, valueTitles, closed: type !== "text" && type !== "link" })),
     events: events.map(({ name: event, says, suggests }) => ({ name: event, says, suggests })),
     actions: actions.map(({ input, suggests = [], always = [], possibleIf = [], sets: _, canAsk = false, choices = [], later, ...rest }) => ({ ...PLAIN, ...rest, choices, ...(later && { later: { minutes: later.minutes ?? 60 } }), shown: `files-of-${name}`, canAsk, suggests, always, possibleIf, input: input.map(({ values = [], valueTitles = {}, optional = false, entries: sorts = [], ...one }) => ({ ...one, values, valueTitles, optional, entries: entries.filter((sort) => sorts.includes(sort.name)).map((sort) => sort.title) })) })),
@@ -55,7 +55,7 @@ function kinds(): T.Kind[] {
   return [own("pull-request"), own("flag-file"), {
     id: "acme/ticket", title: "Ticket", icon: "ticket", version: "0.3.1", description: "Tickets of a tracker, with who has them.", own: false,
     folder: "/Users/you/.orchard/kinds/ticket", command: "python3 ./ticket.py", token: "acme token", reaches: ["Reads and moves tickets at tracker.example.com."],
-    shown: "k-ticket-1", hasPanel: true, contains: false, changed: [], people: [], everyone: false, uses: [], settings: [], moments: [], creates: false, finds: [{ says: "The address of a ticket", example: "https://tracker.example.com/T-1204" }],
+    shown: "k-ticket-1", hasPanel: true, contains: false, changed: [], people: [], everyone: false, uses: [], settings: [], moments: [], creates: false, finds: [{ says: "The address of a ticket", example: "https://tracker.example.com/T-1204", starts: ["https://tracker.example.com/"] }],
     fields: [{ name: "column", title: "Column", type: "choice", closed: true, values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" } }], entries: [], events: [],
     actions: [{ ...PLAIN, shown: "k-ticket-1", canAsk: false, name: "move", title: "Move it", says: "Puts it into another column.", changes: "It stands under “{column}”.", protects: "Nothing.", seenByOthers: true, canBeUndone: true, suggests: [], always: [], possibleIf: [], input: [{ name: "column", title: "Column", type: "choice", values: ["todo", "doing", "done"], valueTitles: { todo: "to do", doing: "in work" }, optional: false, entries: [], startsWith: "column" }] }],
   }];
@@ -82,7 +82,7 @@ const reading = (kindId: string, values: Record<string, string | number | boolea
     return { name, title, type, ...(value !== undefined && { value }), ...(valueTitle !== undefined && { valueTitle }), ...(tone && { tone }) };
   });
 
-type Kept = Omit<T.Artifact, "kindFields" | "rules" | "can" | "panel" | "asks" | "steps" | "unseen"> & {
+type Kept = Omit<T.Artifact, "kindFields" | "rulesRest" | "rules" | "can" | "panel" | "asks" | "steps" | "unseen"> & {
   seen: number;
   /** News up to this one waits for nobody. To see news settles nothing, so this stays. */
   over: number;
@@ -101,7 +101,7 @@ function pullRequest(): Kept {
   const comment = manifest("pull-request").actions!.find(({ name }) => name === "answer")!;
   const text = "Good catch. A long name now wraps cleanly at 360 px. See 9f31c2e.";
   return {
-    id: "art-pull", kindId: PULL, kind: "Pull request", icon: "pull_request", title: "Show who pays before every start", link: HERE, place: "github.example/orchard/orchard", state: "known", reading: 14, readAt: at(1), version: VERSION, actsAs: "drew", seen: 3, over: 3,
+    id: "art-pull", kindId: PULL, theirs: "orchard/orchard#482", kind: "Pull request", icon: "pull_request", title: "Show who pays before every start", link: HERE, place: "github.example/orchard/orchard", state: "known", reading: 14, readAt: at(1), version: VERSION, actsAs: "drew", seen: 3, over: 3,
     fields: reading(PULL, {
       state: "open", draft: false, checks: "waiting", checks_ended_well: false, merge: "not_allowed_yet", review: "approved", approvals: 1, older_approvals: 0, changes_requested: 0, reviews_awaited: 1, asked_without_approval: 1, open_conversations: 2, conflicts: false, behind: 0, stacked: false,
       in_queue: false, auto_merge: false, from_fork: false, files: 6, added: 214, removed: 38, number: 482, repository: "orchard/orchard", base: "main", head: "orchard/show-who-pays", author: "drew", labels: "page", merge_methods: "squash, merge",
@@ -149,7 +149,7 @@ const flagFields = (state: string, percent: number) => reading(FLAG, { state, de
 function flag(): Kept {
   const { title, protects, changes } = manifest("flag-file").actions!.find(({ name }) => name === "advance")!;
   return {
-    id: "art-flag", kindId: FLAG, kind: manifest("flag-file").title, icon: "flag", title: "who-pays", place: "/Users/you/shop/flags.json", state: "known", reading: 7, readAt: at(1), version: "v7", seen: 9, over: 9,
+    id: "art-flag", kindId: FLAG, theirs: "/Users/you/shop/flags.json#who-pays", kind: manifest("flag-file").title, icon: "flag", title: "who-pays", place: "/Users/you/shop/flags.json", state: "known", reading: 7, readAt: at(1), version: "v7", seen: 9, over: 9,
     fields: flagFields("on", 15), data: JSON.stringify(shares(15)),
     links: [{ id: "link-flag", taskId: "t-pays", role: "Turns it on for people", wants: [{ event: "full", how: "wake" }], by: "owner", confirmed: true, number: 1 }],
     contains: [], entries: [], more: false, news: [[130, 5, 15], [1500, 1, 5], [2900, 0, 1]].map(([minutes, was, is], i) => ({ id: 9 - i, event: "split_changed", says: "The share for the first variant changed", at: at(minutes!), reading: 7 - i, version: `v${7 - i}`, was: was!, is: is! })),
@@ -167,7 +167,7 @@ const PLACES = "https://github.example/orchard/orchard";
 function deployment(): Kept {
   const one = (id: number, minutes: number, says: string, commit: string) => entry(`deployment-${id}`, "Deployment", "release-bot", minutes, `${says}: ${commit.slice(0, 7)}`, { link: `${PLACES}/commit/${commit}` });
   return {
-    id: "art-place", kindId: PLACE, kind: "Deployment", icon: "deployment", title: "production of orchard", link: `${PLACES}/deployments/production`, place: "github.example/orchard/orchard", state: "known", reading: 9, readAt: at(1), version: RUNS, seen: 0, over: 0,
+    id: "art-place", kindId: PLACE, theirs: "github.example/orchard/orchard/production", kind: "Deployment", icon: "deployment", title: "production of orchard", link: `${PLACES}/deployments/production`, place: "github.example/orchard/orchard", state: "known", reading: 9, readAt: at(1), version: RUNS, seen: 0, over: 0,
     fields: reading(PLACE, { state: "runs", commit: RUNS, since: at(18), address: "https://orchard.example/", went_back: false, newest: "succeeded", environment: "production", repository: "orchard/orchard" }),
     links: [{ id: "link-place", taskId: "t-pays", role: "Where it runs", wants: [], by: "owner", confirmed: true, number: 1 }],
     contains: [{ taskId: "t-pays", version: VERSION, is: "yes", says: `Deployment 9002 with commit ${RUNS.slice(0, 7)} is there, and its history has this change.`, link: `${PLACES}/compare/${VERSION}...${RUNS}` }],
@@ -225,6 +225,13 @@ export class Artifacts {
     const one = deployment();
     this.all.set(one.id, one);
     return one;
+  }
+
+  /** Adds a built-in kind such as `jira-ticket` or `deployment` for tests and demos. */
+  withKind(name: "deployment" | "jira-ticket" | "number-file" | "slack-thread"): T.Kind {
+    const added = own(name);
+    if (!this.kinds.some(({ id }) => id === added.id)) this.kinds.push(added);
+    return this.kind(added.id);
   }
 
   /** What of it needs the owner. */
@@ -288,6 +295,18 @@ export class Artifacts {
     return { kind, ...unsureAt(kind, text) };
   }
 
+  /** See `rest` of the mock. */
+  resting: T.RulesRest[] = [];
+
+  /** What a rule asked for this task is no question any more. A draft of somebody else still is one. */
+  actAgain(task: string): void {
+    this.resting = this.resting.filter(({ taskId }) => taskId !== task);
+    for (const one of this.all.values()) {
+      one.actions = one.actions.filter(({ by, state, taskId }) => !(by === "rule" && state === "asks" && taskId === task));
+      this.changed(one);
+    }
+  }
+
   shown(id: string): T.Artifact {
     const one = this.get(id);
     const { kind, actions, fields, who } = this.#here(one);
@@ -319,7 +338,7 @@ export class Artifacts {
       return byItself.length ? { ...link, byItself } : link;
     });
     const byItself = this.#thenThere(one);
-    return { ...rest, links, ...(byItself.length && { byItself }), asks, steps, unseen, rules, can: actions, kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
+    return { ...rest, links, ...(byItself.length && { byItself }), rulesRest: this.resting.filter(({ taskId }) => links.some((link) => link.taskId === taskId)), asks, steps, unseen, rules, can: actions, kindFields: fields, fields: rest.fields.map((field) => ({ ...field, title: fields.find((of) => of.name === field.name)?.title ?? field.title })), ...(panel && { panel: { address: address!, version: kind.shown } }) };
   }
 
   #panelOf = (kind: string): string | undefined => this.files.get(kind) ?? (PANELS[kind] === undefined ? undefined : file(PANELS[kind]));
@@ -336,24 +355,35 @@ export class Artifacts {
   readAt: string | undefined;
 
   find(text: string): T.Found {
-    const pull = /^https:\/\/([\w.-]+)\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(text.trim());
-    const named = /^\/[^#]+\.json#(.+)$/.exec(text.trim());
-    if (/^https:\/\/tracker\.example\.com\//.test(text.trim())) return { found: [], problems: ["“Ticket” may know this. It waits for your yes in Settings, under Kinds."], hints: [] };
-    const [kindId, theirs, title] = pull ? [PULL, `${pull[2]}#${pull[3]}`, `${pull[2]} #${pull[3]}`] : named ? [FLAG, text.trim(), named[1]!] : [];
+    const trimmed = text.trim();
+    const pull = /^https:\/\/([\w.-]+)\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(trimmed);
+    const deploy = /^https:\/\/([\w.-]+)\/([\w.-]+\/[\w.-]+)\/deployments\/([^\s?#]+)/.exec(trimmed);
+    const jira = /^https:\/\/([\w.-]+)\/browse\/([A-Z][A-Z0-9_]*-\d+)/i.exec(trimmed);
+    const named = /^\/[^#]+\.json#(.+)$/.exec(trimmed);
+    if (/^https:\/\/tracker\.example\.com\//.test(trimmed)) return { found: [], problems: ["“Ticket” may know this. It waits for your yes in Settings, under Kinds."], hints: [] };
+    const [kindId, theirs, title, place, link] = pull ? [PULL, `${pull[2]}#${pull[3]}`, `${pull[2]} #${pull[3]}`, `${pull[1]}/${pull[2]}`, trimmed]
+      : deploy && this.kinds.some(({ id }) => id === PLACE) ? [PLACE, `${deploy[1]}/${deploy[2]}/${deploy[3]}`, `${deploy[3]} of ${deploy[2]!.split("/")[1]}`, `${deploy[1]}/${deploy[2]}`, trimmed]
+      : jira && this.kinds.some(({ id }) => id === "orchard/jira-ticket") ? ["orchard/jira-ticket", `${jira[1]}/${jira[2]!.toUpperCase()}`, `${jira[2]!.toUpperCase()}: Linked ticket`, `${jira[1]}/${jira[2]!.split("-")[0]!.toUpperCase()}`, trimmed]
+      : named ? [FLAG, trimmed, named[1]!, trimmed.split("#")[0]!, undefined] : [];
     if (kindId === undefined) return { found: [], problems: [], hints: /^~?\//.test(text) ? ["Local flagd flag: A flag needs the path of its file, then # and its name, such as /home/kim/flags.json#menu."] : [] };
     if (!this.kind(kindId).agreedAt) return { found: [], problems: [`“${this.kind(kindId).title}” may know this. It waits for your yes in Settings, under Kinds.`], hints: [] };
-    const there = [...this.all.values()].find((one) => one.kindId === kindId && (one.id === `art ${theirs}` || one.link === text.trim()));
-    return { found: [{ kindId, theirs: theirs!, title: there?.title ?? title!, ...(pull && { link: text.trim() }), ...(this.knowsPlace && { place: pull ? `${pull[1]}/${pull[2]}` : theirs!.split("#")[0]! }), ...(there && { artifactId: there.id }) }], problems: [], hints: [] };
+    const there = [...this.all.values()].find((one) => one.kindId === kindId && (one.theirs === theirs || one.id === `art ${theirs}` || one.link === trimmed));
+    return { found: [{ kindId, theirs: theirs!, title: there?.title ?? title!, ...(link !== undefined && { link }), ...(this.knowsPlace && place !== undefined && { place }), ...(there && { artifactId: there.id }) }], problems: [], hints: [] };
   }
 
   #known = ({ kindId, theirs }: Pick<T.LinkArtifact, "kindId" | "theirs">): Kept | undefined =>
-    [...this.all.values()].find((one) => one.kindId === kindId && (one.id === `art ${theirs}` || one.link?.replace("/pull/", "#").endsWith(`/${theirs}`)));
+    [...this.all.values()].find((one) => one.kindId === kindId && (one.theirs === theirs || one.id === `art ${theirs}` || one.link?.replace("/pull/", "#").endsWith(`/${theirs}`)));
 
-  /** What could happen by itself at it as soon as it is linked to this task. */
+  /** What the owner's rules allow at it as soon as it is linked to this task. */
   would(taskId: string, kindId: string, theirs: string, place?: string): T.WouldAct {
     const kind = this.kind(kindId);
     const there = this.#known({ kindId, theirs });
-    return { byItself: this.#then(taskId, kind, this.#places(kind, there, place), there) };
+    const places = this.#places(kind, there, place);
+    return {
+      byItself: this.#then(taskId, kind, places, there, undefined, "by_itself"),
+      lead: this.#then(taskId, kind, places, there, undefined, "lead"),
+      worker: this.#then(taskId, kind, places, there, undefined, "worker"),
+    };
   }
 
   /** Where rules can count for one without another word of the owner: where it counts now, or anywhere if nobody knows that. */
@@ -371,11 +401,12 @@ export class Artifacts {
     return all.filter(({ action, shown }, at) => all.findIndex((each) => each.action === action && each.shown === shown) === at);
   }
 
-  #then(taskId: string, { id: kindId }: T.Kind, all: Pick<ReturnType<typeof differentAt>, "actions" | "who">[], there?: Kept, project = this.#projectOf(taskId)): T.ActsThen[] {
+  #then(taskId: string, { id: kindId }: T.Kind, all: Pick<ReturnType<typeof differentAt>, "actions" | "who">[], there?: Kept, project = this.#projectOf(taskId), wanted: "by_itself" | "lead" | "worker" = "by_itself"): T.ActsThen[] {
     const { rules } = this.rules(project);
     const acts = all.flatMap(({ actions, who }) => actions.filter(({ name }) => {
       const rule = counting(rules, { action: name, kindId, artifactId: there?.id ?? "", taskId })?.rule ?? who.get(name);
-      return rule?.who === "by_itself";
+      if (!rule || rule.who !== wanted) return false;
+      return !("rests" in rule) || rule.rests === undefined || rule.rests === "The project is paused.";
     }));
     const found = new Map(acts.map(({ name, title, shown }) => [`${name} ${shown}`, { action: name, title, shown }]));
     return [...found.values()].sort((a, b) => a.title.localeCompare(b.title));
@@ -387,13 +418,22 @@ export class Artifacts {
   }
 
   link(body: T.LinkArtifact): string {
-    this.read(body.byItself, this.would(body.taskId, body.kindId, body.theirs, body.place).byItself);
+    const now = this.would(body.taskId, body.kindId, body.theirs, body.place);
+    this.read(body.byItself, now.byItself);
+    if (actsMore(body.lead ?? [], now.lead) || actsMore(body.worker ?? [], now.worker)) {
+      throw this.#refuse("outdated", "Your rules let an agent do something else now. Look at it again.");
+    }
     return this.#link(body);
   }
 
   #link(body: T.LinkArtifact): string {
-    const base = body.kindId === PULL ? pullRequest() : flag();
-    const one: Kept = this.#known(body) ?? { ...base, id: `art ${body.theirs}`, title: body.kindId === PULL ? body.theirs : body.theirs.split("#").at(-1)!, news: [], actions: [], entries: [], links: [], seen: 0, over: 0, ...(body.place !== undefined && { place: this.readAt ?? body.place, ...(this.readAt !== undefined && { placeBefore: body.place }) }) };
+    const base = body.kindId === PULL ? pullRequest() : body.kindId === PLACE ? deployment() : flag();
+    const kind = this.kinds.find(({ id }) => id === body.kindId);
+    const fallbackTitle = body.kindId === FLAG ? body.theirs.split("#").at(-1)! : body.theirs;
+    const [repo, num] = body.kindId === PULL ? body.theirs.split("#") : [];
+    const host = body.place?.split("/")[0] ?? "github.example";
+    const link = body.kindId === PULL && repo && num ? `https://${host}/${repo}/pull/${num}` : undefined;
+    const one: Kept = this.#known(body) ?? { ...base, id: `art ${body.theirs}`, kindId: body.kindId, theirs: body.theirs, kind: kind?.title ?? base.kind, ...(kind?.icon !== undefined && { icon: kind.icon }), title: fallbackTitle, ...(link !== undefined ? { link } : {}), news: [], actions: [], entries: [], links: [], seen: 0, over: 0, ...(body.place !== undefined && { place: this.readAt ?? body.place, ...(this.readAt !== undefined && { placeBefore: body.place }) }) };
     if (one.place === undefined && body.place !== undefined) one.place = body.place;
     if (one.links.some(({ taskId }) => taskId === body.taskId)) throw this.#refuse("blocked", "It is linked to this task already.");
     one.links.push({ id: `link-${randomUUID()}`, taskId: body.taskId, role: body.role, wants: body.wants, by: "owner", confirmed: true, number: 1, ...(body.phaseId !== undefined && { phaseId: body.phaseId }) });

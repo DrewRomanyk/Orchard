@@ -17,8 +17,8 @@ export const secondsLeft = (now, built) => Math.max(GOAL - now, built === undefi
 /** What fits first: a test that the change itself touched, those nearest to it, the few that always run, and the other guards. */
 export const CHANGED = 0, NEAREST = 1, ALWAYS = 2, GUARD = 3;
 
-/** Seconds for a test that nobody has timed here yet, for a whole step, for one of the plugins, and for the Host that a step has to build first. They are what Athena took on 2026-12-28, and for the plugins what the server did. */
-export const UNTIMED = { rust: 3, browser: 1.5, host: 9, step: 45, plugin: 115, build: 190 };
+/** Seconds for a test that nobody has timed here yet, for a whole step, and for the Host that a step has to build first. They are what Athena took on 2026-12-28. */
+export const UNTIMED = { rust: 3, browser: 1.5, host: 9, step: 45, build: 190 };
 
 /** Which of these fit into so many seconds: by rank, and in their order within one. A smaller one behind can fit where a larger one did not. Those that `always` names fit anyway, and the others get what they leave. */
 export function fitting(some, seconds, always = () => false) {
@@ -80,6 +80,13 @@ export function shortestFirst(names, times = timesOfRust()) {
 }
 
 export const keyOfPage = ({ file, titles, project }) => `[${project}] ${file} › ${titles.join(" › ")}`;
+
+/**
+ * Whether a file can want all of its tests in one worker of Playwright, one after the other. Some look for what the one before left behind, so
+ * apart from it they pass and prove nothing. The report of Playwright does not say that, and there are many ways to write it. So only what
+ * surely sets nothing but a time says no, and every other word about it says yes, also in a comment. `shared` is the text of what all files use.
+ */
+export const staysInOneWorker = (text, shared = "") => /\b(?:configure|serial|fullyParallel)\b/.test(`${text}\n${shared}`.replace(/\btest\.describe\.configure\(\{ timeout: [\d_]+ \}\)|\bfullyParallel: true\b/g, ""));
 
 /** Each test in a report of Playwright, once for each screen, or in what `--list` says. `seconds` is there if it ran. */
 export function testsInReport(root, report) {

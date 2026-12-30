@@ -384,6 +384,8 @@ export type Allowing = {
    * itself on this account.
    */
   goesOn: Array<GoesOnThen>,
+  /** Whether an agent there whose news comes only after that tap goes on by itself too. */
+  later: boolean,
 };
 
 /** Goes to who is shown. Refused if someone else would get the owner's words now. */
@@ -484,7 +486,7 @@ export type ArchivedProject = {
   openTasks: number,
   /** All of its tasks. Deleting the project takes them along. */
   tasks: number,
-  /** Its tasks with work that is in no branch of the owner's repository. Deleting loses that. */
+  /** Tasks with work Orchard could not confirm on a local branch. Deleting may lose it. */
   onlyHere: number,
   /** The pause that began with it. It goes on when the project is back. */
   pause: number,
@@ -532,6 +534,8 @@ export type Artifact = {
   contains: Array<ChangeThere>,
   /** What the kind's own panel gets besides the rest, as JSON. */
   data: string,
+  /** Its tasks that came back and for which a rule would do something now. */
+  rulesRest: Array<RulesRest>,
   /** Absent if the kind has none, or if its files changed. */
   panel?: PanelAt,
   /**
@@ -539,8 +543,6 @@ export type Artifact = {
    * before is not in the news.
    */
   beganAgainAt?: string,
-  /** Where it is, as its kind says it. */
-  place?: string,
   /**
    * It was here before. What is different for the owner at `place` lets nobody act until they
    * confirm it with `ConfirmPlace`.
@@ -553,6 +555,8 @@ export type Artifact = {
   byItself?: Array<ActsThen>,
   id: string,
   kindId: string,
+  /** The kind's own ID of it. */
+  theirs: string,
   /** The title of its kind. */
   kind: string,
   title: string,
@@ -575,6 +579,8 @@ export type Artifact = {
   unseen: number,
   icon?: string,
   link?: string,
+  /** Where it is, as its kind says it. */
+  place?: string,
   version?: string,
   /** The account under which an action appears there. Say it in each question. */
   actsAs?: string,
@@ -721,6 +727,8 @@ export type ArtifactStep = {
 export type ArtifactSummary = {
   id: string,
   kindId: string,
+  /** The kind's own ID of it. */
+  theirs: string,
   /** The title of its kind. */
   kind: string,
   title: string,
@@ -743,6 +751,8 @@ export type ArtifactSummary = {
   unseen: number,
   icon?: string,
   link?: string,
+  /** Where it is, as its kind says it. */
+  place?: string,
   version?: string,
   /** The account under which an action appears there. Say it in each question. */
   actsAs?: string,
@@ -1020,8 +1030,11 @@ export type CameFrom = {
  * always wait until it has finished what it does then, and the owner can always stop it.
  */
 export type Cannot = {
-  /** The agent reads them at its next step and goes on with its work. */
-  steer: string,
+  /**
+   * The agent reads them at its next step and goes on with its work. Absent if a run can do that. Then
+   * `Run.hears` says whether the one at work does.
+   */
+  steer?: string,
   /**
    * It ends what it does and goes on with them, in the same conversation. Absent if that can be
    * done, although the Host can still refuse it for one agent.
@@ -1207,6 +1220,51 @@ export type ChosenPerson = {
   id: string,
   name: string,
 };
+
+export type ClearStorage = {
+  requestId: string,
+  /** `Measured.clearable` as it was on screen. If any of it changed since, nothing goes. */
+  of: Array<ClearThis>,
+};
+
+export type ClearThis = {
+  is: Clears,
+  id: string,
+  version: number,
+};
+
+export type Clearable = {
+  is: Clears,
+  id: string,
+  /** The project, or the path of the folder that threads read. Not Orchard's words, so inert text. */
+  of: string,
+  /** What the disk has again without it, at most: a copy can share its blocks with another file. */
+  bytes: number,
+  /** Another one once something in it changed. */
+  version: number,
+};
+
+export type Cleared = {
+  /** The time of the tap. */
+  at: string,
+  /** How many went. */
+  gone: number,
+  /** At most, as `Clearable.bytes`. */
+  bytes: number,
+  /**
+   * How many are cleared and still take room, because the system did not remove them. Orchard
+   * tries that again by itself.
+   */
+  later: number,
+  /** How many stayed, because somebody uses them, they changed or they may be the only copy. */
+  stayed: number,
+};
+
+/**
+ * What a tap can clear, because it can be made again. The owner's command brings `downloads` back, and
+ * Orchard a `copy` by itself.
+ */
+export type Clears = "downloads" | "copy";
 
 /** What Orchard puts around an agent that works through a plugin, and all that is in there. */
 export type ClosedRoom = {
@@ -1457,6 +1515,14 @@ export type DesignRevision = {
   number: number,
   /** Markdown. Show it as inert text: no HTML, images or remote content. */
   text: string,
+};
+
+/** In bytes, as everything about storage. */
+export type DiskNow = {
+  free: number,
+  whole: number,
+  /** Nothing starts if less than this would stay free. */
+  reserve: number,
 };
 
 /** What the owner runs so that checks find their downloads. Orchard never does. */
@@ -1771,6 +1837,8 @@ export type GoesOnThen = {
   title: string,
   phaseId: string,
   name: string,
+  /** The run whose agent goes on. A newer one of the same phase is another agent. */
+  generation: number,
   accountId: string,
   /** True for one that ended at a limit. The others waited for news of something outside. */
   afterLimit?: boolean,
@@ -1793,6 +1861,19 @@ export type HandleNews = {
   news: Array<number>,
   /** The next agent gets it. False if nobody needs it. */
   send: boolean,
+};
+
+/**
+ * The owner steers an agent: their words are kept like all others, and Orchard tells the agent that
+ * something waits. It then takes all that waits.
+ */
+export type Hears = {
+  /** One sentence: why this run cannot be told while it works. Absent if it can. */
+  whyNot?: string,
+  /** When it was told last. Whatever of the owner's was written before that and waits is on its way. */
+  toldAt?: string,
+  /** One sentence: why that did not reach it. Then the words wait as with Queue. */
+  notTold?: string,
 };
 
 export type HelpKind = "clarification" | "decision" | "permission" | "dependency" | "environment" | "failure";
@@ -1885,6 +1966,8 @@ export type InPause = {
   pause: number,
   /** `Task.pace` on screen. */
   pace: number,
+  /** Workers shown waiting for disk space. Absent when none were shown. */
+  waits?: Array<SeenWorker>,
 };
 
 export type Inbox = {
@@ -2029,6 +2112,7 @@ export type Incoming = {
 
 export type Initiative = {
   warning: CompletionWarning,
+  rulesRest: Array<RulesRest>,
   id: string,
   projectId: string,
   priority: Ranked,
@@ -2100,6 +2184,29 @@ export type InputLimit = {
 export type InputValue = {
   name: string,
   value: string | number | boolean,
+};
+
+/**
+ * The agent at work ends now and goes on with this message of the owner first, which waits already.
+ * Refused if it got the message, if another agent is at work, or if it cannot go on. Then it works on.
+ */
+export type InterruptWith = {
+  requestId: string,
+  /** As in `ChangeWords`. */
+  message: string,
+  /** Its text on screen. */
+  was: string,
+  /** Of the run at work on screen. */
+  generation: number,
+};
+
+/** The same with a note to a phase. */
+export type InterruptWithNote = {
+  requestId: string,
+  message: string,
+  was: string,
+  generation: number,
+  publication: number,
 };
 
 /** The owner's words stand among the others in any case, and the next run gets them. */
@@ -2282,6 +2389,7 @@ export type KindField = {
 export type KindFinds = {
   says: string,
   example: string,
+  starts: Array<string>,
 };
 
 export type KindInput = {
@@ -2543,6 +2651,12 @@ export type LetRuleCount = {
   rule: number,
 };
 
+/** From now on the owner's rules act for these tasks again, as they were on screen. */
+export type LetRulesAct = {
+  requestId: string,
+  tasks: Array<RestShown>,
+};
+
 export type LimitBackup = {
   accountId: string,
   /** Nothing goes on by itself there. The owner taps. */
@@ -2623,6 +2737,10 @@ export type LinkArtifact = {
   phaseId?: string,
   /** `WouldAct.byItself` as on screen. The Host refuses if more can happen by itself now. */
   byItself?: Array<ActsThen>,
+  /** `WouldAct.lead` as on screen. The Host refuses if the Lead can trigger something else now. */
+  lead?: Array<ActsThen>,
+  /** `WouldAct.worker` as on screen. The Host refuses if a worker can trigger something else now. */
+  worker?: Array<ActsThen>,
 };
 
 export type ListFor = {
@@ -2722,6 +2840,16 @@ export type MayCreateNow = {
   at: string,
   /** Why it does nothing now. */
   rests?: string,
+};
+
+export type Measured = {
+  at: string,
+  /** One for each use, also with nothing. */
+  uses: Array<StorageUse>,
+  /** Something could not be read, so it is more than this. */
+  isShort: boolean,
+  /** The largest first. */
+  clearable: Array<Clearable>,
 };
 
 /**
@@ -2949,6 +3077,11 @@ export type Note = {
    * works on and nothing is written down.
    */
   interrupt?: boolean,
+  /**
+   * True if the worker at work is told that this waits, and goes on. Refused if it cannot be told, and
+   * then nothing is written down. Not together with `interrupt`.
+   */
+  steer?: boolean,
 };
 
 /** `between` is not good, and not as bad as its limit. */
@@ -3126,6 +3259,8 @@ export type PauseProject = {
   newest: number,
   /** The workers on screen, to stop all of them now. Absent lets them finish. */
   stops?: Array<SeenWorker>,
+  /** Workers shown waiting for disk space. Absent when none were shown. */
+  waits?: Array<SeenWorker>,
 };
 
 /**
@@ -3971,6 +4106,13 @@ export type Rest = {
   last?: string,
 };
 
+/** `RulesRest` with the IDs of its `then`. */
+export type RestShown = {
+  taskId: string,
+  since: number,
+  then: Array<string>,
+};
+
 export type ResultDecision = {
   requestId: string,
   resultId: string,
@@ -4236,6 +4378,18 @@ export type RuleHere = {
   rests?: string,
 };
 
+export type RuleWould = {
+  id: string,
+  title: string,
+  /** What is different after it, in the words of its kind. */
+  changes?: string,
+  artifactId?: string,
+  /** The title of that. */
+  on?: string,
+  /** An agent proposed it, so it still waits for the owner's yes after that tap. */
+  stillAsks?: boolean,
+};
+
 /**
  * Who may trigger the actions of a kind in a project. Where there is no rule, only the owner may.
  * It holds for what goes through Orchard. Say so beside it: an agent with a sign-in of its own can
@@ -4248,6 +4402,19 @@ export type Rules = {
    * its own. It stands in `Kind.override`.
    */
   everywhere: Array<RuleEverywhere>,
+};
+
+/**
+ * The owner took this task up again, or opened its initiative again. So what their rules would do outside now is
+ * asked first.
+ */
+export type RulesRest = {
+  taskId: string,
+  title: string,
+  /** Send it back with the tap that lets them act again. */
+  since: number,
+  because: string,
+  then: Array<RuleWould>,
 };
 
 export type Run = {
@@ -4298,6 +4465,8 @@ export type Run = {
   closing?: boolean,
   /** Present if the owner interrupted it and nothing goes on because of that yet. */
   interrupted?: Interrupted,
+  /** Only of a run at work that Orchard looks after itself. Without it nobody can steer the agent. */
+  hears?: Hears,
   /**
    * Those that the tool or a plugin named, in that order. None if a plugin named none. Absent
    * if Orchard looked after the run itself, and the tool named none.
@@ -4346,6 +4515,11 @@ export type RunsNow = {
   threadId?: string,
   /** Of the task, or the first line of the thread. */
   title?: string,
+  /**
+   * Only in `Pausing`, and true: it waits for room on the disk and did not begin, so the pause
+   * ends it.
+   */
+  waits?: boolean,
 };
 
 export type SaidBy = "repository" | "connector" | "owner";
@@ -4668,6 +4842,10 @@ export type SetBudget = {
   was: Budget,
   /** `Allowing.starts` on screen. Absent, nothing may start with it. */
   starts?: Array<SeenStart>,
+  /** `Allowing.goesOn` on screen. Absent, nothing may go on with it. */
+  goesOn?: Array<SeenWorker>,
+  /** `Allowing.later` on screen. Refused if it is true by now and was not there. */
+  later?: boolean,
 };
 
 export type SetFavorite = {
@@ -5070,6 +5248,43 @@ export type StopTrial = {
   trialId: string,
 };
 
+/** What takes room on the disk of this computer. */
+export type Storage = {
+  /** Where all of it lies. */
+  folder: string,
+  /** The next answer says something newer. */
+  isMeasuring: boolean,
+  isClearing: boolean,
+  /** It could not be read the last time. Orchard tries again when somebody looks some minutes later. */
+  couldNotMeasure: boolean,
+  /** Absent if the system does not say. */
+  disk?: DiskNow,
+  /** Absent until all of it was read, and once that failed or a tap found that it is not true any more. */
+  measured?: Measured,
+  /** What the last tap cleared since Orchard started. */
+  cleared?: Cleared,
+};
+
+/**
+ * What something on the disk is for. They come in this order.
+ * - `projects`: Orchard's own copies of the projects with every save, the Lead's notes and the edits
+ * of threads. It can be the only copy.
+ * - `working`: the folders of agents and checks, what a tool keeps so that the same agent can go on,
+ * and what tools wrote about bad ends. All of it goes by itself.
+ * - `record`: tasks, conversations, logs and evidence.
+ * - `kept`: folders with something that no save can hold. The owner decides about them.
+ * - `downloads`: what the owner prepared for checks.
+ * - `copies`: Orchard's copies of folders that threads read.
+ * - `before`: the way back from an update, and what going back left.
+ * - `other`: everything else in Orchard's folder, also what the owner put there.
+ */
+export type StorageOf = "projects" | "working" | "record" | "kept" | "downloads" | "copies" | "before" | "other";
+
+export type StorageUse = {
+  is: StorageOf,
+  bytes: number,
+};
+
 export type SuggestedAccept = {
   by: SuggestedWho,
   /** What has to hold for exactly the commit of the result. */
@@ -5178,6 +5393,8 @@ export type Task = {
   wish?: Wish,
   /** Absent once the owner sent something themselves, or let their right count here again. */
   saidNo?: SaidNo,
+  /** The task came back, and a rule of the owner would do something for it now. Absent while none would. */
+  rulesRest?: RulesRest,
   /** What its workflow leaves to the owner. Absent if that is nothing. `phases` has only what is on. */
   optional?: Array<Optional>,
   /** The steps that are off because of that. Absent if there are none. */
@@ -5214,9 +5431,9 @@ export type Task = {
 export type TaskArtifact = {
   linkId: string,
   artifact: ArtifactSummary,
-  /** What the owner has to look at, oldest first. After the last phase that is all news. */
+  /** Updates that need the owner, oldest first. */
   held: Array<ArtifactNews>,
-  /** What the next agent gets. */
+  /** Other pending updates, including observations during a rollout. */
   waiting: Array<ArtifactNews>,
   /** After ten batches in a row that went by themselves, the owner is asked again. */
   asksAgain: boolean,
@@ -5553,7 +5770,7 @@ export type UsualAgent = {
   agent?: Agent,
 };
 
-export type Verdict = "accept" | "send_back";
+export type Verdict = "accept" | "only_accept" | "send_back";
 
 /** Which thing at the host, in a part of it. */
 export type VersionOf = {
@@ -5837,9 +6054,13 @@ export type WorkflowUse = {
   earlier: number,
 };
 
-/** What rules of the owner let happen by itself at an artifact as soon as it is linked to a task. */
+/** What rules of the owner allow at an artifact as soon as it is linked to a task. */
 export type WouldAct = {
   byItself: Array<ActsThen>,
+  /** What the owner's rules let the Lead trigger without asking. */
+  lead: Array<ActsThen>,
+  /** What the owner's rules let a worker trigger without asking. */
+  worker: Array<ActsThen>,
 };
 
 /** What Continue would bring into the work with one `newerBase`. It is refused if nobody can tell. */
@@ -5875,8 +6096,9 @@ export type WriteInThread = {
   working: boolean,
   /** `Thread.newest` on screen. */
   newest: number,
-  /** As in `Note`. Only with a text and to an agent at work. */
+  /** Both as in `Note`. Only with a text and to an agent at work. */
   interrupt?: boolean,
+  steer?: boolean,
 };
 
 /** Starts the Lead with the same tap, unless it is at work. Then the message waits for it. */
@@ -5916,8 +6138,9 @@ export type WriteToLead = {
   mark?: number,
   /** As in `AskLead`. */
   pause?: number,
-  /** As in `Note`. Only with a text or a draft, and to a Lead at work. */
+  /** Both as in `Note`. Only with a text or a draft, and to a Lead at work. */
   interrupt?: boolean,
+  steer?: boolean,
 };
 
 /** The words of each state, and what holds one. For `known.ts`. */
@@ -5950,7 +6173,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   ArchiveProject: { stops: "SeenWorker", pullRequests: "SeenPullRequest" },
   ArchivedProject: { identity: "ProjectIdentity" },
   Archiving: { running: "RunsNow", pullRequests: "OpenRequest", waitedForBy: "TaskTitle", halfSent: "TaskTitle" },
-  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
+  Artifact: { entries: "ArtifactEntry", news: "ArtifactNews", can: "KindAction", actions: "ArtifactAction", rules: "RuleHere", kindFields: "KindField", contains: "ChangeThere", rulesRest: "RulesRest", panel: "PanelAt", byItself: "ActsThen", state: "ArtifactState", fields: "ArtifactField", steps: "ArtifactStep", links: "ArtifactLink" },
   ArtifactAction: { input: "InputValue", state: "ActionState", by: "ActionBy", request: "AskedOutside" },
   ArtifactField: { type: "FieldType", tone: "Tone" },
   ArtifactLink: { wants: "Wanted", by: "ActionBy", byItself: "ActsThen", madeBy: "MadeBy" },
@@ -5984,6 +6207,10 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   CheckThen: { state: "CheckState" },
   ChosenBefore: { asks: "Asks" },
   ChosenOptional: { part: "OptionalPart" },
+  ClearStorage: { of: "ClearThis" },
+  ClearThis: { is: "Clears" },
+  Clearable: { is: "Clears" },
+  Clears: ["downloads", "copy"],
   ClosedRoom: { readable: "RoomPath", servers: "RoomServer" },
   Complete: { open: "SeenTask", unchecked: "SeenTask" },
   CompletionWarning: { open: "WarnedTask", unchecked: "WarnedTask" },
@@ -6023,12 +6250,13 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   HelpRequest: { kind: "HelpKind", state: "HelpState", with: "With", options: "HelpOption", original: "Original", answer: "Answered", corrected: "Corrected" },
   HelpState: ["open", "answered", "closed"],
   How: ["observe", "batch", "wake"],
+  InPause: { waits: "SeenWorker" },
   Inbox: { items: "InboxItem", sorted: "Sorted", lines: "InboxLine", proposals: "ListWaits", paused: "WaitsThere" },
   InboxItem: { section: "Section", kind: "InboxKind", step: "LatestStep" },
   InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "unseen", "action", "news", "wish", "to_open", "rollout", "to_settle"],
   InboxLine: { of: "LineOf", priority: "Priority" },
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
-  Initiative: { warning: "CompletionWarning", priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
+  Initiative: { warning: "CompletionWarning", rulesRest: "RulesRest", priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
   InitiativeState: ["empty", "under_way", "asks", "open_again", "completing", "completed"],
   InitiativeSummary: { priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
   Kind: { finds: "KindFinds", fields: "KindField", entries: "KindEntry", events: "KindEvent", actions: "KindAction", people: "ChosenPerson", uses: "KindUse", settings: "KindSetting", override: "KindOverride", place: "KindPlace", parts: "KindParts", newer: "Kind" },
@@ -6051,17 +6279,19 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   LeavePullRequest: { shown: "SendingShown" },
   LeftOf: { pace: "Pace" },
   LetMove: { rollouts: "ReadPlan" },
+  LetRulesAct: { tasks: "RestShown" },
   LimitChoice: { backups: "LimitBackup", step: "LimitStep", asks: "Asks" },
   LimitStep: ["reset", "lighter", "backup"],
   LineOf: ["item", "initiative", "list", "lead", "thread", "draft"],
   LineOptional: { chosen: "ChosenOptional" },
   LineStart: { kind: "AccountKind", asks: "Asks" },
-  LinkArtifact: { wants: "Wanted", byItself: "ActsThen" },
+  LinkArtifact: { wants: "Wanted", byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   LogKind: ["said", "ran", "edited", "orchard", "room", "problem"],
   LogLine: { kind: "LogKind", step: "AgentStep" },
   MarkKind: ["refreshed", "changed"],
   MayCreate: { choices: "CreateChoice", now: "MayCreateNow" },
   MayCreateNow: { who: "WhoMay" },
+  Measured: { uses: "StorageUse", clearable: "Clearable" },
   Message: { kind: "MessageKind", check: "CheckNews", fate: "Fate" },
   MessageKind: ["decision", "interpretation", "note", "check", "design", "question", "artifact"],
   Models: { models: "OfferedModel" },
@@ -6084,7 +6314,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Pack: { from: "PackFrom", skills: "Skill", workflows: "Workflow" },
   PackFrom: ["orchard", "bundle", "folder"],
   PartKind: ["extension", "kind", "connector", "runner"],
-  PauseProject: { stops: "SeenWorker" },
+  PauseProject: { stops: "SeenWorker", waits: "SeenWorker" },
   Pausing: { running: "RunsNow", starts: "StartsThen", goesOn: "GoesOnThen" },
   Phase: { status: "PhaseStatus", history: "Run", checks: "Check", evidence: "Evidence", waiting: "Message", takenUp: "Message", chosenBefore: "ChosenBefore", leadAcceptsIf: "AcceptNeed", startsWithout: "WithoutMerge", goesOn: "GoesOn", afterLimit: "AfterLimit", tries: "Tries", run: "Run", save: "Save", result: "PhaseResult", delivery: "Delivery", waitsFor: "PhaseWait", sameAgent: "RunOfTask" },
   PhaseLine: { status: "PhaseStatus", unseen: "Unseen" },
@@ -6135,7 +6365,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   RuleEverywhere: { who: "WhoMay" },
   RuleHere: { who: "WhoMay", conditions: "ConditionHere", waitsFor: "NeededHere", from: "FromYou" },
   Rules: { rules: "ActionRule", everywhere: "RuleEverywhere" },
-  Run: { asks: "Asks", ending: "Ending", setAside: "SetAside", interrupted: "Interrupted", models: "Model" },
+  RulesRest: { then: "RuleWould" },
+  Run: { asks: "Asks", ending: "Ending", setAside: "SetAside", interrupted: "Interrupted", hears: "Hears", models: "Model" },
   RunChecks: { checks: "SeenCheck" },
   SaidBy: ["repository", "connector", "owner"],
   SayPoint: { point: "Point" },
@@ -6149,7 +6380,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SetAccepts: { phases: "AcceptBy", was: "SeenSetting" },
   SetAgent: { agent: "Agent", was: "Agent" },
   SetAtLimit: { then: "ThenAtLimit" },
-  SetBudget: { budget: "BudgetChoice", was: "Budget", starts: "SeenStart" },
+  SetBudget: { budget: "BudgetChoice", was: "Budget", starts: "SeenStart", goesOn: "SeenWorker" },
   SetHowToTry: { howToTry: "HowToTry", was: "HowToTry" },
   SetIdentity: { identity: "ProjectIdentity", was: "ProjectIdentity" },
   SetLead: { was: "LeadShown", asks: "Asks" },
@@ -6176,12 +6407,15 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SteeredWord: ["yes", "unknown", "not_yet"],
   StepIs: ["over", "now", "next"],
   StepKind: ["designing", "phase", "merging"],
+  Storage: { disk: "DiskNow", measured: "Measured", cleared: "Cleared" },
+  StorageOf: ["projects", "working", "record", "kept", "downloads", "copies", "before", "other"],
+  StorageUse: { is: "StorageOf" },
   SuggestedAccept: { by: "SuggestedWho", needs: "AcceptNeed" },
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeBackYes: { stops: "SeenWorker" },
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rulesRest: "RulesRest", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],
@@ -6199,7 +6433,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   TryCheck: { check: "CheckCommand" },
   TryStep: ["later", "again", "interrupted", "owner"],
   UsualAgent: { agent: "Agent" },
-  Verdict: ["accept", "send_back"],
+  Verdict: ["accept", "only_accept", "send_back"],
   Wait: { step: "StepKind", until: "Point", reads: "PointRead" },
   WaitLine: { until: "Point" },
   Wanted: { how: "How" },
@@ -6216,7 +6450,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Word: { by: "SaidBy", point: "Point" },
   Workflow: { phases: "WorkflowPhase", optional: "Optional" },
   WorkflowPhase: { accept: "SuggestedAccept" },
-  WouldAct: { byItself: "ActsThen" },
+  WouldAct: { byItself: "ActsThen", lead: "ActsThen", worker: "ActsThen" },
   WriteInThread: { asks: "Asks" },
   WriteToLead: { thread: "UpTo", about: "About", newInitiative: "NewAim" },
 };
