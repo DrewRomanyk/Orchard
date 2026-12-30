@@ -429,7 +429,7 @@ fn a_stop_ends_it_also_while_words_are_on_their_way() {
 
 /// Every wall of a run stands in its arguments, its settings and its environment.
 #[test]
-fn it_hears_with_the_same_walls_and_only_once_somebody_tried_it() {
+fn it_hears_with_the_same_walls() {
     let place = Place::new();
     let root = &place.root;
     let mut assignment = assignment(root);

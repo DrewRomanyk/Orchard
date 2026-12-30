@@ -24,8 +24,8 @@ use crate::{
 
 mod talk;
 
-/// Anthropic's Claude Code. Checked against 2.1.354 without a model run, so the limits below are
-/// what its documentation says. The owner's tap that every run needs is the Host's to enforce.
+/// Anthropic's Claude Code, checked against 2.1.354. Where nothing else is said, the limits below are what
+/// its documentation says. The owner's tap that every run needs is the Host's to enforce.
 pub struct Claude {
     pub program: PathBuf,
     /// `None` for the owner's own plan.

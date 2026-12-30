@@ -8,15 +8,16 @@
 mod model;
 
 use std::{
-    env, fs, io,
+    env, fs,
+    io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 use model::in_place_of_a_model;
 use orchard_runner::{
-    Adapter, Assignment, ByUse, Claude, Launch, McpCommand, Name, RunFolder, TokenCommand, Toolbox,
-    remove_short_way,
+    Adapter, Assignment, ByUse, Claude, Launch, McpCommand, Name, RunFolder, Stream, Talks,
+    TokenCommand, Toolbox, remove_short_way,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -164,20 +165,40 @@ impl Place {
                 id: "test".into(),
             }),
         };
-        let mut launch = claude.prepare(&self.assignment()).unwrap();
+        let Talks::Yes(mut launch, mut reader) = claude.talks(&self.assignment()).unwrap() else {
+            panic!("It hears nothing");
+        };
         change(&mut launch);
-        let output = Command::new(launch.program)
+        let problems = self.at("problems");
+        let mut runs = Command::new(launch.program)
             .args(launch.args)
             .env_clear()
             .envs(launch.env)
             .current_dir(launch.folder)
-            .stdin(fs::File::open(launch.stdin.unwrap()).unwrap())
-            .output()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(fs::File::create(&problems).unwrap())
+            .spawn()
             .unwrap();
+        // Its input stays open while its commands run, and ends as Orchard ends it.
+        let mut input = runs.stdin.take();
+        let mut lines = Vec::new();
+        // One that ended already has a reason of its own to say.
+        let _ = input.as_mut().unwrap().write_all(&reader.says());
+        for line in BufReader::new(runs.stdout.take().unwrap()).split(b'\n') {
+            let line = line.unwrap();
+            reader.line(Stream::Out, &line);
+            if reader.has_said_all() {
+                drop(input.take());
+            }
+            lines.push(String::from_utf8_lossy(&line).into_owned());
+        }
+        let ended = runs.wait().unwrap();
         let all: Vec<_> = asked.try_iter().map(|body| said(&body)).collect();
         let all = all.into_iter().max_by_key(Vec::len);
         all.unwrap_or_else(|| {
-            println!("No model was asked: {output:?}");
+            let problems = fs::read_to_string(&problems);
+            println!("No model was asked: {ended} {lines:?} {problems:?}");
             Vec::new()
         })
     }

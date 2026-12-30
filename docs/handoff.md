@@ -29,7 +29,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 
 - A new task is one prompt to the Lead, also for a new project
 - Several conversations beside a page, as tabs, and starting fresh with a new Lead
-- [One button](decisions/017-threads.md#words-to-an-agent-at-work) for your words while an agent works: they [steer it](decisions/008-runner-contract.md#how-orchard-steers) and it goes on with its work, they wait in the queue, or they [interrupt it](decisions/003-dispatch.md#the-owner-interrupts-an-agent) and the same agent goes on with them. What it does without another choice is a setting under "Agents and plans", and what no agent has read stands above the field. Antigravity and plugins can be neither steered nor interrupted.
+- [One button](decisions/017-threads.md#words-to-an-agent-at-work) for your words while an agent works: they [steer it](decisions/008-runner-contract.md#how-orchard-steers) and it goes on with its work, they wait in the queue, or they [interrupt it](decisions/003-dispatch.md#the-owner-interrupts-an-agent) and the same agent goes on with them. What it does without another choice is a setting under "Agents and plans", and what no agent has read stands above the field. Antigravity and plugins can be neither steered nor interrupted, and nothing can be steered in a closed room or, on Linux, on an account paid by use.
 - Several questions of an agent at once
 - Another model for the Lead, a project's settings in groups, and choices on a task without a window in the middle
 - The Lead's suggested tasks in the picture of what waits for what
@@ -41,7 +41,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 
 ## Not proven
 
-- Claude Code through Orchard
+- Claude Code through Orchard beyond [a few small tasks with Haiku on a Mac](https://github.com/Zulbi-Labs/Orchard/issues/228)
 - A built-in agent at real work on Linux, a real gateway, a real company proxy
 - An older Orchard with real data, brought to version 6
 
