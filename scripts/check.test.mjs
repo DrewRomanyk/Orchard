@@ -555,7 +555,7 @@ test("a quick check has what is nearest and what guards it, and names all that i
   assert.match(page.leftOut, /^ *Page tests in \d+ files: .*settings/m);
   assert.match(page.leftOut, /^ *Tests against a real Host$/m);
   // Its button has other words now, and tests against a real Host tap it.
-  const screen = join(root, "web/src/screens/NewProject.tsx"), before = readFileSync(screen, "utf8"), after = before.replace('children: "Add project"', 'children: "Add it"');
+  const screen = join(root, "web/src/screens/NewProject.tsx"), before = readFileSync(screen, "utf8"), after = before.replace('"Add project"', '"Add it"');
   assert.notEqual(after, before);
   writeFileSync(screen, after);
   const named = quick("web/src/screens/NewProject.tsx");

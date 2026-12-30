@@ -1,6 +1,6 @@
 // Guards tap, data: one tap makes a project, its Lead and its task once
 import type { Page } from "@playwright/test";
-import { addProject, asBefore, audit, expect, pickProject, projectChoice, takes, tapRow, SEND, test, type Orchard } from "./orchard.ts";
+import { addProject, asBefore, audit, expect, holdRequest, pickProject, projectChoice, takes, tapRow, SEND, test, type Orchard } from "./orchard.ts";
 
 // A new project begins with the words for its first task. One tap makes its folder, its Lead and the message, or nothing.
 
@@ -74,6 +74,30 @@ test("a changed bill waits beside the empty message and leaves Create project av
   await read.click();
   await expect(create(page)).toBeEnabled();
   expect(orchard.sent()).toEqual([]);
+});
+
+test("creating a project without a message never says the Lead is being asked, even after a lost answer", async ({ page, orchard }) => {
+  await page.clock.install();
+  await orchard.open("new");
+  await begins(page, "");
+  const held = holdRequest(orchard.mock, "POST", "/api/new-folder");
+  const lead = page.locator("[data-slot=words]").getByRole("status").filter({ hasText: /Sending…|asking Codex first/i });
+  orchard.mock.loseAnswers = orchard.mock.loseNews = true;
+  await page.getByRole("button", { name: "Create project", exact: true }).click();
+  try {
+    await held.asked;
+    await expect(page.getByText("No agent starts.")).toBeVisible();
+    await expect(lead).toHaveCount(0);
+    await page.clock.fastForward(3500);
+    await expect(lead).toHaveCount(0);
+  } finally {
+    held.release();
+  }
+  await expect(page.getByText(/It is not known whether this project was created/)).toBeVisible();
+  await expect(lead).toHaveCount(0);
+  const [first, ...retries] = orchard.sent();
+  expect(first).toEqual({ path: "/api/new-folder", body: { name: "Recipe box", folder: `${CODE}/recipe-box`, requestId: expect.any(String) } });
+  for (const retry of retries) expect(retry).toEqual(first);
 });
 
 test("only a typed name counts and clearing it lasts through blur and reload", async ({ page, orchard }) => {

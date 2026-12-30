@@ -879,6 +879,7 @@ const DOES: &[(&str, &str)] = &[
     ("GET /api/repository", "repository c1"),
     ("GET /api/folders", "folders Some(\"c1\")"),
     ("GET /api/new-folder", "new_folder c1"),
+    ("POST /api/new-folder", "Drew create_folder 1"),
     ("POST /api/beginnings", "Drew begin_with_lead 1"),
     ("GET /api/projects/:id/tasks", "project_tasks x"),
     (
@@ -1258,6 +1259,8 @@ fn every_tap_says_what_it_is_compared_with() {
         assert!(real.remove(&route), "{route} is no tap, or is there twice");
         // Making an initiative rests on nothing that is on screen, and asking a tool changes nothing.
         let alone = [
+            // The owner chooses both name and path. Creation refuses an occupied folder.
+            "POST /api/new-folder",
             "POST /api/projects/:id/initiatives",
             "POST /api/accounts/:id/ask",
             // One more tool may read, or this one may not any more. Nothing else can change under it.

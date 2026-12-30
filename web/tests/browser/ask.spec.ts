@@ -201,11 +201,22 @@ test("until the end of a tap is known, the prompt stays with its project and doe
 
 test("the prompt for a new task never stops what the Lead does", async ({ page, orchard }) => {
   expect(orchard.mock.project("prj-orchard").lead!.status).toBe("working");
-  for (const at of ["projects/prj-orchard/new", "threads/h1/task?project=prj-orchard"]) {
-    await orchard.open(at);
-    await expect(page.getByRole("region", { name: "Write to the Lead" }).getByRole("button", { name: SEND })).toHaveAttribute("aria-disabled", "true");
-    await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
-  }
+  const prompt = page.getByRole("region", { name: "Write to the Lead" });
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  await orchard.open("projects/prj-orchard/new");
+  await expect(prompt.getByRole("button", { name: SEND })).toHaveAttribute("aria-disabled", "true");
+  await expect(stop).toHaveCount(0);
+  await orchard.open("threads/h1/task?project=prj-orchard");
+  await expect(stop).toHaveCount(0);
+  const queue = prompt.getByRole("button", { name: "Queue", exact: true });
+  await expect(queue).toHaveAccessibleDescription(/The Lead gets this thread to read/);
+  await queue.click();
+  await expect.poll(() => orchard.sent()).toEqual([{
+    path: "/api/projects/prj-orchard/lead/messages",
+    body: expect.objectContaining({ working: true, text: "Make a task of this thread.", thread: { threadId: "h1", newest: 2 } }),
+  }]);
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("interrupt");
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("steer");
 });
 
 test("a tap whose end nobody knows belongs to its project, also once that has no Lead any more", async ({ page, orchard }) => {

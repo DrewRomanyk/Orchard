@@ -397,7 +397,7 @@ const twoNames = (mock: Mock, standsFor: string) => { mock.offers.set("acc-claud
 const answers = (mock: Mock, name: string) => { (mock.phase("t-pays-review")[0].run!.models ??= []).push({ name, answered: true }); };
 
 /** Everything else that decides who gets the words, what they read or what that costs, and what the page says about it. */
-const NEWS: Record<string, { at: string; before?: (mock: Mock) => void; ready?: (page: Page) => Promise<void>; says: string; comes: (mock: Mock) => void; already?: true }> = {
+const NEWS: Record<string, { at: string; before?: (mock: Mock) => void; ready?: (page: Page) => Promise<void>; says: string; comes: (mock: Mock) => void; already?: true; read?: string }> = {
   "the project was paused": { at: "projects/prj-pack/new", says: "The project is paused.", comes: (mock) => { mock.pause("prj-pack"); mock.changed([], ["prj-pack"]); } },
   "the project without a Lead was paused": {
     at: "projects/prj-pack/new", before: withoutLead, ready: (page) => takes(page, /^Codex/),
@@ -458,21 +458,21 @@ const NEWS: Record<string, { at: string; before?: (mock: Mock) => void; ready?: 
     at: "threads/new", before: (mock) => { Object.assign(mock.threads.list()[0]!.run, { accountId: "acc-claude", asks: { model: "opus" } }); twoNames(mock, "claude-opus-9"); },
     ready: (page) => expect(page.locator("[data-slot=words]")).toContainText("Opus 9 (opus)"), says: "Opus 10 (opus)", comes: (mock) => twoNames(mock, "claude-opus-10"),
   },
-  "the thread for a Lead got an answer": { at: "threads/h2/task?project=prj-pack", says: "Twice a day.", comes: (mock) => mock.agentReplies("h2", "Twice a day.") },
+  "the thread for a Lead got an answer": { at: "threads/h2/task?project=prj-pack", read: "the thread, which has a new message", says: "Twice a day.", comes: (mock) => mock.agentReplies("h2", "Twice a day.") },
   "the thread for a first Lead got an answer": {
-    at: "threads/h2/task?project=prj-pack", before: withoutLead, ready: (page) => takes(turning(page), /^Codex/),
+    at: "threads/h2/task?project=prj-pack", read: "the thread, which has a new message", before: withoutLead, ready: (page) => takes(turning(page), /^Codex/),
     says: "Twice a day.", comes: (mock) => mock.agentReplies("h2", "Twice a day."),
   },
   "the initiative for a Lead got another name": {
-    at: "threads/h2/task?project=prj-orchard", ready: (page) => pickInitiative(page, INITIATIVE), says: "Ring twice", comes: renamed,
+    at: "threads/h2/task?project=prj-orchard", read: "the name of the initiative", ready: (page) => pickInitiative(page, INITIATIVE), says: "Ring twice", comes: renamed,
   },
   "the initiative for a first Lead got another name": {
-    at: "threads/h2/task?project=prj-orchard", before: (mock) => withoutLead(mock, "prj-orchard"),
+    at: "threads/h2/task?project=prj-orchard", read: "the name of the initiative", before: (mock) => withoutLead(mock, "prj-orchard"),
     ready: async (page) => { await takes(turning(page), /^Codex/); await pickInitiative(page, INITIATIVE); }, says: "Ring twice", comes: renamed,
   },
 };
 
-for (const [what, { at, before, ready, says, comes, already }] of Object.entries(NEWS))
+for (const [what, { at, before, ready, says, comes, already, read }] of Object.entries(NEWS))
   test(`Enter right after ${what}, ${already ? "with words already there" : "while nothing was written yet"}, sends nothing`, async ({ page, orchard }) => {
     const { mock } = orchard;
     before?.(mock);
@@ -485,7 +485,18 @@ for (const [what, { at, before, ready, says, comes, already }] of Object.entries
     await expect(page.locator("[data-moved]")).toHaveCount(0);
     await sendAtOnce(page, says, already ? {} : { words: "Ring by day" });
     comes(mock);
-    await heldBack(page, orchard.sent);
+    if (!read) return heldBack(page, orchard.sent);
+    // Even without words a thread can go out, so the change already needs the owner's agreement.
+    const panel = turning(page);
+    await expect(page.locator("body")).toHaveAttribute("data-pressed", "Send off: true");
+    await expect(panel.getByText("Send was off when you pressed Enter, so nothing was sent.")).toBeVisible();
+    await expect(field).toHaveValue("Ring by day");
+    await expect(panel.getByText(read, { exact: false })).toBeVisible();
+    const button = panel.getByRole("button", { name: SEND });
+    await expect(button).toBeDisabled();
+    await panel.getByRole("button", { name: "I read what changed" }).click();
+    await expect(button).toBeEnabled();
+    expect(orchard.sent()).toEqual([]);
   });
 
 test("Enter right after the page could first say what the words are about sends nothing", async ({ page, orchard }) => {

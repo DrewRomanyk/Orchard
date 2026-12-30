@@ -449,6 +449,11 @@ impl OwnerDesk for Desk {
         Ok(samples::empty_inbox())
     }
 
+    async fn create_folder(&self, owner: &str, new: CreateFolder) -> Reply<Project> {
+        self.note(format!("{owner} create_folder {}", new.request_id.as_str()));
+        Ok(samples::project(None))
+    }
+
     async fn add_project(&self, owner: &str, new: NewProject) -> Reply<Project> {
         self.note(format!("{owner} add_project {}", new.request_id.as_str()));
         Ok(samples::project(None))
