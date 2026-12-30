@@ -2505,7 +2505,7 @@ export class Mock {
     }
     if (body.leftOut !== task.leftOut?.id) throw outdated("Which phases you went on without has changed.");
     const names = task.namesChanges;
-    const read = names && { named: names.changes.map(({ name, id, merged }) => ({ name, ...(id !== undefined && { id }), ...(merged && { merged }) })), out: names.out.map(({ id, pullRequest }) => ({ id, ...(pullRequest !== undefined && { pullRequest }) })), leftOut: [] };
+    const read = names && { named: names.changes.map(({ name, id, merged }) => ({ name, ...(id !== undefined && { id }), ...(merged && { merged }) })), out: names.out.map(({ id, pullRequest, unfinished }) => ({ id, ...(pullRequest !== undefined && { pullRequest }), ...(unfinished && { unfinished }) })), leftOut: [] };
     if (names?.wrong !== undefined || JSON.stringify(read) !== JSON.stringify(body.changes)) throw outdated("What the design makes of the changes is not what the page showed.");
     this.#sameDrafts(task.projectId, body.drafts, task);
     if (!this.parts.fits(task.optional, body.optional)) throw outdated("What this task can leave out has changed.");

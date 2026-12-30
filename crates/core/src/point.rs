@@ -57,6 +57,8 @@ pub struct Task<'a> {
     /// The results of its other changes. Merged is only what all of them are. A flag is about the whole
     /// task, and its words name [`Task::result`].
     pub also: &'a [&'a str],
+    /// Each of its changes is merged for itself, also once only one of them is left.
+    pub several: bool,
     pub flag: Option<&'a str>,
     /// This very change added, renamed or removed the flag. What was announced about a flag, and
     /// since when the task is done, were about the old one.
@@ -340,7 +342,7 @@ impl<'a> Task<'a> {
                 overrules: Vec::new(),
             });
         }
-        let several = !self.also.is_empty();
+        let several = self.several;
         if several && !self.stands(Point::Merged) {
             return Err(NotTheirs::NotMerged);
         }
@@ -784,6 +786,7 @@ mod tests {
             approved: true,
             result: Some("r3"),
             also: &["r1", "r2"],
+            several: true,
             words: &words,
             ..Task::default()
         };
@@ -824,6 +827,14 @@ mod tests {
         let tap = on.owner_says(Point::FlagEveryone, true).unwrap();
         assert_eq!(tap.sets, [Point::FlagSome, Point::FlagEveryone]);
         assert!(tap.overrules.is_empty());
+        // The only one that the design left is no task of one change.
+        let left = Task {
+            also: &[],
+            words: &[],
+            ..on
+        };
+        let refused = left.owner_says(Point::FlagEveryone, true).unwrap_err();
+        assert_eq!(refused, NotTheirs::NotMerged);
         // One change without a result, and nothing is accepted.
         let open = Task {
             result: None,

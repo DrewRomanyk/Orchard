@@ -378,6 +378,7 @@ impl Store {
             result = known.results().find(|one| Some(*one) == says.result);
             if says.point == Point::Merged {
                 (now.result, now.also, now.flag) = (result, &[], None);
+                now.several = false;
             }
         }
         if (result, flag, newest) != (says.result, says.flag, says.newest) {

@@ -424,6 +424,23 @@ async fn a_rule_leaves_the_pull_request_of_a_change_that_is_out_alone() -> Resul
     let over = Allowed::No(NotNow::TaskIsOver);
     assert_eq!(change.by_rule().await?, over);
     assert_eq!(change.plan().await?.map(|_| ()), None);
+
+    // Somebody else opened it, and the step that it was linked to is of that change.
+    let by_hand = "UPDATE sendings SET artifact=NULL, number=9;
+        UPDATE artifact_links SET phase=(SELECT id FROM phases WHERE position=1)";
+    change.sql(by_hand).await?;
+    assert_eq!(change.by_rule().await?, over);
+    change.sql(&out("NULL")).await?;
+    assert!(change.plan().await?.is_some(), "it is back");
+    // Nobody knows of which change it is, only that its commit is one that was sent for this one. So the review of
+    // that is still to come, whether somebody works on the change or not.
+    let review =
+        "UPDATE artifact_links SET phase=NULL; UPDATE phases SET review=1 WHERE position=1";
+    change.sql(review).await?;
+    for is in ["NULL", "1"] {
+        change.sql(&out(is)).await?;
+        change.rests_as(Merging::Unreviewed, is).await?;
+    }
     done(change.taps(MERGE).await?);
     Ok(())
 }

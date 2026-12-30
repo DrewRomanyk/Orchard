@@ -384,7 +384,7 @@ export function standsOf(task: Task, sent: SentPullRequest): PrState | undefined
   return sent.stands === "merged" || sent.stands === "closed" ? sent.stands : (linked && prState(linked)) ?? (sent.draft ? "draft" : sent.stands);
 }
 
-function Sent({ task, project, sent, result, may, next: coming, quiet, free, asked, looking, look }: Looking & { next: ReactNode; quiet: boolean; free: boolean; asked: Asks; task: Task; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
+function Sent({ task, project, sent, result, may, next: coming, quiet, free, asked, looking, look }: Looking & { next: ReactNode; quiet: boolean; free: boolean; asked: Asks; task: OneChange; project: Project | undefined; sent: SentPullRequest; result: string | undefined; may: boolean }) {
   // The Host puts it together from the place. Nothing else of an answer becomes a link.
   const address = addressOf(sent);
   const problem = sent.problem && <p className={sent.state === "half" ? "note bad" : "note"}><Why text={sent.problem} kept={task.kept} /></p>;
@@ -435,7 +435,7 @@ function Sent({ task, project, sent, result, may, next: coming, quiet, free, ask
           <Button variant={asked === "to_open" ? "default" : "outline"} onClick={() => { look(anew(sent)); focusOn(HEAD); }}>{sent.stands === "open" ? "Add latest commit" : "Open another pull request"}</Button>
         </Decide>
       )}
-      {sent.state === "half" && (may || early && free) && <Finish task={task} sent={sent} own={own} anew={early ? undefined : () => { look(anew(sent)); focusOn(HEAD); }} />}
+      {sent.state === "half" && (may || early && free) && <Finish task={task} sent={sent} own={own && task.change?.state !== "out"} anew={early ? undefined : () => { look(anew(sent)); focusOn(HEAD); }} />}
       {sent.state !== "opened" && <WhatWasSent sent={sent} />}
     </>
   );

@@ -2768,6 +2768,7 @@ pub fn named_changes() -> NamedChanges {
             title: s("Quiet hours on the watch"),
             says: s("Its pull request stays open, and nobody works on it."),
             pull_request: Some(8),
+            unfinished: Some(true),
         }],
         wrong: Some(s("Two changes are called “phone”.")),
     }

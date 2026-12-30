@@ -66,15 +66,15 @@ test("the owner reads what another version makes of each change, and approves ex
   const button = await startLater(page);
 
   // It moved while the owner read it.
-  task.namesChanges!.out = [{ id: "t-late-2", title: "Refuse them on the page", says: "Nobody works on it any more. What was done stays in Orchard." }];
+  task.namesChanges!.out = [{ id: "t-late-2", title: "Refuse them on the page", says: "Nobody works on it any more. Sending it has not finished, so a branch or a pull request of it may be at GitHub.", unfinished: true }];
   orchard.mock.changed([task.id], []);
-  await expect(approve).toContainText("What was done stays in Orchard.");
+  await expect(approve).toContainText("Sending it has not finished");
   await expect(button).toBeDisabled();
   await expect(page.locator("#main")).toContainText(/what becomes of its changes/i);
   await dock(page).getByRole("button", { name: "I read what changed" }).click();
   await button.click();
   await expect.poll(() => orchard.sent().at(-1)?.path).toBe("/api/tasks/t-late/approve");
-  expect(orchard.sent().at(-1)!.body).toMatchObject({ changes: { named: [{ name: "data", id: "t-late-1", merged: true }, { name: "watch", id: "t-late-3" }, { name: "mail" }], out: [{ id: "t-late-2" }], leftOut: [] } });
+  expect(orchard.sent().at(-1)!.body).toMatchObject({ changes: { named: [{ name: "data", id: "t-late-1", merged: true }, { name: "watch", id: "t-late-3" }, { name: "mail" }], out: [{ id: "t-late-2", unfinished: true }], leftOut: [] } });
 });
 
 test("a yes to start counts for a change that comes back, and the owner reads that beside it", async ({ page, orchard }) => {
@@ -137,6 +137,42 @@ test("the owner says of one change that it is merged, and of the flag only once 
   // Any of its changes can say it, and it counts for the task.
   await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ resultId: resultOf(data!), flag: "late-saves", point: "flag_everyone", reached: true });
   await expect(await opens()).toContainText("Counts as on for everyone.");
+});
+
+test("a change that is out offers nothing that the Host refuses, and one that is left alone is merged for itself", async ({ page, orchard }) => {
+  const task = several(orchard.mock);
+  const [data, onPage, watch] = task.changes!;
+  const design = { ...structuredClone(task.phaseDetails[0]!), id: "t-late-design", name: "Design", designs: true, status: "done" as const };
+  const gone = new Set([...onPage!.phaseIds, ...watch!.phaseIds]);
+  task.phaseDetails = [design, ...task.phaseDetails.filter(({ id }) => !gone.has(id))];
+  const sent = { ...data!.pullRequest!, shown: { id: "sent-page", tries: 1 }, number: 8, state: "half" as const, stands: undefined, beforeYes: true, draft: true, problem: "GitHub did not answer." };
+  Object.assign(onPage!, { state: "out", says: "Not in the design any more.", phaseIds: [], pullRequest: sent });
+  Object.assign(watch!, { state: "out", says: "Not in the design any more.", phaseIds: [] });
+  Object.assign(task.plan, { words: [], flag: "late-saves" });
+  delete data!.pullRequest;
+  orchard.mock.changed([task.id], [task.projectId]);
+
+  await orchard.open("tasks/t-late?change=t-late-2");
+  await expect(page.locator("#main").getByText("GitHub did not answer.")).toHaveCount(1);
+  await expect(page.locator("#main")).toContainText("Not in the design any more: Refuse them on the page");
+  await expect(page.locator("#main").getByRole("button", { name: "Dismiss" })).toBeVisible();
+  await expect(page.locator("#main").getByRole("button", { name: "Finish" })).toHaveCount(0);
+  await page.getByRole("button", { name: "More about this task" }).click();
+  await expect(page.getByRole("menuitem", { name: "Drop this task…" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Say whether it is merged…" })).toHaveCount(0);
+
+  // A yes to the flag says of none that it is merged, so that comes first also for the only one that is left.
+  await orchard.open("tasks/t-late?change=t-late-1");
+  const opens = async () => (await more(page, "Say whether it is merged…")).getByRole("region", { name: "Is it merged and on?" });
+  let merged = await opens();
+  await merged.getByText("Say it by hand").click();
+  await expect(merged.getByRole("radio")).toHaveCount(2);
+  await merged.getByRole("radio", { name: "It is merged", exact: true }).click();
+  await merged.getByRole("button", { name: "Say so" }).click();
+  await expect.poll(() => orchard.sent().at(-1)?.body).toMatchObject({ point: "merged", reached: true });
+  merged = await opens();
+  await merged.getByText("Say it by hand").click();
+  await expect(merged.getByRole("radio", { name: "It is on for everyone", exact: true })).toBeVisible();
 });
 
 test("a design whose list of changes nobody can read is not approved", async ({ page, orchard }) => {

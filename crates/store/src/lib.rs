@@ -116,7 +116,7 @@ pub use limits::{
     AfterLimitView, AgreedAtLimit, AtEnd, KnownAs, LimitChoiceView, NewLimitChoice, NextAfterLimit,
     ReachedLimit, ToGoOn, WhyAsks,
 };
-pub use lines::{ChangeShown, ChangesShown, Named as ChangesNamed};
+pub use lines::{ChangeShown, ChangesShown, Named as ChangesNamed, Stays};
 pub use needs_person::{GoesOnThen, NeedsAt, NeedsPerson, NeedsView, ThenShown};
 pub use optional::{Advice, Choice as Chosen, Fixed, OffStep, Optional, OptionalView, Part, is_on};
 pub use overrides::OverrideView;

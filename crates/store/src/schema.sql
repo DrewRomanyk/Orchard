@@ -1872,13 +1872,17 @@ FROM phases p
 WHERE NOT EXISTS (SELECT 1 FROM steps_off x WHERE x.space = p.space AND x.phase = p.id);
 
 -- Which phase gets the news of a link: its own as long as that is not over, and otherwise the first
--- one of its change that is not. That is the one that it is the pull request of, or else the one of the
--- phase. NULL after the last one, and then the owner gets it, because the agent of another change is about
--- something else.
+-- one of its change that is not. That is the one that it is the pull request of, also if somebody linked it
+-- to a step of another one, or else the one of the phase. NULL after the last one, and then the owner gets
+-- it, because the agent of another change is about something else.
 CREATE VIEW IF NOT EXISTS link_phases AS
 SELECT l.space, l.id AS link, l.task, l.artifact, coalesce(
     (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.phase = l.phase
-        AND f.accepted = 0 AND f.left_out = 0),
+        AND f.accepted = 0 AND f.left_out = 0 AND (f.line IS NULL
+            OR f.line IN (SELECT c.line FROM changes_of_artifacts c
+                WHERE c.space = l.space AND c.task = l.task AND c.artifact = l.artifact)
+            OR NOT EXISTS (SELECT 1 FROM changes_of_artifacts c
+                WHERE c.space = l.space AND c.task = l.task AND c.artifact = l.artifact))),
     (SELECT f.phase FROM phase_facts f WHERE f.space = l.space AND f.task = l.task
         AND f.accepted = 0 AND f.left_out = 0 AND iif(EXISTS (SELECT 1 FROM changes_of_artifacts c
             WHERE c.space = l.space AND c.task = l.task AND c.artifact = l.artifact),

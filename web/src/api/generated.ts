@@ -1146,6 +1146,8 @@ export type ChangeOut = {
   says: string,
   /** The number of the one that is open, and stays so. */
   pullRequest?: number,
+  /** Sending it has not finished, so nobody knows what of it is there. */
+  unfinished?: boolean,
 };
 
 export type ChangeProject = {
@@ -4132,6 +4134,7 @@ export type ReadChange = {
 export type ReadChangeOut = {
   id: string,
   pullRequest?: number,
+  unfinished?: boolean,
 };
 
 export type ReadChanges = {

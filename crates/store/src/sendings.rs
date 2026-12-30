@@ -139,6 +139,14 @@ pub enum SendingState {
 }
 
 impl SendingState {
+    /// What is there if nobody goes on with it now.
+    pub fn stays(&self) -> Option<crate::Stays> {
+        match self {
+            Self::Sending | Self::Half { .. } => Some(None),
+            Self::Opened { .. } => self.open_number().map(Some),
+        }
+    }
+
     /// The number of a pull request that is open now.
     pub fn open_number(&self) -> Option<i64> {
         match self {
@@ -1242,8 +1250,14 @@ impl Store {
         let words = board.words();
         let look = board.look(&words);
         for (task, line) in lines {
+            // The task can be merged while the design left this one out. If it comes back, its own merge counts.
+            let out = board.find(&task).and_then(|known| known.left_out(&line));
             let over = |known: point::Task<'_>| {
-                known.dropped || known.reads(Point::Merged) == Reading::Reached
+                known.dropped
+                    || match out {
+                        Some(result) => result.is_some_and(|result| known.is_merged(result)),
+                        None => known.reads(Point::Merged) == Reading::Reached,
+                    }
             };
             if !look.find(&task).is_some_and(over) {
                 let one = sending(&mut tx, space, &line).await?;

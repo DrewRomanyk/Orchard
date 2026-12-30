@@ -1,7 +1,7 @@
 //! What the page shows about several changes of one task, and what it sends back about them with an
 //! approval. The store has the rules, see decision 024.
 
-use orchard_store::{ChangeShown, ChangesNamed, ChangesShown, LineView, SendingState, TaskView};
+use orchard_store::{ChangeShown, ChangesNamed, ChangesShown, LineView, Stays, TaskView};
 
 use super::{Orchard, Reply, SPACE};
 use crate::types::{ChangeOut, NamedChange, NamedChanges, ReadChanges, Task};
@@ -12,17 +12,15 @@ pub(super) fn open_number(line: &LineView) -> Option<i64> {
 }
 
 /// What stays outside of a change on which nobody works any more. Orchard closes nothing by itself.
-pub(super) fn stays_outside(line: &LineView) -> Option<String> {
-    let state = &line.sending.as_ref()?.state;
-    match (state, state.open_number()) {
-        (_, Some(number)) => Some(format!(
-            "Pull request #{number} stays open at GitHub until somebody closes it there."
-        )),
-        (SendingState::Half { .. }, _) => Some(
-            "Sending it stopped halfway, so a branch or a pull request of it may be at GitHub."
-                .into(),
-        ),
-        _ => None,
+pub(super) fn stays_outside(stays: Stays) -> String {
+    match stays {
+        Some(number) => {
+            format!("Pull request #{number} stays open at GitHub until somebody closes it there.")
+        }
+        None => {
+            "Sending it has not finished, so a branch or a pull request of it may be at GitHub."
+                .into()
+        }
     }
 }
 
@@ -72,13 +70,15 @@ fn shown(view: &TaskView, named: Result<ChangesNamed, String>) -> Option<NamedCh
         }
     });
     let out = named.out.iter().filter_map(|id| view.line(id)).map(|line| {
-        let stays = stays_outside(line);
-        let stays = stays.unwrap_or_else(|| "What was done stays in Orchard.".into());
-        let says = format!("Nobody works on it any more. {stays}");
-        let open = named.open.iter().find(|(id, _)| *id == line.id);
+        // The same look that the tap is compared with, and not that of `view`.
+        let stays = named.stay.iter().find(|(id, _)| *id == line.id);
+        let stays = stays.map(|(_, stays)| *stays);
+        let kept = stays.map_or_else(|| "What was done stays in Orchard.".into(), stays_outside);
+        let says = format!("Nobody works on it any more. {kept}");
         ChangeOut {
             id: line.id.clone(),
-            pull_request: open.map(|(_, number)| *number),
+            pull_request: stays.flatten(),
+            unfinished: (stays == Some(None)).then_some(true),
             title: (line.title.as_ref()).map_or_else(|| view.summary.title.clone(), Clone::clone),
             says,
         }
@@ -96,7 +96,7 @@ pub(super) struct Read {
     named: Vec<ChangeShown>,
     out: Vec<String>,
     merged: Vec<String>,
-    open: Vec<(String, i64)>,
+    stay: Vec<(String, Stays)>,
     left_out: Vec<String>,
 }
 
@@ -107,12 +107,15 @@ impl Read {
         };
         let merged = read.named.iter().filter(|one| one.merged == Some(true));
         let merged = merged.filter_map(|one| one.id.clone()).collect();
-        let open = read.out.iter();
-        let open = open.filter_map(|one| Some((one.id.clone(), one.pull_request?)));
+        let stay = read.out.iter().filter_map(|one| {
+            let stays = one.pull_request.map(Some);
+            let stays = stays.or((one.unfinished == Some(true)).then_some(None))?;
+            Some((one.id.clone(), stays))
+        });
         let named = read.named.into_iter().map(|one| (one.name, one.id));
         Self {
             merged,
-            open: open.collect(),
+            stay: stay.collect(),
             named: named.collect(),
             out: read.out.into_iter().map(|one| one.id).collect(),
             left_out: read.left_out,
@@ -124,7 +127,7 @@ impl Read {
             named: &self.named,
             out: &self.out,
             merged: &self.merged,
-            open: &self.open,
+            stay: &self.stay,
             left_out: &self.left_out,
         }
     }

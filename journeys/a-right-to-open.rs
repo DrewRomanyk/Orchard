@@ -1569,6 +1569,31 @@ async fn a_no_to_a_repair_counts_until_it_leaves() -> Result<()> {
     Ok(())
 }
 
+/// The owner said no in a window from before another version of the design left that change out. The right that
+/// came with that version is for the others.
+#[tokio::test]
+async fn a_late_no_to_a_change_that_is_out_ends_no_right() -> Result<()> {
+    let office = Office::open(Who::Owner).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = office.drafts("A").await?;
+    desk.another_change(&task).await?;
+    for sql in [
+        "INSERT INTO workers(space,phase,generation,state,automatic,own_logins,stopped)
+        SELECT space,id,1,'fenced',0,0,1 FROM phases WHERE line=?1||'-2' ORDER BY position LIMIT 1",
+        "INSERT INTO create_wishes(space,id,task,line,phase,generation,by,input,why,how,turn,at)
+        SELECT p.space,'late',?1,p.line,p.id,1,'agent','{}','','',1,1 FROM phases p
+            JOIN workers w ON w.space=p.space AND w.phase=p.id WHERE p.line=?1||'-2'",
+        "UPDATE lines SET out_by=1 WHERE id=?1||'-2'",
+    ] {
+        let done = sqlx::query(sql).bind(&task).execute(&desk.raw).await?;
+        assert_eq!(done.rows_affected(), 1, "{sql}");
+    }
+    let no = store.decline_wish(tap(), &task, "late").await?;
+    assert_eq!(no, Tapped::Refused(Refusal::Outdated));
+    assert!(store.draft_right("home", &task).await?.is_some());
+    Ok(())
+}
+
 /// The draft is open and nobody has read it there yet, when a later commit for it stops half way.
 #[tokio::test]
 async fn an_open_draft_is_linked_also_while_its_repair_did_not_arrive() -> Result<()> {

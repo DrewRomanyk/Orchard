@@ -945,6 +945,8 @@ sent! {
         ;
         /// The number of the one that is open, and stays so.
         pull_request: i64,
+        /// Sending it has not finished, so nobody knows what of it is there.
+        unfinished: bool,
     }
 
     struct TaskChange {
@@ -3670,7 +3672,7 @@ received! {
 
     struct ReadChange { name: String, id: Option<Id>, merged: Option<bool>, }
 
-    struct ReadChangeOut { id: Id, pull_request: Option<i64>, }
+    struct ReadChangeOut { id: Id, pull_request: Option<i64>, unfinished: Option<bool>, }
 
     /// Both from `MayDraft`, as they were on screen. If one is another one now, the tap is outdated.
     struct YesToDrafts { says: String, shown: String, }
