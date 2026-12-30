@@ -136,3 +136,31 @@ impl<T, const LEAST: usize, const MOST: usize> Deref for Set<T, LEAST, MOST> {
         &self.0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Argument, Few, FullPath, Set};
+
+    #[test]
+    fn each_limit_holds_on_both_sides() {
+        let tree = |count| Argument::try_from("🌳".repeat(count)).is_ok();
+        assert!(tree(0) && tree(4000) && !tree(4001));
+        let path = |count| FullPath::try_from(format!("/{}", "a".repeat(count))).is_ok();
+        assert!(path(3999) && !path(4000));
+        assert!(FullPath::try_from("/a/..b/.c".to_owned()).is_ok());
+        for bad in [
+            "", "/", "a", "/a/", "//a", "/a/../b", "/a/./b", "/a/..", "/a\nb",
+        ] {
+            assert!(FullPath::try_from(bad.to_owned()).is_err(), "{bad:?}");
+        }
+        let few = |count| Few::<_, 1, 3>::try_from(vec![0; count]).is_ok();
+        assert_eq!([0, 1, 3, 4].map(few), [false, true, true, false]);
+    }
+
+    #[test]
+    fn nothing_is_twice_in_a_set() {
+        assert!(Set::<_, 0, 3>::try_from(vec![1, 2, 3]).is_ok());
+        assert!(Set::<_, 0, 3>::try_from(vec![1, 2, 1]).is_err());
+        assert!(Set::<_, 0, 3>::try_from(vec![1, 2, 3, 4]).is_err());
+    }
+}

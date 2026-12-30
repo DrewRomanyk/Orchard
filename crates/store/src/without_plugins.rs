@@ -210,6 +210,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_yes_from_before_it_could_be_taken_back_ends_with_its_history_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("orchard.db");
+        Store::open(&file).await.unwrap().close().await;
+        let mut data = SqliteConnectOptions::new()
+            .filename(&file)
+            .connect()
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "DROP TABLE taken_back;
+            ALTER TABLE plugin_accounts DROP COLUMN holds;
+            INSERT INTO accounts(space,id,name,kind) VALUES ('s','a','','codex');
+            INSERT INTO plugins(space,id,folder,name,agreed,agreed_at) VALUES ('s','g','/g','','{}','then');
+            INSERT INTO plugin_accounts(space,account,plugin,theirs,pays,reach,shown,confirmed_at)
+                VALUES ('s','a','g','x','','','as shown','then');
+            PRAGMA user_version = 26;",
+        )
+        .execute(&mut data)
+        .await
+        .unwrap();
+        for _ in 0..2 {
+            Store::open(&file).await.unwrap().close().await;
+            let history =
+                "SELECT a.holds||' '||a.confirmed_at||' '||t.allowed||' '||t.allowed_at||' '||t.by
+                FROM plugin_accounts a JOIN taken_back t USING(space,plugin,account)";
+            assert_eq!(
+                all(&mut data, history).await,
+                "0 then as shown then Orchard"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn from_75_a_paused_run_keeps_its_place_and_only_its_leads_rule_ends() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("orchard.db");

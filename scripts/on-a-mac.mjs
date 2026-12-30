@@ -245,7 +245,6 @@ export function wrongMarks(root, packages, rustFiles) {
       const isProved = marks.tests.length > 0 || name && textOf(root, other).includes(`fn ${name.split("::").at(-1)}(`) && (there.whole || there.tests.includes(name));
       if (run.length > 0 && needs.length === 0 && !isProved && (differs(text) || tellApart(gates))) wrong.push(`${file} has tests and code that differs by system, and none of them has a mark`);
     }
-    // The one that is excused goes with pull request #366, and this with it.
     if (marks.whole && run.length > 0 && !differs(text) && its.every(files => !tellApart(files.get(file).gates))) wrong.push(`${file} has a mark for a whole file, and nothing in it differs by system. Mark its tests one by one`);
   }
   for (const name of Object.keys(CONFIGS)) {
