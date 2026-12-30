@@ -61,7 +61,7 @@ let under: object | null = null;
 const finger = { x: 0, y: 0 };
 /** What takes a tap on this page, and what lies over one of them. */
 let taking: object[] = [element, other];
-const covers = new Map<object, object & { from?: number; contains?: () => boolean }>();
+const covers = new Map<object, object & { from?: number; below?: number; contains?: () => boolean }>();
 const topAt = (x: number, y: number) => {
   if (x === finger.x && y === finger.y) return under;
   const it = (taking as (typeof element)[]).find((one) => {
@@ -71,7 +71,7 @@ const topAt = (x: number, y: number) => {
     return x >= left && x <= right && y >= top && y <= bottom;
   });
   const over = it && covers.get(it);
-  return over && x >= (over.from ?? 0) ? over : it ?? box;
+  return over && x >= (over.from ?? 0) && y >= (over.below ?? 0) ? over : it ?? box;
 };
 
 let vite: ViteDevServer;
@@ -637,13 +637,19 @@ test("a tap beside the button does not count if its click can be the one of anot
   meant.stands(element as unknown as HTMLElement, () => "accept");
   Object.assign(finger, { x: 40, y: 95 });
   under = box;
-  const why = () => { fires("click", { detail: 1, pointerId: 1 }); return meant.misses(element as unknown as HTMLElement, "finger", "accept"); };
-  const beside = (pointerId: number) => { fires("pointerdown", { target: box, pointerId, clientX: 40, clientY: 95 }); up("finger", { pointerId }); };
-  up("finger", { pointerId: 95 });
+  /** A click that names nobody, at that height. */
+  const why = (y = 95) => { fires("click", { detail: 1, pointerId: 1, clientX: 40, clientY: y }); return meant.misses(element as unknown as HTMLElement, "finger", "accept"); };
+  const lifts = (pointerId: number, y: number) => fires("pointerup", { pointerId, clientX: 40, clientY: y });
+  const beside = (pointerId: number) => { fires("pointerdown", { target: box, pointerId, clientX: 40, clientY: 95 }); lifts(pointerId, 95); };
+  lifts(95, 115);
   beside(96);
-  assert.deepEqual([why(), why()], ["unclear", "unclear"], "nobody saw where the first one went down, and its click can come first");
+  assert.deepEqual([why(115), why()], ["unclear", "unclear"], "nobody saw where the first one went down, and its click came first");
+  lifts(95, 101);
   beside(96);
-  assert.equal(why(), undefined, "there is only this one");
+  assert.deepEqual([why(), why()], ["unclear", "unclear"], "both went up at about the same place");
+  // A long rest of a finger on a text gives no click, and then it waits for one for good.
+  lifts(95, 400);
+  for (let i = 0; i < 2; i++) { beside(96); assert.equal(why(), undefined, "the other one went up far away"); }
 });
 
 test("only the answer that the reason for a refusal moved rests", (t) => {
@@ -730,6 +736,11 @@ test("a tap beside the button does not count if anything around the finger came,
   assert.equal(tapsBeside(undefined, box, 10, 5), undefined, "one that is not drawn has no place");
   covers.set(element, box);
   assert.equal(tapsBeside(() => { covers.clear(); }), "changed", "it lay over the button");
+  for (const from of [101.5, 107]) {
+    covers.set(element, Object.assign(new Box(), { below: from }));
+    assert.equal(tapsBeside(() => { covers.clear(); }), "changed", "it lay over all but its edge");
+    assert.equal(tapsBeside(() => { covers.set(element, Object.assign(new Box(), { below: from })); }), "changed", "it came over all but its edge");
+  }
 });
 
 test("a tap beside the button does not count if the page scrolled during it", (t) => {
@@ -737,7 +748,7 @@ test("a tap beside the button does not count if the page scrolled during it", (t
   meant.stands(element as unknown as HTMLElement, () => means);
   const scrolls = (by: number) => {
     Object.assign(button, { y: 100, scrolled: 0 });
-    return tapsBeside(() => { Object.assign(button, { y: 100 - by, scrolled: by }); });
+    return tapsBeside(() => { Object.assign(button, { y: 100 - by, scrolled: by }); }, box, 91);
   };
   assert.deepEqual([scrolls(14), scrolls(-14), scrolls(9)], ["changed", "changed", "changed"]);
   assert.equal(scrolls(8), undefined, "not so far that anything else lies there");
