@@ -658,7 +658,7 @@ async fn a_late_default_does_not_retry_the_same_model() -> Result<()> {
     let after = desk.next(&task).await?;
     let started = desk.go_on().await?.len();
     let asks = rule(Rule::SameModel);
-    assert_eq!((before, after, started), (asks.clone(), asks, 0));
+    assert_eq!((before, after, started), (asks, asks, 0));
     Ok(())
 }
 
@@ -723,7 +723,7 @@ async fn after_a_failed_resume(confirmed: bool) -> Result<()> {
     let after = desk.next(&task).await?;
     let started = desk.go_on().await?.len();
     let asks = rule(Rule::SameModel);
-    assert_eq!((before, after, started), (asks.clone(), asks, 0));
+    assert_eq!((before, after, started), (asks, asks, 0));
     Ok(())
 }
 
