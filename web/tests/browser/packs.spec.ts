@@ -371,7 +371,7 @@ test("a workflow that changed since is agreed to again, and the page says so", a
   await expect(editor).toContainText("Build it well.");
   await expect(editor.getByRole("radio")).toHaveCount(0);
   await editor.getByRole("button", { name: "Allow the same for the new text" }).click();
-  expect(orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/accepts", body: { workflow: "flow-build", was: { number: 3, ended: false } } });
+  await expect.poll(() => orchard.sent().at(-1)).toMatchObject({ path: "/api/projects/prj-orchard/accepts", body: { workflow: "flow-build", was: { number: 3, ended: false } } });
 });
 
 test("a project without a Lead leads to its settings, and a review of a pull request is always the owner’s", async ({ page, orchard }) => {
