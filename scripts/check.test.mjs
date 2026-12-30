@@ -1163,26 +1163,29 @@ test("a long Host test leaves every changed test all its repeats", () => {
   const weights = root + "-weights", tell = root + "-told", file = "tests/host/thread.spec.ts", path = join(root, "web", file);
   const first = readFileSync(path, "utf8").split("\n").length + 1;
   const lists = Array.from({ length: 16 }, (_, i) => ({ title: `case ${i}`, line: first + i, file, project: "desktop" }));
-  const keys = lists.map(({ title }) => `[desktop] web/${file} › ${title}`);
-  const steps = { "Browser: test:host, 10 times, with Cargo": 1, "Browser: test:host, 3 times, with Cargo": 1 };
+  const page = "web/src/screens/Home.tsx";
+  const browser = lists.map((one, i) => ({ ...one, file: "tests/browser/home.spec.ts", line: i + 1 }));
+  const guards = ["desktop", "phone"].map(project => ({ file: "tests/browser/decisions.spec.ts", line: 1, title: "guard", project }));
+  const key = ({ file, title }) => `[desktop] web/${file} › ${title}`;
   try {
     appendFileSync(path, "\n" + lists.map(({ title }) => `test("${title}", async () => {});\n`).join(""));
-    writeFileSync(weights, JSON.stringify({ [keys[0]]: 1000 }));
-    const parts = [1, 2].map(at => {
-      const more = { PROCESSORS: "4", lists, ORCHARD_WEIGHTS: weights, times: { "quick.json": { steps } } };
-      const its = runWith(more, [], "--quick", "HEAD", "--part", `host:${at}/2`, "--tell", tell);
-      assert.equal(its.status, 0, its.said);
-      const part = JSON.parse(readFileSync(tell, "utf8"));
-      assert.deepEqual(part.late, []);
-      return part.steps;
-    });
-    for (const copies of [10, 3]) {
-      const ran = parts.map(steps => steps.find(step => step.name === `Browser: test:host, ${copies} times`).share.ran);
+    appendFileSync(join(root, page), "\n");
+    writeFileSync(weights, JSON.stringify({ [key(lists[0])]: 1000, [key(browser[0])]: 1000 }));
+    const steps = { "Browser: test:host, 10 times, with Cargo": 1 };
+    const more = { PROCESSORS: "4", lists: [...lists, ...browser, ...guards], ORCHARD_WEIGHTS: weights, times: { "quick.json": { steps } } };
+    for (const [part, folder, copies, tests] of [["host", "host", 10, lists], ["pages", "browser", 3, browser]]) {
+      const ran = [1, 2].map(at => {
+        const its = runWith(more, [], "--quick", "HEAD", "--part", `${part}:${at}/2`, "--tell", tell);
+        assert.equal(its.status, 0, its.said);
+        const report = JSON.parse(readFileSync(tell, "utf8"));
+        assert.deepEqual(report.late, []);
+        return report.steps.find(step => step.name === `Browser: test:${folder}, ${copies} times`).share.ran;
+      });
       assert.deepEqual(ran.map(one => one.length), [8 * copies, 8 * copies]);
-      assert.deepEqual(ran.flat().sort(), keys.flatMap(key => Array(copies).fill(key)).sort());
+      assert.deepEqual(ran.flat().sort(), tests.flatMap(test => Array(copies).fill(key(test))).sort());
     }
   } finally {
-    git("checkout", "--quiet", "web/" + file);
+    git("checkout", "--quiet", "web/" + file, page);
     for (const file of [weights, tell]) rmSync(file, { force: true });
   }
 });
