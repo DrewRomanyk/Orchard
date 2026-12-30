@@ -29,7 +29,7 @@ export function PacksSection({ params }: { params: URLSearchParams }) {
   };
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] content-start gap-4">
-      <p className="text-muted-foreground">A workflow is the way of a task from your brief to a result. You accept each step unless you let the Lead do it.</p>
+      <p className="text-muted-foreground">You accept each step unless you let the Lead do it.</p>
       <Wait of={all} what="workflows">
         {({ packs, bundles }) => (open.length === 1 && packs.some((pack) => wasOpen(pack, open[0]!)) ? <ToFlow id={open[0]!} /> : (
           <div className="grid grid-cols-[minmax(0,1fr)] gap-5">
@@ -39,7 +39,6 @@ export function PacksSection({ params }: { params: URLSearchParams }) {
               <Said key={pack.folder} by={wordsOf(pack, bundles)!}><Flows pack={pack} uses={uses} /></Said>
             ))}
             <Part name="Packs">
-              <p className={QUIET}>Workflows come in packs, together with skills, which are texts for agents. Orchard reads them from disk.</p>
               <ul className="grid list-none grid-cols-[minmax(0,1fr)] gap-2">{packs.map((pack) => <PackRow key={pack.folder} pack={pack} bundles={bundles} fold={fold} />)}</ul>
             </Part>
             <Attached bundles={bundles.attached} />

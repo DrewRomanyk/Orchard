@@ -298,7 +298,7 @@ function Of({ account, why, list, share, asking, children }: { account: Account;
   return (
     <section aria-labelledby={id}>
       <div className="flex items-baseline gap-x-1.5 px-2 pt-1.5 pb-0.5 text-xs text-muted-foreground">
-        <div className="min-w-0 flex-1 wrap-anywhere"><h4 id={id} className="inline text-xs font-semibold"><Inert text={account.name} /></h4> <span><PaidBy account={account} /></span></div>
+        <div className="min-w-0 flex-1 wrap-anywhere"><h4 id={id} className="inline text-xs font-semibold"><Inert text={account.name} /></h4> <PaidBy account={account} /></div>
         {/* What costs money for each run, or nothing, is said right before. The number has its place before it comes, or it would push the lines below down. */}
         {why === undefined && share !== undefined && !SAID.includes(share.is) && <span className="min-w-28 shrink-0 text-right whitespace-nowrap tabular-nums"><Left share={share} /></span>}
       </div>
@@ -353,7 +353,7 @@ const Bar = ({ left }: { left: number }) => (
   </svg>
 );
 
-/** Who pays says these already. */
+/** Already beside the account name. */
 const SAID: Share["is"][] = ["free", "by_use"];
 
 function Left({ share }: { share: Share }): ReactNode {

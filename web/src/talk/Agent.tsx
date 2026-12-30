@@ -30,7 +30,7 @@ export function useAgentSays(account: Account | undefined, { of, bare = false, l
 
 /**
  * An agent, the same everywhere: the sign of its tool, the model and the effort. The account's name is there for a screen
- * reader and as a tooltip, and in sight only if another account has the same tool. `of` is the run or what it is asked for.
+ * reader and as a tooltip, and in sight before a start or if another account has the same tool. `of` is the run or what it is asked for.
  * Without it nobody knows more than the account. `bare` shows only the sign then, where there is no room to say so.
  * `inSentence` reads well after "with". `listed` asks the tool for its list, so that the name is the one that a list beside it shows.
  * `exact` says that a tap sends the name of the model that the tool takes by itself, if its list has it. Elsewhere the tool still
@@ -41,7 +41,7 @@ export function Agent({ account, ...how }: { account: Account } & Of) {
   return (
     <span title={account.name}>
       <ToolSign kind={account.kind} />{" "}
-      {!unnamed && <span className={named ? undefined : "sr-only"}><Inert text={account.name} />{says && (named ? " · " : ", ")}</span>}
+      {!unnamed && <span className={named || how.of?.next ? undefined : "sr-only"}><Inert text={account.name} />{says && (named ? " · " : ", ")}</span>}
       {says && <Inert text={says} />}
     </span>
   );

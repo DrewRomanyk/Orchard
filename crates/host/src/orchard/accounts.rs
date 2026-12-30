@@ -1062,6 +1062,7 @@ impl Tools {
             kind,
             available: why.is_none(),
             reach: tool.map_or("", |tool| &tool.reach).into(),
+            extra_access: tool.and_then(Tool::extra_access),
             pays: tool.map_or("", |tool| &tool.pays).into(),
             billed: billed(&account.id, kind, tool.is_some_and(Tool::is_on_its_plan)),
             budget: show::budget(account.budget),
@@ -1192,6 +1193,25 @@ impl Known {
 }
 
 impl Tool {
+    fn extra_access(&self) -> Option<String> {
+        if matches!(self.how, How::Script { .. }) {
+            return None;
+        }
+        if self.kind == Plan::Antigravity {
+            return Some("Commands can use the shared temporary folder.".into());
+        }
+        let bill = self.by_use.as_ref()?;
+        if !OnlyGateway::EXISTS {
+            return Some("Orchard cannot limit connections to this gateway.".into());
+        }
+        match &bill.route {
+            Some(Route::Proxy { server, .. }) => Some(format!(
+                "Your proxy {server} decides where the gateway leads."
+            )),
+            _ => None,
+        }
+    }
+
     fn by_use(account: &ByUse, how: How) -> Self {
         let address = account.for_runs().address;
         let models = account.models.join(", ");
@@ -1515,8 +1535,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
     const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
     let (pays, limits, mut models) = match kind {
         Plan::Claude => (
-            "Your Claude Max plan, within its limits. It starts by itself only where you approved \
-             that beforehand.",
+            "Claude Max plan",
             vec![limit(None, "5 hours", 62, 3), limit(None, "Weekly", 48, 80)],
             vec![
                 model("opus", "Opus 5.6", Some("claude-opus-5-6"), EFFORTS),
@@ -1525,7 +1544,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
             ],
         ),
         Plan::Codex | Plan::StandIn => (
-            "Your ChatGPT Pro plan, within its limits.",
+            "ChatGPT Pro plan",
             vec![limit(None, "5 hours", 71, 2), limit(None, "Weekly", 6, 60)],
             vec![
                 model("gpt-6.2-sol", "GPT-6.2 Sol", None, EFFORTS),
@@ -1533,7 +1552,7 @@ fn in_a_demo(kind: Plan) -> (&'static str, Says) {
             ],
         ),
         Plan::Antigravity => (
-            "Your Google AI Pro plan, within its limits. Extra credits stay off.",
+            "Google AI Pro plan. Extra credits stay off.",
             vec![
                 limit(Some("Gemini Models"), "Five hours", 100, 5),
                 limit(Some("Gemini Models"), "Weekly", 83, 120),
@@ -1694,6 +1713,11 @@ mod tests {
                 at_limit: None,
                 keeps: None,
             };
+            assert_eq!(demo.show(&account, &[]).extra_access, None);
+            assert_eq!(
+                real.show(&account, &[]).extra_access.is_some(),
+                tool.kind == Plan::Antigravity
+            );
             assert_eq!(demo.reach(&account), Reach::HostOnly);
             assert_eq!(real.reach(&account), Reach::OwnLogins);
             assert_eq!(demo.who(&tool.id), Some(tool.id.clone()));

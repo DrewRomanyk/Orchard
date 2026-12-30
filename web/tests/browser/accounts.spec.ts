@@ -17,7 +17,7 @@ test("the page says how to pay by use, and an account that is gone only says tha
   await expect(page.getByText(/in Orchard’s own folder, then restart Orchard/)).toBeVisible();
   const gone = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Old work" }) });
   await expect(gone).toContainText(why);
-  await expect(gone).not.toContainText("Who pays");
+  await expect(gone).not.toContainText(/Billing|Access/);
   await expect(gone).not.toContainText("it runs as");
   await expect(gone.getByRole("button", { name: "Allow without a limit" })).toHaveCount(0);
   await expect(gone).toContainText("Paid by use");
@@ -66,7 +66,7 @@ test("the first answer of a tool holds back no choice of the budget, and another
   await expect(off).toBeEnabled();
   Object.assign(codex, { billed: "by_use", pays: "By use, with a key." });
   mock.changed();
-  await expect(row).toContainText("who pays");
+  await expect(row).toContainText("billing");
   await expect(off).toHaveAttribute("aria-disabled", "true");
   await row.getByRole("button", { name: "I read what changed" }).click();
   await expect(off).toBeEnabled();
@@ -512,7 +512,7 @@ test("an account of a plugin says that nothing starts on it, and stands in no li
   await orchard.open("accounts");
   const gone = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex through t3-code" }) });
   await expect(gone).toContainText(why);
-  await expect(gone.getByText("Who pays")).toHaveCount(0);
+  await expect(gone.getByText("Billing")).toHaveCount(0);
   await expect(gone.getByRole("button", { name: /Ask/ })).toHaveCount(0);
   await orchard.open("tasks/t-logs");
   const open = await picker(page.getByRole("region", { name: "Start Build" }));

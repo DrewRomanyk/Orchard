@@ -10,7 +10,7 @@ import type { Takes } from "../screens/Asks.tsx";
 import { billChanged, chosenAccount, notReady, onClaudePlan, whoGets, type Terms } from "../screens/facts.ts";
 import { COPYING } from "../screens/Folder.tsx";
 import { Limit } from "../screens/Limit.tsx";
-import { PaidBy } from "../screens/Paid.tsx";
+import { billing, ExtraAccess, PaidBy } from "../screens/Paid.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, When } from "../ui/parts.tsx";
 import { href, usePlace } from "../ui/route.ts";
@@ -133,7 +133,7 @@ const In = createContext({ id: "", ready: false });
 /** What the owner should know before a tap, such as what it costs. The button names those that `notesOf` finds. */
 export const Note = ({ of, children }: { of: "cost" | "limit" | "pause"; children: ReactNode }) => <span id={`${useContext(In).id}-${of}`}>{children}</span>;
 export const notesOf = (id: string, account: Account | undefined, paused?: Paused) =>
-  [account && (account.billed === "by_use" || account.billed === "unknown" || onClaudePlan(account)) && "cost", account?.limit && "limit", paused && "pause"].filter(Boolean).map((of) => `${id}-${of}`).join(" ");
+  [account && (account.billed === "by_use" || account.billed === "unknown" || onClaudePlan(account) || account.extraAccess) && "cost", account?.limit && "limit", paused && "pause"].filter(Boolean).map((of) => `${id}-${of}`).join(" ");
 
 /** The field with what stands in its frame. A key sends like the button at `tap`, but not where a finger types. `undo` lets go of what was sent. `waits` says that a tap sends something also without words. `ways` is what can happen with them while an agent works, or once it has ended. With a `draft` the key sends also without words. */
 export function Field({ id, label, placeholder, written: { text, set, told }, busy, tap, tools, above, undo, ways, waits = false, draft = false, begins, children }: {
@@ -435,7 +435,7 @@ export function Tool({ account, children }: { account: Account | undefined; chil
   return (
     <>
       {children}
-      {account && <Note of="cost"><PaidBy account={account} /></Note>}
+      {account && (billing(account) || account.extraAccess) && <Note of="cost"><PaidBy account={account} /><ExtraAccess account={account} /></Note>}
       {ready && account?.runsAs !== undefined && <span><Inert text={account.runsAs} /></span>}
       {account?.limit && <Note of="limit">Used up, probably until <When at={account.limit.until} />.</Note>}
     </>

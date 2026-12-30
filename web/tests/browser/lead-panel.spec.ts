@@ -796,17 +796,20 @@ test("a right that somebody gives the Lead while the question is open has to be 
   expect(orchard.sent()).toEqual([]);
 });
 
-test("before an account that is paid by use answers as the Lead, the question says whose bill that is and what it can reach", async ({ page, orchard }) => {
+test("before an account that is paid by use answers as the Lead, the question says whose bill that is and who directs its traffic", async ({ page, orchard }) => {
   const claude = orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!;
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   await takes(page, "Claude Code");
   await expect(asks(page)).toContainText("Claude plan");
   await expect(asks(page)).not.toContainText(/Who pays|Can reach/);
   await page.keyboard.press("Escape");
-  Object.assign(claude, { billed: "by_use", byUse: { mark: "m", number: 1 }, pays: "By use, whoever gets the bill of gateway.example.", reach: "Its own copy, through your proxy." });
+  Object.assign(claude, { billed: "by_use", byUse: { mark: "m", number: 1 }, pays: "By use, whoever gets the bill of gateway.example.", reach: "Its own copy, through your proxy.", extraAccess: "Your proxy decides where the gateway leads." });
   orchard.mock.changed();
   await takes(page, "Claude Code");
-  await expect(asks(page)).toContainText("Who paysBy use, whoever gets the bill of gateway.example.Can reachIts own copy, through your proxy.");
+  await expect(asks(page)).toContainText("Paid by use");
+  await expect(asks(page)).toContainText("By use, whoever gets the bill of gateway.example.");
+  await expect(asks(page).getByText("Your proxy decides where the gateway leads.")).toBeVisible();
+  await expect(asks(page)).not.toContainText(claude.reach);
   await audit(page);
 });
 

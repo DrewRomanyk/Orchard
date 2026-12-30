@@ -838,14 +838,16 @@ test("a start that the owner cannot make here says why", async ({ page, orchard 
   await expect(dock(page).getByRole("button", { name: /^Start/ })).toBeDisabled();
 });
 
-test("where the work is kept, who did it and who pays stand under Details, which is closed", async ({ page, orchard }) => {
+test("where the work is kept and who did it stand under Details, which is closed", async ({ page, orchard }) => {
   await orchard.open("tasks/t-drafts");
   const main = page.getByRole("main");
   const details = main.locator("details").filter({ hasText: /^Details/ });
   await expect(details).not.toHaveAttribute("open", "");
-  await expect(main.getByText("Who pays")).toHaveCount(0);
+  await expect(main.getByText("Last save", { exact: true })).toHaveCount(0);
   await details.getByText("Details").click();
-  for (const name of ["Commit", "Branch", "Started from", "Last save", "Brief", "Agent", "Who pays", "Can reach", "Started"]) await expect(details.getByText(name, { exact: true })).toBeVisible();
+  for (const name of ["Commit", "Branch", "Started from", "Last save", "Brief", "Agent", "Started"]) await expect(details.getByText(name, { exact: true })).toBeVisible();
+  await expect(details).toContainText("AgentCodex");
+  await expect(details).not.toContainText(/Who pays|Can reach|Access|Each run uses its limits|No network/);
   await expect(details).toContainText("so far");
   await audit(page);
 });

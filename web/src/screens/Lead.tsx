@@ -19,7 +19,7 @@ import { Files } from "./Files.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { Ends, ENDS, endsOf, EndsRights, RIGHTS, useRights } from "./LeadQuestion.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { Bill, hasBill, PaidBy } from "./Paid.tsx";
+import { Bill, ExtraAccess, PaidBy } from "./Paid.tsx";
 import { ListsWait } from "./Proposal.tsx";
 import { href } from "../ui/route.ts";
 
@@ -149,7 +149,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <ModelPicker setting called="Agent for the Lead" accounts={accounts} chosen={agent ?? undefined} onPick={(next) => { if (next.accountId !== chosen) tick(undefined); pick(next); }} whyNot={notReady} alone={startsItself}
           others={[{ title: "Nobody", says: "Every question comes straight to you.", chosen: !agent, onPick: () => pick(null) }]} />
-        {account && <span className="text-sm text-muted-foreground"><PaidBy account={account} /></span>}
+        {account && <PaidBy account={account} className="text-sm text-muted-foreground" />}
       </div>
       {account && <NotListed account={account} asks={agent?.asks} alone={startsItself} />}
       {account && startsItself && agent?.asks?.model !== undefined && <MayGo name={account.name} />}
@@ -173,7 +173,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
             a worker’s question may start the Lead on <Inert text={account.name} /> without asking you, up to 10 times
             without an action from you. A result that you let it accept may do so too, and counts as well.
           </p>
-          {hasBill(account) && <Bill account={account} />}
+          <Bill account={account} />
           {itself && account.starts === "ask" && (
             <p className="note">This account asks you first, so the Lead will not start by itself until you <a href={href(["accounts"])}>allow that for the account</a> too.</p>
           )}
@@ -191,7 +191,7 @@ function Settings({ project, accounts, close }: { project: Project; accounts: Ac
       {account && now?.status === "working" && chosen === now.accountId && !same(agent?.asks ?? {}, now.asks ?? {}) && (
         <p className="note">The Lead at work goes on with what it has. Its next run asks for this.</p>
       )}
-      {account && <RunsAs account={account} />}
+      {account && <><ExtraAccess account={account} /><RunsAs account={account} /></>}
       <div className="flex flex-wrap items-start justify-end gap-2">
         <Button variant="outline" onClick={() => { drop(); tick(undefined); close(); }}>Cancel</Button>
         <Act look="go" change={change} shown={shown} off={account && notReady(account)} onAct={(was) => {

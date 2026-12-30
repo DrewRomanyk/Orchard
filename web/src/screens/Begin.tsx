@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useState, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Loaded } from "../api/host.ts";
-import type { Account, CheckNews, Continue, Message, Phase, Start, Task, WouldBring } from "../api/types.ts";
+import type { CheckNews, Continue, Message, Phase, Start, Task, WouldBring } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
 import { Tick } from "../components/choice.tsx";
 import { Decide } from "../frame/Bar.tsx";
@@ -23,6 +23,7 @@ import { AskMeInstead, GoesOnAfter, NextAfterLimit } from "./AtLimit.tsx";
 import { AskMeFirst, StartsItself, useUsual } from "./ByItself.tsx";
 import { accountsChanged, agentChanged, chosenAccount, designChanged, instructions, isHeld, notReady, pauseChanged, pauseFor, terms, yesFor } from "./facts.ts";
 import { useTextDraft, useWriting } from "./textDraft.ts";
+import { Bill } from "./Paid.tsx";
 import { Stuck } from "./Limit.tsx";
 import { CheckSign, notesOf, ToMade } from "./Shown.tsx";
 import { Wrong } from "./Wrong.tsx";
@@ -46,7 +47,7 @@ function earlierChanged(was: HandedOn, now: HandedOn): string {
 }
 
 /** `phase` is absent for a worker that runs already. */
-function what(account: Account | undefined, task: Task, phase?: Phase): [string, ReactNode][] {
+function what(task: Task, phase?: Phase): [string, ReactNode][] {
   const yes = phase?.designs ? task.designing?.accepted : task.design.publication;
   const [text, done] = phase?.designs ? ["Brief", "sent"] : [task.designing ? "Design" : "Brief", "approved"];
   return [
@@ -56,7 +57,6 @@ function what(account: Account | undefined, task: Task, phase?: Phase): [string,
     ...(phase?.save ? [["Newest save", <><code>{short(phase.save.commit)}</code>: <Quote text={phase.save.note} /></>]] as [string, ReactNode][] : []),
     ...(phase && !phase.run && phase.baseCommit ? [["Starts at", <>Commit <code>{short(phase.baseCommit)}</code></>]] as [string, ReactNode][] : []),
     ["Works from", yes ? <>{text} {nameOf(task, yes.revision)}, {done} <When at={yes.at} /></> : `Nothing ${done} yet`],
-    ...(account ? [["Who pays", <Inert text={account.pays} />], ["Can reach", <Inert text={account.reach} />]] as [string, ReactNode][] : []),
   ];
 }
 
@@ -322,7 +322,8 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {held && <p className="note"><b><ProjectName of={project!} /> is paused.</b> With this tap this task goes on, and the others stay paused.</p>}
       <More title="What it gets">{() => (
         <>
-          <Facts rows={what(account, task, phase)} />
+          <Facts rows={what(task, phase)} />
+          {account && <Bill account={account} />}
           <Told messages={phase.takenUp.slice(-WHOLE)} title="The next worker can also read this" of={phase}>
             <p className="text-sm text-muted-foreground">A worker before it marked this as handled. You have not accepted a result since.</p>
             {phase.takenUp.length > WHOLE && (

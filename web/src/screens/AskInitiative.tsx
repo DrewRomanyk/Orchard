@@ -56,7 +56,7 @@ function Ask({ where, projects }: { where: Exclude<Where, undefined>; projects: 
         next={(to, made) => go(href(made === undefined ? ["projects", to] : ["initiatives", made], { panel: leadPanel(to) }))}
         tools={<ProjectChoice id={PROJECT} projects={projects} value={where === NEW ? NEW : project} disabled={under !== undefined} onChange={pick} onNew={() => pick(NEW)} className="min-h-8.5 px-2 text-sm font-semibold touch:min-h-touch" />} />
       <section aria-label="Initiative" className="grid grid-cols-[minmax(0,1fr)] gap-4 border-t border-border pt-3">
-        <p className="text-muted-foreground">An initiative joins several tasks to one goal. The Lead proposes them, and none is there before you accept it.</p>
+        <p className="text-muted-foreground">The Lead proposes tasks. You decide which to create.</p>
         <fieldset disabled={under !== undefined} className="grid grid-cols-[minmax(0,1fr)] gap-4">
           <BesideIt aim={aim} set={set} begins={intent} label="Name of the initiative" />
         </fieldset>

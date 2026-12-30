@@ -58,7 +58,7 @@ One worker plays the tests of `tests/browser` in one page after the other, becau
 
 ## Text and looks
 
-- Let the control say what it does. Use “Queue for later” without “It gets this when it has finished.” Keep its full name for screen readers.
+- Let the control say what it does. Use “Queue” without “It gets this when it has finished.” Keep its full name for screen readers.
 - Keep a short line only when it affects the choice, such as “This deletes the folder”, “Everyone can read it”, “Paid by use” or “Choose a model first”. Say what failed and how to recover, for example “Could not connect. Try again.”
 
 - Draw every text that Orchard did not write with `Inert`, or `Doc` for a design. Never set HTML, never make a link of it, and never use it as a card's title. The one exception is an address that Orchard knows, as a chip.

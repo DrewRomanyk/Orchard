@@ -49,7 +49,7 @@ for (const { name, task, path } of actions) {
           if (answer) await expect(before).toBeEnabled();
           await rested(before);
         }
-        await sendAtOnce(page, lead ? "on your Claude plan" : "on your ChatGPT plan", { name, button: by });
+        await sendAtOnce(page, lead ? "on your Claude plan" : "Codex, which chooses the model", { name, button: by });
         come();
       } else {
         await expect(page.locator("p").filter({ hasText: /(?:Asking starts it|Build goes on) with .*Opus 9 · high/ }).first()).toBeVisible();

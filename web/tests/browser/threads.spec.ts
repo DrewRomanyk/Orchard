@@ -180,7 +180,7 @@ test("what costs, what is used up and what goes out without words stand on the b
   Object.assign(account, { billed: "by_use", byUse: { mark: "m", number: 1 }, limit: { until: new Date(Date.now() + 3_600_000).toISOString(), guessed: false } });
   await orchard.open("threads/h2");
   await field(page).fill("The folder.");
-  await expect(await picker(page)).toContainText(`Who pays${account.pays}`);
+  await expect(await picker(page)).toContainText(account.pays);
   await page.keyboard.press("Escape");
   const tries = page.getByRole("button", { name: "Try anyway" });
   await expect(tries).toHaveAccessibleDescription(/^Paid by use Used up, probably until /);
@@ -208,7 +208,7 @@ test("whoever writes back on their Claude plan reads that beside the button, and
   Object.assign(orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!, { available: false, pays: "", billed: "unknown", why: "It was not among your accounts when Orchard started." });
   orchard.mock.changed();
   await expect(page.getByText("Claude plan", { exact: true })).toHaveCount(0);
-  await expect(page.getByText("Payer unknown", { exact: true })).toBeVisible();
+  await expect(page.getByText("Billing unknown", { exact: true })).toBeVisible();
 });
 
 test("an agent that ends while the owner only watches leaves nothing to confirm", async ({ page, orchard }) => {

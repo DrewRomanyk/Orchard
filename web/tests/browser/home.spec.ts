@@ -144,11 +144,13 @@ test("where a refusal moves the answers, the same tap once more gives no other o
 });
 
 /** The one line that says who the tap of an answer starts, and who pays. */
-const GOES_ON = "Then Build goes on with Codex, which chooses the model, on your ChatGPT plan, as whoever is signed in there.";
-const ON_PAGE = "Build goes on with Codex, which chooses the model, on your ChatGPT plan.";
+const GOES_ON = "Then Build goes on with Codex, which chooses the model, as whoever is signed in there.";
+const ON_PAGE = "Build goes on with Codex, which chooses the model.";
 
 test("one tap in the row lets the worker go on, and sends what the page of the question sends", async ({ page, orchard }) => {
   const { mock } = orchard;
+  const access = "Commands can use the shared temporary folder.";
+  mock.world.accounts.find(({ id }) => id === "acc-codex")!.extraAccess = access;
   const at = mock.world.tasks.findIndex(({ id }) => id === "t-replay");
   const asked = structuredClone(mock.world.tasks[at]!);
   asked.phaseDetails[0]!.run!.asks = { model: "gpt-5.5", effort: "high" };
@@ -161,7 +163,8 @@ test("one tap in the row lets the worker go on, and sends what the page of the q
   mock.world.tasks[at] = asked;
   mock.changed(["t-replay"]);
   await page.goto(`${orchard.url}#/home`);
-  await expect(row(page, REPLAY)).toContainText("Then Build goes on with Codex, GPT-5.5 · high, on your ChatGPT plan, as whoever is signed in there.");
+  await expect(row(page, REPLAY)).toContainText("Then Build goes on with Codex, GPT-5.5 · high, as whoever is signed in there.");
+  await expect(row(page, REPLAY)).toContainText(access);
   await audit(page);
   await row(page, REPLAY).getByRole("button", { name: "No, five are enough" }).click();
   await expect(row(page, REPLAY).getByRole("status")).toHaveText("“No, five are enough”. Build goes on.");
@@ -288,7 +291,7 @@ test("a tool that never says what is left gets its answer in the row too, once t
   mock.left.delete("acc-codex");
   mock.changed(["t-replay"], ["prj-orchard"]);
   await expect(choicesIn(question)).toHaveCount(2);
-  await expect(question).toContainText("Then Build goes on with Codex, which chooses the model, on your ChatGPT plan.");
+  await expect(question).toContainText("Then Build goes on with Codex, which chooses the model.");
   await expect(question).not.toContainText("does not know");
 });
 

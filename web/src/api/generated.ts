@@ -139,7 +139,7 @@ export type Account = {
    * Host still takes a start at a limit if the owner taps it. Nothing starts by itself then.
    */
   available: boolean,
-  /** Plain words shown before Start: what it can reach and who pays. */
+  /** Access and billing details for the account settings. */
   reach: string,
   pays: string,
   /**
@@ -155,6 +155,8 @@ export type Account = {
    */
   starts: Starts,
   cannot: Cannot,
+  /** What goes beyond the usual restrictions, to show before starting work. */
+  extraAccess?: string,
   why?: string,
   /** True while the tool has not said anything definite yet. Until then nothing is known about it. */
   asking?: boolean,
