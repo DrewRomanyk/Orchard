@@ -20,9 +20,9 @@ signal-hook = { version = "0.3", default-features = false }
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
-[target.'cfg(not(target_os = "linux"))'.dependencies]
+[target.'cfg(target_os = "macos")'.dependencies]
 # 0.40.5 takes variables for arguments if one is empty: https://github.com/GuillaumeGomez/sysinfo/pull/1830
-# The next release has this repair, and can take the place of the commit.
+# The commit is on its `main`. The first release after 0.40.5 that has it can take its place.
 sysinfo = { git = "https://github.com/GuillaumeGomez/sysinfo", rev = "6e65b4fd640a69f29ac09cb2c71c84b2d3e65a5c", default-features = false, features = ["system"] }
 
 [dev-dependencies]

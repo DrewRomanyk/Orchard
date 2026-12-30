@@ -46,12 +46,13 @@ impl Traces {
         for _ in 0..ROUNDS {
             let table = Table::read()?;
             let may = table.may_be_of(guard)?;
-            let ours = self.marked(&may, told, variables)?;
+            let Found { ours, unsure, .. } = self.marked(&may, told, variables)?;
             if ours.is_empty() {
-                let mut session = table.session_after(guard);
-                session.retain(|id| may.iter().any(|one| one.id == *id));
+                let mut maybe = table.session_after(guard);
+                maybe.retain(|id| may.iter().any(|one| one.id == *id));
                 let said = working(&may)?;
-                return Ok((Stopped::left(vec![]), self.near(said.as_deref(), &session)));
+                maybe.extend(unsure.iter().map(|one| one.id));
+                return Ok((Stopped::left(vec![]), self.near(said.as_deref(), &maybe)));
             }
             // This looks again shortly before each signal, and leaves a number alone that began at
             // another time than the program whose environment was read.
@@ -68,43 +69,33 @@ impl Traces {
         Ok((nobody_knows, None))
     }
 
-    /// Those with the run's own folder for temporary files in their environment.
+    /// Those with the run's own folder for temporary files in their environment. Only a whole variable
+    /// is sure. `ps` puts only a space between two, and the name of a folder can have one too.
     fn marked(
         &self,
         may: &[Seen],
         told: impl Fn(&[Seen], &[&str]) -> io::Result<Told>,
         variables: impl Fn(u32) -> io::Result<Vec<OsString>>,
-    ) -> io::Result<Vec<Seen>> {
+    ) -> io::Result<Found> {
         let Some(scratch) = self.scratch.as_deref() else {
-            return Ok(vec![]);
+            return Ok(Found::default());
         };
         let ways = all_ways(scratch)?;
         let ways: Vec<_> = ways.iter().filter_map(|way| way.to_str()).collect();
-        let shown =
-            |line: &str| -> usize { ways.iter().map(|way| places(line, &MARKS, way)).sum() };
+        let may_be = |line: &str| ways.iter().any(|way| has(line, &MARKS, way));
         let is_mark = |entry: &OsString| {
             let mut all = MARKS
                 .iter()
                 .flat_map(|mark| ways.iter().map(move |way| (mark, way)));
             all.any(|(mark, way)| *entry == *format!("{}{way}", mark.trim_start()))
         };
-        // `ps` puts only a space between two variables, and a folder's name can have one too.
-        let is_sure = |id: u32, line: &str| {
-            let all = variables(id)?;
-            if all.iter().any(is_mark) {
-                return Ok(Some(true));
-            }
-            // It says no only if its list has every place where `ps` showed a mark. The list can end too
-            // early, and the program can have ended or become another one.
-            let all = all.iter().map(|one| format!(" {}", one.to_string_lossy()));
-            Ok((shown(&all.collect::<String>()) >= shown(line)).then_some(false))
-        };
-        Ok(search(may, |line| shown(line) > 0, is_sure, told)?.ours)
+        let is_sure = |id: u32| Ok(variables(id)?.iter().any(is_mark));
+        search(may, may_be, is_sure, told)
     }
 
-    /// What the log says about those that only may be the run's: they work in its folders, or are in
-    /// this `session`. `said` is the list of `lsof`, if there is one.
-    fn near(&self, said: Option<&str>, session: &[u32]) -> Option<String> {
+    /// What the log says about those that only may be the run's: they work in its folders, or
+    /// something else speaks for these numbers. `said` is the list of `lsof`, if there is one.
+    fn near(&self, said: Option<&str>, maybe: &[u32]) -> Option<String> {
         let folders = [Some(&self.folder), self.scratch.as_ref()];
         // The system tells where a folder really is, without the links that lead to it.
         let folders: Vec<PathBuf> = folders
@@ -113,9 +104,9 @@ impl Traces {
             .map(|folder| fs::canonicalize(folder).unwrap_or_else(|_| folder.clone()))
             .collect();
         let mut near = working_in(said.unwrap_or_default(), |id, place| {
-            session.contains(&id) || folders.iter().any(|folder| place.starts_with(folder))
+            maybe.contains(&id) || folders.iter().any(|folder| place.starts_with(folder))
         });
-        for id in session {
+        for id in maybe {
             if !near.iter().any(|(one, _)| one == id) {
                 near.push((*id, "a program".into()));
             }
@@ -128,8 +119,8 @@ impl Traces {
                 .collect();
             lines.push(format!(
                 "These programs may be left from this run: {}. They began after it started, and \
-                 work in its folder or belong to its session. They can be yours, so Orchard did not \
-                 end them.",
+                 work in its folder, belong to its session or seem to have its folder for temporary \
+                 files. They can be yours, so Orchard did not end them.",
                 near.join(", ")
             ));
         }
@@ -180,7 +171,7 @@ pub(crate) fn stop_with(
             return works_in(&lost, folder);
         }
         quiet = false;
-        let found = search(&new, is_ours, |_, _| Ok(Some(true)), told)?;
+        let found = search(&new, is_ours, |_| Ok(true), told)?;
         hiding.extend(found.hiding);
         unread = found.unread;
         new.retain(|one| !unread.contains(one));
@@ -211,24 +202,26 @@ fn works_in(may: &[Seen], folder: &Path) -> io::Result<()> {
     }
 }
 
+#[derive(Default)]
 struct Found {
     /// With what `is_ours` looks for in their environment.
     ours: Vec<Seen>,
+    /// It only looks like that. They still run, and can be anybody's.
+    unsure: Vec<Seen>,
     /// They show nothing of their environment.
     hiding: Vec<Seen>,
     /// They still run, and `ps` left them out.
     unread: Vec<Seen>,
 }
 
-/// `is_sure` gets the number of one that `is_ours` found and its variables as `ps` writes them, and says
-/// `None` if nobody can tell. An error if none is ours, but one was left out.
+/// `is_sure` gets the number of each that `is_ours` found. An error if none is ours, but one was left out.
 fn search(
     may: &[Seen],
     is_ours: impl Fn(&str) -> bool,
-    is_sure: impl Fn(u32, &str) -> io::Result<Option<bool>>,
+    is_sure: impl Fn(u32) -> io::Result<bool>,
     told: impl Fn(&[Seen], &[&str]) -> io::Result<Told>,
 ) -> io::Result<Found> {
-    let (mut ask, mut ours, mut hiding) = (may.to_vec(), vec![], vec![]);
+    let (mut ask, mut found) = (may.to_vec(), Found::default());
     for left in (0..TRIES).rev() {
         if ask.is_empty() {
             break;
@@ -246,20 +239,19 @@ fn search(
                 if is_only_a_name(line) && left > 0 {
                     left_out.push(one);
                 } else if more.is_none_or(|more| more.trim().is_empty()) {
-                    hiding.push(one);
+                    found.hiding.push(one);
                 }
                 continue;
             }
             // What somebody only wrote behind a command is no variable. If the command changed
             // between the two looks, nobody can tell which it is.
             match command.and_then(|command| line.strip_prefix(command.as_str())) {
-                Some(variables) if is_ours(variables) => match is_sure(one.id, variables)? {
-                    Some(true) => ours.push(one),
-                    Some(false) => {}
-                    None => left_out.push(one),
+                Some(variables) if is_ours(variables) => match is_sure(one.id)? {
+                    true => found.ours.push(one),
+                    false => found.unsure.push(one),
                 },
                 // Without a title of its own, its variables stand where its command does.
-                Some(_) => hiding.push(one),
+                Some(_) => found.hiding.push(one),
                 None => left_out.push(one),
             }
         }
@@ -268,13 +260,13 @@ fn search(
             false => Table::read()?.still(left_out),
         };
     }
-    match ours.is_empty() && !ask.is_empty() {
+    found.unread = ask;
+    if !found.unsure.is_empty() {
+        found.unsure = Table::read()?.still(found.unsure);
+    }
+    match found.ours.is_empty() && !found.unread.is_empty() {
         true => Err(io::Error::other("ps left out a program that runs")),
-        false => Ok(Found {
-            ours,
-            hiding,
-            unread: ask,
-        }),
+        false => Ok(found),
     }
 }
 
@@ -332,7 +324,7 @@ fn told(of: &[Seen], more: &[&str]) -> io::Result<Told> {
 /// has ended.
 ///
 /// Known limit: `sysinfo` stops at a variable with the name of one that the system itself adds behind
-/// them, such as `main_stack`. Then nobody can tell what comes behind. And it takes the first variable for an argument if the program's own name
+/// them, such as `main_stack`. And it takes the first variable for an argument if the program's own name
 /// is empty, as `ps` does.
 fn variables(id: u32) -> io::Result<Vec<OsString>> {
     let id = Pid::from_u32(id);
@@ -355,21 +347,14 @@ fn is_only_a_name(line: &str) -> bool {
 /// Known limit: `ps` puts only a space between two variables. So a value that goes on with a space looks
 /// the same, and so does another variable whose value has a space and then such a mark.
 fn has(variables: &str, marks: &[&str], folder: &str) -> bool {
-    places(variables, marks, folder) > 0
-}
-
-/// How often that is so.
-fn places(variables: &str, marks: &[&str], folder: &str) -> usize {
     let ends = |rest: &str| rest.is_empty() || rest.starts_with(' ');
-    let places = marks.iter().map(|mark| {
-        let found = variables.match_indices(mark);
-        let is_there = |at: &usize| {
+    marks.iter().any(|mark| {
+        let mut found = variables.match_indices(mark);
+        found.any(|(at, _)| {
             let value = &variables[at + mark.len()..];
             value.strip_prefix(folder).is_some_and(ends)
-        };
-        found.map(|(at, _)| at).filter(is_there).count()
-    });
-    places.sum()
+        })
+    })
 }
 
 /// Number and name of each program in a list of `lsof` that is one of these.
@@ -401,8 +386,8 @@ mod tests {
         }
     }
 
-    fn sure(_: u32, _: &str) -> io::Result<Option<bool>> {
-        Ok(Some(true))
+    fn sure(_: u32) -> io::Result<bool> {
+        Ok(true)
     }
 
     /// With the mark of `SCRATCH`.
@@ -478,7 +463,7 @@ mod tests {
                         .to_vec())
                 };
                 let found = traces.marked(std::slice::from_ref(&own), look, kept);
-                !found.unwrap().is_empty()
+                !found.unwrap().ours.is_empty()
             })
         };
         let [long, short, next, others] =
@@ -532,32 +517,24 @@ mod tests {
     #[test]
     fn only_a_whole_variable_is_sure() {
         let own = own();
-        let mark = "TMPDIR=/data/scratch/p1-1";
-        // What `ps` shows, and what of it the system lists.
-        let found = |shown: &[&str], listed: usize| {
+        let found = |variables: &[&str]| {
             let look = |_: &[Seen], with: &[&str]| {
-                let more = format!("sh {}", shown.join(" "));
-                let said = if with.is_empty() { "sh" } else { &more };
+                let mark = "sh A=1 TMPDIR=/data/scratch/p1-1 B=2";
+                let said = if with.is_empty() { "sh" } else { mark };
                 Ok(Told::from([(own.id, said.to_owned())]))
             };
-            let all = |_| Ok(shown[..listed].iter().map(OsString::from).collect());
+            let all = |_| Ok(variables.iter().map(OsString::from).collect());
             let found = traces().marked(std::slice::from_ref(&own), look, all);
-            found.map(|found| !found.is_empty())
+            let Found { ours, unsure, .. } = found.unwrap();
+            assert_eq!(ours.len() + unsure.len(), 1, "it is not forgotten");
+            !ours.is_empty()
         };
-        let (longer, inside) = (format!("{mark} B=2"), format!("SAYS=now {mark}"));
-        assert!(found(&["A=1", mark, "B=2"], 3).unwrap());
-        assert!(!found(&["A=1", &longer], 2).unwrap());
-        assert!(!found(&[&inside, "B=2"], 2).unwrap());
-        // The list ends before the mark, or shows nothing. What it has says no, but not about the rest.
-        for (shown, listed) in [
-            (&["A=1", "main_stack=1", mark][..], 1),
-            (&[&inside, "main_stack=1", mark], 1),
-            (&["A=1", mark], 0),
-        ] {
-            assert!(found(shown, listed).is_err(), "{shown:?}");
-        }
-        // Nobody has to know what comes behind the last mark.
-        assert!(!found(&[&inside, "main_stack=1", "B=2"], 1).unwrap());
+        assert!(found(&["A=1", "TMPDIR=/data/scratch/p1-1", "B=2"]));
+        assert!(!found(&["A=1", "TMPDIR=/data/scratch/p1-1 B=2"]));
+        assert!(!found(&["A=1 TMPDIR=/data/scratch/p1-1", "B=2"]));
+        // The list ended too early, or the system shows none.
+        assert!(!found(&["A=1"]));
+        assert!(!found(&[]));
     }
 
     #[test]
@@ -570,7 +547,8 @@ mod tests {
                 let line = (!said.is_empty()).then(|| (id, said.to_owned()));
                 Ok(line.into_iter().collect())
             };
-            traces().marked(std::slice::from_ref(&own), look, marked)
+            let found = traces().marked(std::slice::from_ref(&own), look, marked);
+            found.map(|found| found.ours)
         };
         let mark = "sh TMPDIR=/data/scratch/p1-1";
         assert_eq!(with("sh", mark).unwrap(), std::slice::from_ref(&own));
@@ -592,9 +570,16 @@ mod tests {
         assert_eq!(
             traces()
                 .marked(std::slice::from_ref(&ended), nothing, marked)
-                .unwrap(),
+                .unwrap()
+                .ours,
             []
         );
+        let shown = |_: &[Seen], more: &[&str]| {
+            let said = if more.is_empty() { "sh" } else { mark };
+            Ok(Told::from([(ended.id, said.to_owned())]))
+        };
+        let found = traces().marked(std::slice::from_ref(&ended), shown, |_| Ok(vec![]));
+        assert_eq!(found.unwrap().unsure, []);
         // What was found is ended first. The next look then says that one is missing.
         let one = |_: &[Seen], more: &[&str]| {
             let said = if more.is_empty() { "sh" } else { mark };
@@ -650,6 +635,7 @@ mod tests {
             traces()
                 .marked(std::slice::from_ref(&own), look, marked)
                 .unwrap()
+                .ours
         };
         assert_eq!(shown_at(1), std::slice::from_ref(&own));
         assert_eq!(shown_at(TRIES - 1), std::slice::from_ref(&own));

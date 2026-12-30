@@ -159,8 +159,15 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
     assert_ne!(short, scratch);
     let me = rustix::process::getuid().as_raw();
     let with = |name: &str, temporary: &str| {
+        // The system has a name like this for its own, and what comes behind is not read.
+        let first = match name {
+            "cut short" => {
+                "delete @ENV{\"TMPDIR\", \"CLAUDE_CODE_TMPDIR\"}; $ENV{main_stack} = 1; "
+            }
+            _ => "",
+        };
         let env = format!(
-            "chdir \"/\"; $ENV{{TMPDIR}} = \"{temporary}\"; \
+            "chdir \"/\"; {first}$ENV{{TMPDIR}} = \"{temporary}\"; \
              $ENV{{CLAUDE_CODE_TMPDIR}} = \"{temporary}\""
         );
         // An empty argument moves no variable, and one like the mark is none.
@@ -183,11 +190,12 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
         ("next way", format!("{short}0/claude-{me}")),
         ("session", format!("/tmp/claude-{me}")),
         ("other user", format!("{short}/claude-{}", me + 1)),
-        // For `ps` these end like the run's own.
+        // For `ps` these look like the run's own, so they are named.
         ("spaces", format!("{short}/claude-{me}  ")),
         ("like the next", format!("{scratch} B=2")),
         ("inside", format!("/tmp TMPDIR={scratch}")),
         ("argument", format!("/tmp TMPDIR={scratch}")),
+        ("cut short", scratch.clone()),
     ];
     for finishes in [false, true] {
         let mut script: Vec<_> = its.iter().map(|(name, at)| with(name, at)).collect();
@@ -217,17 +225,28 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
             true => fs::write(stage.path("work/go"), "").unwrap(),
             false => drop(run.stop(SECOND)),
         }
-        let (_, ended) = rest(&events);
+        let (lines, ended) = rest(&events);
         let live = |all: &[(&str, String)]| -> Vec<bool> {
             let ids = all.iter().map(|(name, _)| stage.number(name));
             ids.map(lives).collect()
         };
         let (its_live, others_live) = (live(&its), live(&others));
+        let said: Vec<_> = lines.iter().map(|(_, text)| &**text).collect();
+        let named = others.iter().map(|(name, _)| {
+            let one = format!("node ({})", stage.number(name));
+            said.iter().any(|text| text.contains(&one))
+        });
+        let named: Vec<_> = named.collect();
         for (name, _) in &others {
             end(stage.number(name));
         }
         assert_eq!(its_live, [false; 4], "{finishes}");
-        assert_eq!(others_live, [true; 8], "{finishes}");
+        assert_eq!(
+            named,
+            [[false; 4].as_slice(), &[true; 5]].concat(),
+            "{said:?}"
+        );
+        assert_eq!(others_live, [true; 9], "{finishes}");
         assert!(ended.stopped.confirmed, "{:?}", ended.stopped);
         for (name, _) in its.iter().chain(&others) {
             fs::remove_file(stage.path("work").join(name)).unwrap();
