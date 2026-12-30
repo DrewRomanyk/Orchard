@@ -984,6 +984,12 @@ fn opens_only_while_somebody_can(agent_asked: bool, taps_while_hidden: bool) {
 /// act. The page does not say that it opens by itself, and it does not.
 #[test]
 fn what_a_worker_asked_for_too_early_to_be_on_the_list_waits_for_the_owner() {
+    for was_replaced in [false, true] {
+        waits_though_too_early(was_replaced);
+    }
+}
+
+fn waits_though_too_early(was_replaced: bool) {
     let (desk, orchard, project) = begun(None);
     allow(&orchard, &project, ("by_itself", true, false));
     let task = orchard.add_task(&project, "Alarms");
@@ -1009,6 +1015,11 @@ fn what_a_worker_asked_for_too_early_to_be_on_the_list_waits_for_the_owner() {
     orchard.tap(&format!("{path}/let-rules-act"), &tap);
     assert_eq!(says(), (json!("waits"), Value::Null));
 
+    if was_replaced {
+        // As if somebody asked for something else since, and that is over too.
+        desk.place
+            .sql("UPDATE create_wishes SET state='replaced', ended_by='lead', ended_at=1");
+    }
     orchard.accept(&task, "Implement", true);
     let phases = orchard.task(&task)["phases"].as_array().unwrap().clone();
     for name in phases.iter().skip(1).map(|phase| text(&phase["name"])) {

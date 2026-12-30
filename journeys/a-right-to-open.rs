@@ -105,6 +105,7 @@ impl Office {
     }
 
     async fn due(&self, task: &str) -> Result<Option<ToCreate>> {
+        self.desk.store.ask_what_is_left("home").await?;
         let due = self.desk.store.to_create("home").await?;
         Ok(due.into_iter().find(|one| one.task == task))
     }
@@ -764,65 +765,170 @@ async fn what_waits_for_the_owner_does_so_whoever_asks_in_between() -> Result<()
     office.asks(&worker, &task, "The team reads it.").await?;
     desk.lets_rules_act(&task).await?;
     let between = office.asks(&office.lead, &task, "It is done.").await?;
-    assert!(!between.is_left, "it asked after the tap");
+    assert!(between.is_left, "the worker is still at what it asked for");
     let again = office.asks(&worker, &task, "Really.").await?;
     assert!(again.is_left, "{again:?}");
     Ok(())
+}
+
+/// When the owner lets their rules act, while an agent asked for something else after the worker did.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Taps {
+    BeforeTheLeadAsks,
+    BeforeTheHandIn,
+    AfterTheHandIn,
+}
+
+/// What they do with the question.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Then {
+    Dismiss,
+    Decline,
+    /// Also the one of the Lead, before the worker hands in.
+    DismissBoth,
 }
 
 /// Nobody knows yet what the worker will hand in when the Lead asks for the step before it. Its files say that they are about
 /// the same work or not, and in both cases what was left with the owner is their question.
 #[tokio::test]
 async fn what_waits_for_the_owner_is_the_question_again_once_the_run_hands_in() -> Result<()> {
-    for (is_same, before_tap) in [(true, false), (true, true), (false, false), (false, true)] {
-        println!("{is_same} {before_tap}");
-        let office = Office::open(Who::ByItself).await?;
-        let (desk, store) = (&office.desk, &office.desk.store);
-        let task = desk.ready("A").await?;
-        let last = desk.phases(&task).await?.len() - 1;
-        for position in 0..last {
-            desk.accept(&task, position).await?;
+    for taps in [
+        Taps::BeforeTheLeadAsks,
+        Taps::BeforeTheHandIn,
+        Taps::AfterTheHandIn,
+    ] {
+        for is_same in [true, false] {
+            for then in [Then::Dismiss, Then::Decline, Then::DismissBoth] {
+                println!("{taps:?} {is_same} {then:?}");
+                is_the_question_again(taps, is_same, then).await?;
+            }
         }
-        desk.drop(&task).await?;
-        desk.take_up(&task).await?;
-        let handed = done(desk.start(&task, last).await?);
-        let call = async || {
-            office
-                .calls(&handed.worker, &task, "The team reads it.", "one")
-                .await
-        };
-        let first = call().await?;
-        if !before_tap {
-            desk.lets_rules_act(&task).await?;
-        }
-        let between = office.asks(&office.lead, &task, "It is done.").await?;
-        if before_tap {
-            desk.lets_rules_act(&task).await?;
-        }
-        let again = call().await?;
-        assert_eq!(
-            (&again.id, again.state),
-            (&first.id, WishState::Old(Old::Replaced)),
-            "an answer that got lost changes nothing"
-        );
-        store.lease(&handed.worker, order().policy).await?;
-        let files = if is_same { "base" } else { "other" };
-        let result = desk.propose_files(&handed, files).await?;
-        done(desk.decide_files(tap(), &result, files).await?);
-        assert_eq!(office.due(&task).await?, None, "nobody said yes to it");
-        let there = office.wish(&task).await?.expect("a question");
-        let id = if is_same { &between.id } else { &first.id };
-        assert_eq!((&there.id, there.state), (id, WishState::Asks));
-        assert!(there.is_left, "the page says why");
-        let asks = store.wishes_that_ask("home").await?;
-        assert!(asks.iter().any(|one| one.id == there.id));
-        let id = there.id.clone();
-        done(store.put_wish_away(tap(), &task, &id, None).await?);
-        assert!(
-            office.due(&task).await?.is_some(),
-            "nothing holds in secret"
-        );
     }
+    Ok(())
+}
+
+async fn is_the_question_again(taps: Taps, is_same: bool, then: Then) -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = desk.ready("A").await?;
+    let last = desk.phases(&task).await?.len() - 1;
+    for position in 0..last {
+        desk.accept(&task, position).await?;
+    }
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let handed = done(desk.start(&task, last).await?);
+    let call = async || {
+        let why = "The team reads it.";
+        office.calls(&handed.worker, &task, why, "one").await
+    };
+    let first = call().await?;
+    if taps == Taps::BeforeTheLeadAsks {
+        desk.lets_rules_act(&task).await?;
+    }
+    let between = office.asks(&office.lead, &task, "It is done.").await?;
+    if taps == Taps::BeforeTheHandIn {
+        desk.lets_rules_act(&task).await?;
+    }
+    let again = call().await?;
+    assert_eq!(
+        (&again.id, again.state),
+        (&first.id, WishState::Old(Old::Replaced)),
+        "an answer that got lost changes nothing"
+    );
+    if then == Then::DismissBoth {
+        done(store.put_wish_away(tap(), &task, &between.id, None).await?);
+    }
+    store.lease(&handed.worker, order().policy).await?;
+    let files = if is_same { "base" } else { "other" };
+    let result = desk.propose_files(&handed, files).await?;
+    if taps == Taps::AfterTheHandIn {
+        desk.lets_rules_act(&task).await?;
+    }
+    if then != Then::DismissBoth {
+        let waits = office.wish(&task).await?.expect("the one of the Lead");
+        assert!(waits.is_left, "nothing opens by itself with it");
+    }
+    done(desk.decide_files(tap(), &result, files).await?);
+    assert_eq!(office.due(&task).await?, None, "nobody said yes to it");
+    let there = office.wish(&task).await?.expect("a question");
+    let of_lead = is_same && then != Then::DismissBoth;
+    let why = if of_lead { &between.why } else { &first.why };
+    assert_eq!((&there.why, there.state), (why, WishState::Asks));
+    assert!(there.is_left && !there.problem.is_empty(), "{there:?}");
+    let asks = store.wishes_that_ask("home").await?;
+    assert!(asks.iter().any(|one| one.id == there.id));
+    assert_eq!(office.due(&task).await?, None);
+    let same = office.wish(&task).await?.expect("the same");
+    assert_eq!(same.id, there.id, "it asks once");
+    if then == Then::Decline {
+        office.declines(&task, &there.id).await?;
+        assert_eq!(office.due(&task).await?, None);
+        let there = office.wish(&task).await?.expect("the no");
+        assert_eq!(there.state, WishState::Declined, "no older one is back");
+        return Ok(());
+    }
+    done(store.put_wish_away(tap(), &task, &there.id, None).await?);
+    assert!(
+        office.due(&task).await?.is_some(),
+        "nothing holds in secret"
+    );
+    Ok(())
+}
+
+/// What the Lead asked for while the rules rested was the step before, and the last one changed the files. So nothing holds
+/// back what is asked for about them, and the page says so.
+#[tokio::test]
+async fn what_is_left_says_nothing_about_other_files() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = desk.ready("A").await?;
+    let last = desk.phases(&task).await?.len() - 1;
+    for position in 0..last {
+        desk.accept(&task, position).await?;
+    }
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    office.asks(&office.lead, &task, "It is done.").await?;
+    desk.lets_rules_act(&task).await?;
+    let handed = done(desk.start(&task, last).await?);
+    store.lease(&handed.worker, order().policy).await?;
+    let result = desk.propose_files(&handed, "other").await?;
+    let newer = office.asks(&office.lead, &task, "Really.").await?;
+    assert_eq!((newer.state, newer.is_left), (WishState::Waits, false));
+    done(desk.decide_files(tap(), &result, "other").await?);
+    let of = office.due(&task).await?.expect("the right counts");
+    assert_eq!(of.wish, Some(newer.id));
+    Ok(())
+}
+
+/// They said no to it, and then that their right counts again for what comes. So what the worker hands in is opened.
+#[tokio::test]
+async fn a_no_that_is_taken_back_leaves_no_question() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let (desk, store) = (&office.desk, &office.desk.store);
+    let task = desk.ready("A").await?;
+    let last = desk.phases(&task).await?.len() - 1;
+    for position in 0..last {
+        desk.accept(&task, position).await?;
+    }
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let handed = done(desk.start(&task, last).await?);
+    office
+        .asks(&handed.worker, &task, "The team reads it.")
+        .await?;
+    desk.lets_rules_act(&task).await?;
+    let wish = office.asks(&handed.worker, &task, "Really.").await?;
+    office.declines(&task, &wish.id).await?;
+    let number = office.number().await?;
+    done(
+        store
+            .let_rule_count(tap(), &task, (&wish.id, number))
+            .await?,
+    );
+    desk.finish(&handed).await?;
+    assert!(office.due(&task).await?.is_some(), "the right counts");
     Ok(())
 }
 

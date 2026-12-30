@@ -1028,6 +1028,10 @@ const STILL: &[(&str, &str)] = &[
     ("send_by_rule", "refused, see the next test"),
     ("send_on_by_rule", "refused, see the next test"),
     ("wait_for_owner", "refused, see the next test"),
+    (
+        "ask_what_is_left",
+        "only asks the owner, and not for a dropped task",
+    ),
     ("rule_ended", "only takes a right away"),
     ("decline_wish", "only says no"),
     ("put_wish_away", "only takes one off the page"),

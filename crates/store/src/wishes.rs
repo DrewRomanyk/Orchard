@@ -233,6 +233,10 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
         Some(own) => kept_for_owner(tx, space, (&task, own), Some(&id)).await?,
         None => None,
     };
+    let problem = problem.map(|(_, problem)| problem).unwrap_or_default();
+    let is_left = row.try_get::<&str, _>("problem")? == LEFT
+        || problem == LEFT
+        || state == WishState::Waits && will_be_left(tx, space, &task).await?;
     Ok(WishView {
         id,
         by: all
@@ -241,8 +245,8 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
         input: values(row.try_get("input")?)?,
         why: row.try_get("why")?,
         how: row.try_get("how")?,
-        problem: problem.unwrap_or_default(),
-        is_left: row.try_get::<&str, _>("problem")? == LEFT,
+        problem,
+        is_left,
         files: own,
         at: row.try_get("at")?,
         turn: row.try_get("turn")?,
@@ -254,36 +258,80 @@ async fn view(tx: &mut SqliteConnection, space: &str, row: &SqliteRow) -> Result
 /// Why these files wait for the owner, if something spoke against sending them by a right before. That
 /// stays so for the same files, whoever hands them in and whoever asks for them. But that the task came back is only the
 /// question of the wish `own`, and what is [`LEFT`] is only left while the run whose agent asked still stands and the owner
-/// did not put it away. Said again in other words, it goes on with the newer wish, see [`left_before`]. Once another run handed the same in, nobody asks either any more, and the next look has to.
+/// did not put it away. It does not matter what somebody asked for since: if that is not about these files, see
+/// [`Store::ask_what_is_left`]. Once another run handed the same in, nobody asks either any more, and the next look has to.
+/// Gives the wish that says so too.
 async fn kept_for_owner(
     tx: &mut SqliteConnection,
     space: &str,
     (task, files): (&str, &str),
     own: Option<&str>,
-) -> Result<Option<String>> {
-    let all: Vec<(String, String, i64)> = sqlx::query_as(
-        "SELECT w.problem, w.phase, w.generation FROM create_wishes w JOIN results o
+) -> Result<Option<(String, String)>> {
+    let all: Vec<(String, String, String, i64)> = sqlx::query_as(
+        "SELECT w.id, w.problem, w.phase, w.generation FROM create_wishes w JOIN results o
             ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
         WHERE w.space=? AND w.task=? AND o.files=? AND w.problem<>''
-            AND (w.id=? OR w.problem NOT IN (SELECT value FROM json_each(?)))
-            AND (w.problem<>? OR w.state NOT IN ('put_away','replaced')) ORDER BY w.turn DESC",
+            AND (w.id=? OR w.problem NOT IN (SELECT value FROM json_each(?))) ORDER BY w.turn DESC",
     )
     .bind(space)
     .bind(task)
     .bind(files)
     .bind(own)
     .bind(json(&CameBack::ALL.map(CameBack::says)))
-    .bind(LEFT)
     .fetch_all(&mut *tx)
     .await?;
-    for (problem, phase, generation) in all {
+    for (id, problem, phase, generation) in all {
         if problem != LEFT
             || stands(tx, space, task, (&phase, generation)).await? == WishState::Asks
         {
-            return Ok(Some(problem));
+            return Ok(Some((id, problem)));
         }
     }
     Ok(None)
+}
+
+/// Whether something [`LEFT`] waits for the owner once the task is accepted, as far as anybody knows now: a run that did
+/// not hand in yet can hand in what its agent asked for.
+async fn will_be_left(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<bool> {
+    let last = last_work(tx, space, task).await?;
+    let (phase, generation) = last.unzip();
+    let all: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT w.phase, w.generation FROM create_wishes w
+        LEFT JOIN results o ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
+        WHERE w.space=?1 AND w.task=?2 AND w.problem=?3 AND w.state IN ('open','replaced') AND (o.id IS NULL
+            OR o.files=(SELECT files FROM results WHERE space=?1 AND phase=?4 AND generation=?5))",
+    )
+    .bind(space)
+    .bind(task)
+    .bind(LEFT)
+    .bind(phase)
+    .bind(generation)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (phase, generation) in all {
+        if stands(tx, space, task, (&phase, generation)).await? == WishState::Waits {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The run whose result is the newest work of the task, whether the owner accepted it or not.
+async fn last_work(
+    tx: &mut SqliteConnection,
+    space: &str,
+    task: &str,
+) -> Result<Option<(String, i64)>> {
+    sqlx::query_as(
+        "SELECT r.phase, r.generation FROM results r
+        JOIN phases p ON p.space=r.space AND p.id=r.phase
+        WHERE r.space=? AND p.task=? AND r.superseded=0
+        AND r.decision IS NOT 'sent_back' ORDER BY p.position DESC, r.rowid DESC LIMIT 1",
+    )
+    .bind(space)
+    .bind(task)
+    .fetch_optional(tx)
+    .await
 }
 
 /// How an open one stands that is about what this run hands in.
@@ -385,16 +433,19 @@ pub(crate) async fn take_back(
     by: &str,
 ) -> Result<()> {
     let now = tick(tx).await?;
-    sqlx::query(
+    let noes: Vec<String> = sqlx::query_scalar(
         "UPDATE create_wishes SET back=?, back_by=? WHERE space=? AND task=? AND state='declined'
-        AND back IS NULL",
+        AND back IS NULL RETURNING id",
     )
     .bind(now)
     .bind(by)
     .bind(space)
     .bind(task)
-    .execute(tx)
+    .fetch_all(&mut *tx)
     .await?;
+    for id in noes {
+        answered(tx, space, &id).await?;
+    }
     Ok(())
 }
 
@@ -539,6 +590,29 @@ async fn due(tx: &mut SqliteConnection, space: &str, task: Option<&str>) -> Resu
     Ok(all)
 }
 
+/// The tasks for which something [`LEFT`] holds a right back while no question says so, each with that wish.
+async fn unasked(tx: &mut SqliteConnection, space: &str) -> Result<Vec<(String, String)>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(&format!(
+        "SELECT r.task, r.files FROM ({RIGHTS}) r WHERE r.space=?1
+        AND NOT EXISTS (SELECT 1 FROM sendings s WHERE s.space=r.space AND s.task=r.task)
+        AND EXISTS (SELECT 1 FROM create_wishes w WHERE w.space=r.space AND w.task=r.task AND w.problem=?2)"
+    ))
+    .bind(space)
+    .bind(LEFT)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut all = Vec::new();
+    for (task, files) in rows {
+        let there = wish(tx, space, &task).await?;
+        if there.is_none_or(|one| one.state != WishState::Asks)
+            && let Some((id, _)) = kept_for_owner(tx, space, (&task, &files), None).await?
+        {
+            all.push((task, id));
+        }
+    }
+    Ok(all)
+}
+
 /// Asked in the step that writes down what a right does, so nothing that happened since it was selected
 /// is missed. One with [`ToCreate::came_back`] can only be given to the owner.
 pub(crate) async fn is_due(tx: &mut SqliteConnection, space: &str, of: &ToCreate) -> Result<bool> {
@@ -649,72 +723,20 @@ pub(crate) async fn asks_for_rest(
 /// Why the wish of an agent stays with the owner after their rules act again. They have it on the page already.
 const LEFT: &str = "An agent asked for this while your rules rested, so it waits for you.";
 
-/// The wishes before this one that were [`LEFT`] with the owner and are about the same work: of the same run, or for the
-/// same files. Each with its phase and generation.
-async fn left_before(
-    tx: &mut SqliteConnection,
-    space: &str,
-    id: &str,
-) -> Result<Vec<(String, String, i64)>> {
-    sqlx::query_as(
-        "SELECT w.id, w.phase, w.generation FROM create_wishes n
-        JOIN create_wishes w ON w.space=n.space AND w.task=n.task AND w.state='replaced' AND w.problem=?
-        LEFT JOIN results o ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
-        LEFT JOIN results r ON r.space=n.space AND r.phase=n.phase AND r.generation=n.generation
-        WHERE n.space=? AND n.id=? AND ((w.phase,w.generation)=(n.phase,n.generation) OR o.files=r.files)",
+/// The owner decided on this wish, so nothing about the same work is [`LEFT`] with them any more: of the same run, or for the
+/// same files.
+async fn answered(tx: &mut SqliteConnection, space: &str, id: &str) -> Result<()> {
+    sqlx::query(
+        "UPDATE create_wishes SET problem='' WHERE space=?1 AND problem=?3 AND state<>'open' AND id IN (
+            SELECT w.id FROM create_wishes n JOIN create_wishes w ON w.space=n.space AND w.task=n.task
+            LEFT JOIN results o ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
+            LEFT JOIN results r ON r.space=n.space AND r.phase=n.phase AND r.generation=n.generation
+            WHERE n.space=?1 AND n.id=?2
+                AND ((w.phase,w.generation)=(n.phase,n.generation) OR o.files=r.files))",
     )
-    .bind(LEFT)
     .bind(space)
     .bind(id)
-    .fetch_all(tx)
-    .await
-}
-
-/// This run handed in its files. Something else could take the place of what was [`LEFT`] with the owner, as long as nobody
-/// knew that it is about the same work. Now it is the question again, unless what is asked now is about that work too.
-pub(crate) async fn handed_in(
-    tx: &mut SqliteConnection,
-    space: &str,
-    task: &str,
-    (phase, generation): (&str, i64),
-) -> Result<()> {
-    // No right opens a second one, so nothing has to be held back from it.
-    let same: Vec<(String, String, i64, String, String)> = sqlx::query_as(
-        "SELECT w.id, w.phase, w.generation, w.state, w.problem FROM create_wishes w
-        JOIN results o ON o.space=w.space AND o.phase=w.phase AND o.generation=w.generation
-        JOIN results r ON r.space=w.space AND r.phase=? AND r.generation=? AND r.files=o.files
-        WHERE w.space=? AND w.task=? AND w.state IN ('open','replaced')
-            AND NOT EXISTS (SELECT 1 FROM sendings s WHERE s.space=w.space AND s.task=w.task)
-        ORDER BY w.rowid DESC",
-    )
-    .bind(phase)
-    .bind(generation)
-    .bind(space)
-    .bind(task)
-    .fetch_all(&mut *tx)
-    .await?;
-    let mut there = Vec::new();
-    for (id, phase, generation, state, problem) in same {
-        let stands = stands(tx, space, task, (&phase, generation)).await?;
-        if let WishState::Asks | WishState::Waits = stands {
-            there.push((id, state == "open", problem == LEFT));
-        }
-    }
-    let Some(left) = there
-        .iter()
-        .find(|(_, is_open, is_left)| !is_open && *is_left)
-    else {
-        return Ok(());
-    };
-    let open = there.iter().find(|(_, is_open, _)| *is_open);
-    end(tx, space, task, "replaced", WishBy::Rule.name()).await?;
-    sqlx::query(
-        "UPDATE create_wishes SET state='open', ended_by=NULL, ended_at=NULL,
-            problem=iif(problem='',?,problem) WHERE space=? AND id=?",
-    )
     .bind(LEFT)
-    .bind(space)
-    .bind(&open.unwrap_or(left).0)
     .execute(tx)
     .await?;
     Ok(())
@@ -729,7 +751,8 @@ pub(crate) async fn rests_no_more(
 ) -> Result<()> {
     let sentences = json(&CameBack::ALL.map(CameBack::says));
     // Also while the work is open again, or was never accepted so far, so that nobody asked about it yet. The triggers in
-    // `schema.sql` do the same for what was asked. And if something else took its place meanwhile, see [`handed_in`].
+    // `schema.sql` do the same for what was asked. And if something else took its place meanwhile, which says nothing about
+    // it, see [`kept_for_owner`].
     sqlx::query(
         "UPDATE create_wishes AS w SET problem=? WHERE space=? AND task=? AND by<>'rule'
             AND (problem='' OR problem IN (SELECT value FROM json_each(?)))
@@ -826,17 +849,7 @@ impl Store {
                     return Ok(Wished::NotTheirs);
                 }
                 // A Lead asks for the work that is there, and not for what somebody may do later.
-                let about = sqlx::query_as(
-                    "SELECT r.phase, r.generation FROM results r
-                    JOIN phases p ON p.space=r.space AND p.id=r.phase
-                    WHERE r.space=? AND p.task=? AND r.superseded=0
-                    AND r.decision IS NOT 'sent_back' ORDER BY p.position DESC, r.rowid DESC LIMIT 1",
-                )
-                .bind(space)
-                .bind(new.task)
-                .fetch_optional(&mut *tx)
-                .await?;
-                (WishBy::Lead, about)
+                (WishBy::Lead, last_work(&mut tx, space, new.task).await?)
             }
             _ => return Ok(Wished::NotTheirs),
         };
@@ -889,17 +902,7 @@ impl Store {
         end(&mut tx, space, new.task, "replaced", by.name()).await?;
         let about = (new.task, &*phase, generation);
         let words = (&*input, new.why, new.how, "");
-        let mut row = insert(&mut tx, space, about, (by, Some(&call)), words, now).await?;
-        // Other words are no other work, so what waits for the owner goes on to do so, whoever asked in between.
-        for (_, phase, generation) in left_before(&mut tx, space, row.try_get("id")?).await? {
-            let stands = stands(&mut tx, space, new.task, (&phase, generation)).await?;
-            if let WishState::Asks | WishState::Waits = stands {
-                let left = "UPDATE create_wishes SET problem=? WHERE space=? AND id=? RETURNING *";
-                let id: String = row.try_get("id")?;
-                let left = sqlx::query(left).bind(LEFT).bind(space).bind(id);
-                row = left.fetch_one(&mut *tx).await?;
-            }
-        }
+        let row = insert(&mut tx, space, about, (by, Some(&call)), words, now).await?;
         let there = view(&mut tx, space, &row).await?;
         tx.commit().await?;
         Ok(Wished::There(Box::new(there)))
@@ -990,13 +993,7 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         end(&mut tx, tap.space, task, "put_away", tap.owner).await?;
-        for (before, ..) in left_before(&mut tx, tap.space, id).await? {
-            sqlx::query("UPDATE create_wishes SET problem='' WHERE space=? AND id=?")
-                .bind(tap.space)
-                .bind(before)
-                .execute(&mut *tx)
-                .await?;
-        }
+        answered(&mut tx, tap.space, id).await?;
         tap.record(&mut tx, &what, id, Some(&project)).await?;
         tx.commit().await?;
         Ok(Tapped::Done(()))
@@ -1163,6 +1160,35 @@ impl Store {
     /// opens nothing for old work. What the owner declined, or what waits for them already, stays so.
     pub async fn to_create(&self, space: &str) -> Result<Vec<ToCreate>> {
         due(&mut *self.0.begin().await?, space, None).await
+    }
+
+    /// Asks the owner again for what is [`LEFT`] with them and holds a right back, if what somebody asked for since is not
+    /// about that work, so that nothing is held back in secret. Whether it asked for anything.
+    pub async fn ask_what_is_left(&self, space: &str) -> Result<bool> {
+        let mut tx = self.0.begin().await?;
+        if unasked(&mut tx, space).await?.is_empty() {
+            return Ok(false);
+        }
+        drop(tx);
+        let mut tx = self.write().await?;
+        let all = unasked(&mut tx, space).await?;
+        for (task, left) in &all {
+            end(&mut tx, space, task, "replaced", WishBy::Rule.name()).await?;
+            let (id, turn) = (new_id(&mut tx, "c").await?, tick(&mut tx).await?);
+            sqlx::query(
+                "INSERT INTO create_wishes(space,id,task,phase,generation,by,input,why,how,problem,at,turn)
+                SELECT space,?,task,phase,generation,by,input,why,how,problem,at,? FROM create_wishes
+                WHERE space=? AND id=?",
+            )
+            .bind(id)
+            .bind(turn)
+            .bind(space)
+            .bind(left)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(!all.is_empty())
     }
 
     /// Something speaks against what a rule would open, so it waits for the owner from now on, with the

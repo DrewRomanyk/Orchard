@@ -1007,6 +1007,69 @@ async fn each_try_that_was_stopped_says_why() -> Result<()> {
     Ok(())
 }
 
+/// Their no counts for both tasks of the project, so once the rule wants that again, the newer question is over at both. A
+/// task of another project has another rule, and nobody said no there.
+#[tokio::test]
+async fn what_the_rule_wants_no_more_is_over_for_all_tasks_of_the_project() -> Result<()> {
+    for is_elsewhere in [false, true] {
+        println!("{is_elsewhere}");
+        let mut post = Post::open().await?;
+        let mut one_more = if_signed(Who::ByItself);
+        let step = Limit::Step {
+            from: "pages".into(),
+            step: 1.0,
+            at_least: None,
+            at_most: None,
+        };
+        one_more.input.insert("pages".into(), step);
+        let long = |pages| Letter { pages, ..signed(1) };
+        post.see(&long(6)).await?;
+        post.set_rule(Some(&one_more), "One page more").await?;
+        let first = post.task.clone();
+        if is_elsewhere {
+            post.desk.project = new_project(&post.desk.store).await?;
+            post.set_rule(Some(&one_more), "One page more").await?;
+        }
+        let other = post.desk.ready("Write to the other baker").await?;
+        link(&post.desk.store, "home", outside::letter("one", &other)).await?;
+        for task in [&first, &other] {
+            post.desk.drop(task).await?;
+            post.desk.take_up(task).await?;
+        }
+        let rests = Allowed::No(NotNow::CameBack(CameBack::TakenUp));
+        let asked = Allowed::No(NotNow::AskedOwner);
+        assert_eq!(post.by_rule(None, 2).await?, rests);
+        let seven = post.question().await?.expect("a question");
+        done(post.desk.store.decline_action(tap(), &seven.id, 3).await?);
+        post.see(&long(8)).await?;
+        for task in [&first, &other] {
+            post.task = task.clone();
+            assert_eq!(post.by_rule(None, 4).await?, rests);
+        }
+        // Something was read that makes no difference, and each still has its own question.
+        post.see(&long(8).remark("r1", "Kim", "Nice.")).await?;
+        for task in [&first, &other] {
+            post.task = task.clone();
+            assert_eq!(post.by_rule(None, 5).await?, asked);
+        }
+        post.see(&long(6)).await?;
+        post.task = first.clone();
+        assert_eq!(post.by_rule(None, 6).await?, asked);
+        assert_eq!(post.question().await?.is_some(), is_elsewhere);
+        let at = RestsAt::Artifact(&post.ids.artifact);
+        for rest in post.desk.store.resting_rules("home", at).await? {
+            let asks = is_elsewhere && rest.task == other;
+            assert_eq!(rest.then.len(), usize::from(asks), "{}", rest.task);
+        }
+        post.task = other.clone();
+        let says = if is_elsewhere { rests } else { asked };
+        assert_eq!(post.by_rule(None, 7).await?, says);
+        let there = post.question().await?.map(|one| one.input);
+        assert_eq!(there, is_elsewhere.then(|| pages(7)));
+    }
+    Ok(())
+}
+
 /// Both of them would send the same letter, so the owner sees one question and answers it once. Each task still says that
 /// it would, because each can be let alone.
 #[tokio::test]

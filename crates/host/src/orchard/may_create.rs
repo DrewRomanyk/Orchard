@@ -731,6 +731,11 @@ impl Orchard {
 
     pub(super) async fn create_by_rules(&self) {
         let mut tries = self.creating.lock().await;
+        match self.store.ask_what_is_left(SPACE).await {
+            Ok(true) => self.changed(),
+            Ok(false) => {}
+            Err(error) => eprintln!("Nobody asked again about a pull request: {error}"),
+        }
         let due = match self.store.to_create(SPACE).await {
             Ok(due) => due,
             Err(error) => {

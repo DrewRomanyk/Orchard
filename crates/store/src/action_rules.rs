@@ -1459,7 +1459,8 @@ async fn asked_owner(
         .collect())
 }
 
-/// At an earlier reading of the same version the rule asked about something else than this one, which can be a no.
+/// At an earlier reading of the same version the rule asked about something else than this one. If this is a no, that
+/// counts for each task of the project, and so does the end of what the same rule asked there.
 async fn wants_other(
     tx: &mut SqliteConnection,
     space: &str,
@@ -1468,8 +1469,11 @@ async fn wants_other(
     now: i64,
 ) -> Result<()> {
     sqlx::query(
-        "UPDATE artifact_actions SET state='outdated', why='Your rule wants something else now.', ended_at=?
-        WHERE space=? AND artifact=? AND action=? AND task=? AND by='rule' AND state='asks' AND id<>?",
+        "UPDATE artifact_actions SET state='outdated', why='Your rule wants something else now.', ended_at=?1
+        WHERE space=?2 AND artifact=?3 AND action=?4 AND by='rule' AND state='asks' AND id<>?6 AND (task=?5
+            OR rests=(SELECT rests FROM artifact_actions WHERE space=?2 AND id=?6 AND state='declined')
+                AND task IN (SELECT t.id FROM tasks t JOIN tasks o ON o.space=t.space AND o.project=t.project
+                    WHERE o.space=?2 AND o.id=?5))",
     )
     .bind(now)
     .bind(space)
