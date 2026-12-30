@@ -793,6 +793,11 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     for (table, column) in columns {
         known.entry(table).or_default().insert(column);
     }
+    // Builds with drafts and designs already used higher numbers before they tracked a switch.
+    let recover_switches = version < STEPPED
+        || known
+            .get("after_limits")
+            .is_some_and(|columns| !columns.contains("continued"));
     for (table, column, is) in additions {
         // A table that is not there yet gets it with the schema.
         if let Some(there) = known.get_mut(table)
@@ -907,7 +912,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         )
         .await?;
     }
-    if version < STEPPED {
+    if recover_switches {
         limits::ask_if_stepped(&mut tx).await?;
     }
     limits::expire(&mut tx).await?;
