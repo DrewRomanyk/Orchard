@@ -280,6 +280,7 @@ impl World {
             r#"here=$(dirname "$0")
 case "$*" in
   auth*) exec cat "$here/who";;
+  *--replay-user-messages*) ;;
   *--input-format*) exit 1;; # It is asked for its models.
 esac
 printf '%s\0' "$PWD" "$CLAUDE_CODE_TMPDIR" "$@" > "$here/launch"

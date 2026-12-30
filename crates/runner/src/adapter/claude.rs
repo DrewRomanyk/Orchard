@@ -24,18 +24,13 @@ use crate::{
 
 mod talk;
 
-/// Anthropic's Claude Code. Checked against 2.1.354 without a model run, so the limits below are
-/// what its documentation says. The owner's tap that every run needs is the Host's to enforce.
+/// Anthropic's Claude Code, checked against 2.1.354. Where nothing else is said, the limits below are what
+/// its documentation says. The owner's tap that every run needs is the Host's to enforce.
 pub struct Claude {
     pub program: PathBuf,
     /// `None` for the owner's own plan.
     pub by_use: Option<ByUse>,
-    /// Whether it gets the owner's words while it works. Off until a real run has shown that it does.
-    pub hears: bool,
 }
-
-const NOT_TRIED: &str = "Orchard has not tried with a real Claude Code yet whether words reach it while \
-    it works";
 
 const OWN: &[&str] = &["CLAUDE_CONFIG_DIR"];
 
@@ -113,7 +108,6 @@ impl Claude {
         Self {
             program,
             by_use: None,
-            hears: false,
         }
     }
 
@@ -412,11 +406,11 @@ impl Adapter for Claude {
         Self::let_git_pass(&assignment.folder)?;
         // Such as the project for a Lead. Toolchains are large, and nobody works in them.
         let tools = tool_folders(&env::home_dir().unwrap_or_default());
-        let others = assignment
+        let projects = assignment
             .readable
             .iter()
             .filter(|path| !tools.contains(path));
-        for folder in others.filter(|path| path.is_dir()) {
+        for folder in projects.clone().filter(|path| path.is_dir()) {
             instructions_stay_inside(folder, steers::CLAUDE)?;
         }
         let kept = assignment.conversation.as_ref();
@@ -463,13 +457,15 @@ impl Adapter for Claude {
         args.extend(["--append-system-prompt".into(), INSTRUCTIONS.into()]);
         args.extend(["--mcp-config".into(), text(&mcp)]);
         args.extend(["--settings".into(), text(&settings)]);
-        // It says of this flag that each one has to be a folder. Its commands read the single files,
-        // such as mise, through its sandbox, like its own program.
-        for path in assignment
-            .readable
-            .iter()
-            .filter(|path| !assignment.only_orchard && path.is_dir())
-        {
+        // On Linux Claude Code can create .claude/.cc-writes in each --add-dir even with denyWrite.
+        // Two runs can then block each other in a shared tool folder. Commands read it through
+        // the sandbox like single files, until Claude Code leaves read-only folders alone.
+        // https://github.com/Zulbi-Labs/Orchard/actions/runs/52834471361/job/163555396574
+        #[cfg(target_os = "linux")]
+        let folders = projects;
+        #[cfg(not(target_os = "linux"))]
+        let folders = assignment.readable.iter();
+        for path in folders.filter(|path| !assignment.only_orchard && path.is_dir()) {
             args.extend(["--add-dir".into(), text(path)]);
         }
         let first = self.by_use.as_ref().map(|by_use| &by_use.model);
@@ -497,14 +493,11 @@ impl Adapter for Claude {
     }
 
     fn why_deaf(&self) -> Option<&'static str> {
-        (!self.hears).then_some(NOT_TRIED)
+        None
     }
 
     /// Only the input is another one, so the run is as closed as every other.
     fn talks(&self, assignment: &Assignment) -> Result<Talks> {
-        if let Some(why) = self.why_deaf() {
-            return Ok(Talks::No(why.into()));
-        }
         let mut launch = self.prepare(assignment)?;
         launch.args.extend(talk::HEARS.map(Into::into));
         launch.stdin = Some(assignment.run.pipe()?);

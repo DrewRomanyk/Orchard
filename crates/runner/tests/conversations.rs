@@ -158,7 +158,6 @@ fn claude(address: Option<String>) -> Claude {
     Claude {
         program: "/usr/bin/true".into(),
         by_use: address.map(by_use),
-        hears: false,
     }
 }
 

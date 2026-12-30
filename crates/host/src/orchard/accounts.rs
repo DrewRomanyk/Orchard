@@ -479,13 +479,7 @@ impl Tools {
                 pays: "Your Claude plan, within its limits. It starts by itself only where \
                        you approved that beforehand."
                     .into(),
-                how: installed(
-                    "claude",
-                    Arc::new(Claude {
-                        hears: fault::steers_claude(),
-                        ..Claude::installed(path)
-                    }),
-                ),
+                how: installed("claude", Arc::new(Claude::installed(path))),
                 by_use: None,
                 named: vec![],
                 asking: Mutex::default(),
@@ -498,12 +492,8 @@ impl Tools {
             let by_use = Some(one.for_runs());
             let (program, adapter): (_, Arc<dyn Adapter>) = match one.program {
                 Program::Claude => {
-                    let claude = Claude {
-                        by_use,
-                        hears: fault::steers_claude(),
-                        ..Claude::installed(path)
-                    };
-                    ("claude", Arc::new(claude))
+                    let Claude { program, .. } = Claude::installed(path);
+                    ("claude", Arc::new(Claude { program, by_use }))
                 }
                 Program::Codex => {
                     let Codex { program, .. } = Codex::installed(path);
