@@ -52,7 +52,7 @@ test("one agent asks, designs and is read, and only the yes to its design lets a
   await expect(page.getByRole("region", { name: "Send brief r1" })).toContainText("It only designs. You approve the design before anything is built.");
   await expect(page.getByRole("region", { name: "Send brief r1" })).toContainText(/Designs it:?/);
   // The whole choice, before the tap: the workflow with its phases and steps, and who does each.
-  await expect(way(page)).toHaveText(/^Build a change: Design \(Draft the design, .+\), then Build \(Implement.*\) · .*Stand-in/);
+  await expect(way(page)).toHaveText(/^Build a change: Design \(Draft the design\), then Build \(Implement.*\) · .*Stand-in/);
   await expect(page.getByRole("region", { name: "Send brief r1" }), "nobody has to read who pays").not.toContainText(/costs|pays|plan/i);
   await audit(page);
   await send(page);
@@ -179,16 +179,24 @@ for (const [title, typesOn] of [["and with its answer lost it is still done once
   await audit(page);
   const id = /#\/tasks\/([^/?]+)/.exec(page.url())![1]!;
   await loses(page, orchard, `/api/tasks/${id}/accept-brief`, () => send(page, AGAIN));
-  if (typesOn) await page.getByRole("textbox", { name: "Brief" }).fill(`${NINE}\nAlso on Sundays.\n`);
+  if (typesOn) {
+    const box = page.getByRole("textbox", { name: "Brief" });
+    await box.fill(`${NINE}\nAlso on Sundays.\n`);
+    // It keeps its place on the page, also once the design is there.
+    await expect(page.getByRole("heading", { name: "Editing r2" })).toBeVisible();
+    await needsYou(page, 1);
+    await expect(box).toHaveValue(`${NINE}\nAlso on Sundays.\n`);
+    await button(page, "Discard my edit").click();
+    await button(page, "Yes, throw my edit away").click();
+  }
   await expect(page.getByRole("region", { name: "Approve v1" })).toBeVisible(PLAYED);
   await expect(part(page, "Design")).toContainText("At nine it is quiet");
   await expect(part(page, "Brief")).toContainText("r2, sent by you");
   await expect(page.getByRole("textbox", { name: "Brief" })).toHaveCount(0);
   const [, tap, ...more] = taps(orchard, "/accept-brief").map(({ body }) => body);
-  expect(tap).toMatchObject({ revision: 1, text: NINE, stops: [{ generation: 1 }], startsItself: { phases: [{ generation: 1 }, {}] } });
+  expect(tap).toMatchObject({ revision: 1, text: NINE, stops: [{ generation: 1 }], startsItself: { phases: [{ generation: 1 }] } });
   expect(more).toEqual([]);
   expect(taps(orchard, "/design"), "nothing else saved it").toEqual([]);
-  if (typesOn) await expect(page.getByText("You have an edit of r2 that is not saved.")).toHaveCount(1);
 });
 
 test("a design is approved although a newer brief waits, and the page says which one it was made from", async ({ page, orchard }) => {
