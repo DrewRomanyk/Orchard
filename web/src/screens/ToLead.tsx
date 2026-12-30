@@ -1,34 +1,31 @@
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Agent, BeginWithLead, Begun, LeadMessage, Project, WriteToLead } from "../api/types.ts";
-import { Button } from "../components/button.tsx";
-import { DRAFT_GONE, DraftChip, Composer, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
-import { beside, giveBack, hasLines, letGo, sentAway, startOf, tappedOf, toldOf } from "../talk/sent.ts";
+import { THREAD_TASK, DRAFT_GONE, DraftChip, Composer, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
+import { beside, giveBack, hasLines, letGo, original, sentAway, startOf, tappedOf, toldOf } from "../talk/sent.ts";
 import { useAgentSays } from "../talk/Agent.tsx";
 import { nextAs } from "../talk/models.ts";
 import { isWaiting } from "../talk/steps.ts";
 import { seenWith } from "../talk/Ways.tsx";
-import { Inert } from "../text/Text.tsx";
 import { comesNew } from "../ui/moved.ts";
-import { Act, Field, More, Wait } from "../ui/parts.tsx";
+import { Act, Wait } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { href, NEW } from "../ui/route.ts";
-import { useNothingShown, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDemo, useDraft, useHandsOver, useHost, useRead, useRenewing, useSending, useSettled, useStatus } from "../ui/use.ts";
+import { both, useNothingShown, useShown } from "../ui/shown.ts";
+import { focusOn, useChange, useDraft, useHandsOver, useHost, useRead, useRenewing, useSending, useStatus } from "../ui/use.ts";
 import { tooLong } from "../ui/words.ts";
 import { leadPanel } from "./about.ts";
-import { NotListed, PaidBy } from "./AgentLine.tsx";
+import { NotListed } from "./AgentLine.tsx";
 import { askingFirst } from "./AskAgain.tsx";
 import { sentAsks } from "./Asks.tsx";
-import { accountsChanged, chosenAccount, notReady, pauseFor, terms, whoGets } from "./facts.ts";
-import { aimMeant, guessed, IntentFields, sentAim, wrongAim, type Intent } from "./InitiativeForm.tsx";
+import { accountsChanged, billChanged, chosenAccount, notReady, pauseFor, terms, whoGets } from "./facts.ts";
+import { aimMeant, sentAim, wrongAim } from "./InitiativeForm.tsx";
 import { theLead, useToLead } from "./LeadRun.tsx";
 import { LeadTool } from "./LeadTalk.tsx";
 import { useAccounts } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { guess, UNNAMED } from "./named.ts";
-import { ChooseRepository } from "./NewProject.tsx";
+import { useProjectForm, type ProjectDraft } from "./NewProject.tsx";
 
 // Where the owner says what they want: one field to the Lead of a project. If the project has no Lead yet, or is not there yet,
 // they choose the model right here, and the tap that sends makes what is missing. See docs/decisions/003-dispatch.md.
@@ -40,15 +37,8 @@ export const WISH = "wish";
 export type Where = { project: Project } | typeof NEW | undefined;
 
 /** What the owner chose beside their words, for as long as these are not sent. */
-interface Start {
+interface Start extends ProjectDraft {
   agent?: Agent;
-  /** What they called the new project. Until then it is called after their words. */
-  name?: string;
-  /** Where they want it. Until then it stands beside the others. */
-  folder?: string;
-  aim?: Intent;
-  /** They look for a repository that they have. */
-  takes?: boolean;
 }
 /** What is undefined goes back to what Orchard chooses. */
 type Changes = { [K in keyof Start]?: Start[K] | undefined };
@@ -56,19 +46,21 @@ type Changes = { [K in keyof Start]?: Start[K] | undefined };
  * A tap that nobody knows the end of. Only the very same one is safe to repeat, so its ID is kept with it, also over a reload.
  * `newest` is what the Lead's conversation had by then.
  */
-interface Tapped { requestId: string; body: Omit<BeginWithLead, "requestId">; newest: number }
+interface Tapped { requestId: string; prompt?: string; body: Omit<BeginWithLead, "requestId">; newest: number }
 
+export const useStart = (key: string) => useDraft<Start>(startOf(key));
 const sentFrom = (key: string) => `${paths.beginnings} ${key}`;
 
 /** Where such a tap went, if nobody knows its end: a project's ID, or "new". Until then these words go nowhere else. */
 export function useBegunIn(key: string): string | undefined {
   const [tapped] = useDraft<Tapped>(tappedOf(key));
-  return tapped && (tapped.body.projectId ?? NEW);
+  const [only] = useDraft(`${startOf(key)} sent`);
+  return only ? NEW : tapped && (tapped.body.projectId ?? NEW);
 }
 
 /** The account that the owner chose for a Lead that is not there yet, and up to where a thread went with it if nobody knows the end of that tap. */
 export function useChosenLead(key: string): { accountId: string | undefined; newest: number | undefined } {
-  const [start] = useDraft<Start>(startOf(key));
+  const [start] = useStart(key);
   const [tapped] = useDraft<Tapped>(tappedOf(key));
   return { accountId: tapped?.body.accountId ?? start?.agent?.accountId, newest: tapped?.body.thread?.newest };
 }
@@ -80,7 +72,9 @@ export function moveWords(host: ReturnType<typeof useHost>, from: string, to: st
   if (words.trim()) seenWith(from, to, !host.draft<string>(to)?.trim());
   addWords(host, to, words);
   const start = host.draft<Start>(startOf(from));
-  if (start && !host.draft<Start>(startOf(to))) host.setDraft(startOf(to), start);
+  const there = host.draft<Start>(startOf(to));
+  if (start && !there) host.setDraft(startOf(to), start);
+  else if (start?.context?.trim() && !hasLines(there?.context ?? "", start.context)) addWords(host, to, start.context);
   for (const one of [from, startOf(from)]) host.setDraft(one, undefined);
 }
 export function addWords(host: ReturnType<typeof useHost>, to: string, words: string): void {
@@ -103,8 +97,7 @@ interface Goes {
   tools?: ReactNode;
   id?: string;
   thread?: HandedOver;
-  /** What the words are about. A new project is called after that if they say nothing themselves. */
-  about?: string;
+  standalone?: boolean;
   draft?: WithDraft | undefined;
   initiative?: { id: string; name: string; off?: string | undefined } | undefined;
   begins?: Begins | undefined;
@@ -118,6 +111,16 @@ interface Goes {
 export function ToTheLead(goes: Goes) {
   const { where, written, id = WISH } = goes;
   const begun = useBegunIn(written.key);
+  const host = useHost();
+  // When the project form goes away, put its context where the owner can still edit it.
+  useLayoutEffect(() => {
+    if (!where || where === NEW || begun || written.told) return;
+    const key = startOf(written.key);
+    const { context, ...rest } = host.draft<Start>(key) ?? {};
+    if (!context?.trim()) return;
+    written.set(beside(written.text, context));
+    host.setDraft(key, Object.keys(rest).length ? rest : undefined);
+  }, [where, begun, written, host]);
   const lead = where !== undefined && where !== NEW && begun === undefined ? where.project.lead : undefined;
   return lead ? <HasLead {...goes} project={(where as { project: Project }).project} /> : <Hands to={id}><FirstWords {...goes} /></Hands>;
 }
@@ -182,7 +185,9 @@ function useArrival(key: string, next: Goes["next"]): boolean {
   const sending = useSending(at);
   const projects = useRead(tapped && paths.read.projects).value;
   const { projectId, project: fresh } = tapped?.body ?? {};
-  const found = projects?.find((one) => one.lead && (fresh ? one.repo === fresh.folder : one.id === projectId));
+  const found = projects?.find((one) => one.lead && (fresh
+    ? one.repo === fresh.folder && one.base === (fresh.checkout?.base ?? "main") && (!fresh.checkout || one.git === fresh.checkout.git)
+    : one.id === projectId));
   const said = useRead(found && paths.read.leadTalk(found.id));
   const arrived = tapped && !sending && found && said.value?.findLast((one) => one.from === "owner" && one.n > tapped.newest && isWhatWasSent(one, tapped.body));
   const to = arrived ? found!.id : undefined;
@@ -222,7 +227,7 @@ function useLeftOver(project: Project | undefined, { key, told, tell }: Written,
     else if (told.requestId === undefined) free();
   }, [host, key, told, known, said]);
   if (!told) return undefined;
-  const { requestId, ...sent } = told;
+  const { requestId, prompt: _, ...sent } = told;
   return {
     change: { ...change, busy },
     undo: () => { host.forget(at); free(); },
@@ -236,13 +241,12 @@ function useLeftOver(project: Project | undefined, { key, told, tell }: Written,
   };
 }
 
-function FirstWords({ where, label, without, written, quiet = false, next, tools, id = WISH, thread, about, draft, initiative, begins, take }: Goes) {
+function FirstWords({ where, label, without, written, quiet = false, next, tools, id = WISH, thread, standalone, draft, initiative, begins, take }: Goes) {
   const { key } = written;
   const at = sentFrom(key);
   const host = useHost();
-  const demo = useDemo();
   const accounts = useAccounts().value;
-  const [start = {}, keep] = useDraft<Start>(startOf(key));
+  const [start = {}, keep] = useStart(key);
   const set = (more: Changes) => {
     const now = Object.fromEntries(Object.entries({ ...host.draft<Start>(startOf(key)), ...more }).filter(([, value]) => value !== undefined));
     keep(Object.keys(now).length ? now : undefined);
@@ -258,8 +262,15 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   const leftOver = useLeftOver(project, written, begins, next);
   // It can also be on its way from before the owner left and came back.
   const sending = useSending(at) || sends.busy;
-  const change = leftOver?.change ?? { ...sends, busy: sending };
-  const locked = tapped !== undefined || leftOver !== undefined || change.busy;
+  const sendingChange = leftOver?.change ?? { ...sends, busy: sending };
+  const held = tapped !== undefined || leftOver !== undefined || sendingChange.busy;
+  const choose = take && ((project: string) => {
+    if (start.agent && !host.draft(startOf(key))) set({ agent: start.agent });
+    take(project);
+  });
+  const form = useProjectForm(startOf(key), fresh, start, set, tapped?.body.project, held, choose);
+  const change = { ...sendingChange, busy: sendingChange.busy || form.busy };
+  const locked = held || form.busy;
   // A lost tap can still arrive while the page reconnects. Keep its words locked until Send has the same news.
   const { online } = useStatus();
   const pending = tapped ?? written.told;
@@ -269,6 +280,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
     host.forget(at);
     leftOver?.undo();
     letGo(host, key);
+    if (fresh) form.reveal();
     if (button === document.activeElement) focusOn(id);
   };
   const resume = useEffectEvent(undo);
@@ -281,17 +293,12 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
       resume(asked.button);
     }
   }, [online, pending, arrived, change.busy]);
-  const words = (tapped ? tapped.body.text ?? "" : written.text);
-  const text = words.trim();
+  const words = tapped ? original(tapped).text ?? "" : written.text;
+  const context = fresh && !standalone ? start.context?.trim() : undefined;
+  const prompt = words.trim() || (thread ? THREAD_TASK : "");
+  const text = context ? beside(prompt, context) : prompt;
   const idle = !text && !draft;
-
-  const name = tapped?.body.project?.name ?? start.name ?? ([text, draft?.title, about].map((from) => guess(from ?? "", begins !== undefined)).find(Boolean) ?? (idle ? "" : UNNAMED));
-  const settled = useSettled(name.trim() || UNNAMED);
-  // It goes on being read while a tap is on its way: if something was there by then, a free one stands here right away.
-  const own = start.folder !== undefined;
-  const asks = fresh && !own ? paths.read.newFolder(settled) : undefined;
-  const free = useRead(asks);
-  const folder = tapped?.body.project?.folder ?? start.folder?.trim() ?? (settled === (name.trim() || UNNAMED) ? free.value?.path : undefined);
+  const { folder } = form;
 
   const agent = tapped ? { accountId: tapped.body.accountId, ...(tapped.body.asks && { asks: tapped.body.asks }) } : start.agent;
   const account = accounts?.find((one) => one.id === agent?.accountId);
@@ -300,64 +307,65 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   const named = begins || !fresh ? undefined : aimMeant(start.aim);
   const aim = begins?.aim ?? (named && sentAim(named));
   const pause = pauseFor(project);
-  const shown = useShown(accounts && {
-    accounts: accounts.map(terms), agent, pause: pause && { pause: pause.pause }, where: { project: project?.id, name: fresh ? name.trim() : undefined, folder: fresh ? folder : undefined, own },
-    newest: said?.at(-1)?.n ?? 0, thread: thread && { newest: tapped?.body.thread?.newest ?? thread.newest }, initiative: initiative && { id: initiative.id, name: initiative.name }, aim,
+  const lead = useShown(accounts && {
+    accounts: accounts.map(terms), agent, pause: pause && { pause: pause.pause }, projectId: project?.id,
+    newest: said?.at(-1)?.n ?? 0, thread: thread && (tapped?.body.thread ?? { threadId: thread.id, newest: thread.newest }),
+    context, initiative: initiative && { id: initiative.id, name: initiative.name }, aim,
   }, {
-    accounts: (was, now) => (idle ? undefined : accountsChanged(was, now, agent?.accountId ?? "")),
+    accounts: (was, now) => (idle ? billChanged(was.find(({ id }) => id === agent?.accountId), now.find(({ id }) => id === agent?.accountId)) : accountsChanged(was, now, agent?.accountId ?? "")),
     // These the owner chooses themselves, right here. A tap here starts only this Lead.
     agent: () => undefined, pause: () => undefined, newest: () => undefined, aim: () => undefined,
-    where: (was, now) => (idle || was.project !== now.project || was.name !== now.name || was.own !== now.own || now.own || was.folder === undefined || now.folder === undefined || was.folder === now.folder ? undefined : "the folder of the new project"),
+    projectId: () => undefined, context: () => undefined,
     thread: (was, now) => (idle || was?.newest === now?.newest ? undefined : "the thread, which has a new message"),
     initiative: (was, now) => (idle || was?.id !== now?.id || was?.name === now?.name ? undefined : "the name of the initiative"),
   });
+  const shown = both(lead, form.shown);
   const off = tooLong("The message", text, LONGEST_MESSAGE) ?? (idle ? without
     : tapped ? undefined
     : leftOver ? (leftOver.again ? undefined : "Off until it is known whether your last tap arrived.")
     : draft?.gone ? DRAFT_GONE
     : where === undefined ? "Choose a project first."
-    : start.takes && fresh ? "First choose your repository, or go back to a new folder."
+    : fresh && form.off ? form.off
     : !accounts ? "Off until the accounts have loaded."
     : !accounts.length ? "No agent tool was found."
     : !account ? "Choose a model for the Lead first."
-    : notReady(account) ?? initiative?.off ?? begins?.off ?? (!fresh ? undefined
-    : !name.trim() ? "Give the project a name."
-    : free.refusal && folder === undefined ? free.refusal.message
-    : folder === undefined ? "Off until a free folder is found."
-    : !folder.startsWith("/") ? "Enter the full path of the folder, starting with “/”."
-    : named && wrongAim(named)));
+    : notReady(account) ?? initiative?.off ?? begins?.off ?? (named && wrongAim(named)));
 
   const send = (sent: Tapped) => {
     tell(sent);
     host.recall(at, sent.body, sent.requestId);
     void change.send<Begun, BeginWithLead>(paths.beginnings, sent.body, {
+      copies: !!sent.body.project?.checkout,
       say: fresh ? "The project is there, and its Lead has started with your words" : begins ? "The initiative is there. The Lead has started with your words" : "The Lead has started and gets your words", at,
       // Whatever became of the page, nothing of this is left to send.
       done: () => sentAway(host, key, tappedOf(key)),
-      refused: () => { giveBack(host, key, sent.body); tell(undefined); },
+      refused: () => { giveBack(host, key, original(sent)); tell(undefined); if (fresh) form.reveal(); },
       again: tapped !== undefined,
       next: ({ projectId, initiativeId }) => next(projectId, initiativeId),
     });
   };
   const begin = (was: NonNullable<typeof shown.facts>) => {
     const by = was.accounts.find((one) => one.id === was.agent?.accountId);
-    if (by) send({ requestId: host.newId(), newest: was.newest, body: {
-      ...(was.where.project !== undefined ? { projectId: was.where.project } : { project: { name: was.where.name!, folder: was.where.folder! } }),
-      ...(text && { text }), ...(thread && was.thread && { thread: { threadId: thread.id, newest: was.thread.newest } }), ...(draft && { draft: draft.number }),
+    if (by) send({ requestId: host.newId(), newest: was.newest, ...(text !== words.trim() && { prompt: words.trim() }), body: {
+      ...(was.projectId !== undefined ? { projectId: was.projectId } : { project: was.target! }),
+      ...(text && { text }), ...(was.thread && { thread: was.thread }), ...(draft && { draft: draft.number }),
       ...(was.initiative && { initiative: was.initiative.id }), ...(was.aim && { newInitiative: was.aim }),
       ...chosenAccount(by), ...sentAsks(was.agent), ...was.pause,
     } });
   };
   const more = !quiet || !idle;
-  const says = !idle && fresh ? "Create and send" : !idle && account?.limit ? "Try anyway" : undefined;
+  const threadOnly = thread && !words.trim();
+  const says = fresh ? threadOnly ? "Create and send thread" : "Create and send"
+    : threadOnly && project ? "Send thread"
+    : !idle && account?.limit ? "Try anyway" : undefined;
   const nothing = useNothingShown();
   const button = {
     look: "go" as const, change, hush: idle, button: tap, who: whoGets(account && terms(account), model, project?.id, fresh && folder, thread?.newest, initiative?.name, pause?.pause), ...(says ? { size: "sm" as const } : { className: ROUND }), ...askingFirst(account),
-    about: [notesOf(id, account, project?.paused), thread?.says, draft && `${id}-draft`, fresh && (locked || !start.takes) && "new-project-what"].filter(Boolean).join(" "),
+    about: [notesOf(id, account, project?.paused), thread?.says, draft && `${id}-draft`, fresh && "new-project-what"].filter(Boolean).join(" "),
   };
-  return (
+  const composer = (
     <>
-      <Words id={id} label={label} placeholder={label} begins={begins} written={{ text: words, set: written.set, told: tapped ?? written.told }} busy={change.busy} tap={tap} draft={draft !== undefined}
+      <Words id={id} label={label} placeholder={label} begins={begins} written={{ text: words, set: written.set, told: pending }} busy={change.busy} tap={tap} draft={draft !== undefined} waits={!!thread}
         above={draft && <DraftChip id={`${id}-draft`} draft={draft} sent={locked} />} undo={({ currentTarget }) => {
           if (online) undo(currentTarget);
           else changing.current = { button: currentTarget, pending };
@@ -368,73 +376,27 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
           </Tool>
         )}{project?.paused && <Note of="pause">The project is paused.</Note>}</>}>
         {tapped || leftOver ? <Act key="send" {...button} shown={nothing} off={off} onAct={() => (tapped ? send(tapped) : leftOver?.again?.())}>{says ?? SEND}</Act>
-          : <Act key="send" {...button} shown={shown} off={off} onAct={begin}>{says ?? SEND}</Act>}
+          : idle ? <Act key="send" {...button} second={form.busy} shown={lead} off={without} onAct={() => undefined}>{says ?? SEND}</Act>
+          : <Act key="send" {...button} second={form.busy} shown={shown} off={off} onAct={begin}>{says ?? SEND}</Act>}
       </Words>
       {more && project && <p><ProjectName of={project} /> has no Lead yet. A Lead reads the project and proposes tasks. It also sees the questions of workers before you do.</p>}
       {more && accounts?.length === 0 && <p>No agent tool was found. Look at <a className="text-primary" href={href(["accounts"])}>Agents and plans</a>. Your words stay here.</p>}
       {more && account && (
         <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 text-sm">
-          <p className="text-muted-foreground"><PaidBy account={account} /></p>
           <NotListed account={account} asks={agent?.asks} />
           <Known account={account} below />
           {text && (notReady(account) !== undefined || account.limit) && <Stays />}
         </div>
       )}
-      {fresh && <NewHere field={id} start={start} set={set} name={name} folder={folder} refusal={start.folder === undefined ? free.refusal?.message : undefined} locked={locked} demo={demo} take={take} beside={begins !== undefined} />}
     </>
   );
-}
-
-/** What the tap makes besides, and how to have it otherwise. */
-function NewHere({ field, start, set, name, folder, refusal, locked, demo, take, beside }: {
-  field: string; start: Start; set: (more: Changes) => void; name: string; folder: string | undefined; refusal: string | undefined; locked: boolean; demo: boolean; take: ((project: string) => void) | undefined; /** The initiative is what the words are for, so it has a name of its own beside this. */ beside: boolean;
-}) {
-  const named = name.trim() !== "";
-  // While the next one is looked for, the last one stays, so that nothing below it jumps.
-  const [last, setLast] = useState(folder);
-  if (folder !== undefined && folder !== last) setLast(folder);
-  if (start.takes && take && !locked) return (
-    <section aria-labelledby="new-project" className="grid grid-cols-[minmax(0,1fr)] gap-4 border-t border-border pt-3">
-      <div className="flex items-center justify-between gap-2">
-        <h2 id="new-project" tabIndex={-1} className="text-base font-semibold">Your repository</h2>
-        <Button variant="outline" size="sm" className="touch:min-h-touch" onClick={() => { set({ takes: undefined }); focusOn("takes-own"); }}>Back to a new folder</Button>
-      </div>
-      <ChooseRepository pick={({ id }) => { set({ takes: undefined }); take(id); }} />
-    </section>
-  );
+  if (!fresh) return composer;
+  const only = !aim && !context && (idle || !standalone && !form.shown.changed.length);
   return (
-    <section aria-label="New project" className="grid grid-cols-[minmax(0,1fr)] gap-4 border-t border-border pt-3">
-      <fieldset disabled={locked} className="grid grid-cols-[minmax(0,1fr)] gap-4">
-        <Field label={beside ? "Name of the project" : "Name"} hint={guessed(start.name === undefined && !locked, name)}>
-          {(ids) => <input {...ids} value={name} autoComplete="off" onChange={(event) => set({ name: event.target.value })} onBlur={() => { if (!name.trim()) set({ name: undefined }); }} />}
-        </Field>
-        {start.folder === undefined ? (
-          <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1">
-            <p id="new-project-what" aria-busy={(named && folder === undefined) || undefined}>{refusal !== undefined && folder === undefined ? <Inert text={refusal} />
-              : !named ? "Orchard makes a folder for it with an empty git repository, and nothing on GitHub."
-              : last === undefined ? "Looking for a free folder…" : <>Orchard makes the folder <code className="wrap-anywhere"><Inert text={last} /></code> with an empty git repository, and nothing on GitHub.</>}</p>
-            <div className="flex flex-wrap gap-x-4 gap-y-1">
-              <button type="button" className="link touch:min-h-touch" onClick={() => { set({ folder: last ?? "" }); focusOn("new-folder"); }}>Change the folder</button>
-              {!demo && take && <button id="takes-own" type="button" className="link touch:min-h-touch" onClick={() => { set({ takes: true }); focusOn("new-project"); }}>Use a repository that I have</button>}
-            </div>
-          </div>
-        ) : (
-          <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-1">
-            <div className="field">
-              <label htmlFor="new-folder">New folder</label>
-              <p className="quiet" id="new-project-what">Orchard makes it with an empty git repository, and nothing on GitHub. Choose a folder that does not exist yet.</p>
-              <input id="new-folder" aria-describedby="new-project-what" value={start.folder} spellCheck={false} autoComplete="off" autoCapitalize="off" onChange={(event) => set({ folder: event.target.value })} />
-            </div>
-            <button type="button" className="link touch:min-h-touch" onClick={() => { set({ folder: undefined }); focusOn(field); }}>Let Orchard choose the folder</button>
-          </div>
-        )}
-        {!beside && <More title="Name an initiative, if you like" open={start.aim !== undefined}>{() => (
-          <div role="group" aria-label="Initiative" className="grid w-full grid-cols-[minmax(0,1fr)] gap-4">
-            <p className="text-muted-foreground">An initiative joins several tasks to one goal. Without one the Lead may suggest it.</p>
-            <IntentFields intent={start.aim} set={(aim) => set({ aim })} />
-          </div>
-        )}</More>}
-      </fieldset>
-    </section>
+    <>
+      {form.fields(!!begins, standalone ? composer : undefined, only)}
+      {idle && named && <p>{wrongAim(named) ?? "Write to the Lead to include this initiative."}</p>}
+      {!standalone && composer}
+    </>
   );
 }

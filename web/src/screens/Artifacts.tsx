@@ -8,7 +8,9 @@ import { Inert } from "../text/Text.tsx";
 import { openableAddress } from "../ui/chips.ts";
 import { firstFields, whatItIs } from "../ui/kinds.ts";
 import { hasOwnPart } from "../ui/phases.ts";
+import { menuOf, MoreAbout } from "../ui/more.tsx";
 import { openPanel } from "../ui/route.ts";
+import { artifactPanel } from "../ui/tabs.ts";
 import { count } from "../ui/words.ts";
 import { FieldValue, KindIcon } from "./Artifact.tsx";
 import { doPanel } from "./OnTask.tsx";
@@ -17,6 +19,7 @@ import { OpenLink, OpenOutside } from "./OpenLink.tsx";
 // The things outside that belong to a task: a pull request, a flag, a ticket. Each opens beside the task.
 
 export interface Opens {
+  taskId: string;
   chosen: string | undefined;
   open: (id: string) => void;
   /** The address that opens one of them. */
@@ -44,11 +47,11 @@ export const Called = ({ of }: { of: Pick<ArtifactSummary, "icon" | "kind" | "li
   return <span className="min-w-0 truncate">{is !== undefined && <><span className="font-normal text-muted-foreground"><Inert text={is} /></span>{" "}</>}<Inert text={of.title} /></span>;
 };
 
-export function Rows({ of, chosen, open, to }: Opens & { of: TaskArtifact[] }) {
+export function Rows({ of, taskId, chosen, open, to }: Opens & { of: TaskArtifact[] }) {
   if (!of.length) return null;
   return (
     <ul className="grid list-none divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
-      {of.map((one) => <Row key={one.linkId} of={one} on={one.artifact.id === chosen} open={open} to={to(one.artifact.id)} />)}
+      {of.map((one) => <Row key={one.linkId} of={one} about={artifactPanel(taskId, one.artifact.id)} on={one.artifact.id === chosen} open={open} to={to(one.artifact.id)} />)}
     </ul>
   );
 }
@@ -61,7 +64,7 @@ export function tapped(e: MouseEvent<HTMLElement>, id: string, open: (id: string
   open(id);
 }
 
-function Row({ of: { artifact, held }, on, open, to }: { of: TaskArtifact; on: boolean; open: (id: string) => void; to: string }) {
+function Row({ of: { artifact, held }, about, on, open, to }: { of: TaskArtifact; about: string; on: boolean; open: (id: string) => void; to: string }) {
   const { id, icon, state, asks, unseen, fields } = artifact;
   const [outside, openOutside] = useState<string>();
   const address = openableAddress(artifact.link);
@@ -72,7 +75,7 @@ function Row({ of: { artifact, held }, on, open, to }: { of: TaskArtifact; on: b
       <div className="flex min-w-[min(13rem,100%)] flex-1 items-center gap-3">
         <KindIcon icon={icon} />
         <div className="grid min-w-0 flex-1 gap-0.5">
-          <a href={to} onClick={(e) => tapped(e, id, open)} aria-current={on || undefined} className="truncate font-semibold text-foreground no-underline outline-none touch:-my-3 touch:py-3 after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid"><Called of={artifact} /></a>
+          <a {...menuOf(about)} href={to} onClick={(e) => tapped(e, id, open)} aria-current={on || undefined} className="truncate font-semibold text-foreground no-underline outline-none touch:-my-3 touch:py-3 after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring focus-visible:after:outline-solid"><Called of={artifact} /></a>
           <p className="flex min-w-0 flex-wrap items-center gap-x-2.5 text-sm text-muted-foreground">
             {state === "gone" ? <span>It is gone</span> : state === "new" ? <span>Not read yet</span> : (<>
               {state === "unknown" && <span>Cannot be read now</span>}
@@ -90,7 +93,8 @@ function Row({ of: { artifact, held }, on, open, to }: { of: TaskArtifact; on: b
         {waits ? <span className="shrink-0 text-sm"><Sign state="action">Needs you</Sign></span>
           : unseen > 0 && <span className="shrink-0 rounded-full bg-working-soft px-2 py-0.5 text-xs font-semibold text-working">{count(unseen, "update")}</span>}
         {address !== undefined && <OpenOutside address={address} about={artifact.title} onOpen={openOutside} className="relative z-1" />}
-        <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+        <MoreAbout about={about} name={artifact.title} className="relative z-1 size-touch" />
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground touch:hidden" />
       </span>
       <OpenLink url={outside} close={() => openOutside(undefined)} />
     </li>

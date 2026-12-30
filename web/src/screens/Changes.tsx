@@ -4,6 +4,8 @@ import { Button } from "../components/button.tsx";
 import { Changed, ChevronRight, Outside, PullRequest as Pull } from "../components/icons.tsx";
 import { Opens as Opening, ROW, ROWS } from "../components/row.tsx";
 import { Inert } from "../text/Text.tsx";
+import { menuOf, MoreAbout } from "../ui/more.tsx";
+import { artifactPanel } from "../ui/tabs.ts";
 import { isReviewer, pullsOf } from "../ui/phases.ts";
 import { More, Quote } from "../ui/parts.tsx";
 import { useHandsOver } from "../ui/use.ts";
@@ -137,10 +139,11 @@ function There({ sent, view, artifacts: { open } }: { sent: SentPullRequest; vie
     <section aria-labelledby="there" className="grid grid-cols-[minmax(0,1fr)] rounded-lg border border-border [&_li:last-child>a]:rounded-b-lg">
       <div className="flex min-h-13 flex-wrap items-center gap-x-2.5 px-4 py-2">
         <Pull className="size-4 shrink-0" />
-        <h3 id="there" className="min-w-0 flex-[1_1_14rem] truncate text-base font-semibold"><Inert text={sent.title} /> <span className="font-normal text-muted-foreground">#{sent.number}</span></h3>
+        <h3 id="there" {...(artifact && menuOf(artifactPanel(task.id, artifact.id)))} className="min-w-0 flex-[1_1_14rem] truncate text-base font-semibold"><Inert text={sent.title} /> <span className="font-normal text-muted-foreground">#{sent.number}</span></h3>
         {state && <PrBadge state={state} />}
         {address && <a href={address} target="_blank" rel="noreferrer" className="inline-flex min-h-8 items-center gap-2 px-1 text-sm font-semibold text-foreground no-underline hover:underline touch:min-h-touch">GitHub <Outside className="size-3.5" /></a>}
-        {artifact && <Button variant="ghost" size="icon" aria-label="All about this pull request" onClick={() => open(artifact.id)}><ChevronRight /></Button>}
+        {artifact && <MoreAbout about={artifactPanel(task.id, artifact.id)} name={sent.title} className="size-touch" />}
+        {artifact && <Button {...menuOf(artifactPanel(task.id, artifact.id))} variant="ghost" size="icon" aria-label="All about this pull request" onClick={() => open(artifact.id)}><ChevronRight /></Button>}
       </div>
       {sent.allowedBy && <p className="px-4 pb-2 text-sm text-muted-foreground">{sent.beforeYes ? "Opened by itself. You have not accepted this work yet." : "Opened by rule"}</p>}
       {artifact && <div className="px-4 pb-3"><StepBar of={artifact} /></div>}

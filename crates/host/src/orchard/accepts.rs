@@ -28,6 +28,7 @@ impl Orchard {
         let only_by_tap = self.store.lead_only_by_tap(SPACE, project).await?;
         let (own, packs) = self.all_packs().await?;
         Ok(WhoAccepts {
+            lead_acts: self.store.lead_acts(SPACE, project).await?,
             settings: (settings.into_iter())
                 .map(|one| shown(one, &packs, &own))
                 .collect(),

@@ -27,9 +27,11 @@ const STATUS: Record<T.Refusal["error"], number> = {
 
 class Refused extends Error {
   readonly error: T.Refusal["error"];
-  constructor(error: T.Refusal["error"], message: string) {
+  readonly archiveBlocked: T.ArchiveBlocked | undefined;
+  constructor(error: T.Refusal["error"], message: string, archiveBlocked?: T.ArchiveBlocked) {
     super(message);
     this.error = error;
+    this.archiveBlocked = archiveBlocked;
   }
 }
 
@@ -450,8 +452,8 @@ export class Mock {
       this.#openIn(body.projectId, body.initiative);
     }
     if (fresh && !fresh.folder.startsWith("/")) throw new Refused("invalid", "Enter the full path of the new folder, starting with “/”.");
-    if (fresh && this.#isThere(fresh.folder)) throw new Refused("blocked", `There is already something at ${fresh.folder}. Choose another folder.`);
-    const project = fresh ? this.#newProject({ requestId: "", name: fresh.name, repo: fresh.folder, git: `${fresh.folder}/.git`, base: "main", checks: [] }) : this.project(body.projectId!);
+    if (fresh && !fresh.checkout && this.#isThere(fresh.folder)) throw new Refused("blocked", `There is already something at ${fresh.folder}. Choose another folder.`);
+    const project = fresh ? this.#newProject({ requestId: "", name: fresh.name, repo: fresh.folder, git: `${fresh.folder}/.git`, base: "main", checks: [], ...fresh.checkout }) : this.project(body.projectId!);
     this.#setLead(project, { requestId: "", accountId: account.id, startsItself: false, ...(body.asks && { asks: body.asks }) });
     const initiative = aim ? this.#newInitiative(project.id, { requestId: "", ...aim }).id : body.initiative;
     const last = this.#talk(project.id).at(-1);
@@ -1024,14 +1026,17 @@ export class Mock {
       pullRequests: sent.filter(({ pullRequest }) => pullRequest.stands === "open")
         .map(({ taskId, title, pullRequest }) => ({ taskId, title, number: pullRequest.number!, url: pullRequest.address! })),
       waitedForBy: this.world.tasks.filter((task) => task.projectId !== projectId && elsewhere.has(task.id)).map(({ id: taskId, title }) => ({ taskId, title })),
-      halfSent: sent.filter(({ pullRequest: { state, letBe } }) => (state === "sending" || state === "half") && !letBe).map(({ taskId, title }) => ({ taskId, title })),
+      halfSent: sent.filter(({ pullRequest: { state, letBe } }) => (state === "sending" || state === "half") && !letBe)
+        .map(({ taskId, title, pullRequest: { shown, state } }) => ({ taskId, title, shown, state })),
+      flags: mine.flatMap(({ id: taskId, title, rollouts }) => rollouts.filter(({ state, share, can }) => !["over", "left", "replaced"].includes(state) && (share !== "0%" || can.includes("off")))
+        .map(({ id, artifactId, flag, shown, share }) => ({ taskId, title, id, artifactId, flag, shown, revision: Number(shown.slice(1)), ...(share !== undefined && { share }) }))),
     };
   }
 
   #archive(projectId: string, body: T.ArchiveProject): void {
     const now = this.#archiving(projectId);
-    const [half] = now.halfSent;
-    if (half) throw new Refused("blocked", `The pull request of “${half.title}” did not get to its end. Finish it or leave it as it is, on the page of that task. Then you can archive the project.`);
+    const { halfSent, flags } = now;
+    if (halfSent.length || flags.length) throw new Refused("blocked", "This project cannot be archived yet.", { halfSent, flags });
     if (now.openTasks !== body.openTasks || now.pullRequests.length !== body.pullRequests.length || now.waitedForBy.length !== body.waitedForBy.length) throw outdated("Something in this project changed meanwhile. Look at it again.");
     delete this.project(projectId).paused;
     this.pause(projectId, body);
@@ -1228,7 +1233,7 @@ export class Mock {
       return reply(200, answer);
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
-      return reply(STATUS[error.error], { error: error.error, message: error.message } satisfies T.Refusal);
+      return reply(STATUS[error.error], { error: error.error, message: error.message, ...(error.archiveBlocked && { archiveBlocked: error.archiveBlocked }) } satisfies T.Refusal);
     }
   }
 
@@ -1362,6 +1367,12 @@ export class Mock {
     if (kind === "projects" && part === "may-create") {
       if (!repeat) this.#setMayCreate(id, body);
       return this.#mayCreate(id);
+    }
+    if (kind === "new-folder") {
+      if (repeat) return this.project(repeat);
+      const { folder, name, requestId } = body as T.CreateFolder;
+      if (this.#isThere(folder)) throw new Refused("blocked", `There is already something at ${folder}.`);
+      return this.#newProject({ requestId, name, repo: folder, git: `${folder}/.git`, base: "main", checks: [] });
     }
     if (kind === "beginnings") {
       const [projectId, initiativeId] = (repeat ?? this.#beginWithLead(body)).split(" ");
@@ -2850,10 +2861,13 @@ export class Mock {
     this.#leadRests(project.id, "You stopped it.");
     lead.status = "stopped";
     lead.run.ending = "stopped";
-    for (const task of this.world.tasks.filter((t) => t.projectId === project.id)) {
-      for (const r of task.requests) if (r.state === "open" && r.with === "lead") r.with = "owner";
-    }
+    this.#leadGivesBack(project.id);
     this.changed([], [project.id]);
+  }
+
+  /** What was with the Lead comes to the owner. */
+  #leadGivesBack(projectId: string): void {
+    for (const task of this.world.tasks) for (const r of task.requests) if (task.projectId === projectId && r.state === "open" && r.with === "lead") r.with = "owner";
   }
 
   /** Refuses what the Host refuses. */
@@ -3035,7 +3049,8 @@ export class Mock {
       const flow = one.since === "gone" ? undefined : flows.find((flow) => flow.id === one.workflow);
       return { ...one, ...(flow && { fingerprint: flow.fingerprint }) };
     });
-    return { settings, ...(why && { onlyByTap: why }) };
+    const leadActs = this.#rights.get(id)?.who === "lead" || this.artifacts.rules(id).rules.some(({ who }) => who === "lead");
+    return { settings, leadActs, ...(why && { onlyByTap: why }) };
   }
 
   #setAccepts(id: string, body: T.SetAccepts): void {
@@ -3056,21 +3071,25 @@ export class Mock {
   #setLead(project: T.Project, body: T.SetLead): void {
     const { lead } = project;
     if (lead?.accountId !== body.was?.accountId || lead?.startsItself !== body.was?.startsItself || JSON.stringify(lead?.asks) !== JSON.stringify(body.was?.asks)) throw outdated("The Lead was changed after this was shown.");
-    if (lead?.status === "working" && lead.accountId !== body.accountId && lead.run?.generation !== body.working) throw outdated("The Lead began after this was shown.");
+    if ((lead?.status === "working" ? lead.run?.generation : undefined) !== body.working) throw outdated("The Lead began or ended after this was shown.");
+    const account = body.accountId === undefined ? undefined : this.#account(body.accountId);
+    if (account && body.startsItself && account.starts === "ask" && account.byUse === undefined) throw new Refused("forbidden", `${account.name} never starts by itself.`);
+    if (account && body.startsItself) this.#canAskAlone(account, body.asks);
+    else if (account) this.#canAsk(account, body.asks);
+    // All that can be refused came before.
     if (lead?.accountId !== body.accountId) {
       for (const one of this.accepts.get(project.id) ?? []) if (one.leadAccountId !== undefined) one.endedAt ??= iso();
+      this.artifacts.endLead(project.id);
+      if (this.#rights.get(project.id)?.who === "lead") this.#setRight(project.id, undefined);
     }
     const as = (one: { accountId?: string; asks?: T.Asks } | undefined) => one?.accountId === undefined ? undefined : { accountId: one.accountId, ...(one.asks && { asks: one.asks }) };
     const stops = lead?.status === "working" && lead.accountId !== body.accountId ? lead.run?.generation : undefined;
     if (stops !== undefined) this.#stopLead(project, { generation: stops });
     const [was, now] = [as(lead), as(body)];
+    if (JSON.stringify(was) !== JSON.stringify(now) && fates.goesNotOn(lead?.run, "The Lead of the project was changed.")) this.#leadGivesBack(project.id);
     if (JSON.stringify(was) !== JSON.stringify(now)) this.#mark(project.id, { what: "changed", ...(was && { was }), ...(now && { now }), ...(stops !== undefined && { ended: stops }) });
-    if (!body.accountId) delete project.lead;
+    if (!account) delete project.lead;
     else {
-      const account = this.#account(body.accountId);
-      if (body.startsItself && account.starts === "ask" && account.byUse === undefined) throw new Refused("forbidden", `${account.name} never starts by itself.`);
-      if (body.startsItself) this.#canAskAlone(account, body.asks);
-      else this.#canAsk(account, body.asks);
       const { detail: _, asks: _asks, ...before } = project.lead ?? { status: "idle" as const, isEnding: false, had: 0, waiting: [] };
       project.lead = { ...before, accountId: account.id, startsItself: body.startsItself, ...(body.asks && { asks: body.asks }) };
     }

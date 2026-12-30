@@ -1,5 +1,5 @@
 import { cn } from "cn";
-import type { Account, Phase, Task, Thread } from "../api/types.ts";
+import type { Account, Phase, Task } from "../api/types.ts";
 import * as paths from "../api/paths.ts";
 import { ChevronRight, Talk } from "../components/icons.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
@@ -12,6 +12,7 @@ import { opensElsewhere } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
 import { accountName, isRunning, stateWord } from "../ui/words.ts";
 import { PhaseCard, PhaseCards, StepLine } from "./PhaseCards.tsx";
+import { RowLink } from "./RowLink.tsx";
 import { panelOf } from "./Shown.tsx";
 import { useStanding } from "./TaskHead.tsx";
 
@@ -108,13 +109,16 @@ function ToTalk({ phase, accounts }: { phase: Phase; accounts: Account[] | undef
 
 function FromThread({ task, accounts }: { task: Task; accounts: Account[] | undefined }) {
   const { threadId, begins } = task.cameFrom!;
-  const run = useRead(paths.read.threads).value?.find(({ id }: Thread) => id === threadId)?.run;
+  const thread = useRead(paths.read.threads).value?.find(({ id }) => id === threadId);
+  const run = thread?.run;
   const account = accounts?.find(({ id }) => id === run?.accountId);
   return (
-    <PanelLink panel={`thread.${threadId}`} title={begins} className={STRIP}>
-      <span className="max-w-full min-w-0 truncate font-semibold [&_*]:whitespace-nowrap">{account ? <Agent account={account} of={run} /> : <Inert text={begins} />}</span>
-      <End>Thread</End>
-    </PanelLink>
+    <div className="mt-auto flex items-center gap-1">
+      <RowLink of={thread} panel={`thread.${threadId}`} title={begins} className={cn(STRIP, "mt-0 min-w-0 flex-1")}>
+        <span className="max-w-full min-w-0 truncate font-semibold [&_*]:whitespace-nowrap">{account ? <Agent account={account} of={run} /> : <Inert text={begins} />}</span>
+        <End>Thread</End>
+      </RowLink>
+    </div>
   );
 }
 

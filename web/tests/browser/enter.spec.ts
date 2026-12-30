@@ -1,7 +1,8 @@
 // Guards tap, rights: Enter sends nothing until the owner could read who gets it
 import type { Page } from "@playwright/test";
 import type { Mock } from "../../mock/server.ts";
-import { addProject, expect, holdRequest, NOTHING_SENT, pickInitiative, picker, rested, SEND, sendAs, takeRow, takes, test, turning, usually } from "./orchard.ts";
+import { holds, sendAtOnce } from "./atOnce.ts";
+import { addProject, expect, holdRequest, NOTHING_SENT, pickInitiative, picker, reads, rested, SEND, sendAs, takeRow, takes, test, turning, usually } from "./orchard.ts";
 
 // Enter sends like a tap: only what the owner can have read, and to whom they can have read. Where a finger types it begins a new line.
 test.beforeEach(() => test.skip(test.info().project.name === "phone", "A finger types a new line."));
@@ -69,75 +70,12 @@ test("Enter after another account began to pay sends nothing until the owner has
   expect(orchard.sent().map(({ path, body }) => [path, body.text])).toEqual([[PACK, "Ring by day"]]);
 });
 
-/**
- * Presses Enter in the words, or taps or presses a key on the button, in the very moment in which the page first says `says`, faster than anybody can read that. With
- * `words` it writes them first.
- */
-const sendAtOnce = (page: Page, says: string, { words, button: by }: { words?: string; button?: "tap" | "Enter" | " " | "held" | "before" | "longer" | "menu" } = {}) => page.evaluate(({ says, words, by }) => {
-  const press = (kind: string, on: HTMLElement, key: string) => on.dispatchEvent(new KeyboardEvent(kind, { key, bubbles: true, cancelable: true }));
-  if (by === "before") {
-    const button = [...document.querySelectorAll<HTMLElement>("[data-slot=words] button")].find((one) => one.textContent === "Send")!;
-    button.focus();
-    press("keydown", button, " ");
-  }
-  const look = new MutationObserver(() => {
-    const fields = [...document.querySelectorAll<HTMLTextAreaElement>("[data-slot=words] textarea")];
-    const field = fields.find((one) => one === document.activeElement) ?? fields[0];
-    // The panel stands beside the page, and what it is about stands in the page.
-    if (!field || ![document.querySelector("main"), field.closest("aside")].some((one) => one?.textContent!.includes(says))) return;
-    look.disconnect();
-    // Only once the news was drawn, or the button would already say something else when the page looks at it.
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (words !== undefined) {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, words);
-        field.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-      setTimeout(() => {
-        const button = [...field.closest("[data-slot=words]")!.querySelectorAll("button")].find((one) => /^(Send|Queue|Steer|Interrupt|Create and send|Try anyway)$/.test(one.textContent!))!;
-        document.body.dataset.pressed = `Send off: ${button.getAttribute("aria-disabled")}`;
-        if (by === "longer") {
-          const mac = /^(Mac|iP)/.test(navigator.platform);
-          field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
-        } else if (by === "menu") {
-          [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((one) => one.textContent!.startsWith("Queue"))!.click();
-        } else if (by === "tap") {
-          // All that belongs to one tap, or the page holds it back because a finger seems to be down still.
-          for (const kind of ["pointerdown", "pointerup", "click"]) button.dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, pointerId: 1, detail: kind === "click" ? 1 : 0 }));
-        } else if (by) {
-          // What the browser makes of a key on a button.
-          button.focus();
-          const key = by === "Enter" ? by : " ";
-          if (by !== "before") press("keydown", button, key);
-          // The space bar clicks as it goes up, and by then the button can take a key again.
-          setTimeout(() => {
-            press("keyup", button, key);
-            button.click();
-          }, by === "held" ? 700 : 0);
-        } else press("keydown", field, "Enter");
-      }, 30);
-    }));
-  });
-  look.observe(document.body, { subtree: true, childList: true, characterData: true });
-}, { says, words, by });
-
 /** That it was no other rule that held it back, and that the words stay. */
 const heldBack = async (page: Page, sent: () => unknown[], why = TOO_NEW) => {
   await expect(page.locator("body")).toHaveAttribute("data-pressed", "Send off: false");
   await expect(page.getByText(why)).toBeVisible();
   await expect(page.locator("[data-slot=words]").filter({ hasText: why }).locator("textarea")).toHaveValue("Ring by day");
   expect(sent()).toEqual([]);
-};
-
-/** Holds back what the Host answers there, until the test lets it come. */
-const holds = (mock: Mock, path: string) => {
-  const { handle } = mock;
-  let come = () => {};
-  const held = new Promise<void>((done) => (come = done));
-  mock.handle = async (req, res) => {
-    if (req.method === "GET" && req.url!.startsWith(path)) await held;
-    return handle.call(mock, req, res);
-  };
-  return come;
 };
 
 test("Enter right after another account began to pay, while nothing was written yet, sends nothing", async ({ page, orchard }) => {
@@ -190,23 +128,76 @@ test("Enter right after the page could first say who becomes the Lead sends noth
   await expect(wish(page)).toHaveValue("Ring by day");
   await expect(send(page)).toBeDisabled();
   await rested(send(page));
-  await sendAtOnce(page, "On your ChatGPT plan");
+  await sendAtOnce(page, "ChatGPT plan");
   come();
   await heldBack(page, orchard.sent);
 });
 
-test("Enter right after the first Lead began to cost more, while nothing was written yet, sends nothing", async ({ page, orchard }) => {
-  const { mock } = orchard;
-  withoutLead(mock);
+for (const [where, address] of [["the first Lead", "projects/prj-pack/new"], ["the Lead", "projects/prj-pack?panel=lead.prj-pack"], ["a new thread", "threads/new"]] as const)
+  test(`another bill for ${where} has to be read before Enter sends, also if it came while nothing was written yet`, async ({ page, orchard }) => {
+    const { mock } = orchard;
+    const codex = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
+    Object.assign(codex, { byUse: { mark: "m", number: 1 }, billed: "by_use", pays: "Your company, by use." });
+    if (where === "the first Lead") withoutLead(mock);
+    else mock.project("prj-pack").lead!.accountId = codex.id;
+    await orchard.open(address);
+    if (where !== "the Lead") await takes(page, /^Codex/);
+    const field = page.locator("[data-slot=words] textarea"), read = page.getByRole("button", { name: "I read what changed" });
+    // Beside the field stands one word for both, and the whole bill behind it.
+    await expect(page.getByText("Paid by use", { exact: true }).first()).toBeVisible();
+    await expect(read).toHaveCount(0);
+    codex.pays = "Costs ten times as much now.";
+    mock.changed();
+    await expect(read).toBeVisible();
+    await expect(await picker(page)).toContainText(codex.pays);
+    await page.keyboard.press("Escape");
+    await field.fill("Ring by day");
+    await rested(send(page));
+    await field.press("Enter");
+    await expect(page.getByText("Send was off when you pressed Enter, so nothing was sent.")).toBeVisible();
+    await expect(field).toHaveValue("Ring by day");
+    expect(orchard.sent()).toEqual([]);
+    await read.click();
+    await expect(read).toHaveCount(0);
+    // With words there, a new bill is still one change and stands there once.
+    codex.pays = "Costs less again.";
+    mock.changed();
+    await expect(page.getByRole("status").filter({ hasText: "Changed while you were here" })).toHaveText("Changed while you were here: what Codex costs or may do. Nothing was sent.");
+    await read.click();
+    await rested(send(page));
+    await field.press("Enter");
+    await expect.poll(() => orchard.sent().length).toBe(1);
+  });
+
+for (const who of ["the Lead", "a thread"]) test(`another bill that came while ${who} was at work holds back no message to that run, and has to be read before the next one starts`, async ({ page, orchard }) => {
+  const { mock } = orchard, isLead = who === "the Lead";
   const codex = mock.world.accounts.find(({ id }) => id === "acc-codex")!;
-  codex.byUse = { mark: "m", number: 1 };
-  await orchard.open("projects/prj-pack/new");
-  await takes(page, /^Codex/);
+  Object.assign(codex, { byUse: { mark: "m", number: 1 }, billed: "by_use", pays: "Your company, by use." });
+  const { id } = isLead ? { id: "" } : mock.threads.start({ text: "One", accountId: codex.id });
+  await orchard.open(isLead ? "projects/prj-orchard?panel=lead.prj-orchard" : `threads/${id}`);
+  const field = page.locator("[data-slot=words] textarea"), read = page.getByRole("button", { name: "I read what changed" });
+  await field.fill("One more thing");
   await rested(send(page));
-  await sendAtOnce(page, "ten times as much", { words: "Ring by day" });
-  codex.pays = "Costs ten times as much now.";
-  mock.changed();
-  await heldBack(page, orchard.sent);
+  await reads(page, "/api/accounts", () => {
+    codex.pays = "Costs ten times as much now.";
+    mock.changed();
+  });
+  await rested(send(page));
+  await field.press("Enter");
+  await expect.poll(() => orchard.sent().length).toBe(1);
+  await expect(read).toHaveCount(0);
+  if (isLead) mock.leadReplies("prj-orchard", "Done.");
+  else mock.agentReplies(id, "Done.");
+  await expect(page.getByRole("log").getByText("Done.")).toBeVisible();
+  await expect(read).toBeVisible();
+  await field.fill("And another");
+  await field.press("Enter");
+  await expect(page.getByText("Send was off when you pressed Enter, so nothing was sent.")).toBeVisible();
+  expect(orchard.sent()).toHaveLength(1);
+  await read.click();
+  await rested(send(page));
+  await field.press("Enter");
+  await expect.poll(() => orchard.sent().length).toBe(2);
 });
 
 test("Enter right after the page could first say where a new project comes sends nothing", async ({ page, orchard }) => {
@@ -215,6 +206,7 @@ test("Enter right after the page could first say where a new project comes sends
   await addProject(page);
   await takes(page, /^Codex/);
   const come = holds(mock, "/api/new-folder");
+  await page.getByLabel("Name", { exact: true }).fill("Ring by day");
   await wish(page).fill("Ring by day");
   const create = page.getByRole("button", { name: "Create and send" });
   await expect(create).toHaveAccessibleDescription(/Off until a free folder is found\./);
@@ -405,7 +397,7 @@ const twoNames = (mock: Mock, standsFor: string) => { mock.offers.set("acc-claud
 const answers = (mock: Mock, name: string) => { (mock.phase("t-pays-review")[0].run!.models ??= []).push({ name, answered: true }); };
 
 /** Everything else that decides who gets the words, what they read or what that costs, and what the page says about it. */
-const NEWS: Record<string, { at: string; before?: (mock: Mock) => void; ready?: (page: Page) => Promise<void>; says: string; comes: (mock: Mock) => void; already?: true }> = {
+const NEWS: Record<string, { at: string; before?: (mock: Mock) => void; ready?: (page: Page) => Promise<void>; says: string; comes: (mock: Mock) => void; already?: true; read?: string }> = {
   "the project was paused": { at: "projects/prj-pack/new", says: "The project is paused.", comes: (mock) => { mock.pause("prj-pack"); mock.changed([], ["prj-pack"]); } },
   "the project without a Lead was paused": {
     at: "projects/prj-pack/new", before: withoutLead, ready: (page) => takes(page, /^Codex/),
@@ -466,21 +458,21 @@ const NEWS: Record<string, { at: string; before?: (mock: Mock) => void; ready?: 
     at: "threads/new", before: (mock) => { Object.assign(mock.threads.list()[0]!.run, { accountId: "acc-claude", asks: { model: "opus" } }); twoNames(mock, "claude-opus-9"); },
     ready: (page) => expect(page.locator("[data-slot=words]")).toContainText("Opus 9 (opus)"), says: "Opus 10 (opus)", comes: (mock) => twoNames(mock, "claude-opus-10"),
   },
-  "the thread for a Lead got an answer": { at: "threads/h2/task?project=prj-pack", says: "Twice a day.", comes: (mock) => mock.agentReplies("h2", "Twice a day.") },
+  "the thread for a Lead got an answer": { at: "threads/h2/task?project=prj-pack", read: "the thread, which has a new message", says: "Twice a day.", comes: (mock) => mock.agentReplies("h2", "Twice a day.") },
   "the thread for a first Lead got an answer": {
-    at: "threads/h2/task?project=prj-pack", before: withoutLead, ready: (page) => takes(turning(page), /^Codex/),
+    at: "threads/h2/task?project=prj-pack", read: "the thread, which has a new message", before: withoutLead, ready: (page) => takes(turning(page), /^Codex/),
     says: "Twice a day.", comes: (mock) => mock.agentReplies("h2", "Twice a day."),
   },
   "the initiative for a Lead got another name": {
-    at: "threads/h2/task?project=prj-orchard", ready: (page) => pickInitiative(page, INITIATIVE), says: "Ring twice", comes: renamed,
+    at: "threads/h2/task?project=prj-orchard", read: "the name of the initiative", ready: (page) => pickInitiative(page, INITIATIVE), says: "Ring twice", comes: renamed,
   },
   "the initiative for a first Lead got another name": {
-    at: "threads/h2/task?project=prj-orchard", before: (mock) => withoutLead(mock, "prj-orchard"),
+    at: "threads/h2/task?project=prj-orchard", read: "the name of the initiative", before: (mock) => withoutLead(mock, "prj-orchard"),
     ready: async (page) => { await takes(turning(page), /^Codex/); await pickInitiative(page, INITIATIVE); }, says: "Ring twice", comes: renamed,
   },
 };
 
-for (const [what, { at, before, ready, says, comes, already }] of Object.entries(NEWS))
+for (const [what, { at, before, ready, says, comes, already, read }] of Object.entries(NEWS))
   test(`Enter right after ${what}, ${already ? "with words already there" : "while nothing was written yet"}, sends nothing`, async ({ page, orchard }) => {
     const { mock } = orchard;
     before?.(mock);
@@ -493,7 +485,18 @@ for (const [what, { at, before, ready, says, comes, already }] of Object.entries
     await expect(page.locator("[data-moved]")).toHaveCount(0);
     await sendAtOnce(page, says, already ? {} : { words: "Ring by day" });
     comes(mock);
-    await heldBack(page, orchard.sent);
+    if (!read) return heldBack(page, orchard.sent);
+    // Even without words a thread can go out, so the change already needs the owner's agreement.
+    const panel = turning(page);
+    await expect(page.locator("body")).toHaveAttribute("data-pressed", "Send off: true");
+    await expect(panel.getByText("Send was off when you pressed Enter, so nothing was sent.")).toBeVisible();
+    await expect(field).toHaveValue("Ring by day");
+    await expect(panel.getByText(read, { exact: false })).toBeVisible();
+    const button = panel.getByRole("button", { name: SEND });
+    await expect(button).toBeDisabled();
+    await panel.getByRole("button", { name: "I read what changed" }).click();
+    await expect(button).toBeEnabled();
+    expect(orchard.sent()).toEqual([]);
   });
 
 test("Enter right after the page could first say what the words are about sends nothing", async ({ page, orchard }) => {

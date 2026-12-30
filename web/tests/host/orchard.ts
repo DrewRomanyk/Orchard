@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { expect, test as base, type Page } from "@playwright/test";
-import { newTask, tapsLikeAPerson } from "../browser/orchard.ts";
+import { useRepository, newTask, tapsLikeAPerson } from "../browser/orchard.ts";
 import { preparedDemo } from "./prepared.ts";
 import { Proxy } from "./proxy.ts";
 
@@ -218,6 +218,7 @@ export async function toTask(page: Page, orchard: Orchard, workflow: string, che
   await standIn.getByRole("button", { name: "Allow without a limit" }).click();
   await expect(standIn.getByRole("button", { name: "Allow without a limit" })).toHaveCount(0);
   await page.goto(`${orchard.url}#/projects/new`);
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");

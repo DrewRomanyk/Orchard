@@ -1,5 +1,6 @@
 import { useId, useMemo } from "react";
 import type { InitiativeSummary, Project, TaskSummary } from "../api/types.ts";
+import { RowLink, TaskLink } from "./RowLink.tsx";
 import { Glyph } from "../frame/Glyph.tsx";
 import { groupEdge, GROUPS } from "../frame/state.ts";
 import { Inert } from "../text/Text.tsx";
@@ -131,7 +132,7 @@ function AreaOf({ area: { one, project, shown, fresh }, tasks, initiatives, many
   const inProject = many && <span className="font-normal text-muted-foreground"> <ProjectName of={project} /></span>;
   const links = (
     <ul className="flex list-none flex-wrap gap-x-5 gap-y-1 pt-1 pl-5.5 text-sm">
-      {past.map(({ task, state }) => <li key={task.id}><a href={href(["tasks", task.id])} data-task={task.id} className="text-muted-foreground touch:inline-flex touch:min-h-touch touch:items-center"><Inert text={task.title} /></a>{state === "dropped" && ", dropped"}</li>)}
+      {past.map(({ task, state }) => <li key={task.id}><TaskLink task={task} className="text-muted-foreground touch:inline-flex touch:min-h-touch touch:items-center" />{state === "dropped" && ", dropped"}</li>)}
     </ul>
   );
   // Nothing in it is to come, so all of it is one line.
@@ -139,7 +140,7 @@ function AreaOf({ area: { one, project, shown, fresh }, tasks, initiatives, many
     <section aria-labelledby={id} className="rounded-lg bg-muted/70 px-4 py-1.5">
       <details>
         <Summary className="font-normal text-muted-foreground"><h2 id={id} className={alone ? "sr-only" : "inline text-base font-semibold tracking-normal"}>{one ? <Inert text={one.name} /> : "Without an initiative"}{inProject}</h2> {overWords(past)}</Summary>
-        {one && !alone && <p className="pt-1 pl-5.5 text-sm"><a href={href(["initiatives", one.id])} className="text-primary touch:inline-flex touch:min-h-touch touch:items-center">Its page</a></p>}
+        {one && !alone && <p className="pt-1 pl-5.5 text-sm"><RowLink of={one} href={href(["initiatives", one.id])} className="text-primary touch:inline-flex touch:min-h-touch touch:items-center">Its page</RowLink></p>}
         {links}
       </details>
     </section>
@@ -147,7 +148,7 @@ function AreaOf({ area: { one, project, shown, fresh }, tasks, initiatives, many
   return (
     <section aria-labelledby={id} className="grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg bg-muted/70 px-4 pt-3 pb-4">
       <h2 id={id} className={alone ? "sr-only" : "text-base font-semibold tracking-normal"}>
-        {one ? <a href={href(["initiatives", one.id])} className="text-foreground underline-offset-3 hover:underline touch:inline-flex touch:min-h-touch touch:items-center"><Inert text={one.name} /></a> : "Without an initiative"}
+        {one ? <RowLink of={one} href={href(["initiatives", one.id])} className="text-foreground underline-offset-3 hover:underline touch:inline-flex touch:min-h-touch touch:items-center"><Inert text={one.name} /></RowLink> : "Without an initiative"}
         {inProject}
       </h2>
       {parts.length > 0 && <div className="grid grid-cols-[minmax(0,1fr)] gap-5 overflow-x-auto p-px">{parts.map((part, i) => <Part key={i} part={part} card={card} />)}</div>}
@@ -202,7 +203,7 @@ function Card({ one, tasks }: { one: Shown; tasks: Map<string, TaskSummary> }) {
   return (
     <div role="listitem" className={cn(CARD, groupEdge(group), !quiet && "bg-background", group !== "needs" && !quiet && "hover:border-input")}>
       <div className="flex justify-between gap-2">
-        <a href={href(["tasks", task.id])} data-task={task.id} className={cn(COVERS, TITLE, quiet && "font-medium text-muted-foreground")}><Inert text={task.title} /></a>
+        <TaskLink task={task} className={cn(COVERS, TITLE, quiet && "font-medium text-muted-foreground")} />
         <Glyph state={state} />
       </div>
       <p className="sr-only">{GROUPS[group]}.{waits.length > 0 && <Inert text={` Waiting for ${list(waits.map((title) => `“${title}”`))}.`} />}</p>
@@ -227,7 +228,7 @@ function Elsewhere({ task, here, initiatives }: { task: TaskSummary; here: Proje
   const its = initiatives.find(({ id }) => id === task.initiativeId);
   return (
     <div role="listitem" className={cn(CARD, "border-dashed border-input hover:border-foreground")}>
-      <a href={href(["tasks", task.id])} data-task={task.id} className={cn(COVERS, TITLE, "font-medium")}><Inert text={task.title} /></a>
+      <div className="flex"><TaskLink task={task} className={cn(COVERS, TITLE, "font-medium")} /></div>
       <p className="truncate text-xs text-muted-foreground [&_*]:whitespace-nowrap">{its ? <Inert text={its.name} /> : task.projectId === here.id ? "Without an initiative" : "In another project"}</p>
     </div>
   );

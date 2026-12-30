@@ -2,54 +2,51 @@ import { useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Agent, Asks, Id, Phase, Project } from "../api/types.ts";
 import { Tick } from "../components/choice.tsx";
-import { Agent as Is } from "../talk/Agent.tsx";
+import { Agent as Is, useAgentSays } from "../talk/Agent.tsx";
 import { defaultOf, goesOnAs, isGone, isSameAgent, listed, modelName, nextAs, realName, type Knows, type LastRun } from "../talk/models.ts";
 import { Inert } from "../text/Text.tsx";
+import { lastOfAgent } from "../ui/phases.ts";
 import { href } from "../ui/route.ts";
 import { useRead } from "../ui/use.ts";
+import type { Answered, Next } from "./answer.ts";
 import { AskAgain, Kept, RunsAs } from "./AskAgain.tsx";
 import { type Choosing, type Takes, useChosen, useTakes } from "./Asks.tsx";
+import { pauseFor, terms, whoGets } from "./facts.ts";
 import { LeftOn } from "./Left.tsx";
 import { Limit, Unspent } from "./Limit.tsx";
 import { ModelPicker } from "./ModelPicker.tsx";
+import { Paid, PaidBy } from "./Paid.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
 
-const PLANS = { codex: "ChatGPT", claude: "Claude", antigravity: "Google" };
-
-/** In short, beside its name. */
-export const PaidBy = ({ account }: { account: Account }) => (
-  account.kind === "stand_in" ? "Costs nothing"
-    : account.plugin === undefined && account.byUse === undefined ? `On your ${PLANS[account.kind]} plan`
-    : account.pays && <>Who pays: <Inert text={account.pays} /></>
-);
-
-/** Whether the owner's own plan pays, or nobody. Everybody else comes in the Host's words, see `PaidBy`. */
-export const isOnPlan = ({ kind, plugin, byUse }: Account) => kind === "stand_in" || (plugin === undefined && byUse === undefined);
-
-/** The end of a sentence about an agent: who pays. `brief` is for a heading, and then `PaidBy` stands below it. */
-export const Paid = ({ account, brief = false }: { account: Account; brief?: boolean }) => (
-  account.kind === "stand_in" ? ", which costs nothing"
-    : isOnPlan(account) ? `, on your ${PLANS[account.kind]} plan`
-    : brief ? ", paid by use"
-    : account.pays && <>. Who pays: <Inert text={account.pays.replace(/\.$/, "")} /></>
-);
-
 /** Who works, how, and who pays, inside a sentence. `of` is what it is asked for. */
-export function AgentWords({ account, of = {}, brief, ...rest }: { account: Account; of?: Knows | undefined; exact?: boolean; brief?: boolean | undefined }) {
+export function AgentWords({ account, of = {}, ...rest }: { account: Account; of?: Knows | undefined; exact?: boolean }) {
   return (
     <>
       <Is account={account} of={{ ...of, next: true }} {...rest} inSentence />
-      <Paid account={account} {...(brief !== undefined && { brief })} />
+      <Paid account={account} />
     </>
   );
+}
+
+const nextAgent = (account: Account, asks: Asks | undefined, goesOn: LastRun | undefined) =>
+  goesOn && isSameAgent(goesOn, account.id, asks) ? goesOnAs(asks, goesOn) : nextAs(asks);
+
+/** What an answer or a request for changes starts, in the words beside the button. */
+export function useWhoGoesOn(of: Pick<Answered, "task" | "phase" | "project"> | undefined, next: Next | undefined, account: Account | undefined) {
+  const starts = of && next === "continues" ? account : undefined;
+  const asks = of?.phase.run?.asks;
+  const goesOn = starts && of && lastOfAgent(of.task, of.phase);
+  const { says } = useAgentSays(starts, { of: starts && nextAgent(starts, asks, goesOn), inSentence: true });
+  const ifNew = useIfNew(starts, asks, goesOn);
+  return whoGets(starts && terms(starts), says, ifNew, next, of && pauseFor(of.project, of.task), of?.phase.startsWithout?.says);
 }
 
 /**
  * Who does the next run, in the same words as `AgentWords`. `goesOn` is the last run of the agent that would go on, see
  * `lastOfAgent`.
  */
-export function NextAgent({ account, asks, goesOn, brief }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined; brief?: boolean }) {
-  return <AgentWords account={account} brief={brief} of={goesOn && isSameAgent(goesOn, account.id, asks) ? goesOnAs(asks, goesOn) : nextAs(asks)} />;
+export function NextAgent({ account, asks, goesOn }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined }) {
+  return <AgentWords account={account} of={nextAgent(account, asks, goesOn)} />;
 }
 
 /**
@@ -57,12 +54,19 @@ export function NextAgent({ account, asks, goesOn, brief }: { account: Account; 
  * one.
  */
 export function IfNew({ account, asks, goesOn }: { account: Account; asks: Asks | undefined; goesOn: LastRun | undefined }) {
-  const same = goesOn && account.kind !== "stand_in" && asks?.model === undefined && isSameAgent(goesOn, account.id, asks) ? goesOn : undefined;
-  const offered = useRead(same ? paths.read.models(account.id) : undefined);
-  if (!same || (!offered.value && !offered.refusal)) return null;
+  const other = useIfNew(account, asks, goesOn);
+  if (!other) return null;
+  return <p className="text-muted-foreground">If it cannot go on, a new agent takes over{other.model ? <> with <Inert text={other.model} /></> : <>, and <Inert text={account.name} /> chooses its model</>}.</p>;
+}
+
+function useIfNew(account: Account | undefined, asks: Asks | undefined, goesOn: LastRun | undefined) {
+  const same = account && goesOn && account.kind !== "stand_in" && asks?.model === undefined && isSameAgent(goesOn, account.id, asks) ? goesOn : undefined;
+  const asked = account && same !== undefined && account.plugin === undefined;
+  const offered = useRead(asked ? paths.read.models(account.id) : undefined);
+  if (!same || (asked && !offered.value && !offered.refusal)) return null;
   const list = offered.value?.models, usual = defaultOf(list);
   if (usual && listed(same.model, list) === usual) return null;
-  return <p className="text-muted-foreground">If it cannot go on, a new agent takes over{usual ? <> with <Inert text={realName(usual, list!)} /></> : <>, and <Inert text={account.name} /> chooses its model</>}.</p>;
+  return { model: usual && realName(usual, list!) };
 }
 
 /** What the owner has to know about an agent before their tap starts it. Nothing of it is folded. */
@@ -167,7 +171,7 @@ export function AgentLine({ does, accounts, of, whyNot, phase, alone = false, sh
   // The model button names it itself where two accounts have the same tool, and for the stand-in.
   const isNamed = account?.kind === "stand_in" || accounts.some(({ id, kind }) => id !== account?.id && kind === account?.kind);
   // What costs money for each use stands before the tap everywhere, in short as three words.
-  const inShort = account && [...(isNamed ? [] : [account.name]), ...(isOnPlan(account) ? [] : ["paid by use"])].join(", ");
+  const inShort = account && [...(isNamed ? [] : [account.name]), ...(account.billed === "by_use" ? ["paid by use"] : [])].join(", ");
   return (
     <>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">

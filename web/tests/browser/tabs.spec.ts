@@ -129,7 +129,8 @@ test("a tab has a button that closes it, and a press of the wheel does too", asy
   await opens(page, orchard, PAYS, BUILD, FLAG, PULL);
   if (phone()) {
     // Only the open one has room for it there.
-    await expect(strip(page).getByRole("button")).toHaveText([""]);
+    await expect(strip(page).getByRole("button", { name: /^Close / })).toHaveText([""]);
+    await expect(strip(page).getByRole("button", { name: /^More about / })).toHaveCount(3);
     await strip(page).getByRole("button", { name: "Close #482" }).click();
     await expect(tabs(page)).toHaveText(["Build", "Flag"]);
     await expect(seen(page)).toHaveText("Flag");

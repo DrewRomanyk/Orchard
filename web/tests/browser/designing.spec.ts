@@ -350,7 +350,7 @@ test("a brief that waits shows the whole choice before the tap, in a few words",
 
   // What costs money for each use is no small print.
   const account = orchard.mock.world.accounts.find(({ id }) => id === "acc-codex")!;
-  Object.assign(account, { pays: "Your own key. About $3 for an hour.", byUse: { mark: "m", number: 1 } });
+  Object.assign(account, { billed: "by_use", pays: "Your own key. About $3 for an hour.", byUse: { mark: "m", number: 1 } });
   await page.reload();
   await expect(send.getByText(/^(.+, )?paid by use$/)).toBeVisible();
   await expect(send).not.toContainText("Your own key.");

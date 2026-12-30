@@ -1034,7 +1034,25 @@ pub fn archiving() -> Archiving {
             url: s("https://github.com/tide/timer/pull/12"),
         }],
         waited_for_by: vec![other("t-7", "Alarms on the watch")],
-        half_sent: vec![other("t-2", "Bells")],
+        half_sent: vec![UnfinishedRequest {
+            task_id: s("t-2"),
+            title: s("Bells"),
+            shown: SendingShown {
+                id: s("s1"),
+                tries: 2,
+            },
+            state: SendingState::Half,
+        }],
+        flags: vec![WatchedFlag {
+            task_id: s("t-3"),
+            title: s("Ringing"),
+            id: s("r1"),
+            artifact_id: s("a1"),
+            flag: s("loud"),
+            revision: 4,
+            shown: s("shown"),
+            share: Some(s("20%")),
+        }],
     }
 }
 
@@ -1145,6 +1163,7 @@ pub fn accept_setting(since: SinceSet) -> AcceptSetting {
 
 pub fn who_accepts(why: OnlyByTap) -> WhoAccepts {
     WhoAccepts {
+        lead_acts: true,
         settings: all(SinceSet::ALL, accept_setting),
         only_by_tap: Some(why),
     }
@@ -1531,6 +1550,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
         asking: None,
         reach: s("Its worktree"),
         pays: s("Your plan"),
+        billed: Billed::Plan,
         budget,
         starts,
         at_limit: (available || starts == Starts::Balanced)
@@ -2111,7 +2131,16 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         ),
         (
             "FreshProject",
-            json!({"name": "Bells", "folder": "/code/bells"}),
+            json!({"name": "Bells", "folder": "/code/bells", "checkout": {"git": "/code/bells/.git", "base": "main", "checks": []}}),
+        ),
+        (
+            "CreateFolder",
+            json!({"requestId": "1", "name": "Bells", "folder": "/code/bells"}),
+        ),
+        (
+            "Checkout",
+            json!({"git": "/r/.git", "base": "main", "checks": [{"name": "test", "command": ["true"]}],
+            "howToTry": {"command": ["serve"], "opens": "/"}}),
         ),
         (
             "NewAim",

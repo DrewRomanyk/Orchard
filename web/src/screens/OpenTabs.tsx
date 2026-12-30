@@ -2,8 +2,8 @@ import { useLayoutEffect, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, InboxItem, Phase, Task } from "../api/types.ts";
 import { Bolt, Changed, Check, List, Page, SidePanel, Thing, ToTask } from "../components/icons.tsx";
-import { Glyph, ThreadGlyph } from "../frame/Glyph.tsx";
-import { leadIs, threadGroup } from "../frame/state.ts";
+import { Glyph, threadSign } from "../frame/Glyph.tsx";
+import { leadIs } from "../frame/state.ts";
 import type { OpenTab, OpenTabs } from "../frame/Tabs.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
 import { ToolSign } from "../talk/ToolSign.tsx";
@@ -60,10 +60,12 @@ export function useOpenTabs({ path }: Place, link: string | undefined, known: (a
   return {
     all, at,
     show: (key) => { const one = all.find((tab) => tab.key === key); if (one && key !== at) toTab(one.link); },
-    close: (key) => {
-      if (key !== at) return keep(open.filter((one) => keyOf(one) !== key));
-      leavesWithStep([link, ...open.filter((one) => keyOf(one) === key)]);
-      const next = all.find((tab) => tab.key === neighbour(keys, key));
+    close: (key, others = false) => {
+      if (!keys.includes(key)) return;
+      const removes = (one: string) => (keyOf(one) === key) !== others;
+      if (!removes(link)) return keep(open.filter((one) => !removes(one)));
+      leavesWithStep([link, ...open.filter(removes)]);
+      const next = all.find((tab) => tab.key === (others ? key : neighbour(keys, key)));
       return next ? closeInto(next.link) : closePanel();
     },
   };
@@ -149,13 +151,8 @@ function faceOf(link: string, { taskOf, accounts, work, here }: Around): Face {
     case "thread": {
       const thread = work.threads?.find(({ id }) => id === of.join("."));
       if (!thread) return { name: "Thread", whole: "Thread", icon: toolOf(undefined) };
-      const group = threadGroup(thread, work.inbox?.threads);
-      const says = thread.waits || work.inbox?.threads.includes(thread.id) ? "needs you"
-        : group === "working" ? "working"
-        : group === "waiting" ? "waiting"
-        : thread.unread ? "new answer"
-        : thread.back ? "back from a snooze" : undefined;
-      return { name: "Thread", more: thread.begins, whole: `Thread: ${thread.begins}`, icon: toolOf(thread.run.accountId), ...(says && { sign: <ThreadGlyph thread={thread} needs={work.inbox?.threads} />, says }) };
+      const { sign, word } = threadSign(thread, work.inbox?.threads);
+      return { name: "Thread", more: thread.begins, whole: `Thread: ${thread.begins}`, icon: toolOf(thread.run.accountId), sign, says: word.toLowerCase() };
     }
     default: return { name: "Panel", whole: "Panel", icon: plainIcon(Thing) };
   }

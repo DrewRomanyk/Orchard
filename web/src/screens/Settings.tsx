@@ -14,6 +14,7 @@ import { writesElsewhere } from "../ui/focus.ts";
 import { toSettings } from "../ui/groups.ts";
 import { Place, Summary, Title, Wait } from "../ui/parts.tsx";
 import { Setting } from "../ui/setting.tsx";
+import { menuOf, MoreAbout } from "../ui/more.tsx";
 import { ProjectLine, ProjectName } from "../ui/project.tsx";
 import { href, NEW, promptAt } from "../ui/route.ts";
 import { choose, useSettings } from "../ui/settings.ts";
@@ -43,7 +44,7 @@ const SECTIONS: { label: string; to: string; section: Section }[] = [
 ];
 
 const SCHEMES = { system: "System", light: "Light", dark: "Dark" };
-const STATES = { standard: "Standard", "blue-orange": "Blue and orange" };
+const STATES = { standard: "Standard", "blue-orange": "Red–green alternative" };
 const TEXT_SIZES = { small: "Small", default: "Default", large: "Large" };
 const MOTIONS = { system: "System", reduce: "Reduce" };
 const THEMES = [
@@ -57,6 +58,17 @@ const THEMES = [
 ] as const;
 
 const CHANGED = { files: [], more: [{ path: "", added: 15, removed: 2 }] };
+
+function StateExamples() {
+  return (
+    <>
+      <span className={groupColor.done}><Sign state="done">Merged</Sign></span>
+      <Sign state="question">Needs you</Sign>
+      <span className="font-semibold"><Wrong>Failed</Wrong></span>
+      <span className={groupColor.working}><Sign state="working">Working</Sign></span>
+    </>
+  );
+}
 
 /** One miniature page of Orchard in a theme and scheme, drawn from the same tokens as the pages. */
 function Preview({ scheme, title, project, state, needs }: {
@@ -86,10 +98,7 @@ function Preview({ scheme, title, project, state, needs }: {
           <span className="truncate text-foreground">Tests pass. Ready for you.</span>
         </span>
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-1.5">
-          <span className={groupColor.done}><Sign state="done">Merged</Sign></span>
-          <Sign state="question">Needs you</Sign>
-          <span className="font-semibold"><Wrong>Failed</Wrong></span>
-          <span className={groupColor.working}><Sign state="working">Working</Sign></span>
+          <StateExamples />
           <span className="text-muted-foreground"><Size of={CHANGED} /></span>
         </span>
       </span>
@@ -130,8 +139,17 @@ function Appearance() {
       <Setting name="Light or dark">
         {(names) => <Segmented {...names} options={SCHEMES} value={scheme ?? "system"} onValueChange={(next) => choose({ scheme: next === "system" ? undefined : next })} />}
       </Setting>
-      <Setting name="Colors for states" about="Blue and orange is for people who see red and green alike. The signs stay the same.">
-        {(names) => <Segmented {...names} options={STATES} value={states ?? "standard"} onValueChange={(next) => choose({ states: next === "standard" ? undefined : next })} />}
+      <Setting name="Colors for states">
+        {(names) => (
+          <>
+            <Segmented {...names} options={STATES} value={states ?? "standard"} onValueChange={(next) => choose({ states: next === "standard" ? undefined : next })} />
+            <div role="group" aria-label="State and change colors" className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold">
+              <StateExamples />
+              <span className="text-done">+ Added</span>
+              <span className="text-destructive">− Removed</span>
+            </div>
+          </>
+        )}
       </Setting>
       <Setting name="Theme">
         {(names) => (
@@ -239,14 +257,15 @@ function Projects() {
         {(all) => all.length === 0 ? <p className="text-sm text-muted-foreground">No projects yet.</p> : (
           <ul className="list-none divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
             {all.map((one) => { const { id, paused, upstream, repo } = one; return (
-              <li key={id}>
-                <a href={toSettings(id)} className="flex min-h-touch items-center justify-between gap-4 px-4 py-3 text-foreground no-underline hover:bg-hover">
+              <li key={id} className="flex">
+                <a {...menuOf(`project.${id}`)} href={toSettings(id)} className="flex min-h-touch min-w-0 flex-1 items-center justify-between gap-4 px-4 py-3 text-foreground no-underline hover:bg-hover">
                   <span className="min-w-0 wrap-anywhere">
                     <span className="block font-semibold"><ProjectName of={one} />{paused && <span className="font-normal text-muted-foreground"> · Paused</span>}</span>
                     <span className="block text-xs text-muted-foreground"><Inert text={upstream?.repository ?? repo} /></span>
                   </span>
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
                 </a>
+                <MoreAbout about={`project.${id}`} name={one.name} className="w-touch shrink-0" />
               </li>
             ); })}
           </ul>

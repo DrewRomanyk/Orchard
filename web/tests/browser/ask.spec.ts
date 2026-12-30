@@ -1,6 +1,6 @@
 // Guards tap, data: a prompt starts one Lead, the one that it names, and once
 import type { Page } from "@playwright/test";
-import { asksFor, audit, expect, holdRequest, pickProject, projectChoice, takes, test, type Orchard, SEND, usually } from "./orchard.ts";
+import { asksFor, audit, expect, holdRequest, picker, pickProject, projectChoice, takes, test, type Orchard, SEND, usually } from "./orchard.ts";
 
 // A new task is one prompt to the Lead of its project.
 
@@ -50,7 +50,7 @@ test("a new task is one prompt, and after it one sees the Lead at work on it", a
   await expect(send(page)).toHaveAccessibleDescription(/(^| )Claude plan( |$)/);
   await expect(page.getByText(/^(Paid by|On your)/)).toHaveCount(0);
   await page.getByRole("button", { name: /^Who answers: Claude Code/ }).click();
-  await expect(page.getByRole("dialog").getByText(/^Paid by: Your Claude plan/)).toBeVisible();
+  await expect(page.getByRole("dialog").getByRole("link", { name: "About Claude Code" })).toBeVisible();
   await audit(page);
   await page.keyboard.press("Escape");
   await expect(wish(page)).toHaveValue("Say in one line when a council is worth it");
@@ -105,7 +105,7 @@ test("a project without a Lead gets one with the tap that sends, on the model th
   await expect(send(page)).toHaveAttribute("aria-disabled", "true");
   await expect(send(page)).toHaveAccessibleDescription(/Choose a model for the Lead first\./);
   await asksFor(page, "GPT Large", "high");
-  await expect(page.getByText("On your ChatGPT plan", { exact: true })).toBeVisible();
+  await expect(page.getByText("ChatGPT plan", { exact: true })).toBeVisible();
   await audit(page);
   expect(orchard.sent()).toEqual([]);
   await send(page).click();
@@ -355,11 +355,22 @@ test("until the end of a tap is known, the prompt stays with its project and doe
 
 test("the prompt for a new task never stops what the Lead does", async ({ page, orchard }) => {
   expect(orchard.mock.project("prj-orchard").lead!.status).toBe("working");
-  for (const at of ["projects/prj-orchard/new", "threads/h1/task?project=prj-orchard"]) {
-    await orchard.open(at);
-    await expect(page.getByRole("region", { name: "Write to the Lead" }).getByRole("button", { name: SEND })).toHaveAttribute("aria-disabled", "true");
-    await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
-  }
+  const prompt = page.getByRole("region", { name: "Write to the Lead" });
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  await orchard.open("projects/prj-orchard/new");
+  await expect(prompt.getByRole("button", { name: SEND })).toHaveAttribute("aria-disabled", "true");
+  await expect(stop).toHaveCount(0);
+  await orchard.open("threads/h1/task?project=prj-orchard");
+  await expect(stop).toHaveCount(0);
+  const queue = prompt.getByRole("button", { name: "Queue", exact: true });
+  await expect(queue).toHaveAccessibleDescription(/The Lead gets this thread to read/);
+  await queue.click();
+  await expect.poll(() => orchard.sent()).toEqual([{
+    path: "/api/projects/prj-orchard/lead/messages",
+    body: expect.objectContaining({ working: true, text: "Make a task of this thread.", thread: { threadId: "h1", newest: 2 } }),
+  }]);
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("interrupt");
+  expect(orchard.sent()[0]!.body).not.toHaveProperty("steer");
 });
 
 test("a tap whose end nobody knows belongs to its project, also once that has no Lead any more", async ({ page, orchard }) => {
@@ -402,9 +413,13 @@ test("what costs money for each use, and what is in the way, stands in front of 
   const account = orchard.mock.world.accounts.find(({ id }) => id === "acc-claude")!;
   account.pays = "Your own key. About $3 for an hour.";
   account.byUse = { mark: "m", number: 1 };
+  account.billed = "by_use";
   await orchard.open("projects/prj-pack/new");
   await wish(page).fill("Ring only by day");
-  await expect(page.getByText("Costs money: Your own key. About $3 for an hour.")).toBeVisible();
+  await expect(page.getByText("Paid by use", { exact: true })).toBeVisible();
+  // Whose bill it is stands behind the name.
+  await expect(await picker(page)).toContainText("Who paysYour own key. About $3 for an hour.");
+  await page.keyboard.press("Escape");
   account.available = false;
   account.why = "Signed out.";
   await page.reload();

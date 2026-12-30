@@ -23,6 +23,7 @@
       "step": "backup"
     },
     "available": true,
+    "billed": "plan",
     "budget": "left",
     "byUse": {
       "mark": "m2",
@@ -71,6 +72,7 @@
       "step": "backup"
     },
     "available": true,
+    "billed": "plan",
     "budget": "left",
     "byUse": {
       "mark": "m2",
@@ -120,6 +122,7 @@
       "step": "backup"
     },
     "available": true,
+    "billed": "plan",
     "budget": "left",
     "byUse": {
       "mark": "m2",
@@ -168,6 +171,7 @@
       "step": "backup"
     },
     "available": true,
+    "billed": "plan",
     "budget": "left",
     "byUse": {
       "mark": "m2",
@@ -200,6 +204,7 @@
       "number": 0
     },
     "available": false,
+    "billed": "plan",
     "budget": "not_set",
     "cannot": {
       "interrupt": "Orchard cannot let this tool go on yet.",
@@ -229,6 +234,7 @@
       "number": 0
     },
     "available": false,
+    "billed": "plan",
     "budget": "no_limit",
     "cannot": {
       "interrupt": "Orchard cannot let this tool go on yet.",
@@ -258,6 +264,7 @@
       "number": 0
     },
     "available": false,
+    "billed": "plan",
     "budget": "left",
     "cannot": {
       "interrupt": "Orchard cannot let this tool go on yet.",
@@ -287,6 +294,7 @@
       "number": 0
     },
     "available": false,
+    "billed": "plan",
     "budget": "spent",
     "cannot": {
       "interrupt": "Orchard cannot let this tool go on yet.",
@@ -309,8 +317,93 @@
     "why": "Usage limit reached until 09:30."
   },
   {
+    "available": false,
+    "billed": "plan",
+    "budget": "left",
+    "cannot": {
+      "interrupt": "Orchard cannot let this tool go on yet.",
+      "steer": "It takes no words while it works."
+    },
+    "id": "codex",
+    "kind": "codex",
+    "limit": {
+      "guessed": false,
+      "until": "2026-12-27T09:30:00Z"
+    },
+    "name": "Codex",
+    "pays": "Your plan",
+    "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
+    "starts": "ask",
+    "why": "Usage limit reached until 09:30."
+  },
+  {
+    "available": false,
+    "billed": "by_use",
+    "budget": "left",
+    "cannot": {
+      "interrupt": "Orchard cannot let this tool go on yet.",
+      "steer": "It takes no words while it works."
+    },
+    "id": "codex",
+    "kind": "codex",
+    "limit": {
+      "guessed": false,
+      "until": "2026-12-27T09:30:00Z"
+    },
+    "name": "Codex",
+    "pays": "Your plan",
+    "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
+    "starts": "ask",
+    "why": "Usage limit reached until 09:30."
+  },
+  {
+    "available": false,
+    "billed": "nobody",
+    "budget": "left",
+    "cannot": {
+      "interrupt": "Orchard cannot let this tool go on yet.",
+      "steer": "It takes no words while it works."
+    },
+    "id": "codex",
+    "kind": "codex",
+    "limit": {
+      "guessed": false,
+      "until": "2026-12-27T09:30:00Z"
+    },
+    "name": "Codex",
+    "pays": "Your plan",
+    "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
+    "starts": "ask",
+    "why": "Usage limit reached until 09:30."
+  },
+  {
+    "available": false,
+    "billed": "unknown",
+    "budget": "left",
+    "cannot": {
+      "interrupt": "Orchard cannot let this tool go on yet.",
+      "steer": "It takes no words while it works."
+    },
+    "id": "codex",
+    "kind": "codex",
+    "limit": {
+      "guessed": false,
+      "until": "2026-12-27T09:30:00Z"
+    },
+    "name": "Codex",
+    "pays": "Your plan",
+    "reach": "Its worktree",
+    "runsAs": "It runs as whoever is signed in then.",
+    "starts": "ask",
+    "why": "Usage limit reached until 09:30."
+  },
+  {
     "asking": true,
     "available": false,
+    "billed": "plan",
     "budget": "left",
     "cannot": {
       "interrupt": "Orchard cannot let this tool go on yet.",
@@ -327,6 +420,7 @@
   },
   {
     "available": false,
+    "billed": "plan",
     "budget": "left",
     "cannot": {
       "interrupt": "Orchard cannot let this tool go on yet.",

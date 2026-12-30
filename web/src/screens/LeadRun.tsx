@@ -4,7 +4,6 @@ import type { Account, Lead, Paused, Project } from "../api/types.ts";
 import { useAgentSays } from "../talk/Agent.tsx";
 import { CLEANS_UP, type Answers, type Payer } from "../talk/Composer.tsx";
 import { nextAs } from "../talk/models.ts";
-import { Inert } from "../text/Text.tsx";
 import { accountsChanged, terms } from "./facts.ts";
 
 // The Lead of a project, as whom the owner writes to.
@@ -18,11 +17,6 @@ export const theLead = (project: Project["id"], lead: Lead | undefined): Answers
   is: "Lead", talk: paths.read.leadTalk(project), answers: paths.read.leadTalk(project), log: lead && paths.read.leadLog(project),
   atWork: lead?.status === "working", run: lead?.run, stop: { path: `${paths.project(project)}/lead/stop` }, rewords: { path: `${paths.leadTalk(project)}/change`, interrupts: `${paths.leadTalk(project)}/interrupt`, shows: paths.read.leadTalk(project), longest: LONGEST_MESSAGE },
 });
-
-/** Who pays for the Lead, shown behind the button that names it. */
-export function Starts({ account }: { account: Account }) {
-  return <p className="text-muted-foreground">Paid by: <Inert text={account.pays} /></p>;
-}
 
 /** What sending to the Lead rests on, wherever that is. */
 export const useToLead = (paused: Paused | undefined, lead: Lead, account: Account | undefined): { paused: Paused | undefined; off: string | undefined; payer: Payer } => ({

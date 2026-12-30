@@ -38,16 +38,18 @@ test("that somebody wrote to the agent is news, and that nobody can tell is none
 test("the first answer of a tool is no change, but everything the owner could rely on is one", () => {
   const asked: Account = {
     id: "a", kind: "codex", cannot: CANNOT, name: "Codex", available: false, asking: true, why: "Orchard is still asking this tool.",
-    pays: "Your plan.", reach: "Its own copy.", budget: "not_set", starts: "balanced",
+    pays: "Your plan.", billed: "plan", reach: "Its own copy.", budget: "not_set", starts: "balanced",
   };
   const { asking: _, why: __, ...rest } = asked;
   const ready: Account = { ...rest, available: true };
   const missing: Account = { ...rest, why: "It is not installed." };
+  const says = "what Codex costs or may do";
   const changed = (was: Account[], now: Account[]) => accountsChanged(was.map(terms), now.map(terms));
   assert.equal(changed([asked], [ready]), undefined);
   assert.equal(changed([asked], [missing]), undefined);
-  assert.equal(changed([asked], [{ ...ready, signedIn: "m1" }]), undefined);
-  const says = "what Codex costs or may do";
+  // Only the tool says whether the plan pays, and whose plan it would be stood there before.
+  assert.equal(changed([{ ...asked, billed: "unknown" }], [ready]), undefined);
+  assert.equal(changed([ready], [{ ...ready, billed: "by_use" }]), says);
   assert.equal(changed([asked], [{ ...ready, pays: "Your own card." }]), says);
   assert.equal(changed([ready], [missing]), says);
   assert.equal(changed([missing], [ready]), says);

@@ -1,9 +1,10 @@
 // Guards tap: a prompt starts the Lead that the page names
-import { sidebar, tapRow, takes, SEND } from "../browser/orchard.ts";
+import { useRepository, sidebar, tapRow, takes, SEND } from "../browser/orchard.ts";
 import { expect, test } from "./orchard.ts";
 
 test("a new task is a prompt: the project's first Lead, its list for that message, and the owner's yes", async ({ page, orchard }) => {
   await orchard.open("projects/new");
+  await useRepository(page);
   await page.getByLabel("Repository folder").fill(orchard.repo);
   await page.getByLabel("Name", { exact: true }).fill("Bells");
   await expect(page.getByLabel("Branch new work starts from")).toHaveValue("main");
