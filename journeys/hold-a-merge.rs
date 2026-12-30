@@ -2192,8 +2192,17 @@ async fn data_from_before_takes_a_hold() -> Result<()> {
     let version: i64 = sqlx::query_scalar("PRAGMA user_version")
         .fetch_one(&change.desk.raw)
         .await?;
+    let made = "SELECT name, sql FROM sqlite_master WHERE type IN ('view','trigger','index') ORDER BY name";
+    let new: Vec<(String, Option<String>)> =
+        sqlx::query_as(made).fetch_all(&change.desk.raw).await?;
     let before = "DROP TRIGGER draft_yes_sent_back; DROP TRIGGER draft_yes_brought_back;
-        DROP VIEW link_phases; DROP VIEW linked_changes; DROP VIEW linked_steps; DROP VIEW changes_of_artifacts; DROP VIEW actions_for_owner;
+        DROP VIEW link_phases; DROP VIEW linked_changes; DROP VIEW linked_steps;
+        DROP VIEW changes_of_artifacts; DROP VIEW artifacts_of_tasks;
+        CREATE VIEW artifacts_of_tasks AS SELECT space, task, artifact FROM linked_or_sent
+            UNION SELECT t.space, t.task, b.id FROM linked_or_sent t
+            JOIN artifacts a ON a.space = t.space AND a.id = t.artifact AND a.link IS NOT NULL
+            JOIN artifacts b ON b.space = a.space AND lower(b.link) = lower(a.link);
+        DROP VIEW actions_for_owner;
         CREATE VIEW actions_for_owner AS SELECT x.space, x.id, x.artifact FROM open_actions x
             WHERE x.state IN ('asks', 'unsure');
         DROP TRIGGER needs_person_insert; DROP TRIGGER needs_person_update;
@@ -2212,6 +2221,9 @@ async fn data_from_before_takes_a_hold() -> Result<()> {
     let before = format!("{before} PRAGMA user_version = {};", version - 1);
     change.sql(&before).await?;
     change.desk.restart().await?;
+    let now: Vec<(String, Option<String>)> =
+        sqlx::query_as(made).fetch_all(&change.desk.raw).await?;
+    assert_eq!(now, new, "they are made like new ones");
     // The setting of the space is in no way of a hold, and the other way round.
     let number = change.hold().await?;
     assert_ne!(number, kept);

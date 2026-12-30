@@ -791,7 +791,7 @@ impl Office {
                 draft: None,
             },
             kind: &kind(),
-            operation: "one",
+            operation: id,
             words: &|given, _| Ok((given.clone(), words.clone())),
         };
         self.desk.store.begin_by_rule("home", wanted, 9).await
@@ -2046,13 +2046,22 @@ async fn a_later_commit_for_one_change_leaves_the_yes_to_the_same_commit_of_anot
     let eight = "https://github.com/tide/timer/pull/8";
     office.reads(&ids[1], eight, "sent-7", Some(false)).await?;
     done(office.says_yes(&ids[1], "sent-7").await?);
-    // Somebody else opened this one with the same commit, so nobody can tell whether the next one is for it.
-    let nine = "https://github.com/tide/timer/pull/9";
-    let theirs = office.adds(&task, KIND, "9", nine).await?;
-    office.reads(&theirs, nine, "sent-7", Some(true)).await?;
-    office.reads(&theirs, nine, "sent-7", Some(false)).await?;
-    done(office.says_yes(&theirs, "sent-7").await?);
-    assert_eq!(office.acts().await?, [&*task, &*task, &*task]);
+    // Somebody else opened these with the same commit. The owner has the last two at a step of the second change
+    // and of the first one. Nobody can tell whether the next commit is for the one that is at no step.
+    let mut by_hand = vec![];
+    for (number, step) in [("9", None), ("10", Some(4)), ("11", Some(1))] {
+        let at = format!("https://github.com/tide/timer/pull/{number}");
+        let id = office.adds(&task, KIND, number, &at).await?;
+        let its = "UPDATE artifact_links SET phase=(SELECT id FROM phases WHERE position=? AND task=artifact_links.task) WHERE artifact=?";
+        let its = sqlx::query(its).bind(step).bind(&id);
+        its.execute(&desk.raw).await?;
+        for draft in [true, false] {
+            office.reads(&id, &at, "sent-7", Some(draft)).await?;
+        }
+        done(office.says_yes(&id, "sent-7").await?);
+        by_hand.push(id);
+    }
+    assert_eq!(office.acts().await?, [&*task; 5]);
     sqlx::raw_sql(
         "CREATE TEMP TABLE later AS SELECT * FROM sendings WHERE number=7;
         UPDATE later SET id='later', onto=7, number=NULL, commit_id='next', state='sending', stood=NULL,
@@ -2062,7 +2071,11 @@ async fn a_later_commit_for_one_change_leaves_the_yes_to_the_same_commit_of_anot
     )
     .execute(&desk.raw)
     .await?;
-    assert_eq!(office.acts().await?, [&*task]);
+    assert_eq!(office.acts().await?, [&*task; 2]);
+    for (id, goes) in by_hand.iter().zip([false, true, false]) {
+        let begun = office.begins(&task, id).await?;
+        assert_eq!(matches!(begun, Allowed::Now { .. }), goes, "{begun:?}");
+    }
     // Also while Orchard has not linked what it sent, because its address says which one that is.
     sqlx::query("UPDATE sendings SET artifact=NULL WHERE number=8")
         .execute(&desk.raw)
@@ -3011,17 +3024,26 @@ async fn a_request_to_end_the_draft_that_came_to_nothing_is_no_yes() -> Result<(
 /// Two kinds know the same pull request, each for a task of its own.
 #[tokio::test]
 async fn opening_the_work_again_ends_the_yes_under_every_kind() -> Result<()> {
-    let (office, task, other) = with_a_rule().await?;
-    let mine = office.adds(&task, KIND, "8", EIGHT).await?;
-    let twin = office.adds(&other, OTHER_KIND, "eight", EIGHT).await?;
-    let first = office.hands_in(&task, "one").await?;
-    for id in [&mine, &twin] {
-        office.reads_all(id, EIGHT, "theirs", WAS_ONE).await?;
-        done(office.says_yes(id, "theirs").await?);
+    // The repository can get another name, and one of them can be read again before the other.
+    for renamed in [None, Some(0), Some(1)] {
+        let (office, task, other) = with_a_rule().await?;
+        let mine = office.adds(&task, KIND, "8", EIGHT).await?;
+        let twin = office.adds(&other, OTHER_KIND, "eight", EIGHT).await?;
+        let first = office.hands_in(&task, "one").await?;
+        for id in [&mine, &twin] {
+            office.reads_all(id, EIGHT, "theirs", WAS_ONE).await?;
+            done(office.says_yes(id, "theirs").await?);
+        }
+        if let Some(one) = renamed {
+            let id = [&mine, &twin][one];
+            office.reads_all(id, RENAMED, "theirs", WAS_ONE).await?;
+        }
+        assert_eq!(office.acts().await?.len(), 2, "{renamed:?}");
+        office.send_back(&first, "one").await?;
+        let why = format!("the work is open again, {renamed:?} has another address");
+        office.nothing_acts(&why).await?;
     }
-    assert_eq!(office.acts().await?.len(), 2);
-    office.send_back(&first, "one").await?;
-    office.nothing_acts("the work is open again").await
+    Ok(())
 }
 
 /// Another kind goes from one pull request to that of another change, and stays with the first one until it is
