@@ -495,10 +495,12 @@ fn allowing_a_provider_to_read_logs_does_not_start_a_claude_plan() {
         made_up(&shop.place, CLAUDE)(
             r#"
 case "$*" in
-  auth*) echo '{"loggedIn":true,"authMethod":"claude.ai","email":"owner@example.invalid","orgId":"7"}';;
-  *--input-format*) exit 1;;
-  *) touch "$(dirname "$0")/launched";;
-esac"#,
+  auth*) echo '{"loggedIn":true,"authMethod":"claude.ai","email":"owner@example.invalid","orgId":"7"}'; exit 0;;
+  *--replay-user-messages*) ;;
+  *--input-format*) exit 1;; # It is asked for its models.
+esac
+touch "$(dirname "$0")/launched"
+"#,
         );
         shop.place.script("logs", "call get_brief {}\nalone call answer_logs {\"says\":\"clear\",\"words\":\"All well.\"}\nfinish\n");
         let host = shop.host();
