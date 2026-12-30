@@ -14,6 +14,7 @@ import { AllLeft } from "./Left.tsx";
 import { Limit, useAccounts } from "./Limit.tsx";
 import { ModelsOf } from "./Models.tsx";
 import { atOnce, newStarts, ThatStarts } from "./Pause.tsx";
+import { PaidBy } from "./Paid.tsx";
 import { FullAccess, Lost, Plugins, RiskOf } from "./Plugins.tsx";
 import { TakeBack } from "./TakeBack.tsx";
 import { hasLimits } from "./whatIsLeft.ts";
@@ -109,30 +110,43 @@ function Row({ account, accounts }: { account: Account; accounts: Account[] }) {
   // Those of the owner's choices that start something here. A backup that waits for a tap starts nothing by itself.
   const backs = accounts.filter(({ atLimit }) => atLimit?.holds && atLimit.step === "backup" && atLimit.accountId === account.id
     && atLimit.backups.some(({ accountId, taps }) => accountId === account.id && !taps));
+  const folds = account.billed === "plan" || account.billed === "nobody";
+  const pays: [string, ReactNode] = ["Who pays", <Inert text={account.pays} />];
   return (
     <li>
-      <h2 id={`account-${account.id}`} tabIndex={-1}><Inert text={account.name} /></h2>
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <h2 id={`account-${account.id}`} tabIndex={-1}><Inert text={account.name} /></h2>
+        <span className="text-muted-foreground"><PaidBy account={account} /></span>
+      </div>
       <Limit account={account} />
       {!account.available && !account.limit && <p className="note">{!account.asking && "Not available. "}<Inert text={account.why ?? ""} /></p>}
       <Kept account={account} />
       <AskAgain account={account} useful={!account.needsRestart && !takenBack && (account.kept !== undefined || (!account.available && !account.limit))} />
       {/* One that is gone has nothing to say, but earlier work still names it. */}
-      {account.pays !== "" && <Facts rows={[
-        ["Who pays", <Inert text={account.pays} />],
-        ...(account.runsAs === undefined ? [] : [["Runs as", <Inert text={account.runsAs} />]] as [string, ReactNode][]),
-        ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />]] as [string, ReactNode][] : []),
-        ["Starts", account.starts === "ask" && account.byUse !== undefined
-          ? "When you tap, or where you approved it beforehand. A project’s Lead does not start by itself on it, unless you allow that below."
-          : account.starts === "ask"
-          ? "When you tap, or where you approved it beforehand. A project’s Lead never starts by itself on it."
-          : <>
-              When you tap, or where you approved it beforehand. A project’s Lead may start by itself if you allow it there.
-              {backs.length > 0 && <> It also goes on by itself with work that reached the limit of <Inert text={list(backs.map(({ name }) => name))} />, as you chose there.</>}
-            </>],
-        ["Budget", budgetWord[account.budget]],
-        // A tool that is not ready is not asked.
-        ...((account.available || account.limit) && hasLimits(account) ? [["What is left", <AllLeft account={account} />]] as [string, ReactNode][] : []),
-      ]} />}
+      {account.pays !== "" && (
+        <>
+          <Facts rows={[
+            // Who gets the bill of each run stands in front of the yes to it.
+            ...(folds ? [] : [pays]),
+            ["Budget", budgetWord[account.budget]],
+            // A tool that is not ready is not asked.
+            ...((account.available || account.limit) && hasLimits(account) ? [["What is left", <AllLeft account={account} />]] as [string, ReactNode][] : []),
+          ]} />
+          {backs.length > 0 && <p>It also goes on by itself with work that reached the limit of <Inert text={list(backs.map(({ name }) => name))} />, as you chose there.</p>}
+          <More title="Access and billing">{() => (
+            <Facts rows={[
+              ...(folds ? [pays] : []),
+              ...(account.runsAs === undefined ? [] : [["Runs as", <Inert text={account.runsAs} />]] as [string, ReactNode][]),
+              ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />]] as [string, ReactNode][] : []),
+              ["Starts", account.starts === "ask" && account.byUse !== undefined
+                ? "When you tap, or where you approved it beforehand. A project’s Lead does not start by itself on it, unless you allow that below."
+                : account.starts === "ask"
+                ? "When you tap, or where you approved it beforehand. A project’s Lead never starts by itself on it."
+                : "When you tap, or where you approved it beforehand. A project’s Lead may start by itself if you allow it there."],
+            ]} />
+          )}</More>
+        </>
+      )}
       {account.plugin !== undefined && <FullAccess reach={account.reach} />}
       <Lost account={account} />
       <RiskOf account={account} />

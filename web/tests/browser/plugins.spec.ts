@@ -46,6 +46,7 @@ test("the owner agrees to a plugin, takes its account and accepts how a run on i
 
   const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Codex through t3-code", level: 2 }) });
   await expect(row).toContainText(FULL);
+  await row.getByText("Access and billing", { exact: true }).click();
   await expect(row).toContainText("When you tap, or where you approved it beforehand. A project’s Lead never starts by itself on it.");
   await expect(row).toContainText("can't prove that every program it started has ended.");
   await row.getByRole("button", { name: "Accept that for Codex through t3-code" }).click();
