@@ -76,7 +76,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `private-tools` | The same |
 | `long_answers` | A local port, and Codex. Without Codex it tries nothing and says so. |
 | `words_to_codex` | The same, and it starts Codex under Orchard's guard. |
-| `words_to_claude` | A local port, Python, and Claude Code. Without Claude Code it leaves out the four tests that need it. |
+| `words_to_claude` | A local port, Python, and Claude Code. Without Claude Code it leaves out the five tests that need it. |
 | `conversations` | A local port, and Codex. Without Codex it leaves out the three tests that need it. |
 | `claude_commands` | A local port, to start a sandbox, and Claude Code. Without Claude Code it tries nothing and says so. |
 | `real` | A real agent tool. Only started by hand. |
