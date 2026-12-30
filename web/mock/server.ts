@@ -1098,10 +1098,12 @@ export class Mock {
     if (!paused || paused.number !== pause || task.pace !== pace || !goesOn && (this.#held(task) || began)) throw outdated("This has changed since the page showed it. Look at it again.");
     if (goesOn) this.#lets(task);
     else {
+      const why = "Stopped because you paused its project.";
       for (const phase of task.phaseDetails.filter(({ id, status }) => status === "working" && this.noRoom.delete(id))) {
-        Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail: "Stopped because you paused its project." });
+        Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail: why });
         delete phase.run!.lastSign;
         phase.status = "stopped";
+        this.#log(phase.id, "orchard", why);
       }
       paused.goesOn = paused.goesOn.filter((id) => id !== task.id);
       task.pace++;

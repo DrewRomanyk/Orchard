@@ -302,7 +302,7 @@ pub(crate) async fn pace(tx: &mut SqliteConnection, space: &str, start: For<'_>)
 /// owner sent, even when the first request has already ended those waits.
 fn with_waits(what: &mut String, shown: &[(String, i64)]) {
     if !shown.is_empty() {
-        what.push_str(&json(&shown.iter().collect::<BTreeSet<_>>()));
+        *what = json(&(&*what, shown.iter().collect::<BTreeSet<_>>()));
     }
 }
 
