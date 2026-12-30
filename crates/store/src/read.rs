@@ -462,8 +462,6 @@ pub struct TaskView {
     pub outcome: String,
     /// The connected tool whose draft the owner made this task of, by the owner's name for it.
     pub drafted_by: Option<String>,
-    /// The original text, so the Host can tell an unchanged import from a plan the owner wrote.
-    pub draft_text: Option<String>,
     /// The thread that the owner made this task of.
     pub came_from: Option<CameFrom>,
     /// The workflow as it was when the task was created.
@@ -1197,8 +1195,8 @@ impl Store {
         let closes = open.map(|request| request.id.clone()).collect();
         let phases = phases(&mut tx, space, task).await?;
         let sending = sending(&mut tx, space, task).await?;
-        let draft: Option<(String, String)> = sqlx::query_as(
-            "SELECT r.name, d.design FROM drafts d JOIN readers r ON r.space=d.space AND r.id=d.reader
+        let drafted_by = sqlx::query_scalar(
+            "SELECT r.name FROM drafts d JOIN readers r ON r.space=d.space AND r.id=d.reader
             WHERE d.space=?1 AND (d.task=?2 OR d.number=
                 (SELECT draft FROM draft_tasks WHERE space=?1 AND task=?2))",
         )
@@ -1206,10 +1204,8 @@ impl Store {
         .bind(task)
         .fetch_optional(&mut *tx)
         .await?;
-        let (drafted_by, draft_text) = draft.unzip();
         Ok(Some(TaskView {
             drafted_by,
-            draft_text,
             came_from: came_from(&mut tx, space, task).await?,
             review: review(&mut tx, space, task).await?,
             left_out: left_out(&mut tx, space, task).await?,

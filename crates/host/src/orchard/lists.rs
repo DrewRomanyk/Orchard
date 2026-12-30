@@ -117,27 +117,12 @@ fn line(task: ProposedTask, workflows: &Workflows) -> Reply<Line> {
             phases: starts.phases,
         }),
     };
-    check_plan(&line, workflows, &[]).map_err(|why| nothing_kept(&why))?;
+    check_plan(&line, workflows).map_err(|why| nothing_kept(&why))?;
     Ok(line)
 }
 
-/// At the tap we also know which drafts were handed to the Lead, including copies sent as text.
-pub fn check_plan(line: &Line, workflows: &Workflows, drafts: &[GivenDraft]) -> Result<(), String> {
-    if line.is_brief || line.workflow != brief::SMALL_CHANGE {
-        return Ok(());
-    }
-    // Pasting the words instead of naming the draft would lose its origin on the new task.
-    if line.draft.is_none()
-        && drafts
-            .iter()
-            .any(|d| d.draft.design.trim() == line.design.trim())
-    {
-        return Err(format!(
-            "Ask the Lead to name the draft for “{}” or write a new plan.",
-            line.title
-        ));
-    }
-    if !line.accept {
+pub fn check_plan(line: &Line, workflows: &Workflows) -> Result<(), String> {
+    if !line.accept || line.is_brief || line.workflow != brief::SMALL_CHANGE {
         return Ok(());
     }
     let snapshot = workflows

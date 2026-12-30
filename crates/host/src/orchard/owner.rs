@@ -2233,10 +2233,24 @@ impl OwnerDesk for Orchard {
         let leaves: BTreeSet<_> = leaves.collect();
         if !made {
             for line in &view.list.tasks {
-                if !leaves.contains(line.key.as_str()) {
-                    lists::check_plan(line, &view.workflows, &view.drafts)
-                        .map_err(|why| Refusal::new(Problem::Blocked, why))?;
+                if leaves.contains(line.key.as_str()) || line.workflow != brief::SMALL_CHANGE {
+                    continue;
                 }
+                // A copy without the draft number loses its origin even if approval waits.
+                if line.draft.is_none()
+                    && self
+                        .store
+                        .matches_given_draft(SPACE, project, &line.design)
+                        .await?
+                {
+                    let why = format!(
+                        "Ask the Lead to name the draft for “{}” or write a new plan.",
+                        line.title
+                    );
+                    return Err(Refusal::new(Problem::Blocked, why));
+                }
+                lists::check_plan(line, &view.workflows)
+                    .map_err(|why| Refusal::new(Problem::Blocked, why))?;
             }
         }
         let mut chosen = Vec::new();
@@ -2384,7 +2398,7 @@ impl OwnerDesk for Orchard {
         if workflow.id == brief::SMALL_CHANGE
             && let Some(number) = new.draft
             && let Some((draft, None)) = self.store.draft(SPACE, number).await?
-            && draft.design.trim() == new.design.trim()
+            && draft.design.trim().lines().eq(new.design.trim().lines())
         {
             return Err(Refusal::new(Problem::Blocked, brief::IMPORTED));
         }
@@ -2480,7 +2494,10 @@ impl OwnerDesk for Orchard {
         self.look_who_has(tap, RolloutsOf::Task(task)).await?;
         let made = self.store.was_made(tap).await?;
         let view = self.task_view(task).await?;
-        if !made {
+        let about = (&*view.summary.project, Some(&view));
+        // This asks GitHub, so it comes before the turn.
+        let (drafts, _turn) = (self.drafts_of(made, about, approval.drafts.as_ref())).await?;
+        if !made && !self.store.was_made(tap).await? {
             let workflow = brief::snapshot(&view)?.workflow;
             if workflow.id == brief::SMALL_CHANGE && workflow.version != "0.1.0" {
                 let older;
@@ -2494,17 +2511,14 @@ impl OwnerDesk for Orchard {
                         .ok_or_else(|| refused(store::Refusal::Outdated))?;
                     &older
                 };
-                let imported = view
-                    .draft_text
-                    .as_ref()
-                    .is_some_and(|draft| draft.trim() == text.trim());
+                let imported = self
+                    .store
+                    .matches_given_draft(SPACE, &view.summary.project, text)
+                    .await?;
                 brief::check_plan(&workflow.design_template, text, imported)
                     .map_err(|why| Refusal::new(Problem::Blocked, why))?;
             }
         }
-        let about = (&*view.summary.project, Some(&view));
-        // This asks GitHub, so it comes before the turn.
-        let (drafts, _turn) = (self.drafts_of(made, about, approval.drafts.as_ref())).await?;
         let closes = seen(approval.closes);
         let chosen = optional::chosen(approval.optional.unwrap_or_default());
         let stops = workers(&approval.stops);

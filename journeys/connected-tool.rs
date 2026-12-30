@@ -1236,19 +1236,54 @@ fn copying_a_tools_plan_as_text_cannot_hide_its_origin() {
     let message = talk[0]["n"].clone();
     call(&place, &lead, "take_messages", &json!({})).unwrap();
     let accept = format!("/api/projects/{project}/proposals/accept");
-    for approves in [true, false] {
+    let propose = |message: &Value, plan: &str, approves: bool| {
         let list = json!({ "message": message, "why": "Nights are loud.", "tasks": [{
             "key": "quiet", "title": "Quiet hours", "outcome": "At night nothing rings.",
             "workflow": SMALL_CHANGE, "waits": [],
-            "design": { "text": DESIGN, "accept": approves },
+            "design": { "text": plan, "accept": approves },
         }] });
         let sent = call(&place, &lead, "propose_tasks", &list).unwrap();
-        let tap = json!({
+        json!({
             "proposal": sent["proposal"], "starts": [], "base": "main", "flags": [],
             "startsFrom": orchard.starts_from(&json!({ "projectId": project })),
-        });
+        })
+    };
+    for approves in [true, false] {
+        let tap = propose(&message, DESIGN, approves);
         let (_, why) = orchard.refused(&accept, &tap);
         assert!(why.contains("draft"), "{why}");
         assert_eq!(place.number("SELECT count(*) FROM tasks"), Some(0));
     }
+
+    // A different plan ends the comparison on the page. The draft is still a draft.
+    let own = DESIGN.replace("New cases live beside the code.", "Bells only.");
+    let tap = propose(&message, &own, false);
+    let done = orchard.tap(&accept, &tap);
+    let id = text(&done[0]["tasks"][0]["taskId"]);
+    let write = json!({
+        "text": "And the alarm?", "accountId": STAND_IN, "signedIn": orchard.signed_in(STAND_IN),
+        "generation": 1, "working": true, "newest": message,
+    });
+    let talk = orchard.tap(&format!("/api/projects/{project}/lead/messages"), &write);
+    let next = &talk.as_array().unwrap().last().unwrap()["n"];
+    call(&place, &lead, "take_messages", &json!({})).unwrap();
+    let tap = propose(next, &DESIGN.replace('\n', "\r\n"), true);
+    let (_, why) = orchard.refused(&accept, &tap);
+    assert!(why.contains("draft"), "{why}");
+
+    let edit = json!({ "after": 1, "text": DESIGN });
+    let changed = orchard.tap(&format!("/api/tasks/{id}/design"), &edit);
+    let approve = format!("/api/tasks/{id}/approve");
+    assert!(
+        orchard
+            .refused(&approve, &approval(&changed))
+            .1
+            .contains("draft")
+    );
+    let mut yes = approval(&changed);
+    yes["revision"] = 1.into();
+    assert_eq!(
+        phase(&orchard.tap(&approve, &yes), BUILD)["status"],
+        "ready"
+    );
 }
