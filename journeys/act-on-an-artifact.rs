@@ -1105,35 +1105,41 @@ fn a_guard_starts_nothing_for_a_host_that_closes_or_is_gone() {
     let place = Place::new();
     let data = place.data();
     let ran = place.path("ran");
+    // Whether it started the command, which it reports, and how it ended.
     let guarded = |word: &str| {
         let mut guard = std::process::Command::new(env!("CARGO_BIN_EXE_orchard"))
             .args(["guard-own", word])
             .arg(data.join("programs.lock"))
             .args(["/bin/sh", "sh", "-c", "echo > \"$0\""])
             .arg(&ran)
+            .env("ORCHARD_GUARD_REPORT", "1")
+            .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
         let began = std::time::Instant::now();
-        loop {
-            if let Some(ended) = guard.try_wait().unwrap() {
-                return ended;
-            }
+        while guard.try_wait().unwrap().is_none() {
             if began.elapsed().as_secs() >= 20 {
                 guard.kill().unwrap();
                 panic!("it waits for a Host that waits for it");
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        let ended = guard.wait_with_output().unwrap();
+        (ended.stdout == [0; 4], ended.status)
+    };
+    let done = |word: &str| {
+        let (started, ended) = guarded(word);
+        assert!(started && ended.success(), "{ended}");
+        fs::remove_file(&ran).unwrap();
     };
     let refused = |word: &str| {
-        let ended = guarded(word);
-        assert_eq!(ended.signal(), Some(9), "{ended}");
+        let (started, ended) = guarded(word);
+        assert_eq!((started, ended.signal()), (false, Some(9)), "{ended}");
         assert!(!ran.exists());
     };
     let folder = DataFolder::open(&data).unwrap();
     let first = word_of(&data);
-    assert!(guarded(&first).success());
-    fs::remove_file(&ran).unwrap();
+    done(&first);
     assert_eq!(folder.end_programs(), None);
     // The Host still has the folder, as while it removes the one of a demo.
     refused(&first);
@@ -1142,8 +1148,7 @@ fn a_guard_starts_nothing_for_a_host_that_closes_or_is_gone() {
     // Its parent is still there, as the one of a guard can be while that is just ending.
     refused(&first);
     let now = word_of(&data);
-    assert!(guarded(&now).success());
-    fs::remove_file(&ran).unwrap();
+    done(&now);
     // It waits for the lock while the word is still its own, and has it only under the next one.
     let lock = data.join("programs.lock");
     let lock = fs::File::options().read(true).write(true).open(lock);
