@@ -599,14 +599,28 @@ fn a_question_starts_no_lead() {
     }
 }
 
+/// What Claude Code received at one start.
+struct Received {
+    flags: Vec<String>,
+    settings: Value,
+    /// By which it reaches its own scratch folder. On a Mac this is a short link.
+    temporary: String,
+}
+
 /// Each run gets fresh folders and its own connection to Orchard. Compare the settings and
 /// command line as Claude Code receives them, apart from those names and the conversation ID.
-fn claude_rights(world: &World) -> (Vec<String>, Value) {
+/// A scratch folder is left out only as a whole value, and only the one of exactly this start.
+fn received(world: &World, task: &str, start: u32) -> Received {
     let launch = fs::read_to_string(world.place().path("tools/launch")).unwrap();
     let mut args = launch.split_terminator('\0');
     let folder = args.next().unwrap();
-    let scratch = args.next().unwrap();
-    assert!(!folder.is_empty() && !scratch.is_empty());
+    let temporary = args.next().unwrap();
+    assert!(!folder.is_empty() && !temporary.is_empty());
+    let shown = world.host().task(task);
+    let run = format!("{}-{start}", text(&phase(&shown, BUILD)["id"]));
+    let scratch = world.place().data().join("scratch").join(run);
+    assert_eq!(fs::canonicalize(temporary).unwrap(), scratch);
+    let whole = |path: &str| format!("\"{path}\"");
     let mut settings = None;
     let mut flags = Vec::new();
     while let Some(arg) = args.next() {
@@ -618,22 +632,30 @@ fn claude_rights(world: &World) -> (Vec<String>, Value) {
             "--model" => assert_eq!(args.next(), Some("claude-opus-5-6")),
             "--settings" => {
                 let file = fs::read_to_string(args.next().unwrap()).unwrap();
-                let same = file.replace(folder, "WORK").replace(scratch, "TEMP");
+                let same = file
+                    .replace(folder, "WORK")
+                    .replace(&whole(scratch.to_str().unwrap()), &whole("SCRATCH"))
+                    .replace(&whole(temporary), &whole("TEMPORARY"));
                 settings = Some(serde_json::from_str(&same).unwrap());
             }
             _ => flags.push(arg.to_owned()),
         }
     }
-    (flags, settings.unwrap())
+    Received {
+        flags,
+        settings: settings.unwrap(),
+        temporary: temporary.to_owned(),
+    }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Only there a link leads to the scratch folder")]
 #[test]
 fn an_answer_gives_claude_the_owners_words_and_no_more_access() {
     let world = World::new();
     let task = world.task("Test the change");
     world.starts(&task, BUILD, CLAUDE);
     world.until_began(&[CLAUDE]);
-    let before = claude_rights(&world);
+    let before = received(&world, &task, 1);
     let brief = world.asks(&task, BUILD, "get_brief", &json!({}));
     let grant = "Grant Bash for this phase";
     let asks = json!({
@@ -657,9 +679,11 @@ fn an_answer_gives_claude_the_owners_words_and_no_more_access() {
     host.tap(&path, &body);
 
     world.until_began(&[CLAUDE, CLAUDE]);
-    let after = claude_rights(&world);
-    assert!(after.0 == before.0, "Claude’s access flags changed");
-    assert!(after.1 == before.1, "Claude’s sandbox settings changed");
+    let after = received(&world, &task, 2);
+    assert!(after.flags == before.flags, "Claude’s access flags changed");
+    let same = after.settings == before.settings;
+    assert!(same, "Claude’s sandbox settings changed");
+    assert_ne!(after.temporary, before.temporary, "each start has its own");
     world.asks(&task, BUILD, "get_brief", &json!({}));
     let heard = world.asks(&task, BUILD, "take_messages", &json!({}));
     assert_eq!(heard["messages"][0]["chosen"]["label"], grant, "{heard}");
