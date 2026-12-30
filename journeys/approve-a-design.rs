@@ -1372,33 +1372,68 @@ async fn the_first_review_reads_the_version_on_screen() -> Result<()> {
 }
 
 /// Before there was an answer to findings, a review stayed done whatever was written meanwhile.
-#[tokio::test]
-async fn an_older_review_opens_again_if_the_design_changed_meanwhile() -> Result<()> {
-    let work = Work::of(&REVIEWED, &[], &[]).await?;
-    done(work.accepts(tap(), &[]).await?);
-    let designer = done(work.desk.start(&work.task, DESIGN).await?);
-    work.designs(&designer, 1, "v1").await?;
-    work.hands_in(&designer).await?;
-    let reviewer = done(work.desk.start(&work.task, REVIEW).await?);
-    done(work.writes("v2", 2).await?);
-    work.finds(&reviewer, &[]).await?;
-    let (review, raw) = (work.id(REVIEW).await?, &work.desk.raw);
+/// The review is over although the design changed since, as an Orchard before this one left it.
+async fn leaves_it_done(work: &Work, review: &str) -> Result<()> {
     let older = format!(
         "UPDATE results SET superseded=0 WHERE phase='{review}';
         UPDATE phases SET redo_after=0 WHERE id='{review}'"
     );
-    sqlx::raw_sql(&older).execute(raw).await?;
+    sqlx::raw_sql(&older).execute(&work.desk.raw).await?;
     assert_eq!(work.status(REVIEW).await?, Status::Done);
-    let number = "DROP TABLE finding_answers; PRAGMA user_version = 73";
-    sqlx::raw_sql(number).execute(raw).await?;
+    Ok(())
+}
 
-    let store = Store::open(&work.desk.file).await?;
-    let now = store.task("home", &work.task).await?.unwrap();
-    let left = now.summary.review_again().map(|phase| &*phase.id);
-    assert_eq!(left, Some(&*review));
-    assert_eq!(now.design_reviews.len(), 1, "what it found is still there");
-    assert_eq!(store.to_start("home").await?.len(), 0);
-    store.close().await;
+const BEFORE: &str = "DROP TABLE finding_answers; PRAGMA user_version = 73";
+/// Of a build that was never merged. It had the table already.
+const DRAFT: &str = "PRAGMA user_version = 74";
+
+#[tokio::test]
+async fn an_older_review_opens_again_if_the_design_changed_meanwhile() -> Result<()> {
+    for number in [BEFORE, DRAFT] {
+        let work = Work::of(&REVIEWED, &[], &[]).await?;
+        done(work.accepts(tap(), &[]).await?);
+        let designer = done(work.desk.start(&work.task, DESIGN).await?);
+        work.designs(&designer, 1, "v1").await?;
+        work.hands_in(&designer).await?;
+        let reviewer = done(work.desk.start(&work.task, REVIEW).await?);
+        done(work.writes("v2", 2).await?);
+        work.finds(&reviewer, &[]).await?;
+        let review = work.id(REVIEW).await?;
+        leaves_it_done(&work, &review).await?;
+        sqlx::raw_sql(number).execute(&work.desk.raw).await?;
+
+        for time in ["first", "second"] {
+            let store = Store::open(&work.desk.file).await?;
+            let now = store.task("home", &work.task).await?.unwrap();
+            let left = now.summary.review_again().map(|phase| &*phase.id);
+            assert_eq!(left, Some(&*review), "{number}, {time} time");
+            assert_eq!(now.design_reviews.len(), 1, "what it found is still there");
+            assert_eq!(store.to_start("home").await?.len(), 0);
+            store.close().await;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_upgrade_leaves_a_review_of_the_newest_design_and_an_approved_one() -> Result<()> {
+    let (work, _) = reviewed().await?;
+    let review = work.id(REVIEW).await?;
+    let raw = &work.desk.raw;
+    for number in [DRAFT, BEFORE] {
+        sqlx::raw_sql(number).execute(raw).await?;
+        Store::open(&work.desk.file).await?.close().await;
+        assert_eq!(work.status(REVIEW).await?, Status::Done, "{number}");
+    }
+    done(work.writes("v2", 2).await?);
+    leaves_it_done(&work, &review).await?;
+    done(work.approves(tap(), 3).await?);
+    let was = work.status(REVIEW).await?;
+    for number in [DRAFT, BEFORE] {
+        sqlx::raw_sql(number).execute(raw).await?;
+        Store::open(&work.desk.file).await?.close().await;
+        assert_eq!(work.status(REVIEW).await?, was, "{number}");
+    }
     Ok(())
 }
 
