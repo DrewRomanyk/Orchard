@@ -8,8 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after as atEnd, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { staysInOneWorker } from "./budget.mjs";
 import { isPlayed } from "./failed-pages.mjs";
-import { gaps, partsOf, result } from "./github/parts.mjs";
+import { DIVISIONS, gaps, partsOf, result } from "./github/parts.mjs";
 import { ALSO_ON_A_MAC } from "./on-a-mac.mjs";
 import { whatToCheck } from "./what-to-check.mjs";
 
@@ -979,6 +980,30 @@ test("a change repeats its tests, and a joint commit only those that no pull req
   } finally {
     git("reset", "--quiet", "--hard", first);
     git("update-ref", "-d", "refs/remotes/origin/next");
+  }
+});
+
+test("page tests that one worker has to play one after the other stay in one part, in every division", () => {
+  const files = { "browser/fresh": 5, "browser/notices": 4, "host/prepared": 2, "browser/app": 9, "host/thread": 4 }, together = ["browser/fresh", "browser/notices", "host/prepared"];
+  const lists = Object.entries(files).flatMap(([file, many]) => (file.startsWith("host") ? ["desktop"] : ["desktop", "phone"]).flatMap(project => Array.from({ length: many }, (_, at) => ({ file: `tests/${file}.spec.ts`, title: `${file} ${at}`, line: at + 1, project }))));
+  // Those that say so in their text, and no others.
+  const said = Object.keys(files).filter(file => staysInOneWorker(readFileSync(join(here, `web/tests/${file}.spec.ts`), "utf8")));
+  assert.deepEqual(said, together);
+  assert.deepEqual(['mode: "serial"', "mode: 'default'", "test.describe.serial(", 'mode: "parallel"', "timeout: 180_000", 'mode:"no-cors"'].map(staysInOneWorker), [true, true, true, false, false, false]);
+  const tell = root + "-tell.json", most = { pages: new Set(), host: new Set() };
+  for (const { host, pages } of Object.values(DIVISIONS)) most.pages.add(pages.most) && most.host.add(host.most);
+  for (const [kind, name] of [["pages", "Browser: test:browser"], ["host", "Browser: test:host"]]) for (const of of most[kind]) {
+    const parts = Array.from({ length: of }, (_, at) => {
+      // Nothing plays here, so the step says at its end that files are missing. What counts is what it was given.
+      runWith({ lists }, [], "--part", `${kind}:${at + 1}/${of}`, "--tell", tell);
+      return JSON.parse(readFileSync(tell, "utf8")).steps.find(one => one.name === name).share.ran;
+    });
+    const all = lists.filter(one => one.file.startsWith(`tests/${kind === "pages" ? "browser" : "host"}/`));
+    assert.deepEqual([parts.flat().length, new Set(parts.flat()).size], [all.length, all.length]);
+    for (const file of together) for (const project of ["desktop", "phone"]) {
+      const start = `[${project}] web/tests/${file}.spec.ts `;
+      if (all.some(one => `[${one.project}] web/${one.file} ` === start)) assert.equal(parts.filter(ran => ran.some(one => one.startsWith(start))).length, 1, `${start} of ${of}`);
+    }
   }
 });
 

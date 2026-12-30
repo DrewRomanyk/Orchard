@@ -234,6 +234,11 @@ test("every test belongs to exactly one share, in whatever order they come", () 
     assert.deepEqual(shares.flat().map(one => one.key).sort(), items.map(one => one.key).sort());
     const sums = shares.map(some => some.reduce((sum, one) => sum + one.seconds, 0));
     if (of < 8) assert(Math.max(...sums) - Math.min(...sums) <= 100, String(sums));
+    // Those of a group stay together, and count together.
+    const groups = Array.from({ length: of }, (_, at) => share(at % 2 ? items : [...items].reverse(), { at: at + 1, of }, { ...by, groupOf: one => one.key.at(-1) }).map(one => one.key));
+    assert.deepEqual(groups.flat().sort(), items.map(one => one.key).sort());
+    assert.equal(groups.flatMap(some => [...new Set(some.map(key => key.at(-1)))]).length, 10);
+    if (of < 4) assert(groups.every(some => some.length > 0));
   }
 });
 
