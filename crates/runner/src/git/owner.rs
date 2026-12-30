@@ -120,6 +120,22 @@ impl Repository {
         })
     }
 
+    /// Which commits are reachable from local branches, including ones the owner renamed.
+    /// A tag, remote-tracking reference or loose object alone does not count. The Host
+    /// gives this lookup a new, private folder independent of the project being deleted.
+    pub fn on_local_branches(
+        owner: Chosen<'_>,
+        window: &Path,
+        commits: &[Commit],
+        limit: Duration,
+    ) -> Result<Vec<bool>> {
+        let owner = Self::chosen(owner, "refs/heads/orchard-")?;
+        fs::create_dir(window)?;
+        Project::through(&owner, window, View::WithRefs, limit, |window| {
+            super::reachable_from(window, limit, commits, "--branches")
+        })
+    }
+
     /// The names of its branches in the order of the alphabet, at most `most`. Orchard's own are left out.
     /// Like [`Repository::of`] it runs nothing and follows no link. What cannot be read is not there.
     #[must_use]
@@ -537,16 +553,23 @@ impl Project {
         init: Duration,
         work: impl Fn(&Path) -> Result<T>,
     ) -> Result<T> {
-        let window = self.scratch("window");
-        let made = self
-            .window(owner, &window, view, init)
-            .and_then(|()| work(&window));
+        Self::through(owner, &self.scratch("window"), view, init, work)
+    }
+
+    fn through<T>(
+        owner: &Repository,
+        window: &Path,
+        view: View,
+        limit: Duration,
+        work: impl Fn(&Path) -> Result<T>,
+    ) -> Result<T> {
+        let made = Self::window(owner, window, view, limit).and_then(|()| work(window));
         // Removes the links, never what they lead to.
-        let _ = fs::remove_dir_all(&window);
+        let _ = fs::remove_dir_all(window);
         made
     }
 
-    fn window(&self, owner: &Repository, window: &Path, view: View, init: Duration) -> Result<()> {
+    fn window(owner: &Repository, window: &Path, view: View, init: Duration) -> Result<()> {
         Git::at(window)
             .args(["init", "--quiet", "--bare", "--template="])
             .run_within(init, b"")?;

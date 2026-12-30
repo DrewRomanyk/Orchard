@@ -896,6 +896,7 @@ impl Orchard {
         };
         self.settle_or_again(&worker, end, remains).await;
         self.live.remove(&worker);
+        fault::point("run released");
         self.programs.forget(&worker);
         self.changed();
         self.spawn(|orchard| async move { orchard.forget_conversations().await });
@@ -1911,7 +1912,7 @@ impl Orchard {
 
     /// Before a project is deleted: what could not be kept when a run of it ended, such as on a full disk.
     /// A folder that is still there says so too, because a run counts as settled before it is put away.
-    pub(super) async fn keep_what_is_left(&self, project: &str) -> Reply<()> {
+    pub(super) async fn keep_what_is_left(&self, project: &str, ending: &[String]) -> Reply<()> {
         for (worker, known) in self.store.ended_runs(SPACE, project).await? {
             let left = || {
                 let folders = [self.places.kept(&worker), self.places.work(&worker)];
@@ -1919,7 +1920,7 @@ impl Orchard {
                 folders.find(|folder| fs::symlink_metadata(folder).is_ok())
             };
             // One that is still at it does that itself.
-            if self.live.has(&worker) || known && left().is_none() {
+            if ending.contains(&worker.phase) || known && left().is_none() {
                 continue;
             }
             let kept = async {

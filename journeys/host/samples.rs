@@ -36,7 +36,8 @@ pub fn run() -> Run {
         hears: Some(Hears {
             why_not: None,
             told_at: Some(s(AT)),
-            not_told: Some(s("The agent was about to end, so it could not be told.")),
+            not_told: Some(s("The agent takes no more messages in this run.")),
+            not_told_at: Some(s(AT)),
         }),
         models: None,
     }

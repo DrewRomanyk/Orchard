@@ -464,7 +464,7 @@ sent! {
         open_tasks: i64,
         /// All of its tasks. Deleting the project takes them along.
         tasks: i64,
-        /// Its tasks with work that is in no branch of the owner's repository. Deleting loses that.
+        /// Tasks with work Orchard could not confirm on a local branch. Deleting may lose it.
         only_here: i64,
         /// The pause that began with it. It goes on when the project is back.
         pause: i64,
@@ -1594,10 +1594,14 @@ sent! {
         ;
         /// One sentence: why this run cannot be told while it works. Absent if it can.
         why_not: String,
-        /// When it was told last. Whatever of the owner's was written before that and waits is on its way.
+        /// When it was told last, as far as nobody refused that. Whatever of the owner's was written before
+        /// that and waits is on its way.
         told_at: String,
-        /// One sentence: why that did not reach it. Then the words wait as with Queue.
+        /// One sentence: why the newest try did not reach it. What the owner wrote after `toldAt` and before
+        /// `notToldAt` waits as with Queue.
         not_told: String,
+        /// When that try was.
+        not_told_at: String,
     }
 
     /// The owner's words stand among the others in any case, and the next run gets them.

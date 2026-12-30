@@ -2,9 +2,10 @@
 
 use std::{
     fs::{File, OpenOptions},
-    io::{self, ErrorKind, Write},
+    io::{self, ErrorKind, PipeReader, Write},
     os::unix::fs::{FileTypeExt, OpenOptionsExt},
     path::Path,
+    thread,
 };
 
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
@@ -51,12 +52,18 @@ impl Mouth {
     }
 }
 
-/// The end for the tool. If the Host is gone by now nobody holds the other one, and then this must not wait
-/// for it: the guard would stay for good. So the tool finds the end of its input.
-pub(crate) fn ear(path: &Path) -> io::Result<File> {
-    let ear = open(OpenOptions::new().read(true), path)?;
-    let flags = fcntl_getfl(&ear)?;
-    fcntl_setfl(&ear, flags - OFlags::NONBLOCK)?;
+/// The end for the tool. The guard passes everything on in a pipe without a name, because Claude Code never
+/// notices the end of one with a name (2.1.354 on a Mac), and would stay after its result. We found no report
+/// of that. It can go once the tests in `words_to_claude` with the real one pass without it on a Mac. If the
+/// Host is gone by now nobody holds the other end, and then this must not wait for it: the guard would stay
+/// for good. So the tool finds the end of its input.
+pub(crate) fn ear(path: &Path) -> io::Result<PipeReader> {
+    let mut named = open(OpenOptions::new().read(true), path)?;
+    let flags = fcntl_getfl(&named)?;
+    fcntl_setfl(&named, flags - OFlags::NONBLOCK)?;
+    let (ear, mut says) = io::pipe()?;
+    // It ends with the input, or with the guard. No child inherits its end.
+    thread::Builder::new().spawn(move || io::copy(&mut named, &mut says))?;
     Ok(ear)
 }
 

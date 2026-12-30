@@ -210,7 +210,7 @@ function Delete({ project }: { project: ArchivedProject }) {
   const [open, setOpen] = useState(false);
   const [typed, set] = useState("");
   const change = useChange();
-  const shown = useShown({ pause, name, tasks, onlyHere }, { pause: "when it was archived", name: "its name", tasks: "how many tasks it has", onlyHere: "how much of its work is not in your repository" });
+  const shown = useShown({ pause, name, tasks, onlyHere }, { pause: "when it was archived", name: "its name", tasks: "how many tasks it has", onlyHere: "how many tasks might lose work" });
   return (
     <>
       <Button variant="ghost" size="sm" className="touch:min-h-touch" onClick={() => setOpen(true)}>Delete…</Button>
@@ -220,7 +220,7 @@ function Delete({ project }: { project: ArchivedProject }) {
           <QuestionText>
             {tasks > 0 ? `${count(tasks, "task")} and all threads go` : "All threads go"}, with everything else that Orchard has of it. Only a copy from before an upgrade still has them. Your repository stays as it is.
           </QuestionText>
-          {onlyHere > 0 && <p className="font-semibold">{count(onlyHere, "task")} {onlyHere === 1 ? "has" : "have"} work that is not in your repository. That work is lost.</p>}
+          {onlyHere > 0 && <p className="font-semibold">{count(onlyHere, "task")} {onlyHere === 1 ? "has" : "have"} work that Orchard couldn’t verify on a local branch. Deleting this project may erase the only copy.</p>}
         </DialogHeader>
         <Field label={`Write “${plain(name)}” to go on`}>
           {(ids) => <input {...ids} value={typed} autoComplete="off" spellCheck={false} onChange={(e) => set(e.target.value)} />}

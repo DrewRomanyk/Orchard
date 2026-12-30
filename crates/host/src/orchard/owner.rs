@@ -9,6 +9,7 @@ use std::{
     time::Instant,
 };
 
+use futures_util::{StreamExt, stream};
 use orchard_core::{
     Budget as Spending, RunFor, identity, limit::counts_the_rest, phase::Blocker, question::Refused,
 };
@@ -1149,7 +1150,13 @@ impl OwnerDesk for Orchard {
 
     async fn archived_projects(&self) -> Reply<Vec<ArchivedProject>> {
         let archived = self.store.archived_projects(SPACE).await?;
-        Ok(archived.into_iter().map(show::archived_project).collect())
+        let looks = stream::iter(archived).map(|one| async move {
+            let only_here = one.only_here(&self.on_branches(&one).await);
+            show::archived_project(one, only_here)
+        });
+        let mut listed: Vec<_> = looks.buffer_unordered(4).collect().await;
+        listed.sort_by_key(|one| std::cmp::Reverse(one.pause));
+        Ok(listed)
     }
 
     async fn project_tasks(&self, project: &str) -> Reply<Vec<TaskSummary>> {
@@ -1749,12 +1756,15 @@ impl OwnerDesk for Orchard {
             }
             done => did(done)?,
         };
+        if matches!(done, Did::Now(_)) {
+            self.archive_preview(project);
+        }
         self.end_cut_off(done, "archive recorded", Why::Archived)
             .await?;
         // A check notices it by itself, and starts over when the project is back.
         self.stop_trials(project);
-        self.stop_preview_of(project);
         self.changed();
+        drop(_turn);
         self.archived_projects().await
     }
 
@@ -1797,11 +1807,29 @@ impl OwnerDesk for Orchard {
         if self.uses_its_folders(project) {
             return Err(refused(No::StillRuns));
         }
-        self.keep_what_is_left(project).await?;
-        let name = delete.name.trim();
+        // A worker can fail to keep its edits and leave the live list between here and the
+        // transaction. Every phase we leave to a worker must still block this deletion.
         let ending = self.live.phases();
-        let lost = delete.only_here;
-        let done = (self.store).delete_project(tap, project, delete.pause, name, lost, &ending);
+        self.keep_what_is_left(project, &ending).await?;
+        fault::point("deletion checked edits");
+        let name = delete.name.trim();
+        let archived = self.store.archived_projects(SPACE).await?;
+        let on_branches = match archived.iter().find(|one| one.id == project) {
+            Some(one) => self.on_branches(one).await,
+            None => BTreeSet::new(),
+        };
+        let deleting = store::Deleting {
+            on_branches,
+            ending: &ending,
+        };
+        let done = (self.store).delete_project(
+            tap,
+            project,
+            delete.pause,
+            name,
+            delete.only_here,
+            deleting,
+        );
         match done.await? {
             Tapped::Refused(No::Outdated) => {
                 return Err(outdated(
@@ -1824,6 +1852,8 @@ impl OwnerDesk for Orchard {
         self.changed();
         // What cannot be removed now is tried again when Orchard starts. The project is gone anyway.
         self.remove_deleted().await;
+        drop(_alone);
+        drop(_turn);
         self.archived_projects().await
     }
 
@@ -1909,10 +1939,7 @@ impl OwnerDesk for Orchard {
     }
 
     async fn previews(&self) -> Reply<Vec<Preview>> {
-        let archived = self.store.archived_projects(SPACE).await?;
-        let mut all = self.all_previews();
-        all.retain(|one| archived.iter().all(|gone| gone.id != one.project_id));
-        Ok(all)
+        Ok(self.all_previews())
     }
 
     async fn start_preview(

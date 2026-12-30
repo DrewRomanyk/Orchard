@@ -257,6 +257,10 @@ impl Adapter for Antigravity {
         Kind::Antigravity
     }
 
+    fn why_deaf(&self) -> Option<&'static str> {
+        Some("Antigravity takes no words before it has finished")
+    }
+
     fn available(&self) -> Availability {
         let Some(version) = probe::version(&self.program) else {
             return Availability {

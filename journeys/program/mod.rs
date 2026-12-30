@@ -1346,9 +1346,25 @@ pub fn told(place: &Place, phase: &Value, tool: &str, given: &Value) -> Result<S
         sleep(Duration::from_millis(30));
     };
     let run = orchard_host::RunFile::read(path).unwrap();
+    tool_reply(&run, "worker", tool, given)
+}
+
+pub fn reader_needs(reader: &Value) -> Value {
+    let path = Path::new(text(&reader["command"][3]));
+    let run = orchard_host::RunFile::read(path).unwrap();
+    let said = tool_reply(&run, "reader", "what_needs_me", &json!({})).unwrap();
+    serde_json::from_str(said.rsplit_once("\n\n").unwrap().0).unwrap()
+}
+
+fn tool_reply(
+    run: &orchard_host::RunFile,
+    who: &str,
+    tool: &str,
+    given: &Value,
+) -> Result<String, String> {
     let (host, token, body) = (run.host, &run.token, given.to_string());
     let request = format!(
-        "POST /worker/tools/{tool} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
+        "POST /{who}/tools/{tool} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
          X-Orchard-Call: {}\r\nX-Orchard-Nonce: 0123456789abcdef\r\n\
          Content-Type: application/json\r\nConnection: close\r\n\
          Content-Length: {}\r\n\r\n{body}",
