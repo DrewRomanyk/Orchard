@@ -2909,6 +2909,7 @@ export class Mock {
     const kind = upstream?.opens === undefined || upstream.opens === "gh" ? undefined : this.artifacts.kind(upstream.opens);
     if (kind && !(kind.creates && kind.agreedAt)) throw new Refused("blocked", `“${kind.title}” cannot open a pull request now.`);
     if (upstream?.branch === "nowhere") throw new Refused("invalid", `The branch nowhere at ${upstream.host}/${upstream.repository} could not be read: couldn't find remote ref refs/heads/nowhere`);
+    if (!upstream || !was) this.#setRight(project.id, undefined);
     if (upstream) project.upstream = { ...upstream, readAt: iso() };
     else delete project.upstream;
     this.#startsElsewhere(project);
