@@ -293,7 +293,7 @@ pub(super) struct TalkReader {
     is_over: bool,
     /// They came before the turn began.
     early: Vec<OwnerWords>,
-    /// The requests in `says`, except those with words. An answer cannot come before they went out.
+    /// The requests in `says`. No answer to them can come before they went out.
     asks: Vec<i64>,
     /// Those that went out and are not answered yet.
     waits: Vec<i64>,
@@ -343,15 +343,21 @@ impl TalkReader {
         self.say(&json!({ "id": id, "method": method, "params": params }));
     }
 
-    /// Nothing more is said to it, so it ends by itself. That also holds for what stands ready, such as the task.
     fn fails(&mut self, ending: Ending) {
-        self.says.clear();
         self.reader.ending.get_or_insert(ending);
         self.ends();
     }
 
+    /// Nothing more is said to it, so it ends by itself. That also holds for what stands ready, such as the
+    /// task, and nobody waits for words that never went out.
     fn ends(&mut self) {
         self.is_over = true;
+        self.says.clear();
+        for id in mem::take(&mut self.asks) {
+            if let Some(words) = self.asked.remove(&id) {
+                self.refuse(words);
+            }
+        }
         for words in mem::take(&mut self.early) {
             self.refuse(words.id);
         }
@@ -368,13 +374,15 @@ impl TalkReader {
         self.next += 1;
         let params = json!({ "threadId": self.thread, "expectedTurnId": self.turn,
             "clientUserMessageId": words.id, "input": input(&words.text) });
-        self.say(&json!({ "id": id, "method": "turn/steer", "params": params }));
+        self.ask(id, "turn/steer", &params);
         self.asked.insert(id, words.id.clone());
         self.open.push(words.id);
     }
 
     fn answered(&mut self, id: i64, said: &Value) {
-        if let Some(words) = self.asked.remove(&id) {
+        let place = self.waits.iter().position(|one| *one == id);
+        let was_asked = place.map(|i| self.waits.swap_remove(i)).is_some();
+        if was_asked && let Some(words) = self.asked.remove(&id) {
             // A yes only means that it was taken. The agent has it once the turn repeats it.
             if said["error"].is_object() && self.open.contains(&words) {
                 self.refuse(words);
@@ -385,9 +393,7 @@ impl TalkReader {
         if self.is_over {
             return;
         }
-        let before = self.waits.len();
-        self.waits.retain(|one| *one != id);
-        if self.waits.len() == before {
+        if !was_asked {
             // Whoever waits for the right one could wait forever. And nobody knows what this one means.
             self.reader.may_have_asked = true;
             let why = "Codex answered something that Orchard did not ask";
@@ -468,17 +474,8 @@ impl TalkReader {
     }
 
     fn changed(&mut self) {
-        let (failure, why) = match self.reader.may_have_asked {
-            false => (
-                Failure::Changed,
-                "The settings of Codex changed while it started, so no agent began. Try again",
-            ),
-            true => (
-                Failure::Unknown,
-                "Codex started a tool server that is not Orchard's, so Orchard ended the run",
-            ),
-        };
-        self.fails(Ending::unsure(failure, why));
+        let why = "The settings of Codex changed while it started, so no agent began. Try again";
+        self.fails(Ending::unsure(Failure::Changed, why));
     }
 
     fn begin_turn(&mut self) {
@@ -511,7 +508,11 @@ impl TalkReader {
         // between the two looks. Codex names it before it answers the second one.
         let is_a_server = at(event, "/method") == "mcpServer/startupStatus/updated";
         if is_a_server && at(params, "/name") != "orchard" {
-            if !self.is_over {
+            if !self.is_over && self.reader.may_have_asked {
+                let why =
+                    "Codex started a tool server that is not Orchard's, so Orchard ended the run";
+                self.fails(Ending::unsure(Failure::Unknown, why));
+            } else if !self.is_over {
                 self.changed();
             }
             return Vec::new();
@@ -525,11 +526,20 @@ impl TalkReader {
             "item/started" => "item.started",
             "item/completed" => "item.completed",
             "turn/started" => {
-                self.turn_began(at(params, "/turn/id"));
+                // Only the one that Orchard asked for.
+                if self.waits.contains(&TURN) {
+                    self.turn_began(at(params, "/turn/id"));
+                }
                 return self.pass(&json!({ "type": "turn.started" }));
             }
             // A run that Orchard gave up stays that, however the turn ended.
             "turn/completed" if self.is_over => return Vec::new(),
+            "turn/completed" if self.turn.is_none() => {
+                self.reader.may_have_asked = true;
+                let why = "Codex ended a turn that Orchard did not begin";
+                self.fails(Ending::unsure(Failure::Unknown, why));
+                return Vec::new();
+            }
             "turn/completed" => {
                 let lines = self.turn_over(&params["turn"]);
                 self.ends();
@@ -1056,6 +1066,42 @@ mod tests {
         are(&mut reader, SETTINGS_AGAIN, &json!({}));
         assert_eq!(requests(&mut reader), [] as [Value; 0]);
         assert!(reader.has_said_all());
+    }
+
+    #[test]
+    fn a_turn_that_ends_before_it_was_asked_for_is_none() {
+        let begun = json!({ "method": "turn/started",
+            "params": { "threadId": THREAD_ID, "turn": { "id": "turn-1" } } });
+        for says_it_began in [false, true] {
+            let mut reader = reader();
+            with_a_thread(&mut reader, "thread/start");
+            are(&mut reader, SETTINGS_AGAIN, &json!({}));
+            if says_it_began {
+                hears(&mut reader, &begun);
+            }
+            over(&mut reader);
+            assert_eq!(requests(&mut reader), [] as [Value; 0]);
+            let ending = reader.end(Exit {
+                code: Some(0),
+                signal: None,
+            });
+            assert!(matches!(ending, Ending::Failed { .. }), "{ending:?}");
+        }
+    }
+
+    #[test]
+    fn words_that_stood_ready_at_the_end_are_refused_once_and_never_go_out() {
+        // Neither its refusal nor another answer can come before they went out.
+        for answer in [77, FIRST_WORDS] {
+            let mut reader = at_work();
+            reader.steer(words("1"));
+            begins(&mut reader);
+            let error = json!({ "code": -32600, "message": "no" });
+            hears(&mut reader, &json!({ "id": answer, "error": error }));
+            assert_eq!(requests(&mut reader), [] as [Value; 0], "{answer}");
+            assert_eq!(became(&mut reader), [("1".into(), false)], "{answer}");
+            assert!(reader.has_said_all());
+        }
     }
 
     #[test]
