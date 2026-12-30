@@ -1,4 +1,4 @@
-import type { Cannot, ChangeWords, Fate, Refusal, Run } from "../src/api/types.ts";
+import type { Cannot, ChangeWords, Fate, InterruptWith, Refusal, Run } from "../src/api/types.ts";
 
 // What becomes of the owner's words to an agent, by the rules and in the words of `own_words.rs`.
 
@@ -40,5 +40,13 @@ export function reword(one: Told | undefined, { was, text }: ChangeWords): [Refu
   if (text?.trim() === "") return ["invalid", "The message is empty."];
   if (text === undefined && !mayTakeBack) return ["invalid", "The thread begins with this message, so it stays. You can change it."];
   Object.assign(one, text === undefined ? { text: "", fate: given("taken_back", undefined), ...(one.state && { state: "answered" }) } : { text: text.trim() });
+  return undefined;
+}
+
+/** Whether this one, which waits, may end the run at work. */
+export function mayInterruptWith(one: Told | undefined, run: Run | undefined, isAtWork: boolean, { was, generation }: InterruptWith): [Refusal["error"], string] | undefined {
+  if (!one?.fate) return ["not_found", "Orchard has no such thing any more, or it does not belong here."];
+  if (one.fate.state !== "waits" && one.fate.state !== "taken_back") return ["outdated", "An agent got this message or can have got it, so it stays as it is. Write another one."];
+  if (one.fate.state === "taken_back" || !one.fate.mayChange || one.text !== was || !isAtWork || run?.generation !== generation) return ["outdated", "This has changed since the page showed it."];
   return undefined;
 }
