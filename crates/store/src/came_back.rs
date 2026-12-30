@@ -516,16 +516,16 @@ impl Store {
                     .fetch_optional(&mut *tx)
                     .await?;
             lets_act(&mut tx, space, task).await?;
-            // If all rules rested, also one that an agent proposed a moment ago, of which nobody asked its rule yet.
-            sqlx::query(
-                "UPDATE artifact_actions SET rests='' WHERE space=? AND task=? AND by<>'rule' AND state='asks'
-                AND (rests IS NOT NULL OR ?)",
-            )
-            .bind(space)
-            .bind(task)
-            .bind(began.is_some())
-            .execute(&mut *tx)
-            .await?;
+            if began.is_some() {
+                // Also one that an agent proposed a moment ago, of which nobody asked its rule yet.
+                sqlx::query(
+                    "UPDATE artifact_actions SET rests='' WHERE space=? AND task=? AND by<>'rule' AND state='asks'",
+                )
+                .bind(space)
+                .bind(task)
+                .execute(&mut *tx)
+                .await?;
+            }
             ask_no_more(
                 &mut tx,
                 space,
