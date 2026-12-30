@@ -1022,7 +1022,9 @@ fn an_unexplained_failure_to_keep_edits_gets_one_retry_with_room() {
     world.place.before_git(&format!(
         "if [ -e '{go}' ] && [ \"$1\" = commit-tree ]; then
              echo x >> '{tries}'
-             echo '{PLENTY} 500000' > '{disk}.new'; /bin/mv '{disk}.new' '{disk}'
+             free={PLENTY}
+             if [ \"$(wc -l < '{tries}')\" -eq 2 ]; then free={NOTHING}; fi
+             echo \"$free 500000\" > '{disk}.new'; /bin/mv '{disk}.new' '{disk}'
              echo 'fatal: it went wrong' >&2; exit 128
          fi",
         go = go.display(),
@@ -1038,16 +1040,16 @@ fn an_unexplained_failure_to_keep_edits_gets_one_retry_with_room() {
     let task = host.add_task(&world.project(), "Quiet hours");
     host.start_phase(&task, BUILD);
     host.until(&task, BUILD, |phase| !host.log_text(phase).is_empty());
-    world.free(NOTHING);
     world.go();
     let log = || host.log_text(phase(&host.task(&task), BUILD));
     until("the owner hears why the folder stays", || {
         log().contains("fatal: it went wrong")
     });
-    // Once while full, then twice with room. A permanent failure must not hold the run forever.
+    // The first retry fills the disk. Room returns during the next attempt.
+    // Only two failures in a row with room throughout hand the folder to the owner.
     assert_eq!(
         fs::read_to_string(tries).unwrap().lines().count(),
-        3,
+        5,
         "{}",
         log()
     );
