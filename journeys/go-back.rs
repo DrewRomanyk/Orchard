@@ -1685,3 +1685,113 @@ fn the_last_three_copies_follow_upgrades_even_after_going_back() {
         ["After rollback"]
     );
 }
+
+// Each pair of SQL files holds every definition from sqlite_master at that commit.
+fn early_data(schema: &str, work: bool) -> Place {
+    let place = Place::new();
+    fs::create_dir_all(place.data()).unwrap();
+    fs::set_permissions(place.data(), fs::Permissions::from_mode(0o700)).unwrap();
+    let mut dump = format!("{}\n{schema}", include_str!("from-early.sql"));
+    if work {
+        let git = if schema.contains("git TEXT NOT NULL") {
+            ",git"
+        } else {
+            ""
+        };
+        let path = if git.is_empty() {
+            ""
+        } else {
+            ",'{place}/repo/.git'"
+        };
+        let commit = place.git(&["rev-parse", "HEAD"]);
+        dump += &format!(
+            "INSERT INTO projects(space,id,name,repo,base,checks{git})
+             VALUES('home','j1','Bells','{{place}}/repo','main','[]'{path});
+             INSERT INTO tasks VALUES('home','t2','j1','Quiet','Quiet','change','{{}}');
+             INSERT INTO phases(space,id,project,task,position,name,purpose,proof,read_only,skills)
+             VALUES('home','p3','j1','t2',1,'Build','','',0,'[]'),
+                   ('home','p4','j1','t2',2,'Check','','',1,'[]');
+             INSERT INTO workers(space,phase,generation,state,automatic,own_logins,stopped)
+             VALUES('home','p3',1,'replaced',0,0,1),('home','p3',2,'fenced',0,0,1),
+                   ('home','p4',1,'fenced',0,0,1);
+             INSERT INTO saves(space,phase,number,generation,files,handled,note)
+             SELECT space,phase,generation,generation,'{commit}','[]','' FROM workers;
+             INSERT INTO results(space,id,phase,generation,save,files,publication,summary,gaps,
+                decision,decided_by,decided_at,superseded)
+             SELECT space,'r'||rowid,phase,generation,number,files,1,'Ready','[]',
+                'accepted','owner',at,rowid=1 FROM saves;
+             INSERT INTO ids VALUES(1,10);"
+        );
+        if schema.contains("CREATE TABLE given_elsewhere") {
+            dump += "INSERT INTO given(space,result,at) VALUES('home','r1','then');
+                     INSERT INTO given_elsewhere VALUES('home','r1','another');";
+        }
+    }
+    place.new_database(&dump);
+    assert!(
+        place
+            .rows("SELECT \"table\" FROM pragma_foreign_key_check")
+            .is_empty()
+    );
+    place
+}
+
+fn upgrade_before_delivery(place: &Place) {
+    // The Host writes the copy and commits the upgrade. Stop before the first delivery.
+    let done = ends(place, ("ORCHARD_DIE_AT", "committed"));
+    assert_eq!(
+        number(place),
+        orchard_store::VERSION,
+        "{}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+}
+
+#[test]
+fn early_projects_and_their_accepted_work_can_be_read_after_upgrade() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut errors = vec![];
+    for (schema, branch) in [
+        (include_str!("from-375fca5fc.sql"), None),
+        (include_str!("from-c57875757.sql"), Some("another")),
+    ] {
+        let place = early_data(schema, true);
+        upgrade_before_delivery(&place);
+        let file = place.data().join("private/orchard.db");
+        for _ in 0..2 {
+            runtime.block_on(async {
+                let store = orchard_store::Store::open(&file).await.unwrap();
+                match store.projects("home").await {
+                    Ok(projects) => {
+                        assert_eq!(projects.len(), 1);
+                        assert_eq!(Path::new(&projects[0].git), place.repo().join(".git"));
+                    }
+                    Err(why) => errors.push(format!("{branch:?} projects: {why}")),
+                }
+                match store.owed("home").await {
+                    Ok(owed) => {
+                        assert_eq!(owed.len(), 1);
+                        assert_eq!(owed[0].result, "r2");
+                        assert_eq!(owed[0].branch.as_deref(), branch);
+                    }
+                    Err(why) => errors.push(format!("{branch:?} delivery: {why}")),
+                }
+                store.close().await;
+            });
+        }
+    }
+    assert!(errors.is_empty(), "{errors:#?}");
+}
+
+#[test]
+fn early_projects_without_a_repository_wait_for_it_before_upgrade() {
+    let place = early_data(include_str!("from-375fca5fc.sql"), true);
+    let away = place.path("away");
+    fs::rename(place.repo(), &away).unwrap();
+    let done = ends(&place, ("ORCHARD_DIE_AT", "committed"));
+    let before = number(&place);
+    fs::rename(away, place.repo()).unwrap();
+    upgrade_before_delivery(&place);
+    assert_eq!(before, 0, "the repository could not be identified");
+    assert!(String::from_utf8_lossy(&done.stderr).contains("Bells"));
+}
