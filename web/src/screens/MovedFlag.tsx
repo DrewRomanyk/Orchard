@@ -13,8 +13,8 @@ import { tapped, type Opens } from "./Artifacts.tsx";
 import { approved } from "./facts.ts";
 import { useStanding } from "./TaskHead.tsx";
 
-const CARD = "grid grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border px-4 py-2.5";
-const headingOf = (id: string) => `flag-${id}`;
+const CARD = "grid scroll-mt-16 grid-cols-[minmax(0,1fr)] gap-3 rounded-lg border border-border px-4 py-2.5";
+export const flagHeading = (id: string) => `flag-${id}`;
 
 /** The steps of a schedule as one bar. What nobody approved yet has none that is reached. */
 function Steps({ steps, flag, still }: { steps: RolloutStep[]; flag: string; still: boolean }) {
@@ -44,7 +44,7 @@ export const isOver = ({ state }: Rollout) => state === "replaced" || state === 
 /** One flag that Orchard moves by the schedule of the design: where it is, why, and the ways to stop it. */
 export function MovedFlag({ task, of, chosen, open, to }: { task: Task; of: Rollout } & Opens) {
   const { id, artifactId, flag, state, steps, share, was, now, since, numbers, moves, notEnough, cleanUp, says, by, at, can, paused } = of;
-  const heading = headingOf(id);
+  const heading = flagHeading(id);
   const change = useChange();
   // Stopping counts whatever changed on screen since.
   const stops = useShown({ id }, { id: "which flag this is" });
@@ -150,8 +150,8 @@ function FlagAsks({ task, of, lead }: { task: Task; of: Rollout; lead: () => voi
       {notEnough && <NotEnough why={notEnough} />}
       {!asks?.yes && <p>It goes on by itself once that is over. {can.includes("leave") && LEAVES}</p>}
       <div className="flex flex-wrap items-start gap-2">
-        {!asks?.yes && <ResolveFlag taskId={task.id} of={of} focus={headingOf(id)} />}
-        {asks?.yes && <Act look="go" change={change} shown={shown} onAct={(was) => void change.send<Task, MoveRollout>(paths.rollout(was.id), { does: "yes", asks: was.asks!, shown: was.shown }, { say: SAID.yes, shows: paths.read.task(task.id), focus: headingOf(id) })}>{asks.yes}</Act>}
+        {!asks?.yes && <ResolveFlag taskId={task.id} of={of} focus={flagHeading(id)} />}
+        {asks?.yes && <Act look="go" change={change} shown={shown} onAct={(was) => void change.send<Task, MoveRollout>(paths.rollout(was.id), { does: "yes", asks: was.asks!, shown: was.shown }, { say: SAID.yes, shows: paths.read.task(task.id), focus: flagHeading(id) })}>{asks.yes}</Act>}
         <button type="button" className="link min-h-8 touch:min-h-touch" onClick={lead}>See its numbers and steps</button>
       </div>
     </div>

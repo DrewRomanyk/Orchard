@@ -413,7 +413,7 @@ test("a blocked archive in the project menu offers the same flag and Cancel", as
   await openMenu(page, (await sidebar(page)).locator('[data-project="prj-pack"]'));
   await tapRow(entry(page, "Archive"));
   const asks = page.getByRole("dialog").filter({ hasText: "Archive Engineering pack?" }).last();
-  await expect(asks.getByRole("link", { name: "who-pays" })).toHaveAttribute("href", "#/tasks/t-council?panel=artifact.t-council.art-flag");
+  await expect(asks.getByRole("link", { name: "who-pays" })).toHaveAttribute("href", "#/tasks/t-council?show=rollout&flag=o-t-council");
   await expect(asks.getByRole("button", { name: "Turn off for everyone" })).toBeEnabled();
   await expect(asks.getByRole("button", { name: "Move it myself" })).toBeEnabled();
   await audit(page);

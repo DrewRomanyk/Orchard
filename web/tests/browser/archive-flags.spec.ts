@@ -1,6 +1,6 @@
 // Guards tap, data, rights: each flag needs its own decision before the project can be archived
 import type { Page } from "@playwright/test";
-import { audit, expect, pick, test } from "./orchard.ts";
+import { audit, expect, part, pick, test } from "./orchard.ts";
 
 const undo = (page: Page) => page.getByRole("region", { name: "Just archived" });
 const pack = "projects/prj-pack";
@@ -23,8 +23,8 @@ test("archive names similar flags, a failed action changes nothing, and each res
   await expect(card.getByRole("heading")).toBeFocused();
   await expect(first).toContainText("20% have it.");
   await expect(first.getByRole("link", { name: task.title })).toHaveAttribute("href", "#/tasks/t-council");
-  await expect(first.getByRole("link", { name: "review" })).toHaveAttribute("href", "#/tasks/t-council?panel=artifact.t-council.art-flag");
-  await expect(second.getByRole("link", { name: "review-v2" })).toHaveAttribute("href", "#/tasks/t-council?panel=artifact.t-council.art-second");
+  await expect(first.getByRole("link", { name: "review" })).toHaveAttribute("href", "#/tasks/t-council?show=rollout&flag=o-t-council");
+  await expect(second.getByRole("link", { name: "review-v2" })).toHaveAttribute("href", "#/tasks/t-council?show=rollout&flag=o-second");
   await expect(second).toContainText("Not known who has it.");
   await expect(second.getByRole("button", { name: off })).toHaveCount(0);
   await expect(confirm(page)).toHaveCount(0);
@@ -38,6 +38,11 @@ test("archive names similar flags, a failed action changes nothing, and each res
   await card.getByRole("button", { name: "Cancel" }).press("Enter");
   await expect(card).toHaveCount(0);
   await expect(page.getByRole("button", { name: "More", exact: true })).toBeFocused();
+  await pick(page, "Archive");
+  await second.getByRole("link", { name: "review-v2" }).press("Enter");
+  const target = part(page, "Rollout").getByRole("heading", { name: "review-v2" });
+  await expect(target).toBeFocused();
+  await expect(target).toBeInViewport();
   expect(orchard.sent()).toEqual([]);
   await orchard.open(`${pack}/settings`);
   await page.getByRole("region", { name: "Archive", exact: true }).getByRole("button", { name: "Archive" }).click();

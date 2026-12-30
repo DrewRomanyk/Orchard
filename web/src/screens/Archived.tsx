@@ -12,7 +12,6 @@ import { Inert } from "../text/Text.tsx";
 import { Act, Field, Missing, Place, Title, Wait, When } from "../ui/parts.tsx";
 import { ProjectLine, ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
-import { artifactPanel } from "../ui/tabs.ts";
 import { useShown } from "../ui/shown.ts";
 import { focusOn, useChange, useHost, useRead } from "../ui/use.ts";
 import { count } from "../ui/words.ts";
@@ -112,7 +111,7 @@ export function useArchiving(project: Project, near?: string) {
 export function ArchiveArea({ project, step, archive, cancel, back, inQuestion = false }: { project: Project; back: string; inQuestion?: boolean } & ReturnType<typeof useArchiving>) {
   return (
     <div className="grid w-full grid-cols-[minmax(0,1fr)] gap-3 empty:hidden">
-      <Place id={PLACE} />
+      {step !== "asks" && <Place id={PLACE} />}
       {step === "waits" && <p role="status">Looking what is under way in it…</p>}
       {step === "failed" && (
         <div className="note grid justify-items-start gap-2">
@@ -138,7 +137,7 @@ function FlagInTheWay({ flag }: { flag: WatchedFlag }) {
     <li className="grid min-w-0 gap-2 wrap-anywhere">
       <div role="group" aria-labelledby={name} className="grid gap-2">
         <p id={name}>
-          <a className="font-semibold text-primary" href={href(["tasks", taskId], { panel: artifactPanel(taskId, artifactId) })}><Inert text={flag.flag} /></a>
+          <a className="font-semibold text-primary" href={href(["tasks", taskId], { show: "rollout", flag: flag.id })}><Inert text={flag.flag} /></a>
           {" · "}<a className="text-primary" href={href(["tasks", taskId])}><Inert text={title} /></a>
         </p>
         <p>{share === undefined ? "Not known who has it." : share === "0%" ? "Last seen off. It may still open." : <><Inert text={share} /> have it.</>}</p>
@@ -170,7 +169,8 @@ function ArchiveIt({ project, cancel, inQuestion }: { project: Project; cancel: 
   const blocked = !!read.value?.flags.length;
   return (
     <section className={inQuestion ? "grid grid-cols-[minmax(0,1fr)] gap-3" : cardVariants()} aria-labelledby="archiving">
-      <Heading id="archiving" tabIndex={-1} className="font-sans text-lg font-semibold">Archive <ProjectName of={project} />?</Heading>
+      <Heading id="archiving" tabIndex={-1} className="pr-9 font-sans text-lg font-semibold">Archive <ProjectName of={project} />?</Heading>
+      <Place id={PLACE} />
       <Wait of={read} what="what is under way in it">
         {({ running, waitedForBy, halfSent, flags }) => (
           <>
