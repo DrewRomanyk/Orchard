@@ -976,11 +976,12 @@ export class Mock {
   }
 
   /** Pauses a project. A test calls it for a tap on another device. */
-  pause(projectId: string, { newest, stops }: Omit<T.PauseProject, "requestId"> = { newest: this.#pauses.get(projectId) ?? 0 }): void {
+  pause(projectId: string, { newest, stops, waits }: Omit<T.PauseProject, "requestId"> = { newest: this.#pauses.get(projectId) ?? 0 }): void {
     const project = this.project(projectId);
     const { running, newest: now } = this.#pausing(projectId);
-    if (project.paused || newest !== now || stops && running.some((one) => !stops.some((seen) => seen.phaseId === one.phaseId && seen.generation === one.generation)))
-      throw outdated("The project was paused by another tap, or other workers run in it now. Look at it again.");
+    const began = waits?.some((seen) => running.some((one) => !one.waits && seen.phaseId === one.phaseId && seen.generation === one.generation));
+    if (project.paused || newest !== now || began || stops && running.some((one) => !stops.some((seen) => seen.phaseId === one.phaseId && seen.generation === one.generation)))
+      throw outdated("The pause or the workers that would stop have changed. Look at it again.");
     const number = Math.max(0, ...this.#pauses.values()) + 1;
     this.#pauses.set(projectId, number);
     project.paused = { number, at: iso(), by: this.world.owner, goesOn: [] };
@@ -1090,11 +1091,18 @@ export class Mock {
   }
 
   /** One task goes on in a paused project, or is held again. */
-  #inPause(task: T.Task, goesOn: boolean, { pause, pace }: T.InPause): void {
+  #inPause(task: T.Task, goesOn: boolean, { pause, pace, waits }: T.InPause): void {
     const { paused } = this.project(task.projectId);
-    if (!paused || paused.number !== pause || task.pace !== pace || !goesOn && this.#held(task)) throw outdated("This has changed since the page showed it. Look at it again.");
+    const began = waits?.some(({ phaseId, generation }) => task.phaseDetails.some((phase) =>
+      phase.status === "working" && phase.id === phaseId && phase.run?.generation === generation && !this.noRoom.has(phaseId)));
+    if (!paused || paused.number !== pause || task.pace !== pace || !goesOn && (this.#held(task) || began)) throw outdated("This has changed since the page showed it. Look at it again.");
     if (goesOn) this.#lets(task);
     else {
+      for (const phase of task.phaseDetails.filter(({ id, status }) => status === "working" && this.noRoom.delete(id))) {
+        Object.assign(phase.run!, { endedAt: iso(), ending: "stopped", detail: "Stopped because you paused its project." });
+        delete phase.run!.lastSign;
+        phase.status = "stopped";
+      }
       paused.goesOn = paused.goesOn.filter((id) => id !== task.id);
       task.pace++;
     }
