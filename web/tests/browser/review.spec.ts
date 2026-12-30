@@ -164,6 +164,17 @@ for (const lookup of ["same commit", "new commit", "no answer", "another link"])
   expect(second).toEqual(first);
 });
 
+test("a slow review start explains why the owner is waiting", async ({ page, orchard }) => {
+  place(orchard);
+  const { mock } = orchard;
+  mock.world.accounts[0]!.kept = { at: "2026-12-23T10:17:00Z", why: "Codex could not list its models." };
+  await orchard.open(address());
+  mock.slow = 800;
+  await start(page).click();
+  await expect(card(page).getByText("Asking Codex first. This can take half a minute.")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review #12 from somebody else's copy");
+});
+
 test("a refused review and an unanswered review both keep project checks off when the owner chose that", async ({ page, orchard }) => {
   place(orchard);
   const { mock } = orchard;
@@ -184,8 +195,14 @@ test("a refused review and an unanswered review both keep project checks off whe
   await expect(page.getByText("It is not known whether this review was created.")).toBeVisible();
   mock.loseAnswers = false;
   await expect(start(page)).toHaveAttribute("aria-disabled", "false");
+  await page.getByRole("link", { name: "Orchard", exact: true }).last().click();
+  await expect(page).toHaveURL(/projects\/prj-orchard$/);
+  await page.goBack();
+  await expect(card(page)).toContainText("This commit already has a review");
   await card(page).getByRole("button", { name: "Change it and add another one" }).click();
   await expect(checks).not.toBeChecked();
+  const read = card(page).getByRole("button", { name: "I read what changed" });
+  if (await read.isVisible()) await read.click();
   await start(page).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Review #12:/);
   expect(mock.world.tasks.filter((task) => task.review).map((task) => task.review!.checks)).toEqual([[], []]);

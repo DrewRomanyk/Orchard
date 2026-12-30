@@ -10,7 +10,7 @@ import { Input } from "../components/input.tsx";
 import { Doc, Inert, OneName, Said } from "../text/Text.tsx";
 import { Fields } from "../ui/form.tsx";
 import { toSettings } from "../ui/groups.ts";
-import { Act, Facts, Field, Missing, More, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
+import { Act, Facts, Field, Missing, More, Sending, Title, Unsure, Wait, WaitPage, When } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { go, href } from "../ui/route.ts";
 import { same, useConfirmed, useNothingShown, useShown, type Shown } from "../ui/shown.ts";
@@ -170,6 +170,7 @@ function Look({ project, link, looked: { value, refusal }, look, again }: { proj
   const choosing = useChosen(at, first === undefined ? undefined : { accountId: first });
   const { change, sent, label, unsure, send, forget } = useCreation<Task, StartReview>(path, choosing.draft, at);
   const skipChecks = useState(sent?.checks.length === 0);
+  const progress = askingFirst(accounts?.find((account) => account.id === sent?.accountId));
   const review = ({ start, name }: Sent) => send(start, {
     say: `${name} is reviewing #${start.id.name}`, next: (task) => go(href(["tasks", task.id])),
     refused: again,
@@ -212,7 +213,7 @@ function Look({ project, link, looked: { value, refusal }, look, again }: { proj
         : <p className="text-muted-foreground" role="status" aria-busy="true">Reading pull request from GitHub…</p>}
       {sent && (unsure
         ? <Lost at={at} sent={{ start: sent, name: label ?? sent.accountId }} change={change} send={review} forget={forget} />
-        : <p role="status">Starting review…</p>)}
+        : <Sending text={progress.sending ?? "Starting review…"} late={progress.late} />)}
     </section>
   );
 }
