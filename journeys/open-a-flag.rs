@@ -870,6 +870,17 @@ fn a_flag_left_behind_is_allowed_again_alone() {
     host.stop();
 }
 
+fn links_a_flag_that_can_hang(shop: &Shop, host: &Orchard, task: &str) -> &'static str {
+    let kind = agrees_to_a_flag_that_can_hang(shop, host);
+    // Two kinds know such a file, so this names the one.
+    let link = json!({ "kindId": kind, "theirs": shop.path("flags.json#menu").display().to_string(),
+        "taskId": task, "role": "What it needs", "wants": [] });
+    host.tap("/api/artifacts", &link);
+    shop.link(host, places::PLACE, "shop.json", task);
+    shop.link(host, NUMBER, "errors.jsonl", task);
+    kind
+}
+
 /// Nobody waits for this look, so what a tap waits for is no limit here.
 #[test]
 fn a_flag_left_behind_is_read_also_from_a_slow_source() {
@@ -918,17 +929,6 @@ fn agrees_to_a_flag_that_can_hang(shop: &Shop, host: &Orchard) -> &'static str {
     fs::write(folder.join("slow.py"), program).unwrap();
     agree(host, KIND);
     KIND
-}
-
-fn links_a_flag_that_can_hang(shop: &Shop, host: &Orchard, task: &str) -> &'static str {
-    let kind = agrees_to_a_flag_that_can_hang(shop, host);
-    // Two kinds know such a file, so this names the one.
-    let link = json!({ "kindId": kind, "theirs": shop.path("flags.json#menu").display().to_string(),
-        "taskId": task, "role": "What it needs", "wants": [] });
-    host.tap("/api/artifacts", &link);
-    shop.link(host, places::PLACE, "shop.json", task);
-    shop.link(host, NUMBER, "errors.jsonl", task);
-    kind
 }
 
 /// The owner puts things away while the source of a flag gives no answer. The test itself waits for 30
