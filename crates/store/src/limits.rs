@@ -163,6 +163,104 @@ pub struct ToGoOn {
 /// A tool can round its time down, so the first moments after it can still be too early.
 pub(crate) const SETTLES: i64 = 60;
 
+/// Whether the run `n` works on the lighter model that the owner chose for the limit of its account. That is
+/// the one that began because of the choice, and each later one there with the same model, such as after an
+/// interrupt.
+macro_rules! on_lighter {
+    () => {
+        "EXISTS (SELECT 1 FROM after_limits a JOIN limit_choices c ON c.number=a.choice
+            WHERE a.space=n.space AND a.phase=n.phase AND a.next<=n.generation AND c.step='lighter'
+            AND c.account=n.account AND c.model=n.asked_model)"
+    };
+}
+pub(crate) use on_lighter;
+
+// One account spans projects. Both the account and a particular model need the same history,
+// including what is left after a deletion. ?1 is the space.
+macro_rules! limit_facts {
+    () => {
+        concat!(
+            "WITH hits AS (
+                SELECT NULL AS kept, account, phase, asked_model, ended_at, detail,
+                    iif(limited_until>0 AND datetime(limited_until,'unixepoch') IS NOT NULL,
+                        limited_until, unixepoch(ended_at)+3600) AS until_at,
+                    limited_until<=0 OR datetime(limited_until,'unixepoch') IS NULL AS guessed,
+                    CASE WHEN asked_model IS NULL THEN (SELECT json_group_array(DISTINCT m.model)
+                        FROM run_models m WHERE m.space=r.space AND m.phase=r.phase
+                        AND m.generation=r.generation) END AS models
+                FROM runs r WHERE space=?1 AND limited_until IS NOT NULL
+                UNION ALL
+                SELECT rowid, account, NULL, asked_model, at, 'Usage limit reached.', until_at, guessed, models
+                FROM plan_limits WHERE space=?1 AND until_at IS NOT NULL),
+            worked AS (
+                SELECT account, phase, asked_model, started_at, ",
+            crate::limits::on_lighter!(),
+            " AS lighter FROM runs n WHERE space=?1 AND ending IN ('asked','finished')
+                UNION ALL
+                SELECT account, NULL, asked_model, at, lighter
+                FROM plan_limits WHERE space=?1 AND until_at IS NULL) "
+        )
+    };
+}
+pub(crate) use limit_facts;
+
+// A guess can arrive after deletion but before a named reset. Keep that reset until
+// the last guess it suppresses has passed too, including the minute for continuations.
+macro_rules! needed {
+    () => {
+        concat!(
+            limit_facts!(),
+            ", needed AS (SELECT * FROM hits h WHERE h.until_at>unixepoch()-?2
+                OR NOT h.guessed AND EXISTS (SELECT 1 FROM hits g WHERE g.account=h.account
+                    AND g.guessed AND g.until_at>unixepoch()-?2 AND unixepoch(g.ended_at)<h.until_at)) "
+        )
+    };
+}
+
+pub(crate) async fn expire(tx: &mut SqliteConnection) -> Result<()> {
+    let spaces: Vec<String> = sqlx::query_scalar("SELECT DISTINCT space FROM plan_limits")
+        .fetch_all(&mut *tx)
+        .await?;
+    for space in spaces {
+        sqlx::query(concat!(
+            needed!(),
+            "DELETE FROM plan_limits AS l WHERE space=?1 AND CASE WHEN until_at IS NULL THEN
+                NOT EXISTS (SELECT 1 FROM needed h WHERE h.account=l.account AND h.ended_at<l.at)
+            ELSE rowid NOT IN (SELECT kept FROM needed WHERE kept IS NOT NULL) END"
+        ))
+        .bind(space)
+        .bind(SETTLES)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Save only the facts that could still affect a start, before deleting any of the evidence.
+pub(crate) async fn keep(tx: &mut SqliteConnection, space: &str, project: &str) -> Result<()> {
+    expire(tx).await?;
+    sqlx::query(concat!(
+        needed!(),
+        ", own AS (SELECT id FROM phases WHERE space=?1 AND project=?3)
+        INSERT INTO plan_limits(space,account,asked_model,models,at,until_at,guessed,lighter)
+        SELECT ?1, account, asked_model, models, ended_at, until_at, guessed, 0
+        FROM needed WHERE phase IN own
+        UNION ALL
+        SELECT ?1, w.account, w.asked_model, NULL, max(w.started_at), NULL, 0, w.lighter
+        FROM worked w WHERE w.phase IN own AND EXISTS (SELECT 1 FROM needed h
+            WHERE h.account=w.account AND h.ended_at<w.started_at
+            AND (NOT w.lighter OR h.asked_model IS w.asked_model
+                OR h.asked_model IS NULL AND w.asked_model IN (SELECT value FROM json_each(h.models))))
+        GROUP BY w.account, w.asked_model, w.lighter"
+    ))
+    .bind(space)
+    .bind(SETTLES)
+    .bind(project)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 impl Store {
     /// The owner chooses what follows at the limit of this account, or with `None` that they are asked.
     /// `shown` is the choice that was on screen. It counts for runs that end after this.
@@ -323,16 +421,13 @@ impl Store {
         since: i64,
     ) -> Result<Vec<(i64, String)>> {
         let mut tx = self.0.begin().await?;
-        let resets: Vec<(i64, String)> = sqlx::query_as(
-            "WITH hits AS (SELECT account, iif(limited_until>0
-                    AND datetime(limited_until,'unixepoch') IS NOT NULL,
-                    limited_until, unixepoch(ended_at)+3600) AS at
-                FROM runs WHERE space=?1 AND limited_until IS NOT NULL)
-            SELECT DISTINCT h.at, p.task FROM hits h
-            JOIN runs r ON r.space=?1 AND r.account=h.account AND r.limited_until IS NOT NULL
-            JOIN phases p ON p.space=r.space AND p.id=r.phase
-            WHERE h.at>?2 AND p.task IS NOT NULL",
-        )
+        let resets: Vec<(i64, String)> = sqlx::query_as(concat!(
+            limit_facts!(),
+            "SELECT DISTINCT h.until_at, p.task FROM hits h
+                JOIN runs r ON r.space=?1 AND r.account=h.account AND r.limited_until IS NOT NULL
+                JOIN phases p ON p.space=r.space AND p.id=r.phase
+                WHERE h.until_at>?2 AND p.task IS NOT NULL"
+        ))
         .bind(space)
         .bind(since)
         .fetch_all(&mut *tx)
@@ -588,13 +683,69 @@ macro_rules! same_model {
     };
 }
 
+/// Only the start itself says why this worker followed the last one.
+pub(crate) async fn continued(tx: &mut SqliteConnection, old: &Worker) -> Result<()> {
+    sqlx::query(
+        "UPDATE after_limits SET continued=?3+1 WHERE space=?1 AND phase=?2
+        AND coalesce(continued,next)=?3",
+    )
+    .bind(&old.space)
+    .bind(&old.phase)
+    .bind(old.generation)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// An earlier Host could already have scheduled another switch after news or an answer.
+/// Recover the chain up to the latest worker, also for a run that has not ended yet.
+/// Where an approval and news could both have started it on the same account, ask.
+pub(crate) async fn ask_if_stepped(tx: &mut SqliteConnection) -> Result<()> {
+    sqlx::query(concat!(
+        "WITH taps AS (SELECT c.space, c.about, ", crate::workers::start_tap!(), " AS what
+            FROM commands c WHERE json_valid(c.what) AND EXISTS (SELECT 1 FROM after_limits a
+                WHERE a.space=c.space AND a.phase=c.about AND a.next IS NOT NULL)),
+        continued_runs(space,phase,generation) AS (
+            SELECT space, phase, started FROM interrupts WHERE started IS NOT NULL
+            UNION
+            SELECT w.space, w.phase, w.generation FROM news_waits n
+            JOIN workers w ON w.space=n.space AND w.phase=n.phase AND w.generation=n.generation+1
+            JOIN runs old ON old.space=n.space AND old.phase=n.phase AND old.generation=n.generation
+            JOIN runs r ON r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
+            WHERE n.by_news AND w.automatic AND old.account=r.account
+            UNION
+            SELECT w.space, w.phase, w.generation FROM beforehand_phases s JOIN beforehand b USING(number)
+            JOIN workers w ON w.space=s.space AND w.phase=s.phase AND w.generation=s.follows+1
+            WHERE b.answers IS NOT NULL AND NOT w.automatic
+            EXCEPT
+            SELECT space, about, (what->>'$[1][0]')+1 FROM taps
+            WHERE json_valid(what) AND what->>'$[0][0]'='resume')
+        UPDATE after_limits AS a SET continued=w.generation FROM workers w
+        WHERE w.space=a.space AND w.phase=a.phase AND w.state<>'replaced' AND w.generation>a.next
+        AND w.generation-a.next=(SELECT count(*) FROM continued_runs i WHERE i.space=a.space
+            AND i.phase=a.phase AND i.generation>a.next AND i.generation<=w.generation)"
+    ))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE after_limits AS pending SET choice=a.choice, asks='stepped'
+        FROM after_limits a JOIN limit_choices c ON c.number=a.choice
+        WHERE pending.space=a.space AND pending.phase=a.phase AND pending.generation=a.continued
+        AND c.step IN ('lighter','backup') AND pending.next IS NULL
+        AND pending.asks IS NULL AND pending.asked_by IS NULL",
+    )
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
 /// A run ended at the limit of its account. If a choice held there then and still does, write down which
 /// one, and whether it can follow at all. That never changes again: otherwise a phase that said "it asks
 /// you" could start by itself hours later.
 ///
 /// A run that went to a lighter model or a backup because of a limit is asked about whatever holds at the
 /// account where it ended, so the choice that sent it there stands beside it. The same agent that went on
-/// there after an interrupt is still that one.
+/// there after interrupts, news or answers is still that one.
 pub(crate) async fn reached(
     tx: &mut SqliteConnection,
     worker: &Worker,
@@ -607,8 +758,7 @@ pub(crate) async fn reached(
     } = worker;
     let came_by = sqlx::query(
         "SELECT a.choice, c.step FROM after_limits a JOIN limit_choices c ON c.number=a.choice
-        WHERE a.space=?1 AND a.phase=?2 AND a.next<=?3 AND ?3-a.next=(SELECT count(*) FROM interrupts i
-            WHERE i.space=?1 AND i.phase=?2 AND i.started>a.next AND i.started<=?3)",
+        WHERE a.space=? AND a.phase=? AND coalesce(a.continued,a.next)=?",
     )
     .bind(space)
     .bind(phase)
@@ -696,18 +846,6 @@ async fn fruitless(tx: &mut SqliteConnection, worker: &Worker) -> Result<usize> 
     Ok(runs.iter().take_while(in_vain).count())
 }
 
-/// Whether the run `n` works on the lighter model that the owner chose for the limit of its account. That is
-/// the one that began because of the choice, and each later one there with the same model, such as after an
-/// interrupt.
-macro_rules! on_lighter {
-    () => {
-        "EXISTS (SELECT 1 FROM after_limits a JOIN limit_choices c ON c.number=a.choice
-            WHERE a.space=n.space AND a.phase=n.phase AND a.next<=n.generation AND c.step='lighter'
-            AND c.account=n.account AND c.model=n.asked_model)"
-    };
-}
-pub(crate) use on_lighter;
-
 /// Whether the agent of this run would meet a limit if it went on now. The one of the account is why it
 /// works on the lighter model, so there that model has to be at its limit too.
 pub(crate) async fn is_at_limit(tx: &mut SqliteConnection, worker: &Worker) -> Result<bool> {
@@ -741,18 +879,15 @@ async fn busy_model(
     model: Option<&str>,
     more: i64,
 ) -> Result<Option<(i64, bool)>> {
-    let until: Option<(i64, bool)> = sqlx::query_as(
-        "SELECT iif(limited_until>0 AND datetime(limited_until,'unixepoch') IS NOT NULL,
-            limited_until, unixepoch(ended_at)+3600) AS until,
-            limited_until<=0 OR datetime(limited_until,'unixepoch') IS NULL AS guessed
-        FROM runs r WHERE space=?1 AND account=?2 AND limited_until IS NOT NULL
+    let until: Option<(i64, bool)> = sqlx::query_as(concat!(
+        limit_facts!(),
+        "SELECT until_at, guessed FROM hits r WHERE account=?2
         -- What the tool took by itself can be the same model.
-        AND (asked_model IS ?3 OR asked_model IS NULL AND EXISTS (SELECT 1 FROM run_models m
-            WHERE m.space=r.space AND m.phase=r.phase AND m.generation=r.generation AND m.model=?3))
-        AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=?2 AND n.asked_model IS ?3
-            AND n.started_at>r.ended_at AND n.ending IN ('asked','finished'))
-        ORDER BY until DESC, guessed LIMIT 1",
-    )
+        AND (asked_model IS ?3 OR asked_model IS NULL AND ?3 IN (SELECT value FROM json_each(r.models)))
+        AND NOT EXISTS (SELECT 1 FROM worked n WHERE n.account=?2 AND n.asked_model IS ?3
+            AND n.started_at>r.ended_at)
+        ORDER BY until_at DESC, guessed LIMIT 1"
+    ))
     .bind(space)
     .bind(account)
     .bind(model)

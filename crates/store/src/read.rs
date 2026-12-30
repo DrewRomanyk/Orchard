@@ -38,7 +38,7 @@ use crate::{
     requests::{Receipt, Wording, kind_of},
     results::{CheckShown, FileShown, Finding},
     reviews::{ReviewView, review},
-    runs::{Ending, LogKind, NO_RESET, Process, SetAside},
+    runs::{Ending, LogKind, Process, SetAside},
     sendings::{SendingView, sending},
     threads::{CameFrom, came_from},
     tries::{self, TriesView},
@@ -761,28 +761,21 @@ pub(crate) async fn limits(
     more: i64,
 ) -> Result<HashMap<String, AtLimit>> {
     let rows: Vec<(String, String, String, i64, bool)> = sqlx::query_as(concat!(
-        "WITH named AS (SELECT *, limited_until<=?2 OR datetime(limited_until,'unixepoch') IS NULL
-            AS guessed FROM runs WHERE space=?1 AND limited_until IS NOT NULL),
-        hits AS (SELECT account, detail, ended_at, guessed,
-            iif(guessed, unixepoch(ended_at)+3600, limited_until) AS until FROM named h
-            WHERE NOT EXISTS (SELECT 1 FROM runs n WHERE n.space=?1 AND n.account=h.account
-                AND n.started_at>h.ended_at AND n.ending IN ('asked','finished')
-                -- A lighter model that works says nothing about another one that reached the limit. A run
-                -- without a named model can have used it on the side, so it counts as another one.
-                AND NOT (h.asked_model IS NOT n.asked_model AND ",
-        crate::limits::on_lighter!(),
-        ")))
-        SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until,'unixepoch'), until, guessed
-        FROM hits h WHERE unixepoch()-?3<until
+        crate::limits::limit_facts!(),
+        ", held AS (SELECT * FROM hits h WHERE NOT EXISTS (
+            SELECT 1 FROM worked n WHERE n.account=h.account AND n.started_at>h.ended_at
+            -- A lighter model that works says nothing about another one that reached the limit.
+            AND NOT (h.asked_model IS NOT n.asked_model AND n.lighter)))
+        SELECT account, detail, strftime('%Y-%m-%dT%H:%M:%SZ',until_at,'unixepoch'), until_at, guessed
+        FROM held h WHERE unixepoch()-?2<until_at
         -- A guess says nothing if a tool named the time of a limit that held at that moment. Otherwise it
         -- would come back once that time is over.
-        AND NOT (guessed AND EXISTS (SELECT 1 FROM hits k WHERE k.account=h.account AND NOT k.guessed
-            AND k.until>unixepoch(h.ended_at)))
+        AND NOT (guessed AND EXISTS (SELECT 1 FROM held k WHERE k.account=h.account AND NOT k.guessed
+            AND k.until_at>unixepoch(h.ended_at)))
         -- The last row counts: what a tool said before a guess, and of those the one that takes longest.
-        ORDER BY guessed DESC, until, ended_at"
+        ORDER BY guessed DESC, until_at, ended_at"
     ))
     .bind(space)
-    .bind(NO_RESET)
     .bind(more)
     .fetch_all(from)
     .await?;

@@ -47,6 +47,14 @@ pub struct Asks {
     pub effort: Option<String>,
 }
 
+// A choice of model or effort wraps the original tap in a string, see Asks::with.
+macro_rules! start_tap {
+    () => {
+        "CASE json_type(c.what,'$[0]') WHEN 'text' THEN c.what->>'$[0]' ELSE c.what END"
+    };
+}
+pub(crate) use start_tap;
+
 impl Asks {
     pub const NOTHING: Self = Self {
         model: None,
@@ -402,12 +410,11 @@ impl Store {
     /// Each start and Continue that the owner tapped in a task. A tap whose form is from an older
     /// Orchard is left out, because nobody knows what was on screen.
     pub async fn start_taps(&self, space: &str, task: &str) -> Result<Vec<StartTap>> {
-        // Both forms are written above. A choice of model or effort puts the whole tap in a text of its
-        // own, see `Asks::with`. The third part of a Continue is a commit or a pause.
-        let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(
-            "WITH told AS (SELECT c.about, c.at,
-                CASE json_type(c.what,'$[0]') WHEN 'text' THEN c.what->>'$[0]' ELSE c.what END
-                AS what FROM phases p JOIN commands c ON c.space=p.space AND c.about=p.id
+        // The third part of a Continue is a commit or a pause.
+        let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(concat!(
+            "WITH told AS (SELECT c.about, c.at, ",
+            start_tap!(),
+            " AS what FROM phases p JOIN commands c ON c.space=p.space AND c.about=p.id
                 WHERE p.space=? AND p.task=? AND json_valid(c.what))
             SELECT phase, base, plan, at FROM (SELECT about AS phase,
                 CASE what->>'$[0][0]' WHEN 'start' THEN what->>'$[0][2]'
@@ -417,8 +424,8 @@ impl Store {
                     WHEN 'resume' THEN what->>'$[0][4]' END AS plan,
                 CAST(round(unixepoch(at,'subsec')*1000) AS INTEGER) AS at
                 FROM told WHERE json_valid(what))
-            WHERE typeof(base)='text' AND typeof(plan)='integer' ORDER BY at",
-        )
+            WHERE typeof(base)='text' AND typeof(plan)='integer' ORDER BY at"
+        ))
         .bind(space)
         .bind(task)
         .fetch_all(&self.0)
@@ -947,6 +954,10 @@ pub(crate) async fn hand_over(
     }
     let automatic = !matches!(asker, Asker::Owner | Asker::Answer);
     let handed = follow(tx, old, facts, order, automatic).await?;
+    // Interrupts also go through Answer. An approval can start work even with news ready.
+    if matches!(asker, Asker::Answer | Asker::News) {
+        crate::limits::continued(tx, old).await?;
+    }
     Ok(Next::Handed(handed))
 }
 

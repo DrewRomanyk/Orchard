@@ -1413,3 +1413,335 @@ async fn a_crash_while_deleting_leaves_all_or_nothing() -> Result<()> {
     }
     Ok(())
 }
+
+async fn delete_and_reopen(desk: &mut Desk) -> Result<()> {
+    desk.archive().await?;
+    let shown = desk.store.archived_projects("home").await?.remove(0);
+    done(
+        desk.store
+            .delete_project(
+                tap(),
+                &shown.id,
+                shown.pause,
+                &shown.name,
+                shown.only_here(&BTreeSet::new()),
+                Default::default(),
+            )
+            .await?,
+    );
+    desk.restart().await
+}
+
+#[tokio::test]
+async fn deleting_a_project_does_not_clear_a_limit_in_another() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let other = desk.elsewhere().await?;
+    let task = desk.ready("At the limit").await?;
+    let worker = done(desk.start(&task, 0).await?).worker;
+    let until = sqlx::query_scalar("SELECT unixepoch()+3600")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert!(
+        desk.store
+            .end_run(&worker, Ending::Failed, "Private detail", Some(until))
+            .await?
+    );
+    assert!(desk.store.confirm_stopped(&worker).await?);
+    desk.in_project(&other, async |there| {
+        let task = there.ready("Waiting").await?;
+        done(there.by_itself(&task, &[0]).await?);
+        Ok::<_, sqlx::Error>(())
+    })
+    .await?;
+    let before = desk.store.to_start("home").await?.remove(0);
+    assert!(before.limited);
+    delete_and_reopen(&mut desk).await?;
+    let limit = desk.store.accounts("home").await?.remove(0).limit.unwrap();
+    assert_eq!((limit.until_at, limit.guessed), (until, false));
+    assert!(
+        !rows(&desk)
+            .await?
+            .iter()
+            .any(|row| row.contains("Private detail"))
+    );
+    let start = desk
+        .store
+        .start_approved(
+            "home",
+            &before.phase,
+            "base",
+            order(),
+            before.signed_in.as_deref(),
+        )
+        .await?;
+    assert_eq!(start, Err(Refusal::Handoff(Blocked::Denied)));
+    sqlx::query("UPDATE plan_limits SET until_at=unixepoch()")
+        .execute(&desk.raw)
+        .await?;
+    assert_eq!(desk.start_approved().await?.len(), 1);
+    assert!(desk.start_approved().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_a_project_does_not_revive_a_limit_in_another() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let other = desk.elsewhere().await?;
+    let task = desk
+        .in_project(&other, async |there| there.ready("At the limit").await)
+        .await?;
+    let worker = done(desk.start(&task, 0).await?).worker;
+    let until = sqlx::query_scalar("SELECT unixepoch()+3600")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert!(
+        desk.store
+            .end_run(&worker, Ending::Failed, "Limit", Some(until))
+            .await?
+    );
+    assert!(desk.store.confirm_stopped(&worker).await?);
+    sqlx::query("UPDATE runs SET ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')")
+        .execute(&desk.raw)
+        .await?;
+    desk.in_project(&other, async |there| {
+        let task = there.ready("Waiting").await?;
+        done(there.by_itself(&task, &[0]).await?);
+        Ok::<_, sqlx::Error>(())
+    })
+    .await?;
+    assert!(desk.store.to_start("home").await?.remove(0).limited);
+    let task = desk.ready("Works again").await?;
+    desk.accept(&task, 0).await?;
+    assert!(desk.store.accounts("home").await?[0].limit.is_none());
+    delete_and_reopen(&mut desk).await?;
+    assert!(desk.store.accounts("home").await?[0].limit.is_none());
+    assert_eq!(desk.start_approved().await?.len(), 1);
+    Ok(())
+}
+
+async fn choose_lighter(desk: &Desk) -> Result<(Asks, orchard_store::KnownAs<&'static str>)> {
+    use orchard_core::limit::Step;
+    use orchard_store::{KnownAs, NewLimitChoice, StartsShown};
+
+    let model = Asks {
+        model: Some("small".into()),
+        effort: None,
+    };
+    done(desk.store.set_balanced(tap(), "codex", true, false).await?);
+    let known = KnownAs {
+        own: Some("drew"),
+        onto: Some("drew"),
+    };
+    let lighter = NewLimitChoice {
+        step: Step::Lighter,
+        onto: "codex",
+        asks: &model,
+        person: Some("drew"),
+        onto_person: Some("drew"),
+        known,
+    };
+    done(
+        desk.store
+            .choose_at_limit(tap(), "codex", StartsShown::default(), Some(lighter))
+            .await?,
+    );
+    Ok((model, known))
+}
+
+async fn large_hits(desk: &Desk, task: &str) -> Result<i64> {
+    use orchard_store::Named;
+    let worker = done(desk.start(task, 0).await?).worker;
+    desk.store.runs_for(&worker, "drew").await?;
+    let large = Named {
+        model: "large".into(),
+        answered: false,
+    };
+    assert!(desk.store.name_model(&worker, &large).await?);
+    let soon: i64 = sqlx::query_scalar("SELECT unixepoch()+300")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert!(
+        desk.store
+            .end_run(&worker, Ending::Failed, "Limit", Some(soon))
+            .await?
+    );
+    assert!(desk.store.confirm_stopped(&worker).await?);
+    Ok(soon)
+}
+
+#[tokio::test]
+async fn a_deleted_projects_guess_holds_its_model_through_the_extra_minute() -> Result<()> {
+    use orchard_store::{NO_RESET, Named, NextAfterLimit, Order};
+
+    let mut desk = Desk::open().await?;
+    let other = desk.elsewhere().await?;
+    let (model, known) = choose_lighter(&desk).await?;
+    let task = desk
+        .in_project(&other, async |there| there.ready("Goes lighter").await)
+        .await?;
+    large_hits(&desk, &task).await?;
+    let before = desk.store.to_go_on("home").await?.remove(0);
+    assert!(!before.waits);
+    sqlx::query("UPDATE runs SET limited_until=unixepoch()-120")
+        .execute(&desk.raw)
+        .await?;
+
+    let lost = desk.ready("Default").await?;
+    let hit = done(desk.start(&lost, 0).await?).worker;
+    let small = Named {
+        model: "small".into(),
+        answered: false,
+    };
+    assert!(desk.store.name_model(&hit, &small).await?);
+    assert!(
+        desk.store
+            .end_run(&hit, Ending::Failed, "Limit", Some(NO_RESET))
+            .await?
+    );
+    assert!(desk.store.confirm_stopped(&hit).await?);
+    let guess = desk.store.accounts("home").await?.remove(0).limit.unwrap();
+    assert!(guess.guessed);
+    delete_and_reopen(&mut desk).await?;
+    let after = desk
+        .store
+        .task("home", &task)
+        .await?
+        .unwrap()
+        .summary
+        .phases[0]
+        .after_limit
+        .clone()
+        .unwrap();
+    assert!(after.guessed);
+    assert_eq!(after.next, NextAfterLimit::GoesOn(guess.until_at + 60));
+    let moments = desk.store.moments_after_limits("home", 0).await?;
+    assert!(moments.contains(&(guess.until_at, task.clone())));
+    assert!(moments.contains(&(guess.until_at + 60, task)));
+    let order = Order {
+        asks: &model,
+        ..order()
+    };
+    let go = async |desk: &Desk| {
+        desk.store
+            .go_on_after_limit("home", &before, order, known)
+            .await
+    };
+    sqlx::query("UPDATE plan_limits SET until_at=unixepoch()-1")
+        .execute(&desk.raw)
+        .await?;
+    assert_eq!(go(&desk).await?, Err(Refusal::Outdated));
+    sqlx::query("UPDATE plan_limits SET until_at=unixepoch()-61")
+        .execute(&desk.raw)
+        .await?;
+    desk.restart().await?;
+    assert!(go(&desk).await?.is_ok());
+    assert_eq!(go(&desk).await?, Err(Refusal::Outdated));
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM plan_limits")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert_eq!(kept, 0);
+    Ok(())
+}
+
+/// A guess made while the named limit held must not come back at the reset, even if the
+/// project that heard the named time was deleted before the guess.
+#[tokio::test]
+async fn a_deleted_projects_reset_still_ends_a_later_guess() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let other = desk.elsewhere().await?;
+    let task = desk
+        .in_project(&other, async |there| there.ready("Guess").await)
+        .await?;
+    let guess = done(desk.start(&task, 0).await?).worker;
+    let task = desk.ready("Named").await?;
+    let named = done(desk.start(&task, 0).await?).worker;
+    let until: i64 = sqlx::query_scalar("SELECT unixepoch()+300")
+        .fetch_one(&desk.raw)
+        .await?;
+    assert!(
+        desk.store
+            .end_run(&named, Ending::Failed, "Limit", Some(until))
+            .await?
+    );
+    assert!(desk.store.confirm_stopped(&named).await?);
+    delete_and_reopen(&mut desk).await?;
+    assert!(
+        desk.store
+            .end_run(
+                &guess,
+                Ending::Failed,
+                "Limit",
+                Some(orchard_store::NO_RESET)
+            )
+            .await?
+    );
+    assert!(desk.store.confirm_stopped(&guess).await?);
+    let shown = desk.store.accounts("home").await?.remove(0).limit.unwrap();
+    assert_eq!((shown.until_at, shown.guessed), (until, false));
+
+    sqlx::raw_sql(
+        "UPDATE runs SET ended_at=strftime('%Y-%m-%dT%H:%M:%fZ',ended_at,'-10 minutes');
+        UPDATE plan_limits SET until_at=until_at-600;",
+    )
+    .execute(&desk.raw)
+    .await?;
+    desk.restart().await?;
+    assert!(desk.store.accounts("home").await?[0].limit.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleting_a_lighter_success_keeps_only_its_model_free() -> Result<()> {
+    let mut desk = Desk::open().await?;
+    let other = desk.elsewhere().await?;
+    let (model, known) = choose_lighter(&desk).await?;
+    let task = desk.ready("Goes lighter").await?;
+    let until = large_hits(&desk, &task).await?;
+    let first = desk.store.to_go_on("home").await?.remove(0);
+    let order = orchard_store::Order {
+        asks: &model,
+        ..order()
+    };
+    let light = desk
+        .store
+        .go_on_after_limit("home", &first, order, known)
+        .await?
+        .unwrap();
+    let waiting = desk
+        .in_project(&other, async |there| {
+            let waiting = there.ready("Waits for the account").await?;
+            done(there.by_itself(&waiting, &[0]).await?);
+            let task = there.ready("Waits for the lighter model").await?;
+            large_hits(there, &task).await?;
+            Ok::<_, sqlx::Error>(task)
+        })
+        .await?;
+
+    assert!(
+        desk.store
+            .end_run(&light.worker, Ending::Failed, "Limit", Some(until))
+            .await?
+    );
+    assert!(desk.store.confirm_stopped(&light.worker).await?);
+    let view = desk.store.task("home", &waiting).await?.unwrap();
+    let held = view.summary.phases[0].after_limit.as_ref().unwrap();
+    assert_eq!(held.next, orchard_store::NextAfterLimit::GoesOn(until + 60));
+    sqlx::query("UPDATE runs SET ended_at=strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 minute')")
+        .execute(&desk.raw)
+        .await?;
+    let retry = done(desk.start_on(&task, 0, "codex", &model).await?);
+    desk.finish(&retry).await?;
+    for deleted in [false, true] {
+        if deleted {
+            delete_and_reopen(&mut desk).await?;
+        }
+        assert!(
+            desk.store.to_start("home").await?.remove(0).limited,
+            "account, deleted={deleted}"
+        );
+        let ready = desk.store.to_go_on("home").await?;
+        assert_eq!(ready.len(), 1, "model, deleted={deleted}");
+        assert_eq!(ready[0].task, waiting);
+    }
+    Ok(())
+}

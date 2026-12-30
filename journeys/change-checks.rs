@@ -810,6 +810,7 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
     let always = format!(r#"[["start","{phase}","base"],["codex",1,0],[[],[]]]"#);
     assert_eq!(stored, always, "as it was always stored");
     let before = "DROP TRIGGER interrupts_lead_changed; DROP TRIGGER limit_choices_end;
+        DROP TABLE plan_limits;
         ALTER TABLE runs DROP COLUMN asked_model; ALTER TABLE runs DROP COLUMN asked_effort;
         ALTER TABLE beforehand DROP COLUMN asked_model; ALTER TABLE beforehand DROP COLUMN asked_effort;
         ALTER TABLE projects DROP COLUMN lead_model; ALTER TABLE projects DROP COLUMN lead_effort;
@@ -868,14 +869,29 @@ async fn data_number_17_gets_a_place_for_what_a_tool_is_asked_for() -> Result<()
         let of_room = lines.iter().filter(|line| line.kind == LogKind::Room);
         assert_eq!(of_room.count(), 1, "the earlier ones lost the column");
         assert_eq!(store.chosen_before("home", &task).await?, []);
-        let columns: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM sqlite_master m, pragma_table_info(m.name) c
+        let columns: Vec<String> = sqlx::query_scalar(
+            "SELECT m.name || '.' || c.name FROM sqlite_master m, pragma_table_info(m.name) c
             WHERE m.type='table' AND c.name IN
-            ('asked_model','asked_effort','lead_model','lead_effort','by_use','steered')",
+            ('asked_model','asked_effort','lead_model','lead_effort','by_use','steered')
+            ORDER BY m.name, c.name",
         )
-        .fetch_one(&desk.raw)
+        .fetch_all(&desk.raw)
         .await?;
-        assert_eq!(columns, 8);
+        assert_eq!(
+            columns,
+            [
+                "accounts.by_use",
+                "beforehand.asked_effort",
+                "beforehand.asked_model",
+                "plan_limits.asked_model",
+                "plugin_runs.steered",
+                "projects.lead_effort",
+                "projects.lead_model",
+                "runs.asked_effort",
+                "runs.asked_model",
+            ],
+            "upgrading from version {number}"
+        );
         assert_eq!(store.accounts("home").await?, choices);
         store.close().await;
     }
