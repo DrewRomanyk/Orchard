@@ -425,7 +425,7 @@ impl Watcher {
                 let rest = self.traces.stop(&mut self.tree, &self.recorded, &mut read);
                 rest.map(|(stopped, near)| {
                     if let Some(near) = near {
-                        self.log.write(LineKind::Problem, &near);
+                        self.log.warn(&near);
                     }
                     stopped
                 })
@@ -669,6 +669,14 @@ impl Log {
 
     fn write(&mut self, kind: LineKind, text: &str) {
         self.put(LogLine::new(kind, text));
+    }
+
+    /// Orchard's own word about what the owner has to look at. A full log still takes it.
+    #[cfg(not(target_os = "linux"))]
+    fn warn(&mut self, text: &str) {
+        let room = std::mem::take(&mut self.room);
+        self.write(LineKind::Problem, text);
+        self.room = room;
     }
 
     /// A long text goes on in the next line. That of a step is cut, because the step has all of it.

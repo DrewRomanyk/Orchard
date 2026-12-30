@@ -118,7 +118,7 @@ impl Traces {
                 .map(|(id, name)| format!("{name} ({id})"))
                 .collect();
             lines.push(format!(
-                "These programs may be left from this run: {}. They began after it started, and \
+                "These programs may be left from this run: {}. They began when it did or later, and \
                  work in its folder, belong to its session or seem to have its folder for temporary \
                  files. They can be yours, so Orchard did not end them.",
                 near.join(", ")
@@ -248,9 +248,16 @@ fn search(
             match command.and_then(|command| line.strip_prefix(command.as_str())) {
                 Some(variables) if is_ours(variables) => match is_sure(one.id)? {
                     true => found.ours.push(one),
-                    // One that just becomes another shows nothing for a moment.
-                    false if left > 0 => left_out.push(one),
-                    false => found.unsure.push(one),
+                    // One that just becomes another shows nothing for a moment. If it shows nothing
+                    // later either, what it showed here still counts.
+                    false => {
+                        if !found.unsure.contains(&one) {
+                            found.unsure.push(one.clone());
+                        }
+                        if left > 0 {
+                            left_out.push(one);
+                        }
+                    }
                 },
                 // Without a title of its own, its variables stand where its command does.
                 Some(_) => found.hiding.push(one),
@@ -263,6 +270,7 @@ fn search(
         };
     }
     found.unread = ask;
+    found.unsure.retain(|one| !found.ours.contains(one));
     if !found.unsure.is_empty() {
         found.unsure = Table::read()?.still(found.unsure);
     }
@@ -665,6 +673,20 @@ mod tests {
         assert_eq!(listed_at(1), (1, 0));
         assert_eq!(listed_at(TRIES - 1), (1, 0));
         assert_eq!(listed_at(TRIES), (0, 1));
+        // It became one that shows nothing of its own at all.
+        looks.set(0);
+        let look = |_: &[Seen], _: &[&str]| {
+            looks.set(looks.get() + 1);
+            let shown = looks.get() == 2;
+            let said = if shown {
+                "node TMPDIR=/data/scratch/p1-1"
+            } else {
+                "node"
+            };
+            Ok(Told::from([(own.id, said.to_owned())]))
+        };
+        let found = traces().marked(std::slice::from_ref(&own), look, |_| Ok(vec![]));
+        assert_eq!(found.unwrap().unsure, std::slice::from_ref(&own));
     }
 
     #[test]

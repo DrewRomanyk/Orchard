@@ -201,6 +201,10 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
         let mut script: Vec<_> = its.iter().map(|(name, at)| with(name, at)).collect();
         script.push(SAYS.into());
         script.push("while [ ! -f go ]; do sleep 0.05; done".into());
+        // More than its log can hold. What Orchard found is in there all the same.
+        let long = "a word ".repeat(550);
+        let flood = format!(r#"yes '{{"kind":"said","text":"{long}"}}' | head -n 1200"#);
+        script.push(flood);
         script.push(FINISHED.into());
         let launch = Launch {
             program: "/bin/sh".into(),
@@ -232,6 +236,10 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
         };
         let (its_live, others_live) = (live(&its), live(&others));
         let said: Vec<_> = lines.iter().map(|(_, text)| &**text).collect();
+        let is_full = said
+            .iter()
+            .any(|text| text.contains("more than its log can hold"));
+        assert_eq!(is_full, finishes);
         let named = others.iter().map(|(name, _)| {
             let one = format!("node ({})", stage.number(name));
             said.iter().any(|text| text.contains(&one))
@@ -244,7 +252,8 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
         assert_eq!(
             named,
             [[false; 4].as_slice(), &[true; 5]].concat(),
-            "{said:?}"
+            "{:?}",
+            said.last()
         );
         assert_eq!(others_live, [true; 9], "{finishes}");
         assert!(ended.stopped.confirmed, "{:?}", ended.stopped);
