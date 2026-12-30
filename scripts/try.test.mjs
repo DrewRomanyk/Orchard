@@ -678,6 +678,7 @@ test("a whole try starts once, reports the joined commit and failure, and writes
   assert.doesNotMatch(asked.join("\n"), /statuses|check-runs|issues/);
   assert.equal((await tries({ pull, next }, ...args)).code, 3);
   const lost = await tries({ pull, lost: 1 }, ...args);
+  assert.equal(lost.code, 3, lost.said);
   assert.equal(lost.asked.filter(line => line.includes("POST")).length, 1);
   const busy = await tries({ pull, runs: [{ id: 2, event: "merge_group", jobs: [{ name: "Group on Mac / lint", status: "queued" }] }] }, ...args);
   assert.equal(busy.code, 3);

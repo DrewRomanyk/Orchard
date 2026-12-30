@@ -383,16 +383,22 @@ async function whole(number, mac) {
   await hub().questions();
   const launched = await hub().answered(its => {
     const get = path => its.get("repos/{owner}/{repo}/" + path);
+    let head;
     try {
-      const head = request(number, get);
-      const place = placeFor(its.get(RUNS).workflow_runs, mac);
-      if (!place || mac && macBusy(get)) return;
+      head = request(number, get);
+    } catch (error) {
+      if (error.stderr !== undefined) throw error;
+      throw Object.assign(new Refused(error.message), { isOver: true });
+    }
+    const place = placeFor(its.get(RUNS).workflow_runs, mac);
+    if (!place || mac && macBusy(get)) return;
+    try {
       // A lost dispatch answer might already have started a whole run. Never send it again automatically.
       const answer = its.send("--method", "POST", A + "/workflows/whole.yml/dispatches", "-f", "ref=" + TRUNK, "-F", "return_run_details=true",
         "-f", "inputs[number]=" + number, "-f", "inputs[head]=" + head, "-f", "inputs[place]=" + place, "-f", "inputs[mac]=" + mac);
       if (!answer?.workflow_run_id) throw new Error("GitHub did not name the run.");
       return { id: answer.workflow_run_id, head };
-    } catch (error) { throw Object.assign(new Refused(error.message), { isOver: true }); }
+    } catch (error) { throw Object.assign(error, { isOver: true }); }
   });
   if (!launched) return end(3, "No spare places for a whole try. Ask again later.");
   const { id, head } = launched;
