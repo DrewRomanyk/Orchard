@@ -713,6 +713,7 @@ fn a_run_that_ended_while_its_command_works_gets_no_token() {
 
 /// The real Claude Code, and what a command of it left behind in a session of its own.
 #[cfg(target_os = "macos")]
+#[cfg_attr(on_a_mac_too, doc = "Only a Mac has processes that hide")]
 #[test]
 fn nothing_that_the_real_claude_code_left_behind_outlives_its_run() {
     let path = std::env::var_os("PATH").unwrap();
