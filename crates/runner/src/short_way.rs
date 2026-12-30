@@ -57,7 +57,7 @@ pub fn remove_short_way(scratch: &Path) -> io::Result<()> {
 }
 
 /// The same for each start of one run. Short enough for a user with a number of 10 digits.
-fn way(scratch: &Path) -> PathBuf {
+pub(crate) fn way(scratch: &Path) -> PathBuf {
     let hash = Sha256::digest(scratch.as_os_str().as_bytes());
     let name: String = hash[..4].iter().map(|byte| format!("{byte:02x}")).collect();
     Path::new("/private/tmp").join(format!("orch-{name}"))
@@ -70,6 +70,15 @@ fn leads_to(way: &Path, scratch: &Path) -> io::Result<bool> {
         about => about?,
     };
     Ok(about.is_symlink() && about.uid() == me() && fs::read_link(way)? == scratch)
+}
+
+/// Every path by which a program of this run can have its scratch folder. Claude Code gives its
+/// commands a folder in there, named after the user. Also right once the link is gone.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn all_ways(scratch: &Path) -> [PathBuf; 4] {
+    let own = format!("claude-{}", me());
+    let way = way(scratch);
+    [scratch.join(&own), way.join(own), scratch.into(), way]
 }
 
 pub(crate) fn me() -> u32 {

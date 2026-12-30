@@ -9,7 +9,10 @@ use std::{
 use rustix::process::Signal;
 
 use super::Traces;
-use crate::group::{Recorded, Seen, Stopped, Table, Tree, listed};
+use crate::{
+    group::{Recorded, Seen, Stopped, Table, Tree, listed},
+    short_way::all_ways,
+};
 
 const GRACE: Duration = Duration::from_secs(2);
 const LIMIT: Duration = Duration::from_secs(10);
@@ -67,10 +70,13 @@ impl Traces {
         may: &[Seen],
         told: impl Fn(&[Seen], &[&str]) -> io::Result<Told>,
     ) -> io::Result<Vec<Seen>> {
-        let Some(scratch) = self.scratch.as_deref().and_then(Path::to_str) else {
+        let Some(scratch) = self.scratch.as_deref() else {
             return Ok(vec![]);
         };
-        Ok(search(may, |line| has(line, &MARKS, scratch), told)?.ours)
+        let ways = all_ways(scratch);
+        let ways: Vec<_> = ways.iter().filter_map(|way| way.to_str()).collect();
+        let is_ours = |line: &str| ways.iter().any(|way| has(line, &MARKS, way));
+        Ok(search(may, is_ours, told)?.ours)
     }
 
     /// What the log says about those that only may be the run's: they work in its folders, or are in
@@ -372,6 +378,55 @@ mod tests {
             " TMPDIR=/tmp:/data/scratch/p1-1",
         ] {
             assert!(!has(other, &MARKS, SCRATCH), "{other}");
+        }
+    }
+
+    /// Claude Code gives its commands a folder of its own in there, by the short way.
+    #[test]
+    fn only_the_run_itself_has_one_of_its_ways() {
+        let own = own();
+        let me = crate::short_way::me();
+        let way = |scratch: &str| {
+            crate::short_way::way(Path::new(scratch))
+                .display()
+                .to_string()
+        };
+        let is_ours = |value: &str| {
+            MARKS.map(|mark| {
+                let more = format!("sh A=1{mark}{value} B=2");
+                let look = |_: &[Seen], with: &[&str]| {
+                    let said = if with.is_empty() { "sh" } else { &more };
+                    Ok(Told::from([(own.id, said.to_owned())]))
+                };
+                let found = traces().marked(std::slice::from_ref(&own), look);
+                !found.unwrap().is_empty()
+            })
+        };
+        let (short, others) = (way(SCRATCH), way("/data/scratch/p1-10"));
+        for ours in [SCRATCH, &short] {
+            assert_eq!(is_ours(ours), [true; 2], "{ours}");
+            let below = format!("{ours}/claude-{me}");
+            assert_eq!(is_ours(&below), [true; 2], "{below}");
+        }
+        for other in [
+            // A run whose name begins the same, and one with another short way.
+            format!("{SCRATCH}0"),
+            format!("{SCRATCH}0/claude-{me}"),
+            others.clone(),
+            format!("{others}/claude-{me}"),
+            format!("{short}0/claude-{me}"),
+            // A session of the owner's.
+            format!("/tmp/claude-{me}"),
+            format!("/private/tmp/claude-{me}"),
+            // Another user, and what else is in there.
+            format!("{SCRATCH}/claude-{}", me + 1),
+            format!("{SCRATCH}/claude-{me}0"),
+            format!("{SCRATCH}/claude-"),
+            format!("{SCRATCH}/claude-{me}/more"),
+            format!("{short}/claude-{}", me + 1),
+            format!("{short}/more"),
+        ] {
+            assert_eq!(is_ours(&other), [false; 2], "{other}");
         }
     }
 

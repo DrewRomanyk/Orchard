@@ -2,7 +2,7 @@
 //! What hides from an agent's guard on a Mac. Each program here writes down its own number and
 //! ends by itself, so a test that fails leaves nothing for long.
 
-use orchard_runner::{Traces, stop_hidden};
+use orchard_runner::{Claude, Traces, remove_short_way, stop_hidden};
 
 use super::*;
 
@@ -27,6 +27,12 @@ fn other() -> String {
         r#""{}", "-e", "setTimeout(() => {{}}, 30000)""#,
         node().display()
     )
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let _ = remove_short_way(&self.path("scratch"));
+    }
 }
 
 impl Stage {
@@ -120,6 +126,86 @@ fn what_surely_belongs_to_a_run_ends_with_it_and_the_rest_is_only_named() {
     let is_there = lives(owners);
     end(owners);
     assert!(is_there, "the owner's own ended");
+}
+
+/// What Claude Code gives its commands, played by the script. The others are not of this run, whatever
+/// their folder looks like.
+#[test]
+fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
+    let stage = Stage::new();
+    let (adapter, launch) = stage.prepare("");
+    let scratch = stage.path("scratch").display().to_string();
+    // The short way, as the adapter gives it.
+    let claude = Claude {
+        program: "/usr/bin/true".into(),
+        by_use: None,
+    };
+    let given = claude.prepare(&stage.assignment(1)).unwrap().env;
+    let is_named = |(name, _): &(String, String)| name == "CLAUDE_CODE_TMPDIR";
+    let short = given.into_iter().find(is_named).unwrap().1;
+    assert_ne!(short, scratch);
+    let me = rustix::process::getuid().as_raw();
+    let with = |name: &str, temporary: &str| {
+        let env = format!(
+            "chdir \"/\"; $ENV{{TMPDIR}} = \"{temporary}\"; \
+             $ENV{{CLAUDE_CODE_TMPDIR}} = \"{temporary}\""
+        );
+        hide(name, &env, &other())
+    };
+    let its = [
+        ("short", format!("{short}/claude-{me}")),
+        ("long", format!("{scratch}/claude-{me}")),
+    ];
+    let others = [
+        ("next run", format!("{scratch}0/claude-{me}")),
+        ("next way", format!("{short}0/claude-{me}")),
+        ("session", format!("/tmp/claude-{me}")),
+        ("other user", format!("{short}/claude-{}", me + 1)),
+    ];
+    for finishes in [false, true] {
+        let mut script: Vec<_> = its.iter().map(|(name, at)| with(name, at)).collect();
+        script.push(SAYS.into());
+        script.push("while [ ! -f go ]; do sleep 0.05; done".into());
+        script.push(FINISHED.into());
+        let launch = Launch {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.join("\n")],
+            ..launch.clone()
+        };
+        let waiting = Waiting::start(&guard(), &stage.path("guard")).unwrap();
+        let (run, events) = waiting.go(&launch, adapter.reader()).unwrap();
+        until(&events, "ready");
+        for (name, _) in &its {
+            stage.number(name);
+        }
+        for (name, at) in &others {
+            let begins = Command::new("/bin/sh")
+                .args(["-c", &with(name, at)])
+                .current_dir(stage.path("work"))
+                .status();
+            assert!(begins.unwrap().success());
+            stage.number(name);
+        }
+        match finishes {
+            true => fs::write(stage.path("work/go"), "").unwrap(),
+            false => drop(run.stop(SECOND)),
+        }
+        let (_, ended) = rest(&events);
+        let live = |all: &[(&str, String)]| -> Vec<bool> {
+            let ids = all.iter().map(|(name, _)| stage.number(name));
+            ids.map(lives).collect()
+        };
+        let (its_live, others_live) = (live(&its), live(&others));
+        for (name, _) in &others {
+            end(stage.number(name));
+        }
+        assert_eq!(its_live, [false; 2], "{finishes}");
+        assert_eq!(others_live, [true; 4], "{finishes}");
+        assert!(ended.stopped.confirmed, "{:?}", ended.stopped);
+        for (name, _) in its.iter().chain(&others) {
+            fs::remove_file(stage.path("work").join(name)).unwrap();
+        }
+    }
 }
 
 /// The guard ends what is in its session. The rest is for the next Host.

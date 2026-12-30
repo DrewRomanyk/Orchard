@@ -29,7 +29,6 @@ struct Gateway {
     address: String,
     asked: Arc<Mutex<Vec<Asked>>>,
     /// What the commands of an answer do. The stand-in for Claude Code needs none.
-    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
     commands: Arc<Mutex<Vec<String>>>,
 }
 
@@ -67,45 +66,54 @@ impl Gateway {
         let (all, next) = (asked.clone(), commands.clone());
         thread::spawn(move || {
             for stream in listener.incoming() {
-                let mut stream = BufReader::new(stream.unwrap());
-                let mut head = String::new();
-                while !head.ends_with("\r\n\r\n") && stream.read_line(&mut head).unwrap() > 0 {}
-                let (first, headers) = head.split_once("\r\n").unwrap();
-                let mut one = Asked {
-                    path: first.split(' ').nth(1).unwrap().into(),
-                    headers: headers.into(),
-                    body: Value::Null,
-                    answered: 200,
-                };
-                let mut body = vec![0; one.header("content-length").parse().unwrap_or(0)];
-                stream.read_exact(&mut body).unwrap();
-                one.body = serde_json::from_slice(&body).unwrap_or_default();
-                let mut all = all.lock().unwrap();
-                let token = one.header("authorization").to_owned();
-                let used = all.iter().filter(|a| a.header("authorization") == token);
-                one.answered = match used.count() < most {
-                    // Codex asks for this list at first. Many gateways have none.
-                    _ if one.path.contains("/models") => 404,
-                    true => 200,
-                    false => 401,
-                };
-                let (kind, said) = match one.body["stream"] == true && one.answered == 200 {
-                    true => (
-                        "text/event-stream",
-                        stream_of(&one.body, &next.lock().unwrap()),
-                    ),
-                    // Some gateways repeat a token that they refuse.
-                    false => ("application/json", json!({ "error": token }).to_string()),
-                };
-                let answer = format!(
-                    "HTTP/1.1 {} So\r\nContent-Type: {kind}\r\nConnection: close\r\n\
+                // Claude Code can open one and say nothing there for a minute.
+                let (all, next) = (all.clone(), next.clone());
+                thread::spawn(move || {
+                    let mut stream = BufReader::new(stream.unwrap());
+                    let mut head = String::new();
+                    while !head.ends_with("\r\n\r\n")
+                        && stream.read_line(&mut head).unwrap_or(0) > 0
+                    {}
+                    if head.is_empty() {
+                        return;
+                    }
+                    let (first, headers) = head.split_once("\r\n").unwrap();
+                    let mut one = Asked {
+                        path: first.split(' ').nth(1).unwrap().into(),
+                        headers: headers.into(),
+                        body: Value::Null,
+                        answered: 200,
+                    };
+                    let mut body = vec![0; one.header("content-length").parse().unwrap_or(0)];
+                    stream.read_exact(&mut body).unwrap();
+                    one.body = serde_json::from_slice(&body).unwrap_or_default();
+                    let mut all = all.lock().unwrap();
+                    let token = one.header("authorization").to_owned();
+                    let used = all.iter().filter(|a| a.header("authorization") == token);
+                    one.answered = match used.count() < most {
+                        // Codex asks for this list at first. Many gateways have none.
+                        _ if one.path.contains("/models") => 404,
+                        true => 200,
+                        false => 401,
+                    };
+                    let (kind, said) = match one.body["stream"] == true && one.answered == 200 {
+                        true => (
+                            "text/event-stream",
+                            stream_of(&one.body, &next.lock().unwrap()),
+                        ),
+                        // Some gateways repeat a token that they refuse.
+                        false => ("application/json", json!({ "error": token }).to_string()),
+                    };
+                    let answer = format!(
+                        "HTTP/1.1 {} So\r\nContent-Type: {kind}\r\nConnection: close\r\n\
                      Content-Length: {}\r\n\r\n{said}",
-                    one.answered,
-                    said.len()
-                );
-                all.push(one);
-                // Whoever asked may be gone already.
-                let _ = stream.get_mut().write_all(answer.as_bytes());
+                        one.answered,
+                        said.len()
+                    );
+                    all.push(one);
+                    // Whoever asked may be gone already.
+                    let _ = stream.get_mut().write_all(answer.as_bytes());
+                });
             }
         });
         Self {
@@ -691,6 +699,76 @@ fn a_run_that_ended_while_its_command_works_gets_no_token() {
         "{said}"
     );
     host.stop();
+}
+
+/// The real Claude Code, and what a command of it left behind in a session of its own.
+#[cfg(target_os = "macos")]
+#[test]
+fn nothing_that_the_real_claude_code_left_behind_outlives_its_run() {
+    let path = std::env::var_os("PATH").unwrap();
+    let mut found = std::env::split_paths(&path).map(|dir| dir.join("claude"));
+    let Some(claude) = found.find_map(|one| one.canonicalize().ok()) else {
+        println!("Not tried: Claude Code is not installed.");
+        return;
+    };
+    let (place, gateway) = (Place::lasting(), Gateway::that_takes(100));
+    fs::create_dir_all(place.path("tools")).unwrap();
+    std::os::unix::fs::symlink(claude, place.path("tools/claude")).unwrap();
+    keep(&place, "claude", &gateway.address, &counts(&place));
+    let leaves = "perl -MPOSIX -e 'exit if fork; setsid; exit if fork; open F, \">\", \"left\"; \
+        print F $$; close F; chdir \"/\"; exec \"node\", \"-e\", \"setTimeout(() => {}, 60000)\"' \
+        >/dev/null 2>&1 </dev/null; sleep 1; ps_is=$(cat left); kill -0 $ps_is && echo left $ps_is";
+    let host = Orchard::start(&place);
+    let account = ready(&host);
+    let project = host.add_project(&place);
+    for stops in [true, false] {
+        let mut commands = vec![leaves.to_owned()];
+        if stops {
+            commands.push("sleep 100".into());
+        }
+        *gateway.commands.lock().unwrap() = commands;
+        let task = host.add_task(&project, "Quiet hours");
+        let (path, mut body) = start(&host.task(&task), "Implement");
+        host.choose(&mut body, text(&account["id"]));
+        let before = gateway.asked().len();
+        host.tap(&path, &body);
+        // The answer of the first command goes to the model.
+        let left = || {
+            let asked = gateway.asked().split_off(before);
+            let all = asked.iter().map(|one| one.body.to_string());
+            all.filter_map(|one| {
+                let (_, rest) = one.split_once("\"left ")?;
+                let number: String = rest.chars().take_while(char::is_ascii_digit).collect();
+                number.parse::<u32>().ok()
+            })
+            .next()
+        };
+        wait_for(|| left().is_some());
+        let left = left().unwrap();
+        if stops {
+            assert!(lives(left), "it hides from its run");
+            let working = host.task(&task);
+            let working = phase(&working, "Implement");
+            let stop = json!({ "generation": working["run"]["generation"] });
+            host.tap(&format!("/api/phases/{}/stop", text(&working["id"])), &stop);
+        }
+        let is_over = |phase: &Value| {
+            let run = &phase["run"];
+            run["endedAt"].is_string() && run["closing"] != true
+        };
+        host.until(&task, "Implement", is_over);
+        assert!(!lives(left), "stopped: {stops}");
+    }
+    assert!(host.stop().success());
+}
+
+#[cfg(target_os = "macos")]
+fn lives(id: u32) -> bool {
+    let id = id.to_string();
+    let mut ps = std::process::Command::new("/bin/ps");
+    let said = ps.args(["-p", &id, "-o", "stat="]).output().unwrap();
+    let state = String::from_utf8(said.stdout).unwrap();
+    !state.trim().is_empty() && !state.starts_with('Z')
 }
 
 fn wait_for(is_there: impl Fn() -> bool) {

@@ -63,7 +63,7 @@ A stop by the owner does not wait. The log of one run holds 4 MB. Two kinds of l
 **Mac.** Three traces lead to a program that detached itself. The first two are sure, so Orchard ends it. The third one is not, because the program can be the owner's, so the run's log only names it.
 
 - It is in the session of a guard that still lives, or that this Host started.
-- `TMPDIR` in its environment is the run's own folder. macOS hides the environment of its own programs.
+- `TMPDIR` or `CLAUDE_CODE_TMPDIR` in its environment is exactly the run's own folder, by its long or its short path, or the one that Claude Code makes in there for its commands. macOS hides the environment of its own programs.
 - It began after the run started and works in the run's folders.
 
 A program that the agent started and that the owner then uses, such as a `tmux` server, ends with the run. One without any of these traces is not found. **On a Mac the end of a run means: Orchard found nothing more of it.** In this contract that is `unknown`, because `detached`. Only a virtual machine for each run would end that. Nowhere does this undo what a tool started on another computer.
