@@ -1417,7 +1417,6 @@ impl From<NotNow> for Not {
 }
 
 /// One time that a rule asked the owner.
-#[derive(sqlx::FromRow)]
 struct AskedOnce {
     id: String,
     input: String,
@@ -1433,7 +1432,7 @@ async fn asked_owner(
     version: &str,
     (task, rule): (&str, &str),
 ) -> Result<Vec<AskedOnce>> {
-    sqlx::query_as(
+    let asked: Vec<(String, String, bool)> = sqlx::query_as(
         "SELECT x.id, x.input, x.reading IS a.reading AS is_fresh FROM artifact_actions x
             JOIN tasks t ON t.space=x.space AND t.id=x.task
             JOIN artifacts a ON a.space=x.space AND a.id=x.artifact
@@ -1448,7 +1447,15 @@ async fn asked_owner(
     .bind(rule)
     .bind(task)
     .fetch_all(tx)
-    .await
+    .await?;
+    Ok(asked
+        .into_iter()
+        .map(|(id, input, is_fresh)| AskedOnce {
+            id,
+            input,
+            is_fresh,
+        })
+        .collect())
 }
 
 /// A rule would do this now, so its exact words wait for the tap of the owner. A draft of an agent waits already.
