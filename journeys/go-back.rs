@@ -1,7 +1,6 @@
 // Guards rights, data: an upgrade can be taken back without a loss
 //! An upgrade changes the data for good, so Orchard keeps what was there before. The older Orchard is
 //! this one here, with data that has a smaller number.
-#![cfg_attr(on_a_mac_too, doc = "Copies and moves whole folders")]
 
 mod program;
 #[allow(dead_code)] // Each journey uses its own part of it.
@@ -137,6 +136,7 @@ fn ends(place: &Place, variable: (&str, &str)) -> Output {
         .unwrap()
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Whole folders are moved by other calls")]
 #[test]
 fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
     let place = Place::new();
@@ -232,14 +232,14 @@ fn after_an_upgrade_the_older_orchard_goes_on_from_where_it_was() {
     orchard.stop();
 }
 
-/// Git cannot save what the next run of this phase leaves, so its folder has to be kept as it is.
+/// Git cannot save what the next run of this phase leaves, so its folder has to be kept as it is. A folder
+/// has the name that git needs for its lock. No git leaves that, so no start of Orchard takes it away.
 fn lock_edits(place: &Place, implement: &Value, run: u32) -> PathBuf {
     let copy = fs::read_dir(place.data().join("private/projects")).unwrap();
     let copy = copy.map(|one| one.unwrap().path()).next().unwrap();
     let aside = copy.join("refs/orchard/aside").join(text(&implement["id"]));
-    fs::create_dir_all(&aside).unwrap();
     let lock = aside.join(format!("{run}.lock"));
-    fs::write(&lock, "").unwrap();
+    fs::create_dir_all(&lock).unwrap();
     lock
 }
 
@@ -257,7 +257,7 @@ fn keeps(orchard: &Orchard, place: &Place, task: &str, run: u32, file: &str) -> 
     });
     let kept = kept_by(orchard, task).pop().unwrap();
     assert_eq!(fs::read_to_string(kept.join(file)).unwrap().trim(), file);
-    fs::remove_file(lock).unwrap();
+    fs::remove_dir(lock).unwrap();
     kept
 }
 
@@ -287,6 +287,7 @@ fn shell(line: &str) -> String {
 
 /// The task says where the only copy of unfinished work is. That has to be true for the older Orchard
 /// too, also after a second time, and although a newer run left something under the same name.
+#[cfg_attr(on_a_mac_too, doc = "It moves a closed folder")]
 #[test]
 fn work_that_was_set_aside_before_the_upgrade_is_where_the_older_task_says() {
     let place = Place::new();
@@ -413,7 +414,7 @@ fn what_a_run_left_without_an_end_is_found_after_going_back() {
         orchard.until(&task, PART, |_| work.join("Unsaved.txt").exists());
         let lock = lock_edits(&place, phase(&orchard.task(&task), PART), 1);
         if since != "moved" {
-            fs::remove_file(&lock).unwrap();
+            fs::remove_dir(&lock).unwrap();
         }
         orchard.signal("-KILL");
         orchard.died();
@@ -427,7 +428,7 @@ fn what_a_run_left_without_an_end_is_found_after_going_back() {
                 .unwrap(),
         }
         assert_eq!(work.exists(), since == "nothing");
-        let _ = fs::remove_file(&lock);
+        let _ = fs::remove_dir(&lock);
         if since == "saved, no list" {
             without_a_list(&place, number);
         }
@@ -538,6 +539,7 @@ fn killed_at_work(orchard: Orchard, place: &Place, task: &str, file: &str) {
 }
 
 /// The older Orchard would not know the agent, and would start another one beside it.
+#[cfg_attr(on_a_mac_too, doc = "What still runs is found in another way")]
 #[test]
 fn nobody_goes_back_while_an_agent_of_the_newer_orchard_may_work() {
     let place = Place::new();
@@ -681,7 +683,7 @@ fn work_that_one_copy_kept_and_another_one_saved_is_named() {
         has(&place.data().join("work/p3-1"), "Mine.txt");
 
         // The copy has the lock too.
-        fs::remove_file(place.data().join(lock)).unwrap();
+        fs::remove_dir(place.data().join(lock)).unwrap();
         let orchard = Orchard::start(&place);
         orchard.until(&task, PART, |one| one["run"]["setAside"]["files"] == 1);
         orchard.stop();
@@ -1222,6 +1224,7 @@ fn an_older_copy_without_approvals_goes_back_as_before() {
     Orchard::start(&place).stop();
 }
 
+#[cfg_attr(on_a_mac_too, doc = "A terminal, and a lock")]
 #[test]
 fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
     let place = Place::new();
@@ -1317,6 +1320,7 @@ fn going_back_changes_nothing_without_a_whole_copy_that_the_owner_names() {
 }
 
 /// Data that nobody can read is a reason to go back, and also hides what still works.
+#[cfg_attr(on_a_mac_too, doc = "Rights of files and closed folders")]
 #[test]
 fn going_back_from_data_that_nobody_can_read_needs_a_word_and_says_when_it_is_half_done() {
     let place = Place::new();
@@ -1352,6 +1356,7 @@ fn going_back_from_data_that_nobody_can_read_needs_a_word_and_says_when_it_is_ha
     assert_eq!(kept, "Nobody can read this.");
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Whole folders are moved by other calls")]
 #[test]
 fn going_back_can_break_off_after_every_step() {
     let place = Place::new();
@@ -1411,6 +1416,7 @@ fn going_back_can_break_off_after_every_step() {
     assert_eq!(steps, 15);
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Whole folders are moved by other calls")]
 #[test]
 fn a_kill_in_the_middle_costs_no_copy_and_only_the_last_three_stay() {
     let place = Place::new();
