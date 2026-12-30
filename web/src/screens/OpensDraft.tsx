@@ -24,7 +24,8 @@ export function useDrafts(path: Read<MayDraft> | undefined) {
   const { value: may, refusal } = useRead(path);
   const [chosen, choose] = useState<boolean>();
   const can: YesToDrafts | undefined = may?.says !== undefined && may.shown !== undefined ? { says: may.says, shown: may.shown } : undefined;
-  // Where Orchard opens each one after the owner's yes anyway, they chose already when that is.
+  // Removing a project rule on another page must never tick an open approval.
+  if (chosen === undefined && may?.afterYes) choose(false);
   const on = chosen ?? may?.afterYes !== true;
   return { can, on, choose, why: may?.why ?? refusal?.message, loads: path !== undefined && !may && !refusal, facts: { on, can } satisfies Chosen };
 }
