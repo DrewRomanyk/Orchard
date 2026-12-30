@@ -128,12 +128,12 @@ test("what a review found goes back to the same agent, which repairs it as v2 or
   await button(page, "Continue with Stand-in").click();
 
   await expect(page.getByRole("region", { name: "Approve v2" })).toBeVisible(PLAYED);
-  await expect(part(page, "Design")).toContainText("Changed since the review. The review of v1: 3 findings, 1 open, 1 not followed and 1 repaired.");
-  await expect(page.getByText("It changed since its review.")).toBeVisible();
+  await expect(part(page, "Design")).toContainText("Changed since the review. The review of v1: 3 findings, 1 open, 1 not followed and 1 repaired, as its agent says.");
+  await expect(page.getByText("It changed since its review. Finding 3 of its review is open.")).toBeVisible();
   await expect(open.getByRole("listitem")).toHaveText([/Ten or 22/]);
   await expect(review.getByRole("list", { name: "Not followed" })).toContainText("The brief wants no sound.");
   await expect(review).not.toContainText("Acceptance says nine now.");
-  await review.getByText("Repaired (1)").click();
+  await review.getByText("Repaired, as its agent says (1)").click();
   await expect(review).toContainText("Acceptance says nine now.");
   await part(page, "Design").getByRole("radio", { name: "What changed since v1" }).click();
   await expect(part(page, "Design").locator("ins")).toContainText("At nine it is quiet");
@@ -149,7 +149,7 @@ test("what a review found goes back to the same agent, which repairs it as v2 or
   await expect(page.getByRole("table", { name: "Needs you" })).toContainText("Design to approve. Changed since the review");
   await page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Quiet hours" }).getByRole("link", { name: /Quiet hours/ }).click();
   await part(page, "Design").getByRole("link", { name: "Have v2 reviewed" }).click();
-  await button(page, "Continue with Stand-in").click();
+  await button(page, "Review v2 with Stand-in").click();
   await expect(page.getByRole("region", { name: "Review of v2" })).toContainText("this can be built as it stands", PLAYED);
   await button(page, "Approve the design and start Build").click();
   await expect(page.getByText("The result of Implement waits for your decision")).toBeVisible(PLAYED);
@@ -196,7 +196,7 @@ test("a design whose review failed waits for another one, or is approved without
   await expect(button(page, "Continue with Stand-in")).toBeVisible(PLAYED);
   await page.goto(`${orchard.url}#/needs-you`);
   await page.getByRole("table", { name: "Needs you" }).getByRole("row").filter({ hasText: "Quiet hours" }).getByRole("link", { name: /Quiet hours/ }).first().click();
-  await page.getByRole("button", { name: "read the design and approve it without a review" }).click();
+  await page.getByRole("button", { name: "approve it without a review" }).click();
   await expect(page.getByRole("region", { name: "Review v1" })).toContainText("No review of this design is complete.");
   await expect(dock(page).getByRole("link", { name: "Review again" })).toBeVisible();
   await audit(page);

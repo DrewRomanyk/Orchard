@@ -176,6 +176,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     design: yesFor(task, phase),
     newer,
     base: phase.baseCommit,
+    reads: phase.designs && phase.review ? task.designing?.versions.at(-1)?.revision : undefined,
     plan: task.plan.version,
     worker: last && { generation: last.generation, ending: last.ending, endedAt: last.endedAt, detail: last.detail },
     save: phase.save && { number: phase.save.number, commit: phase.save.commit, note: phase.save.note },
@@ -192,6 +193,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
     design: designChanged,
     base: (was, now) => (was && now ? `the commit it starts at, from ${short(was)} to ${short(now)}` : "the commit it starts at"),
     newer: () => (wanted ? "what others merged since" : undefined),
+    reads: "the design that is reviewed, which has a newer version",
     plan: "what this task waits for",
     worker: "the last worker",
     save: (was, now) => (was && now ? `the newest save, from save ${was.number} to save ${now.number}` : "what is saved"),
@@ -210,6 +212,8 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   const remembers = goer && isSameAgent(goer, chosen, agent.takes?.asks);
   const aside = last?.setAside;
   const verb = last ? "Continue" : "Start";
+  // It read a version before, and nothing of that goes on.
+  const anew = phase.id === task.designing?.reviewAgain ? nameOf(task, task.designing.versions.at(-1)!.revision) : undefined;
   const off =
     phase.handoffBlocked ? "Not possible yet. The reason is above."
     : phase.yes === 0 ? phase.designs ? "Send the brief first." : `Approve the ${task.designing ? "design" : "brief"} first.`
@@ -265,7 +269,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
   }
   return (
     <section className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3" aria-label={`${verb} ${phase.name}`}>
-      <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold">{sent ? `You sent ${nameOf(task, sent.revision)} back` : last ? <>The last worker {hasFailed(last) ? <Wrong>{howItEnded(last)}</Wrong> : howItEnded(last)}</> : <><Inert text={phase.name} /> can start</>}</h2>
+      <h2 id={`begin-${phase.id}`} tabIndex={-1} className="text-title font-semibold">{anew ? `Have ${anew} reviewed` : sent ? `You sent ${nameOf(task, sent.revision)} back` : last ? <>The last worker {hasFailed(last) ? <Wrong>{howItEnded(last)}</Wrong> : howItEnded(last)}</> : <><Inert text={phase.name} /> can start</>}</h2>
       {phase.handoffBlocked && phase.handoffBlocked !== tries && <p className="note"><Inert text={phase.handoffBlocked} /></p>}
       {!phase.baseCommit && phase.baseProblem && <p className="note"><Inert text={phase.baseProblem} /></p>}
       {itself && <StartsItself task={task} accounts={accounts} />}
@@ -278,17 +282,18 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
       {phase.limitIsOver && <p className="note">The limit has reset. You can continue now.</p>}
       {after?.next === "taps" && <p className="note">You chose <Inert text={accountName(accounts, after.accountId)} /> as the backup for this limit. It starts only when you tap.</p>}
       {after?.stuck && <><p className="note"><b>Orchard could not go on yet with <NextAfterLimit phase={phase} task={task} accounts={accounts} />: </b><Inert text={after.stuck} /> It tries again by itself.</p><AskMeInstead phase={phase} task={task} /></>}
+      {anew && <p>An agent reads {anew} from the beginning. You can also <button type="button" className="link" onClick={() => view.design({ at: "design" })}>approve it as it is</button>.</p>}
       {last && (
         <>
-          {(last.endedAt || last.detail) && <p>{last.detail && <Inert text={last.detail} />} {last.interrupted && <Inert text={afterInterrupt(last)!} />} {last.endedAt && <span className="text-muted-foreground"><When at={last.endedAt} /></span>}</p>}
-          <p>
+          {!anew && (last.endedAt || last.detail) && <p>{last.detail && <Inert text={last.detail} />} {last.interrupted && <Inert text={afterInterrupt(last)!} />} {last.endedAt && <span className="text-muted-foreground"><When at={last.endedAt} /></span>}</p>}
+          {!anew && <p>
             {remembers ? phase.save
               ? <>The same agent goes on from save {phase.save.number}{brings && " together with what others merged since"}, if it can. Then it remembers what it did.</>
               : <>Nothing was saved, so the files are those of {brings ? "the newest base branch" : "the beginning"}. The same agent goes on, if it can. Then it remembers what it did.</>
               : phase.save
               ? <>The next one starts from save {phase.save.number}{brings && " together with what others merged since"}.</>
               : `Nothing was saved, so the next one starts from ${brings ? "the newest base branch" : "the beginning"}.`}
-          </p>
+          </p>}
           {aside && (
             <p className="note">
               {count(aside.files, "file")} changed {phase.save ? "after that save" : `and ${aside.files === 1 ? "was" : "were"} not saved`}. {aside.files === 1 ? "It is" : "They are"} set aside
@@ -329,11 +334,11 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         </>
       )}</More>
       {phase.designs && !phase.review && <ByHand view={view} />}
-      {phase.id === task.designing?.needsReview && <p className="text-muted-foreground">You can also <button type="button" className="link" onClick={() => view.design({ at: "design" })}>read the design and approve it without a review</button>.</p>}
+      {phase.id === task.designing?.needsReview && <p className="text-muted-foreground">You can also read the design and <button type="button" className="link" onClick={() => view.design({ at: "design" })}>approve it without a review</button>.</p>}
       <Decide next={<Follows view={view} />}><Act look={account?.limit ? "plain" : "go"} change={change} shown={shown} off={off} {...askingFirst(account)} onAct={(was) => {
         const on = was.accounts.find((a) => a.id === chosen);
         if (!was.design || !was.base || !on) return;
-        const start = { ...chosenAccount(on), ...sentAsks(was.takes), publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id), ...was.pause };
+        const start = { ...chosenAccount(on), ...sentAsks(was.takes), publication: was.design.number, plan: was.plan, generation: was.worker?.generation ?? 0, baseCommit: was.base, earlier: was.earlier.map((r) => r.id), waiting: was.waiting.map((m) => m.id), ...(was.reads !== undefined && { design: was.reads }), ...was.pause };
         const then = { say: `${on.name} is working on ${phase.name}.${agent.receipt(on.name)}`, shows: paths.read.task(task.id), sent: agent.draft, next: () => view.open() };
         if (!was.worker) return void change.send<Task, Start>(paths.phase(phase.id) + "/start", { ...start, ...(agent.keeps && { keep: true }) }, then);
         void change.send<Task, Continue>(paths.phase(phase.id) + "/continue", {
@@ -342,7 +347,7 @@ export function Begin({ phase, view }: { phase: Phase; view: TaskView }) {
         }, then);
       }}>
         {/* The way will stand behind it: "Start with Claude Code, through T3 Code". */}
-        <span>{account?.limit ? "Try anyway" : verb}{account && <> with <Inert text={account.name} /></>}</span>
+        <span>{account?.limit ? "Try anyway" : anew ? `Review ${anew}` : verb}{account && <> with <Inert text={account.name} /></>}</span>
       </Act></Decide>
     </section>
   );

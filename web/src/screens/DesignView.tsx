@@ -18,7 +18,7 @@ import { designPanel } from "../ui/tabs.ts";
 import { useChange, useHost, useRead, useSent, useTapped, VoiceContext } from "../ui/use.ts";
 import { accountName, count, isRunning, list, ONLY_YOU, tooLong } from "../ui/words.ts";
 import { AcceptBrief, sendsBrief } from "./AcceptBrief.tsx";
-import { Approve, useSwitched } from "./Approve.tsx";
+import { Approve, ASK_FOR_CHANGES, useSwitched } from "./Approve.tsx";
 import { Others } from "./Asked.tsx";
 import { WithChips } from "./Chip.tsx";
 import { OneOf } from "./Choices.tsx";
@@ -220,12 +220,12 @@ function Text({ view, at: part, revision, exact, bar }: Shows) {
       {drafts && isLatest && <FromAgent phase={drafts} view={view} />}
       {asked.length > 0 && isLatest && <Others title="Questions and answers" of={asked} task={task} />}
       {version && <ReviewPart view={view} revision={shown} ticks={canAsk ? ticks : undefined} />}
-      {canAsk && <More title={ticks.numbers.length > 0 ? `Ask for changes, with ${count(ticks.numbers.length, "finding")}` : "Ask for changes"}>{() => <Reopen phase={drafts} task={task} resultId={handedIn.id} ticks={ticks} />}</More>}
+      {canAsk && <div id={ASK_FOR_CHANGES} tabIndex={-1}><More title={ticks.numbers.length > 0 ? `Ask for changes, with ${count(ticks.numbers.length, "finding")}` : "Ask for changes"}>{() => <Reopen phase={drafts} task={task} resultId={handedIn.id} ticks={ticks} />}</More></div>}
       {reviewAgain && <p><a className={cn(buttonVariants({ variant: "outline" }), "text-foreground no-underline touch:min-h-touch")} href={href(["tasks", task.id], { phase: reviewAgain })}>Have {named(shown)} reviewed{version?.review && " again"}</a></p>}
       {isLatest && !approved && !dropped && !over && !bar && (atWork ? <p className="text-muted-foreground">Its agents still work on it. You decide once they are done.</p>
         : <p><Button variant="outline" onClick={() => view.design({ at: part })}>Decide about {named(shown)}</Button></p>)}
       {isLatest && !approved && !dropped && !over && bar && (part === "brief" ? <AcceptBrief key={shown} view={view} off={off} write={draft ? undefined : write} />
-        : <Approve key={shown} view={view} shown={shown} off={off} write={draft ? undefined : write} />)}
+        : <Approve key={shown} view={view} shown={shown} off={off} write={draft ? undefined : write} back={canAsk ? ticks.numbers : []} />)}
       {isLatest && approved && !dropped && !over && !draft && !again && <p><Button variant="outline" onClick={write}>Edit the {word}</Button></p>}
     </div>
   );

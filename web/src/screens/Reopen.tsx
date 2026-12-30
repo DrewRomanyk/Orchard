@@ -2,6 +2,7 @@ import * as paths from "../api/paths.ts";
 import type { Phase, Reopen as ReopenBody, Task } from "../api/types.ts";
 import { Textarea } from "../components/textarea.tsx";
 import { Inert } from "../text/Text.tsx";
+import { reviewOf } from "../ui/design.ts";
 import { Act, Field, OldWords, Quote } from "../ui/parts.tsx";
 import { useShown } from "../ui/shown.ts";
 import { useChange, useWords } from "../ui/use.ts";
@@ -27,14 +28,17 @@ export function Reopen({ phase, task, resultId, ticks }: { phase: Phase; task: T
   const saves = later.flatMap((p) => (p.save ? [{ phaseId: p.id, name: p.name, number: p.save.number }] : []));
   const { known, opens } = useOpens(task);
   const left = leftOut(task);
+  // Whoever sends a design back read this version, with what a review says about it.
+  const read = designs ? task.designing?.versions.at(-1)?.revision : undefined;
+  const review = read === undefined ? undefined : reviewOf(task, read)?.review.resultId;
   const { pullRequest: sent } = task;
   const pull = sent && { state: sent.state, stands: sent.stands, changed: sent.changed, number: sent.number, merged: task.plan.merged.includes(sent.resultId) };
   const shown = useShown(
-    known ? { design: yesFor(task, phase), undoes, closes, saves, resultId, commit: phase.result?.commit, later: later.map((p) => ({ name: p.name, running: isRunning(p) })), opens, leftOut: left, pull, review: ticks?.review } : undefined,
+    known ? { design: yesFor(task, phase), undoes, closes, saves, resultId, commit: phase.result?.commit, later: later.map((p) => ({ name: p.name, running: isRunning(p) })), opens, leftOut: left, pull, read, review } : undefined,
     {
       design: designChanged, undoes: "what this undoes", closes: "the open questions that this closes", saves: "the saves that no longer count",
       resultId: "the accepted result", commit: "the accepted commit", later: "what the later phases are doing", opens: OPENS, leftOut: LEFT_OUT,
-      pull: "how the pull request stands", review: "the review",
+      pull: "how the pull request stands", read: "the design, which has a newer version", review: "the review",
     },
   );
   return (
@@ -64,7 +68,7 @@ export function Reopen({ phase, task, resultId, ticks }: { phase: Phase; task: T
         {(ids) => <Textarea {...ids} rows={3} value={words.text} onChange={(e) => set({ text: e.target.value })} />}
       </Field>
       <Act change={change} shown={shown} off={!words.text.trim() && !ticks?.says && (designs ? "Tick a finding, or write what should change." : "Write the note first.")} onAct={(was) =>
-        void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { resultId: was.resultId, publication: was.design?.number ?? 0, undoes: was.undoes.map((r) => r.id), closes: was.closes.map(({ id, version }) => ({ id, version })), saves: was.saves.map(({ phaseId, number }) => ({ phaseId, number })), ...opening(was.opens), ...(was.leftOut && { leftOut: was.leftOut.id }), note: [ticks?.says, words.text.trim()].filter(Boolean).join("\n\n") }, {
+        void change.send<Task, ReopenBody>(paths.phase(phase.id) + "/reopen", { resultId: was.resultId, publication: was.design?.number ?? 0, undoes: was.undoes.map((r) => r.id), closes: was.closes.map(({ id, version }) => ({ id, version })), saves: was.saves.map(({ phaseId, number }) => ({ phaseId, number })), ...opening(was.opens), ...(was.leftOut && { leftOut: was.leftOut.id }), ...(was.read !== undefined && { design: { revision: was.read, ...(was.review !== undefined && { review: was.review }) } }), note: [ticks?.says, words.text.trim()].filter(Boolean).join("\n\n") }, {
           say: `${designs ? "The design is sent back" : `${phase.name} is open again`}. Nothing has started.`, shows: paths.read.task(task.id), sent: ticks ? [key, ticks.draft] : key, focus: "title",
         })}>{designs ? "Send it back" : <>Reopen <Inert text={phase.name} /></>}</Act>
     </>

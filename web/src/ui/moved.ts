@@ -122,10 +122,16 @@ let went = -Infinity;
 /** For whatever holds buttons and goes as one, such as the bar at the bottom. Call it while the page draws that. */
 export const goes = () => { if (!owns) went = performance.now(); };
 
+/** When the owner's own tap brought another button that decides more than the one they tapped. */
+let brought = -Infinity;
+
+/** Call it in such a tap. Whatever then comes under the same finger rests, so that a second tap in haste is no second choice. */
+export const brings = () => { brought = performance.now(); };
+
 /** It stands at the button itself, so that nothing is drawn again for it, and the tests can wait as a person does. */
-const rests = (el: HTMLElement) => {
+const rests = (el: HTMLElement, long = SETTLES) => {
   el.dataset.moved = "";
-  return setTimeout(() => delete el.dataset.moved, SETTLES);
+  return setTimeout(() => delete el.dataset.moved, long);
 };
 
 /**
@@ -148,7 +154,8 @@ export function useMoved(button: RefObject<HTMLElement | null>): Meant {
     rest.current = rests(el);
   });
   useLayoutEffect(() => {
-    if (!owns && button.current && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words], [data-slot=tray]"))) rest.current = rests(button.current);
+    if (button.current && performance.now() - brought < SETTLES) rest.current = rests(button.current, 2 * SETTLES);
+    else if (!owns && button.current && (performance.now() - went < SETTLES || button.current.closest("[data-slot=decide], [data-slot=words], [data-slot=tray]"))) rest.current = rests(button.current);
     return goes;
   }, [button]);
   useEffect(() => {

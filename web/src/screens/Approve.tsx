@@ -7,11 +7,12 @@ import { Decide, Ways } from "../frame/Bar.tsx";
 import { Inert } from "../text/Text.tsx";
 import { madeFrom, nameOf, newerIn, reviewOf, textAt } from "../ui/design.ts";
 import { Act } from "../ui/parts.tsx";
+import { brings } from "../ui/moved.ts";
 import { href } from "../ui/route.ts";
 import { same, useShown } from "../ui/shown.ts";
 import { chosenOf, everyStep, isLapsed, isOn, switchingOf, type Switched, type Switching } from "../ui/optional.ts";
 import { useChange, useDraft } from "../ui/use.ts";
-import { accountName, count, list, stillTemplate } from "../ui/words.ts";
+import { accountName, count, isRunning, list, stillTemplate } from "../ui/words.ts";
 import { Plan } from "./Begin.tsx";
 import { Starting, starting, startingFacts, startingNames, unfinished, useStarting, whyNotStarting } from "./ByItself.tsx";
 import { commandsOf, OlderChecks, Unread } from "./OlderChecks.tsx";
@@ -42,14 +43,23 @@ export function useSwitched(task: Task) {
 /** What a yes stops, at its tap: the list above can be out of sight, and what is stopped does not come back. */
 export const Stops = ({ running }: { running: { name: string }[] }) => running.length > 0 && <p>This stops <Inert text={list(running.map(({ name }) => name))} />, which {running.length === 1 ? "is" : "are"} running now.</p>;
 
-interface Approves { view: TaskView; shown: number; off: string | false; write: (() => void) | undefined; again?: { leave: () => void } }
+/** Where the owner sends a design back. */
+export const ASK_FOR_CHANGES = "ask-for-changes";
+
+/** They are ticked by themselves while they are open, so an approval says that it leaves them. */
+const StaysHere = ({ ticked }: { ticked: number[] }) => ticked.length > 0 && (
+  <p>{ticked.length === 1 ? "Finding" : "Findings"} {list(ticked.map(String))} {ticked.length === 1 ? "does" : "do"} not go back with this. <button type="button" className="link" onClick={() => leadTo(ASK_FOR_CHANGES)}>Ask for changes instead</button></p>
+);
+
+/** `back` are the findings that are ticked to go back. */
+interface Approves { view: TaskView; shown: number; off: string | false; write: (() => void) | undefined; back?: number[]; again?: { leave: () => void } }
 
 /** Where the workflow has a review of the design and none is complete, the owner first says that they want none. */
 export function Approve(props: Approves) {
   const [without, setWithout] = useState(false);
   const { task } = props.view;
   if (!task.designing?.needsReview || without) return <Yes {...props} />;
-  return <NoReview {...props} go={() => { setWithout(true); setTimeout(() => leadTo("approve")); }} />;
+  return <NoReview {...props} go={() => { brings(); setWithout(true); setTimeout(() => leadTo("approve")); }} />;
 }
 
 function NoReview({ view: { task }, shown: revision, write, go }: Approves & { go: () => void }) {
@@ -57,13 +67,15 @@ function NoReview({ view: { task }, shown: revision, write, go }: Approves & { g
   const name = nameOf(task, revision);
   // Nobody can review what the owner wrote in the place of the agent that comes before.
   const canCome = phase && !["blocked", "left_out"].includes(phase.status);
+  const reads = phase && isRunning(phase);
   return (
     <section aria-label={`Review ${name}`} id="approve" tabIndex={-1} className="grid max-w-184 grid-cols-[minmax(0,1fr)] gap-3">
-      <p><b>No review of this design is complete.</b> {canCome ? "An agent that did not write it can look for what is wrong or missing in it. You approve it after that." : <>{phase ? <Inert text={phase.name} /> : "Its review"} cannot begin yet, because the step before it is not done.</>}</p>
+      <p><b>No review of this design is complete.</b> {reads ? "An agent is still at work on one." : canCome ? "An agent that did not write it can look for what is wrong or missing in it. You approve it after that."
+        : textAt(task, "design").newest && !task.designing!.versions.some(({ wrote }) => wrote) ? "You wrote it yourself. An agent can review it only after the agent before it has handed one in." : "The step before its review is not done."}</p>
       <Decide about={<span>Design {name}</span>}>
         {write && <Button variant="outline" onClick={write}>Edit the design</Button>}
         <Button variant="outline" onClick={go}>Approve without a review</Button>
-        {canCome && <a className={cn(buttonVariants(), "no-underline touch:min-h-touch")} href={href(["tasks", task.id], { phase: phase.id })}>{phase.run ? "Review again" : "Have it reviewed"}</a>}
+        {canCome && <a className={cn(buttonVariants(), "no-underline touch:min-h-touch")} href={href(["tasks", task.id], { phase: phase.id })}>{reads ? "See the review" : phase.status === "asks" ? "Answer its question" : phase.run ? "Review again" : "Have it reviewed"}</a>}
       </Decide>
     </section>
   );
@@ -73,7 +85,7 @@ function NoReview({ view: { task }, shown: revision, write, go }: Approves & { g
  * The yes to a revision: what it brings about, who starts, and the button. One that is approved already can be approved `again`
  * with other parts of its workflow.
  */
-function Yes({ view, shown: revision, off, write, again }: Approves) {
+function Yes({ view, shown: revision, off, write, back: ticked = [], again }: Approves) {
   const { task, project, projectUnread, accounts } = view;
   const [later, setLater] = useState(false);
   const change = useChange("task");
@@ -151,8 +163,8 @@ function Yes({ view, shown: revision, off, write, again }: Approves) {
     void change.send<Task, Approval>(paths.task(task.id) + "/approve", {
       revision: was.revision, newest: was.newest, publication: was.publication?.number ?? 0, ...(was.accepted && { accepted: was.accepted.number }), plan: was.plan, closes: was.closes.map(({ id, version }) => ({ id, version })),
       stops: was.running.map(({ id, generation }) => ({ phaseId: id, generation })), outdates: was.results.map((r) => r.id), ...(was.leftOut && { leftOut: was.leftOut.id }),
-      // One of the version before says nothing about whether this one was reviewed.
-      ...(was.found?.of.revision === was.revision && { review: was.found.review.resultId }),
+      // It can be about a version before, and the page says so.
+      ...(was.found && { review: was.found.review.resultId }),
       ...(was.unread && { withoutReview: true }),
       ...(startsItself && { startsItself }), ...(was.optional && { optional: chosenFor(was.optional) }), ...(moves && { rollouts: readPlans(was.rollouts) }),
     }, {
@@ -207,7 +219,7 @@ function Yes({ view, shown: revision, off, write, again }: Approves) {
       {begins && <Starting task={task} accounts={accounts} held={isHeld(task, project)} all={on} of={itself} />}
       {untouched && <p id="untouched" className="note"><Inert text={stillTemplate(untouched, word)} /></p>}
       <Decide about={<span>{designing ? "Design" : "Brief"} {name}{moves && <>, and Orchard moves {plans.length === 1 ? <Inert text={plans[0]!.flag} /> : `${plans.length} flags`}</>}</span>} next={!again && <Follows view={view} begins={phases.find(({ id }) => on.some((step) => step.id === id))?.name} />}
-         above={<Stops running={running} />}>
+         above={(running.length > 0 || ticked.length > 0) && <><Stops running={running} /><StaysHere ticked={ticked} /></>}>
         {again ? <Button variant="outline" onClick={again.leave}>Leave it as it is</Button> : write && <Button variant="outline" onClick={write}>Edit the {word}</Button>}
         {starts ? <Ways of={{ now: "Approve and start", later: "Approve, start later" }} value={later ? "later" : "now"} onValue={(way) => setLater(way === "later")}>{button}</Ways> : button}
       </Decide>
