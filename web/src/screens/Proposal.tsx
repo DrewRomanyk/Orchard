@@ -180,7 +180,7 @@ function List({ list, project, initiatives }: { list: Proposal; project: Project
             starts={<>
               {open && line.approves && line.optional && <Switches of={line.optional} steps={list.tasks[i]!.workflow.phases} switched={switchedAt(line.key)} approved={false} disabled={change.busy} set={(next) => setMine({ ...mine, switched: { ...switched, [line.key]: next } })} />}
               {list.state === "accepted" && line.starts?.accountId !== undefined && <p>You let <Inert text={both(line.starts.phases)} /> start by {line.starts.phases.length === 1 ? "itself" : "themselves"} with <Inert text={accountName(accounts, line.starts.accountId)} />.</p>}
-              {open && <Starting line={line} accounts={accounts} usual={usual} from={project.agent ? "Project default" : worked ? "As last time" : "The only one that is ready"} starter={starter(line)} sure={sure} later={later} why={wants.find((one) => one.line === line)?.why} disabled={change.busy} choose={(next) => setMine({ ...mine, agents: { ...chosen, [line.key]: next } })} />}
+              {open && <Starting line={line} accounts={accounts} usual={usual} from={project.agent ? "Project default" : worked ? "As last time" : "Orchard suggests this"} starter={starter(line)} sure={sure} later={later} why={wants.find((one) => one.line === line)?.why} disabled={change.busy} choose={(next) => setMine({ ...mine, agents: { ...chosen, [line.key]: next } })} />}
             </>}>
             <Design line={line} cut={cut(line)} open={open} showAll={() => setFull({ ...full, [at(line.key)]: true })} />
           </Task>

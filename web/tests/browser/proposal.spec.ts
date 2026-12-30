@@ -325,7 +325,7 @@ test("without any agent for a line the owner chooses one, or starts it later", a
   expect(lists(orchard)[0]!.body, "the owner named it themselves").not.toHaveProperty("usual");
 });
 
-test("in a project without a default the line says whether its agent worked here last or is only the one that is ready", async ({ page, orchard }) => {
+test("in a project without a default the line says whether its agent worked here last or is only what Orchard suggests", async ({ page, orchard }) => {
   const { mock } = orchard;
   const [, kept] = mock.proposes().tasks;
   mock.proposes({ tasks: [kept!] });
@@ -335,7 +335,7 @@ test("in a project without a default the line says whether its agent worked here
   await expect(own).toContainText("As last time");
   for (const task of mock.world.tasks) if (task.projectId === "prj-orchard") { delete task.agent; for (const one of task.phaseDetails) delete one.run; }
   await page.reload();
-  await expect(own).toContainText("The only one that is ready");
+  await expect(own).toContainText("Orchard suggests this");
   await expect(own).not.toContainText("As last time");
 });
 

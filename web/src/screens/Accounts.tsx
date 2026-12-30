@@ -80,7 +80,9 @@ function Budget({ account, budget, allowing = NOTHING, children }: { account: Ac
   const { ready: _, pays, billed, ...rests } = terms(account);
   const shown = useShown({ ...rests, payer: { pays, billed }, now: allowing.starts, goesOn: allowing.goesOn }, {
     now: newStarts.starts, goesOn: newStarts.goesOn,
-    id: "the account", name: "the name", payer: "who pays",
+    id: "the account", name: "the name",
+    // The first answer of its tool only says that the plan is there, which the text beside it named already.
+    payer: (was, now) => (was.pays === now.pays && was.billed === "unknown" && now.billed === "plan" ? undefined : "who pays"),
     reach: "what it can reach", budget: "the budget",
     // None of these says anything about what it may spend. Only the owner changes how it starts.
     starts: () => undefined, risk: () => undefined, signedIn: () => undefined, runsAs: () => undefined, plugin: () => undefined,

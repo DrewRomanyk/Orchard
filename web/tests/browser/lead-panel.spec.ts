@@ -483,9 +483,9 @@ test("no question says that the Lead can start again while something else keeps 
   await expect(chosen(page)).toHaveAccessibleName("Who answers: Codex, GPT Small");
   await expect(asks(page)).toHaveCount(0);
   expect(orchard.sent()).toHaveLength(1);
-  // The same where its account asks the owner first.
+  // The same where the owner chose no budget for its account yet.
   Object.assign(mock.project("prj-orchard").lead!, { status: "idle", asks: { model: "gpt-old" } });
-  mock.world.accounts.find(({ id }) => id === "acc-codex")!.starts = "ask";
+  mock.world.accounts.find(({ id }) => id === "acc-codex")!.budget = "not_set";
   mock.changed([], ["prj-orchard"]);
   await expect(chosen(page)).toHaveAccessibleName(/gpt-old/);
   await asksFor(page, "GPT Large");

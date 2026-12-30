@@ -1645,7 +1645,7 @@ export class Mock {
     }
     const number = this.#takenBack;
     const account: T.Account = {
-      id, name: one.name, kind: "codex", cannot: fates.CANNOT_GO_ON, available: one.room === undefined, budget: "not_set", starts: "ask", pays: one.pays, billed: "plan", reach: one.reach, plugin: plugin.id, signedIn: `confirmed-${number}`, confirmedAt: one.confirmedAt!,
+      id, name: one.name, kind: "codex", cannot: fates.CANNOT_GO_ON, available: one.room === undefined, budget: "not_set", starts: "ask", pays: one.pays, billed: one.room ? "unknown" : "plan", reach: one.reach, plugin: plugin.id, signedIn: `confirmed-${number}`, confirmedAt: one.confirmedAt!,
       ...(one.room && { why: NO_START }),
       risk: { number, says: "T3 Code closes the agent's thread, but can't prove that every program it started has ended." },
     };
