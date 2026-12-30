@@ -1,7 +1,10 @@
+mod talk;
+
 use std::{
     collections::HashMap,
     fs, mem,
     path::{Path, PathBuf},
+    process::Command,
     sync::atomic::AtomicBool,
     time::Duration,
 };
@@ -10,12 +13,14 @@ use serde_json::{Value, json};
 
 use super::{
     Adapter, Answered, Assignment, Availability, ByUse, Conversation, Ending, Exit, Failure, Kind,
-    LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, Model, Person, Reader, Stream, Trouble,
+    LONGEST_ANSWER, LONGEST_CALL, LineKind, LogLine, Model, Person, Reader, Stream, Talks, Trouble,
     WhatIsLeft, WhyNot, answer_in, at, called, check, environment, for_commands, gateway,
     installed, instructions_stay_inside, is_a_model, is_an_id, left, models,
     probe::{self, Next, Talked},
     started_by, steers, text, whole,
 };
+use talk::{Begins, Features, LeavesOut, Names, Rules, TalkReader};
+
 use crate::{
     error::{Result, refused},
     run::Launch,
@@ -54,6 +59,9 @@ const OFF: &[&str] = &[
     "tool_suggest",
     "workspace_dependencies",
 ];
+
+/// No Codex knows it. It is asked for where a name that is passed over would open the most.
+const NO_NAME: &str = "no_codex_knows_this";
 
 /// Also when it is only asked something.
 const QUIET: &[&str] = &[
@@ -107,29 +115,98 @@ impl Codex {
         args.extend(QUIET.iter().flat_map(|setting| ["--config", setting]));
         args.extend(OFF.iter().flat_map(|feature| ["--disable", feature]));
         let command = probe::question(&self.program, &args, OWN, &[]);
-        let about =
-            json!({ "name": "orchard", "title": null, "version": env!("CARGO_PKG_VERSION") });
-        let hello = json!({ "id": 1, "method": "initialize",
-            "params": { "clientInfo": about, "capabilities": null } });
-        let begin = json!({ "method": "initialized" });
-        let ask = json!({ "id": 2, "method": method, "params": params });
-        let mut has_begun = false;
-        probe::talk(command, format!("{hello}\n"), left::LIMIT, stop, |line| {
-            let mut said: Value = serde_json::from_str(line).unwrap_or_default();
-            match (said["id"].as_i64(), said.get("result").is_some()) {
-                // It only tells something.
-                (None, _) if said["id"].is_null() => Next::Wait,
-                (Some(1), true) if !mem::replace(&mut has_begun, true) => {
-                    Next::Say(format!("{begin}\n{ask}\n"))
-                }
-                (Some(2), true) => Next::Done(Ok(said["result"].take())),
-                (Some(2), false) if said["error"].is_object() => {
-                    Next::Done(Err(at(&said, "/error/message").into()))
-                }
-                // It wants something, such as a sign-in.
-                _ => Next::Stop,
-            }
+        let said = asks(command, stop, &Value::Null, [(method, params)])?;
+        Ok(match said {
+            Talked::Said(said) => Talked::Said(said.map(|[one]| one)),
+            Talked::TooSlow => Talked::TooSlow,
+            Talked::Stopped => Talked::Stopped,
         })
+    }
+
+    /// What Codex says about its setup when it is started just as this run would be: the settings with their
+    /// sources, its features, and whether another device controls it. `None` also if this version does not
+    /// know one of Orchard's own settings, because then it ends at once.
+    fn look(&self, args: &[String], env: &[(String, String)], folder: &Path) -> Option<[Value; 3]> {
+        let args: Vec<&str> = args.iter().map(|arg| &**arg).collect();
+        let mut command = probe::question(&self.program, &args, &[], &[]);
+        command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
+        // It answers the last one only to whoever says that they know its experiments.
+        let can = json!({ "experimentalApi": true });
+        let all = [
+            (talk::ASKS_SETTINGS, talk::which_settings(&text(folder))),
+            ("experimentalFeature/list", json!({ "limit": 1000 })),
+            ("remoteControl/status/read", Value::Null),
+        ];
+        match asks(command, &AtomicBool::new(false), &can, all) {
+            Ok(Talked::Said(said)) => said.ok(),
+            _ => None,
+        }
+    }
+
+    /// Whether this Codex ends if it does not know a setting that Orchard gives this run. Only its own word
+    /// for it counts, and not that it was too slow or failed in another way.
+    fn refuses_what_it_does_not_know(&self, args: &[String], env: &[(String, String)]) -> bool {
+        let unknown = format!("permissions.orchard.{NO_NAME}=1");
+        let mut args: Vec<&str> = args.iter().map(|arg| &**arg).collect();
+        args.extend(["--config", &unknown]);
+        let mut command = probe::question(&self.program, &args, &[], &[]);
+        command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
+        let said = probe::answer_alone(command, left::LIMIT, &AtomicBool::new(false));
+        said.is_ok_and(|said| {
+            said.is_some_and(|said| {
+                said.code.is_some_and(|code| code != 0) && said.err.contains(NO_NAME)
+            })
+        })
+    }
+
+    /// The conversations that Orchard began in this folder, by the name of their client. It calls what an
+    /// app server began "vscode", whoever asked for it.
+    fn began_in(&self, folder: &str) -> Result<Vec<String>> {
+        let mut ours = Vec::new();
+        // The owner sees what an app server began among their own, and can put it into the archive. That is
+        // asked last, or one that moves there meanwhile is missed.
+        for archived in [false, true] {
+            let about = json!({ "cwd": folder, "modelProviders": [], "archived": archived, "limit": 1000,
+                "sourceKinds": ["exec", "vscode", "appServer"] });
+            let Some(said) = self.answer("thread/list", about) else {
+                return refused("Codex did not say which conversations it keeps");
+            };
+            // One that is on the next page would stay for good, and nobody would know.
+            if !said["nextCursor"].is_null() {
+                return refused("Codex did not name all conversations of the folder");
+            }
+            for one in said["data"].as_array().into_iter().flatten() {
+                if at(one, "/cwd") != folder {
+                    continue;
+                }
+                match (at(one, "/source"), at(one, "/originator")) {
+                    (_, talk::NAME) => {}
+                    // Nothing says whose this is. The owner put it there, so it is theirs to keep.
+                    ("exec", _) if archived => {
+                        // It can have gone there since the first look.
+                        ours.retain(|id| id != at(one, "/id"));
+                        continue;
+                    }
+                    ("exec", _) => {}
+                    (_, "") => {
+                        return refused("Codex did not say who began a conversation there");
+                    }
+                    // The owner can have opened the folder with a Codex of their own.
+                    _ => continue,
+                }
+                let id = at(one, "/id");
+                // A copy that the owner made to go on with it themselves has the name of the first client
+                // too. The list says nothing of that.
+                let about = json!({ "threadId": id, "includeTurns": false });
+                let read = self.answer("thread/read", about).unwrap_or_default();
+                match read["thread"].get("forkedFromId") {
+                    Some(Value::Null) => ours.push(id.to_owned()),
+                    Some(Value::String(_)) => {}
+                    _ => return refused("Codex did not say whether a conversation is a copy"),
+                }
+            }
+        }
+        Ok(ours)
     }
 
     /// Like [`Self::ask`], for whoever only needs the answer.
@@ -189,6 +266,114 @@ impl Codex {
             whole.join(","),
         )
     }
+
+    /// The program by its real path, because the sandbox compares those, and the usual one is a link.
+    fn starts_in(&self, assignment: &Assignment) -> Result<PathBuf> {
+        instructions_stay_inside(&assignment.folder, steers::CODEX)?;
+        match fs::canonicalize(&self.program) {
+            Ok(program) => Ok(program),
+            Err(_) => refused("Codex is not installed"),
+        }
+    }
+
+    fn model<'a>(&'a self, assignment: &'a Assignment) -> Option<&'a String> {
+        let first = self.by_use.as_ref().map(|by_use| &by_use.model);
+        assignment.model.as_ref().or(first)
+    }
+
+    /// What closes the room of a run, however Codex is started.
+    #[expect(clippy::type_complexity)]
+    fn closed(
+        &self,
+        assignment: &Assignment,
+        program: &Path,
+    ) -> Result<(Vec<String>, Vec<(String, String)>)> {
+        let effort = assignment.effort.as_ref();
+        let effort = effort.map(|effort| format!("model_reasoning_effort={}", quoted(effort)));
+        let settings = SETTINGS.iter().chain(QUIET).map(|s| (*s).to_owned());
+        let own = [
+            Self::variables(assignment),
+            Self::permissions(assignment, program),
+            Self::mcp(assignment),
+        ];
+        let mut env = environment(assignment, OWN);
+        let mut provider = Vec::new();
+        if let Some(by_use) = &self.by_use {
+            provider.extend(through(by_use, assignment)?);
+            // Without the owner's sign-in, so their plan never pays instead.
+            let home = text(&match &assignment.conversation {
+                None => assignment.run.folder("codex")?,
+                Some(kept) => kept.open_home(&assignment.private)?,
+            });
+            env = environment(assignment, &[]);
+            env.push(("CODEX_HOME".into(), home));
+        }
+        let mut args = Vec::new();
+        for setting in settings.chain(own).chain(provider).chain(effort) {
+            args.extend(["--config".into(), setting]);
+        }
+        for feature in OFF {
+            args.extend(["--disable".into(), (*feature).into()]);
+        }
+        Ok((args, env))
+    }
+}
+
+/// Asks an app server all of this at once.
+fn asks<const N: usize>(
+    command: Command,
+    stop: &AtomicBool,
+    can: &Value,
+    all: [(&str, Value); N],
+) -> std::io::Result<Talked<std::result::Result<[Value; N], String>>> {
+    let about = json!({ "name": talk::NAME, "title": null, "version": env!("CARGO_PKG_VERSION") });
+    let hello = json!({ "id": 1, "method": "initialize",
+        "params": { "clientInfo": about, "capabilities": can } });
+    let mut says = format!("{}\n", json!({ "method": "initialized" }));
+    for (id, (method, params)) in (2..).zip(all) {
+        says += &format!(
+            "{}\n",
+            json!({ "id": id, "method": method, "params": params })
+        );
+    }
+    let mut has_begun = false;
+    let mut answers = [const { None }; N];
+    probe::talk(command, format!("{hello}\n"), left::LIMIT, stop, |line| {
+        let mut said: Value = serde_json::from_str(line).unwrap_or_default();
+        // It only tells something.
+        if said["id"].is_null() {
+            return Next::Wait;
+        }
+        let id = said["id"].as_i64();
+        let is_answer = said.get("result").is_some();
+        if id == Some(1) && is_answer && !mem::replace(&mut has_begun, true) {
+            return Next::Say(mem::take(&mut says));
+        }
+        let mine = id.and_then(|id| answers.get_mut(usize::try_from(id - 2).ok()?));
+        match mine {
+            Some(mine) if is_answer => *mine = Some(said["result"].take()),
+            Some(_) if said["error"].is_object() => {
+                return Next::Done(Err(at(&said, "/error/message").into()));
+            }
+            // It wants something, such as a sign-in.
+            _ => return Next::Stop,
+        }
+        match answers.iter().all(Option::is_some) {
+            true => Next::Done(Ok(answers
+                .each_mut()
+                .map(|one| one.take().unwrap_or_default()))),
+            false => Next::Wait,
+        }
+    })
+}
+
+/// The task, and what every agent there has to know.
+fn told(assignment: &Assignment) -> String {
+    let mut task = assignment.task.clone();
+    if cfg!(target_os = "linux") {
+        task.push_str(ON_LINUX);
+    }
+    task
 }
 
 /// How long Codex waits for a token. The Host gives up earlier.
@@ -334,16 +519,7 @@ impl Adapter for Codex {
         let ids = match &conversation.id {
             Some(id) => vec![id.clone()],
             // The run ended before anybody heard the ID. No other run ever began in its folder.
-            None => {
-                let about = json!({ "cwd": text(folder), "sourceKinds": ["exec"],
-                    "modelProviders": [] });
-                let Some(said) = self.answer("thread/list", about) else {
-                    return refused("Codex did not say which conversations it keeps");
-                };
-                let all = said["data"].as_array().into_iter().flatten();
-                let ours = all.filter(|one| at(one, "/cwd") == text(folder));
-                ours.map(|one| at(one, "/id").to_owned()).collect()
-            }
+            None => self.began_in(&text(folder))?,
         };
         for id in ids {
             if !is_an_id(&id) {
@@ -382,11 +558,7 @@ impl Adapter for Codex {
 
     fn prepare(&self, assignment: &Assignment) -> Result<Launch> {
         let assignment = &check(assignment)?;
-        instructions_stay_inside(&assignment.folder, steers::CODEX)?;
-        // The sandbox compares real paths, and the usual one is a link.
-        let Ok(program) = fs::canonicalize(&self.program) else {
-            return refused("Codex is not installed");
-        };
+        let program = self.starts_in(assignment)?;
         let kept = assignment.conversation.as_ref();
         let earlier = kept.map(Conversation::earlier).transpose()?.flatten();
         let mut args: Vec<String> = ["exec", "--json"].map(Into::into).into();
@@ -395,59 +567,143 @@ impl Adapter for Codex {
         }
         let alone = ["--ignore-user-config", "--ignore-rules", "--strict-config"];
         args.extend(alone.map(Into::into));
-        // `resume` refuses this one. Turning off `multi_agent` below does the same.
+        // `resume` refuses this one, and a conversation that began without them stays so. Turning off
+        // `multi_agent` is not enough: newer models have them from another feature.
         if earlier.is_none() {
             args.push("--no-subagents".into());
         }
         let plain = ["--skip-git-repo-check", "--color", "never", "--cd"];
         args.extend(plain.map(Into::into));
         args.push(text(&assignment.folder));
-        let first = self.by_use.as_ref().map(|by_use| &by_use.model);
-        if let Some(model) = assignment.model.as_ref().or(first) {
+        if let Some(model) = self.model(assignment) {
             args.extend(["--model".into(), model.clone()]);
         }
-        let effort = assignment.effort.as_ref();
-        let effort = effort.map(|effort| format!("model_reasoning_effort={}", quoted(effort)));
-        let settings = SETTINGS.iter().chain(QUIET).map(|s| (*s).to_owned());
-        let own = [
-            Self::variables(assignment),
-            Self::permissions(assignment, &program),
-            Self::mcp(assignment),
-        ];
-        let mut env = environment(assignment, OWN);
-        let mut provider = Vec::new();
-        if let Some(by_use) = &self.by_use {
-            provider.extend(through(by_use, assignment)?);
-            // Without the owner's sign-in, so their plan never pays instead.
-            let home = text(&match kept {
-                None => assignment.run.folder("codex")?,
-                Some(kept) => kept.open_home(&assignment.private)?,
-            });
-            env = environment(assignment, &[]);
-            env.push(("CODEX_HOME".into(), home));
-        }
-        for setting in settings.chain(own).chain(provider).chain(effort) {
-            args.extend(["--config".into(), setting]);
-        }
-        for feature in OFF {
-            args.extend(["--disable".into(), (*feature).into()]);
-        }
+        let (rest, env) = self.closed(assignment, &program)?;
+        args.extend(rest);
         if let Some(id) = earlier {
             args.extend(["resume".into(), id.into()]);
         }
         // Read the task from stdin, where other programs cannot see it.
         args.push("-".into());
-        let mut task = assignment.task.clone();
-        if cfg!(target_os = "linux") {
-            task.push_str(ON_LINUX);
-        }
+        let task = told(assignment);
         Ok(Launch {
             program,
             args,
             env,
             folder: assignment.folder.clone(),
             stdin: Some(assignment.run.write("task", task.as_bytes())?),
+            talks: false,
         })
+    }
+
+    fn why_deaf(&self) -> Option<&'static str> {
+        None
+    }
+
+    fn talks(&self, assignment: &Assignment) -> Result<Talks> {
+        let assignment = &check(assignment)?;
+        let program = self.starts_in(assignment)?;
+        let kept = assignment.conversation.as_ref();
+        let earlier = kept.map(Conversation::earlier).transpose()?.flatten();
+        let model = self.model(assignment);
+        let names = Names {
+            model: model.is_some(),
+            effort: assignment.effort.is_some(),
+        };
+        let (rest, env) = self.closed(assignment, &program)?;
+        let own_home = env.iter().find(|(name, _)| name == "CODEX_HOME");
+        let own_home = own_home.map(|(_, home)| PathBuf::from(home));
+        let home = own_home.or_else(Rules::home);
+        let rules = Rules::of(home.clone(), &assignment.folder);
+        if let Err(why) = rules.none() {
+            return Ok(Talks::No(why));
+        }
+        if rules.has_the_owners() {
+            let version = probe::version(&self.program).unwrap_or_default();
+            if !talk::rules_stay_inside(&version) {
+                let why = "Nobody tried yet whether your rules for commands stay inside the sandbox of this version of Codex";
+                return Ok(Talks::No(why.into()));
+            }
+        }
+        let mut args: Vec<String> = ["app-server", "--listen", "stdio://"]
+            .map(Into::into)
+            .into();
+        args.extend(rest);
+        let own = talk::ALWAYS.iter().map(|one| (*one).to_owned());
+        let own = own.chain(talk::named(model));
+        // Whatever provider the owner has set up, their plan is the one that was shown.
+        let plan = self
+            .by_use
+            .is_none()
+            .then(|| "model_provider=\"openai\"".to_owned());
+        // Else Codex writes into the owner's settings that it trusts this folder, once a thread begins there.
+        // Without trust the agent would not get the project's AGENTS.md. What such a project could
+        // set is in `.codex`, and with that no thread begins, see `Rules`.
+        let folder = quoted(&text(&assignment.folder));
+        let own = own.chain([format!("projects={{{folder}={{trust_level=\"trusted\"}}}}")]);
+        for setting in own.chain(plan) {
+            args.extend(["--config".into(), setting]);
+        }
+        let no = |why: &str| Ok(Talks::No(why.into()));
+        let look = |args: &[String]| self.look(args, &env, &assignment.folder);
+        let silent = "This version of Codex did not answer what Orchard has to know before";
+        // `exec` has a switch that refuses every setting it does not know, and this one would also refuse
+        // the owner's. If it passes over such a name, nobody knows whether it has all of Orchard's.
+        if !self.refuses_what_it_does_not_know(&args, &env) {
+            return no("This version of Codex could pass over a setting of Orchard");
+        }
+        let Some([settings, features, mut remote]) = look(&args) else {
+            return no(silent);
+        };
+        let Some(mut features) = Features::of(&features) else {
+            return no("Codex did not say which features it has");
+        };
+        let leaves_out = match LeavesOut::of(&settings["layers"], names, &features) {
+            Ok(leaves_out) => leaves_out,
+            Err(why) => return Ok(Talks::No(why)),
+        };
+        if !leaves_out.settings.is_empty() {
+            for setting in &leaves_out.settings {
+                args.extend(["--config".into(), setting.clone()]);
+            }
+            // What counts is how all of it works together.
+            let Some([_, now, still]) = look(&args) else {
+                return no(silent);
+            };
+            let Some(now) = Features::of(&now) else {
+                return no(silent);
+            };
+            (features, remote) = (now, still);
+        }
+        if !features.are_as_with_exec() {
+            return no(
+                "Your settings of Codex change a feature that Orchard cannot set back for a run",
+            );
+        }
+        // Whoever controls it from there could also give orders outside of the sandbox.
+        if at(&remote, "/status") != "disabled" {
+            return no("Codex lets another device control it");
+        }
+        let reader = TalkReader::new(Begins {
+            folder: text(&assignment.folder),
+            task: told(assignment),
+            model: model.cloned(),
+            earlier: earlier.map(Into::into),
+            is_kept: kept.is_some(),
+            names,
+            features,
+            leaves_out,
+            rules,
+        });
+        let launch = Launch {
+            program,
+            args,
+            env,
+            folder: assignment.folder.clone(),
+            stdin: Some(assignment.run.pipe()?),
+            talks: true,
+        };
+        Ok(Talks::Yes(launch, Box::new(reader)))
     }
 
     fn reader(&self) -> Box<dyn Reader> {
@@ -480,6 +736,7 @@ impl Adapter for Codex {
             env,
             folder: assignment.folder.clone(),
             stdin: None,
+            talks: false,
         }))
     }
 }
@@ -506,52 +763,7 @@ impl Reader for CodexReader {
                 return Vec::new();
             }
         };
-        // It prints an answer only once a piece of it is complete. So with the turn it can have begun.
-        let is_error = at(&event, "/item/type") == "error";
-        let before = ["thread.started", "error", "turn.failed"].contains(&at(&event, "/type"));
-        self.may_have_asked |= !before && !is_error;
-        match at(&event, "/type") {
-            "thread.started" => {
-                let id = at(&event, "/thread_id");
-                self.conversation = is_an_id(id).then(|| id.into());
-                Vec::new()
-            }
-            kind @ ("item.started" | "item.updated" | "item.completed") => {
-                let item = &event["item"];
-                if !is_error {
-                    self.trouble.went_on();
-                }
-                let over = kind == "item.completed";
-                if is_error && over {
-                    self.model = rerouted(at(item, "/message"));
-                }
-                match at(item, "/type") {
-                    "collab_tool_call" => self.helpers(item, over),
-                    _ => did(item, over),
-                }
-            }
-            "turn.completed" => {
-                self.ending = Some(Ending::Finished);
-                Vec::new()
-            }
-            "turn.failed" => {
-                let mut said = at(&event, "/error/message");
-                let mut ending = Ending::said(said);
-                // It goes on about files of this run.
-                if said.contains("provider auth command") {
-                    said = "Codex got no token";
-                    ending = Ending::failed(Failure::SignedOut, said);
-                }
-                self.ending = Some(ending);
-                vec![LogLine::new(LineKind::Problem, said)]
-            }
-            // Codex repeats the last one in `turn.failed`. Earlier ones are its own retries.
-            "error" => {
-                self.trouble.note(at(&event, "/message").as_bytes());
-                Vec::new()
-            }
-            _ => Vec::new(),
-        }
+        self.event(&event)
     }
 
     fn answered(&mut self) -> Option<Answered> {
@@ -572,6 +784,60 @@ impl Reader for CodexReader {
 
     fn end(&mut self, exit: Exit) -> Ending {
         self.trouble.end(self.ending.take(), exit)
+    }
+}
+
+impl CodexReader {
+    fn event(&mut self, event: &Value) -> Vec<LogLine> {
+        // It prints an answer only once a piece of it is complete. So with the turn it can have begun.
+        let is_error = at(event, "/item/type") == "error";
+        let before = ["thread.started", "error", "turn.failed"].contains(&at(event, "/type"));
+        self.may_have_asked |= !before && !is_error;
+        match at(event, "/type") {
+            "thread.started" => {
+                let id = at(event, "/thread_id");
+                self.conversation = is_an_id(id).then(|| id.into());
+                Vec::new()
+            }
+            kind @ ("item.started" | "item.updated" | "item.completed") => {
+                let item = &event["item"];
+                if !is_error {
+                    self.trouble.went_on();
+                }
+                let over = kind == "item.completed";
+                if is_error
+                    && over
+                    && let Some(answered) = rerouted(at(item, "/message"))
+                {
+                    self.model = Some(answered);
+                }
+                match at(item, "/type") {
+                    "collab_tool_call" => self.helpers(item, over),
+                    _ => did(item, over),
+                }
+            }
+            "turn.completed" => {
+                self.ending = Some(Ending::Finished);
+                Vec::new()
+            }
+            "turn.failed" => {
+                let mut said = at(event, "/error/message");
+                let mut ending = Ending::said(said);
+                // It goes on about files of this run.
+                if said.contains("provider auth command") {
+                    said = "Codex got no token";
+                    ending = Ending::failed(Failure::SignedOut, said);
+                }
+                self.ending = Some(ending);
+                vec![LogLine::new(LineKind::Problem, said)]
+            }
+            // Codex repeats the last one in `turn.failed`. Earlier ones are its own retries.
+            "error" => {
+                self.trouble.note(at(event, "/message").as_bytes());
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
     }
 }
 

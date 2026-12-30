@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { cn } from "cn";
-import type { Account } from "../api/types.ts";
+import type { Account, Run } from "../api/types.ts";
 import { buttonVariants } from "../components/button.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLink, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "../components/dropdown-menu.tsx";
 import { ArrowUp, Bolt, Check, ChevronDown, List } from "../components/icons.tsx";
@@ -61,6 +61,19 @@ export function seenWith(from: string, to: string, alone: boolean): void {
   else seen.delete(to);
 }
 
+/** The run at work, by a name that no other one has. */
+export const atWorkIn = (where: string, run: Run | undefined) => ({ name: `${where} ${run?.generation}`, hears: run?.hears });
+type AtWork = ReturnType<typeof atWorkIn>;
+
+/** What this agent cannot do with the owner's words. What holds for its tool comes first, and then what holds for the run at work, if any is. */
+function cannot(way: Way, account: Account | undefined, atWork: AtWork | undefined): string | undefined {
+  if (way === "queue") return undefined;
+  if (!account) return "Off until it is known what this agent can do.";
+  if (account.cannot[way] !== undefined || way === "interrupt") return account.cannot[way];
+  if (!atWork) return undefined;
+  return atWork.hears ? atWork.hears.whyNot : "Orchard cannot tell this agent anything while it works.";
+}
+
 /**
  * For the keys in the same field once no agent works there. Whoever pressed one meant the agent that was at work as they wrote, so
  * the first press only says that it ended. A tap means what the button says by then. While another one is `coming`, words are for that one.
@@ -78,8 +91,9 @@ export function useEnded(key: string, tap: RefObject<HTMLButtonElement | null>, 
   return { sendUsual: press, sendOther: press, clicks: { onClickCapture: () => say(undefined) }, says: said?.text === text ? "No agent is at work here now, so nothing was sent." : undefined };
 }
 
-/** `key` is that of the words, `run` names the one that is at work, if any is. `text` is what the owner wrote, and `empty` says that there is nothing to send. */
-export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, account: Account | undefined, run: string | undefined, text: string, empty = text.trim() === ""): Ways {
+/** `key` is that of the words, `atWork` is the run at work, if any is. `text` is what the owner wrote, and `empty` says that there is nothing to send. */
+export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, account: Account | undefined, atWork: AtWork | undefined, text: string, empty = text.trim() === ""): Ways {
+  const run = atWork?.name;
   const { sends = "steer" } = useSettings();
   const [said, say] = useState<{ text: string; says: ReactNode; again?: boolean }>();
   // A draft can go out without a word of the owner's.
@@ -88,14 +102,15 @@ export function useWays(key: string, tap: RefObject<HTMLButtonElement | null>, a
   const once = useRef<Way>(undefined);
   // Whoever does the same twice in a hurry has not read yet why nothing happened.
   const refused = useRef<{ chosen: Way | undefined; at: number }>(undefined);
-  const off = (way: Way) => (way === "queue" ? undefined : account ? account.cannot[way] : "Off until it is known what this agent can do.");
+  const off = (way: Way) => cannot(way, account, atWork);
   const usual = usualWay(sends, (way) => off(way) === undefined);
   const refuse = (says: ReactNode) => { say({ text, says }); refused.current = { chosen: once.current, at: performance.now() }; return undefined; };
   const take = () => {
     const chosen = once.current;
     const last = refused.current;
     if (last !== undefined && last.chosen === chosen && performance.now() - last.at < 500) return undefined;
-    const way = chosen ?? usual;
+    // The button says "Send" then. Only words that were to stop somebody ask first whether they shall start somebody.
+    const way = chosen ?? (run === undefined && usual === "steer" ? "queue" : usual);
     // Only what tells the owner of the run makes it one that they know.
     const tell = (says: ReactNode) => { seen.set(key, run); return refuse(says); };
     if (run === undefined && way !== "queue" && !(seen.has(key) && seen.get(key) === undefined)) return tell(<>No agent is at work here now, so nothing was sent. Send it as a new message if you want to.</>);
@@ -141,9 +156,11 @@ export const halfOf = (ways: Ways) => ways.usual && {
 /** What the longer key does while an agent works. The button does not show it, and another usual way changes it. */
 export const keyOf = ({ run, other }: Ways): Way | undefined => (run === undefined ? undefined : other);
 /** The way of a tap that went out, if an agent was at work then. */
-export const wayOf = ({ interrupt, working }: { interrupt?: boolean; working: boolean }): Way | undefined => (interrupt ? "interrupt" : working ? "queue" : undefined);
+export const wayOf = ({ interrupt, steer, working }: { interrupt?: boolean; steer?: boolean; working: boolean }): Way | undefined => (interrupt ? "interrupt" : steer ? "steer" : working ? "queue" : undefined);
 /** For a tap that goes out again as it was. It is named after what it does, whatever would be usual now, and there is nothing to choose. */
 export const againOf = (way: Way, ways: Ways) => ({ ...named(way), means: ways.other });
+/** For the Host, which takes words that name no way as Queue. */
+export const asksFor = (way: Way | undefined) => (way === "interrupt" ? { interrupt: true } : way === "steer" ? { steer: true } : {});
 
 /** The right half. It goes with its run, so nobody chooses for one what they read about another. */
 function Others({ ways }: { ways: Ways }) {

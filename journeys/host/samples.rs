@@ -33,6 +33,12 @@ pub fn run() -> Run {
         kept: None,
         closing: None,
         interrupted: None,
+        hears: Some(Hears {
+            why_not: None,
+            told_at: Some(s(AT)),
+            not_told: Some(s("The agent takes no more messages in this run.")),
+            not_told_at: Some(s(AT)),
+        }),
         models: None,
     }
 }
@@ -67,6 +73,7 @@ pub fn ended(ending: Ending) -> Run {
             goes_on: false,
             why: Some(s("You stopped it.")),
         }),
+        hears: None,
         models: Some(vec![Model {
             name: s("gpt-6.3-astra"),
             answered: false,
@@ -1459,7 +1466,7 @@ pub fn account(kind: AccountKind, budget: Budget, starts: Starts, available: boo
             .then(|| limit_choice(available.then_some(LimitStep::Backup), available)),
         keeps: (available || starts == Starts::Balanced).then(|| keeps_rest(available)),
         cannot: Cannot {
-            steer: s("It takes no words while it works."),
+            steer: Some(s("It takes no words while it works.")),
             interrupt: (!available).then(|| s("Orchard cannot let this tool go on yet.")),
         },
         why: (!available).then(|| s("Usage limit reached until 09:30.")),
@@ -1926,7 +1933,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "WriteInThread",
             json!({"requestId": "1", "text": "And the import?", "accountId": "codex", "signedIn": "m1", "asks": asks(),
-            "generation": 2, "working": false, "newest": 4, "interrupt": true}),
+            "generation": 2, "working": false, "newest": 4, "interrupt": true, "steer": true}),
         ),
         (
             "SeeThread",
@@ -2291,7 +2298,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
         (
             "Note",
             json!({"requestId": "1", "text": "n", "publication": 1, "generation": 1,
-            "working": true, "outdates": "r", "interrupt": true}),
+            "working": true, "outdates": "r", "interrupt": true, "steer": true}),
         ),
         (
             "ChangeWords",
@@ -2331,7 +2338,7 @@ pub fn bodies() -> BTreeMap<&'static str, Value> {
             "thread": {"threadId": "h1", "newest": 2}, "initiative": "i-1", "draft": 7,
             "newInitiative": {"name": "n", "goal": "g", "reachedWhen": "r", "wantedBy": "2027-01-30"},
             "about": {"kind": "result", "taskId": "t-1", "id": "r-1", "says": "Result of Build: Alarms"},
-            "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1, "interrupt": true}),
+            "generation": 2, "working": false, "newest": 4, "mark": 3, "pause": 1, "interrupt": true, "steer": true}),
         ),
         (
             "RefreshLead",

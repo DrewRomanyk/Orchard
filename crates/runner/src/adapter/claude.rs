@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 
 use super::{
     Adapter, Answered, Assignment, Availability, ByUse, Conversation, Ending, Exit, Failure, Kind,
-    LineKind, LogLine, Model, Reader, Reset, Stream, Trouble, WhyNot, answer_in, at, called, check,
-    environment, failure, gateway, has, installed, instructions_stay_inside, is_a_model, is_an_id,
-    models, probe, remove_named, spellings, steers, takes_any_case, text, whole,
+    LineKind, LogLine, Model, Reader, Reset, Stream, Talks, Trouble, WhyNot, answer_in, at, called,
+    check, environment, failure, gateway, has, installed, instructions_stay_inside, is_a_model,
+    is_an_id, models, probe, remove_named, spellings, steers, takes_any_case, text, whole,
 };
 use crate::{
     claude_names::STEERS,
@@ -22,13 +22,20 @@ use crate::{
     toolbox::tool_folders,
 };
 
+mod talk;
+
 /// Anthropic's Claude Code. Checked against 2.1.354 without a model run, so the limits below are
 /// what its documentation says. The owner's tap that every run needs is the Host's to enforce.
 pub struct Claude {
     pub program: PathBuf,
     /// `None` for the owner's own plan.
     pub by_use: Option<ByUse>,
+    /// Whether it gets the owner's words while it works. Off until a real run has shown that it does.
+    pub hears: bool,
 }
+
+const NOT_TRIED: &str = "Orchard has not tried with a real Claude Code yet whether words reach it while \
+    it works";
 
 const OWN: &[&str] = &["CLAUDE_CONFIG_DIR"];
 
@@ -103,8 +110,11 @@ const QUIET: &[(&str, &str)] = &[
 impl Claude {
     pub fn installed(path: &str) -> Self {
         let program = installed("claude", path);
-        let by_use = None;
-        Self { program, by_use }
+        Self {
+            program,
+            by_use: None,
+            hears: false,
+        }
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -468,11 +478,29 @@ impl Adapter for Claude {
             env,
             folder: assignment.folder.clone(),
             stdin: Some(run.write("task", assignment.task.as_bytes())?),
+            talks: false,
         })
     }
 
     fn reader(&self) -> Box<dyn Reader> {
         Box::new(ClaudeReader::default())
+    }
+
+    fn why_deaf(&self) -> Option<&'static str> {
+        (!self.hears).then_some(NOT_TRIED)
+    }
+
+    /// Only the input is another one, so the run is as closed as every other.
+    fn talks(&self, assignment: &Assignment) -> Result<Talks> {
+        if let Some(why) = self.why_deaf() {
+            return Ok(Talks::No(why.into()));
+        }
+        let mut launch = self.prepare(assignment)?;
+        launch.args.extend(talk::HEARS.map(Into::into));
+        launch.stdin = Some(assignment.run.pipe()?);
+        launch.talks = true;
+        let reader = talk::TalkReader::new(&assignment.task);
+        Ok(Talks::Yes(launch, Box::new(reader)))
     }
 }
 

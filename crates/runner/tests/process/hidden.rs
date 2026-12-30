@@ -152,6 +152,7 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
     let claude = Claude {
         program: "/usr/bin/true".into(),
         by_use: None,
+        hears: false,
     };
     let given = claude.prepare(&stage.assignment(1)).unwrap().env;
     let is_named = |(name, _): &(String, String)| name == "CLAUDE_CODE_TMPDIR";

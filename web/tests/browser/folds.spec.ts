@@ -1,7 +1,7 @@
 // Guards tap: whatever folds a part of the page opens it with one tap, also if the page moves it between the press and the release
 import type { Locator, Page } from "@playwright/test";
 import type { LogLine } from "../../src/api/types.ts";
-import { chosen, expect, picker, presses, sidebar, test, type Orchard } from "./orchard.ts";
+import { chosen, expect, holdRequest, presses, sidebar, takeRow, test, type Orchard } from "./orchard.ts";
 
 /** Presses it, lets the page move it away from under the finger, and lets go where it was. Nothing else takes a tap there. */
 async function pressedAsItMoves(page: Page, one: Locator): Promise<void> {
@@ -24,12 +24,40 @@ const steps = ({ mock }: Orchard) => {
   return one.id;
 };
 
+/** When favorites come late the list opens folded. Unfolding it scrolls the heading to the top. */
+async function allModels(page: Page, orchard: Orchard) {
+  const favorites = holdRequest(orchard.mock, "GET", "/api/favorites");
+  await orchard.open("tasks/t-logs");
+  await chosen(page).click();
+  const dialog = page.getByRole("dialog");
+  const all = dialog.getByRole("button", { name: /^All models/ });
+  await expect(all).toHaveAttribute("aria-expanded", "false");
+  favorites.release();
+  await expect(dialog).toContainText("No favorites yet.");
+  await expect(all).toHaveAccessibleName(/^All models \(\d+\)/);
+  await takeRow(all);
+  await expect(all).toHaveAttribute("aria-expanded", "true");
+  return { all, list: dialog.locator("[data-scroller]") };
+}
+
+test("All models stays open when the heading moves out of sight during the press", async ({ page, orchard }) => {
+  const { all } = await allModels(page, orchard);
+  await pressedAsItMoves(page, all);
+  await expect(all).not.toBeInViewport();
+  await expect(all).toHaveAttribute("aria-expanded", "true");
+});
+
 for (const [what, finds] of Object.entries<(page: Page, orchard: Orchard) => Promise<Locator>>({
   "a group of threads": async (page, orchard) => { steps(orchard); await orchard.open("settings"); return (await sidebar(page)).locator("button[data-fold='threads working']"); },
   "a project": async (page, orchard) => { await orchard.open("settings"); return (await sidebar(page)).getByRole("button", { name: "Tasks of Orchard" }); },
   "more tasks": async (page, orchard) => { await orchard.open("settings"); return (await sidebar(page)).locator("button[data-fold=prj-orchard]"); },
   "what is over": async (page, orchard) => { await orchard.open("work"); return page.getByRole("main").getByRole("button", { name: "1 done" }); },
-  "all models": async (page, orchard) => { await orchard.open("tasks/t-logs"); return (await picker(page)).getByRole("button", { name: /^All models/ }); },
+  "all models": async (page, orchard) => {
+    const { all, list } = await allModels(page, orchard);
+    // Leave room for the heading to move up without disappearing behind the top of the list.
+    await list.evaluate((el) => el.scrollTo({ top: 0 }));
+    return all;
+  },
   "earlier steps": async (page, orchard) => { await orchard.open(`threads/${steps(orchard)}`); return page.getByRole("log").getByRole("button", { name: /^(Show|Hide) \d+ earlier steps$/ }); },
 })) test(`one tap folds or unfolds it, also if the page moves it meanwhile: ${what}`, async ({ page, orchard }) => {
   const fold = await finds(page, orchard);

@@ -11,7 +11,7 @@ import { beside, Field, hasLines, ROUND } from "../talk/Composer.tsx";
 import { useIsLate } from "../talk/Own.tsx";
 import { isWaiting } from "../talk/steps.ts";
 import { Tray } from "../talk/Tray.tsx";
-import { againOf, halfOf, keyOf, useEnded, useWays, wayOf } from "../talk/Ways.tsx";
+import { againOf, atWorkIn, halfOf, keyOf, useEnded, useWays, wayOf } from "../talk/Ways.tsx";
 import { Inert } from "../text/Text.tsx";
 import { Act, IS_OFF, OldWords, When } from "../ui/parts.tsx";
 import { isReviewer } from "../ui/phases.ts";
@@ -90,7 +90,7 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
   const text = words.text.trim();
   const agent = { of: phase.run ?? {} };
   const { says } = useAgentSays(account, agent);
-  const ways = useWays(id, tap, account, `${phase.id} ${phase.run?.generation}`, words.text);
+  const ways = useWays(id, tap, account, atWorkIn(phase.id, phase.run), words.text);
   // One from before this agent began waits for it like any other note.
   const was = again && (wayOf(again) ?? "queue");
   return (
@@ -101,7 +101,7 @@ function Tell({ phase, task, account }: { phase: Phase; task: Task; account: Acc
         <Stop phase={phase} task={task} />
         <Act {...(was ? againOf(was, ways) : halfOf(ways)!)} button={tap} who={whoGets(account && terms(account), says, keyOf(ways))} change={change} shown={shown} hush={!words.old} onAct={(was) => {
           const way = again ? "queue" : ways.take();
-          if (way) void send(was, { focus: [id, "talk"], interrupts: way === "interrupt" });
+          if (way) void send(was, { focus: [id, "talk"], way });
         }} off={text ? waits : words.old ? "Use what you wrote again, or throw it away." : "Write your message first."} />
       </Field>
     </div>

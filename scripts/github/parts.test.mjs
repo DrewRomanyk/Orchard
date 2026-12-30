@@ -9,7 +9,7 @@ import { join as path, matchesGlob } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { PARTS, isDivided, kindOf, readPart, secondsOfStep, share } from "../divide.mjs";
-import { EACH, GROUP, GROUPS, LINUX, MACS, PLACES, SINGLES, WHOLES as TRIES } from "../places.mjs";
+import { EACH, GROUP, GROUPS, LINUX, MACS, OF_A_CHECK, PLACES, SINGLES, WHOLES as TRIES } from "../places.mjs";
 import { TRUNK } from "../trunk.mjs";
 import { AT_GITHUB, coveredBy, hasRepeated, WHOLES } from "../what-ran.mjs";
 import { forCheck, gaps, PAGE, partsOf, queueResult, result } from "./parts.mjs";
@@ -708,7 +708,7 @@ test("the queue accepts only a whole group with every guard reported and twenty 
   const less = all();
   stepOf(less, "rust:2/3", RUST).share.untried.push("sandbox a_run_stays_inside");
   assert.deepEqual(decide(less).guarded, ["data", "rights"]);
-  for (const missing of ["claude_commands a_guard", "long_answers a_long_brief", "conversations reads"]) {
+  for (const missing of ["claude_commands a_guard", "long_answers a_long_brief", "conversations reads", "words_to_claude a_word", "words_to_codex a_word"]) {
     const skipped = all();
     stepOf(skipped, "rust:2/3", RUST).share.untried.push(missing);
     assert.equal(decide(skipped).state, "error");
@@ -866,7 +866,9 @@ test("a group divides the whole check within its reservation, including when it 
   assert.equal(behind.length + alone.length, LINUX);
   assert.equal(GROUPS, 2);
   assert.deepEqual(GROUP, { rust: 12, host: 5, pages: 9 });
-  assert.equal(LINUX + MACS + SINGLES + TRIES * EACH, PLACES);
+  assert.deepEqual([PLACES, MACS, LINUX], [56, 5, 30]);
+  assert(LINUX + MACS + TRIES * EACH <= PLACES);
+  assert(SINGLES + MACS + TRIES * EACH + OF_A_CHECK <= PLACES);
   assert(behind.length <= 20 && alone.length <= 20);
   for (const [kind, count] of Object.entries(GROUP)) assert.equal([...behind, ...alone].filter(one => readPart(one).kind === kind).length, count);
   assert.throws(() => partsOf({ ...its, division: "unknown" }), /Unknown division/);

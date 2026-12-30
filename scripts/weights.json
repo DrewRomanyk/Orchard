@@ -346,6 +346,8 @@
   "let-a-bot-merge": 304,
   "locks": 1,
   "long_answers": 3,
+  "words_to_claude": 14,
+  "words_to_codex": 15,
   "make-a-kind-yours": 101,
   "merged-is-live": 22,
   "name-a-project": 1,

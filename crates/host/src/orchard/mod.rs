@@ -62,6 +62,7 @@ mod rooms;
 mod runs;
 mod sending;
 mod show;
+mod steering;
 mod storage;
 mod threads;
 mod through;

@@ -167,7 +167,7 @@ export function queueResult({ plan, told, commit, base, seconds }) {
   const first = failures.find(one => one.is !== "held") ?? failures[0];
   const failed = { state: "failure", title: first ? `Failed: ${keyOf(first)}` : wrong[0]?.tests[0] ?? answer.title, text: answer.text };
   if (answer.state === "error") return answer;
-  const missingClient = told.flatMap(one => one.steps).flatMap(one => one.share?.untried ?? []).find(name => /^(claude_commands|conversations|long_answers) /.test(name))
+  const missingClient = told.flatMap(one => one.steps).flatMap(one => one.share?.untried ?? []).find(name => /^(claude_commands|conversations|long_answers|words_to_claude|words_to_codex) /.test(name))
     ?? told.flatMap(one => one.leftOut).find(line => /Not tried: .*(Claude Code|Codex)/.test(line));
   if (missingClient) return answer.state === "failure" ? failed : { ...answer, state: "error", title: `No result: not tried there: ${missingClient}` };
   if (incomplete || gaps({ plan, told, commit }).length) return answer.state === "failure" ? failed : { ...answer, state: "error", title: "No result: the whole run is incomplete or used another base" };

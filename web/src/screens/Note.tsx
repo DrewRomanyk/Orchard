@@ -2,6 +2,8 @@ import { useContext, useEffect, useEffectEvent, useState } from "react";
 import * as paths from "../api/paths.ts";
 import type { Note as NoteBody, Phase, Task } from "../api/types.ts";
 import { Textarea } from "../components/textarea.tsx";
+import { asksFor } from "../talk/Ways.tsx";
+import type { Way } from "../talk/way.ts";
 import { Act, Field, OldWords } from "../ui/parts.tsx";
 import { useNothingShown, useShown, type Shown } from "../ui/shown.ts";
 import { useChange, useDraft, useHost, useSending, useSent, useUnsure, useWords, VoiceContext } from "../ui/use.ts";
@@ -80,14 +82,14 @@ export function useNote(phase: Phase, task: Task) {
   /** The same words go out again as the very same tap, whoever is at work by now, and in the way that was chosen for them. */
   const again = sent?.publication === design?.number && sent?.text === text ? sent : undefined;
   const shown: Shown<NonNullable<typeof now.facts> | { again: typeof again & object }> = again ? { ...nothing, facts: { again } } : now;
-  const send = async (was: NonNullable<typeof shown.facts>, { focus, interrupts = false }: { focus?: string[]; interrupts?: boolean } = {}) => {
+  const send = async (was: NonNullable<typeof shown.facts>, { focus, way }: { focus?: string[]; way?: Way } = {}) => {
     if (host.isBusy(at)) return; // Or this would pass for what is on its way.
     const body = "again" in was ? was.again : {
-      text, publication: was.design.number, ...was.receiver, ...(was.outdates ? { outdates: was.outdates.id } : {}), ...(interrupts && { interrupt: true }),
+      text, publication: was.design.number, ...was.receiver, ...(was.outdates ? { outdates: was.outdates.id } : {}), ...asksFor(way),
     };
     if ("again" in was && told) tell({ ...told, past: false });
     else tell({ text, publication: body.publication, had: idsOf(phase) });
-    await change.send<Task, NoteBody>(at, body, { say: body.interrupt ? `Interrupted. ${GOES_ON_SOON}` : "Note left for the worker", shows: paths.read.task(task.id), sent: key, done: over, refused: (why) => { if (why.error !== "signed_out") over(); }, ...(focus !== undefined && { focus }) });
+    await change.send<Task, NoteBody>(at, body, { say: body.interrupt ? `Interrupted. ${GOES_ON_SOON}` : body.steer ? "Sent. The worker reads it at its next step" : "Note left for the worker", shows: paths.read.task(task.id), sent: key, done: over, refused: (why) => { if (why.error !== "signed_out") over(); }, ...(focus !== undefined && { focus }) });
     // They let go of an interrupt while it was on its way. If its answer is lost, the same words must not stop anyone again by themselves.
     if (body.interrupt && !host.isBusy(at) && host.draft<Told>(`${key} sent`)?.past) {
       over();

@@ -9,6 +9,8 @@ import { expect, HELD, letGo, test, toApprove } from "./orchard.ts";
 const mine = (page: Page, text: string) => page.getByRole("group", { name: "You", exact: true }).filter({ hasText: text });
 const send = async (page: Page, text: string) => {
   await page.getByRole("textbox", { name: "Write back" }).fill(text);
+  // Only once its agent has begun does the page know that it takes no words while it works. Before that a tap is refused.
+  await expect(page.getByRole("button", { name: SEND })).toHaveText("Queue");
   await page.getByRole("button", { name: SEND }).click();
   await expect(mine(page, text)).toContainText("Waits in line");
 };
@@ -47,13 +49,18 @@ test("what waits can have other words or be taken back, a stop starts nothing, a
 
 test("a note is not on its way any more once the worker has it, also while that works on for long", async ({ page, orchard }) => {
   test.setTimeout(180_000);
-  // It looks for messages until there is a note, answers it, and then nothing it does ever ends.
-  await toApprove(page, orchard, ["call get_brief {}\nfrom-here\nwait 1\ncall take_messages {}\nunless note again messages\nsay The first command was pwd.\nhang\n"]);
+  // It looks for messages only once the note is there, answers it, and then nothing it does ever ends.
+  orchard.script("until", 'while [ ! -e "$1" ]; do sleep 0.2; done\n');
+  const at = (name: string) => join(orchard.dir, "scripts", `${name}.txt`);
+  await toApprove(page, orchard, [`call get_brief {}\nrun sh ${at("until")} ${at("written")}\ncall take_messages {}\nif note say The first command was pwd.\nhang\n`]);
   await dock(page).getByRole("button", { name: "Approve and start with Stand-in" }).click();
   await page.getByRole("link", { name: /Thread$/ }).first().click();
   const main = page.getByRole("main");
   await page.getByRole("textbox", { name: "Tell the worker something" }).fill("Which command was the first?");
+  await expect(page.getByRole("button", { name: SEND })).toHaveText("Queue");
   await page.getByRole("button", { name: SEND }).click();
+  await expect(mine(page, "Which command")).toContainText("Waits in line");
+  orchard.script("written", "");
   await expect(mine(page, "Which command")).toContainText(/The agent got it at/);
   await expect(page.getByText("The first command was pwd.")).toBeVisible();
   await expect(main.getByText("On its way to the worker")).toHaveCount(0);
@@ -151,6 +158,7 @@ test("a note that waits stands right above the field, below what the worker said
   await expect(said).toBeVisible();
   const field = page.getByRole("textbox", { name: "Tell the worker something" });
   await field.fill("Leave the tests alone");
+  await expect(page.getByRole("button", { name: SEND })).toHaveText("Queue");
   await page.getByRole("button", { name: SEND }).click();
   const note = mine(page, "Leave the tests alone");
   await expect(note).toContainText("Waits in line");

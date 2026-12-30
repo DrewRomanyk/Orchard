@@ -21,8 +21,8 @@ use orchard_core::{
 use orchard_runner::{
     Adapter, Answered, Assignment, Commit, Ended, Ending as Exit, Event, Failure, GuardCommand,
     Kind, LONGEST_ANSWER, LeftOut, LineKind, McpCommand, OnlyGateway, Project, Reason, Recorded,
-    Reset, Run, RunFolder, Seen, Step, StepState, Stopped, TokenCommand, Traces, Waiting, park,
-    stop_guarded, stop_hidden,
+    Reset, Run, RunFolder, Seen, Step, StepState, Stopped, Talks, TokenCommand, Traces, Waiting,
+    park, stop_guarded, stop_hidden,
 };
 use orchard_store::{
     AtEnd, Ending, LogKind, NO_RESET, Named, NewLine, PluginRun, Process, ReachedLimit,
@@ -45,6 +45,7 @@ use super::{
     lock, places,
     reading::{PART, Reading},
     runner, sentence,
+    steering::{Ear, Hearing},
 };
 use crate::{
     RunFile, Tool,
@@ -242,9 +243,9 @@ pub enum Remains {
 
 /// The runs this process looks after.
 #[derive(Default)]
-pub struct Live(Mutex<HashMap<Key, Watched>>);
+pub struct Live(pub(super) Mutex<HashMap<Key, Watched>>);
 
-struct Watched {
+pub(super) struct Watched {
     /// The way to end it.
     tell: watch::Sender<Option<Why>>,
     calls: watch::Sender<Calls>,
@@ -276,6 +277,8 @@ struct Watched {
     is_shortened: bool,
     /// Its agent ended, and this held then.
     ended: Option<AtEnd>,
+    /// That words of the owner wait for it.
+    pub(super) told: Hearing,
 }
 
 /// Its agent may still be working, but nobody can tell.
@@ -349,6 +352,7 @@ impl Live {
             only_news: false,
             is_shortened: false,
             ended: None,
+            told: Hearing::default(),
         };
         lock(&self.0).insert(key(worker), run);
         told
@@ -892,6 +896,7 @@ impl Orchard {
         };
         self.settle_or_again(&worker, end, remains).await;
         self.live.remove(&worker);
+        fault::point("run released");
         self.programs.forget(&worker);
         self.changed();
         self.spawn(|orchard| async move { orchard.forget_conversations().await });
@@ -1095,6 +1100,8 @@ impl Orchard {
             self.live.gets_whole(worker, LONGEST_ANSWER);
         }
         self.live.goes_on(worker, talk.has_brief);
+        // Another agent can take over in the same run.
+        self.live.ear(worker, Ear::Before);
         let record = assignment.run.guard_record();
         let held = self.tools.held(account)?;
         let tools = orchard_runner::Tools {
@@ -1108,15 +1115,30 @@ impl Orchard {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
                 _ => {}
             }
-            let launch = prepares.prepare(&assignment)?;
             let Some(held) = held else {
-                return Ok((launch, reader, Waiting::start(&guard, &record)?));
+                let (launch, reader, deaf) = match prepares.talks(&assignment) {
+                    Ok(Talks::Yes(launch, reader)) => (launch, reader, None),
+                    // Whatever is wrong, the usual way says it or works.
+                    Ok(Talks::No(why)) => (prepares.prepare(&assignment)?, reader, Some(why)),
+                    Err(why) => (
+                        prepares.prepare(&assignment)?,
+                        reader,
+                        Some(why.to_string()),
+                    ),
+                };
+                return Ok((launch, reader, Waiting::start(&guard, &record)?, deaf));
             };
+            let launch = prepares.prepare(&assignment)?;
             let (launch, reader) = held.around(launch, reader, tools, &assignment.run)?;
             let guard = OnlyGateway::guard(guard);
-            Ok((launch, reader, Waiting::start(&guard, &record)?))
+            let deaf = "Nothing gets into its closed room while it works";
+            let waiting = Waiting::start(&guard, &record)?;
+            Ok((launch, reader, waiting, Some(deaf.into())))
         };
-        let (launch, reader, waiting) = runner(start).await?;
+        let (launch, reader, waiting, deaf) = runner(start).await?;
+        if let Some(why) = &deaf {
+            self.live.ear(worker, Ear::Closed(sentence(why)));
+        }
         fault::point("guard waits");
         let recorded = waiting.recorded().clone();
         let process = Process {
@@ -1142,6 +1164,7 @@ impl Orchard {
         }
         self.is_as_agreed_at_limit(worker, account).await?;
         fault::point("asked again");
+        self.live.can_hear_soon(worker);
         let last = told.clone();
         let go = move || {
             // A stop can come together with the answer of the tool, or since.
@@ -1304,6 +1327,7 @@ impl Orchard {
         // The runner's channel blocks, so a thread of its own passes the events on.
         std::thread::spawn(move || events.into_iter().try_for_each(|event| send.send(event)));
         let run = Arc::new(run);
+        self.live.opens(worker, &run);
         let mut patience: Option<Instant> = None;
         let mut asked = false;
         let mut batch = Vec::new();
@@ -1387,6 +1411,11 @@ impl Orchard {
                 }
                 Event::AsksFor(model) => self.note_conversation_model(worker, &model).await,
                 Event::Heard(heard) => self.live.answer_arrives(worker, &heard.tool, &heard.text),
+                Event::Steered(steered) => {
+                    if self.live.heard(worker, steered) {
+                        self.everything_changed();
+                    }
+                }
                 Event::Shortened => {
                     self.live.is_shortened(worker);
                     self.brief_may_be_gone(worker).await;
@@ -1605,14 +1634,7 @@ impl Orchard {
                 sure,
                 detail,
             } => {
-                let reason = match failure {
-                    Failure::UsageLimit { .. } => Because::Limit,
-                    Failure::SignedOut => Because::SignedOut,
-                    Failure::PermissionDenied => Because::NotAllowed,
-                    Failure::Refusal => Because::Refused,
-                    Failure::Connection => Because::Connection,
-                    Failure::Unknown => Because::Crashed,
-                };
+                let reason = reason_of(&failure);
                 let (detail, limit) = self.failure(worker, failure, sure, &detail).await;
                 End {
                     ending: Ending::Failed,
@@ -1890,7 +1912,7 @@ impl Orchard {
 
     /// Before a project is deleted: what could not be kept when a run of it ended, such as on a full disk.
     /// A folder that is still there says so too, because a run counts as settled before it is put away.
-    pub(super) async fn keep_what_is_left(&self, project: &str) -> Reply<()> {
+    pub(super) async fn keep_what_is_left(&self, project: &str, ending: &[String]) -> Reply<()> {
         for (worker, known) in self.store.ended_runs(SPACE, project).await? {
             let left = || {
                 let folders = [self.places.kept(&worker), self.places.work(&worker)];
@@ -1898,7 +1920,7 @@ impl Orchard {
                 folders.find(|folder| fs::symlink_metadata(folder).is_ok())
             };
             // One that is still at it does that itself.
-            if self.live.has(&worker) || known && left().is_none() {
+            if ending.contains(&worker.phase) || known && left().is_none() {
                 continue;
             }
             let kept = async {
@@ -2124,6 +2146,18 @@ impl Whose {
     }
 }
 
+/// After `Connection` the same agent goes on. After `Crashed` that is not certain, see `begin_anew`.
+fn reason_of(failure: &Failure) -> Because {
+    match failure {
+        Failure::UsageLimit { .. } => Because::Limit,
+        Failure::SignedOut => Because::SignedOut,
+        Failure::PermissionDenied => Because::NotAllowed,
+        Failure::Refusal => Because::Refused,
+        Failure::Connection | Failure::Changed => Because::Connection,
+        Failure::Unknown => Because::Crashed,
+    }
+}
+
 /// What went wrong, what the owner can do, and the tool's own words. `until` is when a limit resets,
 /// if the tool gave a time.
 fn explained(failure: &Failure, until: &str, sure: bool, whose: &Whose, said: &str) -> String {
@@ -2167,7 +2201,7 @@ fn explained(failure: &Failure, until: &str, sure: bool, whose: &Whose, said: &s
             "The provider could not be reached or was too busy".into(),
             "That often passes, so try again later.".into(),
         ),
-        Failure::Unknown => return sentence(said),
+        Failure::Changed | Failure::Unknown => return sentence(said),
     };
     let what = match sure {
         true => what,
@@ -2517,6 +2551,13 @@ fn a_failure_says_what_helps_and_keeps_the_words_of_the_tool() {
     ] {
         assert_eq!(explained(&failure, "23:08", sure, whose, said), expected);
     }
+}
+
+/// Else another agent would take the place of one whose conversation is fine.
+#[test]
+fn settings_that_changed_say_nothing_against_the_conversation() {
+    assert_eq!(reason_of(&Failure::Changed), Because::Connection);
+    assert_eq!(reason_of(&Failure::Unknown), Because::Crashed);
 }
 
 #[test]

@@ -486,7 +486,7 @@ export type ArchivedProject = {
   openTasks: number,
   /** All of its tasks. Deleting the project takes them along. */
   tasks: number,
-  /** Its tasks with work that is in no branch of the owner's repository. Deleting loses that. */
+  /** Tasks with work Orchard could not confirm on a local branch. Deleting may lose it. */
   onlyHere: number,
   /** The pause that began with it. It goes on when the project is back. */
   pause: number,
@@ -1030,8 +1030,11 @@ export type CameFrom = {
  * always wait until it has finished what it does then, and the owner can always stop it.
  */
 export type Cannot = {
-  /** The agent reads them at its next step and goes on with its work. */
-  steer: string,
+  /**
+   * The agent reads them at its next step and goes on with its work. Absent if a run can do that. Then
+   * `Run.hears` says whether the one at work does.
+   */
+  steer?: string,
   /**
    * It ends what it does and goes on with them, in the same conversation. Absent if that can be
    * done, although the Host can still refuse it for one agent.
@@ -1858,6 +1861,27 @@ export type HandleNews = {
   news: Array<number>,
   /** The next agent gets it. False if nobody needs it. */
   send: boolean,
+};
+
+/**
+ * The owner steers an agent: their words are kept like all others, and Orchard tells the agent that
+ * something waits. It then takes all that waits.
+ */
+export type Hears = {
+  /** One sentence: why this run cannot be told while it works. Absent if it can. */
+  whyNot?: string,
+  /**
+   * When it was told last, as far as nobody refused that. Whatever of the owner's was written before
+   * that and waits is on its way.
+   */
+  toldAt?: string,
+  /**
+   * One sentence: why the newest try did not reach it. What the owner wrote after `toldAt` and before
+   * `notToldAt` waits as with Queue.
+   */
+  notTold?: string,
+  /** When that try was. */
+  notToldAt?: string,
 };
 
 export type HelpKind = "clarification" | "decision" | "permission" | "dependency" | "environment" | "failure";
@@ -3061,6 +3085,11 @@ export type Note = {
    * works on and nothing is written down.
    */
   interrupt?: boolean,
+  /**
+   * True if the worker at work is told that this waits, and goes on. Refused if it cannot be told, and
+   * then nothing is written down. Not together with `interrupt`.
+   */
+  steer?: boolean,
 };
 
 /** `between` is not good, and not as bad as its limit. */
@@ -4444,6 +4473,8 @@ export type Run = {
   closing?: boolean,
   /** Present if the owner interrupted it and nothing goes on because of that yet. */
   interrupted?: Interrupted,
+  /** Only of a run at work that Orchard looks after itself. Without it nobody can steer the agent. */
+  hears?: Hears,
   /**
    * Those that the tool or a plugin named, in that order. None if a plugin named none. Absent
    * if Orchard looked after the run itself, and the tool named none.
@@ -6073,8 +6104,9 @@ export type WriteInThread = {
   working: boolean,
   /** `Thread.newest` on screen. */
   newest: number,
-  /** As in `Note`. Only with a text and to an agent at work. */
+  /** Both as in `Note`. Only with a text and to an agent at work. */
   interrupt?: boolean,
+  steer?: boolean,
 };
 
 /** Starts the Lead with the same tap, unless it is at work. Then the message waits for it. */
@@ -6114,8 +6146,9 @@ export type WriteToLead = {
   mark?: number,
   /** As in `AskLead`. */
   pause?: number,
-  /** As in `Note`. Only with a text or a draft, and to a Lead at work. */
+  /** Both as in `Note`. Only with a text or a draft, and to a Lead at work. */
   interrupt?: boolean,
+  steer?: boolean,
 };
 
 /** The words of each state, and what holds one. For `known.ts`. */
@@ -6341,7 +6374,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   RuleHere: { who: "WhoMay", conditions: "ConditionHere", waitsFor: "NeededHere", from: "FromYou" },
   Rules: { rules: "ActionRule", everywhere: "RuleEverywhere" },
   RulesRest: { then: "RuleWould" },
-  Run: { asks: "Asks", ending: "Ending", setAside: "SetAside", interrupted: "Interrupted", models: "Model" },
+  Run: { asks: "Asks", ending: "Ending", setAside: "SetAside", interrupted: "Interrupted", hears: "Hears", models: "Model" },
   RunChecks: { checks: "SeenCheck" },
   SaidBy: ["repository", "connector", "owner"],
   SayPoint: { point: "Point" },
