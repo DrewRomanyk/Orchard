@@ -133,17 +133,17 @@ test("several questions of one worker are one thing, however many of them are an
   assert.equal(browser.rang.length, 2, "what the next worker asks is new");
 });
 
-test("a worker that Orchard cannot see is told once for as long as that lasts, and goes when Orchard sees it again", async () => {
+test("a worker that stopped is told once, also if the words about it change, and goes when it works again", async () => {
   const browser = new Browser(), page = browser.window();
-  const unseen = (at: string, detail: string) => item("", { kind: "unseen", title: "Build: Ring at night", detail, requestId: undefined as never, at });
+  const stopped = (at: string, detail: string) => item("", { kind: "stopped", title: "Build: Ring at night", detail, requestId: undefined as never, at });
   await page.hear([], "all", true);
-  await page.hear([unseen("1", "It cannot see it.")], "all", true);
-  await page.hear([unseen("1", "It does not say how it is.")], "all", true);
+  await page.hear([stopped("1", "It ended.")], "all", true);
+  await page.hear([stopped("1", "It ended, and nobody knows why.")], "all", true);
   assert.deepEqual(browser.bodies(), ["Build: Ring at night"]);
   assert.equal(browser.rang.length, 1);
   await page.hear([], "all", true);
   assert.deepEqual(browser.bodies(), []);
-  await page.hear([unseen("2", "It cannot see it.")], "all", true);
+  await page.hear([stopped("2", "It ended.")], "all", true);
   assert.equal(browser.rang.length, 2, "another time is news");
 });
 

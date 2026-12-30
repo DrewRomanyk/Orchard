@@ -2,7 +2,7 @@
 
 > **Replaced on 2026-12-29:** the owner decided that [Orchard runs agents only by itself](https://github.com/Zulbi-Labs/Orchard/issues/285). The plugins for T3 Code and Omnigent are gone, and the contract follows. This page keeps what the trials showed.
 
-Worked out from [decision 006](006-who-runs-agents.md), not yet accepted by Drew. The contract is in [contracts/runner](../../contracts/runner/README.md). Plugins run through it, and only what the owner started or approved. The built-in runner does not yet. See issue old-3.
+Worked out from [decision 006](006-who-runs-agents.md), not yet accepted by Drew. The contract is in [contracts/runner](https://github.com/Zulbi-Labs/Orchard/blob/668ebd772/contracts/runner/README.md). Plugins run through it, and only what the owner started or approved. The built-in runner does not yet. See issue old-3.
 
 **The shape, and why:**
 
@@ -70,7 +70,7 @@ A program that the agent started and that the owner then uses, such as a `tmux` 
 
 ### A room that the Host holds
 
-Omnigent's helpers can outlive its host program, so its plugin could never honestly say `nothing`. A guard in the plugin would be a second copy of the hardest part. So the plugin [says what belongs in the room](../../contracts/runner/README.md#a-room-that-orchard-holds), and the Host builds it and holds the guard. No owner can use that before a real plugin was tried: a variable opens it for the tests, and a released Orchard does not read it.
+Omnigent's helpers can outlive its host program, so its plugin could never honestly say `nothing`. A guard in the plugin would be a second copy of the hardest part. So the plugin [says what belongs in the room](https://github.com/Zulbi-Labs/Orchard/blob/668ebd772/contracts/runner/README.md#a-room-that-orchard-holds), and the Host builds it and holds the guard. No owner can use that before a real plugin was tried: a variable opens it for the tests, and a released Orchard does not read it.
 
 - **The mark of `go` comes before the room.** A run without it is settled without any proof, and in a room something runs before `go` is sent. With the mark, the store keeps the name that Linux gives to this start of the computer.
 - **Two proofs are needed:** the guard's record that nothing of the room is left, and the plugin's `stop` for the rest. If the record is missing or torn, the place stays taken. The owner's accepted risk does not help, because this is no doubt about the plugin.
@@ -86,7 +86,7 @@ Omnigent's helpers can outlive its host program, so its plugin could never hones
 
 ## 3. How a plugin is attached
 
-**One Rust trait in the Host, and behind it a bridge to separate programs.** The built-in runner will implement the trait directly, because its guard has to be the Host's own child. Omnigent and T3 Code are separate programs with a [manifest](../../contracts/runner/README.md#a-runner-as-a-program). A new release of the product then needs a new plugin and no new Orchard, and a crash hits one run.
+**One Rust trait in the Host, and behind it a bridge to separate programs.** The built-in runner will implement the trait directly, because its guard has to be the Host's own child. Omnigent and T3 Code are separate programs with a [manifest](https://github.com/Zulbi-Labs/Orchard/blob/668ebd772/contracts/runner/README.md#a-runner-as-a-program). A new release of the product then needs a new plugin and no new Orchard, and a crash hits one run.
 
 - **One process for each call.** One that lives on would answer faster. But then a `stop` could wait behind a `look`, a crash would hit all runs, and a plugin could get used to a memory that is gone after a restart.
 - **Each plugin has one folder for good,** `private/plugins/<id>` in Orchard's data folder, because that is what the sandboxes of workers keep closed. The ID belongs to the plugin as the owner attached it, so another one with the same name never gets this sign-in.
@@ -155,14 +155,13 @@ What each tool could do, looked up on 2026-12-27. Orchard starts every tool once
 |---|---|---|---|
 | Codex 0.179.0, `exec`, where `app-server` is not as closed | No | By ending it and going on with `resume`. **This is what Orchard does.** | No |
 | Codex 0.179.0, `app-server`, as Orchard runs it | `turn/steer`. **This is what Orchard does.** A word sent during a command was read right after it. With another turn, or after the end, it is refused. | `turn/interrupt`. **Tried:** the turn ended as `interrupted`, and the next one knew all that was said. | It repeats the message as an item of the turn |
-| Claude Code 2.1.354 | With `--input-format stream-json`. Only read. | An `interrupt` request on the same input. Only read. | `--replay-user-messages`. Only read. |
+| Claude Code 2.1.354 | With `--input-format stream-json`. **Built and switched off,** until a real run has shown it. | An `interrupt` request on the same input. Only read. | `--replay-user-messages`, and its result names the messages that it answered. **Tried** with a played model. |
 | Antigravity 1.6.4 | No. A message before the result is an error. Only read. | A signal, and a new process with `--conversation`. Only read. | No |
 | T3 Code | Its own tools offer it. The plugin does not. | The same | Not known |
 | A plugin | `hint` only says that a message waits | Not in the contract | `taken`, for the hint |
 
 - **Whatever a tool cannot do stays visible with the reason.** `cannot` of an account has it, and Orchard never does another thing in its place.
 - **An interrupt ends the process and starts another one,** also where a tool could end only the turn. So the end is proven in the way that every end is, and it works with each tool that can go on in a conversation: Codex, Claude Code and the stand-in ([the rules](003-dispatch.md#the-owner-interrupts-an-agent)). The price is a start, and whatever command ran is cut off. Antigravity and plugins say why they cannot.
-- **Claude Code can be steered next.** It needs the way in that Codex has now. For a plugin it becomes one more optional call.
 
 #### How Orchard steers
 
@@ -184,6 +183,14 @@ Decided on 2026-12-29. **The owner's words do not go to the tool. Orchard tells 
 - **A project with a `.codex` folder goes with `exec`.** What stands there counts as soon as the folder is trusted.
 - **It would write into the owner's settings that it trusts the folder** when a conversation begins there. Orchard says for this run that it is trusted, and then nothing is written. Without trust the agent would not get the project's `AGENTS.md`.
 - **Its help calls it experimental.** An answer that Orchard does not know, or did not ask for, ends the run, and never makes it more open.
+
+#### What Claude Code needs for it
+
+Its input stays open, and the task goes in as the first message. Nothing else changes: the arguments, settings and environment that close a run are the same, and a test compares them.
+
+- **The program does what we need.** Tried with 2.1.354 and a model that the test plays, on a Mac: a message during a command was read in the same turn, right after the command, and only then Claude Code repeated it. One that came while the model gave its last answer got a turn of its own. The first also holds in a conversation that goes on, and one that is gone ends the run at once. As Orchard starts it, a command that asks to leave the sandbox runs inside it all the same and fails there. With settings that would let it out, it is refused. Claude Code asks nobody in either case. The [reference of its SDK](https://code.claude.com/docs/en/agent-sdk/typescript) says the same about the first, and we found nothing that describes the lines of the input.
+- **It is off until a run with a real model has shown it,** and Steer says so. Open is whether the model fetches the words when Orchard tells it that something waits. A debug build with `ORCHARD_STEERS_CLAUDE` switches it on for that trial. Until then every run starts exactly as before.
+- **Its first result closes the input,** and it ends by itself. If a message came right before the result, it begins one more turn with it. The run ends as that turn does, nothing of the one before counts, and Steer is refused meanwhile. A line that Orchard could not read closes the input too, because it can have been the result, and so does a question from Claude Code, because Orchard has no answer. If Claude Code drops the message, the words still wait in Orchard. So we never wait for an answer to the last message, because an agent that waits for nobody would never end.
 
 ## 5. Moving the built-in runner
 
@@ -218,4 +225,4 @@ The project's Lead answered these. The owner can change them.
 2. **Are 5 seconds for a call on its way and 30 for the last lines right?** They are guesses.
 3. **Do questions of Claude Code come through Omnigent, and any through T3 Code?** For Codex through Omnigent the answer is yes. Until it is tried, a plugin says `permission` or does not offer `answer`.
 
-**What the reviews taught.** A runner that started two agents and stopped one passed the first thirteen cases, and three more broken ones passed the next four. So a runner is judged by a bench that counts what really happened, with a death around each effect, and the [broken ones](../../contracts/runner/fake/broken.py) must be caught.
+**What the reviews taught.** A runner that started two agents and stopped one passed the first thirteen cases, and three more broken ones passed the next four. So a runner is judged by a bench that counts what really happened, with a death around each effect, and the [broken ones](https://github.com/Zulbi-Labs/Orchard/blob/668ebd772/contracts/runner/fake/broken.py) must be caught.

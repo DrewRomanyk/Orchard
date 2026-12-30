@@ -24,6 +24,14 @@ pub(crate) const GIT: &str = ".git";
 /// Where the Finder of macOS writes how it shows a folder, whenever somebody opens one.
 pub(crate) const FINDER: &str = ".DS_Store";
 
+/// Whether it could name something that [`Folder::all`] leaves out, wherever that stands.
+pub(crate) fn names_left_out(part: &str) -> bool {
+    let part = part.to_ascii_lowercase();
+    [GIT, FINDER]
+        .iter()
+        .any(|out| part.contains(&out.to_ascii_lowercase()))
+}
+
 /// The folder itself may be reached through a link, because the caller chose it. Nothing
 /// read inside it may be one. It stays open, so everything comes from the same folder.
 #[derive(Clone, Debug)]

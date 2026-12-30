@@ -212,12 +212,14 @@ const ALLOWED: [Allowed; 18] = [
         ends: "UPDATE action_rules SET ended_by='Orchard',
             ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended_at IS NULL",
     },
-    // What was moved since is only in the newer data.
+    // What was moved since is only in the newer data. No look from before may count as one after the end,
+    // also if the clock was set back since that look. The same for one that ended like that before.
     Allowed {
         table: "rollouts",
         columns: &["ended", "ended_by", "ended_at"],
         ends: "UPDATE rollouts SET ended='over', ended_by='Orchard',
-            ended_at=CAST(unixepoch('subsec')*1000 AS INTEGER) WHERE ended IS NULL",
+            ended_at=max(CAST(unixepoch('subsec')*1000 AS INTEGER),asked_at)
+            WHERE ended IS NULL OR (ended='over' AND ended_by='Orchard')",
     },
     // It can have a rule in it, and that would count again with the next yes to the kind.
     Allowed {
@@ -597,6 +599,32 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(budgets, ["not_set", "not_set", "spent"]);
+    }
+
+    /// A look since the first time counts as none after the second one.
+    #[tokio::test]
+    async fn going_back_once_more_moves_the_end_of_a_right_after_every_look() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("orchard.db");
+        Store::open(&file).await.unwrap().0.close().await;
+        let mut data = there(&file).foreign_keys(false).connect().await.unwrap();
+        for (id, ended, by) in [("a", "over", "Orchard"), ("b", "left", "Drew")] {
+            let right =
+                "INSERT INTO rollouts(space,id,task,publication,newest,artifact,numbers,schedule,
+                    says,digest,set_by,set_at,share,since,read_to,asked_at,ended,ended_by,ended_at)
+                VALUES ('s',?1,'t',1,1,'f','[]','','','','Drew',1,10,1,1,3,?2,?3,2)";
+            let right = sqlx::query(right).bind(id).bind(ended).bind(by);
+            right.execute(&mut data).await.unwrap();
+        }
+        end_what_was_allowed(&file, &dir.path().join("none"))
+            .await
+            .unwrap();
+        let looked = "SELECT id FROM rollouts WHERE asked_at>ended_at";
+        let looked: Vec<String> = sqlx::query_scalar(looked)
+            .fetch_all(&mut data)
+            .await
+            .unwrap();
+        assert_eq!(looked, ["b"]);
     }
 
     const PHASES: &str = "INSERT INTO phases(space,id,project,task,position,name,purpose,proof,

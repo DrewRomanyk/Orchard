@@ -202,7 +202,6 @@ impl Orchard {
         read: ReadArtifact,
     ) -> Reply<ArtifactToRead> {
         let worker = holder(worker);
-        let _call = self.live.arrives(&worker).ok_or_else(over)?;
         let all = self.all_kinds().await?;
         // Nobody makes Orchard look at something that is none of their business.
         let before = self.outside_for(&worker, &all, &read.artifact).await?;
@@ -221,7 +220,6 @@ impl Orchard {
     ) -> Reply<ArtifactToRead> {
         let role = worker.role;
         let worker = holder(worker);
-        let _call = self.live.arrives(&worker).ok_or_else(over)?;
         let refuse = |why: String| Err(Refusal::new(Problem::Invalid, why));
         let task = self.task_for(&worker, new.task).await?;
         let mut all = self.all_kinds().await?;
@@ -287,7 +285,6 @@ impl Orchard {
         wait: WaitFor,
     ) -> Reply<Waits> {
         let worker = holder(worker);
-        let _call = self.live.arrives(&worker).ok_or_else(over)?;
         if let Some(made) = self.made(&worker, call).await? {
             return waits(&made);
         }
@@ -358,7 +355,6 @@ impl Orchard {
     ) -> Reply<ActionProposed> {
         let role = worker.role;
         let worker = holder(worker);
-        let _call = self.live.arrives(&worker).ok_or_else(over)?;
         let refuse = |problem, why: String| Err(Refusal::new(problem, why));
         let all = self.all_kinds().await?;
         // It says so if the artifact is none of their business.

@@ -15,8 +15,9 @@ use orchard_core::{
 };
 use orchard_store::{
     Asks, AtEnd, Ending, Handed, Interrupted, Interrupting, KnownAs, LimitChoiceView, NO_RESET,
-    Named, NewLimitChoice, NextAfterLimit, Now, Order, Reach, ReachedLimit, Receiver, Refusal,
-    Replaced, Running, Saving, StartsShown, Store, Tapped, ToGoOn, Until, WhyAsks, Worker,
+    Named, NewLimitChoice, NextAfterLimit, Now, Order, Over as After, Reach, ReachedLimit,
+    Receiver, Refusal, Replaced, Running, Saving, StartsShown, Store, Tapped, ToGoOn, Until,
+    WhyAsks, Worker,
 };
 use sqlx::{ConnectOptions, Connection, Result, sqlite::SqliteConnectOptions};
 use std::time::Duration;
@@ -841,6 +842,18 @@ async fn it_steps_aside_only_once() -> Result<()> {
 
 /// The owner interrupts this agent, and the same one goes on with their words.
 async fn interrupted(desk: &Desk, agent: &Worker, who: &str) -> Result<Handed> {
+    let same = talks(desk, agent, who).await? == Agent::Same;
+    // The first one at the backup is new there. After that it is always the same.
+    assert_eq!(same, agent.generation > 2);
+    assert_eq!(done(told(desk, agent, who).await?), *agent);
+    (desk.store.end_run(agent, Ending::Stopped, "", None)).await?;
+    let handed = goes_on_after_words(desk, agent, who).await?.unwrap();
+    desk.store.runs_for(&handed.worker, who).await?;
+    Ok(handed)
+}
+
+/// It has read its brief, so it can go on in the same conversation.
+async fn talks(desk: &Desk, agent: &Worker, who: &str) -> Result<Agent> {
     let store = &desk.store;
     let same = Now {
         keeps: true,
@@ -848,10 +861,13 @@ async fn interrupted(desk: &Desk, agent: &Worker, who: &str) -> Result<Handed> {
         had: Some("best"),
     };
     let decided = store.decide_agent(agent, same, || false).await?.unwrap();
-    // The first one at the backup is new there. After that it is always the same.
-    assert_eq!(decided.agent == Agent::Same, agent.generation > 2);
-    store.name_conversation(agent, "a talk").await?;
+    let talk = format!("the talk of {}", agent.phase);
+    store.name_conversation(agent, &talk).await?;
     store.read_its_brief(agent).await?;
+    Ok(decided.agent)
+}
+
+async fn told(desk: &Desk, agent: &Worker, who: &str) -> Result<Tapped<Worker>> {
     let at_work = Receiver {
         generation: agent.generation,
         working: true,
@@ -862,9 +878,18 @@ async fn interrupted(desk: &Desk, agent: &Worker, who: &str) -> Result<Handed> {
         signed_in: Some(who),
     };
     let words = "Stop, use the cache.";
+    let store = &desk.store;
     let told = store.interrupt_with_note(tap(), &agent.phase, words, 1, at_work, now);
-    assert_eq!(done(told.await?), *agent);
-    store.end_run(agent, Ending::Stopped, "", None).await?;
+    told.await
+}
+
+/// Its run has ended, and nothing of it is left.
+async fn goes_on_after_words(
+    desk: &Desk,
+    agent: &Worker,
+    who: &str,
+) -> Result<std::result::Result<Handed, After>> {
+    let store = &desk.store;
     store.confirm_stopped(agent).await?;
     store.set_aside(agent, None).await?;
     let now = Interrupted {
@@ -874,9 +899,192 @@ async fn interrupted(desk: &Desk, agent: &Worker, who: &str) -> Result<Handed> {
         edits: None,
         until: Until::after(Duration::from_secs(60)),
     };
-    let handed = store.start_interrupted(agent, now).await?.unwrap();
-    store.runs_for(&handed.worker, who).await?;
-    Ok(handed)
+    store.start_interrupted(agent, now).await
+}
+
+/// Its run ends at the limit of the account for half an hour, and it goes on with the lighter model.
+async fn light(desk: &Desk, name: &str) -> Result<(String, Handed)> {
+    let task = desk.ready(name).await?;
+    let first = desk.starts_as(&task, "drew").await?;
+    desk.hits(&first, desk.soon().await?).await?;
+    Ok((task, desk.go_on().await?.remove(0)))
+}
+
+async fn is_limited(desk: &Desk) -> Result<bool> {
+    let all = desk.store.accounts("home").await?;
+    let own = all.into_iter().find(|one| one.id == "codex").unwrap();
+    Ok(own.limit.is_some())
+}
+
+/// The owner ends this run, and nothing of it is left.
+async fn stops(desk: &Desk, agent: &Worker) -> Result<()> {
+    (desk.store.end_run(agent, Ending::Stopped, "", None)).await?;
+    desk.store.confirm_stopped(agent).await?;
+    desk.store.set_aside(agent, None).await?;
+    Ok(())
+}
+
+/// The limit of the account is why it works there, so only the one of its own model is in its way.
+#[tokio::test]
+async fn on_the_lighter_model_an_interrupt_goes_by_the_limit_of_that_model() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let (task, mut handed) = light(&desk, "One").await?;
+    for generation in [3, 4] {
+        assert!(is_limited(&desk).await?);
+        handed = interrupted(&desk, &handed.worker, "drew").await?;
+        assert_eq!(handed.worker.generation, generation);
+        let view = desk.store.task("home", &task).await?.unwrap().summary;
+        let run = view.phases[0].run.as_ref().unwrap();
+        assert_eq!((&*run.account, &run.asks), ("codex", &model(SMALL)));
+    }
+    desk.finish(&handed).await?;
+    assert!(
+        is_limited(&desk).await?,
+        "it says nothing about the first model"
+    );
+
+    // On any other model of the account it would meet the limit at once.
+    let (task, there) = light(&desk, "Two").await?;
+    stops(&desk, &there.worker).await?;
+    let own = model("gpt-6-sol");
+    let heavy = done(desk.start_on(&task, 0, "codex", &own).await?);
+    desk.store.runs_for(&heavy.worker, "drew").await?;
+    talks(&desk, &heavy.worker, "drew").await?;
+    assert_eq!(
+        told(&desk, &heavy.worker, "drew").await?,
+        Refusal::AtLimit.into()
+    );
+    desk.finish(&heavy).await?;
+    assert!(!is_limited(&desk).await?, "the first model works again");
+
+    // It finds the limit of its model with its last words, and nobody tries that again.
+    let ((_, itself), (_, later), (_, other)) = (
+        light(&desk, "Three").await?,
+        light(&desk, "Four").await?,
+        light(&desk, "Five").await?,
+    );
+    for one in [&itself, &later] {
+        talks(&desk, &one.worker, "drew").await?;
+        done(told(&desk, &one.worker, "drew").await?);
+    }
+    let soon = Some(desk.soon().await?);
+    (desk.store.end_run(&itself.worker, Ending::Failed, "", soon)).await?;
+    (desk.store.end_run(&later.worker, Ending::Stopped, "", None)).await?;
+    for one in [&itself, &later] {
+        let tried = goes_on_after_words(&desk, &one.worker, "drew").await?;
+        assert_eq!(tried, Err(After::Limit));
+    }
+    talks(&desk, &other.worker, "drew").await?;
+    assert_eq!(
+        told(&desk, &other.worker, "drew").await?,
+        Refusal::AtLimit.into()
+    );
+    Ok(())
+}
+
+/// The limit of the lighter model is only a guess here, and the page does not show it any more.
+#[tokio::test]
+async fn without_a_limit_of_the_account_nothing_is_in_the_way_of_an_interrupt() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let (_, one) = light(&desk, "One").await?;
+    let (_, two) = light(&desk, "Two").await?;
+    desk.hits(&one.worker, NO_RESET).await?;
+    talks(&desk, &two.worker, "drew").await?;
+    assert_eq!(
+        told(&desk, &two.worker, "drew").await?,
+        Refusal::AtLimit.into()
+    );
+    desk.minutes_go_by(40).await?;
+    assert!(!is_limited(&desk).await?);
+    done(told(&desk, &two.worker, "drew").await?);
+    (desk.store.end_run(&two.worker, Ending::Stopped, "", None)).await?;
+    let went_on = goes_on_after_words(&desk, &two.worker, "drew").await?;
+    assert_eq!(went_on.unwrap().worker.generation, 3);
+    Ok(())
+}
+
+/// It is still the agent that stepped aside once, whatever the owner chose meanwhile.
+#[tokio::test]
+async fn an_interrupt_does_not_let_it_step_aside_again() -> Result<()> {
+    for interrupts in 0..3 {
+        let desk = desk().await?;
+        done(desk.choose(Some(lighter())).await?);
+        let (task, mut handed) = light(&desk, "One").await?;
+        for _ in 0..interrupts {
+            handed = interrupted(&desk, &handed.worker, "drew").await?;
+        }
+        done(desk.choose(Some(backup("google"))).await?);
+        desk.hits(&handed.worker, desk.soon().await?).await?;
+        let next = desk.next(&task).await?;
+        assert_eq!(next, rule(Rule::Stepped), "after {interrupts} interrupts");
+        assert_eq!(desk.go_on().await?, []);
+
+        // A start by the owner's own hand is a new beginning.
+        let small = model(SMALL);
+        let again = done(desk.start_on(&task, 0, "codex", &small).await?).worker;
+        desk.store.runs_for(&again, "drew").await?;
+        desk.hits(&again, desk.soon().await?).await?;
+        assert_eq!(desk.next(&task).await?, Some(NOW));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_lighter_model_that_works_ends_its_own_limit_only() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let (task, there) = light(&desk, "One").await?;
+    let (_, other) = light(&desk, "Two").await?;
+    desk.hits(&there.worker, desk.soon().await? + 7200).await?;
+    let small = model(SMALL);
+    let again = done(desk.start_on(&task, 0, "codex", &small).await?);
+    desk.store.runs_for(&again.worker, "drew").await?;
+    desk.finish(&again).await?;
+    assert!(is_limited(&desk).await?, "the first model is at its limit");
+    interrupted(&desk, &other.worker, "drew").await?;
+    light(&desk, "Three").await?;
+    desk.minutes_go_by(40).await?;
+    assert!(!is_limited(&desk).await?, "and the lighter one works");
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_model_that_works_says_nothing_about_the_lighter_one() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let (one, there) = light(&desk, "One").await?;
+    desk.hits(&there.worker, desk.soon().await?).await?;
+    let own = model("gpt-6-sol");
+    let heavy = done(desk.start_on(&one, 0, "codex", &own).await?);
+    desk.store.runs_for(&heavy.worker, "drew").await?;
+    desk.finish(&heavy).await?;
+    assert!(!is_limited(&desk).await?);
+    let two = desk.ready("Two").await?;
+    let first = desk.starts_as(&two, "drew").await?;
+    desk.hits(&first, desk.soon().await?).await?;
+    assert_eq!(desk.next(&two).await?, rule(Rule::NextIsLimited));
+    Ok(())
+}
+
+/// The choice says nothing about a model of the same name there.
+#[tokio::test]
+async fn on_another_account_the_limit_there_counts() -> Result<()> {
+    let desk = desk().await?;
+    done(desk.choose(Some(lighter())).await?);
+    let (one, there) = light(&desk, "One").await?;
+    stops(&desk, &there.worker).await?;
+    let two = desk.ready("Two").await?;
+    let other = done(desk.start_on(&two, 0, "google", &Asks::NOTHING).await?).worker;
+    desk.store.runs_for(&other, "drew").await?;
+    desk.hits(&other, desk.soon().await?).await?;
+    let small = model(SMALL);
+    let moved = done(desk.start_on(&one, 0, "google", &small).await?).worker;
+    desk.store.runs_for(&moved, "drew").await?;
+    talks(&desk, &moved, "drew").await?;
+    assert_eq!(told(&desk, &moved, "drew").await?, Refusal::AtLimit.into());
+    Ok(())
 }
 
 #[tokio::test]

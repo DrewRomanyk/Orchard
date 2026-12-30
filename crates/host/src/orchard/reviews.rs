@@ -8,7 +8,7 @@ use orchard_core::room::{Kept, LOOKS};
 use orchard_packs::Pack;
 use orchard_runner::incoming::Held;
 use orchard_store::{
-    self as store, CopyOf, NewReview, Order, ProjectView, ReviewView, TaskView, Whose as From,
+    self as store, CopyOf, NewReview, Order, ProjectView, ReviewView, Whose as From,
     can_run_on_others,
 };
 use serde_json::json;
@@ -22,9 +22,7 @@ use super::{
     runs::now,
     show::moment,
 };
-use crate::types::{
-    Incoming, LONGEST_TITLE, Problem, Refusal, Review, StartReview, VersionOf, Whose,
-};
+use crate::types::{Incoming, LONGEST_TITLE, Refusal, Review, StartReview, VersionOf, Whose};
 
 /// In Orchard's own pack, so that nobody can start it without a pull request.
 const WORKFLOW: &str = "orchard/review-a-pull-request";
@@ -114,14 +112,6 @@ impl Orchard {
         Ok(shown)
     }
 
-    /// Whether this account may go on with this task.
-    pub(super) fn may_go_on(&self, view: &TaskView, account: &str) -> Reply<()> {
-        match self.of_plugin(account) {
-            Some(_) => may_read_unheld(view.review.as_ref()),
-            None => Ok(()),
-        }
-    }
-
     /// Its folder goes with the last who holds it.
     fn forget_offer(&self, project: &str, one: &Arc<Offered>) {
         let mut offered = lock(&self.offered);
@@ -144,10 +134,6 @@ impl Orchard {
         } else {
             self.project_view(project).await?;
             let offered = self.still_offered(project, &new)?;
-            if offered.shown.whose == Whose::OthersCopy && self.of_plugin(&new.account_id).is_some()
-            {
-                return Err(unheld());
-            }
             self.ask_before_start(&new.account_id).await?;
             let account = self.account(&new.account_id).await?;
             self.can_ask(&account, &asks, For::Tap).await?;
@@ -239,23 +225,6 @@ impl Orchard {
         });
         offered.ok_or_else(not_offered)
     }
-}
-
-/// Whether an agent that nothing holds back may read this. The commands of one through a plugin run
-/// outside of Orchard's sandbox, with all that the owner can reach. So it gets nothing from a copy
-/// whose owner nobody here let in.
-pub(super) fn may_read_unheld(review: Option<&ReviewView>) -> Reply<()> {
-    match review.map(|one| &one.whose) {
-        Some(CopyOf::OthersCopy(_)) => Err(unheld()),
-        Some(CopyOf::Place | CopyOf::OwnCopy(_)) | None => Ok(()),
-    }
-}
-
-fn unheld() -> Refusal {
-    let why = "This pull request comes from somebody else's copy. An agent through a plugin works \
-               outside of Orchard's sandbox, and a text in there could talk it into using your \
-               sign-ins. Choose an account that Orchard starts itself.";
-    Refusal::new(Problem::Blocked, why)
 }
 
 impl Offered {
@@ -414,32 +383,5 @@ mod tests {
         assert_eq!(over(&looks(0), "c", 9000), Vec::<&String>::new());
         assert_eq!(over(&looks(200 * mb), "c", 9000), [&b]);
         assert_eq!(over(&looks(2000 * mb), "c", 9000), [&b, &a]);
-    }
-
-    #[test]
-    fn an_agent_that_nothing_holds_back_reads_nothing_from_a_strangers_copy() {
-        let of = |whose| ReviewView {
-            host: "github.com".into(),
-            scope: "tide/timer".into(),
-            name: "12".into(),
-            version: "theirs".into(),
-            base: "base".into(),
-            read_at: 1,
-            author: None,
-            whose,
-            checks: vec![],
-            follows: None,
-        };
-        let named = Some("sam/timer".to_owned());
-        for (whose, may) in [
-            (CopyOf::Place, true),
-            (CopyOf::OwnCopy("tide/other".into()), true),
-            (CopyOf::OthersCopy(named), false),
-            (CopyOf::OthersCopy(None), false),
-        ] {
-            let review = of(whose);
-            assert_eq!(may_read_unheld(Some(&review)).is_ok(), may, "{review:?}");
-        }
-        assert!(may_read_unheld(None).is_ok(), "any other task");
     }
 }

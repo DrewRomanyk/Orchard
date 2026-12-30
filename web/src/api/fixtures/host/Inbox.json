@@ -315,27 +315,6 @@
         "at": "2026-12-21T22:20:00Z",
         "detail": "Build",
         "id": "i-1",
-        "kind": "unseen",
-        "phaseId": "p-1",
-        "project": "Orchard",
-        "questions": 3,
-        "requestId": "q-1",
-        "section": "needs_you",
-        "step": {
-          "at": "2026-12-21T22:20:00Z",
-          "kind": "ran",
-          "text": "cargo test alarm"
-        },
-        "taskId": "t-1",
-        "title": "Wake a snoozed task?",
-        "why": "The test passed."
-      },
-      {
-        "actionId": "action-1",
-        "artifactId": "artifact-1",
-        "at": "2026-12-21T22:20:00Z",
-        "detail": "Build",
-        "id": "i-1",
         "kind": "action",
         "phaseId": "p-1",
         "project": "Orchard",
@@ -463,6 +442,7 @@
     "leads": [
       "project-1"
     ],
+    "leftRuns": 1,
     "lines": [
       {
         "holdsUp": 2,
@@ -516,7 +496,6 @@
         "questions": 1
       }
     ],
-    "plugins": 1,
     "proposals": [
       {
         "projectId": "project-1"

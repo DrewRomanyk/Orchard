@@ -16,13 +16,13 @@ use std::{
 use orchard_core::room::{Kept, Limit};
 use orchard_runner::{Commit, Project, Size, move_away, small_file};
 use orchard_store::ProjectView;
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 
 use super::{
     Orchard, Reply,
-    attached::quoted,
     disk_room::{Went, ago, is_folder},
-    places::Places,
-    runner,
+    places::{self, Places},
+    quoted, runner,
 };
 use crate::types::{Downloads, Preparing, Problem, Refusal};
 
@@ -210,6 +210,9 @@ fn has_notes(prepared: &Path) -> bool {
 /// Whether nothing is in there but what the noted commands put there. The owner can also have put
 /// something beside it by hand, and nobody can bring that back.
 fn can_come_back(prepared: &Path) -> bool {
+    if !is_prepared(places::name_of(prepared)) {
+        return false;
+    }
     let Some(files) = noted(&prepared.join(NOTES)) else {
         return false;
     };
@@ -269,10 +272,8 @@ pub(super) fn clear(places: &Places, held: &RwLock<()>, limit: &Limit, now: Syst
     }
     bring_back(root, held);
     let entries = fs::read_dir(root).into_iter().flatten().flatten();
-    let found = entries.filter(|entry| {
-        let is_half = entry.file_name().to_string_lossy().starts_with('.');
-        !is_half && is_folder(&entry.path())
-    });
+    let found = entries
+        .filter(|entry| is_prepared(places::name_of(&entry.path())) && is_folder(&entry.path()));
     let found: Vec<_> = found
         .map(|entry| {
             let size = Size::of(&entry.path()).ok();
@@ -321,8 +322,9 @@ pub(super) fn clear_one(places: &Places, folder: &Path, size: &Size, held: &RwLo
     }
     let old = set_aside(folder);
     super::fault::point("downloads moved away");
-    if matches!(old, Ok(Some(_))) {
-        let notes = own_place(folder).join(NOTES);
+    // A different set of downloads can already occupy the original place.
+    if matches!(old, Ok(Some(_))) && own_place(folder) == *folder {
+        let notes = folder.join(NOTES);
         _ = fs::create_dir_all(&notes).and_then(|()| fs::write(notes.join(CLEARED), ""));
     }
     drop(alone);
@@ -343,10 +345,15 @@ const ASIDE: &str = ".aside";
 /// since the last look. Where they stood nobody can do that any more.
 fn set_aside(folder: &Path) -> orchard_runner::Result<Option<PathBuf>> {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-    let mut aside = own_place(folder).into_os_string();
-    aside.push(format!(".{}{ASIDE}", now.unwrap_or_default().as_nanos()));
-    let aside = PathBuf::from(aside);
-    fs::rename(folder, &aside)?;
+    let own = own_place(folder);
+    let project = places::name_of(&own);
+    if !places::numbered(project, 'j') {
+        places::say_that_it_stays(folder);
+        return Ok(None);
+    }
+    let aside = folder.with_file_name(aside_name(project, now.unwrap_or_default().as_nanos()));
+    renameat_with(CWD, folder, CWD, &aside, RenameFlags::NOREPLACE)
+        .map_err(std::io::Error::from)?;
     super::fault::point("downloads set aside");
     let moved = match can_come_back(&aside) {
         true if super::fault::fails("downloads moved") => {
@@ -362,7 +369,7 @@ fn set_aside(folder: &Path) -> orchard_runner::Result<Option<PathBuf>> {
 }
 
 fn put_back(aside: &Path, folder: &Path) {
-    if let Err(error) = fs::rename(aside, folder) {
+    if let Err(error) = renameat_with(CWD, aside, CWD, folder, RenameFlags::NOREPLACE) {
         eprintln!(
             "Downloads that stood in {} are in {} now, and the owner can have put something beside \
              them: {error}",
@@ -386,11 +393,22 @@ fn bring_back(root: &Path, held: &RwLock<()>) {
 
 /// Where the downloads of the project belong, also if a crash left these set aside.
 pub(super) fn own_place(folder: &Path) -> PathBuf {
-    let name = folder.file_name().unwrap_or_default().to_string_lossy();
-    let own = name
-        .strip_suffix(ASIDE)
-        .and_then(|name| name.split_once('.'));
-    own.map_or(folder.to_owned(), |(own, _)| folder.with_file_name(own))
+    aside_of(places::name_of(folder))
+        .map_or_else(|| folder.to_owned(), |id| folder.with_file_name(id))
+}
+
+fn aside_name(project: &str, nanos: u128) -> String {
+    format!("{project}.{nanos}{ASIDE}")
+}
+
+fn aside_of(name: &str) -> Option<&str> {
+    let (project, time) = name.strip_suffix(ASIDE)?.split_once('.')?;
+    let nanos = time.parse::<u128>().ok()?;
+    (places::numbered(project, 'j') && name == aside_name(project, nanos)).then_some(project)
+}
+
+pub(super) fn is_prepared(name: &str) -> bool {
+    places::numbered(name, 'j') || aside_of(name).is_some()
 }
 
 fn say_changed(mut files: Vec<String>) -> Option<String> {
@@ -489,11 +507,11 @@ mod tests {
         let of = |files: &[&str]| {
             let place = tempfile::tempdir().unwrap();
             for file in files {
-                let file = place.path().join(file);
+                let file = place.path().join("j1").join(file);
                 fs::create_dir_all(file.parent().unwrap()).unwrap();
                 fs::write(file, "").unwrap();
             }
-            can_come_back(place.path())
+            can_come_back(&place.path().join("j1"))
         };
         assert!(of(&["orchard/bun.lock", "bun/a", "bun/deep/b"]));
         assert!(of(&[

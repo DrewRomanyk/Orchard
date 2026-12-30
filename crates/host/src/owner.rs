@@ -19,7 +19,7 @@ use crate::{
     Feed,
     desk::{LogPart, OwnerDesk, Reply},
     door::Visitor,
-    guard::{Sent, cookie_name},
+    guard::{Sent, cookie_name, left},
     panel,
     server::{Access, App, Route},
     types::*,
@@ -269,7 +269,6 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         show!("/api/favorites", favorites),
         show!("/api/accounts/{id}/models", models, id),
         show!("/api/accounts/{id}/left", what_is_left, id),
-        show!("/api/accounts/{id}/at-work", at_work_on_account, id),
         show!("/api/packs", packs),
         read(
             "/api/packs/{pack}/skills/{skill}",
@@ -278,9 +277,8 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
             },
         ),
         show!("/api/bundles", bundles),
+        show!("/api/left-runs", left_runs),
         show!("/api/workflow-uses", workflow_uses),
-        show!("/api/plugins", plugins),
-        show!("/api/plugins/{id}/at-work", at_work_on_plugin, id),
         read(
             "/api/repository",
             async |State(app): Host<D>, Query(Folder { folder }): Query<Folder>| {
@@ -461,12 +459,7 @@ pub(crate) fn routes<D: OwnerDesk>() -> Vec<Route<D>> {
         tap!("/api/accounts/{id}/starts", set_starts),
         tap!("/api/accounts/{id}/at-limit", set_at_limit),
         tap!("/api/accounts/{id}/keeps", set_keeps),
-        tap!("/api/accounts/{id}/risk", accept_risk),
-        tap!("/api/accounts/{id}/lost", accept_lost),
-        tap!("/api/plugins/{id}/agree", agree_to_plugin),
-        tap!("/api/plugins/{id}/accounts", confirm_account),
-        tap!("/api/plugins/{id}/take-back", take_back_plugin),
-        tap!("/api/accounts/{id}/take-back", take_back_account),
+        tap!("/api/left-runs/{id}/looked", looked),
         tap!("/api/accounts/{id}/ask", ask_tool),
         tap!("/api/projects/{id}/initiatives", add_initiative),
         tap!("/api/initiatives/{id}", change_initiative),
@@ -499,14 +492,25 @@ fn session(visitor: Option<&Visitor>, page_key: Option<String>, demo: bool) -> J
         owner: visitor.map(|v| v.owner.clone()),
         page_key,
         demo: visitor.filter(|_| demo).map(|_| true),
+        began: visitor.map(|v| v.began),
+        left: None,
     })
 }
 
 async fn who<D: OwnerDesk>(
     State(app): Host<D>,
     visitor: Option<Extension<Visitor>>,
+    headers: HeaderMap,
 ) -> Json<Session> {
-    session(visitor.as_deref(), None, app.demo)
+    let mut session = session(visitor.as_deref(), None, app.demo);
+    if visitor.is_none()
+        && let Some(began) = left(&app, &headers)
+    {
+        session.began = Some(began);
+        session.left = Some(true);
+        session.demo = app.demo.then_some(true);
+    }
+    session
 }
 
 async fn sign_in<D: OwnerDesk>(

@@ -33,12 +33,24 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
                 owner: None,
                 page_key: None,
                 demo: None,
+                began: None,
+                left: None,
+            }),
+            json(&Session {
+                signed_in: false,
+                owner: None,
+                page_key: None,
+                demo: Some(true),
+                began: Some(1_798_502_400_000),
+                left: Some(true),
             }),
             json(&Session {
                 signed_in: true,
                 owner: Some(s("Drew")),
                 page_key: Some(s("c")),
                 demo: Some(true),
+                began: Some(1_798_502_400_001),
+                left: None,
             }),
         ],
     );
@@ -165,6 +177,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
         shown: None,
         before: None,
         not_enough: None,
+        again: None,
         ..rollout_plan()
     };
     add("RolloutPlan", vec![json(&rollout_plan()), json(&enough)]);
@@ -391,7 +404,7 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
             lines: waiting,
             items,
             asks: vec!["i-1".into()],
-            plugins: 1,
+            left_runs: 1,
             kinds: vec!["example/switch-file".into()],
             leads: vec!["project-1".into()],
             proposals: lists.clone(),
@@ -491,13 +504,8 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let unknown = Models {
         models: vec![],
         why: Some("Codex does not say which models it has.".into()),
-        cut_by: None,
     };
-    let cut = Models {
-        cut_by: Some("Example".into()),
-        ..models()
-    };
-    add("Models", vec![json(&models()), json(&cut), json(&unknown)]);
+    add("Models", vec![json(&models()), json(&unknown)]);
     add("OfferedModel", vec![json(&model()), json(&only_a_name())]);
     add("Favorite", vec![json(&favorite())]);
     let unread = WhatIsLeft {
@@ -531,12 +539,12 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     let over = what_is_left().limits[0].pace.clone();
     add("Pace", vec![json(&alone.pace), json(&over)]);
     add("KeptAnswer", vec![json(&kept_answer())]);
-    let risk = Risk {
-        accepted_at: None,
-        ..accounts[0].risk.clone().unwrap()
+    let bare = LeftRun {
+        plugin: None,
+        notes: None,
+        ..left_run()
     };
-    add("Risk", vec![json(&accounts[0].risk), json(&risk)]);
-    add("LostRun", vec![json(&lost_run())]);
+    add("LeftRun", vec![json(&left_run()), json(&bare)]);
     add(
         "Pack",
         all(PackFrom::ALL, |from| json(&Pack { from, ..pack() })),
@@ -548,16 +556,6 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     add("Bundles", vec![json(&bundles())]);
     add("WorkflowUse", vec![json(&workflow_use())]);
     add("Refused", bundles().refused.iter().map(json).collect());
-    add("Plugins", vec![json(&plugins())]);
-    let silent = Plugin {
-        accounts: vec![],
-        agreed_at: None,
-        sign_in: None,
-        why: None,
-        blocked: None,
-        yes_at: None,
-        ..plugin()
-    };
     let unused = Reader {
         last_used_at: None,
         cut_off: true,
@@ -575,26 +573,6 @@ fn samples() -> BTreeMap<&'static str, Vec<Value>> {
     };
     add("Draft", vec![json(&draft()), json(&short), json(&given)]);
     add("Mentions", vec![json(&draft().mentions)]);
-    add("Plugin", vec![json(&plugin()), json(&silent)]);
-    add("MissingPlugin", vec![json(&missing_plugin())]);
-    let unknown = PluginAccount {
-        tool: None,
-        why: None,
-        account: None,
-        confirmed_at: None,
-        changed: None,
-        room: None,
-        ..plugin().accounts.remove(0)
-    };
-    let known = json(&plugin().accounts[0]);
-    add("PluginAccount", vec![known, json(&unknown)]);
-    let mut bare = closed_room();
-    bare.readable[0].sign_in = None;
-    let rooms = [closed_room(), bare];
-    add("ClosedRoom", vec![json(&rooms[0])]);
-    let paths = rooms.iter().map(|room| json(&room.readable[0]));
-    add("RoomPath", paths.collect());
-    add("RoomServer", vec![json(&rooms[0].servers[0])]);
     add("Bundle", vec![json(&bundle())]);
     add(
         "BundlePart",
@@ -925,7 +903,6 @@ const PARTS: &[&str] = &[
     "Interrupted",
     "ReviewThen",
     "Preparing",
-    "Unseen",
     "TheirFile",
     "Untouched",
     "VersionOf",
@@ -1098,7 +1075,7 @@ fn the_host_reads_what_the_client_sends() {
             "LineStart" => reads::<LineStart>(name, &body, required),
             "DeclineProposal" => reads::<DeclineProposal>(name, &body, required),
             "AskLead" => reads::<AskLead>(name, &body, required),
-            "AgreeToPlugin" => reads::<AgreeToPlugin>(name, &body, required),
+            "Looked" => reads::<Looked>(name, &body, required),
             "StartThread" => reads::<StartThread>(name, &body, required),
             "WriteInThread" => reads::<WriteInThread>(name, &body, required),
             "SeeThread" => reads::<SeeThread>(name, &body, required),
@@ -1108,10 +1085,6 @@ fn the_host_reads_what_the_client_sends() {
             "LetDraft" => reads::<LetDraft>(name, &body, required),
             "OpenedDraft" => reads::<OpenedDraft>(name, &body, required),
             "ThrowAwayDraft" => reads::<ThrowAwayDraft>(name, &body, required),
-            "ConfirmAccount" => reads::<ConfirmAccount>(name, &body, required),
-            "TakeBackYes" => reads::<TakeBackYes>(name, &body, required),
-            "AcceptLost" => reads::<AcceptLost>(name, &body, required),
-            "AcceptRisk" => reads::<AcceptRisk>(name, &body, required),
             "SetAtLimit" => reads::<SetAtLimit>(name, &body, required),
             "SetKeeps" => reads::<SetKeeps>(name, &body, required),
             "SetStarts" => reads::<SetStarts>(name, &body, required),

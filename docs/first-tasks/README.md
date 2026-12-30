@@ -18,7 +18,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 56 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test runner_contract --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test open-step-by-step --test ask-and-hear --test answer-once --test several-questions --test told-once --test one-conversation --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test optional-phases --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test taken-up-again --test archive-a-project --test name-a-project --test at-a-limit --test who-accepts --test lead-accepts --test talk-in-a-thread --test change-your-words --test interrupt-an-agent` |
+| Rust tests, 55 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test open-step-by-step --test ask-and-hear --test answer-once --test several-questions --test told-once --test one-conversation --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test optional-phases --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test taken-up-again --test archive-a-project --test name-a-project --test at-a-limit --test who-accepts --test lead-accepts --test talk-in-a-thread --test change-your-words --test interrupt-an-agent` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -44,7 +44,6 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `begin-a-project` | A local port |
 | `first-things-first` | A local port |
 | `closed-room` | The same. On macOS it is empty. |
-| `run-in-a-room` | The same. On macOS it is empty. |
 | `let-a-bot-merge` | A local port |
 | `seven-steps` | A local port, and to start a sandbox for a project's checks |
 | `what-is-told` | The same |
@@ -52,8 +51,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `killed-host` | The same, and `ps` |
 | `held-checks` | The same, and `ps` |
 | `room-on-the-disk` | The same |
-| `plugin-runs` | The same |
-| `run-through-a-plugin` | The same |
+| `left-by-a-plugin` | The same |
 | `project-settings` | The same |
 | `try-a-result` | The same, and `ps`. On macOS also `nettop`. |
 | `right-repository` | The same |
@@ -76,6 +74,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `private-tools` | The same |
 | `long_answers` | A local port, and Codex. Without Codex it tries nothing and says so. |
 | `words_to_codex` | The same, and it starts Codex under Orchard's guard. |
+| `words_to_claude` | A local port, Python, and Claude Code. Without Claude Code it leaves out the five tests that need it. |
 | `conversations` | A local port, and Codex. Without Codex it leaves out the three tests that need it. |
 | `claude_commands` | A local port, to start a sandbox, and Claude Code. Without Claude Code it tries nothing and says so. |
 | `real` | A real agent tool. Only started by hand. |
@@ -224,7 +223,7 @@ mise exec -- node scripts/lane.mjs --branch <name> --commit "$(git rev-parse HEA
 | 76 | No result: stopped, cut or not started |
 | Another number | Failed |
 
-- **On 16 processors** the page tests have 0 to 5, everything else in the check 6 to 13, and 14 and 15 stay free for builders. The page tests against a real Host go to whichever of the two is free first. With fewer than 16 nothing is divided, and the plugins' steps wait until Rust has ended: beside it, 2 of 6 whole checks with 10 processors missed one of their limits of a few seconds (2026-12-27).
+- **On 16 processors** the page tests have 0 to 5, everything else in the check 6 to 13, and 14 and 15 stay free for builders. The page tests against a real Host go to whichever of the two is free first. With fewer than 16 nothing is divided.
 - **Builders** start a small job with [`scripts/light`](../../scripts/light), which keeps to the free processors while a check runs, and a heavy one behind `heavy.lock`. Six small ones run at once, three while a check runs or less than 7 GB of memory is available, and one below 5 GB. The lane waits for neither.
 - **What the check leaves running** is named in its output and stopped. That changes no result.
 - **Not enforced, because it would need rights:** who starts something in another way can still use the lane's processors. T3 Code's agents then get what the lane leaves there, but a program from outside of your systemd shares them evenly. Nobody divides memory or the disk.
@@ -233,7 +232,7 @@ mise exec -- node scripts/lane.mjs --branch <name> --commit "$(git rev-parse HEA
 
 With the queue on, `mise exec -- node scripts/try.mjs --whole 123` tries pull request 123 as it would join the current `main`. Add `--mac` to include the Mac tests. The change must be open, from this repository, by someone with write access. A conflict or a changed head or base needs a new try. The command prints the run link, the joined commit and a short result. No try counts for a merge.
 
-Two whole tries can run beside the queue. Each uses at most three Linux jobs. If the places are taken, try again later. The optional Mac jobs give up their places when a group needs them. The Linux tests run to completion.
+Two whole tries can run at once, each with up to ten Linux jobs. The queue has first claim on Linux and on the optional Macs. If the places are taken or a whole try is cancelled to make room, ask again later.
 
 If the places of your own computer are taken, [`try.mjs`](../../scripts/try.mjs) plays single tests on one of GitHub's. Push the commit first, to a branch without a pull request or to a draft, which starts no check. Then start one of these in the background, go on with something else and read its few lines once it ended:
 
@@ -247,7 +246,7 @@ mise exec -- node scripts/try.mjs "scripts/merge.test.mjs nothing merges that is
 - **It is no check.** It writes nothing at the commit, and no merge counts it. Whatever it says, the change still needs the checks for merging.
 - Nobody has to ask GitHub how far it is. The script waits, until the next hour if everybody together asked GitHub too much, and ends with 0 if nothing failed, 1 if something did, 2 if the order was wrong and 3 without a result. It names the failed tests, and each name that fitted no test, which is no result. The whole log is in `~/.cache/orchard/tries`.
 - A test in Rust has to build first, each time from nothing. On 2026-12-28 a program of ten journeys took 4.1 minutes, of which 2 for the tools, 1.8 to build and 20 seconds to play. A file of the page five times took 1.2 minutes, and all tests of `merge.mjs` 1.8. None waited for a computer.
-- At most four run at once for everybody. None begins while the running checks may want all of GitHub's computers, and the youngest one ends if a job of a check has to wait. It then starts again by itself. The whole of `main` counts only with the computers that it has, because it holds its other jobs back on purpose. `node scripts/try.mjs --waits` says how many tries of a computer had to wait for checks, and how long.
+- At most 16 single tries run at once for everybody. None begins while the running checks may want all of GitHub's computers. When check jobs wait, the youngest tries give up as many places as needed and start again by themselves. The whole of `main` counts only with the computers that it has, because it holds its other jobs back on purpose. `node scripts/try.mjs --waits` says how many tries of a computer had to wait for checks, and how long.
 - What needs more than 4 processors still needs your own computers. What differs on a Mac needs one, or [the whole Mac's part at GitHub](#the-macs-part-at-github).
 
 ### The Mac's part at GitHub

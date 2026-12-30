@@ -8,7 +8,6 @@ use crate::{
     interrupts::{self, Over},
     leads::{Which, hand_up},
     limits,
-    plugins::Yes,
     values::{PhaseFacts, first, json, one_line},
     workers::Worker,
 };
@@ -334,23 +333,6 @@ impl Store {
         tx.commit().await?;
         Ok(n)
     }
-
-    /// How many lines this run has in the log and how many bytes of text, and whether Orchard said
-    /// `words` there.
-    pub async fn log_size(&self, worker: &Worker, words: &str) -> Result<(i64, i64, bool)> {
-        sqlx::query_as(
-            "SELECT count(*), coalesce(sum(length(CAST(text AS BLOB))),0),
-            coalesce(max(kind=? AND text=?),0)
-            FROM log_lines WHERE space=? AND phase=? AND generation=?",
-        )
-        .bind(LogKind::Orchard.name())
-        .bind(words)
-        .bind(&worker.space)
-        .bind(&worker.phase)
-        .bind(worker.generation)
-        .fetch_one(&self.0)
-        .await
-    }
 }
 
 /// See [`Store::log`].
@@ -446,7 +428,8 @@ pub(crate) async fn end_unbegun(
     Ok(())
 }
 
-async fn close_run_for(
+/// See [`Store::end_run_for`].
+pub(crate) async fn close_run_for(
     tx: &mut SqliteConnection,
     worker: &Worker,
     ending: Ending,
@@ -505,7 +488,6 @@ pub(crate) enum Of<'a> {
     Task(&'a str),
     /// With its Lead.
     Project(&'a str),
-    Yes(Yes<'a>),
 }
 
 impl<'a> Of<'a> {
@@ -515,17 +497,6 @@ impl<'a> Of<'a> {
             Self::Phase(id) => ("p.id=?2", id),
             Self::Task(id) => ("p.task=?2", id),
             Self::Project(id) => ("p.project=?2", id),
-            Self::Yes(Yes::Account(id)) => (
-                "EXISTS (SELECT 1 FROM runs r WHERE r.space=w.space AND r.phase=w.phase
-                    AND r.generation=w.generation AND r.account=?2)",
-                id,
-            ),
-            Self::Yes(Yes::Plugin(id)) => (
-                "EXISTS (SELECT 1 FROM runs r JOIN plugin_accounts a USING(space,account)
-                    WHERE r.space=w.space AND r.phase=w.phase AND r.generation=w.generation
-                    AND a.plugin=?2)",
-                id,
-            ),
         }
     }
 }

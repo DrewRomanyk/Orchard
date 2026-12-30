@@ -15,12 +15,12 @@ As of December 29, 2026, in the middle of version 6. For whoever goes on here ne
 
 | Part | State |
 |---|---|
-| A task from the design to an accepted branch | With real agents: Codex and Antigravity. Orchard opened and repaired pull requests of its own. |
+| A task from the design to an accepted branch | With real agents: Codex and Antigravity, and one small task with Claude Code. Orchard opened and repaired pull requests of its own. |
 | A failed check | Goes back to its builder by itself, three times at most, if the owner approved that with the design |
 | Who decides, initiatives, threads, reviews of a pull request of somebody else | Built, with their pages. A review is copied by hand, nothing is sent. |
 | [Artifacts](decisions/018-artifacts.md): pull requests, deployments, flags, tickets, Slack threads | Built. Jira and Slack were only tried against stand-ins. |
 | Paid by use | The real tools worked against a stand-in gateway. Only Linux holds a run to its gateway. |
-| Agents through a plugin | [On the way out](https://github.com/Zulbi-Labs/Orchard/issues/285). Those for T3 Code and Omnigent are gone, so nothing that comes along starts an agent without a sandbox any more, and Orchard shares no server for agents with others. |
+| Agents through a plugin | [Gone](https://github.com/Zulbi-Labs/Orchard/issues/285), so nothing starts an agent without a sandbox any more, and Orchard shares no server for agents with others. An agent that a plugin left keeps its place until the owner looked for it. The closed rooms for whole agents go next. |
 | Updates | There is a copy before each upgrade, and `orchard go-back`. |
 
 ## New in version 6, and not walked through by a person
@@ -29,7 +29,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 
 - A new task is one prompt to the Lead, also for a new project
 - Several conversations beside a page, as tabs, and starting fresh with a new Lead
-- [One button](decisions/017-threads.md#words-to-an-agent-at-work) for your words while an agent works: they [steer it](decisions/008-runner-contract.md#how-orchard-steers) and it goes on with its work, they wait in the queue, or they [interrupt it](decisions/003-dispatch.md#the-owner-interrupts-an-agent) and the same agent goes on with them. What it does without another choice is a setting under "Agents and plans", and what no agent has read stands above the field. Only Codex can be steered so far, and Antigravity and plugins cannot be interrupted either.
+- [One button](decisions/017-threads.md#words-to-an-agent-at-work) for your words while an agent works: they [steer it](decisions/008-runner-contract.md#how-orchard-steers) and it goes on with its work, they wait in the queue, or they [interrupt it](decisions/003-dispatch.md#the-owner-interrupts-an-agent) and the same agent goes on with them. What it does without another choice is a setting under "Agents and plans", and what no agent has read stands above the field. Only Codex can be steered so far, and Antigravity cannot be interrupted.
 - Several questions of an agent at once
 - Another model for the Lead, a project's settings in groups, and choices on a task without a window in the middle
 - The Lead's suggested tasks in the picture of what waits for what
@@ -41,7 +41,7 @@ Agents reviewed and tested all of it, and an agent clicked through the older par
 
 ## Not proven
 
-- Claude Code through Orchard
+- Claude Code at real work. In [five short runs with Haiku](https://github.com/Zulbi-Labs/Orchard/issues/228#issuecomment-8203722234) on a Mac it answered as a Lead, built a small task with a question in between, and tried its sandbox. Its steps after Implement never ran, and neither did a plan at its limit.
 - A built-in agent at real work on Linux, a real gateway, a real company proxy
 - An older Orchard with real data, brought to version 6
 

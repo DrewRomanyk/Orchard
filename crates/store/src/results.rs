@@ -18,7 +18,6 @@ use crate::{
     initiatives::open_for,
     interrupts::{Interrupting, give},
     left_out::{OPENED, back_to_earlier, ends},
-    own_words::DECIDED,
     pauses::For,
     read::HowToTry,
     requests::GoesOn,
@@ -410,7 +409,7 @@ impl Store {
                 tap,
                 &found.phase,
                 facts.publication,
-                (note, DECIDED),
+                (note, decide.result),
             )
             .await?;
         }
@@ -585,7 +584,7 @@ impl Store {
             tap,
             &found.phase,
             facts.publication,
-            (note, DECIDED),
+            (note, result),
         )
         .await?;
         if found.publication < facts.publication {

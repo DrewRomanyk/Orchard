@@ -1,7 +1,7 @@
 // Guards tap, leaves, data: a double tap on Send stops nothing, a stranger's text stays text, and no words are lost
 import type { Locator, Page } from "@playwright/test";
 import type { AgentStep, LogLine } from "../../src/api/types.ts";
-import { audit, expect, test, type Orchard, SEND, tray } from "./orchard.ts";
+import { audit, beside, expect, holdRequest, reads, test, type Orchard, SEND, tray } from "./orchard.ts";
 
 const field = (page: Page) => page.getByRole("textbox", { name: "Write back" });
 const latest = (page: Page) => page.getByRole("button", { name: "Latest" });
@@ -319,6 +319,24 @@ test("words whose end nobody knows can be changed, and another session promises 
   expect(mock.thread("h2").talk.filter(({ text }) => text.startsWith("The folder"))).toEqual([]);
 });
 
+test("Change it leaves the focus where the owner moved it before Orchard came back", async ({ page, orchard }) => {
+  await orchard.open("threads/h2");
+  await field(page).fill("The folder");
+  const reconnect = holdRequest(orchard.mock, "GET", "/api/session");
+  await page.route("**/h2/messages", (route) => route.request().method() === "POST" ? route.abort() : route.fallback());
+  const send = page.getByRole("button", { name: SEND });
+  await send.click();
+  await reconnect.asked;
+  await page.getByRole("button", { name: "Change it" }).click();
+  await expect(field(page)).toBeDisabled();
+  await send.focus();
+  await expect(send).toBeFocused();
+  await reads(page, "/api/session", reconnect.release);
+  await expect(field(page)).toBeEnabled();
+  await expect(field(page)).toHaveValue("The folder");
+  await expect(send).toBeFocused();
+});
+
 test("a message that is written while the agent works waits in line until the agent has it, and Stop stands beside it all the time", async ({ page, orchard }) => {
   const { one } = atWork(orchard, [did(1, "npm test", { state: "running" })]);
   await orchard.open(`threads/${one.id}`);
@@ -484,3 +502,103 @@ for (const [how, says] of [["stopped", /It goes on once you tap Continue, and th
     if (how !== "stopped") await expect(log).not.toContainText("Continue");
   });
 }
+
+test("what the program in a closed room printed is folded away, and open at once when the run failed", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-drafts-build");
+  const lines = mock.world.logs.get(phase.id)!;
+  const last = lines.at(-1)!;
+  lines.push({ ...last, n: last.n + 1, kind: "room", text: "Connected as orchard-c8b79fe7" }, { ...last, n: last.n + 2, text: "The worker ended." });
+  phase.run!.ending = "finished";
+  await orchard.open("tasks/t-drafts");
+  await page.getByRole("link", { name: /Thread$/ }).first().click();
+  const title = page.getByText("What the program in the closed room printed (1 line)");
+  const line = page.getByText("Connected as orchard-c8b79fe7");
+  await expect(title).toBeVisible();
+  await expect(line).toBeHidden();
+  await page.getByRole("log").getByText(/^Worked/).click();
+  await expect(page.getByText("The worker ended.", { exact: true })).toBeVisible();
+  await title.click();
+  await expect(line).toBeVisible();
+  await audit(page);
+  phase.run!.ending = "failed";
+  await page.reload();
+  await expect(line).toBeVisible();
+});
+
+// More than the page shows at first, and more than it gets at once.
+for (const many of [300, 1200]) test(`a problem before ${many} lines of the closed room is on screen, and the room unfolds`, async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const [phase] = mock.phase("t-drafts-build");
+  const { at } = mock.world.logs.get(phase.id)![0]!;
+  const room = Array.from({ length: many }, (_, i) => ({ n: i + 2, run: 1, at, kind: "room" as const, text: `Connected ${i + 1}.` }));
+  mock.world.logs.set(phase.id, [{ n: 1, run: 1, at, kind: "problem", text: "It lost some lines." }, ...room]);
+  phase.run!.ending = "finished";
+  await orchard.open("tasks/t-drafts");
+  await page.getByRole("link", { name: /Thread$/ }).first().click();
+  const log = beside(page, "Thread");
+  await expect(log.getByText("It lost some lines.")).toBeInViewport();
+  await log.getByText(/^What the program in the closed room printed/).click();
+  await expect(log.getByText(`Connected ${many}.`)).toBeAttached();
+  await expect(log.getByText("Connected 1.", { exact: false }).first()).toBeAttached();
+});
+
+/** How far the page or the panel is from its end. */
+const left = (page: Page) => page.evaluate(() => { const one = document.querySelector("[data-panel] [role=tabpanel]") ?? document.documentElement; return one.scrollHeight - one.clientHeight - one.scrollTop; });
+
+test("whoever closes a detail at the end of a worker's log still sees what comes", async ({ page, orchard }) => {
+  const { mock } = orchard;
+  const run = mock.phase("t-pays-review")[0].run!.generation;
+  const line = (n: number, more: Partial<LogLine> = {}) => says(n, `Line ${n}. ${"some words ".repeat(20)}`, { run, at: "2026-12-22T09:00:00Z", ...more });
+  const step = (n: number) => line(n, { kind: "ran", text: `step ${n}`, step: { id: `s${n}`, does: "command", state: "done" } });
+  mock.world.logs.set("t-pays-review", Array.from({ length: 81 }, (_, i) => (i === 78 || i === 79 ? step(i + 1) : line(i + 1, i > 79 ? { text: `Line ${i + 1}.` } : {}))));
+  await orchard.open("tasks/t-pays?show=log&phase=t-pays-review");
+  const log = page.getByRole("log");
+  await latest(page).click();
+  const detail = log.locator("summary").filter({ hasText: /^Worked/ }).last();
+  await detail.click();
+  await expect(log.getByText("step 80", { exact: true })).toBeVisible();
+  // To the end again, as the owner would, and only then it closes.
+  await expect(async () => {
+    await page.evaluate(() => { const one = document.querySelector("[data-panel] [role=tabpanel]") ?? document.documentElement; one.scrollTop = one.scrollHeight; });
+    // What is still drawn there brings the page to its own mark, a little above that.
+    await page.waitForTimeout(300);
+    expect(await left(page)).toBeLessThan(2);
+    // Under the bar at the top, Playwright would scroll away from the end to tap it.
+    expect(await detail.evaluate((el) => { const { x, y, width, height } = el.getBoundingClientRect(); return [y, y + height - 1].every((at) => el.contains(document.elementFromPoint(x + width / 2, at))); })).toBe(true);
+  }).toPass();
+  await detail.click();
+  await expect(log.getByText("step 80", { exact: true })).toBeHidden();
+  await page.waitForTimeout(300);
+  mock.world.logs.get("t-pays-review")!.push(...[82, 83, 84, 85, 86, 87].map((n) => line(n)));
+  mock.changed(["t-pays"], [], []);
+  await expect(log.getByText("Line 87.")).toBeInViewport();
+  await expect.poll(() => left(page)).toBeLessThan(49);
+});
+
+test("whoever jumps to the end sees what comes, also after something above the thread went away", async ({ page, orchard }) => {
+  const { one, more } = atWork(orchard, Array.from({ length: 60 }, (_, i) => says(i + 1, `Line ${i + 1}. ${"some words ".repeat(20)}`)));
+  await orchard.open(`threads/${one.id}`);
+  const log = page.getByRole("log");
+  await expect(log.getByText("Line 60.")).toBeInViewport();
+  // Such as the line that says that Orchard does not answer.
+  await page.locator("#main").evaluate((main) => {
+    const above = document.createElement("div");
+    above.id = "above";
+    above.style.height = "60px";
+    above.style.flex = "none";
+    main.before(above);
+  });
+  // Until all that is on the way is drawn.
+  for (const to of [3000, 1500, 700, 0]) {
+    await page.evaluate((to) => scrollTo(0, to), to);
+    await page.waitForTimeout(150);
+  }
+  await expect(latest(page)).toBeVisible();
+  await page.locator("#above").evaluate((above) => above.remove());
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await expect(latest(page)).toHaveCount(0);
+  more(says(61, `Line 61. ${"some words ".repeat(20)}`), says(62, `Line 62. ${"some words ".repeat(20)}`));
+  await expect(log.getByText("Line 62.")).toBeInViewport();
+  await expect.poll(() => left(page)).toBeLessThan(49);
+});

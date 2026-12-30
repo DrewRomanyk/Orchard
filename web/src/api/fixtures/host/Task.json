@@ -39,11 +39,7 @@
         "id": "p-1",
         "name": "Build",
         "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",
-        "status": "working",
-        "unseen": {
-          "since": "2026-12-21T22:20:00Z",
-          "why": "The plugin t3-code cannot see this agent now."
-        }
+        "status": "working"
       },
       {
         "id": "p-1",
@@ -560,7 +556,7 @@
               "T3 Code",
               "Omnigent"
             ],
-            "word": "not_yet"
+            "word": "unknown"
           },
           "summary": "Done.",
           "testIt": {
@@ -579,7 +575,8 @@
           },
           "generation": 2,
           "hears": {
-            "notTold": "The agent was about to end, so it could not be told.",
+            "notTold": "The agent takes no more messages in this run.",
+            "notToldAt": "2026-12-21T22:20:00Z",
             "toldAt": "2026-12-21T22:20:00Z"
           },
           "lastSign": "2026-12-21T22:20:00Z",
@@ -740,11 +737,7 @@
         "id": "p-1",
         "name": "Build",
         "noRoom": "The disk has 3.1 GB free, and this needs 10.4 GB, so it starts by itself once there is room.",
-        "status": "working",
-        "unseen": {
-          "since": "2026-12-21T22:20:00Z",
-          "why": "The plugin t3-code cannot see this agent now."
-        }
+        "status": "working"
       },
       {
         "id": "p-1",
@@ -1077,6 +1070,7 @@
     "rolloutPlans": {
       "plans": [
         {
+          "again": "o-1",
           "before": "[\"o1\",\"left\",\"[4,2,0.0,true]\",2]",
           "cleanUp": "14 days after everyone has it",
           "flag": "menu",

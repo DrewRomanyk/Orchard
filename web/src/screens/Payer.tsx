@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import type { Account, Agent, Asks, Run } from "../api/types.ts";
 import { useAgentSays } from "../talk/Agent.tsx";
 import type { Payer } from "../talk/Composer.tsx";
@@ -48,7 +47,6 @@ export function usePayer({ about, accounts, before, reader, told }: {
 export const Pays = ({ account }: { account: Account }) => (
   <Facts rows={[
     ["Who pays", <Inert text={account.pays} />],
-    // One of a plugin says it in full size.
-    ...(account.plugin === undefined ? [["Can reach", <Inert text={account.reach} />] as [string, ReactNode]] : []),
+    ["Can reach", <Inert text={account.reach} />],
   ]} />
 );

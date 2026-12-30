@@ -26,10 +26,9 @@ use crate::{
     Checked, FORMAT, Invalid, Loaded, check_format, check_line, check_list, check_name,
     check_version, ensure,
     extension::{check_command, check_kind, command},
-    files::{FINDER, Folder, GIT},
+    files::{FINDER, Folder, GIT, names_left_out},
     is_unsafe, load_all, object_of_this_format,
     program::{Call, Log, Problem, Why, inert},
-    runner::names_left_out,
 };
 
 const FILE: &str = "kind.json";

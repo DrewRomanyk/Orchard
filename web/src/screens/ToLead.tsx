@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { LONGEST_MESSAGE } from "../api/generated.ts";
 import * as paths from "../api/paths.ts";
 import type { Agent, BeginWithLead, Begun, LeadMessage, Project, WriteToLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
-import { beside, DRAFT_GONE, DraftChip, Composer, giveBack, hasLines, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, putAway, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
+import { DRAFT_GONE, DraftChip, Composer, madeFor, type Begins, Field as Words, isWhatWasSent, Known, Note, notesOf, ROUND, SEND, sentAt, Tool, type HandedOver, type IsAbout, type WithDraft, type Written } from "../talk/Composer.tsx";
+import { beside, giveBack, hasLines, letGo, sentAway, startOf, tappedOf, toldOf } from "../talk/sent.ts";
 import { useAgentSays } from "../talk/Agent.tsx";
 import { nextAs } from "../talk/models.ts";
 import { isWaiting } from "../talk/steps.ts";
@@ -14,7 +15,7 @@ import { Act, Field, More, Wait } from "../ui/parts.tsx";
 import { ProjectName } from "../ui/project.tsx";
 import { href, NEW } from "../ui/route.ts";
 import { useNothingShown, useShown } from "../ui/shown.ts";
-import { focusOn, useChange, useDemo, useDraft, useHandsOver, useHost, useRead, useRenewing, useSending, useSettled } from "../ui/use.ts";
+import { focusOn, useChange, useDemo, useDraft, useHandsOver, useHost, useRead, useRenewing, useSending, useSettled, useStatus } from "../ui/use.ts";
 import { tooLong } from "../ui/words.ts";
 import { leadPanel } from "./about.ts";
 import { NotListed, PaidBy } from "./AgentLine.tsx";
@@ -57,8 +58,6 @@ type Changes = { [K in keyof Start]?: Start[K] | undefined };
  */
 interface Tapped { requestId: string; body: Omit<BeginWithLead, "requestId">; newest: number }
 
-const startOf = (key: string) => `${key} start`;
-const tappedOf = (key: string) => `${key} begun`;
 const sentFrom = (key: string) => `${paths.beginnings} ${key}`;
 
 /** Where such a tap went, if nobody knows its end: a project's ID, or "new". Until then these words go nowhere else. */
@@ -76,6 +75,7 @@ export function useChosenLead(key: string): { accountId: string | undefined; new
 
 /** Adds the owner's words for one thing to those for another, with what they chose there. Nothing that stands there is lost. */
 export function moveWords(host: ReturnType<typeof useHost>, from: string, to: string): void {
+  host.catchUp(to);
   const words = host.draft<string>(from) ?? "";
   if (words.trim()) seenWith(from, to, !host.draft<string>(to)?.trim());
   addWords(host, to, words);
@@ -84,25 +84,9 @@ export function moveWords(host: ReturnType<typeof useHost>, from: string, to: st
   for (const one of [from, startOf(from)]) host.setDraft(one, undefined);
 }
 export function addWords(host: ReturnType<typeof useHost>, to: string, words: string): void {
+  host.catchUp(to);
   const there = host.draft<string>(to) ?? "";
   if (words.trim() && !hasLines(there, words)) host.setDraft(to, beside(there, words));
-}
-
-/**
- * Lets go of a tap without knowing its end. The folder of a new project stays the one that was sent: if it was made after all,
- * the next tap is refused, and does not make a second one beside it.
- */
-function letGo(host: ReturnType<typeof useHost>, key: string): void {
-  const body = host.draft<Tapped>(tappedOf(key))?.body, project = body?.project;
-  giveBack(host, key, body);
-  if (project) host.setDraft(startOf(key), { ...host.draft<Start>(startOf(key)), name: project.name, folder: project.folder });
-  host.setDraft(tappedOf(key), undefined);
-}
-
-/** Nothing of a tap that arrived is left to send. */
-function gone(host: ReturnType<typeof useHost>, key: string, { body }: Tapped): void {
-  putAway(host, key, body.text);
-  for (const one of [startOf(key), tappedOf(key)]) host.setDraft(one, undefined);
 }
 
 interface Goes {
@@ -180,7 +164,7 @@ function HasLead({ project, label, without, written, quiet = false, next, back, 
   return (
     <>
       {talk && !quiet && <Also project={project.id} talk={talk} />}
-      <Composer {...field} to={theLead(project.id, lead)} talk={talk} change={change} without={without} done={() => host.setDraft(startOf(written.key), undefined)} next={(arrived) => next(project.id, madeFor(arrived))} {...(back && { back })} {...(thread && { thread })} draft={draft} initiative={initiative} begins={begins}
+      <Composer {...field} to={theLead(project.id, lead)} talk={talk} change={change} without={without} next={(arrived) => next(project.id, madeFor(arrived))} {...(back && { back })} {...(thread && { thread })} draft={draft} initiative={initiative} begins={begins}
         {...rests} tools={<>{tools}<LeadTool project={project} lead={lead} /></>} />
       {account && (notReady(account) !== undefined || account.limit) && written.text && <Stays />}
     </>
@@ -191,7 +175,7 @@ function HasLead({ project, label, without, written, quiet = false, next, back, 
 const Stays = () => <p className="text-sm text-muted-foreground">Your words stay here until you send them. Orchard never sends them by itself.</p>;
 
 /** Whether the tap arrived whose answer was lost. Then its words are in a conversation, and nothing is left to send. */
-function useArrival(key: string, next: Goes["next"]): void {
+function useArrival(key: string, next: Goes["next"]): boolean {
   const host = useHost();
   const [tapped] = useDraft<Tapped>(tappedOf(key));
   const at = sentFrom(key);
@@ -206,10 +190,11 @@ function useArrival(key: string, next: Goes["next"]): void {
   useEffect(() => {
     if (to !== undefined) {
       host.forget(at);
-      gone(host, key, tapped!);
+      sentAway(host, key, tappedOf(key));
       next(to, made);
     }
   }, [host, key, at, to]);
+  return to !== undefined;
 }
 
 /**
@@ -225,11 +210,7 @@ function useLeftOver(project: Project | undefined, { key, told, tell }: Written,
   const change = useChange(undefined, true);
   const busy = useSending(at) || change.busy;
   const known = !useRenewing() && !busy && said !== undefined;
-  const done = () => {
-    tell(undefined);
-    putAway(host, key, told?.text);
-    host.setDraft(startOf(key), undefined);
-  };
+  const done = () => sentAway(host, key, toldOf(key));
   const free = () => {
     giveBack(host, key, told);
     tell(undefined);
@@ -267,7 +248,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
     keep(Object.keys(now).length ? now : undefined);
   };
   const [tapped, tell] = useDraft<Tapped>(tappedOf(key));
-  useArrival(key, next);
+  const arrived = useArrival(key, next);
   const sends = useChange(undefined, true);
   const tap = useRef<HTMLButtonElement>(null);
   const project = where === NEW ? undefined : where?.project;
@@ -279,6 +260,27 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   const sending = useSending(at) || sends.busy;
   const change = leftOver?.change ?? { ...sends, busy: sending };
   const locked = tapped !== undefined || leftOver !== undefined || change.busy;
+  // A lost tap can still arrive while the page reconnects. Keep its words locked until Send has the same news.
+  const { online } = useStatus();
+  const pending = tapped ?? written.told;
+  const changing = useRef<{ button: HTMLButtonElement; pending: typeof pending } | undefined>(undefined);
+  const undo = (button: HTMLButtonElement) => {
+    comesNew();
+    host.forget(at);
+    leftOver?.undo();
+    letGo(host, key);
+    if (button === document.activeElement) focusOn(id);
+  };
+  const resume = useEffectEvent(undo);
+  useEffect(() => {
+    const asked = changing.current;
+    if (!asked) return;
+    if (asked.pending !== pending || arrived || change.busy) changing.current = undefined;
+    else if (online) {
+      changing.current = undefined;
+      resume(asked.button);
+    }
+  }, [online, pending, arrived, change.busy]);
   const words = (tapped ? tapped.body.text ?? "" : written.text);
   const text = words.trim();
   const idle = !text && !draft;
@@ -331,7 +333,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
     void change.send<Begun, BeginWithLead>(paths.beginnings, sent.body, {
       say: fresh ? "The project is there, and its Lead has started with your words" : begins ? "The initiative is there. The Lead has started with your words" : "The Lead has started and gets your words", at,
       // Whatever became of the page, nothing of this is left to send.
-      done: () => gone(host, key, sent),
+      done: () => sentAway(host, key, tappedOf(key)),
       refused: () => { giveBack(host, key, sent.body); tell(undefined); },
       again: tapped !== undefined,
       next: ({ projectId, initiativeId }) => next(projectId, initiativeId),
@@ -356,7 +358,10 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
   return (
     <>
       <Words id={id} label={label} placeholder={label} begins={begins} written={{ text: words, set: written.set, told: tapped ?? written.told }} busy={change.busy} tap={tap} draft={draft !== undefined}
-        above={draft && <DraftChip id={`${id}-draft`} draft={draft} sent={locked} />} undo={() => { comesNew(); host.forget(at); leftOver?.undo(); letGo(host, key); focusOn(id); }}
+        above={draft && <DraftChip id={`${id}-draft`} draft={draft} sent={locked} />} undo={({ currentTarget }) => {
+          if (online) undo(currentTarget);
+          else changing.current = { button: currentTarget, pending };
+        }}
         tools={<>{tools}{where !== undefined && accounts && accounts.length > 0 && (
           <Tool account={account}>
             <ModelPicker quiet setting called="Model for the Lead" none="Choose a model for the Lead" accounts={accounts} chosen={agent} onPick={(agent) => set({ agent })} whyNot={notReady} disabled={locked} />
@@ -371,7 +376,7 @@ function FirstWords({ where, label, without, written, quiet = false, next, tools
         <div className="grid grid-cols-[minmax(0,1fr)] justify-items-start gap-2 text-sm">
           <p className="text-muted-foreground"><PaidBy account={account} /></p>
           <NotListed account={account} asks={agent?.asks} />
-          <Known account={account} who="Lead" below />
+          <Known account={account} below />
           {text && (notReady(account) !== undefined || account.limit) && <Stays />}
         </div>
       )}

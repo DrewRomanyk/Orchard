@@ -124,12 +124,10 @@ impl Attempt {
 }
 
 /// Its time in 16 digits, the process that made it and a number. Less would also fit `2024-05-01`.
-fn is_a_try(name: &str) -> bool {
-    let parts: Vec<_> = name.split('-').collect();
-    let [time, maker, count] = parts[..] else {
+pub fn is_a_try(name: &str) -> bool {
+    let Some((time, unique)) = name.split_once('-') else {
         return false;
     };
     let is_digit = |one: u8| matches!(one, b'0'..=b'9' | b'a'..=b'f');
-    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|one| one.is_ascii_digit());
-    time.len() == 16 && time.bytes().all(is_digit) && is_number(maker) && is_number(count)
+    time.len() == 16 && time.bytes().all(is_digit) && crate::git::maker_of(unique).is_some()
 }

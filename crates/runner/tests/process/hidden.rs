@@ -152,6 +152,7 @@ fn what_a_command_of_claude_code_left_ends_with_its_run_and_nobody_elses() {
     let claude = Claude {
         program: "/usr/bin/true".into(),
         by_use: None,
+        hears: false,
     };
     let given = claude.prepare(&stage.assignment(1)).unwrap().env;
     let is_named = |(name, _): &(String, String)| name == "CLAUDE_CODE_TMPDIR";
@@ -333,25 +334,38 @@ fn what_an_earlier_look_saw_is_still_named() {
     );
 }
 
-/// New ones come faster than Orchard can end them. So the run does not count as ended, and the next try
-/// no longer sees what the first one saw.
+/// When Orchard asks a marked child to end, it stays until its unmarked parent has another ready.
+/// Only the next look can find that sibling. The timeouts only clean up after a failed test.
+const STARTS: &str = r#"const { fork } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+setTimeout(() => process.exit(), 30000);
+if (process.send) {
+    process.on("SIGTERM", () => process.connected ? process.send("next") : process.exit());
+    process.once("message", () => process.exit());
+    process.send("ready");
+} else {
+    function start(previous) {
+        const child = fork(__filename, [], {
+            cwd: "/", detached: true, stdio: "ignore",
+            env: { ...process.env, TMPDIR: process.env.scratch }
+        });
+        child.once("message", () => {
+            child.once("message", () => start(child));
+            if (previous) previous.send("end");
+            else writeFileSync("ready", "");
+        });
+    }
+    start();
+}"#;
+
+/// Two tries run out of looks. The third one no longer sees what the first two saw.
 #[test]
 fn what_may_be_left_is_named_also_if_something_still_runs() {
     let stage = Stage::new();
-    let env = |scratch: &str| format!(r#"{{ ...process.env, TMPDIR: "{scratch}" }}"#);
-    let starts = format!(
-        r#"const {{ existsSync }} = require("node:fs");
-        setInterval(() => {{
-            if (existsSync("enough")) process.exit();
-            require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {{}}, 30000)"],
-                {{ cwd: "/", detached: true, stdio: "ignore", env: {} }});
-        }}, 60);
-        setTimeout(() => process.exit(), 20000);"#,
-        env(stage.path(SCRATCH).to_str().unwrap())
-    );
+    let its = stage.path("dir of its own");
     let script = [
         &stage.changes(),
-        &stage.plays("starts", "delete $ENV{TMPDIR}", &starts),
+        &stage.plays("starts", "$ENV{scratch} = delete $ENV{TMPDIR}", STARTS),
         SAYS,
         "sleep 60",
     ];
@@ -361,8 +375,8 @@ fn what_may_be_left_is_named_also_if_something_still_runs() {
     let recorded = run.recorded().clone();
     until(&events, "ready");
     let ids = ["starts", "changes"].map(|name| stage.number(name));
-    wait_for("both are what they become", || {
-        ids.iter().all(|id| is(*id, "node"))
+    wait_for("the first marked child and the other program", || {
+        its.join("ready").exists() && is(ids[1], "node")
     });
     run.stop(SECOND);
     let (lines, ended) = rest(&events);
@@ -373,34 +387,41 @@ fn what_may_be_left_is_named_also_if_something_still_runs() {
     };
     let mut unsure = vec![];
     let first = stop_hidden(&recorded, &traces, &mut unsure);
-    let its = stage.path("dir of its own");
     fs::write(its.join("flip"), "").unwrap();
-    fs::write(its.join("enough"), "").unwrap();
-    wait_for("it changes, and nothing new comes", || {
-        is(ids[1], "sleep") && !lives(ids[0])
-    });
+    end(ids[0]);
+    wait_for(
+        &format!("it changes, and nothing new comes: {lines:?} {ended:?} {first:?}"),
+        || is(ids[1], "sleep") && !lives(ids[0]),
+    );
     // One of an earlier try that has ended meanwhile is not named.
     unsure.push(Seen {
         id: ids[0],
         started: recorded.started.clone(),
     });
     let second = stop_hidden(&recorded, &traces, &mut unsure);
-    let is_there = lives(ids[1]);
+    let report = format!("{lines:?} {ended:?} first {first:?} second {second:?}");
+    assert!(lives(ids[1]), "{report}");
     end(ids[1]);
-    assert!(is_there);
-    assert!(!ended.stopped.confirmed, "{:?}", ended.stopped);
+    assert!(!ended.stopped.confirmed, "{report}");
     let its_name = |name: &str| format!("from this run: {name} ({}). They began", ids[1]);
     assert!(
         lines
             .iter()
             .any(|(_, text)| text.contains(&its_name("node"))),
-        "{lines:?}"
+        "{report}"
     );
-    assert!(!first.0.unwrap().confirmed);
-    assert!(first.1.unwrap().contains(&its_name("node")));
-    assert!(second.0.unwrap().confirmed);
-    let near = second.1.unwrap();
-    assert!(near.contains(&its_name("sleep")), "{near}");
+    assert!(first.0.is_ok_and(|stop| !stop.confirmed), "{report}");
+    assert!(
+        first.1.is_some_and(|line| line.contains(&its_name("node"))),
+        "{report}"
+    );
+    assert!(second.0.is_ok_and(|stop| stop.confirmed), "{report}");
+    assert!(
+        second
+            .1
+            .is_some_and(|line| line.contains(&its_name("sleep"))),
+        "{report}"
+    );
 }
 
 /// The guard ends what is in its session. The rest is for the next Host.

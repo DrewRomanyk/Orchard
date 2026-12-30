@@ -400,7 +400,9 @@ function ToLead({ request: r, nth, view, done }: { request: HelpRequest; nth: nu
 
 /** Why the next start is the owner's own. */
 export const ContinueYourself = ({ phase, account, when, last = false }: { phase: Phase; account: Account | undefined; when: string; last?: boolean }) => (
-  <p className="text-muted-foreground">{last ? "After the last answer" : "Then"} you continue <Inert text={phase.name} /> yourself, because {account ? <><Inert text={account.name} /> may work for somebody else now than {when}</> : "its account is not here any more"}.</p>
+  <p className="text-muted-foreground">{last ? "After the last answer" : "Then"} you continue <Inert text={phase.name} /> yourself, because {!account ? "its account is not here any more"
+    : account.plugin !== undefined ? <>nothing starts on <Inert text={account.name} /> any more. Choose another account there</>
+    : <><Inert text={account.name} /> may work for somebody else now than {when}</>}.</p>
 );
 
 /** Who goes on after the tap, and what is in the way. */
@@ -414,7 +416,7 @@ export function GoesOnWith({ account, phase, view }: { account: Account; phase: 
       <IfNew account={account} asks={phase.run?.asks} goesOn={goesOn} />
       <NotListed account={account} asks={phase.run?.asks} alone />
       <DesignWaits view={view} />
-      <BeforeStart account={account} who="worker" />
+      <BeforeStart account={account} />
       {why !== undefined && <p className="note">It waits until this is solved: <Inert text={why} /></p>}
       {account.budget === "spent" && <p className="note"><Inert text={account.name} /> has used up what you allowed. It waits until you <a href={href(["accounts"])}>allow it more</a>.</p>}
       {phase.startsWithout && <p className="note"><Inert text={phase.startsWithout.says} /></p>}
@@ -459,7 +461,7 @@ function AskLead({ request: r, nth, view, lead, done }: { request: HelpRequest; 
           <ul className="pl-4.5">{lead.waiting.map((m) => <li key={m.id}><Quote text={m.text} /></li>)}</ul>
         </>
       )}
-      {starts && account && <BeforeStart account={account} who="Lead" />}
+      {starts && account && <BeforeStart account={account} />}
       {starts && account && <AskAgain key={account.id} account={account} useful={Boolean(account.asking) && !account.needsRestart} />}
       <Act change={change} shown={shown} off={off} {...(starts && askingFirst(account))} onAct={(was) =>
         void change.send<Task, Ask>(paths.request(r.id) + "/ask-lead", {

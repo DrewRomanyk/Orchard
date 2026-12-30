@@ -61,14 +61,13 @@ test("only the efforts of that model are offered, and else it is said that nobod
   assert.deepEqual(effortsFor({ model: "claude-haiku-5-5" }, list(OPUS, HAIKU)), { efforts: [], sure: true });
   assert.deepEqual(effortsFor({}, list(OPUS, { ...HAIKU, isDefault: true })), { efforts: [], sure: true });
   assert.deepEqual(effortsFor({ model: "gone" }, list(OPUS)), { efforts: ["low", "medium", "high"], sure: false });
-  assert.deepEqual(effortsFor({}, { ...list(OPUS), cutBy: "T3 Code" }), { efforts: ["low", "medium", "high"], sure: false });
 });
 
 test("a model or an effort counts as gone only if the tool said which ones it has", () => {
   const offered = list(OPUS, HAIKU);
   assert.deepEqual([{}, { model: "opus" }, { model: "opus", effort: "max" }].map((asks) => isListed(asks, offered)), [true, true, true]);
   assert.deepEqual([{ model: "opus-4" }, { model: "opus", effort: "high" }, { model: "claude-haiku-5-5", effort: "low" }].map((asks) => isListed(asks, offered)), [false, false, false]);
-  assert.deepEqual([undefined, list(), { ...offered, cutBy: "T3 Code" }].map((one) => isListed({ model: "opus-4", effort: "high" }, one)), [true, true, true]);
+  assert.deepEqual([undefined, list()].map((one) => isListed({ model: "opus-4", effort: "high" }, one)), [true, true]);
 });
 
 test("a search forgives a small mistake in a word and none in a version", () => {

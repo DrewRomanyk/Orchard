@@ -78,12 +78,13 @@ export function Asked({ view, at, phase, named, looking, look }: {
   const alone = at !== "design" && hasBar(named, task);
   // Nobody decides them any more, but what stayed open is said.
   const left = dropped ? task.requests.filter((one) => one.state === "open" && !(named && askedWith(named.request, task).includes(one))) : [];
-  if (dropped && !named && left.length === 0) return null;
+  // Nothing else is asked about a dropped task than a flag that nobody watches.
+  if (dropped && !named && left.length === 0 && !needs) return null;
   return (
     <section aria-labelledby={ASKED} className={`${cardVariants({ tone: needs ? "needs" : "calm" })} relative min-h-13.5 scroll-mt-16 gap-5 ${goesIfEmpty}`}>
       <h2 id={ASKED} tabIndex={-1} className="sr-only">What is asked of you</h2>
       {standing && !needs && !there && !dropped && <p className="flex items-center gap-2"><Check className="size-4 shrink-0 text-done" /><span>{rests ? <Inert text={rests.detail} /> : "Nothing needs you now."}{mayOpen && " You can open its pull request whenever you like."}</span></p>}
-      {!dropped && <FlagsAsk task={task} lead={() => leadTo("rollout")} />}
+      <FlagsAsk task={task} lead={() => leadTo("rollout")} />
       {asks && <p className="font-semibold"><Inert text={asks.detail} /></p>}
       {named && at !== "design" && <Questions key={named.request.id} request={named.request} phase={named.phase} view={view} focus correcting={named.correcting} correct={named.correct} />}
       {left.map((one) => {
