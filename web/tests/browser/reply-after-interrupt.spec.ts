@@ -83,6 +83,14 @@ test("words for a result stay if another one takes its place, and go nowhere by 
   expect(taps(orchard)).toEqual([]);
 });
 
+test("words for a result stand below what the Lead would ask for, and take nothing of it away", async ({ page, orchard }) => {
+  const { result, ends } = await atWork(page, orchard);
+  await field(page).fill(WORDS);
+  ends("result", { result: { ...result, offer: { with: "owner", because: "A check failed.", repair: "Repair the recovery journey." } } });
+  await button(page, "Ask for changes…").click();
+  await expect(page.getByRole("textbox", { name: "What should change?" })).toHaveValue(`Repair the recovery journey.\n\n${WORDS}`);
+});
+
 test("the next run takes what the owner wrote while the one before still ended", async ({ page, orchard }) => {
   await atWork(page, orchard);
   await interrupt(page);

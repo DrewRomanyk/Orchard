@@ -141,9 +141,10 @@ function Later({ phase, task, account, now }: { phase: Phase; task: Task; accoun
   const unsure = waits ?? (again && (now.is !== "rests" || again.interrupt) ? "It is not known whether you sent this already. Change it to use it here." : undefined);
   const off = unsure ?? (text ? undefined : words.old ? "Use what you wrote again, or throw it away." : "Write your message first.");
   /** They go to where the owner decides, and nothing is sent. */
-  const takeAlong = (key: string, about: string) => {
+  const takeAlong = (key: string, about: string, stands = "") => {
     const there = wordsAbout(about, host.draft<Words>(key));
-    host.setDraft(key, withWords(there, { text: hasLines(there.text, text) ? there.text : beside(there.text, text) }));
+    const before = there.text || stands;
+    host.setDraft(key, withWords(there, { text: hasLines(before, text) ? before : beside(before, text) }));
     set({ text: "" });
   };
   const plain = (name: string, why: string | undefined, onTap: () => void) => (
@@ -165,7 +166,8 @@ function Later({ phase, task, account, now }: { phase: Phase; task: Task; accoun
               <Act look="go" button={tap} change={change} shown={shown} hush={!words.old} off={reaches ? off : "Approve the brief first."} onAct={(was) => void send(was, { focus: [id, "talk"] })}>Leave a note</Act>
             </>
           ) : now.is === "result" ? plain("Ask for changes…", off, () => {
-            takeAlong(backKey(phase), now.resultId);
+            // What the Lead would ask for stands in that field already.
+            takeAlong(backKey(phase), now.resultId, phase.result?.offer?.repair);
             host.setDraft(asksKey(phase), now.resultId);
             go(href(["tasks", task.id], { phase: phase.id }), { opened: true });
           })
