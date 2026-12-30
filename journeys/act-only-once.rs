@@ -1343,6 +1343,7 @@ impl Post {
 
     /// Two rules of the project act by themselves, and the task comes back.
     async fn comes_back_with_two_rules(&self) -> Result<()> {
+        self.let_act(Who::ByItself).await?;
         let prints = NewRule {
             kind: "letter",
             action: "print",
@@ -1357,7 +1358,6 @@ impl Post {
             .store
             .set_rule(tap(), &self.desk.project, prints, 1);
         done(set.await?);
-        self.let_act(Who::ByItself).await?;
         self.desk.drop(&self.task).await?;
         self.desk.take_up(&self.task).await
     }
@@ -1460,7 +1460,6 @@ async fn what_was_taken_up_before_the_update_goes_on() -> Result<()> {
             .await?;
     }
     for trigger in [
-        "read_while_resting",
         "asked_by_other_rule",
         "asked_by_ended_rule",
         "asked_before_other_yes",

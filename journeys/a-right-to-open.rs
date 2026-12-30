@@ -726,6 +726,22 @@ async fn what_an_agent_asked_for_before_the_work_was_accepted_waits_too() -> Res
     Ok(())
 }
 
+/// A worker asks before it handed anything in, and once more in other words after the tap.
+#[tokio::test]
+async fn what_a_worker_says_again_before_its_result_still_waits() -> Result<()> {
+    let office = Office::open(Who::ByItself).await?;
+    let desk = &office.desk;
+    let task = desk.ready("A").await?;
+    desk.drop(&task).await?;
+    desk.take_up(&task).await?;
+    let worker = done(desk.start(&task, 0).await?).worker;
+    office.asks(&worker, &task, "The team reads it.").await?;
+    desk.lets_rules_act(&task).await?;
+    let again = office.asks(&worker, &task, "Really.").await?;
+    assert!(again.is_left && again.files.is_none(), "{again:?}");
+    Ok(())
+}
+
 /// What was left with the owner was the wish of that run. Another one hands in the same files, and the right counts for
 /// them as for any others, whatever was decided in between.
 #[tokio::test]
