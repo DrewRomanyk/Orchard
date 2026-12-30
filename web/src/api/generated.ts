@@ -29,6 +29,28 @@ export type About = {
 /** What the owner had before them when they wrote to a Lead. */
 export type AboutKind = "task" | "question" | "result" | "artifact";
 
+/** The owner lets agents design from a brief. It approves nothing. */
+export type AcceptBrief = {
+  requestId: string,
+  /** `Designing.brief.number` on screen. */
+  revision: number,
+  /** What the owner wrote in its place. It is saved with this tap, and the agents get it. */
+  text?: string,
+  /** The newest revision on screen. */
+  newest: number,
+  /** `Designing.accepted.number` on screen, or 0. */
+  accepted: number,
+  /** `Task.plan.version` on screen. */
+  plan: number,
+  /** Every open question. */
+  closes: Array<SeenRequest>,
+  /** The workers this stops, and `Designing.undoes`. */
+  stops: Array<SeenWorker>,
+  undoes: Array<string>,
+  /** With the same tap: these steps start by themselves. Only steps that design. */
+  startsItself?: ByItself,
+};
+
 /** Who accepts the result of one phase. */
 export type AcceptBy = {
   phase: string,
@@ -443,6 +465,8 @@ export type Approval = {
   newest: number,
   /** The publication number on screen, or 0. */
   publication: number,
+  /** `Designing.accepted.number` on screen. Absent where nobody designs. */
+  accepted?: number,
   /** `Task.plan.version` on screen. The flag and the waits are approved with the design. */
   plan: number,
   closes: Array<SeenRequest>,
@@ -1507,6 +1531,39 @@ export type DesignRevision = {
   text: string,
 };
 
+/** A design that an agent or the owner wrote. Nobody approved it by that. */
+export type DesignVersion = {
+  revision: number,
+  /** The owner, or the account whose agent wrote it. */
+  by: string,
+  at: string,
+  /** It was written for the brief that is accepted now. */
+  forBrief: boolean,
+  /**
+   * The runs that got exactly this version to review, oldest first. Whether one ended with a word
+   * says the result of that phase.
+   */
+  reviews: Array<RunOfTask>,
+  /** Absent if the owner wrote it. */
+  wrote?: RunOfTask,
+};
+
+/** How far a task is in which an agent designs with the owner. See decision 022. */
+export type Designing = {
+  /** The newest brief. */
+  brief: DesignRevision,
+  /** The designs, oldest first. The owner counts them as v1, v2. */
+  versions: Array<DesignVersion>,
+  /** The steps that are done for the accepted brief. Another brief does them again. */
+  undoes: Array<string>,
+  /** Markdown that a new design starts from. */
+  template: string,
+  /** The owner's newest yes to a brief. It lets agents design and approves nothing. */
+  accepted?: Publication,
+  /** The newest of `versions`, with its text. */
+  design?: DesignRevision,
+};
+
 /** In bytes, as everything about storage. */
 export type DiskNow = {
   free: number,
@@ -2045,6 +2102,11 @@ export type InboxItem = {
   why?: string,
   /** What the worker said or did last, while it is at work. */
   step?: LatestStep,
+  /**
+   * The yes is to a design, and not to the brief of a task where nobody designs. Only with
+   * `approve_design`.
+   */
+  isDesign?: boolean,
 };
 
 /**
@@ -2058,7 +2120,7 @@ export type InboxItem = {
  * it happened. `news` is what somebody wrote there, which goes to no agent before the owner sends
  * it. `rollout` is a flag that stands still until the owner answered, see `Task.rollouts`.
  */
-export type InboxKind = "question" | "result" | "stopped" | "continue" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "action" | "news" | "wish" | "to_open" | "rollout" | "to_settle";
+export type InboxKind = "question" | "result" | "stopped" | "continue" | "accept_brief" | "approve_design" | "start" | "working" | "waiting" | "lead_answered" | "done" | "branch" | "pull_request" | "action" | "news" | "wish" | "to_open" | "rollout" | "to_settle";
 
 /** One line of what needs the owner. */
 export type InboxLine = {
@@ -3027,6 +3089,10 @@ export type NewRevision = {
   text: string,
   /** The revision on screen when editing started. */
   after: number,
+  /** Present for a design in a task that has [`Designing`]. Otherwise this is a brief. */
+  isDesign?: boolean,
+  /** With `isDesign`: `Designing.accepted.number` when the owner began to write. */
+  accepted?: number,
 };
 
 export type NewTask = {
@@ -3333,6 +3399,12 @@ export type Phase = {
   proof: string,
   /** True for a phase that reports findings and must not change files. */
   readOnly: boolean,
+  /**
+   * The number of the owner's yes that a worker of it works from now, or 0: of
+   * `Designing.accepted` if it `designs`, and else of `Design.publication`. Every tap about the
+   * phase sends it as `publication`.
+   */
+  yes: number,
   status: PhaseStatus,
   /** The project's base branch has newer commits than `baseCommit`. */
   baseMoved: boolean,
@@ -3420,6 +3492,7 @@ export type Phase = {
   /** See [`WorkflowPhase`]. Steps that follow each other with one name are one phase of the task. */
   partOf?: string,
   sharesAgent?: boolean,
+  designs?: boolean,
   /**
    * The run whose agent goes on here, with the model that it had, unless the owner chooses another
    * account or model. Its tool can still refuse, and then a new one takes over. Also there while the
@@ -3687,9 +3760,14 @@ export type ProposalLine = {
   workflow: ProposalWorkflow,
   /** Markdown. */
   design: string,
-  /** Accepting the list approves this design too. Otherwise it becomes a draft. */
+  /** Accepting the list approves this design too, or accepts this brief. Otherwise it becomes a draft. */
   approves: boolean,
   waits: Array<ProposalWait>,
+  /**
+   * Present if `design` is a brief. Then the tap lets only an agent design, and `starts` has only
+   * steps for that.
+   */
+  isBrief?: boolean,
   initiativeId?: string,
   flag?: string,
   /** Absent if it takes that of its initiative or project. */
@@ -5260,6 +5338,10 @@ export type TalkState = "waits" | "with_lead" | "answered";
 
 export type Task = {
   outcome: string,
+  /**
+   * If an agent designs in this task, its revisions are briefs and designs, and `designing` says
+   * which ones are designs.
+   */
   design: Design,
   phaseDetails: Array<Phase>,
   requests: Array<HelpRequest>,
@@ -5296,6 +5378,8 @@ export type Task = {
   saidNo?: SaidNo,
   /** The task came back, and a rule of the owner would do something for it now. Absent while none would. */
   rulesRest?: RulesRest,
+  /** Set if an agent designs in it before anything is built. */
+  designing?: Designing,
   /** What its workflow leaves to the owner. Absent if that is nothing. `phases` has only what is on. */
   optional?: Array<Optional>,
   /** The steps that are off because of that. Absent if there are none. */
@@ -5894,6 +5978,11 @@ export type Workflow = {
   /** Markdown a new design starts from. */
   designTemplate: string,
   phases: Array<WorkflowPhase>,
+  /**
+   * Markdown a new brief starts from. Present exactly if an agent designs in this workflow. Then the
+   * owner writes only this.
+   */
+  briefTemplate?: string,
   /** What it leaves to the owner of each task, all of it off. Absent if that is nothing. */
   optional?: Array<Optional>,
 };
@@ -5924,6 +6013,8 @@ export type WorkflowPhase = {
    * have this. Any other step has an agent of its own.
    */
   sharesAgent?: boolean,
+  /** Present if it comes before the approval: it designs, or reviews a design. */
+  designs?: boolean,
   /** Present if it is the independent review, which ends with a word. */
   review?: boolean,
   /** Present if it or its phase is off until the owner switches it on for a task. */
@@ -6059,6 +6150,7 @@ export type YesToDrafts = {
 export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [field: string]: string } } = {
   About: { kind: "AboutKind" },
   AboutKind: ["task", "question", "result", "artifact"],
+  AcceptBrief: { closes: "SeenRequest", stops: "SeenWorker", startsItself: "ByItself" },
   AcceptBy: { who: "AcceptWho", needs: "AcceptNeed" },
   AcceptNeed: ["checks_passed", "independent_review"],
   AcceptProposal: { flags: "AwaitedFlag", starts: "LineStart", usual: "UsualAgent", drafts: "YesToDrafts", optional: "LineOptional" },
@@ -6136,6 +6228,8 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   Delivery: { state: "DeliveryState" },
   DeliveryState: ["waiting", "delivered", "failed"],
   Design: { revisions: "RevisionLine", latest: "DesignRevision", publication: "Publication", edit: "DesignEdit", untouched: "Untouched" },
+  DesignVersion: { reviews: "RunOfTask", wrote: "RunOfTask" },
+  Designing: { brief: "DesignRevision", versions: "DesignVersion", accepted: "Publication", design: "DesignRevision" },
   Downloads: { preparing: "Preparing" },
   Draft: { mentions: "Mentions" },
   DropTask: { stops: "SeenWorker" },
@@ -6165,7 +6259,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   InPause: { waits: "SeenWorker" },
   Inbox: { items: "InboxItem", sorted: "Sorted", lines: "InboxLine", proposals: "ListWaits", paused: "WaitsThere" },
   InboxItem: { section: "Section", kind: "InboxKind", step: "LatestStep" },
-  InboxKind: ["question", "result", "stopped", "continue", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "action", "news", "wish", "to_open", "rollout", "to_settle"],
+  InboxKind: ["question", "result", "stopped", "continue", "accept_brief", "approve_design", "start", "working", "waiting", "lead_answered", "done", "branch", "pull_request", "action", "news", "wish", "to_open", "rollout", "to_settle"],
   InboxLine: { of: "LineOf", priority: "Priority" },
   Incoming: { id: "VersionOf", whose: "Whose", files: "TheirFile", earlier: "EarlierReview" },
   Initiative: { warning: "CompletionWarning", rulesRest: "RulesRest", priority: "Ranked", state: "InitiativeState", running: "RunningWorker" },
@@ -6323,7 +6417,7 @@ export const KNOWN: { readonly [type: string]: readonly string[] | { readonly [f
   SuggestedWho: ["lead_when_sure", "lead"],
   TakeUpTask: { opens: "SeenInitiative" },
   TalkState: ["waits", "with_lead", "answered"],
-  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rulesRest: "RulesRest", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
+  Task: { design: "Design", phaseDetails: "Phase", requests: "HelpRequest", artifacts: "TaskArtifact", rollouts: "Rollout", plan: "TaskPlan", startsItself: "StartsItself", startsBefore: "StartsShown", pullRequest: "SentPullRequest", leftOut: "LeftOut", rest: "Rest", cameFrom: "CameFrom", review: "Review", wish: "Wish", saidNo: "SaidNo", rulesRest: "RulesRest", designing: "Designing", optional: "Optional", offSteps: "OffStep", rolloutPlans: "RolloutPlans", drafts: "AllowsDrafts", phases: "PhaseLine", stage: "TaskStage", waits: "WaitLine", priority: "Ranked" },
   TaskArtifact: { artifact: "ArtifactSummary", held: "ArtifactNews", waiting: "ArtifactNews" },
   TaskPlan: { waits: "Wait", words: "Word", dropped: "DroppedTask" },
   TaskStage: ["open", "on_its_way", "done", "dropped"],

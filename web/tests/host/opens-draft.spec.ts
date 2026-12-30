@@ -21,7 +21,7 @@ test("without an artifact type that opens one the design is approved all the sam
   await page.getByRole("button", { name: "Read this branch" }).click();
   await expect(page.getByRole("region", { name: "On GitHub" })).toContainText("Orchard reads the branch main of github.com/tide/timer.");
 
-  await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Build a change" });
+  await newTask(page, project, { title: "Quiet hours", outcome: "At night nothing rings.", workflow: "Small change" });
   const main = page.getByRole("main");
   await expect(main).toContainText("No draft opens by itself. No artifact type opens pull requests here.");
   await (await startLater(page)).click();

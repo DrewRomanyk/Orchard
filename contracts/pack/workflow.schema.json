@@ -24,7 +24,11 @@
       "oneOf": [
         { "items": { "$ref": "#/$defs/phase" } },
         { "items": { "$ref": "#/$defs/step", "properties": { "ownAgent": false } } }
-      ]
+      ],
+      "prefixItems": [true],
+      "items": { "properties": { "designs": false } },
+      "if": { "prefixItems": [{ "required": ["designs"] }] },
+      "then": { "minItems": 2 }
     }
   },
   "$defs": {
@@ -36,6 +40,10 @@
       "properties": {
         "name": { "$ref": "#/$defs/text", "maxLength": 60 },
         "optional": { "$ref": "#/$defs/optional" },
+        "designs": {
+          "description": "In this phase an agent designs with the owner. Only the first one can be it, and the workflow then has a brief.md. The next phase begins once the owner approved the design.",
+          "const": true
+        },
         "steps": {
           "type": "array", "minItems": 1, "maxItems": 12,
           "contains": { "not": { "required": ["optional"] } },
@@ -44,7 +52,14 @@
         }
       },
       "if": { "properties": { "steps": { "prefixItems": [{ "required": ["review"] }] } } },
-      "then": { "properties": { "steps": { "maxItems": 1 } } }
+      "then": { "properties": { "steps": { "maxItems": 1 } } },
+      "dependentSchemas": { "designs": { "properties": {
+        "optional": false,
+        "steps": {
+          "prefixItems": [{ "$ref": "#/$defs/designStep", "properties": { "review": false } }],
+          "items": { "$ref": "#/$defs/designStep" }
+        }
+      } } }
     },
     "step": {
       "type": "object",
@@ -83,6 +98,10 @@
           "items": { "enum": ["checks_passed"] }
         } } }
       } }
+    },
+    "designStep": {
+      "description": "A step of the phase that designs. Nobody accepts it, because only the owner's yes to the design ends that phase.",
+      "properties": { "readOnly": { "const": true }, "optional": false, "accept": false }
     },
     "optional": {
       "description": "One sentence on when this is worth having. It is off until the owner switches it on in the approval of a design.",

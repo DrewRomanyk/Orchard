@@ -21,6 +21,7 @@ use sqlx::{Result, Row, SqliteConnection, sqlite::SqliteRow};
 use crate::{
     Named, PluginRun, Steered, Store, archives,
     board::{Board, Look, PlanView},
+    briefs,
     checks::{CheckState, ProjectCheck},
     conversations::{self, SameAgent, could_go_on},
     home::{self, Priorities, Step},
@@ -392,6 +393,8 @@ pub struct TaskSummary {
     pub revision: i64,
     pub revised_at: String,
     pub publication: Option<Publication>,
+    /// Set if an agent designs in it before anything is built.
+    pub designing: Option<Designing>,
     /// The steps that are on, and those that are off.
     pub phases: Vec<PhaseSummary>,
     pub off: Vec<OffStep>,
@@ -437,9 +440,13 @@ pub struct PhaseSummary {
     /// Its place among all steps of the workflow, from 1, also among those that are off.
     pub number: u32,
     pub name: String,
+    /// It comes before the approval, see [`crate::NewPhase`].
+    pub designs: bool,
     pub status: Status,
     /// When the oldest message came that waits for its next worker.
     pub told_at: Option<String>,
+    /// Since when the last of that waits.
+    pub told_last: Option<String>,
     /// The newest one.
     pub run: Option<RunView>,
     /// The newest one that a reopened phase did not undo.
@@ -462,6 +469,9 @@ pub struct TaskView {
     pub revisions: Vec<Revision>,
     /// The text of the newest revision.
     pub text: String,
+    /// The texts of the newest brief and of the newest design, if an agent designs in it.
+    pub brief: Option<String>,
+    pub design: Option<String>,
     /// What changed since the approved revision, if the newest one is not approved.
     pub edit: Option<Edit>,
     /// The open questions that the next approval closes.
@@ -477,6 +487,38 @@ pub struct TaskView {
     pub rest: Option<Rest>,
     /// What its workflow leaves to the owner.
     pub optional: Vec<OptionalView>,
+}
+
+/// How far a task is with its design. See decision 022.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Designing {
+    /// The revision of the newest brief.
+    pub brief: i64,
+    /// The owner's newest yes to a brief.
+    pub accepted: Option<AcceptedBrief>,
+    /// Oldest first.
+    pub versions: Vec<DesignVersion>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcceptedBrief {
+    pub number: i64,
+    pub revision: i64,
+    pub by: String,
+    pub at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DesignVersion {
+    pub revision: i64,
+    pub by: String,
+    pub at: String,
+    /// The phase and the run whose agent wrote it. `None` if the owner did.
+    pub wrote: Option<(String, i64)>,
+    /// The yes to a brief that it was written for. The owner's own is for the newest one then.
+    pub publication: i64,
+    /// Every run that was to review exactly this one, with its phase, in order.
+    pub reviews: Vec<(String, i64)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -498,6 +540,7 @@ pub struct PhaseView {
     /// See [`crate::NewPhase`].
     pub part_of: Option<String>,
     pub shares_agent: bool,
+    pub designs: bool,
     /// Whose agent goes on here, if its tool can and nobody chooses another one. `None` also once the step is
     /// done.
     pub same_agent: Option<SameAgent>,
@@ -627,7 +670,7 @@ pub struct MessageView {
     pub commit: String,
     /// The end of what that run printed, as long as no later run on that commit replaced it.
     pub output: String,
-    /// A note from before the current approval, or handled before earlier work was reopened.
+    /// A note from before the current approval, or handled before earlier work was reopened. Or the news of a yes that a newer one followed.
     pub outdated: bool,
     pub author: String,
     pub at: String,
@@ -1098,13 +1141,25 @@ impl Store {
         .await?;
         let text = revision(&mut tx, space, task, summary.revision).await?;
         let text = text.unwrap_or_default();
+        let (mut brief, mut design) = (None, None);
+        if let Some(now) = &summary.designing {
+            brief = revision(&mut tx, space, task, now.brief).await?;
+            if let Some(newest) = now.versions.last() {
+                design = revision(&mut tx, space, task, newest.revision).await?;
+            }
+        }
         let approved = summary.publication.as_ref().map(|p| p.revision);
-        let edit = match approved.filter(|approved| *approved != summary.revision) {
-            Some(approved) => {
+        // A brief that nobody accepted can be newer than the design, and it is no other design.
+        let newest = match &summary.designing {
+            Some(now) => (now.versions.last()).map(|newest| (newest.revision, design.as_ref())),
+            None => Some((summary.revision, Some(&text))),
+        };
+        let edit = match approved.zip(newest).filter(|(old, (new, _))| old != new) {
+            Some((approved, (_, newest))) => {
                 let old = revision(&mut tx, space, task, approved).await?;
                 Some(compare(
                     &old.unwrap_or_default(),
-                    &text,
+                    newest.map_or("", String::as_str),
                     &cited(&summary.requests),
                 ))
             }
@@ -1140,6 +1195,8 @@ impl Store {
                 .map(|(number, author, at)| Revision { number, author, at })
                 .collect(),
             text,
+            brief,
+            design,
             edit,
             closes,
             phases,
@@ -1644,7 +1701,43 @@ impl TaskLine {
     }
 }
 
+impl TaskView {
+    /// The number of the owner's yes that a worker of this step works from now, or 0: a yes to the brief
+    /// for a step that designs, and else the approval.
+    pub fn yes_for(&self, position: usize) -> i64 {
+        self.summary.yes(self.phases[position].designs)
+    }
+
+    /// Whether nothing comes before it on its side of the approval. Then it starts at the base branch.
+    pub fn begins(&self, position: usize) -> bool {
+        let before = position.checked_sub(1).map(|before| &self.phases[before]);
+        before.is_none_or(|before| before.designs != self.phases[position].designs)
+    }
+}
+
+impl Designing {
+    /// The newest version if it was written for the accepted brief, with its place among all of them,
+    /// from 1.
+    pub fn current(&self) -> Option<(usize, &DesignVersion)> {
+        let accepted = self.accepted.as_ref()?;
+        let newest = self.versions.last()?;
+        (newest.publication == accepted.number).then_some((self.versions.len(), newest))
+    }
+}
+
 impl TaskSummary {
+    /// See [`TaskView::yes_for`].
+    pub fn yes(&self, designs: bool) -> i64 {
+        let accepted = self
+            .designing
+            .as_ref()
+            .and_then(|now| now.accepted.as_ref());
+        match designs {
+            true => accepted.map_or(0, |yes| yes.number),
+            false => self.publication.as_ref().map_or(0, |yes| yes.number),
+        }
+    }
+
     /// The names of all steps of its workflow, in order.
     pub fn steps(&self) -> Vec<&str> {
         let on = self.phases.iter().map(|phase| (phase.number, &*phase.name));
@@ -1829,6 +1922,7 @@ async fn summaries(
     let priorities = Priorities::read(tx, space).await?;
     let mut phases = phase_summaries(tx, space, task, &look).await?;
     let mut off = optional::off(tx, space, task).await?;
+    let mut designing = briefs::read(tx, space, task).await?;
     let mut asked: BTreeMap<String, Vec<RequestView>> = BTreeMap::new();
     for request in requests(tx, space, task, None).await? {
         asked.entry(request.task.clone()).or_default().push(request);
@@ -1857,6 +1951,7 @@ async fn summaries(
             revision: row.try_get("latest")?,
             revised_at: row.try_get("revised_at")?,
             publication,
+            designing: designing.remove(&id),
             phases: phases.remove(&id).unwrap_or_default(),
             off: off.remove(&id).unwrap_or_default(),
             requests: asked.remove(&id).unwrap_or_default(),
@@ -1885,7 +1980,7 @@ async fn phase_summaries(
         "
         FROM runs r JOIN workers w USING(space,phase,generation)
         JOIN phases p ON p.space=r.space AND p.id=r.phase
-        JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
+        JOIN step_yeses b ON b.space=r.space AND b.phase=r.phase AND b.number=r.publication
         WHERE r.space=?1 AND p.task IS NOT NULL AND (?2 IS NULL OR p.task=?2)
         AND r.generation=(SELECT max(n.generation) FROM workers n
             WHERE n.space=r.space AND n.phase=r.phase)"
@@ -1907,7 +2002,7 @@ async fn phase_summaries(
             AND r.decision IS NULL AND EXISTS (SELECT 1 FROM lead_queue q
                 WHERE q.space=r.space AND q.result=r.id) AS with_lead
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
-        JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
+        JOIN step_yeses b ON b.space=r.space AND b.phase=r.phase AND b.number=r.publication
         LEFT JOIN result_decisions d ON d.space=r.space AND d.result=r.id
         LEFT JOIN result_offers o ON o.space=r.space AND o.result=r.id
         WHERE r.space=?1 AND (?2 IS NULL OR p.task=?2) AND r.superseded=0 ORDER BY r.generation",
@@ -1924,10 +2019,13 @@ async fn phase_summaries(
         results.insert(row.try_get::<String, _>("phase")?, result);
     }
     let rows = sqlx::query(
-        "SELECT f.*, p.name, (SELECT min(e.at) FROM deliveries d
+        "WITH waits_for AS NOT MATERIALIZED (SELECT d.phase, e.at FROM deliveries d
             JOIN events e ON e.space=d.space AND e.seq=d.seq
-            WHERE d.space=f.space AND d.phase=f.phase AND d.state IN ('pending','leased')
-            AND e.kind IN ('decision','interpretation','note','design')) AS told_at
+            WHERE d.space=?1 AND d.state IN ('pending','leased')
+            AND e.kind IN ('decision','interpretation','note','design'))
+        SELECT f.*, p.name, p.designs,
+        (SELECT min(at) FROM waits_for m WHERE m.phase=f.phase) AS told_at,
+        (SELECT max(at) FROM waits_for m WHERE m.phase=f.phase) AS told_last
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
         WHERE f.space=?1 AND f.task IS NOT NULL AND (?2 IS NULL OR f.task=?2) ORDER BY f.position",
     )
@@ -1947,8 +2045,10 @@ async fn phase_summaries(
             tries: tries::view(&mut *tx, space, yes, &id, status, had).await?,
             number: row.try_get("position")?,
             name: row.try_get("name")?,
+            designs: row.try_get("designs")?,
             status,
             told_at: row.try_get("told_at")?,
+            told_last: row.try_get("told_last")?,
             run: runs.remove(&id),
             after_limit: view(status, after.remove(&id)),
             result: results.remove(&id),
@@ -1988,7 +2088,7 @@ async fn requests(
     }
     let rows = sqlx::query(
         "SELECT r.*, b.revision, t.project, n.account FROM requests r
-        JOIN publications b ON b.space=r.space AND b.task=r.task AND b.number=r.publication
+        JOIN step_yeses b ON b.space=r.space AND b.phase=r.phase AND b.number=r.publication
         JOIN tasks t ON t.space=r.space AND t.id=r.task
         JOIN runs n ON n.space=r.space AND n.phase=r.phase AND n.generation=r.generation
         WHERE r.space=?1 AND (?2 IS NULL OR r.task=?2) AND (?3 IS NULL OR r.id=?3)
@@ -2122,7 +2222,7 @@ const RUNS: &str = concat!(
     "
     FROM runs r JOIN workers w USING(space,phase,generation)
     JOIN phases p ON p.space=r.space AND p.id=r.phase
-    JOIN publications b ON b.space=p.space AND b.task=p.task AND b.number=r.publication
+    JOIN step_yeses b ON b.space=r.space AND b.phase=r.phase AND b.number=r.publication
     WHERE r.space=?1 AND p.task=?2 ORDER BY r.generation DESC"
 );
 
@@ -2153,7 +2253,7 @@ const EVIDENCE: &str = "SELECT e.*, s.files, f.files IS s.files AND EXISTS (
 macro_rules! earlier_approval {
     () => {
         "e.revision<>(SELECT coalesce(max(b.number),0)
-        FROM publications b WHERE b.space=p.space AND b.task=p.task)"
+        FROM step_yeses b WHERE b.space=p.space AND b.phase=p.id)"
     };
 }
 
@@ -2162,7 +2262,9 @@ macro_rules! earlier_approval {
 const WAITING: &str = concat!("SELECT d.phase, d.id, e.kind, e.key, e.value, e.author, e.at, ", note_fate!(), ",
     coalesce(o.consequence,'') AS consequence, coalesce(k.output,'') AS output,
     iif(e.kind='check_changed',e.revision,'') AS ran_on,
-    e.kind='note' AND ", earlier_approval!(), " AS outdated
+    e.kind='note' AND ", earlier_approval!(), " OR
+    e.kind='design' AND e.value<>(SELECT max(b.number) FROM step_yeses b
+        WHERE b.space=p.space AND b.phase=p.id) AS outdated
     FROM deliveries d JOIN events e ON e.space=d.space AND e.seq=d.seq
     LEFT JOIN answers a ON a.space=d.space AND a.request=e.artifact AND a.kind=e.kind
     LEFT JOIN responses o ON o.space=a.space AND o.id=a.response
@@ -2207,8 +2309,8 @@ macro_rules! said {
     LEFT JOIN responses o ON o.space=a.space AND o.id=a.response
     WHERE d.space=?1 AND e.connection IS NULL
     AND (e.kind='note' OR e.kind IN ('decision','interpretation') AND q.generation>p.redo_after
-        AND q.publication=(SELECT max(b.number) FROM publications b
-            WHERE b.space=p.space AND b.task=p.task))
+        AND q.publication=(SELECT max(b.number) FROM step_yeses b
+            WHERE b.space=q.space AND b.phase=q.phase))
     AND NOT (e.kind='interpretation' AND EXISTS (SELECT 1 FROM answers n
         WHERE n.space=d.space AND n.request=e.artifact AND n.kind='decision'))
     "
@@ -2289,7 +2391,8 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
     let mut joined = by_phase(tx, JOINED, of, JoinedView::from).await?;
     let mut taken_up = by_phase(tx, TAKEN_UP, of, MessageView::from).await?;
     let rows = sqlx::query(
-        "SELECT f.*, p.purpose, p.proof, p.read_only, p.review, p.part_of, p.shares_agent, p.skills, s.note AS save_note, s.at AS save_at,
+        "SELECT f.*, p.purpose, p.proof, p.read_only, p.review, p.part_of, p.shares_agent, p.designs,
+        p.skills, s.note AS save_note, s.at AS save_at,
         w.state='fenced' AS fenced, w.own_logins, w.stopped, w.automatic,
         (SELECT o.let_go FROM ran_on o WHERE o.space=f.space AND o.phase=f.phase
             AND o.generation=f.generation) AS had_process,
@@ -2356,6 +2459,7 @@ async fn phases(tx: &mut SqliteConnection, space: &str, task: &str) -> Result<Ve
             review: row.try_get("review")?,
             part_of: row.try_get("part_of")?,
             shares_agent: row.try_get("shares_agent")?,
+            designs: row.try_get("designs")?,
             same_agent: None,
             skills: from_json(row.try_get("skills")?)?,
             base: facts.started_from,

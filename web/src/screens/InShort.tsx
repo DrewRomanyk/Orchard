@@ -7,7 +7,7 @@ import { updateWords } from "../ui/kinds.ts";
 import { Quote } from "../ui/parts.tsx";
 import { useClock } from "../ui/settings.ts";
 import { useMinute, useRead } from "../ui/use.ts";
-import { count, howLong, withoutOf } from "../ui/words.ts";
+import { count, howLong, itemWord, withoutOf } from "../ui/words.ts";
 import { onItsWay } from "./pullRequestView.ts";
 import { Wrong } from "./Wrong.tsx";
 import type { ReactNode } from "react";
@@ -21,10 +21,10 @@ export const COVERS = "font-semibold text-foreground no-underline outline-none a
 export interface Says { kind: string; state: State | "complete"; title: ReactNode; about?: ReactNode; standalone?: boolean }
 
 const KIND: Partial<Record<InboxItem["kind"], string>> = {
-  question: "Question", result: "Result", approve_design: "Brief", start: "Start", continue: "Continue", stopped: "Stopped", branch: "Branch", pull_request: "Pull request", wish: "Pull request", to_open: "Pull request", to_settle: "Pull request", rollout: "Flag", action: "To send", news: "Updates",
+  question: "Question", result: "Result", accept_brief: "Brief", approve_design: "Approval", start: "Start", continue: "Continue", stopped: "Stopped", branch: "Branch", pull_request: "Pull request", wish: "Pull request", to_open: "Pull request", to_settle: "Pull request", rollout: "Flag", action: "To send", news: "Updates",
 };
 
-const STANDALONE = new Set<InboxItem["kind"]>(["approve_design", "branch", "stopped", "continue", "start"]);
+const STANDALONE = new Set<InboxItem["kind"]>(["accept_brief", "approve_design", "branch", "stopped", "continue", "start"]);
 
 export function saysOf({ line, item, list: waits, thread, draft, initiative }: Waiting, tasks: TaskSummary[] | undefined): Says {
   if (item) {
@@ -36,7 +36,7 @@ export function saysOf({ line, item, list: waits, thread, draft, initiative }: W
     const about = item.kind === "question" || item.kind === "action" ? <>{item.questions !== undefined && `${count(item.questions, "question")}: `}<Inert text={item.title} /></>
       : item.kind === "news" ? <News item={item} />
       : item.kind === "result" || item.kind === "to_open" || item.kind === "to_settle" ? <Inert text={item.detail} />
-      : item.kind === "approve_design" ? "Brief to approve"
+      : item.kind === "accept_brief" || item.kind === "approve_design" ? itemWord(item)
       : item.kind === "branch" ? <>The result of <Inert text={name} /> is not in your repository</>
       : item.kind === "pull_request" ? "It stopped halfway"
       : item.kind === "rollout" ? <Inert text={item.detail} />

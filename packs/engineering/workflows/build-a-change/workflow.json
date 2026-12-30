@@ -1,8 +1,21 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "name": "Build a change",
-  "description": "Add or change one behavior whose design is settled. Use Fix a bug when something is broken and Decide a design when the direction is open.",
+  "description": "Add or change one behavior. An agent asks you what is open and writes the design, and another one builds what you approved. Use Small change when nothing is open, Fix a bug when something is broken and Decide a design when only the direction is wanted.",
   "phases": [
+    {
+      "name": "Design",
+      "designs": true,
+      "steps": [
+        {
+          "name": "Draft the design",
+          "purpose": "Find out what the brief means before you decide how it is built. Read the brief, the code that owns this behavior and the decisions about it. List what is open. Settle from the repository what it can settle. Ask the owner everything else together, each question with what its answer changes and the one you recommend. Ask again only if an answer opens something new, and stop once no answer would change the design. Then fill in every section of the form with write_design: acceptance cases that a person can try, also for what goes wrong, what stays as it is, and which other ways you left out and why. Change no file and build nothing.",
+          "readOnly": true,
+          "skills": ["design"],
+          "proof": "A saved design in which every section of the form is filled in. It follows each answer of the owner, and says where the brief and the repository disagree. What nobody has decided is named as open and not filled in as if it were."
+        }
+      ]
+    },
     {
       "name": "Build",
       "steps": [

@@ -5,6 +5,7 @@ import { Button } from "../components/button.tsx";
 import { SearchMenu, SearchRows, type FoundGroup } from "../components/command.tsx";
 import { findTasks } from "../frame/find.ts";
 import { Inert } from "../text/Text.tsx";
+import { textAt } from "../ui/design.ts";
 import { Fields, useEdit } from "../ui/form.tsx";
 import { useDeciding } from "../ui/deciding.tsx";
 import { Act, Field, Wait } from "../ui/parts.tsx";
@@ -22,7 +23,7 @@ const REASON = 300;
 const COUNTS_AS_YOURS = "What you set counts as yours, so the Lead cannot loosen it. ";
 
 const UNTIL: Record<Point, string> = {
-  design_approved: "Its brief is approved", accepted: "It is accepted", merged: "It is merged", flag_some: "Its flag is on for some people",
+  design_approved: "It is approved", accepted: "It is accepted", merged: "It is merged", flag_some: "Its flag is on for some people",
   flag_everyone: "Its flag is on for everyone", done: "It is done: merged, and on for everyone if it has a flag",
 };
 
@@ -48,7 +49,7 @@ function stepsOf(task: Task): { steps: { value: string; name: string; out?: bool
   const all = everyStep(task);
   const open = all.findIndex((p) => "status" in p && !isFinished(p));
   return {
-    steps: [{ value: "designing", name: "Writing the brief" }, ...all.map((p) => ("status" in p ? { value: `phase ${p.name}`, name: p.name } : { value: `phase ${p.name}`, name: `${p.name} (left out)`, out: true })), { value: "merging", name: "Merging, which you do" }],
+    steps: [{ value: "designing", name: `Writing the ${textAt(task, "design").word}` }, ...all.map((p) => ("status" in p ? { value: `phase ${p.name}`, name: p.name } : { value: `phase ${p.name}`, name: `${p.name} (left out)`, out: true })), { value: "merging", name: "Merging, which you do" }],
     at: !task.design.publication ? 0 : open < 0 ? all.length + 1 : open + 1,
   };
 }
@@ -62,7 +63,7 @@ const samePoint = (one: Listed, other: Listed) => one.on === other.on && one.unt
 /** What stands in the way of the step that the task is at, and what the owner can do there once no other task does. */
 const freed = (task: Task): [step: string, then: string] | undefined => {
   const phase = task.phaseDetails.find((p) => !isFinished(p));
-  return !task.design.publication ? ["Writing the brief", "you can approve its brief"] : !phase ? ["Merging", "you can merge it"]
+  return !task.design.publication ? [`Writing the ${textAt(task, "design").word}`, `you can approve its ${textAt(task, "design").word}`] : !phase ? ["Merging", "you can merge it"]
     : phase.status === "blocked" ? [phase.name, "you can start it"] : undefined;
 };
 
@@ -110,7 +111,7 @@ function WaitRows({ task, change, close, form }: { task: Task; change: Change; c
     const now = tasks.value?.find(({ id }) => id === one.id);
     return !now ? "It is not here any more." : now.stage === "dropped" ? "It was dropped." : now.stage === "done" ? "It is done." : could.value?.not.find(({ taskId }) => taskId === one.id)?.why;
   };
-  const step = at && (at.step === "designing" ? "Writing the brief" : at.step === "merging" ? "Merging" : at.phase!);
+  const step = at && (at.step === "designing" ? `Writing the ${textAt(task, "design").word}` : at.step === "merging" ? "Merging" : at.phase!);
   const running = task.phaseDetails.filter((p) => p.status === "working").map((p) => p.name);
   const refusal = [tasks, could, projects].find((one) => one.value === undefined && one.refusal)?.refusal;
   return (

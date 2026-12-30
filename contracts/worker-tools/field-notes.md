@@ -6,7 +6,7 @@ Run from the repository root after the Host tests have built. The first run also
 mise exec -- uv run --no-project --with tiktoken==0.12.0 contracts/worker-tools/measure.py
 ```
 
-The script gets Orchard's prompts, MCP instructions and complete listed tools from the Host. It starts a temporary Host with stand-ins for Build a change → Implement, a Lead with one owner request and a thread without files. It includes the first brief and message replies. Paths, timestamps and the base commit have fixed labels. A different design, history, selected skills or command inventory changes the cost. Runner and provider wrappers are outside this comparison. A client that defers tools can pay less up front.
+The script gets Orchard's prompts, MCP instructions and complete listed tools from the Host. It starts a temporary Host with stand-ins for Small change → Implement, a Lead with one owner request and a thread without files. It includes the first brief and message replies. Paths, timestamps and the base commit have fixed labels. A different design, history, selected skills or command inventory changes the cost. Runner and provider wrappers are outside this comparison. A client that defers tools can pay less up front.
 
 “Before calls” counts the prompt, server instructions and full tool list. Totals also include the two opening replies. Words include JSON names and numbers. Tokens use o200k_base and compact tool JSON including metadata. Repeats count words covered by a run of eight matching words in an earlier component, ignoring case and punctuation. They miss paraphrases and repeats inside a component. Required counts sum each object's own required fields even under optional parents. Fields count each named input path once per tool, including containers.
 

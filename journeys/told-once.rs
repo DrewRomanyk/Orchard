@@ -102,6 +102,7 @@ impl Desk {
             review: false,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &[],
         };
         let task = NewTask {
@@ -122,6 +123,7 @@ impl Desk {
             newest: 1,
             publication: 0,
             plan: 0,
+            accepted: 0,
             closes: &[],
             stops: &[],
             outdates: &[],

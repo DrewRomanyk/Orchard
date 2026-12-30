@@ -645,11 +645,12 @@ async fn why_owner(
         all if all.iter().all(|(_, state, _)| *state == CheckState::Pass) => Checks::Passed,
         _ => Checks::NotPassed,
     };
-    // A review that said no about this commit counts also after somebody asked for another one.
+    // A review that said no about this commit counts also after somebody asked for another one. The
+    // review of a design counts its yes in another table, so its number can be the same by chance.
     let reviews: Vec<(String, String, bool)> = sqlx::query_as(
         "SELECT r.phase, r.review, r.superseded=0 AND r.decision IS NOT 'sent_back'
         FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
-        WHERE r.space=? AND p.task=? AND r.files=? AND r.publication=?
+        WHERE r.space=? AND p.task=? AND p.designs=0 AND r.files=? AND r.publication=?
         AND r.review IS NOT NULL ORDER BY r.rowid",
     )
     .bind(space)

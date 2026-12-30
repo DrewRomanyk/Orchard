@@ -144,6 +144,7 @@ impl Desk {
             review: false,
             part_of: None,
             shares_agent: false,
+            designs: false,
             skills: &[],
         };
         let task = NewTask {
@@ -184,6 +185,7 @@ impl Desk {
             newest: revision,
             publication,
             plan: self.plan(task).await?.version,
+            accepted: 0,
             closes: &[],
             stops: &[],
             outdates,
@@ -345,11 +347,7 @@ impl Desk {
         base: &str,
     ) -> Result<Tapped<Handed>> {
         let view = self.store.task("home", task).await?.unwrap();
-        let publication = view
-            .summary
-            .publication
-            .as_ref()
-            .map_or(0, |now| now.number);
+        let publication = view.yes_for(position);
         self.start_ordered(
             task,
             position,

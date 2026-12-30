@@ -9,11 +9,11 @@ use orchard_store::{
     Returned, RunView, TaskView, TryView, Worker,
 };
 
-use super::{Orchard, Reply, SPACE, blocking, newer, nothing_here, show};
+use super::{Orchard, Reply, SPACE, blocking, newer, nothing_here, optional, show};
 use crate::{
     desk::{
-        ApprovedDesign, Brief, BriefTask, Checked, Claim, EarlierResult, MadeBy, SkillToRead,
-        ToldBefore, ToldThere,
+        AcceptedBrief, ApprovedDesign, Brief, BriefTask, Checked, Claim, DesignSoFar,
+        EarlierResult, MadeBy, SkillToRead, ToDesign, ToldBefore, ToldThere,
     },
     secret::hash,
     types::{Problem, Refusal, Save},
@@ -69,6 +69,7 @@ fn in_a_thread(reads: Option<(&FolderRead, String)>) -> Brief {
         read_only: true,
         review: None,
         design: None,
+        designing: None,
         last_save: None,
         base_commit: None,
         newer_base: None,
@@ -235,8 +236,12 @@ fn to_read(skill: &Skill, pack: &str) -> SkillToRead {
     }
 }
 
-pub(super) fn subject_revision(publication: i64) -> String {
-    format!("publication-{publication}")
+/// Which yes of the owner a question is about, as [`orchard_store::Standing::publication`] counts them.
+pub(super) fn subject_revision(designs: bool, publication: i64) -> String {
+    match designs {
+        true => format!("brief-{publication}"),
+        false => format!("publication-{publication}"),
+    }
 }
 
 /// What a task keeps of its workflow. `fingerprint` differs as soon as anything in `text` does.
@@ -351,9 +356,12 @@ pub fn told_about<'a>(
 ) -> impl Iterator<Item = (&'a PhaseSummary, &'a PhaseView, &'a ResultView)> {
     let number = view.summary.phases[position].number as usize;
     let named = &snapshot.workflow.steps[number - 1].earlier_results;
+    // What came before the approval of the design counts only as far as it stands in the design.
+    let designs = view.phases[position].designs;
     let before = view.summary.phases.iter().zip(&view.phases).take(position);
     let before =
         before.filter(move |(line, _)| named.as_ref().is_none_or(|n| n.contains(&line.name)));
+    let before = before.filter(move |(_, full)| full.designs == designs);
     before.filter_map(|(line, full)| {
         let result = line.result.as_ref();
         let accepted = |r: &&ResultView| r.decision.as_ref().is_some_and(|d| d.accepted);
@@ -393,10 +401,10 @@ fn earlier(
         // Its own agent heard it in this conversation.
         let told = told_there.get(&full.id).filter(|_| !is_yours);
         let told = told.into_iter().flatten().map(|one| {
-            let said = show::message(&one.said);
+            let said = show::message(&one.said, full.designs);
             ToldThere {
                 kind: said.kind,
-                subject_revision: subject_revision(one.publication),
+                subject_revision: subject_revision(full.designs, one.publication),
                 text: said.text,
                 at: said.at,
             }
@@ -448,6 +456,13 @@ const REVIEW: &str = "This phase is the independent review. Its result ends with
     something small that can stay stands in `summary` then. The word is yours, and Orchard does \
     not test it.";
 
+const REVIEW_OF_A_DESIGN: &str = "This phase is the independent review of the one version of a design \
+    that `designSoFar` holds, before the owner decides on it. Its result ends with one word in `review` \
+    of finish_phase: `clear` if it can be built as it stands, otherwise `findings`. Name each finding in \
+    `gaps`, with the heading that it is about, and also what you should have looked at and could not. \
+    `clear` goes only with empty `gaps`, so something small that can stay stands in `summary` then. The \
+    word is yours, and it approves nothing.";
+
 const REVIEW_OF_OTHERS: &str = "This phase reviews a pull request. Name what you found in \
     `findings` of finish_phase, each with its place in the reviewed commit, and in `gaps` only what \
     you should have looked at and could not. End with one word in `review`: `clear` if `gaps` is \
@@ -466,12 +481,20 @@ const GOES_ON: &str = "You go on in your own conversation. This tells what is ne
     left out. If their exact text is gone, call get_brief again: from then on it gives \
     everything.";
 
+/// The same for one that designs. Its brief is short and the newest version may be the owner's, so both
+/// are always there.
+const DESIGN_GOES_ON: &str = "You go on in your own conversation. This tells what is new or may have \
+    changed since your last run. The skills are the ones that you read, so they are left out. If their \
+    exact text is gone, call get_brief again: from then on it gives everything.";
+
 #[cfg(test)]
 pub(super) const A_SHORT_ONE: &str = NEXT_STEP;
 
 /// Whether this text of a brief leaves something out. A text that quotes these words only counts for less.
 pub(super) fn has_only_news(brief: &str) -> bool {
-    [GOES_ON, NEXT_STEP].iter().any(|says| brief.contains(says))
+    [GOES_ON, NEXT_STEP, DESIGN_GOES_ON]
+        .iter()
+        .any(|says| brief.contains(says))
 }
 
 impl Orchard {
@@ -515,11 +538,74 @@ impl Orchard {
         Ok(Some(ApprovedDesign {
             title: task.title.clone(),
             publication: approved.number,
-            subject_revision: subject_revision(approved.number),
+            subject_revision: subject_revision(false, approved.number),
             revision: approved.revision,
             acceptance: acceptance(&text),
             text,
         }))
+    }
+
+    /// What the owner said yes to before there is a design, and the text of it.
+    pub(super) async fn accepted_brief(&self, view: &TaskView) -> Reply<Option<AcceptedBrief>> {
+        let accepted = view
+            .summary
+            .designing
+            .as_ref()
+            .and_then(|now| now.accepted.as_ref());
+        let Some(accepted) = accepted else {
+            return Ok(None);
+        };
+        let text = self
+            .store
+            .revision(SPACE, &view.summary.id, accepted.revision);
+        Ok(Some(AcceptedBrief {
+            title: view.summary.title.clone(),
+            subject_revision: subject_revision(true, accepted.number),
+            revision: accepted.revision,
+            text: text.await?.unwrap_or_default(),
+        }))
+    }
+
+    async fn to_design(
+        &self,
+        worker: &Worker,
+        view: &TaskView,
+        phase: &PhaseView,
+        snapshot: &Snapshot,
+    ) -> Reply<ToDesign> {
+        let brief = self.accepted_brief(view).await?;
+        let (Some(brief), Some(now)) = (brief, &view.summary.designing) else {
+            return Err(nothing_here("brief"));
+        };
+        let run = (worker.phase.clone(), worker.generation);
+        let which = now.versions.iter().rposition(|version| match phase.review {
+            // A newer version is for another review.
+            true => version.reviews.contains(&run),
+            false => true,
+        });
+        let design_so_far = match which {
+            None => None,
+            Some(at) => {
+                let version = &now.versions[at];
+                let text = (self.store).revision(SPACE, &view.summary.id, version.revision);
+                Some(DesignSoFar {
+                    version: at + 1,
+                    revision: version.revision,
+                    by_owner: version.wrote.is_none(),
+                    for_an_older_brief: (now.accepted.as_ref())
+                        .is_some_and(|accepted| accepted.number != version.publication),
+                    text: text.await?.unwrap_or_default(),
+                })
+            }
+        };
+        let writes = !phase.review;
+        Ok(ToDesign {
+            brief,
+            design_so_far,
+            newest: writes.then_some(view.summary.revision),
+            design_template: writes.then(|| snapshot.workflow.design_template.clone()),
+            optional: optional::offered(&snapshot.workflow),
+        })
     }
 
     /// With `only_news` it leaves out what its agent has in its conversation and what cannot have changed
@@ -560,6 +646,7 @@ impl Orchard {
                 read_only: false,
                 review: None,
                 design: None,
+                designing: None,
                 last_save,
                 base_commit: None,
                 newer_base: None,
@@ -609,18 +696,19 @@ impl Orchard {
         let again_here = |one: &MessageView| phase.taken_up.iter().any(|here| here.id == one.id);
         let told_before = (told_before.iter())
             .filter(|(_, one)| !again_here(one))
-            .map(|(phase, one)| ToldBefore {
-                phase: phase.clone(),
-                said: show::message(one),
+            .map(|(step, one)| ToldBefore {
+                phase: step.clone(),
+                said: show::message(one, phase.designs),
             });
         let again = view.summary.phases[position].tries.open().map(sent_back);
         let returned = [again, returned(phase)].into_iter().flatten();
         let returned = returned.collect::<Vec<_>>().join("\n\n");
         Ok(Brief {
             returned: Some(returned).filter(|returned| !returned.is_empty()),
-            goes_on: (known.as_ref()).map(|known| match known.this_step {
-                true => GOES_ON.into(),
-                false => NEXT_STEP.into(),
+            goes_on: (known.as_ref()).map(|known| match (phase.designs, known.this_step) {
+                (true, _) => DESIGN_GOES_ON.into(),
+                (false, true) => GOES_ON.into(),
+                (false, false) => NEXT_STEP.into(),
             }),
             project: Some(project.name),
             task: Some(BriefTask {
@@ -635,11 +723,17 @@ impl Orchard {
             read_only: phase.read_only,
             review: phase.review.then(|| match view.review {
                 Some(_) => REVIEW_OF_OTHERS.into(),
+                None if phase.designs => REVIEW_OF_A_DESIGN.into(),
                 None => REVIEW.into(),
             }),
             design: match known {
+                _ if phase.designs => None,
                 Some(_) => None,
                 None => self.design_of(&view).await?,
+            },
+            designing: match phase.designs {
+                true => Some(self.to_design(worker, &view, phase, &snapshot).await?),
+                false => None,
             },
             last_save: last_save.filter(|_| phase.save.is_some()),
             base_commit: phase.base.clone(),
@@ -655,7 +749,9 @@ impl Orchard {
                 known.as_ref(),
                 &told_there,
             ),
-            taken_up: phase.taken_up.iter().map(show::message).collect(),
+            taken_up: (phase.taken_up.iter())
+                .map(|one| show::message(one, phase.designs))
+                .collect(),
             told_before: told_before.collect(),
             commands: self.programs.told(worker),
             project_files: None,

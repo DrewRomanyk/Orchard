@@ -608,7 +608,9 @@ mod tests {
         Store::open(&file).await.unwrap().0.close().await;
         // Each row stands for itself here.
         let mut data = there(&file).foreign_keys(false).connect().await.unwrap();
-        for (one, _) in COUNTS {
+        let yes =
+            "INSERT INTO publications(space,task,number,revision,by) VALUES ('s','t',1,1,'Drew')";
+        for one in [yes].into_iter().chain(COUNTS.map(|(one, _)| one)) {
             sqlx::query(one).execute(&mut data).await.unwrap();
         }
         // A budget that is used up is no yes.
@@ -708,7 +710,7 @@ mod tests {
                 Store::open(file).await.unwrap().0.close().await;
                 let mut data = there(file).foreign_keys(false).connect().await.unwrap();
                 // Each row stands for itself here too.
-                let rule = "DROP TRIGGER a_question_is_about_an_approval";
+                let rule = "DROP TRIGGER a_question_is_about_a_yes";
                 sqlx::query(rule).execute(&mut data).await.unwrap();
                 for sql in ACCEPTED.iter().chain(&before).chain(more) {
                     sqlx::query(sql).execute(&mut data).await.unwrap();

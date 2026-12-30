@@ -16,6 +16,8 @@ use crate::{
 
 /// Every design has these first ones of the protected sections.
 const REQUIRED: usize = 3;
+/// A brief has only the outcome. How one sees that it is reached is for the design to say.
+const REQUIRED_IN_BRIEF: usize = 1;
 
 const MOST_SKILLS: usize = 64;
 const MOST_WORKFLOWS: usize = 32;
@@ -54,6 +56,14 @@ pub struct Workflow {
     pub name: String,
     pub description: String,
     pub design_template: String,
+    /// What the text of a new task begins as if an agent designs it. Then `design_template` is for
+    /// that agent.
+    #[serde(
+        default,
+        deserialize_with = "not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub brief_template: Option<String>,
     /// Who should approve the design. Like [`Step::accept`], only a suggestion.
     #[serde(
         default,
@@ -132,6 +142,14 @@ pub struct Step {
         skip_serializing_if = "Option::is_none"
     )]
     pub phase_optional: Option<String>,
+    /// Set to true for each step of the phase in which an agent designs. Like `phase`, only a snapshot
+    /// has it. See decision 022.
+    #[serde(
+        default,
+        deserialize_with = "not_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub designs: Option<bool>,
     /// Set to true for a step in the middle of a phase that the agent of the phase must not do.
     #[serde(
         default,
@@ -171,6 +189,11 @@ pub struct Step {
 impl Step {
     pub fn is_review(&self) -> bool {
         self.review == Some(true)
+    }
+
+    /// True if it comes before there is an approved design, because it is what makes one.
+    pub fn is_design(&self) -> bool {
+        self.designs == Some(true)
     }
 
     /// True if the agent of its phase does it, in the conversation of that phase.
@@ -235,6 +258,8 @@ struct PhaseFile {
     name: String,
     #[serde(default, deserialize_with = "not_null")]
     optional: Option<String>,
+    #[serde(default, deserialize_with = "not_null")]
+    designs: Option<bool>,
     #[serde(deserialize_with = "objects")]
     steps: Vec<Step>,
 }
@@ -397,21 +422,32 @@ fn front_matter(text: &str) -> Option<(&str, String)> {
 
 fn load_workflow(folder: &Folder, pack: &PackFile, name: &str) -> Result<Workflow, Invalid> {
     let inside = format!("workflows/{name}");
-    folder.holds_only(&inside, &["workflow.json", "design.md"])?;
-    let (recipe, design) = (
-        format!("{inside}/workflow.json"),
-        format!("{inside}/design.md"),
-    );
+    let recipe = format!("{inside}/workflow.json");
     let (file, steps) = read_workflow(&folder.text(&recipe)?, &pack.skills)
         .map_err(|why| folder.invalid(&recipe, why))?;
-    let design_template = folder.text(&design)?;
-    check_design(&design_template).map_err(|why| folder.invalid(&design, why))?;
+    let designs = steps.iter().any(Step::is_design);
+    let files: &[_] = match designs {
+        true => &["workflow.json", "brief.md", "design.md"],
+        false => &["workflow.json", "design.md"],
+    };
+    folder.holds_only(&inside, files)?;
+    let template = |name: &str, required| {
+        let path = format!("{inside}/{name}");
+        let text = folder.text(&path)?;
+        check_text(&text, required).map_err(|why| folder.invalid(&path, why))?;
+        Ok(text)
+    };
+    let design_template = template("design.md", REQUIRED)?;
+    let brief_template = designs
+        .then(|| template("brief.md", REQUIRED_IN_BRIEF))
+        .transpose()?;
     Ok(Workflow {
         id: format!("{}/{name}", pack.name),
         version: file.version,
         name: file.name,
         description: file.description,
         design_template,
+        brief_template,
         design: file.design,
         steps,
     })
@@ -451,6 +487,7 @@ fn read_workflow(
 fn in_order(phases: Vec<PhaseFile>) -> Result<(Vec<Step>, Vec<String>), String> {
     let names: Vec<_> = phases.iter().map(|phase| phase.name.clone()).collect();
     check_list("phases", &names, MOST_STEPS)?;
+    check_design_phase(&phases)?;
     let (mut steps, mut places) = (Vec::new(), Vec::new());
     for (phase, number) in phases.into_iter().zip(1..) {
         check_line(&format!("name of phase {number}"), &phase.name, 60)?;
@@ -464,6 +501,7 @@ fn in_order(phases: Vec<PhaseFile>) -> Result<(Vec<Step>, Vec<String>), String> 
             steps.push(Step {
                 phase: Some(phase.name.clone()),
                 phase_optional: phase.optional.clone(),
+                designs: phase.designs,
                 ..step
             });
         }
@@ -471,8 +509,49 @@ fn in_order(phases: Vec<PhaseFile>) -> Result<(Vec<Step>, Vec<String>), String> 
     Ok((steps, places))
 }
 
+/// The phase in which an agent designs comes before everything that needs a design, and changes
+/// nothing. See decision 022.
+fn check_design_phase(phases: &[PhaseFile]) -> Checked {
+    for (phase, number) in phases.iter().zip(1..) {
+        ensure(phase.designs != Some(false), || {
+            format!("designs of phase {number} is false. Leave it out")
+        })?;
+        if phase.designs.is_none() {
+            continue;
+        }
+        let no = |why: &str| Err(format!("phase {number} has designs, {why}"));
+        if number != 1 {
+            return no("so it has to be the first one");
+        }
+        let always = |phase: &PhaseFile| {
+            phase.optional.is_none() && phase.steps.iter().any(|step| step.optional.is_none())
+        };
+        if !phases[1..].iter().any(always) {
+            return no(
+                "so it needs a phase after it that the design is for and that is not optional",
+            );
+        }
+        if phase.optional.is_some() || phase.steps.iter().any(|step| step.optional.is_some()) {
+            return no("so neither it nor a step in it can be optional");
+        }
+        if phase.steps.iter().any(|step| !step.read_only) {
+            return no("so each of its steps has to be readOnly");
+        }
+        if phase.steps.first().is_some_and(Step::is_review) {
+            return no("so its first step writes the design and cannot be a review");
+        }
+        if phase.steps.iter().any(|step| step.accept.is_some()) {
+            return no("and nobody accepts its steps, so leave accept out of them");
+        }
+    }
+    Ok(())
+}
+
 /// Only a snapshot says at the step where it belongs.
 fn not_named(step: &Step) -> Checked {
+    ensure(step.designs.is_none(), || {
+        format!("{UNKNOWN_FIELD} 'designs'")
+    })?;
     ensure(step.phase.is_none(), || format!("{UNKNOWN_FIELD} 'phase'"))?;
     ensure(step.phase_optional.is_none(), || {
         format!("{UNKNOWN_FIELD} 'phaseOptional'")
@@ -587,8 +666,10 @@ fn check_workflow(
         ensure(step.review != Some(false), || {
             format!("{} is false. Leave it out", field("review"))
         })?;
+        // What a review in the design phase reads is the design, and that phase begins with one.
+        let reviews_work = step.is_review() && !step.is_design();
         ensure(
-            step.review.is_none() || last_change.is_some_and(|at| at < position),
+            !reviews_work || last_change.is_some_and(|at| at < position),
             || {
                 let (review, kind) = (field("review"), word_for(step));
                 format!("{review} needs a readOnly {kind} after one that may change files")
@@ -596,7 +677,7 @@ fn check_workflow(
         )?;
         let mut before = steps[..position].iter();
         let always = before.any(|one| changes(one) && one.is_on_with(step));
-        ensure(step.review.is_none() || always, || {
+        ensure(!reviews_work || always, || {
             let review = field("review");
             format!(
                 "{review} could be left with nothing to review, because all before it that may \
@@ -647,7 +728,9 @@ fn check_accept(accept: &Accept, reviewed: bool, always: bool) -> Checked {
 
 /// Later edits are compared by section, so a protected heading must be written exactly one way, and
 /// nothing may hide one from a reader.
-fn check_design(text: &str) -> Checked {
+///
+/// `required` is how many of the protected sections it has to have.
+fn check_text(text: &str, required: usize) -> Checked {
     ensure(text.lines().next() != Some("---"), || {
         "starts with ---. Some readers hide what follows as settings, so start with text".into()
     })?;
@@ -691,7 +774,7 @@ fn check_design(text: &str) -> Checked {
         })?;
         seen.push(name);
     }
-    let mut required = PROTECTED[..REQUIRED].iter();
+    let mut required = PROTECTED[..required].iter();
     match required.find(|name| !seen.contains(name)) {
         Some(missing) => Err(format!("needs a section \"## {missing}\"")),
         None => Ok(()),
@@ -735,7 +818,19 @@ fn could_be_title(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::check_design;
+    use super::{REQUIRED, REQUIRED_IN_BRIEF, check_text};
+
+    fn check_design(text: &str) -> crate::Checked {
+        check_text(text, REQUIRED)
+    }
+
+    #[test]
+    fn a_brief_needs_only_its_outcome() {
+        assert_eq!(check_text("## Outcome", REQUIRED_IN_BRIEF), Ok(()));
+        let why = check_text("## Scope", REQUIRED_IN_BRIEF).unwrap_err();
+        assert!(why.contains("## Outcome"), "{why}");
+        assert!(check_design("## Outcome").is_err());
+    }
 
     #[test]
     fn inline_comment_names_hidden_scope() {

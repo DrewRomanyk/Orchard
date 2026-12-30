@@ -17,7 +17,7 @@ import { OlderChecks } from "./OlderChecks.tsx";
 import { Files } from "./Files.tsx";
 import { Conversation, type Line } from "../talk/Conversation.tsx";
 import type { Rewords } from "../talk/Own.tsx";
-import { approved } from "./facts.ts";
+import { yesFor } from "./facts.ts";
 import { useAccounts } from "./Limit.tsx";
 import { TalkOf } from "./TaskWork.tsx";
 
@@ -280,7 +280,7 @@ function RunAgain({ phase, commit, checks, busy }: { phase: Phase; commit: strin
 export const OWN_LOGINS = "It could use your own logins, so Orchard cannot know all that it did.";
 
 /** Where the owner changes a note to this phase. */
-export const notesOf = (phase: Phase, task: Task): Rewords => ({ path: `${paths.phase(phase.id)}/notes/change`, interrupts: `${paths.phase(phase.id)}/notes/interrupt`, shows: paths.read.task(task.id), over: phase.status === "done", design: approved(task) });
+export const notesOf = (phase: Phase, task: Task): Rewords => ({ path: `${paths.phase(phase.id)}/notes/change`, interrupts: `${paths.phase(phase.id)}/notes/interrupt`, shows: paths.read.task(task.id), over: phase.status === "done", design: yesFor(task, phase) });
 
 /** The owner's notes to this phase, as their messages in its conversation. */
 export const notesTo = (phase: Phase): Line[] => [...phase.takenUp, ...phase.waiting]

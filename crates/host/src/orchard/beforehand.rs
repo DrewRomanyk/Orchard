@@ -21,7 +21,7 @@ use super::{
     fault,
     first::StartedBy,
     lock,
-    owner::{outdated, refused},
+    owner::{outdated, pause_shown, refused, starts_shown},
     runs::now,
     show,
 };
@@ -188,7 +188,7 @@ impl Orchard {
             return Ok(());
         }
         let order = Order {
-            publication: (ready.view.summary.publication.as_ref()).map_or(0, |p| p.number),
+            publication: ready.view.yes_for(ready.position),
             ..self.order(
                 &ready.account,
                 0,
@@ -252,7 +252,7 @@ impl Orchard {
         if !goes_on {
             return Ok(());
         }
-        let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
+        let publication = view.yes_for(position);
         let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
         self.hand_to(one, "", order, room).await
     }
@@ -321,7 +321,8 @@ impl Orchard {
         if self.is_closing() || !self.still_leaves_the_rest(&account, looked)? {
             return Ok(());
         }
-        let publication = view.summary.publication.as_ref().map_or(0, |p| p.number);
+        // Whoever designs waits for nothing outside, because `wait_for` is refused there.
+        let publication = view.summary.yes(false);
         let order = self.order(&account, publication, view.summary.plan.version, &one.asks);
         let old = store::Worker {
             space: SPACE.into(),
@@ -421,6 +422,29 @@ impl Orchard {
         // A page from before an update never says whom it knew.
         let why = "This page does not know who is signed in to this account. Load it again.";
         Err(Refusal::new(Problem::Outdated, why))
+    }
+
+    /// What starts by itself with the owner's yes to a brief or a design, as it was on screen.
+    pub(super) async fn with_the_yes<'a>(
+        &self,
+        tap: Tap<'_>,
+        starts: Option<&'a crate::types::ByItself>,
+        phases: &'a [(String, i64)],
+        asks: &'a store::Asks,
+    ) -> Reply<Option<ByItself<'a>>> {
+        let Some(starts) = starts else {
+            return Ok(None);
+        };
+        let (account, who) = (&starts.account_id, &starts.signed_in);
+        Ok(Some(ByItself {
+            phases,
+            before: starts_shown(&starts.before),
+            pause: pause_shown(starts.pause, starts.pace),
+            keep: starts.keep == Some(true),
+            starts_from: &starts.starts_from,
+            tries: starts.tries.unwrap_or(0),
+            ..self.by_itself(tap, account, who, asks).await?
+        }))
     }
 
     /// Who pays for what the owner's tap lets start by itself. The caller adds the rest that was on

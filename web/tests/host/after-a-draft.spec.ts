@@ -52,7 +52,7 @@ test("a rule rests at a draft, and acts only after the owner's yes to what is th
   await page.getByRole("button", { name: "Add project" }).click();
   await expect(page.locator("h1")).toHaveText("Bells");
   const project = page.url().split("/projects/")[1]!;
-  await newTask(page, project, { title: "New menu", outcome: "Half of them see it.", workflow: "Build a change" });
+  await newTask(page, project, { title: "New menu", outcome: "Half of them see it.", workflow: "Small change" });
   await more(page, "Add an artifact…");
   await page.getByLabel("Paste a link or a path").fill(join(orchard.dir, "menu.switch.json"));
   await page.getByRole("button", { name: "Look what it is" }).click();

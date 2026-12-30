@@ -248,8 +248,19 @@ impl Store {
         let Some(project) = project_of(&mut tx, space, task).await? else {
             return Ok(Refusal::Missing.into());
         };
+        // For steps that design, `publication` is the yes to the brief, and nothing is approved yet.
+        let first = shown.starts.phases.first().map(|(phase, _)| phase);
+        let (designs, yes): (bool, i64) = sqlx::query_as(
+            "SELECT coalesce((SELECT designs FROM phases WHERE space=?1 AND task=?2 AND id=?3), 0),
+            (SELECT coalesce(max(number),0) FROM step_yeses WHERE space=?1 AND phase=?3)",
+        )
+        .bind(space)
+        .bind(task)
+        .bind(first)
+        .fetch_one(&mut *tx)
+        .await?;
         let seen = Seen {
-            publication: shown.publication,
+            publication: if designs { 0 } else { shown.publication },
             newest: shown.newest,
             plan: shown.plan,
             phases: shown.starts.phases,
@@ -257,6 +268,7 @@ impl Store {
             starts_from: Some(shown.starts.starts_from),
         };
         let same = shown.publication > 0
+            && (!designs || shown.publication == yes)
             && is_as_seen(&mut tx, space, task, seen).await?
             && is_as_shown(&mut tx, space, task, shown.starts).await?;
         if !same {
@@ -694,9 +706,10 @@ pub(crate) async fn add(
     if starts.signed_in.is_none() && kind_named(&kind).says_who() {
         return Ok(Err(Refusal::NobodyNamed));
     }
+    // Without a yes of the owner that it could work from, a step waits for nothing that this can give.
     let open: Vec<(String, i64)> = sqlx::query_as(
         "SELECT phase, coalesce(generation,0) FROM phase_facts
-        WHERE space=? AND task=? AND accepted=0 AND left_out=0",
+        WHERE space=? AND task=? AND accepted=0 AND left_out=0 AND publication>0",
     )
     .bind(space)
     .bind(task)
@@ -774,11 +787,12 @@ async fn write(
     let at = tick(tx).await?;
     let number: i64 = sqlx::query_scalar(
         "INSERT INTO beforehand(space,task,at,by,account,signed_in,asked_model,asked_effort,
-            answers,without,tries,publication,revision,plan)
-        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
-            (SELECT max(number) FROM publications WHERE space=?1 AND task=?2),
+            answers,without,tries,designs,publication,revision,plan)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, p.designs,
+            (SELECT max(number) FROM step_yeses WHERE space=?1 AND phase=p.id),
             (SELECT max(number) FROM revisions WHERE space=?1 AND task=?2),
-            (SELECT version FROM plans WHERE space=?1 AND task=?2) RETURNING number",
+            (SELECT version FROM plans WHERE space=?1 AND task=?2)
+        FROM phases p WHERE p.space=?1 AND p.id=?12 RETURNING number",
     )
     .bind(space)
     .bind(task)
@@ -791,6 +805,7 @@ async fn write(
     .bind(on.answers)
     .bind(on.without)
     .bind(on.tries)
+    .bind(phases.first().map(|(phase, _)| *phase))
     .fetch_one(&mut *tx)
     .await?;
     for (phase, follows) in phases {
@@ -850,10 +865,18 @@ async fn select(
             JOIN phases p ON p.space=s.space AND p.id=s.phase
             WHERE s.number=b.number AND p.redo_after>=s.follows) AS reopened,
         a.budget NOT IN ('not_set', 'spent') AS may_spend,
-        b.publication<>(SELECT max(n.number) FROM publications n
-            WHERE n.space=b.space AND n.task=b.task)
-        OR b.revision<>(SELECT max(r.number) FROM revisions r
-            WHERE r.space=b.space AND r.task=b.task) AS design,
+        -- A design that an agent wrote is no other brief, or it would end the yes that it came from.
+        -- Once the owner approved one, the yes to the brief is used up.
+        iif(b.designs=1, b.publication<>(SELECT max(y.number) FROM brief_yes y
+                WHERE y.space=b.space AND y.task=b.task)
+            OR EXISTS (SELECT 1 FROM publications n WHERE n.space=b.space AND n.task=b.task)
+            OR EXISTS (SELECT 1 FROM revisions r WHERE r.space=b.space AND r.task=b.task
+                AND r.number>b.revision AND NOT EXISTS (SELECT 1 FROM design_versions v
+                    WHERE v.space=r.space AND v.task=r.task AND v.revision=r.number)),
+            b.publication<>(SELECT max(n.number) FROM publications n
+                WHERE n.space=b.space AND n.task=b.task)
+            OR b.revision<>(SELECT max(r.number) FROM revisions r
+                WHERE r.space=b.space AND r.task=b.task)) AS design,
         b.plan<>p.version AS waits,
         EXISTS (SELECT 1 FROM drops d WHERE d.space=b.space AND d.task=b.task AND d.at>b.at)
             AS dropped,

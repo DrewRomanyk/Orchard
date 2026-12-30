@@ -2944,6 +2944,7 @@ async fn opening_the_work_again_ends_the_yes_after_a_draft() -> Result<()> {
                         revision: 1,
                         newest: 1,
                         publication: 1,
+                        accepted: 0,
                         plan: desk.plan(&task).await?.version,
                         closes: &[],
                         stops: &[],

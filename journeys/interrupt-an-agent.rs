@@ -456,6 +456,7 @@ impl Between {
                     newest: 1,
                     publication: 1,
                     plan: scene.desk.plan(&scene.of).await?.version,
+                    accepted: 0,
                     closes: &[],
                     stops: &[],
                     outdates: &[],
@@ -569,6 +570,7 @@ async fn an_interrupt_ends_with_the_step_that_is_switched_off() -> Result<()> {
         review: false,
         part_of: None,
         shares_agent: false,
+        designs: false,
         skills: &[],
     };
     let new = NewTask {
@@ -599,6 +601,7 @@ async fn an_interrupt_ends_with_the_step_that_is_switched_off() -> Result<()> {
             newest: 1,
             publication,
             plan: desk.plan(&task).await?.version,
+            accepted: 0,
             closes: &[],
             stops: &[],
             outdates: &[],

@@ -119,7 +119,7 @@ impl Shop {
 
     /// The task with everything that its design names, not approved yet.
     pub fn task(&self, host: &Orchard) -> String {
-        self.task_of(host, BUILD_A_CHANGE)
+        self.task_of(host, SMALL_CHANGE)
     }
 
     pub fn task_of(&self, host: &Orchard, workflow: &str) -> String {

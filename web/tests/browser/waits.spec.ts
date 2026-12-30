@@ -140,7 +140,7 @@ test("a merged task does not say that the others are, too", async ({ page, orcha
   const card = (await about(page)).getByRole("definition").filter({ hasText: "2 things that" });
   await card.getByText("2 things that it does not wait for any more").click();
   await expect(card.getByRole("listitem")).toHaveText([
-    "Build no longer waits until “Refuse late saves from a stopped worker” is merged.", `Merging no longer waits until the brief of “${mock.task("t-guide").title}” is approved.`,
+    "Build no longer waits until “Refuse late saves from a stopped worker” is merged.", `Merging no longer waits until “${mock.task("t-guide").title}” is approved.`,
   ]);
   await expect(card.getByText("that it waited for")).toHaveCount(0);
 });

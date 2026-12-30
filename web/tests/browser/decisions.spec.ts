@@ -53,7 +53,7 @@ const approveAgain = (o: Orchard, id: string) => {
   const task = o.mock.task(id);
   o.mock.addRevision(task, task.design.latest.text + "\nOne more line.", "Drew");
   delete task.design.edit;
-  Object.assign(task.design.publication!, { number: 2, revision: task.design.latest.number });
+  o.mock.approvedAgain(task, task.design.latest.number);
 };
 const pick = (name: RegExp) => async (page: Page) => void await takes(page, name);
 const answers = (name: RegExp) => async (page: Page) => page.getByRole("article").getByRole("radio", { name }).check();
@@ -1638,7 +1638,7 @@ test("a refusal at another step of the same task does not speak of a page one le
 test("Back returns to the same row and position", async ({ page, orchard }) => {
   await orchard.open();
   // On a wide screen the question opens beside the list, on a phone in its place. The design has a page of its own on both.
-  for (const [name, opens] of [["Question: Say when a council is worth it", page.getByRole("article", { name: /Is a change/ })], ["Brief: Write the first-run guide", page.locator("h1", { hasText: "Write the first-run guide" })]] as const) {
+  for (const [name, opens] of [["Question: Say when a council is worth it", page.getByRole("article", { name: /Is a change/ })], ["Approval: Write the first-run guide", page.locator("h1", { hasText: "Write the first-run guide" })]] as const) {
     const row = page.getByRole("link", { name });
     await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
     const at = () => row.evaluate((el) => el.getBoundingClientRect().y);

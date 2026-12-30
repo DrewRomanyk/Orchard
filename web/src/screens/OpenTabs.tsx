@@ -7,6 +7,7 @@ import { leadIs, threadGroup } from "../frame/state.ts";
 import type { OpenTab, OpenTabs } from "../frame/Tabs.tsx";
 import { useWork, type Work } from "../frame/Sidebar.tsx";
 import { ToolSign } from "../talk/ToolSign.tsx";
+import { textAt } from "../ui/design.ts";
 import { readAcceptsPanel, readFlowPanel } from "../ui/flow.ts";
 import { thingWord, whatItIs } from "../ui/kinds.ts";
 import { sharing, tabWith, threadName } from "../ui/phases.ts";
@@ -23,7 +24,7 @@ import { checksOn, CheckSign, saidOf, signOf } from "./Shown.tsx";
 // nothing and starts nothing.
 
 /** The kinds of panels that are about a task, whose ID stands first in their address. */
-const OF_TASK = ["talk", "changes", "checks", "task", "phase", "artifact", "design", "do"];
+const OF_TASK = ["talk", "changes", "checks", "task", "phase", "artifact", "brief", "design", "do"];
 
 /** What is open beside this page. `link` is the one that is seen, and `known` says whether an address that was kept still opens something. */
 export function useOpenTabs({ path }: Place, link: string | undefined, known: (at: string) => boolean): OpenTabs | undefined {
@@ -105,9 +106,12 @@ function faceOf(link: string, { taskOf, accounts, work, here }: Around): Face {
       const on = phase && checksAt(phase, of[2]);
       return { name: "Checks", more: phase?.name, whole: `Checks${phase ? ` of ${phase.name}` : ""}${whose}`, icon: plainIcon(List), ...on };
     }
+    case "brief":
     case "design": {
-      const { publication, edit } = task?.design ?? {};
-      return { name: "Brief", more: task?.title, whole: `Brief${whose}`, icon: plainIcon(Page), ...(task && SIGNS[needs((item) => item.kind === "approve_design" && item.taskId === task.id) ? "needs" : publication && !edit ? "done" : "waiting"]) };
+      const text = task && textAt(task, kind);
+      const name = (text?.word ?? kind) === "design" ? "Design" : "Brief";
+      const asks = kind === "brief" ? "accept_brief" : "approve_design";
+      return { name, more: task?.title, whole: `${name}${whose}`, icon: plainIcon(Page), ...(text && SIGNS[needs((item) => item.kind === asks && item.taskId === task.id) ? "needs" : text.yes && text.yes.revision === text.newest?.number ? "done" : "waiting"]) };
     }
     case "artifact": {
       const [, id] = readOf(of.join("."));

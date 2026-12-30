@@ -583,7 +583,7 @@ test("a result that changes under the finger is read first, and takes the questi
   await expect(result).toContainText("Changed while you were here: the result and Repository checks (passed, now failed).");
   expect(orchard.sent()).toEqual([]);
   // Approved again, it cannot be accepted any more.
-  task.design.publication!.number++;
+  mock.approvedAgain(task);
   mock.changed();
   await expect(result.getByRole("button", { name: /^Accept/ })).toHaveCount(0);
   if (!phone()) await expect(result.getByText("Open", { exact: true })).toBeVisible();
@@ -703,7 +703,7 @@ test("the ticket that a task follows stands before its title, once the owner kno
   await expect(late.getByRole("link").and(page.locator(":not([data-chip] *)"))).toHaveText("Result: Refuse late saves from a stopped worker");
   const chip = late.getByRole("link", { name: "Ticket WEB-142: Members call" });
   await expect(chip).toContainText("WEB-142");
-  await expect(row(page, "Write the first-run guide").getByRole("link")).toHaveText("Brief: Write the first-run guide");
+  await expect(row(page, "Write the first-run guide").getByRole("link")).toHaveText("Approval: Write the first-run guide");
   ticket(orchard.mock, "t-pays", "WEB-7");
   await page.reload();
   const work = page.getByRole("table", { name: "Working" });

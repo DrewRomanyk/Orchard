@@ -8,7 +8,7 @@ import { Act, Field, OldWords } from "../ui/parts.tsx";
 import { useNothingShown, useShown, type Shown } from "../ui/shown.ts";
 import { useChange, useDraft, useHost, useSending, useSent, useUnsure, useWords, VoiceContext } from "../ui/use.ts";
 import { GOES_ON_SOON } from "../ui/words.ts";
-import { approved, designChanged, undecided, worker, workerChanged } from "./facts.ts";
+import { designChanged, undecided, worker, workerChanged, yesFor } from "./facts.ts";
 import { Outdates } from "./Question.tsx";
 
 /** Whether a note from the owner still reaches a worker of this phase. What is in the way of one that worked before does not keep the next from coming. */
@@ -34,12 +34,12 @@ const isThere = (told: Pick<Told, "text" | "had">, phase: Phase) => [...phase.wa
 export const hasArrived = (told: Pick<Told, "text" | "had">, phase: Phase): boolean => phase.result?.decision?.note === told.text || isThere(told, phase);
 
 /**
- * The words of a note, what a tap rests on, and the tap. It `reaches` nobody without an approved design. While nobody knows
+ * The words of a note, what a tap rests on, and the tap. It `reaches` nobody without a yes of the owner. While nobody knows
  * whether it arrived, the same words go out as they did, whoever works there by now: for another worker it would be a second note,
  * or it would interrupt that one too. They are other words under another approval, and once the owner has cleared the field.
  */
 export function useNote(phase: Phase, task: Task) {
-  const design = approved(task);
+  const design = yesFor(task, phase);
   const outdates = undecided(phase);
   const receiver = worker(phase);
   const host = useHost();

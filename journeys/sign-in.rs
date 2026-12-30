@@ -985,6 +985,7 @@ const DOES: &[(&str, &str)] = &[
         "Drew interrupt_lead x 1",
     ),
     ("POST /api/tasks/:id/design", "Drew edit_design x 1"),
+    ("POST /api/tasks/:id/accept-brief", "Drew accept_brief x 1"),
     ("POST /api/tasks/:id/approve", "Drew approve x 1"),
     ("POST /api/tasks/:id/rollouts", "Drew let_move x 1"),
     ("POST /api/rollouts/:id", "Drew move_rollout x 1"),

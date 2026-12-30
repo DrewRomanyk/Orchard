@@ -39,6 +39,7 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 | Ask an agent something without a project | [`start-a-thread`](start-a-thread.rs) |
 | Keep my own way of working in a private folder | [`private-tools`](private-tools.rs) |
 | Ask for changes, and have them made by the same agent, which still knows what it did | [`same-agent`](same-agent.rs) |
+| Talk my idea through with an agent, and let another one build only the design that I approved | [`ask-then-design`](ask-then-design.rs), with a stop at each point where something is saved |
 | Let one agent do the steps of a phase, each with its own yes | [`one-agent-per-phase`](one-agent-per-phase.rs) |
 | Go back to the older Orchard after an upgrade | [`go-back`](go-back.rs) |
 | Update an Orchard whose plugin still has an agent at work, and say when that agent has ended | [`left-by-a-plugin`](left-by-a-plugin.rs), with a run that the test makes into one of a plugin |
@@ -59,8 +60,9 @@ A journey is a user goal across actions and outcomes that one can see. Above eac
 |---|---|
 | Recover my approval after losing a reply | [`recover-approval`](recover-approval.rs) |
 | Decide once, on exactly what I saw, while agents and a Lead work | [`answer-once`](answer-once.rs) |
-| Answer several questions of one agent, together or one after the other | [`several-questions`](several-questions.rs), with the data of an older Orchard |
+| Let an agent design first, and let nobody build before I approved its design | [`approve-a-design`](approve-a-design.rs), with the data of an older Orchard |
 | Leave out a phase that this task does not need, and switch it on only by my approval | [`optional-phases`](optional-phases.rs) |
+| Answer several questions of one agent, together or one after the other | [`several-questions`](several-questions.rs), with the data of an older Orchard |
 | Repeat a worker's call without doing it twice | [`told-once`](told-once.rs) |
 | Let one run at a time have a conversation, and only one that may go on with it | [`one-conversation`](one-conversation.rs) |
 | Keep my work going when a worker dies | [`survive-handoff`](survive-handoff.rs) |

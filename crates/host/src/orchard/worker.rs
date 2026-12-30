@@ -10,9 +10,9 @@ use orchard_core::{
 };
 use orchard_runner::{Commit, Misplaced};
 use orchard_store::{
-    self as store, Answered, Asked as AskedNow, Asking, Begun, Call, Choice, Finished, LeadAnswer,
-    LeadSaid, LogKind, Made, Moved, Progress, Reported, Role as Holds, Saving, Standing, Wording,
-    Worker as Holder,
+    self as store, Answered, Asked as AskedNow, Asking, Begun, Call, Choice, Designed, Finished,
+    LeadAnswer, LeadSaid, LogKind, Made, Moved, Progress, Reported, Role as Holds, Saving,
+    Standing, Wording, Worker as Holder,
 };
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +38,9 @@ const NO_SUCH_RESULT: &str = "No result with this ID waits for you, so nothing w
 
 const NO_LIST: &str = "Only the review of a pull request has the list `findings`. Leave it out, and \
     name each finding in `gaps`.";
+
+const NO_DESIGN: &str = "There is no design that belongs to this brief yet. Save one with \
+    write_design, then finish the step.";
 
 /// How much a refusal repeats of the name of a file.
 pub(super) const NAME: usize = 100;
@@ -84,23 +87,7 @@ fn planned(task: TaskSummary, flag: Option<String>) -> PlannedTask {
 }
 
 fn offered(workflow: orchard_packs::Workflow) -> OfferedWorkflow {
-    let parts = optional::parts(&workflow);
-    let its = |one: &orchard_store::Optional| {
-        let steps = workflow.steps.iter();
-        let steps = steps.filter(|step| {
-            let one = std::slice::from_ref(one);
-            optional::is_optional(one, &step.name, step.phase.as_deref())
-        });
-        steps.map(|step| step.name.clone()).collect()
-    };
-    let parts: Vec<_> = (parts.iter())
-        .map(|one| OfferedOptional {
-            part: optional::shown(one.part),
-            name: one.name.clone(),
-            worth: one.worth.clone(),
-            phases: its(one),
-        })
-        .collect();
+    let parts = optional::offered(&workflow);
     let phases = workflow.steps.into_iter().map(|step| OfferedPhase {
         name: step.name,
         purpose: step.purpose,
@@ -110,6 +97,7 @@ fn offered(workflow: orchard_packs::Workflow) -> OfferedWorkflow {
         name: workflow.name,
         description: workflow.description,
         design_template: workflow.design_template,
+        brief_template: workflow.brief_template,
         phases: phases.collect(),
         optional: parts,
     }
@@ -151,6 +139,8 @@ pub(super) fn holder(worker: &Worker) -> Holder {
 fn role(holds: Holds) -> Role {
     match holds {
         Holds::Phase => Role::Worker,
+        Holds::Design => Role::Designer,
+        Holds::DesignReview => Role::DesignReviewer,
         Holds::Lead => Role::Lead,
         Holds::Thread => Role::Thread,
     }
@@ -528,28 +518,37 @@ impl Orchard {
 
     async fn asking(&self, standing: &Standing, help: RequestHelp) -> Reply<Asking> {
         let task = standing.is_for.task().unwrap_or_default();
-        let current = brief::subject_revision(standing.publication);
+        let current = brief::subject_revision(standing.designs, standing.publication);
         if let Some(named) = help.subject_revision.as_ref().filter(|r| **r != current) {
+            let part = if standing.designs { "brief" } else { "design" };
             return Err(Refusal::new(
                 Problem::Outdated,
                 format!(
                     "`subjectRevision` is {named}, but you work from {current}. Nothing was \
-                     asked. Call get_brief again. Copy `design.subjectRevision` if the \
-                     question still applies."
+                     asked. Call get_brief again. Copy `{part}.subjectRevision` if the question \
+                     still applies."
                 ),
             ));
         }
         let section = match &help.design_ref {
             Some(named) => {
-                let design = self.approved_design(task).await?;
-                let section =
-                    design.and_then(|design| brief::section(&design.text, &named.artifact_ref));
+                let (what, text) = match standing.designs {
+                    true => {
+                        let brief = self.accepted_brief(&self.task_view(task).await?).await?;
+                        ("accepted brief", brief.map(|brief| brief.text))
+                    }
+                    false => {
+                        let design = self.approved_design(task).await?;
+                        ("approved design", design.map(|design| design.text))
+                    }
+                };
+                let section = text.and_then(|text| brief::section(&text, &named.artifact_ref));
                 Some(section.ok_or_else(|| {
                     Refusal::new(
                         Problem::Invalid,
                         format!(
-                            "The approved design has no section {}. Nothing was asked. Put the \
-                             words of a heading in `artifactRef`, joined by hyphens.",
+                            "The {what} has no section {}. Nothing was asked. Put the words of a \
+                             heading in `artifactRef`, joined by hyphens.",
                             named.artifact_ref
                         ),
                     )
@@ -626,18 +625,51 @@ impl Orchard {
                 continue;
             }
             let task = self.task_view(&request.task).await?;
-            if let Some(design) = self.design_of(&task).await? {
+            // While an agent designs, nothing is approved, and the accepted brief is all that there is.
+            let (design, brief) = match self.design_of(&task).await? {
+                Some(design) => (Some(design), None),
+                None => (None, self.accepted_brief(&task).await?),
+            };
+            if design.is_some() || brief.is_some() {
                 let has = |one: &Question| one.request.task_id == shown.task_id;
                 let known = questions.iter().any(has);
                 questions.push(Question {
                     request: shown,
-                    design: (!known).then_some(design),
+                    design: design.filter(|_| !known),
+                    brief: brief.filter(|_| !known),
                     origin: task.drafted_by.as_deref().map(brief::origin),
                 });
             }
         }
         Ok(questions)
     }
+}
+
+/// A design has to say yes or no to each part that its workflow leaves open, or the owner would have to
+/// decide on one of which nobody told them anything.
+fn advised(parts: &[store::Optional], advice: &[store::Advice]) -> Reply<()> {
+    let is = |says: &store::Advice, one: &store::Optional| {
+        (says.part, &says.name) == (one.part, &one.name)
+    };
+    let no = |name: &str, why: &str| {
+        let name = one_name(name);
+        let message =
+            format!("`advice` {why} {name}. Nothing was saved. Correct it and try again.");
+        Err(refuse(Problem::Invalid, &message))
+    };
+    for says in advice {
+        if !parts.iter().any(|one| is(says, one)) {
+            return no(&says.name, "names what the workflow does not leave open:");
+        }
+    }
+    for one in parts {
+        match advice.iter().filter(|says| is(says, one)).count() {
+            1 => {}
+            0 => return no(&one.name, "says nothing about"),
+            _ => return no(&one.name, "says more than once whether it wants"),
+        }
+    }
+    Ok(())
 }
 
 fn choices(options: Vec<crate::desk::Choice>) -> Vec<(String, String)> {
@@ -797,7 +829,7 @@ impl WorkerDesk for Orchard {
         let phase = phase.ok_or_else(|| super::nothing_here("phase"))?;
         let mut messages = Vec::new();
         for waiting in (phase.waiting.iter()).filter(|m| batch.ids.contains(&m.id)) {
-            let mut message = show::message(waiting);
+            let mut message = show::message(waiting, phase.designs);
             if !waiting.output.is_empty() {
                 message.text += &format!("\n\nThe end of its output:\n{}", waiting.output);
             }
@@ -1020,6 +1052,48 @@ impl WorkerDesk for Orchard {
         asked(&made)
     }
 
+    async fn write_design(&self, worker: &Worker, design: WriteDesign) -> Reply<DesignKept> {
+        let worker = holder(worker);
+        self.may_end(&worker)?;
+        let standing = self.standing(&worker).await?;
+        let view = self.task_view(standing.is_for.task().unwrap_or_default());
+        let snapshot = brief::snapshot(&view.await?)?;
+        let advice = lists::advice(design.advice);
+        advised(&optional::parts(&snapshot.workflow), &advice)?;
+        let kept = (self.store)
+            .write_design(&worker, design.after, &design.text, &advice)
+            .await?;
+        let revision = match kept {
+            Designed::Saved(revision) | Designed::Already(revision) => revision,
+            Designed::Fenced => return Err(over()),
+            Designed::NotForThis => return Err(not_saved(&Progress::WrongRole)),
+            Designed::Unread => {
+                return Err(refuse(
+                    Problem::Outdated,
+                    "A message came for you that you have not read. Nothing was saved, and your run \
+                     goes on. Call take_messages, take it into the design, and then try again.",
+                ));
+            }
+            Designed::Outdated(newest) => {
+                return Err(refuse(
+                    Problem::Outdated,
+                    &format!(
+                        "The newest revision is {newest} now, and yours is written on top of {}. \
+                         Nothing was saved. Call get_brief again, take over what is new there, and \
+                         then try again.",
+                        design.after
+                    ),
+                ));
+            }
+        };
+        fault::point("design saved");
+        self.changed();
+        Ok(DesignKept {
+            revision,
+            newest: revision,
+        })
+    }
+
     async fn attach_evidence(
         &self,
         worker: &Worker,
@@ -1099,6 +1173,7 @@ impl WorkerDesk for Orchard {
             Finished::NotSaved(progress) => return Err(not_saved(&progress)),
             Finished::Misfit(misfit) => return Err(does_not_fit(misfit)),
             Finished::NoList => return Err(not_proposed(NO_LIST)),
+            Finished::NoDesign => return Err(not_proposed(NO_DESIGN)),
             Finished::Proposed(_) | Finished::Already(_) => {}
         }
         fault::point("finished");

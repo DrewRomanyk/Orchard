@@ -100,7 +100,7 @@ fn approve(orchard: &Orchard, task: &Value, names: &[&str], tries: Option<i64>) 
 fn new_task(orchard: &Orchard, project: &str) -> Value {
     let task = json!({
         "title": "Quiet hours", "outcome": "At night nothing rings.",
-        "workflow": BUILD_A_CHANGE, "fingerprint": orchard.fingerprint(BUILD_A_CHANGE),
+        "workflow": SMALL_CHANGE, "fingerprint": orchard.fingerprint(SMALL_CHANGE),
         "design": DESIGN,
     });
     orchard.tap(&format!("/api/projects/{project}/tasks"), &task)

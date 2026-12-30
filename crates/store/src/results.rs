@@ -41,6 +41,8 @@ pub enum Finished {
     Misfit(Misfit),
     /// The same, because only the review of a pull request can have a list of findings.
     NoList,
+    /// The same, because an agent that designs has not written a design yet.
+    NoDesign,
 }
 
 /// One thing that the review of a pull request found.
@@ -265,14 +267,21 @@ impl Store {
         if !findings.is_empty() && !is_of_pull_request(&mut tx, space, task).await? {
             return Ok(Finished::NoList);
         }
-        let is_review: bool =
-            sqlx::query_scalar("SELECT review FROM phases WHERE space=? AND id=?")
-                .bind(space)
-                .bind(phase)
-                .fetch_one(&mut *tx)
-                .await?;
+        // One that was written for a brief that counts no more is none.
+        let (is_review, designs, has_design): (bool, bool, bool) = sqlx::query_as(
+            "SELECT p.review, p.designs, EXISTS (SELECT 1 FROM design_versions d
+                WHERE d.space=p.space AND d.phase=p.id AND d.generation>p.redo_after)
+            FROM phases p WHERE p.space=? AND p.id=?",
+        )
+        .bind(space)
+        .bind(phase)
+        .fetch_one(&mut *tx)
+        .await?;
         if let Err(misfit) = may_end(is_review, review, open) {
             return Ok(Finished::Misfit(misfit));
+        }
+        if designs && !is_review && !has_design {
+            return Ok(Finished::NoDesign);
         }
         let progress = save_in(&mut tx, worker, saving).await?;
         let Progress::Saved(save) = progress else {
@@ -300,6 +309,17 @@ impl Store {
         .bind(&how_to_try)
         .execute(&mut *tx)
         .await?;
+        if designs {
+            // Nobody accepts it, because only the owner's yes to a design ends this phase.
+            sqlx::query(
+                "UPDATE results SET decision='accepted', decided_by='orchard',
+                decided_at=strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE space=? AND id=?",
+            )
+            .bind(space)
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
+        }
         close_run(&mut tx, worker, Ending::Finished).await?;
         tx.commit().await?;
         Ok(Finished::Proposed(id))
@@ -524,6 +544,18 @@ impl Store {
             return Ok(Refusal::Outdated.into());
         }
         if !found.is_accepted || found.facts.publication != undoes.publication {
+            return Ok(Refusal::Outdated.into());
+        }
+        // Building began from the approved design. Whoever wants another one writes it, and approves it.
+        let is_behind: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM phases p JOIN publications b ON b.space=p.space AND b.task=p.task
+                WHERE p.space=? AND p.id=? AND p.designs=1)",
+        )
+        .bind(space)
+        .bind(&found.phase)
+        .fetch_one(&mut *tx)
+        .await?;
+        if is_behind {
             return Ok(Refusal::Outdated.into());
         }
         if note.is_empty() {
@@ -875,7 +907,7 @@ impl Proposal {
             SELECT r.space, r.id, ?, ?, ?, ?, ?, ?, ?, ?,
                 (SELECT json_group_array(json_array(id,review)) FROM (SELECT o.id, o.review
                     FROM results o JOIN phases q ON q.space=o.space AND q.id=o.phase
-                    WHERE o.space=r.space AND q.task=p.task AND o.files=r.files
+                    WHERE o.space=r.space AND q.task=p.task AND q.designs=p.designs AND o.files=r.files
                     AND o.publication=r.publication AND o.review IS NOT NULL ORDER BY o.rowid))
             FROM results r JOIN phases p ON p.space=r.space AND p.id=r.phase
             WHERE r.space=? AND r.id=?",
@@ -994,7 +1026,11 @@ async fn tell_note(
 }
 
 /// True if someone told this phase something that no worker was handed.
-async fn has_unread(tx: &mut SqliteConnection, space: &str, phase: &str) -> Result<bool> {
+pub(crate) async fn has_unread(
+    tx: &mut SqliteConnection,
+    space: &str,
+    phase: &str,
+) -> Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM deliveries d JOIN events e USING(space,seq)
         WHERE d.space=? AND d.phase=? AND d.state='pending' AND e.kind IN (?,?,?,?))",

@@ -96,6 +96,7 @@ export type Receiver = Omit<Note, "text" | "publication">;
  * GET    /api/news                         NewsLine[]   The newest 100, oldest first. See below.
  * GET    /api/tasks/:id/design/:revision   DesignRevision
  * POST   /api/tasks/:id/design   NewRevision → Task
+ * POST   /api/tasks/:id/accept-brief AcceptBrief → Task  Lets its agents design, and approves nothing
  * POST   /api/tasks/:id/approve  Approval → Task
  * POST   /api/tasks/:id/start-by-itself StartByItself → Task  Its phases then start without another tap
  * POST   /api/tasks/:id/ask-first AskFirst → Task  Takes that back

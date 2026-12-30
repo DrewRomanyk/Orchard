@@ -4,8 +4,8 @@ Each file is a design in the shape the workflows expect. Create a task in Orchar
 
 | Order | Design | Workflow | Why it comes early |
 |---|---|---|---|
-| 1 | [Say what a new visitor should do first](first-run.md) | Build a change | Small and visible. A good first real run. |
-| 2 | [Compare design sections safely](compare-sections.md) | Build a change | Needed before the Lead may pass small edits |
+| 1 | [Say what a new visitor should do first](first-run.md) | Small change | Small and visible. A good first real run. |
+| 2 | [Compare design sections safely](compare-sections.md) | Small change | Needed before the Lead may pass small edits |
 
 ## Orchard's own checks, inside Orchard
 
@@ -18,7 +18,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | Skill pack | `uv run --python 3.13.12 --no-project scripts/pack-engineering.py --check` |
 | Format | `cargo fmt --all -- --check` |
 | Lint | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings -F unsafe-code` |
-| Rust tests, 56 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test open-step-by-step --test ask-and-hear --test answer-once --test several-questions --test told-once --test one-conversation --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test optional-phases --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test taken-up-again --test archive-a-project --test name-a-project --test at-a-limit --test who-accepts --test lead-accepts --test talk-in-a-thread --test change-your-words --test interrupt-an-agent` |
+| Rust tests, 57 files left out | `cargo test --no-fail-fast --locked --workspace --all-features --lib --test adapters --test git --test contract --test extensions --test kinds --test overrides --test packs --test recover-approval --test survive-handoff --test follow-an-artifact --test hear-of-a-task --test act-only-once --test open-step-by-step --test ask-and-hear --test answer-once --test several-questions --test told-once --test one-conversation --test change-checks --test wait-for-others --test end-an-initiative --test a-right-to-open --test accept-a-list --test approve-a-design --test optional-phases --test act-on-an-artifact --test bring-in-a-kind --test name-an-entry --test act-without-asking --test make-a-kind-yours --test hear-the-outcome --test kinds-that-come-along --test pause-a-project --test taken-up-again --test archive-a-project --test name-a-project --test at-a-limit --test who-accepts --test lead-accepts --test talk-in-a-thread --test change-your-words --test interrupt-an-agent` |
 | Web, without a browser | `node web/scripts/check.mjs` |
 
 **A pass here is not the whole suite.** A check runs in a sandbox without a network. These files cannot pass there, so the command above does not start them. None of them is skipped in silence: started there, each one fails.
@@ -65,6 +65,7 @@ Give Orchard's own project these checks. Copy the whole table, and paste it in t
 | `interrupt-and-go-on` | The same |
 | `steer-an-agent` | The same |
 | `one-agent-per-phase` | The same |
+| `ask-then-design` | The same |
 | `open-as-an-artifact` | The same, and Node |
 | `merged-is-live` | The same, and Node |
 | `review-loop` | The same, and Node |

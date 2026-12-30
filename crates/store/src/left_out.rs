@@ -125,7 +125,8 @@ impl Store {
 }
 
 /// What the owner can go on without now: every phase that is left, if each only reads and nobody
-/// works on one or waits for an answer about it. Then the accepted files are the same either way.
+/// works on one or waits for an answer about it. Then the accepted files are the same either way. Never
+/// on a design alone, because it has no files.
 pub(crate) async fn rest(
     tx: &mut SqliteConnection,
     space: &str,
@@ -136,7 +137,7 @@ pub(crate) async fn rest(
             AND r.phase=f.phase AND r.decision='accepted' AND r.superseded=0),
         p.read_only AND NOT (f.active OR f.proposed OR f.open_question OR f.left_out)
         FROM phase_facts f JOIN phases p ON p.space=f.space AND p.id=f.phase
-        WHERE f.space=?1 AND f.task=?2 AND NOT EXISTS (SELECT 1 FROM drops d
+        WHERE f.space=?1 AND f.task=?2 AND p.designs=0 AND NOT EXISTS (SELECT 1 FROM drops d
             WHERE d.space=?1 AND d.task=?2 AND d.taken_up IS NULL)
         ORDER BY f.position",
     )

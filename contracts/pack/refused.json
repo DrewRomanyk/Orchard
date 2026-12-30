@@ -195,5 +195,110 @@
       { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read.", "review": true },
       { "name": "Sum up", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It was read." }
     ] }
+  ] } },
+  { "why": "a design phase that is not the first", "file": "workflow.json", "change": { "phases": [
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It is done." }
+    ] },
+    { "name": "Design", "designs": true, "steps": [
+      { "name": "Draft", "purpose": "Draft it.", "readOnly": true, "skills": [], "proof": "It is done." }
+    ] }
+  ] } },
+  { "why": "a design phase that nothing follows", "file": "workflow.json", "change": { "phases": [
+    { "name": "Design", "designs": true, "steps": [
+      { "name": "Draft", "purpose": "Draft it.", "readOnly": true, "skills": [], "proof": "It is done." }
+    ] }
+  ] } },
+  { "why": "a design phase and nothing after it that is always on", "file": "workflow.json", "change": { "phases": [
+    { "name": "Design", "designs": true, "steps": [
+      { "name": "Draft", "purpose": "Draft it.", "readOnly": true, "skills": [], "proof": "It is done." }
+    ] },
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It is done.", "optional": "When it is worth it." }
+    ] },
+    { "name": "Rollout", "optional": "When it is worth it.", "steps": [
+      { "name": "Turn on", "purpose": "Turn it on.", "readOnly": false, "skills": [], "proof": "It is done." }
+    ] }
+  ] } },
+  { "why": "a design phase that is null instead of absent", "file": "workflow.json", "change": { "phases": [
+    { "name": "Design", "designs": null, "steps": [
+      { "name": "Draft", "purpose": "Draft it.", "readOnly": true, "skills": [], "proof": "It is done." }
+    ] },
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It is done." }
+    ] }
+  ] } },
+  { "why": "a design phase that says it is none", "file": "workflow.json", "change": { "phases": [
+    { "name": "Design", "designs": false, "steps": [
+      { "name": "Draft", "purpose": "Draft it.", "readOnly": true, "skills": [], "proof": "It is done." }
+    ] },
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It is done." }
+    ] }
+  ] } },
+  { "why": "a design phase that the owner could leave out", "file": "workflow.json", "change": { "phases": [
+    { "name": "Design", "designs": true, "optional": "When it is worth it.", "steps": [
+      { "name": "Draft", "purpose": "Draft it.", "readOnly": true, "skills": [], "proof": "It is done." }
+    ] },
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It is done." }
+    ] }
+  ] } },
+  { "why": "a design phase whose agent may change files", "file": "workflow.json", "change": { "phases": [
+    { "name": "Design", "designs": true, "steps": [
+      { "name": "Draft", "purpose": "Draft it.", "readOnly": false, "skills": [], "proof": "It is done." }
+    ] },
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It is done." }
+    ] }
+  ] } },
+  { "why": "a later step of the design phase that may change files", "file": "workflow.json", "change": { "phases": [
+    { "name": "Design", "designs": true, "steps": [
+      { "name": "Draft", "purpose": "Draft it.", "readOnly": true, "skills": [], "proof": "It is done." },
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It is done." }
+    ] },
+    { "name": "Build", "steps": [
+      { "name": "Make", "purpose": "Make it.", "readOnly": false, "skills": [], "proof": "It is done." }
+    ] }
+  ] } },
+  { "why": "a design phase that begins with a review", "file": "workflow.json", "change": { "phases": [
+    { "name": "Design", "designs": true, "steps": [
+      { "name": "Read", "purpose": "Read it.", "readOnly": true, "skills": [], "proof": "It is done.", "review": true}
+    ] },
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It is done." }
+    ] }
+  ] } },
+  { "why": "a step of the design phase that somebody accepts", "file": "workflow.json", "change": { "phases": [
+    { "name": "Design", "designs": true, "steps": [
+      { "name": "Draft", "purpose": "Draft it.", "readOnly": true, "skills": [], "proof": "It is done.", "accept": { "decides": "lead", "needs": []}}
+    ] },
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It is done." }
+    ] }
+  ] } },
+  { "why": "an optional step in the design phase", "file": "workflow.json", "change": { "phases": [
+    { "name": "Design", "designs": true, "steps": [
+      { "name": "Draft", "purpose": "Draft it.", "readOnly": true, "skills": [], "proof": "It is done." },
+      { "name": "Look", "purpose": "Look it.", "readOnly": true, "skills": [], "proof": "It is done.", "optional": "When it is worth it." }
+    ] },
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It is done." }
+    ] }
+  ] } },
+  { "why": "two design phases", "file": "workflow.json", "change": { "phases": [
+    { "name": "Design", "designs": true, "steps": [
+      { "name": "Draft", "purpose": "Draft it.", "readOnly": true, "skills": [], "proof": "It is done." }
+    ] },
+    { "name": "Again", "designs": true, "steps": [
+      { "name": "Look", "purpose": "Look it.", "readOnly": true, "skills": [], "proof": "It is done." }
+    ] },
+    { "name": "Build", "steps": [
+      { "name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It is done." }
+    ] }
+  ] } },
+  { "why": "a flat list whose first step designs", "file": "workflow.json", "change": { "phases": [
+    {"name": "Draft", "purpose": "Draft it.", "readOnly": true, "skills": [], "proof": "It is done.", "designs": true},
+    {"name": "Write", "purpose": "Write it.", "readOnly": false, "skills": [], "proof": "It is done."}
   ] } }
 ]

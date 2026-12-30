@@ -32,8 +32,8 @@ finish
 /// A task whose design waits for the owner.
 fn design(orchard: &Orchard, project: &str, title: &str) -> String {
     let task = json!({
-        "title": title, "outcome": "It rings.", "workflow": BUILD_A_CHANGE,
-        "fingerprint": orchard.fingerprint(BUILD_A_CHANGE), "design": DESIGN,
+        "title": title, "outcome": "It rings.", "workflow": SMALL_CHANGE,
+        "fingerprint": orchard.fingerprint(SMALL_CHANGE), "design": DESIGN,
     });
     let task = orchard.tap(&format!("/api/projects/{project}/tasks"), &task);
     text(&task["id"]).into()

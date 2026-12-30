@@ -25,6 +25,7 @@ pub struct Accepts {
 pub struct SetPhase {
     pub read_only: bool,
     pub is_review: bool,
+    pub designs: bool,
     pub accepts: Accepts,
 }
 
@@ -168,6 +169,7 @@ impl Store {
             .map(|one| Phase {
                 read_only: one.read_only,
                 is_review: one.is_review,
+                designs: one.designs,
                 who: one.accepts.who,
                 needs: &one.accepts.needs,
             })

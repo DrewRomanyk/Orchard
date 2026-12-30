@@ -681,6 +681,7 @@ async fn other_words_for_a_note_count_under_the_approval_of_now() -> Result<()> 
         newest: 1,
         publication: 1,
         plan: on.desk.plan(&on.task).await?.version,
+        accepted: 0,
         closes: &[],
         stops: &[],
         outdates: &[],

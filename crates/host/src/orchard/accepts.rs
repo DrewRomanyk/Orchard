@@ -65,6 +65,7 @@ impl Orchard {
             .map(|(step, one)| SetPhase {
                 read_only: step.read_only,
                 is_review: step.is_review(),
+                designs: step.is_design(),
                 accepts: stored(one),
             })
             .collect();
@@ -112,6 +113,10 @@ fn misfit_words<'a>(misfit: Misfit, name: impl Fn(usize) -> &'a String) -> Strin
         Misfit::NoReviewBefore(place) => format!(
             "No review of what was changed last has come before {} ends, so it cannot be a \
              condition.",
+            name(place)
+        ),
+        Misfit::OnlyTheOwnerApproves(place) => format!(
+            "In {} an agent works out the design, and only you approve a design.",
             name(place)
         ),
         Misfit::ReviewWithoutChecks(place) => format!(

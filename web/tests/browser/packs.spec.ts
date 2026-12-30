@@ -505,3 +505,28 @@ test("a workflow shows its phases with their steps, and where a new agent begins
   await expect(phases.getByRole("list", { name: "Steps of Look back" }).getByRole("listitem")).toHaveText([/^Write it downNew agent/]);
   await audit(page);
 });
+
+test("where an agent designs, the page says which yes is the owner’s, and what a brief and a design start from", async ({ page, orchard }) => {
+  const [pack] = orchard.mock.world.packs;
+  pack!.workflows.push({
+    ...pack!.workflows[0]!, id: "flow-design", name: "Design and build", fingerprint: "flow-design-1", briefTemplate: "## What you want", designTemplate: "## Cases to try",
+    phases: [step("Draft it", "Design", { designs: true, readOnly: true }), step("Implement", "Build")],
+  });
+  await orchard.open("packs/flow-design");
+  const phases = page.getByRole("list", { name: "Phases of Design and build" });
+  await expect(phases.getByRole("list", { name: "Steps of Design" }).getByRole("listitem")).toHaveText([/Reads only\s*Then you approve the design$/]);
+  await expect(phases.getByRole("list", { name: "Steps of Build" }).getByRole("listitem")).toHaveText([/Then it waits for you$/]);
+  await phases.getByRole("link", { name: /^Send the brief/ }).click();
+  const brief = shown(page, "Send the brief");
+  await expect(brief).toContainText("Nothing is built before you approve the design.");
+  await expect(brief.getByRole("heading", { name: "What you want" })).toBeVisible();
+  await expect(brief).not.toContainText("Cases to try");
+  await phases.getByRole("link", { name: "Design", exact: true }).click();
+  await expect(shown(page, "Design")).toContainText("Nothing is built before you approve the design.");
+  await phases.getByRole("link", { name: /^Draft it/ }).click();
+  const draft = shown(page, "Draft it");
+  await expect(draft.getByRole("heading", { name: "Cases to try" })).toBeVisible();
+  await expect(draft).toContainText("You approve the design, and the Lead never does.");
+  await expect(draft).toContainText("Orchard sends it back by itself only if its agent ends without a result.");
+  await audit(page);
+});

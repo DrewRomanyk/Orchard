@@ -267,8 +267,7 @@ test("whoever wrote to a task at work finds Send at its place also when the desi
   const bar = page.locator("[data-slot=decide]");
   const send = bar.getByRole("button", { name: SEND });
   await bar.getByLabel("Tell the worker something").fill("Look at the flag first");
-  const design = mock.task("t-pays").design;
-  design.publication = { ...design.publication!, number: design.publication!.number + 1 };
+  mock.approvedAgain(mock.task("t-pays"));
   mock.changed(["t-pays"]);
   await expect(bar.getByText("You wrote this for something that changed since.")).toBeVisible();
   await expect(bar.getByLabel("Tell the worker something")).toHaveValue("");

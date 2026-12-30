@@ -58,6 +58,9 @@ export const firstSentence = (text: string): string => /^.*?[.!?](?=\s+\p{Lu}|\s
 /** Orchard's own, which it begins from the link of a pull request. Nobody writes a brief for it, and its results always come to the owner. */
 export const isOfPullRequest = ({ id }: Workflow): boolean => id === "orchard/review-a-pull-request";
 
+/** Whether an agent works out the design in it, between the owner's yes to the brief and the one to the design. */
+export const designsIn = ({ phases }: Workflow): boolean => phases.some(({ designs }) => designs);
+
 /**
  * What sends the work of a step back by itself. A failed check does it only for the last step that changes files, so for an
  * earlier one it depends on whether the owner switches a later one on. A phase is switched on with all of its steps that are

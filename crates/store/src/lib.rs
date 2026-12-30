@@ -7,6 +7,7 @@ mod artifacts;
 mod beforehand;
 mod begin;
 mod board;
+mod briefs;
 mod came_back;
 mod checks;
 mod commands;
@@ -81,6 +82,7 @@ pub use artifacts::{
 pub use beforehand::{ByItself, GoesOnView, StartsByItself, StartsShown, StartsView, ToStart};
 pub use begin::{Begin, BegunWithLead, In};
 pub use board::{Dropped, NewsView, PlanView, Speaker, WaitView, WordView};
+pub use briefs::{AcceptBrief, Designed};
 pub use came_back::{CameBack, LetAct, RestView, RestsAt, Would};
 pub use checks::{CheckOn, CheckState, OUTPUT_BYTES, ProjectCheck};
 pub use commands::{Refusal, Tap, Tapped};
@@ -224,7 +226,7 @@ const FOR_OTHERS: Duration = Duration::from_secs(30);
 /// `CREATE … IF NOT EXISTS` cannot do, such as another column, is a step in [`upgrade`]. The name of
 /// the change stands behind the number, so that two with the same one conflict in Git. Then whoever
 /// is merged second takes the next free number.
-pub const VERSION: i64 = 78; // nothing-acts-at-a-draft
+pub const VERSION: i64 = 79; // design phase
 
 /// The version from which on no plugin starts agents any more.
 const WITHOUT_PLUGINS: i64 = 76;
@@ -755,6 +757,13 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "INTEGER NOT NULL DEFAULT 0
                 CHECK (shares_agent = 0 OR (shares_agent = 1 AND part_of IS NOT NULL AND review = 0))",
         ),
+        // Nobody designed in a task from before, and none of its steps becomes one that does.
+        (
+            "phases",
+            "designs",
+            "INTEGER NOT NULL DEFAULT 0
+                CHECK (designs = 0 OR (designs = 1 AND read_only = 1 AND part_of IS NOT NULL))",
+        ),
         ("tasks", "number", "INTEGER"),
         (
             "workers",
@@ -843,6 +852,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     rebuild::phases(&mut tx).await?;
     rebuild::actions(&mut tx).await?;
     rebuild::requests(&mut tx).await?;
+    rebuild::beforehand(&mut tx).await?;
+    // It knew only questions about an approval. Now one can be about a brief.
+    tx.execute("DROP TRIGGER IF EXISTS a_question_is_about_an_approval")
+        .await?;
     // The view says whether it is the old one, because data can have this number from another build.
     let old = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='phase_owners'
         AND sql NOT LIKE '%threads%')";
@@ -858,7 +871,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
     // of the one of now, so its end has to be the same too.
     let made: Vec<(String, String)> = sqlx::query_as(
         "SELECT name, substr(sql,length('CREATE VIEW ')+1)||';' FROM sqlite_master WHERE type='view'
-        AND name IN ('steps_off','phase_facts','task_results')",
+        AND name IN ('steps_off','step_yeses','phase_facts','task_results','check_states')",
     )
     .fetch_all(&mut *tx)
     .await?;
