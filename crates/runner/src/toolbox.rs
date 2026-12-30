@@ -793,6 +793,7 @@ mod tests {
     }
 
     /// The agent tool itself looks for programs on this path, outside every sandbox.
+    #[cfg_attr(on_a_mac_too, doc = "Links, and folders with two names")]
     #[test]
     fn a_project_cannot_add_a_folder_of_its_own() {
         let (home, project) = (home(), tempfile::tempdir().unwrap());
@@ -812,6 +813,7 @@ mod tests {
         assert_eq!(plain().for_project(at, home.path()), plain(), "a link");
     }
 
+    #[cfg_attr(on_a_mac_too, doc = "Links, and folders with two names")]
     #[test]
     fn a_link_to_another_folder_pins_nothing() {
         let (home, project) = (home(), tempfile::tempdir().unwrap());
@@ -979,6 +981,7 @@ mod tests {
     }
 
     /// A made-up mise that writes down how it was asked, and says what it is told to.
+    #[cfg_attr(on_a_mac_too, doc = "Its shells set more, and what hangs is ended")]
     #[test]
     fn mise_is_asked_in_an_empty_folder_and_only_a_word_it_knows_gets_through() {
         let home = home();
