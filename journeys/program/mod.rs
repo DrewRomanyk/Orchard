@@ -9,6 +9,9 @@ pub mod alone;
 mod lasting;
 #[path = "../../crates/runner/tests/common/own_program.rs"]
 mod own_program;
+#[cfg(target_os = "macos")]
+#[path = "../../crates/runner/tests/common/protection.rs"]
+pub mod protection;
 #[path = "../../crates/runner/tests/common/written_program.rs"]
 pub mod written_program;
 

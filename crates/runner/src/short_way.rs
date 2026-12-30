@@ -5,6 +5,7 @@
 //! On Linux it falls back to `TMPDIR`, which is the scratch folder already.
 //!
 //! [doc]: https://code.claude.com/docs/en/env-vars
+#![cfg_attr(on_a_mac_too, doc = "Linux needs no short way")]
 
 use std::{
     fs, io,

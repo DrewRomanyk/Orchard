@@ -1,6 +1,5 @@
 // Guards room, leaves: what each tool of an agent is forbidden, and no token shows
 //! Command lines and output of each tool. No tool is started here.
-#![cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 
 #[path = "common/written_program.rs"]
 mod written_program;
@@ -137,6 +136,7 @@ fn shown(dir: &TempDir, adapter: &dyn Adapter) -> String {
     launch.args.join("\n").replace(root.to_str().unwrap(), "/R")
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 #[test]
 fn the_codex_command_line() {
     let dir = tempfile::tempdir().unwrap();
@@ -152,6 +152,7 @@ fn the_codex_command_line() {
 
 /// The script of npm and pnpm starts a program from the package beside it. npm links to the script,
 /// pnpm writes another one that names it, and keeps each package in a place of its own.
+#[cfg_attr(on_a_mac_too, doc = "Links, and folders with two names")]
 #[test]
 fn codex_from_npm_or_pnpm_can_start_itself_in_its_sandbox() {
     use std::os::unix::fs::symlink;
@@ -193,6 +194,7 @@ fn codex_from_npm_or_pnpm_can_start_itself_in_its_sandbox() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 #[test]
 fn the_claude_command_line_and_settings() {
     let dir = tempfile::tempdir().unwrap();
@@ -263,6 +265,7 @@ fn the_claude_command_line_and_settings() {
 
 /// Every name that is not there gets an empty file while a command runs, so there are only as many
 /// as the disk needs. Git in the worker's folder passes over them.
+#[cfg_attr(on_a_mac_too, doc = "One name in two spellings")]
 #[test]
 fn claude_code_gets_no_more_forbidden_names_than_the_disk_needs() {
     let dir = tempfile::tempdir().unwrap();
@@ -433,6 +436,7 @@ fn the_antigravity_command_line_and_settings() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 #[test]
 fn a_token_or_the_task_never_shows_in_arguments_or_environment() {
     let dir = tempfile::tempdir().unwrap();
@@ -605,6 +609,7 @@ fn antigravity_refuses_a_project_that_could_run_code_in_it() {
     tool.prepare(&assignment).unwrap();
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Links, and folders with two names")]
 #[test]
 fn a_link_out_of_the_project_is_refused_where_a_tool_reads_instructions() {
     let dir = tempfile::tempdir().unwrap();
@@ -1016,6 +1021,7 @@ fn hook_allows(tool: &str, input: Value) -> bool {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Its hook reads with a program of Apple")]
 #[test]
 fn antigravity_gets_only_the_tools_that_orchard_knows() {
     let nothing = || serde_json::json!({});
@@ -1069,6 +1075,7 @@ fn antigravity_gets_only_the_tools_that_orchard_knows() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Its hook reads with a program of Apple")]
 #[test]
 fn antigravity_writes_nothing_that_it_takes_setup_from_at_any_depth() {
     let write = |tool: &str, key: &str, path: &str| {
@@ -1217,6 +1224,7 @@ fn a_folder_that_a_tool_takes_its_setup_from_is_found_at_any_depth() {
     }
 }
 
+#[cfg_attr(on_a_mac_too, doc = "Tools get the words of another sandbox")]
 #[test]
 fn claude_code_may_not_change_or_read_what_steers_it() {
     let dir = tempfile::tempdir().unwrap();
