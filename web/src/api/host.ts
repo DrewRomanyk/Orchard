@@ -1093,9 +1093,9 @@ export class Host {
       }
       if (life !== this.#life) return;
       this.#set({ ...this.#status, online: false, failedAt: this.#now() });
-      // A wrong 401 can keep breaking a stream as soon as it opens. A stream that lasted a full
-      // retry interval breaks that streak.
-      const whole = onlineSince !== undefined && (line.signal.reason !== DOUBT || this.#now().getTime() - onlineSince >= LONGEST_PAUSE);
+      // Look again promptly on the first loss, even on a newly opened page. A wrong 401 can break
+      // each new stream as soon as it opens, so only a healthy stream resets that streak.
+      const whole = onlineSince !== undefined && (first || line.signal.reason !== DOUBT || this.#now().getTime() - onlineSince >= LONGEST_PAUSE);
       if (whole) failures = 0;
       await this.#wait(whole ? 250 : pause(failures++));
     }
