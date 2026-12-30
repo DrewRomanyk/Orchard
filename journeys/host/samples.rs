@@ -3285,6 +3285,7 @@ pub fn artifact() -> Artifact {
                 number: 7,
                 by: s("Kim"),
                 at: s(AT),
+                on: Some(s("The card")),
             }),
             there: Some(s("the label “hold”, set by lee")),
         }),
