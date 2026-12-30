@@ -667,26 +667,44 @@ test("a yes to another Lead counts for the run, the right and the account that s
   expect(orchard.sent()).toEqual([]);
 });
 
-test("a change of the Lead whose answer was lost says so where it was tapped, and the same tap does it only once", async ({ page, orchard }) => {
+test("a change of the Lead whose answer was lost says so where it was tapped, and asks no more once it is there", async ({ page, orchard }) => {
   const { mock } = orchard;
   rests(orchard);
   await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
   await field(page).fill("Begin with the logs.");
   await takes(page, "Claude Code");
-  const act = asks(page).getByRole("button", { name: "Change the Lead" });
-  await expect(act).toBeEnabled();
   mock.loseAnswers = mock.loseNews = true;
-  await act.click();
+  await asks(page).getByRole("button", { name: "Change the Lead" }).click();
   await expect(asks(page).getByText(/it is not known whether this happened/)).toBeVisible();
   mock.loseAnswers = mock.loseNews = false;
-  await act.click();
+  mock.changed([], ["prj-orchard"]);
   await expect(asks(page)).toHaveCount(0);
   await expect(chosen(page)).toHaveAccessibleName(/^Who answers: Claude Code/);
   await expect(line(page, "The Lead was changed")).toHaveCount(1);
   await expect(field(page)).toHaveValue("Begin with the logs.");
-  const taps = orchard.sent().map(({ path, body }) => JSON.stringify([path, body]));
-  expect(taps.length).toBeGreaterThan(1);
-  expect(new Set(taps).size).toBe(1);
+  // Whoever tapped again meanwhile sent the very same thing.
+  expect(new Set(orchard.sent().map(({ path, body }) => JSON.stringify([path, body]))).size).toBe(1);
+});
+
+test.describe("while the network fails", () => {
+  // While the service worker takes the page over, a request can go past `page.route`.
+  test.use({ serviceWorkers: "block" });
+  test("a change of the Lead that never arrived is still asked about, and the next tap makes it", async ({ page, orchard }) => {
+    rests(orchard);
+    await orchard.open("projects/prj-orchard?panel=lead.prj-orchard");
+    await takes(page, "Claude Code");
+    const act = asks(page).getByRole("button", { name: "Change the Lead" });
+    await page.route(`**${LEAD}`, (route) => route.abort());
+    await act.click();
+    await expect(asks(page).getByText(/it is not known whether this happened/)).toBeVisible();
+    expect(orchard.sent()).toEqual([]);
+    await page.unroute(`**${LEAD}`);
+    await expect(chosen(page)).toHaveAccessibleName(/^Who answers: Codex/);
+    await act.click();
+    await expect(asks(page)).toHaveCount(0);
+    await expect(chosen(page)).toHaveAccessibleName(/^Who answers: Claude Code/);
+    expect(new Set(orchard.sent().map(({ path, body }) => JSON.stringify([path, body]))).size).toBe(1);
+  });
 });
 
 test("a tap on a model is refused beside its button if the Lead was changed elsewhere", async ({ page, orchard }) => {

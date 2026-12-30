@@ -1,4 +1,4 @@
-import { useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import * as paths from "../api/paths.ts";
 import type { Account, Agent, Lead, LeadMessage, Project, RefreshLead, SetLead } from "../api/types.ts";
 import { Button } from "../components/button.tsx";
@@ -12,7 +12,7 @@ import { plain } from "../text/inert.ts";
 import { useFocusBack } from "../ui/focus.ts";
 import { Act } from "../ui/parts.tsx";
 import { href } from "../ui/route.ts";
-import { useShown } from "../ui/shown.ts";
+import { same, useShown } from "../ui/shown.ts";
 import { DoneContext, useChange, useHost, useRead } from "../ui/use.ts";
 import { isGoingOn } from "../ui/words.ts";
 import { TO_LEAD } from "./about.ts";
@@ -99,6 +99,9 @@ export function ChangeLead({ project, lead, accounts, asked, close, on }: { proj
   // While it fades out it still says what it said.
   const [last, keep] = useState(asked);
   if (asked && asked !== last) keep(asked);
+  // The answer to the tap can be lost and the change is there all the same. Then nothing is left to ask.
+  const done = asked !== undefined && same(asked.next, { accountId: lead.accountId, ...sentAsks(lead) });
+  useEffect(() => { if (done) close(); }, [done]);
   const of = asked ?? last;
   if (!of) return null;
   const account = accounts.find(({ id }) => id === of.next?.accountId);
