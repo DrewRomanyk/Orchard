@@ -181,6 +181,20 @@ test("only the youngest tries needed go together, and only if a job of a check w
   assert.deepEqual(makesRoom(all, [Array(18).fill(waits[0][0])], 0, now, id => id === 201 ? 1 : 10), [...youngest, 201, 200]);
 });
 
+test("a cancelled whole try counts for its places only while GitHub reassigns them", () => {
+  const now = Date.parse("2026-12-29T00:01:00Z");
+  const release = (waiting, seconds) => {
+    const gone = { ...whole(201, 2), status: "completed", conclusion: "cancelled", updated_at: new Date(now - seconds * 1000).toISOString() };
+    return makesRoom([group(1), whole(200, 1), gone], [Array(waiting).fill(job("Group on Linux / rust", "queued"))], 0, now);
+  };
+  assert.deepEqual(release(8, 10), []);
+  assert.deepEqual(release(12, 10), [200]);
+  assert.deepEqual(release(8, 90), [200]);
+  assert.deepEqual(release(EACH, 29), []);
+  assert.deepEqual(release(EACH + 1, 29), [200]);
+  assert.deepEqual(release(EACH, 30), [200]);
+});
+
 /** The whole of `main` as GitHub listed run 52488080662 at 9:24 on 2026-12-29: it holds three parts back by `max-parallel`, one for eight minutes. */
 const OF_MAIN = [["Plan", "completed"], ["Build", "completed"], ["pages:2/3"], ["plugins", "queued"], ["lint"], ["small", "completed"], ["pages:1/3"], ["pages:3/3"], ["host"], ["rust:3/5"], ["rust:4/5", "queued"], ["rust:1/5"], ["rust:5/5", "queued"], ["rust:2/5"]].map(one => job(...one));
 /** One that waits for the run before it has no job there. */
