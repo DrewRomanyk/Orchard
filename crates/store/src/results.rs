@@ -15,6 +15,7 @@ use crate::{
     briefs::{open_reviews, sees_reviewed},
     checks::{CheckState, required_checks},
     commands::{Refusal, Tap, Tapped, Touches},
+    draft_rights,
     events::HostEvent,
     initiatives::open_for,
     interrupts::{Interrupting, give},
@@ -430,6 +431,9 @@ impl Store {
         found
             .decide(&mut tx, space, decide.result, &decided)
             .await?;
+        if only_accept {
+            draft_rights::end(&mut tx, (space, found.task()), tap.owner).await?;
+        }
         if !accepted {
             tell_note(
                 &mut tx,

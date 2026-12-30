@@ -1,7 +1,7 @@
 // Guards tap: what the owner reads before their yes to a design is about that design, and every way to what its agent needs leads there
 import type { Locator, Page } from "@playwright/test";
 import type { Approval, DesignReview, DesignVersion, HelpRequest, Phase, Run, Task } from "../../src/api/types.ts";
-import { audit, dock, expect, type Orchard, part, step, tapRow, test } from "./orchard.ts";
+import { about, audit, dock, expect, type Orchard, part, step, tapRow, test } from "./orchard.ts";
 
 const AT = "2026-12-28T09:00:00Z";
 const run: Run = { generation: 1, accountId: "acc-codex", startedAt: AT, ownLogins: false, publication: 1, revision: 1, endedAt: AT, ending: "finished" };
@@ -488,4 +488,14 @@ test("what the owner types before the answer comes goes on from the brief that i
   await expect(page.getByRole("heading", { name: "Editing r2" })).toBeVisible();
   await expect(box).toHaveValue(`${FILM}And a song.\n`);
   await expect(part(page, "Brief")).not.toContainText("was saved while you were editing.");
+});
+
+test("the permission for a draft ends when the design changes too", async ({ page, orchard }) => {
+  const task = designed(orchard, [BRIEF, V1], [2]);
+  task.design.publication = yes(1, 2);
+  task.drafts = { number: 1, says: "Open the work as a draft.", by: orchard.mock.world.owner, at: AT };
+  await orchard.open("tasks/t-guide");
+  const panel = await about(page);
+  await panel.getByText("Opens a draft by itself").click();
+  await expect(panel).toContainText("A new brief, a new design or a pause ends it.");
 });
