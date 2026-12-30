@@ -325,7 +325,7 @@ words! {
     /// `outdated` means that what was on screen is no longer current.
     /// `busy` means that the same can work in a moment.
     enum Problem { SignedOut, Forbidden, NotFound, Invalid, Outdated, Blocked, Busy, Failed, }
-    enum Verdict { Accept, SendBack, }
+    enum Verdict { Accept, OnlyAccept, SendBack, }
 }
 
 sent! {
@@ -911,12 +911,38 @@ sent! {
         wish: Wish,
         /// Absent once the owner sent something themselves, or let their right count here again.
         said_no: SaidNo,
+        /// The task came back, and a rule of the owner would do something for it now. Absent while none would.
+        rules_rest: RulesRest,
         /// What its workflow leaves to the owner. Absent if that is nothing. `phases` has only what is on.
         optional: Vec<Optional>,
         /// The steps that are off because of that. Absent if there are none.
         off_steps: Vec<OffStep>,
         /// What the newest version of the design says about flags, as long as Orchard has no right for it.
         rollout_plans: RolloutPlans,
+    }
+
+    /// The owner took this task up again, or opened its initiative again. So what their rules would do outside now is
+    /// asked first.
+    struct RulesRest {
+        task_id: Id,
+        title: String,
+        /// Send it back with the tap that lets them act again.
+        since: i64,
+        because: String,
+        then: Vec<RuleWould>,
+    }
+
+    struct RuleWould {
+        id: Id,
+        title: String,
+        ;
+        /// What is different after it, in the words of its kind.
+        changes: String,
+        artifact_id: Id,
+        /// The title of that.
+        on: String,
+        /// An agent proposed it, so it still waits for the owner's yes after that tap.
+        still_asks: bool,
     }
 
     /// A phase or a step of the workflow that is off until the owner switches it on in an approval. No
@@ -1228,6 +1254,7 @@ sent! {
         #[serde(flatten)]
         summary: InitiativeSummary,
         warning: CompletionWarning,
+        rules_rest: Vec<RulesRest>,
     }
 
     /// What completing it now would mean. All of it goes back with the tap.
@@ -1554,9 +1581,23 @@ sent! {
         closing: bool,
         /// Present if the owner interrupted it and nothing goes on because of that yet.
         interrupted: Interrupted,
+        /// Only of a run at work that Orchard looks after itself. Without it nobody can steer the agent.
+        hears: Hears,
         /// Those that the tool or a plugin named, in that order. None if a plugin named none. Absent
         /// if Orchard looked after the run itself, and the tool named none.
         models: Vec<Model>,
+    }
+
+    /// The owner steers an agent: their words are kept like all others, and Orchard tells the agent that
+    /// something waits. It then takes all that waits.
+    struct Hears {
+        ;
+        /// One sentence: why this run cannot be told while it works. Absent if it can.
+        why_not: String,
+        /// When it was told last. Whatever of the owner's was written before that and waits is on its way.
+        told_at: String,
+        /// One sentence: why that did not reach it. Then the words wait as with Queue.
+        not_told: String,
     }
 
     /// The owner's words stand among the others in any case, and the next run gets them.
@@ -2315,9 +2356,10 @@ sent! {
     /// Why the owner cannot do these with their words while an agent on this account works. The words can
     /// always wait until it has finished what it does then, and the owner can always stop it.
     struct Cannot {
-        /// The agent reads them at its next step and goes on with its work.
-        steer: String,
         ;
+        /// The agent reads them at its next step and goes on with its work. Absent if a run can do that. Then
+        /// `Run.hears` says whether the one at work does.
+        steer: String,
         /// It ends what it does and goes on with them, in the same conversation. Absent if that can be
         /// done, although the Host can still refuse it for one agent.
         interrupt: String,
@@ -3727,6 +3769,9 @@ received! {
         /// True if the worker at work ends now and goes on with this first. Refused if it cannot, and then it
         /// works on and nothing is written down.
         interrupt: Option<bool>,
+        /// True if the worker at work is told that this waits, and goes on. Refused if it cannot be told, and
+        /// then nothing is written down. Not together with `interrupt`.
+        steer: Option<bool>,
     }
 
     /// The owner changes what they wrote to an agent, or takes it back. It starts nothing. Refused from
@@ -3938,6 +3983,12 @@ received! {
         opens: Option<SeenInitiative>,
     }
 
+    /// From now on the owner's rules act for these tasks again, as they were on screen.
+    struct LetRulesAct { request_id: RequestId, tasks: Vec<RestShown>, }
+
+    /// `RulesRest` with the IDs of its `then`.
+    struct RestShown { task_id: Id, since: i64, then: Vec<Id>, }
+
     /// Adds one accepted result to the owner's repository.
     struct AddBranch {
         request_id: RequestId,
@@ -4078,8 +4129,9 @@ received! {
         mark: Option<i64>,
         /// As in `AskLead`.
         pause: Option<i64>,
-        /// As in `Note`. Only with a text or a draft, and to a Lead at work.
+        /// Both as in `Note`. Only with a text or a draft, and to a Lead at work.
         interrupt: Option<bool>,
+        steer: Option<bool>,
     }
 
     /// The first words to the Lead of a project that had none on screen, or that the same tap makes.
@@ -4196,8 +4248,9 @@ received! {
         working: bool,
         /// `Thread.newest` on screen.
         newest: i64,
-        /// As in `Note`. Only with a text and to an agent at work.
+        /// Both as in `Note`. Only with a text and to an agent at work.
         interrupt: Option<bool>,
+        steer: Option<bool>,
     }
 
     /// The page showed the thread. It starts nothing and approves nothing.

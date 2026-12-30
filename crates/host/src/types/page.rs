@@ -233,6 +233,10 @@ const BYTES: &str = "bytes free reserve whole";
 /// A moment in milliseconds, which the page sends. The Host refuses one that is more than a year away.
 const MOMENT: &str = "until";
 
+/// A moment in milliseconds on the store's one clock, which never runs more than one step for each write
+/// ahead of the time.
+const CLOCK: &str = "since";
+
 /// A new number that belongs in neither, such as one of bytes that a tool reports, needs a bound
 /// where it comes in, or goes to the page as text.
 #[test]
@@ -257,7 +261,7 @@ fn no_number_loses_digits_in_the_page() {
         .chain(SMALL.split_whitespace())
         .chain(SHOWN.split_whitespace())
         .chain(BYTES.split_whitespace())
-        .chain([WRITTEN, MOMENT])
+        .chain([WRITTEN, MOMENT, CLOCK])
         .chain(outside)
         .collect();
     assert_eq!(numbers, known, "what keeps a new one below {EXACT}?");
