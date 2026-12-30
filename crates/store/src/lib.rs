@@ -254,6 +254,9 @@ const DESIGN_REVIEW: i64 = 80;
 /// The version that brought the right to open something new.
 const CREATING: i64 = 45;
 
+/// The version that follows an agent through news and answers after a plan limit.
+const STEPPED: i64 = 77;
+
 #[derive(Debug, Clone, Copy)]
 pub struct Approval<'a> {
     pub space: &'a str,
@@ -538,6 +541,7 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
             "paused_since_start",
             "INTEGER NOT NULL DEFAULT 0 CHECK (paused_since_start IN (0, 1))",
         ),
+        ("after_limits", "continued", "INTEGER CHECK (continued IS NULL OR (next IS NOT NULL AND continued>next))"),
         ("runs", "asked_model", "TEXT"),
         ("runs", "asked_effort", "TEXT"),
         ("beforehand", "asked_model", "TEXT"),
@@ -903,6 +907,10 @@ async fn upgrade(options: &SqliteConnectOptions) -> Result<()> {
         )
         .await?;
     }
+    if version < STEPPED {
+        limits::ask_if_stepped(&mut tx).await?;
+    }
+    limits::expire(&mut tx).await?;
     identities::fill(&mut tx).await?;
     if older_waits {
         // Older Hosts refreshed started_at while waiting. No time proves whether the tap preceded
